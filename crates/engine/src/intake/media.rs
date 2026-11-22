@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 
+use crate::problem::{Code, Problem};
 use crate::process::{find_binary, run, run_bytes};
 
 /// What ffprobe says about a media file.
@@ -24,7 +25,7 @@ pub struct Probe {
 }
 
 pub fn tool(name: &str) -> Result<PathBuf> {
-    find_binary(name).ok_or_else(|| anyhow!("{name} is not installed."))
+    find_binary(name).ok_or_else(|| Problem::not_installed(name, name).into())
 }
 
 pub fn probe(path: &Path) -> Result<Probe> {
@@ -32,7 +33,8 @@ pub fn probe(path: &Path) -> Result<Probe> {
     command.args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(path);
     let out = run(&mut command, None, Duration::from_secs(60))?;
     if !out.success {
-        bail!("{} is not a video or audio file ffmpeg can read.", path.display());
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+        return Err(Problem::new(Code::BadFile, format!("\"{name}\" is not a video or sound file Clipkit can read.")).detail(out.last_error_line()).into());
     }
     parse_probe(&out.stdout).with_context(|| format!("could not read the details of {}", path.display()))
 }
@@ -65,12 +67,32 @@ fn parse_rate(text: &str) -> Option<f64> {
 
 /// Writes the small mono copy of a file's sound that the speech model reads.
 pub fn speech_copy(source: &Path, dest: &Path) -> Result<()> {
+    mono_copy(source, dest, &["-c:a", "pcm_s16le"])
+}
+
+/// The name and type of the still smaller copy that is sent to a cloud
+/// speech service.
+pub const UPLOAD_FILE: &str = "speech.ogg";
+pub const UPLOAD_TYPE: &str = "audio/ogg";
+
+/// How hard the encoder works, from 0 to 10. The least effort makes the copy
+/// in under half the time, the same size, and the speech service hears the
+/// same words in it.
+const OPUS_EFFORT: &str = "0";
+
+/// Writes that copy: speech-grade Opus, about 15 MB for an hour.
+pub fn upload_copy(source: &Path, dest: &Path) -> Result<()> {
+    mono_copy(source, dest, &["-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-compression_level", OPUS_EFFORT])
+}
+
+/// A copy of a file's sound as one channel at the rate speech models use.
+fn mono_copy(source: &Path, dest: &Path, format: &[&str]) -> Result<()> {
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-y", "-v", "error", "-i"]).arg(source);
-    command.args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"]).arg(dest);
+    command.args(["-vn", "-ac", "1", "-ar", "16000"]).args(format).arg(dest);
     let out = run(&mut command, None, Duration::from_secs(3600))?;
     if !out.success {
-        bail!("ffmpeg could not read the sound: {}", out.last_error_line());
+        return Err(Problem::new(Code::BadFile, "The sound of this video could not be read.").detail(out.last_error_line()).into());
     }
     Ok(())
 }

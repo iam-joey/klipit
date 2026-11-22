@@ -8,15 +8,15 @@ pub mod media;
 pub mod ytdlp;
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::paths;
+use crate::problem::{Code, Problem};
 use crate::process::run;
 
 /// Seconds added before and after each requested range, so an edit that
@@ -34,36 +34,42 @@ const CAPTIONS_FILE: &str = "captions.json3";
 /// The language assumed when a site does not say which one a video is in.
 const DEFAULT_LANGUAGE: &str = "en";
 
-/// A problem the user can act on, worded for them.
-#[derive(Debug, Clone, PartialEq)]
-pub enum IntakeError {
-    /// The site refused the download, taking it for a robot.
-    Blocked { site: String },
-    Private,
-    AgeRestricted,
-    NoInternet,
-    NotAVideo,
-    NotFound(String),
-    NoSpace { free_gb: f64 },
-    Failed(String),
+// What can go wrong while bringing a video in.
+
+/// The site refused the download, taking it for a robot.
+pub(crate) fn blocked(site: &str) -> Problem {
+    Problem::new(Code::Blocked, format!("{site} blocked this download.")).fix("Drop the video file in instead.")
 }
 
-impl fmt::Display for IntakeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Blocked { site } => write!(f, "{site} blocked this download. Drop the video file in instead."),
-            Self::Private => write!(f, "This video is private. Use a public link, or drop the video file in."),
-            Self::AgeRestricted => write!(f, "This video is age-restricted and cannot be downloaded. Drop the video file in instead."),
-            Self::NoInternet => write!(f, "No internet connection. Check it and try again."),
-            Self::NotAVideo => write!(f, "That link is not a video Clipkit can download."),
-            Self::NotFound(input) => write!(f, "\"{input}\" is not a link or a file on this Mac."),
-            Self::NoSpace { free_gb } => write!(f, "Only {free_gb:.1} GB is free on this Mac. Clipkit needs at least {MIN_FREE_GB:.0} GB."),
-            Self::Failed(reason) => write!(f, "The download failed: {reason}"),
-        }
-    }
+pub(crate) fn private() -> Problem {
+    Problem::new(Code::Private, "This video is private.").fix("Use a public link, or drop the video file in.")
 }
 
-impl std::error::Error for IntakeError {}
+pub(crate) fn age_restricted() -> Problem {
+    Problem::new(Code::AgeRestricted, "This video is age-restricted and cannot be downloaded.").fix("Drop the video file in instead.")
+}
+
+pub(crate) fn no_internet() -> Problem {
+    Problem::new(Code::NoInternet, "No internet connection.").fix("Check it and try again.")
+}
+
+pub(crate) fn not_a_video() -> Problem {
+    Problem::new(Code::NotAVideo, "That link is not a video Clipkit can download.")
+}
+
+fn not_found(input: &str) -> Problem {
+    Problem::new(Code::NotFound, format!("\"{input}\" is not a link or a file on this Mac."))
+}
+
+fn no_space(free_gb: f64) -> Problem {
+    Problem::new(Code::NoSpace, format!("Only {free_gb:.1} GB is free on this Mac.")).fix(format!("Clipkit needs at least {MIN_FREE_GB:.0} GB."))
+}
+
+/// The download stopped for a reason this code has no name for. `reason` is
+/// the downloader's own last word on it.
+pub(crate) fn download_failed(reason: &str) -> Problem {
+    Problem::new(Code::Unexpected, format!("The download failed: {reason}"))
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
@@ -196,7 +202,7 @@ pub fn parse_source(input: &str) -> Result<Source> {
     };
     match path.canonicalize() {
         Ok(path) if path.is_file() => Ok(Source::File(path)),
-        _ => Err(IntakeError::NotFound(input.to_string()).into()),
+        _ => Err(not_found(input).into()),
     }
 }
 
@@ -218,7 +224,7 @@ fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(Pat
     }
     let probe = media::probe(path)?;
     if !probe.has_audio {
-        bail!("{} has no sound, so there is nothing to transcribe.", path.display());
+        return Err(Problem::no_speech("This video has no sound.").into());
     }
     std::fs::create_dir_all(&folder)?;
     on_progress(Progress::step(Step::Audio));
@@ -393,7 +399,7 @@ fn remember_link(url: &str, key: &str) -> Result<()> {
 
 fn require_space(folder: &Path) -> Result<()> {
     match free_gb(folder) {
-        Some(free_gb) if free_gb < MIN_FREE_GB => Err(IntakeError::NoSpace { free_gb }.into()),
+        Some(free_gb) if free_gb < MIN_FREE_GB => Err(no_space(free_gb).into()),
         _ => Ok(()),
     }
 }
@@ -428,7 +434,7 @@ mod tests {
         assert_eq!(parse_source(file.to_str().unwrap()).unwrap(), Source::File(file.canonicalize().unwrap()));
 
         let err = parse_source("not-a-real-file.mp4").unwrap_err();
-        assert_eq!(err.downcast_ref::<IntakeError>(), Some(&IntakeError::NotFound("not-a-real-file.mp4".into())));
+        assert_eq!(Problem::of(&err).code, Code::NotFound);
     }
 
     #[test]
@@ -440,9 +446,8 @@ mod tests {
 
     #[test]
     fn errors_read_as_plain_instructions() {
-        let blocked = IntakeError::Blocked { site: "YouTube".into() };
-        assert_eq!(blocked.to_string(), "YouTube blocked this download. Drop the video file in instead.");
-        assert_eq!(IntakeError::NoSpace { free_gb: 0.75 }.to_string(), "Only 0.8 GB is free on this Mac. Clipkit needs at least 2 GB.");
+        assert_eq!(blocked("YouTube").to_string(), "YouTube blocked this download. Drop the video file in instead.");
+        assert_eq!(no_space(0.75).to_string(), "Only 0.8 GB is free on this Mac. Clipkit needs at least 2 GB.");
     }
 
     #[test]

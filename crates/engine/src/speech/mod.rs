@@ -1,11 +1,14 @@
 //! The transcript: every spoken word with the time it is said.
 //!
-//! Every speech model is a [`SpeechModel`]. The rest of the engine only sees
-//! that trait, so another model is one new file here plus a line in the
-//! catalogue in [`models`].
+//! Everything that can turn sound into words is a [`SpeechModel`], and the
+//! rest of the engine only sees that trait. A model that runs on this Mac is
+//! a line in the catalogue in [`models`]; a cloud service is one new file and
+//! a line in the catalogue in [`services`].
 
 pub mod captions;
+pub mod deepgram;
 pub mod models;
+pub mod services;
 pub mod whisper_cpp;
 
 use std::path::{Path, PathBuf};
@@ -13,6 +16,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::problem::{Code, Problem};
 use crate::{intake, paths};
 
 pub const TRANSCRIPT_FILE: &str = "transcript.json";
@@ -21,12 +25,13 @@ pub const QUICK_FILE: &str = "transcript-quick.json";
 /// and the editor shows it in yellow.
 pub const DOUBTFUL_BELOW: f32 = 0.5;
 
-/// A repeat is a loop once the same one to four words come this many times in
-/// a row and cover this many words. People do say "go, go, go, go, go, go";
-/// a stuck model says it for minutes.
+/// A repeat is a loop once the same phrase, from one word to a whole
+/// sentence, comes this many times in a row and covers this many words.
+/// People do say "go, go, go, go, go, go"; a stuck model says one thing for
+/// minutes.
 const LOOP_REPEATS: usize = 5;
 const LOOP_WORDS: usize = 12;
-const LOOP_LONGEST_PHRASE: usize = 4;
+const LOOP_LONGEST_PHRASE: usize = 12;
 /// How many repeats of a loop are kept when hearing it again did not help.
 const LOOP_KEEP: usize = 2;
 /// A model that writes words without finding where they are said gives them
@@ -86,31 +91,48 @@ pub struct Transcript {
     pub sentences: Vec<Sentence>,
 }
 
+/// What a speech model made of a sound file.
+pub struct Heard {
+    /// The language spoken, as a two-letter code.
+    pub language: String,
+    /// The words in order, timed on the file's own clock. Words the model
+    /// could not place in the sound all end at one instant.
+    pub words: Vec<Word>,
+}
+
 pub trait SpeechModel {
     /// Short stable name, saved in the transcript.
     fn id(&self) -> &str;
-    /// The language spoken in `audio`, as a two-letter code.
-    fn language(&self, audio: &Path) -> Result<String>;
-    /// The words spoken in `audio`, in order, timed on the file's own clock.
-    /// `language` is the spoken language, as a two-letter code.
-    /// Words the model could not place in the sound all end at one instant.
-    /// `on_progress` gets how much of the file is done, from 0 to 1.
-    fn words(&self, audio: &Path, language: &str, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>>;
+    /// Whether it can be used right now. If not, the error says why in words
+    /// for the user: a model not downloaded, a key missing or refused.
+    fn ready(&self) -> Result<()>;
+    /// Listens to `audio`. `language` is the spoken language as a two-letter
+    /// code, or `None` for the model to work it out. `on_progress` gets how
+    /// much of the work is done, from 0 to 1.
+    fn hear(&self, audio: &Path, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<Heard>;
 
     /// The words in one stretch of `audio`, timed on `audio`'s own clock. The
     /// stretch is cut out to its own small file first, so a model never reads
     /// (or is sent) more than it has to hear.
-    fn words_between(&self, audio: &Path, language: &str, (start, end): (f64, f64)) -> Result<Vec<Word>> {
+    fn hear_between(&self, audio: &Path, language: &str, (start, end): (f64, f64)) -> Result<Vec<Word>> {
         paths::in_scratch_dir("stretch", |workdir| {
             let stretch = workdir.join("stretch.wav");
             intake::media::cut(audio, start, end - start, &stretch)?;
-            let mut words = self.words(&stretch, language, &mut |_| {})?;
+            let mut words = self.hear(&stretch, Some(language), &mut |_| {})?.words;
             for word in &mut words {
                 word.start = ms(word.start + start);
                 word.end = ms(word.end + start);
             }
             Ok(words)
         })
+    }
+}
+
+/// The speech model or cloud service called `id`.
+pub fn open(id: &str) -> Result<Box<dyn SpeechModel>> {
+    match services::find(id) {
+        Some(service) => Ok(service.open()),
+        None => models::find(id).map(models::open).ok_or_else(|| Problem::new(Code::BadInput, format!("There is no speech model or service called \"{id}\".")).into()),
     }
 }
 
@@ -124,18 +146,22 @@ pub fn transcribe(folder: &Path, model: &dyn SpeechModel, language: Option<&str>
         }
     }
     let audio = folder.join(intake::SPEECH_FILE);
-    let language = match language {
-        Some(language) => language.to_string(),
-        None => model.language(&audio)?,
-    };
-    let heard = model.words(&audio, &language, &mut |done| on_progress(done * FIRST_LISTEN))?;
+    if !audio.is_file() {
+        return Err(Problem::new(Code::BadFile, "This video's sound is missing from its work folder.").fix("Bring the video in again.").into());
+    }
+    // A missing model or a refused key is found out now, not after minutes of work.
+    model.ready()?;
+    let Heard { language, words } = model.hear(&audio, language, &mut |done| on_progress(done * FIRST_LISTEN))?;
     // A stretch where the model got stuck is heard again on its own, so that
     // nothing said before it can lead the model astray a second time.
     let mut words = repair(
-        heard,
-        &mut |range| model.words_between(&audio, &language, range),
+        words,
+        &mut |range| model.hear_between(&audio, &language, range),
         &mut |done| on_progress(FIRST_LISTEN + done * (1.0 - FIRST_LISTEN)),
     );
+    if words.is_empty() {
+        return Err(Problem::no_speech("No speech was found in this video.").into());
+    }
     share_time(&mut words);
     on_progress(1.0);
     save(file, language, model.id(), words)
@@ -183,9 +209,9 @@ pub(crate) fn ms(seconds: f64) -> f64 {
     (seconds * 1000.0).round() / 1000.0
 }
 
-/// A word reduced to what is compared when looking for repeats: "Hey," -> "hey"
-fn key(word: &Word) -> String {
-    word.text.chars().filter(|letter| letter.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+/// Text reduced to what is compared when looking for repeats: "Hey," -> "hey"
+pub(crate) fn plain(text: &str) -> String {
+    text.chars().filter(|letter| letter.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 /// A run of words that cannot be trusted as it stands.
@@ -204,9 +230,9 @@ impl Stuck {
     }
 }
 
-/// Runs where the same one to four words repeat over and over.
+/// Runs where the same word, phrase or sentence repeats over and over.
 fn find_loops(words: &[Word]) -> Vec<Stuck> {
-    let keys: Vec<String> = words.iter().map(key).collect();
+    let keys: Vec<String> = words.iter().map(|word| plain(&word.text)).collect();
     let mut loops = Vec::new();
     let mut at = 0;
     while at < keys.len() {
@@ -416,6 +442,12 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_repeated_for_ages_is_a_loop() {
+        let words = said(&format!("okay. {} Anyway.", "I'm going to be on this thing. ".repeat(16)));
+        assert_eq!(find_stuck(&words), [Stuck { first_word: 1, word_count: 112, keep: 14 }]);
+    }
+
+    #[test]
     fn an_excited_person_is_not_a_loop() {
         assert_eq!(find_stuck(&said("Go, go, go, go, go, go! No no no no. Let it go, let it go, let it go.")), []);
     }
@@ -556,30 +588,68 @@ mod tests {
         fn id(&self) -> &str {
             self.id
         }
-        fn language(&self, _audio: &Path) -> Result<String> {
-            self.runs.borrow_mut().push("language");
-            Ok("en".into())
+        fn ready(&self) -> Result<()> {
+            Ok(())
         }
-        fn words(&self, _audio: &Path, _language: &str, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>> {
-            self.runs.borrow_mut().push("words");
+        fn hear(&self, _audio: &Path, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<Heard> {
+            self.runs.borrow_mut().push(if language.is_some() { "words" } else { "language and words" });
             on_progress(1.0);
-            Ok(self.words.clone())
+            Ok(Heard { language: language.unwrap_or("en").to_string(), words: self.words.clone() })
         }
         // The real one cuts the sound with ffmpeg; this one has no sound to cut.
-        fn words_between(&self, _audio: &Path, _language: &str, _range: (f64, f64)) -> Result<Vec<Word>> {
+        fn hear_between(&self, _audio: &Path, _language: &str, _range: (f64, f64)) -> Result<Vec<Word>> {
             self.runs.borrow_mut().push("redo");
             Ok(said("hey"))
         }
     }
 
+    /// A work folder with a stand-in for the video's sound in it.
+    fn with_sound(name: &str) -> PathBuf {
+        let folder = scratch(name);
+        std::fs::write(folder.join(intake::SPEECH_FILE), "").unwrap();
+        folder
+    }
+
+    #[test]
+    fn a_video_with_no_talking_or_no_sound_is_a_plain_problem() {
+        let silent = Fake { id: "small", words: Vec::new(), runs: RefCell::new(Vec::new()) };
+        let folder = with_sound("transcript-silent");
+        let problem = Problem::of(&transcribe(&folder, &silent, None, &mut |_| {}).unwrap_err());
+        assert_eq!((problem.code, problem.message.as_str()), (Code::NoSpeech, "No speech was found in this video."));
+        // Nothing is saved, so the next try listens again.
+        assert!(!folder.join(TRANSCRIPT_FILE).exists());
+
+        let problem = Problem::of(&transcribe(&scratch("transcript-no-sound"), &silent, None, &mut |_| {}).unwrap_err());
+        assert_eq!(problem.code, Code::BadFile);
+        assert_eq!(silent.runs.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_model_that_is_not_ready_is_not_asked_to_listen() {
+        struct NotReady;
+        impl SpeechModel for NotReady {
+            fn id(&self) -> &str {
+                "not-ready"
+            }
+            fn ready(&self) -> Result<()> {
+                Err(Problem::no_credit("Deepgram", "deepgram").into())
+            }
+            fn hear(&self, _audio: &Path, _language: Option<&str>, _on_progress: &mut dyn FnMut(f64)) -> Result<Heard> {
+                panic!("asked to listen")
+            }
+        }
+        let problem = Problem::of(&transcribe(&with_sound("transcript-not-ready"), &NotReady, None, &mut |_| {}).unwrap_err());
+        assert_eq!(problem.code, Code::NoCredit);
+    }
+
     #[test]
     fn a_transcript_is_made_once_per_model() {
-        let folder = scratch("transcript-cache");
+        let folder = with_sound("transcript-cache");
         let fake = |id| Fake { id, words: said("Hello there. How are you?"), runs: RefCell::new(Vec::new()) };
 
         let first = fake("small");
         let (file, transcript) = transcribe(&folder, &first, None, &mut |_| {}).unwrap();
-        assert_eq!(*first.runs.borrow(), ["language", "words"]);
+        assert_eq!(*first.runs.borrow(), ["language and words"]);
         assert_eq!((transcript.language.as_str(), transcript.model.as_str(), transcript.words.len(), transcript.sentences.len()), ("en", "small", 5, 2));
         assert_eq!(paths::read_json::<Transcript>(&file), Some(transcript.clone()));
 
@@ -594,12 +664,12 @@ mod tests {
 
         let other_model = fake("large");
         assert_eq!(transcribe(&folder, &other_model, None, &mut |_| {}).unwrap().1.model, "large");
-        assert_eq!(*other_model.runs.borrow(), ["language", "words"]);
+        assert_eq!(*other_model.runs.borrow(), ["language and words"]);
     }
 
     #[test]
     fn a_stuck_stretch_is_heard_again_on_its_own() {
-        let folder = scratch("transcript-loop");
+        let folder = with_sound("transcript-loop");
         let model = Fake { id: "small", words: said(&format!("so {} then.", "hey ".repeat(30))), runs: RefCell::new(Vec::new()) };
         let mut progress = Vec::new();
         let (_, transcript) = transcribe(&folder, &model, Some("en"), &mut |done| progress.push(done)).unwrap();

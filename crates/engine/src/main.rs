@@ -5,7 +5,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use clipkit_engine::intake;
 use clipkit_engine::model::{self, AskOptions, ProviderStatus};
-use clipkit_engine::speech::{self, models};
+use clipkit_engine::problem::{Code, Problem};
+use clipkit_engine::speech::{self, models, services};
 
 #[derive(Parser)]
 #[command(name = "clipkit", version, about = "Turns a long video into scored, captioned vertical clips.")]
@@ -37,7 +38,7 @@ enum Commands {
     Transcribe {
         /// A video link, or the path of a video file.
         input: String,
-        /// Which speech model to use, by the name `clipkit models` shows.
+        /// Which speech model or cloud service to use, by the name `clipkit models` shows.
         #[arg(long, default_value = models::DEFAULT)]
         model: String,
         /// The spoken language as a two-letter code, such as en or hi; detected when not given.
@@ -48,10 +49,15 @@ enum Commands {
         #[arg(long)]
         quick: bool,
     },
-    /// List the speech models, or download or remove one.
+    /// List the speech models and cloud speech services, or download or remove a model.
     Models {
         #[command(subcommand)]
         action: Option<ModelAction>,
+    },
+    /// Save, check or remove your own key for a cloud speech service.
+    Keys {
+        #[command(subcommand)]
+        action: KeyAction,
     },
     /// Send one prompt to the model and print its JSON reply.
     Ask {
@@ -83,8 +89,42 @@ enum ModelAction {
     Remove { id: String },
 }
 
-fn main() -> Result<()> {
-    match Cli::parse().command {
+#[derive(Subcommand)]
+enum KeyAction {
+    /// Save a key in the Mac's Keychain. The key is read from stdin, so it never shows on the command line.
+    Set { service: String },
+    /// Ask the service whether it accepts the saved key.
+    Check { service: String },
+    /// Delete the saved key from the Keychain.
+    Remove { service: String },
+}
+
+fn main() {
+    if let Err(error) = run(Cli::parse().command) {
+        let problem = Problem::of(&error);
+        eprintln!("Error: {problem}");
+        if let Some(hint) = hint(&problem) {
+            eprintln!("  {hint}");
+        }
+        if let Some(detail) = &problem.detail {
+            eprintln!("  ({detail})");
+        }
+        std::process::exit(1);
+    }
+}
+
+/// The command that puts a problem right, when there is one.
+fn hint(problem: &Problem) -> Option<String> {
+    let subject = problem.subject.as_deref()?;
+    match problem.code {
+        Code::NoKey | Code::KeyRefused if services::find(subject).is_some() => Some(format!("Run `clipkit keys set {subject}`.")),
+        Code::NotDownloaded => Some(format!("Run `clipkit models download {subject}`.")),
+        _ => None,
+    }
+}
+
+fn run(command: Commands) -> Result<()> {
+    match command {
         Commands::Doctor { json } => doctor(json),
         Commands::Fetch { input, sections, quality } => fetch(&input, sections.as_deref(), quality),
         Commands::Transcribe { input, model, language, quick } => transcribe(&input, &model, language.as_deref(), quick),
@@ -93,6 +133,30 @@ fn main() -> Result<()> {
                 let state = if spec.installed() { "downloaded" } else { "not downloaded" };
                 println!("{:26} {:>5} MB  {state:14}  {}. {}", spec.id, spec.approx_mb, spec.label, spec.good_for);
             }
+            for spec in services::CATALOGUE {
+                let state = if spec.key().is_some() { "key saved" } else { "no key" };
+                println!("{:26} {:>8}  {state:14}  {}. {}", spec.id, "cloud", spec.label, spec.good_for);
+            }
+            Ok(())
+        }
+        Commands::Keys { action: KeyAction::Set { service } } => {
+            let spec = speech_service(&service)?;
+            eprintln!("Paste the {} key and press Return:", spec.label);
+            let mut key = String::new();
+            std::io::stdin().read_line(&mut key)?;
+            spec.save_key(&key)?;
+            println!("Saved. {} accepts the key.", spec.label);
+            Ok(())
+        }
+        Commands::Keys { action: KeyAction::Check { service } } => {
+            let spec = speech_service(&service)?;
+            spec.open().ready()?;
+            println!("{} accepts the key.", spec.label);
+            Ok(())
+        }
+        Commands::Keys { action: KeyAction::Remove { service } } => {
+            let spec = speech_service(&service)?;
+            println!("{}", if spec.remove_key()? { format!("Removed the {} key.", spec.label) } else { format!("No {} key was saved.", spec.label) });
             Ok(())
         }
         Commands::Models { action: Some(ModelAction::Download { id }) } => {
@@ -169,8 +233,15 @@ fn fetch(input: &str, sections: Option<&str>, quality: u32) -> Result<()> {
     Ok(())
 }
 
+/// Where to look up the names, for a name that is not in the list.
+const LISTED: &str = "Run `clipkit models` to list them.";
+
 fn speech_model(id: &str) -> Result<&'static models::ModelSpec> {
-    models::find(id).map_err(|err| anyhow!("{err}; run `clipkit models` to list them"))
+    models::find(id).ok_or_else(|| Problem::new(Code::BadInput, format!("There is no speech model called \"{id}\".")).fix(LISTED).into())
+}
+
+fn speech_service(id: &str) -> Result<&'static services::ServiceSpec> {
+    services::find(id).ok_or_else(|| Problem::new(Code::BadInput, format!("There is no cloud speech service called \"{id}\".")).fix(LISTED).into())
 }
 
 fn transcribe(input: &str, model: &str, language: Option<&str>, quick: bool) -> Result<()> {
@@ -179,12 +250,9 @@ fn transcribe(input: &str, model: &str, language: Option<&str>, quick: bool) -> 
     let (file, transcript) = if quick {
         speech::from_captions(&folder)?.ok_or_else(|| anyhow!("this video has no captions with word timings; run it again without --quick"))?
     } else {
-        let spec = speech_model(model)?;
-        if !spec.installed() {
-            bail!("{} is not downloaded yet; run `clipkit models download {}`", spec.label, spec.id);
-        }
+        let model = speech::open(model).map_err(|error| Problem::of(&error).fix(LISTED))?;
         let mut shown = None;
-        speech::transcribe(&folder, models::open(spec).as_ref(), language, &mut |done| {
+        speech::transcribe(&folder, model.as_ref(), language, &mut |done| {
             let percent = (done * 100.0).round() as u32;
             if shown != Some(percent) {
                 eprintln!("Transcribing {percent}%");
@@ -231,7 +299,7 @@ fn doctor(json: bool) -> Result<()> {
             let plan = status.plan.as_deref().map(|plan| format!(", {plan} plan")).unwrap_or_default();
             println!("{name}: ready{plan}");
         } else {
-            println!("{name}: {}", status.problem.as_deref().unwrap_or("not ready"));
+            println!("{name}: {}", status.problem.as_ref().map_or("not ready".to_string(), Problem::to_string));
         }
     }
     match model::first_ready(&statuses) {

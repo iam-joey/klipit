@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 
 use super::whisper_cpp::WhisperCpp;
 use super::SpeechModel;
@@ -36,8 +36,8 @@ pub const CATALOGUE: &[ModelSpec] = &[
     },
 ];
 
-pub fn find(id: &str) -> Result<&'static ModelSpec> {
-    CATALOGUE.iter().find(|spec| spec.id == id).ok_or_else(|| anyhow!("there is no speech model called \"{id}\""))
+pub fn find(id: &str) -> Option<&'static ModelSpec> {
+    CATALOGUE.iter().find(|spec| spec.id == id)
 }
 
 /// The program that runs a model from the catalogue. Every model so far is a
@@ -60,7 +60,7 @@ impl ModelSpec {
     pub fn download(&self, on_progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf> {
         let path = self.path();
         if !self.installed() {
-            download::to_file(&format!("{SOURCE}/{}", self.file), &path, on_progress).with_context(|| format!("could not download {}", self.label))?;
+            download::to_file(&format!("{SOURCE}/{}", self.file), "Hugging Face", &path, on_progress).with_context(|| format!("could not download {}", self.label))?;
         }
         Ok(path)
     }
@@ -85,6 +85,6 @@ mod tests {
     #[test]
     fn the_default_model_is_in_the_catalogue() {
         assert_eq!(find(DEFAULT).unwrap().file, "ggml-large-v3-turbo-q5_0.bin");
-        assert!(find("nope").is_err());
+        assert!(find("nope").is_none());
     }
 }

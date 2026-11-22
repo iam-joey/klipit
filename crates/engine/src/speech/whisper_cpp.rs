@@ -4,17 +4,22 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::Result;
 use serde::Deserialize;
 
 use super::models::ModelSpec;
-use super::{longest_word, ms, SpeechModel, Word};
+use super::{longest_word, ms, plain, Heard, SpeechModel, Word};
 use crate::paths;
+use crate::problem::{Code, Problem};
 use crate::process::{find_binary, run, run_streaming_stderr};
 
 /// Whisper writes in the style of the text it is shown first. Shown this, it
 /// keeps full stops, commas and capitals; shown nothing, it often drops them.
 const ENGLISH_STYLE: &str = "Hello. This is a conversation, written with full punctuation and capital letters.";
+/// This many words in a row in the hint's own order are an echo of it. Three
+/// could be someone really saying "this is a".
+const ECHO_WORDS: usize = 4;
+const PROGRAM: &str = "whisper-cli";
 const TIMEOUT: Duration = Duration::from_secs(6 * 3600);
 
 pub struct WhisperCpp {
@@ -26,24 +31,36 @@ impl SpeechModel for WhisperCpp {
         self.spec.id
     }
 
-    fn language(&self, audio: &Path) -> Result<String> {
-        let mut command = self.command(audio)?;
-        command.args(["--language", "auto", "--detect-language"]);
-        let out = run(&mut command, None, Duration::from_secs(300))?;
-        parse_detected(&out.stderr).ok_or_else(|| anyhow!("Whisper could not tell which language is spoken: {}", out.last_error_line()))
+    fn ready(&self) -> Result<()> {
+        self.command(Path::new("")).map(|_| ())
     }
 
-    fn words(&self, audio: &Path, language: &str, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>> {
-        paths::in_scratch_dir("speech", |workdir| self.words_in(audio, language, workdir, on_progress))
+    fn hear(&self, audio: &Path, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<Heard> {
+        let language = match language {
+            Some(language) => language.to_string(),
+            None => self.language(audio)?,
+        };
+        let words = paths::in_scratch_dir("speech", |workdir| self.words_in(audio, &language, workdir, on_progress))?;
+        Ok(Heard { language, words })
     }
 }
 
 impl WhisperCpp {
+    /// The language spoken in `audio`, as a two-letter code.
+    fn language(&self, audio: &Path) -> Result<String> {
+        let mut command = self.command(audio)?;
+        command.args(["--language", "auto", "--detect-language"]);
+        let out = run(&mut command, None, Duration::from_secs(300))?;
+        parse_detected(&out.stderr).ok_or_else(|| {
+            Problem::new(Code::Unexpected, "Whisper could not tell which language is spoken.").fix("Choose the language yourself and try again.").detail(out.last_error_line()).into()
+        })
+    }
+
     fn command(&self, audio: &Path) -> Result<Command> {
         if !self.spec.installed() {
-            bail!("The speech model \"{}\" is not downloaded yet.", self.spec.label);
+            return Err(Problem::new(Code::NotDownloaded, format!("The speech model \"{}\" is not downloaded yet.", self.spec.label)).fix("Download it first.").about(self.spec.id).into());
         }
-        let program = find_binary("whisper-cli").ok_or_else(|| anyhow!("The speech program (whisper-cli) is not installed."))?;
+        let program = find_binary(PROGRAM).ok_or_else(|| Problem::not_installed(&format!("The speech program ({PROGRAM})"), PROGRAM))?;
         let mut command = Command::new(program);
         command.arg("--model").arg(self.spec.path()).arg("--file").arg(audio);
         Ok(command)
@@ -71,11 +88,35 @@ impl WhisperCpp {
             }
         })?;
         if !out.success {
-            bail!("Whisper stopped: {}", out.last_error_line());
+            return Err(stopped().detail(out.last_error_line()).into());
         }
-        let json = std::fs::read_to_string(output.with_extension("json")).context("Whisper finished without writing the words")?;
-        parse_words(&json)
+        let json = std::fs::read_to_string(output.with_extension("json")).map_err(|_| stopped().detail("it finished without writing the words"))?;
+        let words = parse_words(&json)?;
+        Ok(if language == "en" { without_echo(words, ENGLISH_STYLE) } else { words })
     }
+}
+
+/// Removes the style hint where Whisper wrote it back as if it had been said,
+/// which it sometimes does over sound with no speech in it.
+fn without_echo(words: Vec<Word>, hint: &str) -> Vec<Word> {
+    let hint: Vec<String> = hint.split_whitespace().map(plain).collect();
+    let said: Vec<String> = words.iter().map(|word| plain(&word.text)).collect();
+    let mut echoed = vec![false; said.len()];
+    let mut at = 0;
+    while at < said.len() {
+        // The longest run from here that follows the hint's own order, from anywhere in it.
+        let run = (0..hint.len()).map(|from| said[at..].iter().zip(&hint[from..]).take_while(|(said, hinted)| said == hinted).count()).max().unwrap_or(0);
+        if run >= ECHO_WORDS {
+            echoed[at..at + run].fill(true);
+        }
+        at += run.max(1);
+    }
+    words.into_iter().zip(echoed).filter(|(_, echoed)| !echoed).map(|(word, _)| word).collect()
+}
+
+/// Whisper ran and did not produce a transcript.
+fn stopped() -> Problem {
+    Problem::new(Code::Unexpected, "Whisper stopped before it finished.").fix("Try again. If it keeps happening, remove the speech model and download it again.")
 }
 
 #[derive(Deserialize)]
@@ -121,7 +162,7 @@ fn unknown() -> i64 {
 /// piece of them the same time. Those are passed on as they are; the caller
 /// knows them by it.
 pub fn parse_words(json: &str) -> Result<Vec<Word>> {
-    let output: Output = serde_json::from_str(json).context("Whisper wrote words that could not be read")?;
+    let output: Output = serde_json::from_str(json).map_err(|error| stopped().detail(format!("its words could not be read: {error}")))?;
     let mut words: Vec<Word> = Vec::new();
     let mut free_from = 0.0;
     for segment in &output.transcription {
@@ -216,6 +257,16 @@ mod tests {
         // No word starts before the sound does.
         let early = parse_words(&output(&[segment(" hi", 100, &[(" hi", 0.9, 10)])])).unwrap();
         assert_eq!((early[0].start, early[0].end), (0.0, 0.1));
+    }
+
+    #[test]
+    fn the_style_hint_written_back_as_speech_is_removed() {
+        let said = |text: &str| -> Vec<Word> { text.split_whitespace().map(|word| Word { text: word.into(), start: 0.0, end: 0.0, confidence: 0.9 }).collect() };
+        let kept = |text: &str| without_echo(said(text), ENGLISH_STYLE).iter().map(|word| word.text.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(kept("This is a conversation, written with full punctuation and capital letters."), "");
+        assert_eq!(kept("Thank you. This is a conversation, and this is a conversation. Okay so"), "Thank you. and Okay so");
+        // Someone really saying the first few words of it is left alone.
+        assert_eq!(kept("Look, this is a big deal, with full support."), "Look, this is a big deal, with full support.");
     }
 
     #[test]

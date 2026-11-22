@@ -4,13 +4,15 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 use crate::paths::{finish, partial};
+use crate::problem::{Code, Problem};
 
 /// Downloads `url` to `dest` through a `.part` file. A `.part` file left by an
 /// earlier attempt is continued, not restarted, when the server allows it.
-pub fn to_file(url: &str, dest: &Path, on_progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+/// `host` is the name people know the server by, for when it says no.
+pub fn to_file(url: &str, host: &str, dest: &Path, on_progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
     if let Some(folder) = dest.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -25,7 +27,7 @@ pub fn to_file(url: &str, dest: &Path, on_progress: &mut dyn FnMut(u64, u64)) ->
         Ok(response) => response,
         // "Range not satisfiable": the partial file already holds everything.
         Err(ureq::Error::Status(416, _)) if have > 0 => return finish(dest),
-        Err(err) => bail!("{err}"),
+        Err(error) => return Err(Problem::from_request(host, host, error, |_| None).into()),
     };
     let length: u64 = response.header("Content-Length").and_then(|text| text.parse().ok()).unwrap_or(0);
     // 206 means the server is sending only the missing rest; anything else is the whole file.
@@ -52,7 +54,8 @@ pub fn to_file(url: &str, dest: &Path, on_progress: &mut dyn FnMut(u64, u64)) ->
     }
     file.flush()?;
     if dropped || (total > 0 && done != total) {
-        bail!("the download stopped at {done} of {total} bytes; run it again to continue");
+        let stopped = Problem::new(Code::Interrupted, "The download stopped part-way.").fix("Start it again and it carries on from where it stopped.");
+        return Err(stopped.detail(format!("{done} of {total} bytes arrived")).into());
     }
     finish(dest)
 }
@@ -90,7 +93,7 @@ mod tests {
         let dest = scratch("model-whole").join("model.bin");
         let (url, server) = serve_once(true, false);
         let mut last = (0, 0);
-        to_file(&url, &dest, &mut |done, total| last = (done, total)).unwrap();
+        to_file(&url, "the test server", &dest, &mut |done, total| last = (done, total)).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), BODY);
         assert_eq!(last, (BODY.len() as u64, BODY.len() as u64));
         assert_eq!(resumes_from(&server.join().unwrap()), None);
@@ -103,7 +106,7 @@ mod tests {
         std::fs::write(partial(&dest), &BODY[..10]).unwrap();
         let (url, server) = serve_once(true, false);
         let mut first = None;
-        to_file(&url, &dest, &mut |done, total| {
+        to_file(&url, "the test server", &dest, &mut |done, total| {
             first.get_or_insert((done, total));
         })
         .unwrap();
@@ -117,7 +120,7 @@ mod tests {
         let dest = scratch("model-restart").join("model.bin");
         std::fs::write(partial(&dest), b"stale bytes").unwrap();
         let (url, server) = serve_once(false, false);
-        to_file(&url, &dest, &mut |_, _| {}).unwrap();
+        to_file(&url, "the test server", &dest, &mut |_, _| {}).unwrap();
         server.join().unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), BODY);
     }
@@ -126,9 +129,9 @@ mod tests {
     fn a_dropped_connection_keeps_the_partial_file() {
         let dest = scratch("model-dropped").join("model.bin");
         let (url, server) = serve_once(true, true);
-        let err = to_file(&url, &dest, &mut |_, _| {}).unwrap_err().to_string();
+        let problem = Problem::of(&to_file(&url, "the test server", &dest, &mut |_, _| {}).unwrap_err());
         server.join().unwrap();
-        assert!(err.contains("run it again"), "{err}");
+        assert_eq!(problem.code, Code::Interrupted);
         assert!(!dest.exists());
         assert_eq!(std::fs::read(partial(&dest)).unwrap(), &BODY[..BODY.len() / 2]);
     }

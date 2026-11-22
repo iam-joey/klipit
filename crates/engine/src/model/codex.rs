@@ -3,20 +3,27 @@
 use std::process::Command;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
 use super::{AskOptions, ModelProvider, ProviderStatus};
 use crate::paths;
+use crate::problem::{Code, Problem};
 use crate::process::{find_binary, run};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 
+const ID: &str = "codex";
+
 pub struct Codex;
+
+fn not_installed() -> Problem {
+    Problem::not_installed("Codex", ID).fix("Install Codex and sign in to it.")
+}
 
 impl ModelProvider for Codex {
     fn id(&self) -> &str {
-        "codex"
+        ID
     }
 
     fn label(&self) -> &str {
@@ -35,7 +42,7 @@ impl ModelProvider for Codex {
 fn status(provider: &Codex) -> ProviderStatus {
     let mut status = ProviderStatus::missing(provider);
     let Some(path) = find_binary("codex") else {
-        status.problem = Some("Codex is not installed.".into());
+        status.problem = Some(not_installed());
         return status;
     };
     status.installed = true;
@@ -47,17 +54,17 @@ fn status(provider: &Codex) -> ProviderStatus {
         Ok(out) => {
             status.signed_in = out.success;
             if !out.success {
-                status.problem = Some("Codex is installed but not signed in. Run `codex login` in a terminal.".into());
+                status.problem = Some(Problem::new(Code::NotSignedIn, "Codex is installed but not signed in.").fix("Run `codex login` in a terminal.").about(ID));
             }
         }
-        Err(err) => status.problem = Some(format!("Could not check the Codex sign-in: {err}")),
+        Err(err) => status.problem = Some(Problem::new(Code::Unexpected, "Could not check the Codex sign-in.").about(ID).detail(err.to_string())),
     }
     status.path = Some(path);
     status
 }
 
 fn ask_json(prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
-    let path = find_binary("codex").ok_or_else(|| anyhow!("Codex is not installed."))?;
+    let path = find_binary(ID).ok_or_else(not_installed)?;
     paths::in_scratch_dir("codex", |workdir| {
         let schema_path = workdir.join("schema.json");
         let answer_path = workdir.join("answer.json");
@@ -87,8 +94,8 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value>
 
         let out = run(&mut command, Some(&prompt), options.timeout).context("Codex did not answer")?;
         let Ok(answer) = std::fs::read_to_string(&answer_path) else {
-            bail!("Codex finished without an answer: {}", out.last_error_line());
+            return Err(Problem::bad_reply("Codex", ID).detail(out.last_error_line()).into());
         };
-        serde_json::from_str(answer.trim()).map_err(|_| anyhow!("Codex answered without the JSON that was asked for."))
+        serde_json::from_str(answer.trim()).map_err(|_| Problem::bad_reply("Codex", ID).into())
     })
 }

@@ -10,7 +10,8 @@ use std::time::{Duration, SystemTime};
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
-use super::{fnv1a, link_key, media, Chapter, Downloader, IntakeError, Kind, Progress, Step, VideoInfo};
+use super::{age_restricted, blocked, download_failed, fnv1a, link_key, media, no_internet, not_a_video, private, Chapter, Downloader, Kind, Progress, Step, VideoInfo};
+use crate::problem::Problem;
 use crate::{download, paths};
 use crate::process::{run, run_streaming, Output};
 
@@ -163,7 +164,7 @@ fn install(url: &str, dest: &Path) -> Result<()> {
     let fresh = dest.with_extension("new");
     // Never carried on from an earlier attempt: the latest release may have changed since.
     let _ = std::fs::remove_file(paths::partial(&fresh));
-    download::to_file(url, &fresh, &mut |_, _| {})?;
+    download::to_file(url, "GitHub", &fresh, &mut |_, _| {})?;
     std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755))?;
     std::fs::rename(&fresh, dest)?;
     Ok(())
@@ -222,23 +223,25 @@ pub fn parse_progress(line: &str) -> Option<(f32, String)> {
 
 /// Works out why yt-dlp failed, from what it printed. yt-dlp reports every
 /// failure as text on stderr, so the text is the only signal there is.
-pub fn classify(stderr: &str) -> IntakeError {
+pub fn classify(stderr: &str) -> Problem {
     let error = stderr.lines().rev().find(|line| line.starts_with("ERROR:")).map(|line| line.trim_start_matches("ERROR:").trim());
     let lower = stderr.to_lowercase().replace('’', "'");
     let has = |needle: &str| lower.contains(needle);
-    if has("not a bot") {
-        IntakeError::Blocked { site: site_name(error.unwrap_or_default()) }
+    let named = if has("not a bot") {
+        blocked(&site_name(error.unwrap_or_default()))
     } else if has("confirm your age") || has("age-restricted") || has("age restricted") {
-        IntakeError::AgeRestricted
+        age_restricted()
     } else if has("private video") || has("this video is private") || has("members-only") {
-        IntakeError::Private
+        private()
     } else if has("getaddrinfo") || has("name or service not known") || has("nodename nor servname") || has("network is unreachable") || has("temporary failure in name resolution") {
-        IntakeError::NoInternet
+        no_internet()
     } else if has("unsupported url") || has("is not a valid url") {
-        IntakeError::NotAVideo
+        not_a_video()
     } else {
-        IntakeError::Failed(error.unwrap_or("yt-dlp stopped without saying why").to_string())
-    }
+        // Its own last line is the message here, so it is not repeated as the detail.
+        return download_failed(error.unwrap_or("yt-dlp stopped without saying why"));
+    };
+    named.detail(error.unwrap_or_default())
 }
 
 /// The site an error line such as "[youtube] abc: …" came from, as its name is written.
@@ -256,6 +259,7 @@ fn site_name(error: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::problem::Code;
     use serde_json::json;
 
     #[test]
@@ -295,16 +299,17 @@ mod tests {
     #[test]
     fn names_the_reason_a_download_failed() {
         let cases = [
-            ("ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies", IntakeError::Blocked { site: "YouTube".into() }),
-            ("ERROR: [SomeSite] abc: Please prove you're not a bot", IntakeError::Blocked { site: "The site".into() }),
-            ("ERROR: [youtube] abc: Private video. Sign in if you've been granted access", IntakeError::Private),
-            ("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate", IntakeError::AgeRestricted),
-            ("ERROR: Unable to download webpage: <urlopen error [Errno 8] nodename nor servname provided>", IntakeError::NoInternet),
-            ("ERROR: Unsupported URL: https://example.com/page", IntakeError::NotAVideo),
-            ("WARNING: something\nERROR: [youtube] abc: Video unavailable", IntakeError::Failed("[youtube] abc: Video unavailable".into())),
+            ("ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies", Code::Blocked, "YouTube blocked this download."),
+            ("ERROR: [SomeSite] abc: Please prove you're not a bot", Code::Blocked, "The site blocked this download."),
+            ("ERROR: [youtube] abc: Private video. Sign in if you've been granted access", Code::Private, "This video is private."),
+            ("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate", Code::AgeRestricted, "This video is age-restricted and cannot be downloaded."),
+            ("ERROR: Unable to download webpage: <urlopen error [Errno 8] nodename nor servname provided>", Code::NoInternet, "No internet connection."),
+            ("ERROR: Unsupported URL: https://example.com/page", Code::NotAVideo, "That link is not a video Clipkit can download."),
+            ("WARNING: something\nERROR: [youtube] abc: Video unavailable", Code::Unexpected, "The download failed: [youtube] abc: Video unavailable"),
         ];
-        for (stderr, expected) in cases {
-            assert_eq!(classify(stderr), expected, "{stderr}");
+        for (stderr, code, message) in cases {
+            let problem = classify(stderr);
+            assert_eq!((problem.code, problem.message.as_str()), (code, message), "{stderr}");
         }
     }
 }

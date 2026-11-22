@@ -6,19 +6,26 @@
 use std::process::Command;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
 use super::{AskOptions, ModelProvider, ProviderStatus};
+use crate::problem::{Code, Problem};
 use crate::process::{find_binary, run};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 
+const ID: &str = "claude";
+
 pub struct ClaudeCode;
+
+fn not_installed() -> Problem {
+    Problem::not_installed("Claude Code", ID).fix("Install Claude Code and sign in to it.")
+}
 
 impl ModelProvider for ClaudeCode {
     fn id(&self) -> &str {
-        "claude"
+        ID
     }
 
     fn label(&self) -> &str {
@@ -37,7 +44,7 @@ impl ModelProvider for ClaudeCode {
 fn status(provider: &ClaudeCode) -> ProviderStatus {
     let mut status = ProviderStatus::missing(provider);
     let Some(path) = find_binary("claude") else {
-        status.problem = Some("Claude Code is not installed.".into());
+        status.problem = Some(not_installed());
         return status;
     };
     status.installed = true;
@@ -52,10 +59,10 @@ fn status(provider: &ClaudeCode) -> ProviderStatus {
             status.signed_in = signed_in;
             status.plan = plan;
             if !signed_in {
-                status.problem = Some("Claude Code is installed but not signed in. Run `claude auth login` in a terminal.".into());
+                status.problem = Some(Problem::new(Code::NotSignedIn, "Claude Code is installed but not signed in.").fix("Run `claude auth login` in a terminal.").about(ID));
             }
         }
-        Err(err) => status.problem = Some(format!("Could not check the Claude Code sign-in: {err}")),
+        Err(err) => status.problem = Some(Problem::new(Code::Unexpected, "Could not check the Claude Code sign-in.").about(ID).detail(err.to_string())),
     }
     status.path = Some(path);
     status
@@ -72,7 +79,7 @@ pub fn parse_auth_status(json: &str) -> (bool, Option<String>) {
 }
 
 fn ask_json(prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
-    let path = find_binary("claude").ok_or_else(|| anyhow!("Claude Code is not installed."))?;
+    let path = find_binary(ID).ok_or_else(not_installed)?;
     let workdir = std::env::temp_dir().join("clipkit-model");
     std::fs::create_dir_all(&workdir)?;
 
@@ -100,25 +107,31 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value>
     }
 
     let out = run(&mut command, Some(prompt), options.timeout).context("Claude Code did not answer")?;
-    parse_envelope(&out.stdout).map_err(|err| match out.last_error_line() {
-        "" => err,
-        reason => err.context(reason.to_string()),
+    // What the program said on its way out explains a failure better than its half-written answer.
+    parse_envelope(&out.stdout).map_err(|error| match out.last_error_line() {
+        "" => error,
+        reason => Problem::of(&error).detail(reason).into(),
     })
 }
 
 /// Pulls the structured answer out of what `claude -p --output-format json` prints.
 pub fn parse_envelope(stdout: &str) -> Result<Value> {
     let envelope: Value = serde_json::from_str(stdout.trim())
-        .map_err(|_| anyhow!("Claude Code printed something that is not JSON: {}", preview(stdout)))?;
+        .map_err(|_| bad_reply(stdout))?;
     let text = envelope.get("result").and_then(Value::as_str).unwrap_or_default();
     if envelope.get("is_error").and_then(Value::as_bool).unwrap_or(false) {
-        bail!("Claude Code reported an error: {}", if text.is_empty() { "no details given" } else { text });
+        let said = if text.is_empty() { "no details given" } else { text };
+        return Err(Problem::new(Code::Refused, format!("Claude Code reported an error: {said}")).about(ID).into());
     }
     match envelope.get("structured_output") {
         Some(value) if !value.is_null() => Ok(value.clone()),
         _ => serde_json::from_str(text.trim())
-            .map_err(|_| anyhow!("Claude Code answered without the JSON that was asked for: {}", preview(text))),
+            .map_err(|_| bad_reply(text).into()),
     }
+}
+
+fn bad_reply(text: &str) -> Problem {
+    Problem::bad_reply("Claude Code", ID).detail(preview(text))
 }
 
 fn preview(text: &str) -> String {

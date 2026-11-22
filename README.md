@@ -24,10 +24,13 @@ cargo build --release
 ./target/release/clipkit models                      # the speech models
 ./target/release/clipkit models download whisper-turbo-compressed
 ./target/release/clipkit transcribe <link or file>   # every word, with its time
+./target/release/clipkit keys set deepgram           # save your own cloud speech key
+./target/release/clipkit transcribe <link or file> --model deepgram
 ```
 
 For now the engine uses programs already on the Mac: `ffmpeg`, and `whisper-cli`
 for speech (`brew install ffmpeg whisper-cpp`). The app will ship its own copies.
+Cloud speech (Deepgram) is optional and uses your own key, kept in the Mac's Keychain.
 Set `CLIPKIT_HOME` to keep its files somewhere other than
 `~/Library/Application Support/Clipkit`.
 

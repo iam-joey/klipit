@@ -12,16 +12,13 @@
 //! variable named by `key_env`, or from the macOS Keychain (service `clipkit`,
 //! account = the provider's id).
 
-use std::process::Command;
-use std::time::Duration;
-
-use anyhow::{anyhow, bail, Result};
+use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{AskOptions, ModelProvider, ProviderStatus};
-use crate::paths;
-use crate::process::run;
+use crate::problem::Problem;
+use crate::{paths, secrets};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ApiProvider {
@@ -46,16 +43,17 @@ impl ApiProvider {
     }
 
     fn key(&self) -> Option<String> {
-        if let Some(key) = self.key_env.as_deref().and_then(|name| std::env::var(name).ok()).filter(|key| !key.is_empty()) {
-            return Some(key);
-        }
-        let mut lookup = Command::new("/usr/bin/security");
-        lookup.args(["find-generic-password", "-s", "clipkit", "-a", &self.id, "-w"]);
-        run(&mut lookup, None, Duration::from_secs(10))
-            .ok()
-            .filter(|out| out.success)
-            .map(|out| out.stdout.trim().to_string())
-            .filter(|key| !key.is_empty())
+        secrets::find(&self.id, self.key_env.as_deref())
+    }
+
+    /// These services are set up by hand, so the fix says where a key goes.
+    fn no_key(&self) -> Problem {
+        let variable = self.key_env.as_deref().map(|name| format!("Set {name}, or add")).unwrap_or_else(|| "Add".into());
+        Problem::no_key(&self.label, &self.id).fix(format!("{variable} the key to the Mac's Keychain under service \"{}\", account \"{}\".", secrets::KEYCHAIN_SERVICE, self.id))
+    }
+
+    fn bad_reply(&self) -> Problem {
+        Problem::bad_reply(&self.label, &self.id)
     }
 }
 
@@ -74,11 +72,7 @@ impl ModelProvider for ApiProvider {
         status.signed_in = self.is_local() || self.key().is_some();
         status.version = Some(self.model.clone());
         if !status.signed_in {
-            let variable = self.key_env.as_deref().map(|name| format!("Set {name}, or add")).unwrap_or_else(|| "Add".into());
-            status.problem = Some(format!(
-                "No API key found for {}. {variable} it to the macOS Keychain under service \"clipkit\", account \"{}\".",
-                self.label, self.id
-            ));
+            status.problem = Some(self.no_key());
         }
         status
     }
@@ -105,26 +99,19 @@ impl ModelProvider for ApiProvider {
         if let Some(key) = self.key() {
             request = request.set("Authorization", &format!("Bearer {key}"));
         } else if !self.is_local() {
-            bail!("No API key found for {}.", self.label);
+            return Err(self.no_key().into());
         }
-        let response: Value = match request.send_json(body) {
-            Ok(response) => response.into_json()?,
-            Err(ureq::Error::Status(code, response)) => {
-                let detail = response.into_string().unwrap_or_default();
-                let reason = match code {
-                    401 | 403 => "the API key was rejected".to_string(),
-                    429 => "the usage limit was reached".to_string(),
-                    _ => format!("HTTP {code}: {}", detail.chars().take(200).collect::<String>()),
-                };
-                bail!("{} refused the request: {reason}.", self.label);
-            }
-            Err(err) => bail!("Could not reach {}: {err}", self.label),
-        };
+        // Services with an OpenAI-style API put their reason under "error.message".
+        let response: Value = request
+            .send_json(body)
+            .map_err(|error| Problem::from_request(&self.label, &self.id, error, |body| body.pointer("/error/message").and_then(Value::as_str)))?
+            .into_json()
+            .map_err(|_| self.bad_reply())?;
         let text = response
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("{} sent a reply with no text in it.", self.label))?;
-        extract_json(text).ok_or_else(|| anyhow!("{} answered without the JSON that was asked for.", self.label))
+            .ok_or_else(|| self.bad_reply())?;
+        extract_json(text).ok_or_else(|| self.bad_reply().into())
     }
 }
 
@@ -142,14 +129,13 @@ pub fn extract_json(text: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::problem::Code;
     use std::thread;
 
     /// A one-request API server that answers with `status` and `body`, and
     /// hands back the request it received.
     fn serve_once(status: &'static str, body: String) -> (String, thread::JoinHandle<String>) {
-        let (address, server) = crate::process::serve_once(move |_| {
-            format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
-        });
+        let (address, server) = crate::process::serve_once(move |_| crate::process::json_reply(status, &body));
         (format!("{address}/v1"), server)
     }
 
@@ -175,10 +161,10 @@ mod tests {
 
     #[test]
     fn explains_a_rejected_key_and_a_usage_limit() {
-        for (status, expected) in [("401 Unauthorized", "API key was rejected"), ("429 Too Many Requests", "usage limit")] {
+        for (status, code, expected) in [("401 Unauthorized", Code::KeyRefused, "Test API did not accept the key."), ("429 Too Many Requests", Code::Busy, "Test API is not taking more requests right now.")] {
             let (base_url, server) = serve_once(status, "{}".into());
-            let err = provider(base_url).ask_json("hi", &json!({}), &AskOptions::default()).unwrap_err().to_string();
-            assert!(err.contains("Test API") && err.contains(expected), "{err}");
+            let problem = Problem::of(&provider(base_url).ask_json("hi", &json!({}), &AskOptions::default()).unwrap_err());
+            assert_eq!((problem.code, problem.message.as_str()), (code, expected));
             server.join().unwrap();
         }
     }
@@ -191,7 +177,9 @@ mod tests {
         let remote = ApiProvider { key_env: Some("CLIPKIT_TEST_KEY_THAT_IS_NOT_SET".into()), ..provider("https://api.example.com/v1".into()) };
         let status = remote.status();
         assert!(!status.ready());
-        assert!(status.problem.unwrap().contains("CLIPKIT_TEST_KEY_THAT_IS_NOT_SET"));
+        let problem = status.problem.unwrap();
+        assert_eq!(problem.code, Code::NoKey);
+        assert!(problem.to_string().contains("CLIPKIT_TEST_KEY_THAT_IS_NOT_SET"));
     }
 
     #[test]

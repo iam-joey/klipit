@@ -13,9 +13,11 @@ pub mod schema;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
+
+use crate::problem::Problem;
 
 pub trait ModelProvider {
     /// Short stable name used in settings and on the command line.
@@ -38,7 +40,8 @@ pub struct ProviderStatus {
     pub path: Option<PathBuf>,
     pub version: Option<String>,
     pub plan: Option<String>,
-    pub problem: Option<String>,
+    /// Why it cannot be used, when it cannot.
+    pub problem: Option<Problem>,
 }
 
 impl ProviderStatus {
@@ -109,7 +112,7 @@ pub fn ask_json(provider: &dyn ModelProvider, prompt: &str, schema: &Value, opti
             Err(reason) => problem = reason,
         }
     }
-    bail!("{} replied twice with JSON that does not match what was asked for ({problem}).", provider.label())
+    Err(Problem::bad_reply(provider.label(), provider.id()).detail(format!("two replies did not match what was asked for: {problem}")).into())
 }
 
 #[cfg(test)]
@@ -171,8 +174,9 @@ mod tests {
     #[test]
     fn two_wrong_replies_are_an_error() {
         let provider = Scripted::new(vec![json!({}), json!({"line": 1.5})]);
-        let err = ask_json(&provider, "pick", &schema(), &AskOptions::default()).unwrap_err().to_string();
-        assert!(err.contains("Scripted") && err.contains("does not match"), "{err}");
+        let problem = Problem::of(&ask_json(&provider, "pick", &schema(), &AskOptions::default()).unwrap_err());
+        assert_eq!((problem.code, problem.message.as_str()), (crate::problem::Code::BadReply, "Scripted answered with something that could not be read."));
+        assert!(problem.detail.unwrap().contains("line"));
     }
 
     #[test]

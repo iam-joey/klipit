@@ -7,9 +7,10 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 
 use crate::paths;
+use crate::problem::{Code, Problem};
 
 /// What a finished program printed and how it exited.
 #[derive(Debug)]
@@ -87,7 +88,7 @@ pub fn run_bytes(command: &mut Command, stdin: Option<&str>, timeout: Duration) 
             break status;
         }
         if Instant::now() >= deadline {
-            return Err(stop(&mut child, timeout));
+            return Err(stop(&mut child, command, timeout));
         }
         thread::sleep(Duration::from_millis(40));
     };
@@ -135,7 +136,7 @@ fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, mut on_line: 
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if Instant::now() >= deadline {
-            return Err(stop(&mut child, timeout));
+            return Err(stop(&mut child, command, timeout));
         }
     }
     let status: ExitStatus = child.wait()?;
@@ -189,10 +190,11 @@ fn text(reader: JoinHandle<Vec<u8>>) -> String {
 }
 
 /// Ends a program that ran past its time limit and says so.
-fn stop(child: &mut Child, timeout: Duration) -> anyhow::Error {
+fn stop(child: &mut Child, command: &Command, timeout: Duration) -> anyhow::Error {
     let _ = child.kill();
     let _ = child.wait();
-    anyhow!("timed out after {} seconds", timeout.as_secs())
+    let program = Path::new(command.get_program()).file_name().unwrap_or(command.get_program()).to_string_lossy().into_owned();
+    Problem::new(Code::TookTooLong, format!("{program} timed out after {} seconds and was stopped.", timeout.as_secs())).fix("Try again.").about(program).into()
 }
 
 /// An empty folder for one test.
@@ -234,6 +236,12 @@ pub(crate) fn serve_once(reply: impl FnOnce(&str) -> Vec<u8> + Send + 'static) -
         request
     });
     (address, handle)
+}
+
+/// A whole JSON reply for [`serve_once`] to give.
+#[cfg(test)]
+pub(crate) fn json_reply(status: &str, body: &str) -> Vec<u8> {
+    format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
 }
 
 #[cfg(test)]
