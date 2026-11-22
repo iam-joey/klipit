@@ -75,6 +75,18 @@ pub fn speech_copy(source: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Copies `length` seconds of a sound file, starting `start` seconds in, to `dest`.
+pub fn cut(source: &Path, start: f64, length: f64, dest: &Path) -> Result<()> {
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(["-y", "-v", "error", "-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i"]).arg(source);
+    command.args(["-c", "copy"]).arg(dest);
+    let out = run(&mut command, None, Duration::from_secs(600))?;
+    if !out.success {
+        bail!("ffmpeg could not cut the sound: {}", out.last_error_line());
+    }
+    Ok(())
+}
+
 /// Decodes `length` seconds of sound, starting `start` seconds in, as mono samples.
 pub fn decode_mono(path: &Path, start: f64, length: f64, rate: u32) -> Result<Vec<f32>> {
     let mut command = Command::new(tool("ffmpeg")?);

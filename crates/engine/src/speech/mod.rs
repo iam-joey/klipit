@@ -86,23 +86,32 @@ pub struct Transcript {
     pub sentences: Vec<Sentence>,
 }
 
-/// What to transcribe.
-pub struct Request<'a> {
-    /// The spoken language, as a two-letter code.
-    pub language: &'a str,
-    /// Only this stretch, in seconds; the whole file when not set.
-    pub range: Option<(f64, f64)>,
-}
-
 pub trait SpeechModel {
     /// Short stable name, saved in the transcript.
     fn id(&self) -> &str;
     /// The language spoken in `audio`, as a two-letter code.
     fn language(&self, audio: &Path) -> Result<String>;
     /// The words spoken in `audio`, in order, timed on the file's own clock.
+    /// `language` is the spoken language, as a two-letter code.
     /// Words the model could not place in the sound all end at one instant.
-    /// `on_progress` gets how much of the request is done, from 0 to 1.
-    fn words(&self, audio: &Path, request: &Request, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>>;
+    /// `on_progress` gets how much of the file is done, from 0 to 1.
+    fn words(&self, audio: &Path, language: &str, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>>;
+
+    /// The words in one stretch of `audio`, timed on `audio`'s own clock. The
+    /// stretch is cut out to its own small file first, so a model never reads
+    /// (or is sent) more than it has to hear.
+    fn words_between(&self, audio: &Path, language: &str, (start, end): (f64, f64)) -> Result<Vec<Word>> {
+        paths::in_scratch_dir("stretch", |workdir| {
+            let stretch = workdir.join("stretch.wav");
+            intake::media::cut(audio, start, end - start, &stretch)?;
+            let mut words = self.words(&stretch, language, &mut |_| {})?;
+            for word in &mut words {
+                word.start = ms(word.start + start);
+                word.end = ms(word.end + start);
+            }
+            Ok(words)
+        })
+    }
 }
 
 /// Transcribes the video in `folder` and saves the result there. A transcript
@@ -119,12 +128,12 @@ pub fn transcribe(folder: &Path, model: &dyn SpeechModel, language: Option<&str>
         Some(language) => language.to_string(),
         None => model.language(&audio)?,
     };
-    let heard = model.words(&audio, &Request { language: &language, range: None }, &mut |done| on_progress(done * FIRST_LISTEN))?;
+    let heard = model.words(&audio, &language, &mut |done| on_progress(done * FIRST_LISTEN))?;
     // A stretch where the model got stuck is heard again on its own, so that
     // nothing said before it can lead the model astray a second time.
     let mut words = repair(
         heard,
-        &mut |range| model.words(&audio, &Request { language: &language, range: Some(range) }, &mut |_| {}),
+        &mut |range| model.words_between(&audio, &language, range),
         &mut |done| on_progress(FIRST_LISTEN + done * (1.0 - FIRST_LISTEN)),
     );
     share_time(&mut words);
@@ -551,10 +560,15 @@ mod tests {
             self.runs.borrow_mut().push("language");
             Ok("en".into())
         }
-        fn words(&self, _audio: &Path, request: &Request, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>> {
-            self.runs.borrow_mut().push(if request.range.is_none() { "words" } else { "redo" });
+        fn words(&self, _audio: &Path, _language: &str, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>> {
+            self.runs.borrow_mut().push("words");
             on_progress(1.0);
-            Ok(if request.range.is_none() { self.words.clone() } else { said("hey") })
+            Ok(self.words.clone())
+        }
+        // The real one cuts the sound with ffmpeg; this one has no sound to cut.
+        fn words_between(&self, _audio: &Path, _language: &str, _range: (f64, f64)) -> Result<Vec<Word>> {
+            self.runs.borrow_mut().push("redo");
+            Ok(said("hey"))
         }
     }
 

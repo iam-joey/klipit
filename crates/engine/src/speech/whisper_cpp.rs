@@ -8,15 +8,13 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 
 use super::models::ModelSpec;
-use super::{longest_word, ms, Request, SpeechModel, Word};
+use super::{longest_word, ms, SpeechModel, Word};
 use crate::paths;
 use crate::process::{find_binary, run, run_streaming_stderr};
 
 /// Whisper writes in the style of the text it is shown first. Shown this, it
 /// keeps full stops, commas and capitals; shown nothing, it often drops them.
 const ENGLISH_STYLE: &str = "Hello. This is a conversation, written with full punctuation and capital letters.";
-/// Whisper measures time in steps this long.
-const CLOCK_TICK: f64 = 0.02;
 const TIMEOUT: Duration = Duration::from_secs(6 * 3600);
 
 pub struct WhisperCpp {
@@ -35,8 +33,8 @@ impl SpeechModel for WhisperCpp {
         parse_detected(&out.stderr).ok_or_else(|| anyhow!("Whisper could not tell which language is spoken: {}", out.last_error_line()))
     }
 
-    fn words(&self, audio: &Path, request: &Request, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>> {
-        paths::in_scratch_dir("speech", |workdir| self.words_in(audio, request, workdir, on_progress))
+    fn words(&self, audio: &Path, language: &str, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>> {
+        paths::in_scratch_dir("speech", |workdir| self.words_in(audio, language, workdir, on_progress))
     }
 }
 
@@ -51,20 +49,16 @@ impl WhisperCpp {
         Ok(command)
     }
 
-    fn words_in(&self, audio: &Path, request: &Request, workdir: &Path, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>> {
+    fn words_in(&self, audio: &Path, language: &str, workdir: &Path, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>> {
         let output = workdir.join("words");
         let mut command = self.command(audio)?;
-        command.args(["--language", request.language]);
+        command.args(["--language", language]);
         // One word per line of output, with everything known about it.
         command.args(["--max-len", "1", "--split-on-word", "--output-json-full", "--output-file"]).arg(&output);
         // Exact word timings. They only work with this faster mode switched off.
         command.args(["--dtw", self.spec.timing_preset, "--no-flash-attn"]);
-        if request.language == "en" {
+        if language == "en" {
             command.args(["--prompt", ENGLISH_STYLE]);
-        }
-        if let Some((start, end)) = request.range {
-            let milliseconds = |seconds: f64| ((seconds * 1000.0).round() as u64).to_string();
-            command.args(["--offset-t", &milliseconds(start), "--duration", &milliseconds(end - start)]);
         }
 
         // Progress comes on stderr, without the chatter that normally goes with
@@ -80,12 +74,7 @@ impl WhisperCpp {
             bail!("Whisper stopped: {}", out.last_error_line());
         }
         let json = std::fs::read_to_string(output.with_extension("json")).context("Whisper finished without writing the words")?;
-        let (start, end) = request.range.unwrap_or((0.0, f64::INFINITY));
-        let mut words = parse_words(&json, start)?;
-        // Whisper works in fixed windows and can run a little past the end asked
-        // for. What it hears there is pinned to the last tick of its clock.
-        words.retain(|word| word.end < end - CLOCK_TICK);
-        Ok(words)
+        parse_words(&json)
     }
 }
 
@@ -122,7 +111,7 @@ fn unknown() -> i64 {
 }
 
 /// Reads the words out of whisper-cli's full JSON, made with one word per
-/// segment. `from` is where the transcribed stretch begins.
+/// segment.
 ///
 /// Whisper says exactly when each piece of a word ends, not when it begins. So
 /// a word begins when the word before it (and its punctuation) is over, unless
@@ -131,10 +120,10 @@ fn unknown() -> i64 {
 /// When Whisper writes words it cannot find in the sound, it gives every
 /// piece of them the same time. Those are passed on as they are; the caller
 /// knows them by it.
-pub fn parse_words(json: &str, from: f64) -> Result<Vec<Word>> {
+pub fn parse_words(json: &str) -> Result<Vec<Word>> {
     let output: Output = serde_json::from_str(json).context("Whisper wrote words that could not be read")?;
     let mut words: Vec<Word> = Vec::new();
-    let mut free_from = from;
+    let mut free_from = 0.0;
     for segment in &output.transcription {
         let text = segment.text.trim();
         // Markers such as [_BEG_] are bookkeeping, and [BLANK_AUDIO] is not a word.
@@ -199,7 +188,7 @@ mod tests {
             segment(" work,", 7860, &[(" work", 0.99, 384), (",", 0.58, 408)]),
             segment(" in", 9000, &[(" in", 0.97, 420), ("[_TT_420]", 0.1, -1)]),
         ]);
-        let words = parse_words(&json, 0.0).unwrap();
+        let words = parse_words(&json).unwrap();
         let read: Vec<(&str, f64, f64)> = words.iter().map(|word| (word.text.as_str(), word.start, word.end)).collect();
         // "You've" follows a silence, so it gets the longest a five-letter word can take.
         assert_eq!(read, [("You've", 2.66, 3.26), ("said", 3.26, 3.54), ("work,", 3.54, 3.84), ("in", 4.08, 4.2)]);
@@ -214,7 +203,7 @@ mod tests {
             segment(" ...", 900, &[(" ...", 0.9, 90)]),
             segment(" [BLANK_AUDIO]", 3000, &[(" [", 0.9, 100), ("BLANK", 0.9, 200), ("_AUDIO", 0.9, 250), ("]", 0.9, 300)]),
         ]);
-        let words = parse_words(&json, 0.0).unwrap();
+        let words = parse_words(&json).unwrap();
         assert_eq!(words.len(), 1);
         assert_eq!(words[0].text, "Wait...");
     }
@@ -222,11 +211,11 @@ mod tests {
     #[test]
     fn falls_back_to_the_rough_time_when_the_exact_one_is_missing() {
         let json = output(&[segment(" hi", 61250, &[(" hi", 0.9, -1)])]);
-        let words = parse_words(&json, 60.0).unwrap();
+        let words = parse_words(&json).unwrap();
         assert_eq!((words[0].start, words[0].end), (60.83, 61.25));
-        // A stretch never produces a word from before it began.
-        let early = parse_words(&output(&[segment(" hi", 60100, &[(" hi", 0.9, 6010)])]), 60.0).unwrap();
-        assert_eq!((early[0].start, early[0].end), (60.0, 60.1));
+        // No word starts before the sound does.
+        let early = parse_words(&output(&[segment(" hi", 100, &[(" hi", 0.9, 10)])])).unwrap();
+        assert_eq!((early[0].start, early[0].end), (0.0, 0.1));
     }
 
     #[test]
