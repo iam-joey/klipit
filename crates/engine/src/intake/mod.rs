@@ -28,7 +28,11 @@ const MIN_FREE_GB: f64 = 2.0;
 const MIN_MATCH: f32 = 0.6;
 const MATCH_RATE: u32 = 8000;
 /// The small mono copy of a video's sound that the speech model reads.
-const SPEECH_FILE: &str = "speech.wav";
+pub const SPEECH_FILE: &str = "speech.wav";
+/// Captions are kept in YouTube's "json3" format, which has a time for every word.
+const CAPTIONS_FILE: &str = "captions.json3";
+/// The language assumed when a site does not say which one a video is in.
+const DEFAULT_LANGUAGE: &str = "en";
 
 /// A problem the user can act on, worded for them.
 #[derive(Debug, Clone, PartialEq)]
@@ -125,6 +129,13 @@ pub struct VideoInfo {
     pub language: Option<String>,
 }
 
+impl VideoInfo {
+    /// The language the site says is spoken, as a two-letter code.
+    pub fn spoken_language(&self) -> &str {
+        self.language.as_deref().unwrap_or(DEFAULT_LANGUAGE)
+    }
+}
+
 /// A stretch of the video's picture and sound that is on disk.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Section {
@@ -160,6 +171,9 @@ pub trait Downloader {
     fn audio(&self, url: &str, folder: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<PathBuf>;
     /// Saves one stretch of picture and sound to `dest`, no taller than `max_height`.
     fn section(&self, url: &str, start: f64, end: f64, max_height: u32, dest: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<()>;
+    /// Saves the captions the site made itself, in `language`, to `dest`, in
+    /// YouTube's "json3" format. Says whether there were any.
+    fn captions(&self, url: &str, language: &str, dest: &Path) -> Result<bool>;
 }
 
 fn downloader_for(_url: &str) -> Box<dyn Downloader> {
@@ -266,7 +280,7 @@ fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathB
 /// Makes sure the picture for `ranges` (source seconds) is on disk, fetching
 /// only what is missing. Returns the updated manifest.
 pub fn fetch_sections(folder: &Path, ranges: &[(f64, f64)], max_height: u32, on_progress: &mut dyn FnMut(Progress)) -> Result<Manifest> {
-    let mut manifest = load(folder).ok_or_else(|| anyhow!("{} has not been fetched yet.", folder.display()))?;
+    let mut manifest = open(folder)?;
     if manifest.info.kind == Kind::File {
         return Ok(manifest); // the file itself is the picture
     }
@@ -292,6 +306,20 @@ pub fn fetch_sections(folder: &Path, ranges: &[(f64, f64)], max_height: u32, on_
         save(folder, &manifest)?;
     }
     Ok(manifest)
+}
+
+/// The site's own captions for a fetched video, downloaded once. `None` when
+/// the video is a local file or the site has no captions for it.
+pub fn fetch_captions(folder: &Path, manifest: &Manifest) -> Result<Option<PathBuf>> {
+    let dest = folder.join(CAPTIONS_FILE);
+    if dest.is_file() {
+        return Ok(Some(dest));
+    }
+    if manifest.info.kind == Kind::File || !manifest.info.has_captions {
+        return Ok(None);
+    }
+    let found = downloader_for(&manifest.info.origin).captions(&manifest.info.origin, manifest.info.spoken_language(), &dest)?;
+    Ok(found.then_some(dest))
 }
 
 /// Pads each range, keeps it inside the video, and joins ranges that touch.
@@ -329,6 +357,11 @@ fn align(section: &Path, audio: &Path, expected_start: f64) -> Result<(f64, f32)
         Some((_, score)) => Ok((expected_start, score)),
         None => Ok((expected_start, 0.0)),
     }
+}
+
+/// The saved details of a video that has been fetched into `folder`.
+pub fn open(folder: &Path) -> Result<Manifest> {
+    load(folder).ok_or_else(|| anyhow!("{} has not been fetched yet.", folder.display()))
 }
 
 fn load(folder: &Path) -> Option<Manifest> {

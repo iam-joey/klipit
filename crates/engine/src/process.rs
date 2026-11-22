@@ -97,29 +97,39 @@ pub fn run_bytes(command: &mut Command, stdin: Option<&str>, timeout: Duration) 
     Ok((status.success(), stdout.join().unwrap_or_default(), text(stderr)))
 }
 
-/// Like [`run`], but also hands each line the program prints to `on_line` as
-/// it arrives, for programs that report progress while they work.
-pub fn run_streaming(command: &mut Command, timeout: Duration, mut on_line: impl FnMut(&str)) -> Result<Output> {
-    let mut child = spawn(command, Stdio::null())?;
-    let out_pipe = child.stdout.take().expect("stdout is piped");
-    let stderr = read_all(child.stderr.take().expect("stderr is piped"));
-    let (sender, receiver) = mpsc::channel::<String>();
-    let out_reader = thread::spawn(move || {
-        for line in BufReader::new(out_pipe).lines().map_while(std::result::Result::ok) {
-            if sender.send(line).is_err() {
-                break;
-            }
-        }
-    });
+/// Like [`run`], but also hands each line the program prints, on stdout or
+/// stderr, to `on_line` as it arrives, for programs that report progress
+/// while they work.
+pub fn run_streaming(command: &mut Command, timeout: Duration, on_line: impl FnMut(&str)) -> Result<Output> {
+    stream(command, Stdio::piped(), timeout, on_line)
+}
+
+/// Like [`run_streaming`], for a program whose stdout nobody reads: it is
+/// thrown away as it is printed, and only stderr is handed over and kept.
+pub fn run_streaming_stderr(command: &mut Command, timeout: Duration, on_line: impl FnMut(&str)) -> Result<Output> {
+    stream(command, Stdio::null(), timeout, on_line)
+}
+
+fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, mut on_line: impl FnMut(&str)) -> Result<Output> {
+    command.stdin(Stdio::null()).stdout(stdout).stderr(Stdio::piped());
+    let mut child = start(command)?;
+    let (sender, receiver) = mpsc::channel::<(Stream, String)>();
+    let mut readers = vec![send_lines(child.stderr.take().expect("stderr is piped"), Stream::Err, sender.clone())];
+    if let Some(pipe) = child.stdout.take() {
+        readers.push(send_lines(pipe, Stream::Out, sender.clone()));
+    }
+    // The loop below ends when every reader has finished and dropped its sender.
+    drop(sender);
 
     let deadline = Instant::now() + timeout;
-    let mut stdout = String::new();
+    let (mut stdout, mut stderr) = (String::new(), String::new());
     loop {
         match receiver.recv_timeout(Duration::from_millis(100)) {
-            Ok(line) => {
+            Ok((stream, line)) => {
                 on_line(&line);
-                stdout.push_str(&line);
-                stdout.push('\n');
+                let kept = if stream == Stream::Out { &mut stdout } else { &mut stderr };
+                kept.push_str(&line);
+                kept.push('\n');
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -129,12 +139,40 @@ pub fn run_streaming(command: &mut Command, timeout: Duration, mut on_line: impl
         }
     }
     let status: ExitStatus = child.wait()?;
-    let _ = out_reader.join();
-    Ok(Output { success: status.success(), stdout, stderr: text(stderr) })
+    for reader in readers {
+        let _ = reader.join();
+    }
+    Ok(Output { success: status.success(), stdout, stderr })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stream {
+    Out,
+    Err,
+}
+
+/// Sends each line a program prints on one of its streams, as it is printed.
+fn send_lines(pipe: impl Read + Send + 'static, stream: Stream, sender: mpsc::Sender<(Stream, String)>) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(pipe);
+        let mut line = Vec::new();
+        // Read as bytes, so a line that is not valid text cannot end the reading.
+        while reader.read_until(b'\n', &mut line).is_ok_and(|count| count > 0) {
+            let text = String::from_utf8_lossy(&line).trim_end_matches(['\n', '\r']).to_string();
+            if sender.send((stream, text)).is_err() {
+                break;
+            }
+            line.clear();
+        }
+    })
 }
 
 fn spawn(command: &mut Command, stdin: Stdio) -> Result<Child> {
     command.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
+    start(command)
+}
+
+fn start(command: &mut Command) -> Result<Child> {
     command.spawn().with_context(|| format!("could not start {:?}", command.get_program()))
 }
 
@@ -164,6 +202,38 @@ pub(crate) fn scratch(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// A web server for one test that answers one request. `reply` turns the
+/// request (its headers and body) into the whole response. Returns the
+/// server's address, and a handle that gives back the request it was sent.
+#[cfg(test)]
+pub(crate) fn serve_once(reply: impl FnOnce(&str) -> Vec<u8> + Send + 'static) -> (String, JoinHandle<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let handle = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut request = String::new();
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+            request.push_str(&line);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        request.push_str(&String::from_utf8_lossy(&body));
+        reader.get_mut().write_all(&reply(&request)).unwrap();
+        request
+    });
+    (address, handle)
 }
 
 #[cfg(test)]
@@ -198,10 +268,21 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "echo one; echo two; echo first >&2; echo oops >&2; exit 3"]);
         let out = run_streaming(&mut command, Duration::from_secs(5), |line| seen.push(line.to_string())).unwrap();
-        assert_eq!(seen, ["one", "two"]);
+        seen.sort();
+        assert_eq!(seen, ["first", "one", "oops", "two"]);
         assert_eq!(out.stdout, "one\ntwo\n");
         assert!(!out.success);
         assert_eq!(out.last_error_line(), "oops");
+    }
+
+    #[test]
+    fn can_throw_stdout_away_and_keep_only_stderr() {
+        let mut seen = Vec::new();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "echo loud; echo progress >&2"]);
+        let out = run_streaming_stderr(&mut command, Duration::from_secs(5), |line| seen.push(line.to_string())).unwrap();
+        assert_eq!(seen, ["progress"]);
+        assert_eq!((out.stdout.as_str(), out.stderr.as_str()), ("", "progress\n"));
     }
 
     #[test]

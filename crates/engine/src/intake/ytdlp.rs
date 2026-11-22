@@ -11,7 +11,7 @@ use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
 use super::{fnv1a, link_key, media, Chapter, Downloader, IntakeError, Kind, Progress, Step, VideoInfo};
-use crate::paths;
+use crate::{download, paths};
 use crate::process::{run, run_streaming, Output};
 
 const DOWNLOAD_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos";
@@ -62,6 +62,26 @@ impl Downloader for YtDlp {
             return Err(anyhow!("yt-dlp finished without saving that part of the video."));
         }
         Ok(())
+    }
+
+    fn captions(&self, url: &str, language: &str, dest: &Path) -> Result<bool> {
+        // The "-orig" track is the speech as spoken; the plain one can be a translation.
+        let tracks = [format!("{language}-orig"), language.to_string()];
+        let base = dest.with_extension("");
+        download(url, &mut |_| {}, &|command| {
+            command.args(["--skip-download", "--write-auto-subs", "--sub-format", "json3", "--sub-langs", &tracks.join(",")]);
+            command.arg("-o").arg(&base);
+        })?;
+        // yt-dlp adds the track's name to each file it saves: captions.en-orig.json3
+        let saved = tracks.map(|track| base.with_extension(format!("{track}.json3")));
+        let Some(best) = saved.iter().find(|file| file.is_file()) else {
+            return Ok(false);
+        };
+        std::fs::rename(best, dest)?;
+        for file in &saved {
+            let _ = std::fs::remove_file(file);
+        }
+        Ok(true)
     }
 }
 
@@ -122,7 +142,6 @@ fn binary() -> Result<PathBuf> {
     let path = folder.join("yt-dlp");
     let stamp = folder.join("yt-dlp.checked");
     if !path.is_file() {
-        std::fs::create_dir_all(&folder)?;
         install(DOWNLOAD_URL, &path).context("could not download yt-dlp")?;
         let _ = std::fs::write(&stamp, "");
     } else if age(&stamp).is_none_or(|age| age > REFRESH_EVERY) {
@@ -140,11 +159,13 @@ fn age(path: &Path) -> Option<Duration> {
 /// Downloads a program to `dest` and makes it runnable.
 fn install(url: &str, dest: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let partial = dest.with_extension("part");
-    let response = ureq::AgentBuilder::new().timeout(Duration::from_secs(600)).build().get(url).call()?;
-    std::io::copy(&mut response.into_reader(), &mut std::fs::File::create(&partial)?)?;
-    std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o755))?;
-    std::fs::rename(&partial, dest)?;
+    // It only takes its real name once it is whole and runnable.
+    let fresh = dest.with_extension("new");
+    // Never carried on from an earlier attempt: the latest release may have changed since.
+    let _ = std::fs::remove_file(paths::partial(&fresh));
+    download::to_file(url, &fresh, &mut |_, _| {})?;
+    std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755))?;
+    std::fs::rename(&fresh, dest)?;
     Ok(())
 }
 
@@ -179,7 +200,8 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
         fps: value["fps"].as_f64().unwrap_or(0.0),
         chapters,
         has_captions: has_entries("subtitles") || has_entries("automatic_captions"),
-        language: text("language"),
+        // "en-US" -> "en": captions and speech models go by the language alone.
+        language: text("language").and_then(|code| code.split('-').next().map(str::to_owned)),
     })
 }
 
@@ -240,7 +262,7 @@ mod tests {
     fn reads_a_videos_details() {
         let value = json!({
             "id": "gbeXe_o-Xf4", "extractor_key": "Youtube", "title": "A podcast", "channel": "Some Channel",
-            "duration": 367, "width": 1920, "height": 1080, "fps": 25, "language": "en",
+            "duration": 367, "width": 1920, "height": 1080, "fps": 25, "language": "en-US",
             "chapters": [{"start_time": 0.0, "end_time": 28.0, "title": "Intro"}],
             "automatic_captions": {"en": [{"ext": "json3"}]}, "subtitles": {}
         });

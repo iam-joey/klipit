@@ -84,7 +84,7 @@ pub fn decode_mono(path: &Path, start: f64, length: f64, rate: u32) -> Result<Ve
     if !success {
         bail!("ffmpeg could not decode {}", path.display());
     }
-    Ok(samples.chunks_exact(4).map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])).collect())
+    Ok(samples.as_chunks::<4>().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect())
 }
 
 /// Where `needle` sits inside `haystack`, in seconds, and how well it matched

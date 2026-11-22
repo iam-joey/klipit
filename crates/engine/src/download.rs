@@ -1,0 +1,135 @@
+//! Downloading large files so that an interrupted download can carry on.
+
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::{bail, Result};
+
+use crate::paths::{finish, partial};
+
+/// Downloads `url` to `dest` through a `.part` file. A `.part` file left by an
+/// earlier attempt is continued, not restarted, when the server allows it.
+pub fn to_file(url: &str, dest: &Path, on_progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+    if let Some(folder) = dest.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let part = partial(dest);
+    let have = part.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(30)).timeout_read(Duration::from_secs(120)).build();
+    let mut request = agent.get(url);
+    if have > 0 {
+        request = request.set("Range", &format!("bytes={have}-"));
+    }
+    let response = match request.call() {
+        Ok(response) => response,
+        // "Range not satisfiable": the partial file already holds everything.
+        Err(ureq::Error::Status(416, _)) if have > 0 => return finish(dest),
+        Err(err) => bail!("{err}"),
+    };
+    let length: u64 = response.header("Content-Length").and_then(|text| text.parse().ok()).unwrap_or(0);
+    // 206 means the server is sending only the missing rest; anything else is the whole file.
+    let resumed = response.status() == 206;
+    let (mut done, total) = if resumed { (have, have + length) } else { (0, length) };
+    let mut file = std::fs::OpenOptions::new().create(true).write(true).append(resumed).truncate(!resumed).open(&part)?;
+    let mut reader = response.into_reader();
+    let mut buffer = vec![0u8; 256 * 1024];
+    let mut dropped = false;
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                file.write_all(&buffer[..count])?;
+                done += count as u64;
+                on_progress(done, total);
+            }
+            // What arrived so far is kept, so the next attempt carries on from here.
+            Err(_) => {
+                dropped = true;
+                break;
+            }
+        }
+    }
+    file.flush()?;
+    if dropped || (total > 0 && done != total) {
+        bail!("the download stopped at {done} of {total} bytes; run it again to continue");
+    }
+    finish(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::scratch;
+    use std::thread;
+
+    const BODY: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+
+    /// The byte a request asks to carry on from, if it asks.
+    fn resumes_from(request: &str) -> Option<usize> {
+        let request = request.to_ascii_lowercase();
+        request.lines().find_map(|line| line.strip_prefix("range: bytes=")?.trim_end_matches('-').parse().ok())
+    }
+
+    /// Serves `BODY` once, from where the request asks when `ranges` is true,
+    /// and only half of it when `cut_short` is. Hands back the request.
+    fn serve_once(ranges: bool, cut_short: bool) -> (String, thread::JoinHandle<String>) {
+        let (address, server) = crate::process::serve_once(move |request| {
+            let from = resumes_from(request).filter(|_| ranges).unwrap_or(0);
+            let rest = &BODY[from..];
+            let status = if from > 0 { "206 Partial Content" } else { "200 OK" };
+            let mut reply = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", rest.len()).into_bytes();
+            reply.extend_from_slice(if cut_short { &rest[..rest.len() / 2] } else { rest });
+            reply
+        });
+        (format!("{address}/model.bin"), server)
+    }
+
+    #[test]
+    fn downloads_a_whole_file_and_reports_progress() {
+        let dest = scratch("model-whole").join("model.bin");
+        let (url, server) = serve_once(true, false);
+        let mut last = (0, 0);
+        to_file(&url, &dest, &mut |done, total| last = (done, total)).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+        assert_eq!(last, (BODY.len() as u64, BODY.len() as u64));
+        assert_eq!(resumes_from(&server.join().unwrap()), None);
+        assert!(!partial(&dest).exists());
+    }
+
+    #[test]
+    fn carries_on_from_a_partial_download() {
+        let dest = scratch("model-resume").join("model.bin");
+        std::fs::write(partial(&dest), &BODY[..10]).unwrap();
+        let (url, server) = serve_once(true, false);
+        let mut first = None;
+        to_file(&url, &dest, &mut |done, total| {
+            first.get_or_insert((done, total));
+        })
+        .unwrap();
+        assert_eq!(resumes_from(&server.join().unwrap()), Some(10));
+        assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+        assert_eq!(first.unwrap().1, BODY.len() as u64);
+    }
+
+    #[test]
+    fn starts_again_when_the_server_cannot_resume() {
+        let dest = scratch("model-restart").join("model.bin");
+        std::fs::write(partial(&dest), b"stale bytes").unwrap();
+        let (url, server) = serve_once(false, false);
+        to_file(&url, &dest, &mut |_, _| {}).unwrap();
+        server.join().unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), BODY);
+    }
+
+    #[test]
+    fn a_dropped_connection_keeps_the_partial_file() {
+        let dest = scratch("model-dropped").join("model.bin");
+        let (url, server) = serve_once(true, true);
+        let err = to_file(&url, &dest, &mut |_, _| {}).unwrap_err().to_string();
+        server.join().unwrap();
+        assert!(err.contains("run it again"), "{err}");
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read(partial(&dest)).unwrap(), &BODY[..BODY.len() / 2]);
+    }
+}

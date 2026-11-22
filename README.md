@@ -19,7 +19,16 @@ working names.
 ```sh
 cargo test
 cargo build --release
-./target/release/clipkit doctor     # which models are ready
+./target/release/clipkit doctor                      # which models are ready
+./target/release/clipkit fetch <link or file>        # a video's details and sound
+./target/release/clipkit models                      # the speech models
+./target/release/clipkit models download whisper-turbo-compressed
+./target/release/clipkit transcribe <link or file>   # every word, with its time
 ```
+
+For now the engine uses programs already on the Mac: `ffmpeg`, and `whisper-cli`
+for speech (`brew install ffmpeg whisper-cpp`). The app will ship its own copies.
+Set `CLIPKIT_HOME` to keep its files somewhere other than
+`~/Library/Application Support/Clipkit`.
 
 The prototype's own tests: `cd prototype && uv run pytest`.
