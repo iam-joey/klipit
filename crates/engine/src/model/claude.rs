@@ -120,6 +120,9 @@ pub fn parse_envelope(stdout: &str) -> Result<Value> {
         .map_err(|_| bad_reply(stdout))?;
     let text = envelope.get("result").and_then(Value::as_str).unwrap_or_default();
     if envelope.get("is_error").and_then(Value::as_bool).unwrap_or(false) {
+        if is_usage_limit(&envelope, text) {
+            return Err(Problem::busy("Claude Code", ID).detail(text).into());
+        }
         let said = if text.is_empty() { "no details given" } else { text };
         return Err(Problem::new(Code::Refused, format!("Claude Code reported an error: {said}")).about(ID).into());
     }
@@ -128,6 +131,16 @@ pub fn parse_envelope(stdout: &str) -> Result<Value> {
         _ => serde_json::from_str(text.trim())
             .map_err(|_| bad_reply(text).into()),
     }
+}
+
+/// Whether Claude Code is turning requests away because the plan's usage
+/// limit (or the service's rate limit) is reached, which passes with time.
+fn is_usage_limit(envelope: &Value, text: &str) -> bool {
+    if envelope.get("api_error_status").and_then(Value::as_u64) == Some(429) {
+        return true;
+    }
+    let text = text.to_lowercase();
+    ["usage limit", "hit your limit", "limit reached", "rate limit", "rate_limit"].iter().any(|phrase| text.contains(phrase))
 }
 
 fn bad_reply(text: &str) -> Problem {
@@ -170,9 +183,23 @@ mod tests {
 
     #[test]
     fn reports_the_models_error_message() {
-        let stdout = r#"{"is_error":true,"result":"You've hit your usage limit"}"#;
+        let stdout = r#"{"is_error":true,"result":"Prompt is too long"}"#;
         let err = parse_envelope(stdout).unwrap_err().to_string();
-        assert!(err.contains("usage limit"), "{err}");
+        assert!(err.contains("Prompt is too long"), "{err}");
+    }
+
+    #[test]
+    fn a_usage_limit_is_busy_not_a_refusal() {
+        for stdout in [
+            r#"{"is_error":true,"result":"Claude AI usage limit reached|1700000000"}"#,
+            r#"{"is_error":true,"result":"You've hit your limit · resets 3pm"}"#,
+            r#"{"is_error":true,"api_error_status":429,"result":"Too many"}"#,
+        ] {
+            let problem = Problem::of(&parse_envelope(stdout).unwrap_err());
+            assert_eq!((problem.code, problem.subject.as_deref()), (Code::Busy, Some("claude")), "{stdout}");
+            assert!(problem.detail.is_some());
+        }
+        assert_eq!(Problem::of(&parse_envelope(r#"{"is_error":true,"result":"Something else"}"#).unwrap_err()).code, Code::Refused);
     }
 
     #[test]

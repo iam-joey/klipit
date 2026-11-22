@@ -1,0 +1,4 @@
+{
+  "podcast": { "hook": 0.25, "moment": 0.20, "stands_alone": 0.25, "energy": 0.10, "share": 0.20 },
+  "gaming": { "hook": 0.20, "moment": 0.25, "stands_alone": 0.15, "energy": 0.25, "share": 0.15 }
+}

@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::Result;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::paths;
 use crate::problem::{Code, Problem};
 
 const WEIGHTS_FILE: &str = "moment-weights.json";
@@ -49,14 +49,14 @@ type WordLists = BTreeMap<String, BTreeMap<String, Vec<String>>>;
 
 /// The weights in use: the file in `home` if there is one, else the built-in ones.
 pub fn weights(home: &Path) -> Result<Weights> {
-    load(home, WEIGHTS_FILE, BUILT_IN_WEIGHTS)
+    paths::setting(home, WEIGHTS_FILE, BUILT_IN_WEIGHTS)
 }
 
 /// The exclamations to look for in `language` for a content type: those every
 /// type shares, and those of `content_type` when one is given. `None` when
 /// there is no list for the language at all.
 pub fn phrases(home: &Path, language: &str, content_type: Option<&str>) -> Result<Option<Vec<String>>> {
-    let lists: WordLists = load(home, WORDS_FILE, BUILT_IN_WORDS)?;
+    let lists: WordLists = paths::setting(home, WORDS_FILE, BUILT_IN_WORDS)?;
     if let Some(wanted) = content_type {
         // A content type nobody has a list for is a typo, not a reason to quietly score without it.
         let known: BTreeSet<&str> = lists.values().flat_map(|types| types.keys().map(String::as_str)).filter(|name| *name != SHARED).collect();
@@ -70,17 +70,6 @@ pub fn phrases(home: &Path, language: &str, content_type: Option<&str>) -> Resul
     };
     let wanted = content_type.into_iter().chain([SHARED]);
     Ok(Some(wanted.filter_map(|name| types.get(name)).flatten().cloned().collect()))
-}
-
-/// The file called `name` in `home` when there is one, otherwise `built_in`.
-fn load<T: DeserializeOwned>(home: &Path, name: &str, built_in: &str) -> Result<T> {
-    let file = home.join(name);
-    if !file.is_file() {
-        return Ok(serde_json::from_str(built_in).expect("the built-in settings are valid"));
-    }
-    let unreadable = |reason: String| Problem::new(Code::BadInput, format!("The file {} could not be read.", file.display())).fix("Fix it, or delete it to use the built-in settings.").detail(reason);
-    let text = std::fs::read_to_string(&file).map_err(|error| unreadable(error.to_string()))?;
-    serde_json::from_str(&text).map_err(|error| unreadable(error.to_string()).into())
 }
 
 #[cfg(test)]

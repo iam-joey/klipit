@@ -141,14 +141,17 @@ pub fn clock(seconds: f64) -> String {
     format!("{}:{:02}:{:02}", whole / 3600, whole / 60 % 60, whole % 60)
 }
 
-/// The transcript's sentences as lines of text for the model, each starting
-/// with its time, and `>>` on the lines that fall in a moment.
-pub fn lines_for_model(transcript: &Transcript, moments: &[Moment]) -> String {
+/// The transcript's sentences `numbers` (counted from 1 over the whole
+/// transcript) as lines of text for the model: the sentence's number, its time,
+/// `>>` when it falls in a moment, and the words. The model names a clip by
+/// sentence numbers, so it never has to write a time.
+pub fn lines_for_model(transcript: &Transcript, moments: &[Moment], numbers: std::ops::RangeInclusive<usize>) -> String {
     let mut text = String::new();
-    for sentence in &transcript.sentences {
+    for number in numbers {
+        let sentence = &transcript.sentences[number - 1];
         let strong = moments.iter().any(|moment| sentence.start < moment.end && sentence.end > moment.start);
         let marker = if strong { ">>" } else { "  " };
-        text.push_str(&format!("[{}] {marker} {}\n", clock(sentence.start), sentence.text));
+        text.push_str(&format!("{number} [{}] {marker} {}\n", clock(sentence.start), sentence.text));
     }
     text
 }
@@ -442,7 +445,7 @@ mod tests {
     fn lines_for_the_model_are_marked_where_they_fall_in_a_moment() {
         let transcript = lines(&[("Hello everyone.", 3.0, 5.0), ("No way!", 3725.0, 3727.5), ("Okay.", 3740.0, 3741.0)]);
         let moment = Moment { start: 3720.0, end: 3728.0, score: 1.0, reasons: Vec::new() };
-        assert_eq!(lines_for_model(&transcript, &[moment]), "[0:00:03]    Hello everyone.\n[1:02:05] >> No way!\n[1:02:20]    Okay.\n");
-        assert_eq!(lines_for_model(&transcript, &[]), "[0:00:03]    Hello everyone.\n[1:02:05]    No way!\n[1:02:20]    Okay.\n");
+        assert_eq!(lines_for_model(&transcript, &[moment], 1..=3), "1 [0:00:03]    Hello everyone.\n2 [1:02:05] >> No way!\n3 [1:02:20]    Okay.\n");
+        assert_eq!(lines_for_model(&transcript, &[], 2..=3), "2 [1:02:05]    No way!\n3 [1:02:20]    Okay.\n");
     }
 }

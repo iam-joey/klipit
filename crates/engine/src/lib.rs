@@ -5,6 +5,7 @@ pub mod intake;
 pub mod model;
 pub mod moments;
 pub mod paths;
+pub mod picks;
 pub mod problem;
 pub mod process;
 pub mod secrets;

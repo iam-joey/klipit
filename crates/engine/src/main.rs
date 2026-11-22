@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 use clipkit_engine::intake;
 use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 use clipkit_engine::moments;
+use clipkit_engine::picks::{self, Category};
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::speech::sources::{self, Kind};
 use clipkit_engine::speech::{self, models, services};
@@ -57,6 +58,32 @@ enum Commands {
         /// A video link, or the path of a video file, with its transcript already made.
         input: String,
         /// The kind of video, which picks the word list: podcast or gaming.
+        #[arg(long = "type")]
+        content_type: Option<String>,
+    },
+    /// Pick, score and title the best clips of a video, with your own language model.
+    Pick {
+        /// A video link, or the path of a video file, with its transcript already made.
+        input: String,
+        /// What to look for, in your own words: "only the funny parts".
+        #[arg(long)]
+        instruction: Option<String>,
+        /// Only these categories, separated by commas: funny, freakout, fail, discovery, first_reaction, hot_take.
+        #[arg(long, value_delimiter = ',')]
+        categories: Vec<String>,
+        /// The shortest and longest clip in seconds, such as 20-60 (the default).
+        #[arg(long)]
+        length: Option<String>,
+        /// How many clips; about one for every five minutes of video, and at least five, when not given.
+        #[arg(long)]
+        count: Option<usize>,
+        /// Look only at the video from this time on, in seconds or as 1:30 or 1:02:05.
+        #[arg(long)]
+        from: Option<String>,
+        /// Look only at the video up to this time.
+        #[arg(long)]
+        to: Option<String>,
+        /// The kind of video: podcast or gaming; worked out from the video when not given.
         #[arg(long = "type")]
         content_type: Option<String>,
     },
@@ -143,6 +170,12 @@ fn run(command: Commands) -> Result<()> {
         Commands::Fetch { input, sections, quality } => fetch(&input, sections.as_deref(), quality),
         Commands::Transcribe { input, model, language, quick } => transcribe(&input, model, language.as_deref(), quick),
         Commands::Moments { input, content_type } => find_moments(&input, content_type.as_deref()),
+        Commands::Pick { input, instruction, categories, length, count, from, to, content_type } => {
+            let length = length.as_deref().map(parse_length).transpose()?;
+            let categories = categories.iter().map(|name| Category::parse(name)).collect::<Result<Vec<_>>>()?;
+            let (from, to) = (from.as_deref().map(parse_time).transpose()?, to.as_deref().map(parse_time).transpose()?);
+            pick(&input, &picks::Options { instruction, categories, length, count, from, to, content_type })
+        }
         Commands::Models { action: None, json } => list_sources(json),
         Commands::Keys { action: KeyAction::Set { service } } => {
             let spec = speech_service(&service)?;
@@ -308,6 +341,70 @@ fn find_moments(input: &str, content_type: Option<&str>) -> Result<()> {
     }
     println!("{}", file.display());
     Ok(())
+}
+
+fn pick(input: &str, options: &picks::Options) -> Result<()> {
+    let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
+    let transcript = speech::saved(&folder)?;
+    let provider = model::default_provider()?;
+    let done = picks::pick(&folder, &manifest.info, &transcript, provider.as_ref(), options)?;
+    let found = &done.picks;
+    let read = match found.windows {
+        1 => "in one request".to_string(),
+        windows => format!("in {windows} windows, ranked together"),
+    };
+    let best = found.best();
+    println!("{} candidate clips from this {} video, read {read}. The best {} are listed.", found.picks.len(), found.content_type(), best.len());
+    for (rank, pick) in best.iter().enumerate() {
+        let risky = if pick.risky { "  RISKY: check before posting" } else { "" };
+        println!("\n{:>2}. {:.1}  {}  {}-{} ({:.0} s, sentences {}-{}){risky}", rank + 1, pick.total, pick.category.label(), moments::clock(pick.start), moments::clock(pick.end), pick.seconds(), pick.first, pick.last);
+        println!("    {}", pick.title);
+        println!("    why: {}", pick.reason);
+        let scores = &pick.scores;
+        println!("    hook {} · moment {} · stands alone {} · energy {} · share {}   punchline: \"{}\"", scores.hook, scores.moment, scores.stands_alone, scores.energy, scores.share, pick.punchline);
+        if let Some(note) = &pick.opening_note {
+            println!("    opening: {note}");
+        }
+    }
+    if found.picks.len() > best.len() {
+        let more = found.picks.len() - best.len();
+        println!("\n{more} more candidate{}, still ranked, {} in the file.", if more == 1 { "" } else { "s" }, if more == 1 { "is" } else { "are" });
+    }
+    let dropped = &found.dropped;
+    println!(
+        "\nChecks threw out {} clips from the model: {} naming sentences that are not there, {} sponsor or intro, {} the wrong length, {} the wrong category, {} overlapping a better clip.",
+        dropped.total(),
+        dropped.invalid,
+        dropped.sponsor,
+        dropped.length,
+        dropped.category,
+        dropped.overlap
+    );
+    if !found.opening_tested() {
+        println!("There are no opening rules for the language \"{}\", so the openings were not tested.", transcript.language);
+    }
+    let (calls, model_seconds) = picks::total_usage(&folder);
+    println!("This run: {} model calls ({:.0} s of model time), {:.0} s in all. This video so far: {calls} calls, {model_seconds:.0} s.", done.calls, done.model_seconds, done.seconds);
+    println!("{}", done.file.display());
+    Ok(())
+}
+
+/// "90", "1:30" or "1:02:05" -> seconds
+fn parse_time(text: &str) -> Result<f64> {
+    let not_a_time = || Problem::new(Code::BadInput, format!("\"{text}\" is not a time such as 90, 1:30 or 1:02:05."));
+    let mut seconds = 0.0;
+    for part in text.trim().split(':') {
+        seconds = seconds * 60.0 + part.trim().parse::<f64>().map_err(|_| not_a_time())?;
+    }
+    Ok(seconds)
+}
+
+/// "20-60" -> (20.0, 60.0)
+fn parse_length(text: &str) -> Result<(f64, f64)> {
+    match parse_ranges(text) {
+        Ok(ranges) if ranges.len() == 1 => Ok(ranges[0]),
+        _ => Err(Problem::new(Code::BadInput, format!("\"{text}\" is not a clip length such as 20-60.")).into()),
+    }
 }
 
 fn list_sources(json: bool) -> Result<()> {

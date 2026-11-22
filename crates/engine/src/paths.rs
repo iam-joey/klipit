@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
 
+use crate::problem::{Code, Problem};
+
 /// The user's home folder.
 pub fn user_home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
@@ -62,4 +64,27 @@ pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
     }
     std::fs::write(partial(path), contents)?;
     finish(path)
+}
+
+/// A data file that ships with the engine and can be replaced by the person
+/// using it: the file called `name` in `home` when there is one, otherwise
+/// `built_in`. A replacement is used as a whole, never merged with the built-in one.
+pub fn setting_text(home: &Path, name: &str, built_in: &str) -> Result<String> {
+    let file = home.join(name);
+    if !file.is_file() {
+        return Ok(built_in.to_string());
+    }
+    std::fs::read_to_string(&file).map_err(|error| unreadable_setting(&file, error.to_string()).into())
+}
+
+/// Like [`setting_text`], for a file that holds JSON.
+pub fn setting<T: DeserializeOwned>(home: &Path, name: &str, built_in: &str) -> Result<T> {
+    let file = home.join(name);
+    let text = setting_text(home, name, built_in)?;
+    // The built-in files are checked by tests, so only a person's own file can fail here.
+    serde_json::from_str(&text).map_err(|error| unreadable_setting(&file, error.to_string()).into())
+}
+
+fn unreadable_setting(file: &Path, reason: String) -> Problem {
+    Problem::new(Code::BadInput, format!("The file {} could not be read.", file.display())).fix("Fix it, or delete it to use the built-in settings.").detail(reason)
 }

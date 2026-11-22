@@ -1,0 +1,9 @@
+{
+  "en": {
+    "never_start_with": ["but", "and"],
+    "needs_a_name": ["he", "she", "they", "it"],
+    "fewest_words": 2,
+    "look_ahead": 4,
+    "hook_penalty": 3
+  }
+}

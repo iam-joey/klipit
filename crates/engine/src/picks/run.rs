@@ -1,0 +1,217 @@
+//! Asking the model: the windows a few at a time, then the ranking of
+//! everything together. Every window that is answered is saved at once, so a
+//! run that stops (the plan's usage limit, a lost connection) loses nothing,
+//! and the next run asks only for the windows that are still missing.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use anyhow::Result;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::checks::{self, Draft, Dropped};
+use super::usage::Meter;
+use super::windows::{self, Window};
+use super::{prompts, Basis, Candidate, ModelBasis, Picks, Scores, Settled};
+use crate::intake::VideoInfo;
+use crate::model::{self, AskOptions, ModelProvider};
+use crate::moments::Moment;
+use crate::paths;
+use crate::problem::{Code, Problem};
+use crate::speech::Transcript;
+
+const ANSWERS_FILE: &str = "pick-answers.json";
+/// How many windows are read at the same time. A few at once is much faster
+/// than one at a time, and not so many that a plan's usage limit is hit sooner.
+const AT_ONCE: usize = 3;
+/// Working out the kind of video is a small request.
+pub const KIND_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// What a run works on.
+pub struct Job<'a> {
+    pub folder: &'a Path,
+    pub home: &'a Path,
+    pub info: &'a VideoInfo,
+    pub transcript: &'a Transcript,
+    pub moments: &'a [Moment],
+    pub settled: Settled,
+    pub provider: &'a dyn ModelProvider,
+    pub meter: &'a Meter,
+}
+
+/// What the model said about one window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Answered {
+    /// Which window of the plan it is.
+    index: usize,
+    clips: Vec<Candidate>,
+}
+
+/// What the model said when it scored the clips of all the windows together.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Ranking {
+    /// The clips it was shown, in the order of its ids.
+    clips: Vec<(usize, usize)>,
+    /// The new scores of each; `None` for a clip it left out.
+    scores: Vec<Option<Scores>>,
+}
+
+/// Everything the model has said about this video so far, saved as it arrives.
+#[derive(Debug, Serialize, Deserialize)]
+struct Answers {
+    made_from: ModelBasis,
+    windows: Vec<Answered>,
+    ranking: Option<Ranking>,
+}
+
+impl Answers {
+    /// The answers saved in `folder`, if they were made from the same things; otherwise none yet.
+    fn load(folder: &Path, made_from: &ModelBasis) -> Self {
+        match paths::read_json::<Self>(&folder.join(ANSWERS_FILE)) {
+            Some(saved) if saved.made_from == *made_from => saved,
+            _ => Self { made_from: made_from.clone(), windows: Vec::new(), ranking: None },
+        }
+    }
+
+    fn save(&self, folder: &Path) -> Result<()> {
+        paths::write_atomic(&folder.join(ANSWERS_FILE), &serde_json::to_string(self)?)
+    }
+}
+
+/// Reads the video, one window at a time, then ranks the clips of all of them together.
+pub fn picks(job: &Job, basis: Basis) -> Result<Picks> {
+    let sentences = &job.transcript.sentences;
+    let plan = windows::plan(sentences, job.settled.from, job.settled.to);
+    if plan.is_empty() {
+        return Err(Problem::new(Code::BadInput, "There is nothing said in the part of the video that was chosen.").fix("Choose a different part of the video.").into());
+    }
+    let answers = Mutex::new(Answers::load(job.folder, &basis.model));
+    read_windows(job, &basis, &plan, &answers)?;
+    let mut answers = answers.into_inner().unwrap();
+
+    answers.windows.sort_by_key(|answered| answered.index);
+    let mut dropped = Dropped::default();
+    let mut drafts = Vec::new();
+    for answered in &answers.windows {
+        drafts.extend(checks::refine(&answered.clips, plan[answered.index].numbers.clone(), sentences, &job.settled, basis.opening.as_ref(), &mut dropped));
+    }
+    let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
+    // Scores from different windows cannot be compared, so one more request scores them together.
+    if plan.len() > 1 && !drafts.is_empty() {
+        rank_together(job, &basis, &mut answers, &mut drafts)?;
+    }
+    let picks = checks::rank(drafts, sentences, &basis.weights);
+    Ok(Picks { windows: plan.len(), picks, dropped, made_from: basis })
+}
+
+/// Asks about every window that has no saved answer, `AT_ONCE` at a time.
+/// When one fails, no new window is started, the ones already running are
+/// finished and saved, and the failure is returned.
+fn read_windows(job: &Job, basis: &Basis, plan: &[Window], answers: &Mutex<Answers>) -> Result<()> {
+    let todo: Vec<usize> = {
+        let answers = answers.lock().unwrap();
+        (0..plan.len()).filter(|index| !answers.windows.iter().any(|answered| answered.index == *index)).collect()
+    };
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let failure: Mutex<Option<anyhow::Error>> = Mutex::new(None);
+    let span = plan[plan.len() - 1].until - plan[0].from;
+
+    std::thread::scope(|scope| {
+        for _ in 0..AT_ONCE.min(todo.len()) {
+            scope.spawn(|| {
+                while !stop.load(Ordering::SeqCst) {
+                    let Some(&index) = todo.get(next.fetch_add(1, Ordering::SeqCst)) else { break };
+                    let window = &plan[index];
+                    let step = format!("window {} of {}", index + 1, plan.len());
+                    let wanted = prompts::asked_for(&job.settled, window.until - window.from, span);
+                    let done = ask_window(job, &basis.model.prompt, window, &step, wanted).and_then(|clips| {
+                        let mut answers = answers.lock().unwrap();
+                        answers.windows.push(Answered { index, clips });
+                        answers.save(job.folder)
+                    });
+                    if let Err(error) = done {
+                        stop.store(true, Ordering::SeqCst);
+                        failure.lock().unwrap().get_or_insert(error);
+                    }
+                }
+            });
+        }
+    });
+
+    match failure.into_inner().unwrap() {
+        Some(error) => Err(stopped(job.provider, error, answers.lock().unwrap().windows.len(), plan.len())),
+        None => Ok(()),
+    }
+}
+
+/// The failure to show when a run stops part-way. A usage limit says what is kept.
+fn stopped(provider: &dyn ModelProvider, error: anyhow::Error, read: usize, total: usize) -> anyhow::Error {
+    let problem = Problem::of(&error);
+    if problem.code != Code::Busy {
+        return error;
+    }
+    Problem::new(Code::Busy, format!("{} stopped taking requests after {read} of {total} parts of the video were read.", provider.label()))
+        .fix("Try again later. The parts already read are saved and will not be read again.")
+        .about(provider.id())
+        .detail(problem.detail.unwrap_or(problem.message))
+        .into()
+}
+
+fn ask_window(job: &Job, system: &str, window: &Window, step: &str, wanted: usize) -> Result<Vec<Candidate>> {
+    let prompt = prompts::window_prompt(job.info, job.transcript, job.moments, &job.settled, window, wanted);
+    let options = AskOptions { system: Some(system.to_string()), ..AskOptions::default() };
+    let reply = model::ask_json(&job.meter.step(job.provider, step), &prompt, &prompts::window_schema(&job.settled), &options)?;
+    Ok(reply_clips(job.provider, &reply)?)
+}
+
+/// The clips in a reply that already matches the schema.
+fn reply_clips<T: DeserializeOwned>(provider: &dyn ModelProvider, reply: &Value) -> Result<Vec<T>, Problem> {
+    let clips = reply.get("clips").cloned().unwrap_or(Value::Null);
+    serde_json::from_value(clips).map_err(|error| Problem::bad_reply(provider.label(), provider.id()).detail(error.to_string()))
+}
+
+/// Replaces the scores of every draft with scores given to all of them in one request.
+/// A draft the model left out keeps its own window's scores.
+fn rank_together(job: &Job, basis: &Basis, answers: &mut Answers, drafts: &mut [Draft]) -> Result<()> {
+    let clips: Vec<(usize, usize)> = drafts.iter().map(|draft| (draft.first, draft.last)).collect();
+    let scores = match &answers.ranking {
+        Some(saved) if saved.clips == clips => saved.scores.clone(),
+        _ => {
+            let scores = ask_ranking(job, &basis.model.prompt, drafts)?;
+            answers.ranking = Some(Ranking { clips, scores: scores.clone() });
+            answers.save(job.folder)?;
+            scores
+        }
+    };
+    for (draft, rescored) in drafts.iter_mut().zip(scores) {
+        if let Some(scores) = rescored {
+            draft.scores = scores;
+        }
+    }
+    Ok(())
+}
+
+fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<Scores>>> {
+    #[derive(Deserialize)]
+    struct Rescored {
+        id: usize,
+        #[serde(flatten)]
+        scores: Scores,
+    }
+    let options = AskOptions { system: Some(system.to_string()), ..AskOptions::default() };
+    let reply = model::ask_json(&job.meter.step(job.provider, "ranking"), &prompts::ranking_prompt(job.transcript, drafts), &prompts::ranking_schema(), &options)?;
+    let rescored: Vec<Rescored> = reply_clips(job.provider, &reply)?;
+    let mut scores = vec![None; drafts.len()];
+    // An id the model made up is ignored.
+    for clip in rescored {
+        if let Some(slot) = clip.id.checked_sub(1).and_then(|index| scores.get_mut(index)) {
+            *slot = Some(clip.scores);
+        }
+    }
+    Ok(scores)
+}

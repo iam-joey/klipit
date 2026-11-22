@@ -17,9 +17,10 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::problem::Problem;
+use crate::problem::{Code, Problem};
 
-pub trait ModelProvider {
+/// `Sync` so that several requests can be in flight on one provider at once.
+pub trait ModelProvider: Sync {
     /// Short stable name used in settings and on the command line.
     fn id(&self) -> &str;
     /// Name shown to the user.
@@ -86,6 +87,20 @@ pub fn providers() -> Vec<Box<dyn ModelProvider>> {
     list
 }
 
+/// The first provider that is ready to use, or a plain problem when none is.
+pub fn default_provider() -> Result<Box<dyn ModelProvider>> {
+    let mut first_problem = None;
+    for provider in providers() {
+        let status = provider.status();
+        if status.ready() {
+            return Ok(provider);
+        }
+        first_problem = first_problem.or(status.problem);
+    }
+    // The first model's own reason (not installed, not signed in) says what to do better than a general one.
+    Err(first_problem.unwrap_or_else(|| Problem::new(Code::NotInstalled, "No language model is ready to use.").fix("Install Claude Code and sign in to it, or set up another model.")).into())
+}
+
 /// The id of the first provider that is ready to use.
 pub fn first_ready(statuses: &[ProviderStatus]) -> Option<&str> {
     statuses.iter().find(|status| status.ready()).map(|status| status.id.as_str())
@@ -119,17 +134,17 @@ pub fn ask_json(provider: &dyn ModelProvider, prompt: &str, schema: &Value, opti
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::cell::RefCell;
+    use std::sync::Mutex;
 
     /// Replies with canned values, in order, and records the prompts it was sent.
     struct Scripted {
-        replies: RefCell<Vec<Value>>,
-        prompts: RefCell<Vec<String>>,
+        replies: Mutex<Vec<Value>>,
+        prompts: Mutex<Vec<String>>,
     }
 
     impl Scripted {
         fn new(replies: Vec<Value>) -> Self {
-            Self { replies: RefCell::new(replies), prompts: RefCell::new(Vec::new()) }
+            Self { replies: Mutex::new(replies), prompts: Mutex::new(Vec::new()) }
         }
     }
 
@@ -144,8 +159,8 @@ mod tests {
             ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
         }
         fn ask_json(&self, prompt: &str, _schema: &Value, _options: &AskOptions) -> Result<Value> {
-            self.prompts.borrow_mut().push(prompt.to_string());
-            Ok(self.replies.borrow_mut().remove(0))
+            self.prompts.lock().unwrap().push(prompt.to_string());
+            Ok(self.replies.lock().unwrap().remove(0))
         }
     }
 
@@ -158,7 +173,7 @@ mod tests {
         let provider = Scripted::new(vec![json!({"line": 2})]);
         let reply = ask_json(&provider, "pick", &schema(), &AskOptions::default()).unwrap();
         assert_eq!(reply, json!({"line": 2}));
-        assert_eq!(provider.prompts.borrow().len(), 1);
+        assert_eq!(provider.prompts.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -166,7 +181,7 @@ mod tests {
         let provider = Scripted::new(vec![json!({"line": "two"}), json!({"line": 2})]);
         let reply = ask_json(&provider, "pick", &schema(), &AskOptions::default()).unwrap();
         assert_eq!(reply, json!({"line": 2}));
-        let prompts = provider.prompts.borrow();
+        let prompts = provider.prompts.lock().unwrap();
         assert_eq!(prompts.len(), 2);
         assert!(prompts[1].contains("rejected") && prompts[1].contains("line"), "{}", prompts[1]);
     }
