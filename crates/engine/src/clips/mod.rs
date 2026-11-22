@@ -1,0 +1,592 @@
+//! Clip files: one small file per clip that says everything about it.
+//!
+//! A clip file points into the source video: which parts of it are kept, what
+//! is said in them, the hook title, how it is laid out and captioned, and the
+//! scorecard from picking. Making a clip never makes a video, and editing a
+//! clip never touches one: later phases read this file to draw the picture,
+//! and the editor changes it. Every change is a step recorded on the file, so
+//! that it can be undone.
+//!
+//! Layouts, crops, caption styles and sounds are built in later phases. Their
+//! places are here already, with plain defaults ("auto", "house", no cues), so
+//! that filling them in does not change the format. All times are seconds of
+//! the source video.
+
+mod check;
+pub mod cleanup;
+mod edit;
+pub mod prototype;
+mod settings;
+mod upgrade;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::intake::VideoInfo;
+use crate::paths;
+use crate::picks::{Category, Pick, Scores};
+use crate::problem::{Code, Problem};
+use crate::speech::{plain, Transcript, Word};
+pub use check::check;
+pub use edit::{Change, Session, Step};
+pub use settings::{star, Rules};
+pub use upgrade::{upgrade, Upgrade};
+
+/// The version of the format that is written today. A file with a lower
+/// number is upgraded when it is opened; one with a higher number was made by
+/// a newer Clipkit and is refused.
+pub const VERSION: u32 = 1;
+/// The folder of a video's work folder that holds its clip files.
+pub const CLIPS_FOLDER: &str = "clips";
+
+/// A stretch of the source video.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Span {
+    pub start: f64,
+    pub end: f64,
+}
+
+impl Span {
+    pub fn seconds(&self) -> f64 {
+        self.end - self.start
+    }
+}
+
+/// Why a stretch was taken out of the clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CutReason {
+    /// A silence longer than the setting.
+    Pause,
+    /// "um", "uh" and the like.
+    Filler,
+    /// Cut by a person, not by the rules.
+    Hand,
+}
+
+/// How the jump in the picture at a cut is hidden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hide {
+    /// With a small change of zoom across the cut. Every cut starts like this.
+    Zoom,
+    /// By putting the cut on a camera change. Set when a later phase has found one close by.
+    Camera,
+}
+
+/// A place where the picture jumps: `cuts[i]` sits between `kept[i]` and `kept[i + 1]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cut {
+    pub reason: CutReason,
+    /// The cut may be moved anywhere in the silence between these two times
+    /// without clipping a word: the end of the word before it and the start
+    /// of the word after it. `kept[i].end` may go no earlier than `earliest`
+    /// and `kept[i + 1].start` no later than `latest`, which is the room a
+    /// later phase has to put the cut on a camera change.
+    pub earliest: f64,
+    pub latest: f64,
+    pub hide: Hide,
+}
+
+/// What was done to the caption of one word.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Fix {
+    /// The caption says this instead of the word.
+    Text {
+        text: String,
+        /// Set when it was starred because it is a swear word, not changed by a person.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        starred: bool,
+    },
+    /// The word is left out of the captions. The sound is not changed.
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipWord {
+    /// The word as the transcript has it.
+    pub text: String,
+    pub start: f64,
+    pub end: f64,
+    pub confidence: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Fix>,
+}
+
+/// The title shown over the start of the clip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hook {
+    /// The title as written on the screen, one entry for each line.
+    pub lines: Vec<String>,
+    /// Which words are highlighted: their numbers, counted from 0 over all the lines.
+    pub highlight: Vec<usize>,
+}
+
+/// A rectangle of the source picture, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// How one part of the clip is shown. It holds from `start` until the next part starts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    pub start: f64,
+    /// "auto" until a later phase chooses.
+    pub layout: String,
+    /// The pieces of the source picture this layout shows, by name: "picture",
+    /// or "face", "game" and "chip". Empty until a later phase decides.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub crop: BTreeMap<String, Rect>,
+    /// Who is talking, when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Captions {
+    /// "house" until a later phase offers others.
+    pub style: String,
+    /// Words the style makes stand out.
+    pub keywords: Vec<String>,
+}
+
+/// A change of zoom: from `at` the picture is zoomed by `zoom` (1.0 is none).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Zoom {
+    pub at: f64,
+    pub zoom: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SoundCue {
+    pub at: f64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sounds {
+    /// Whether the sound step may add cues of its own.
+    pub auto: bool,
+    pub cues: Vec<SoundCue>,
+}
+
+/// What picking said about the clip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scorecard {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<Category>,
+    /// The five scores, when they are known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scores: Option<Scores>,
+    /// Out of 10.
+    pub total: f32,
+    pub reason: String,
+    /// The words where the laugh or the payoff lands.
+    pub punchline: String,
+    /// A person should look before posting: a slur, or something a platform could take down.
+    pub risky: bool,
+    /// What was wrong with the opening and what was done about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_note: Option<String>,
+}
+
+/// The video a clip comes from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Video {
+    /// The name of its work folder.
+    pub key: String,
+    /// The link, or the file's full path.
+    pub origin: String,
+    pub title: String,
+    pub duration: f64,
+    pub width: u32,
+    pub height: u32,
+    pub language: String,
+    /// The speech model that wrote the transcript the words come from.
+    pub transcript: String,
+}
+
+impl Video {
+    fn new(info: &VideoInfo, transcript: &Transcript) -> Self {
+        Self {
+            key: info.key.clone(),
+            origin: info.origin.clone(),
+            title: info.title.clone(),
+            duration: info.duration,
+            width: info.width,
+            height: info.height,
+            language: transcript.language.clone(),
+            transcript: transcript.model.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipFile {
+    pub version: u32,
+    pub id: String,
+    pub video: Video,
+    /// The parts of the source that stay, in order. What lies between two of them is cut.
+    pub kept: Vec<Span>,
+    /// One for each place where two kept parts meet.
+    pub cuts: Vec<Cut>,
+    /// Every word said from the start of the clip's first sentence to the end
+    /// of its last, also those in cut parts, so that a cut can be undone.
+    pub words: Vec<ClipWord>,
+    pub hook: Hook,
+    /// At least one. Each holds until the next starts.
+    pub parts: Vec<Part>,
+    /// What each layout needs besides its crops, by layout name. Empty until a later phase fills it.
+    pub layout_settings: BTreeMap<String, BTreeMap<String, Value>>,
+    pub captions: Captions,
+    pub zooms: Vec<Zoom>,
+    pub sounds: Sounds,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scorecard: Option<Scorecard>,
+    /// Every change made since the clip was made, oldest first.
+    pub steps: Vec<Step>,
+}
+
+impl ClipFile {
+    /// How long the clip runs once everything cut is taken out.
+    pub fn seconds(&self) -> f64 {
+        self.kept.iter().map(Span::seconds).sum()
+    }
+
+    pub fn edited(&self) -> bool {
+        !self.steps.is_empty()
+    }
+}
+
+/// The clip file at `path`, upgraded to the current version and checked.
+pub fn load(path: &Path) -> Result<ClipFile> {
+    let broken = |reason: String| -> anyhow::Error { check::broken_problem(Some(path), &reason).into() };
+    let text = std::fs::read_to_string(path).map_err(|error| Problem::new(Code::BadFile, format!("The clip file {} could not be read.", path.display())).detail(error.to_string()))?;
+    let value: Value = serde_json::from_str(&text).map_err(|error| broken(format!("it is not valid JSON ({error})")))?;
+    let clip: ClipFile = serde_json::from_value(upgrade(value)?).map_err(|error| broken(format!("it does not say what a clip file must ({error})")))?;
+    match check::broken(&clip) {
+        Some(reason) => Err(broken(reason)),
+        None => Ok(clip),
+    }
+}
+
+/// Checks `clip` and saves it as `path`, as it will be read back.
+pub fn save(path: &Path, clip: &ClipFile) -> Result<()> {
+    check(clip)?;
+    paths::write_atomic(path, &(serde_json::to_string_pretty(clip)? + "\n"))
+}
+
+/// The text of a word's caption: what a person changed it to, else the word
+/// itself. `None` when the word is left out.
+pub fn caption(word: &ClipWord) -> Option<&str> {
+    match &word.fix {
+        Some(Fix::Text { text, .. }) => Some(text),
+        Some(Fix::Removed) => None,
+        None => Some(&word.text),
+    }
+}
+
+/// The words of a clip with their fixes. `changed` maps the position of a word
+/// to what its caption should say instead ("" to leave it out). Swear words
+/// are starred unless a person already gave them a caption of their own,
+/// and a swear a person wrote is starred too, as it would be on screen.
+pub(crate) fn clip_words(words: &[Word], changed: &BTreeMap<usize, String>, swears: Option<&[String]>) -> Vec<ClipWord> {
+    words
+        .iter()
+        .enumerate()
+        .map(|(index, word)| {
+            let fix = match changed.get(&index) {
+                Some(text) if text.is_empty() => Some(Fix::Removed),
+                Some(text) => Some(starred(swears, text).unwrap_or_else(|| Fix::Text { text: text.clone(), starred: false })),
+                None => starred(swears, &word.text),
+            };
+            ClipWord { text: word.text.clone(), start: word.start, end: word.end, confidence: word.confidence, fix }
+        })
+        .collect()
+}
+
+fn starred(swears: Option<&[String]>, text: &str) -> Option<Fix> {
+    star(swears?, text).map(|text| Fix::Text { text, starred: true })
+}
+
+/// What `from_pick` made, and how long the clip was before the cuts in its middle.
+pub struct Drafted {
+    pub clip: ClipFile,
+    /// From the start of the first sentence to the end of the last, with the margins.
+    pub uncut_seconds: f64,
+}
+
+/// The clip file for `pick`, which has number `rank` in the list of picks.
+pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transcript, rules: &Rules) -> Result<Drafted> {
+    let sentences = &transcript.sentences;
+    if pick.first == 0 || pick.first > pick.last || pick.last > sentences.len() {
+        return Err(Problem::new(Code::BadInput, format!("The pick \"{}\" names sentences that are not in the transcript.", pick.title)).fix("Pick the clips again.").into());
+    }
+    let cleaned = cleanup::clean(transcript, pick.first, pick.last, info.duration, rules);
+    let first_word = sentences[pick.first - 1].first_word;
+    let last = &sentences[pick.last - 1];
+    let words = clip_words(&transcript.words[first_word..last.first_word + last.word_count], &BTreeMap::new(), rules.swears.as_deref());
+    let clip = ClipFile {
+        version: VERSION,
+        id: format!("{rank}-{}", slug(&pick.title)),
+        video: Video::new(info, transcript),
+        parts: vec![Part { start: cleaned.kept[0].start, layout: "auto".into(), crop: BTreeMap::new(), speaker: None }],
+        kept: cleaned.kept,
+        cuts: cleaned.cuts,
+        words,
+        hook: Hook { lines: vec![pick.title.clone()], highlight: Vec::new() },
+        layout_settings: BTreeMap::new(),
+        captions: Captions { style: "house".into(), keywords: Vec::new() },
+        zooms: Vec::new(),
+        sounds: Sounds { auto: false, cues: Vec::new() },
+        scorecard: Some(Scorecard {
+            category: Some(pick.category),
+            scores: Some(pick.scores),
+            total: pick.total,
+            reason: pick.reason.clone(),
+            punchline: pick.punchline.clone(),
+            risky: pick.risky,
+            opening_note: pick.opening_note.clone(),
+        }),
+        steps: Vec::new(),
+    };
+    Ok(Drafted { clip, uncut_seconds: cleaned.before.seconds() })
+}
+
+/// The first words of a title as a file name: "Kai waited 13 years!" -> "kai-waited-13-years"
+fn slug(title: &str) -> String {
+    let words: Vec<String> = title.split_whitespace().map(plain).filter(|word| !word.is_empty()).take(6).collect();
+    if words.is_empty() {
+        "clip".to_string()
+    } else {
+        words.join("-")
+    }
+}
+
+/// What making the clip files of a video came to, for each clip.
+#[derive(Debug)]
+pub struct Summary {
+    pub id: String,
+    pub title: String,
+    pub file: PathBuf,
+    /// The clip before its pauses and fillers were cut, and after, in seconds.
+    pub before: f64,
+    pub after: f64,
+    pub pauses: usize,
+    pub fillers: usize,
+    /// A clip file a person has already edited is left as it is.
+    pub kept_edits: bool,
+}
+
+/// What `make` did, and what was missing for it to do more.
+#[derive(Debug)]
+pub struct Made {
+    pub folder: PathBuf,
+    pub clips: Vec<Summary>,
+    pub rules: Rules,
+}
+
+/// Makes a clip file for each of `picks`, best first, for the video in
+/// `folder`, in its clips folder. `home` holds any settings files that replace
+/// the built-in ones. A clip file that a person has edited since it was made
+/// is left alone, so making the clips again never throws an edit away.
+pub fn make(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, picks: &[Pick]) -> Result<Made> {
+    let rules = Rules::load(home, &transcript.language)?;
+    let clips_folder = folder.join(CLIPS_FOLDER);
+    let mut clips = Vec::new();
+    for (index, pick) in picks.iter().enumerate() {
+        let made = from_pick(index + 1, pick, info, transcript, &rules)?;
+        let file = clips_folder.join(format!("{}.json", made.clip.id));
+        let kept_edits = load(&file).is_ok_and(|saved| saved.edited());
+        if !kept_edits {
+            save(&file, &made.clip)?;
+        }
+        let count = |reason| made.clip.cuts.iter().filter(|cut| cut.reason == reason).count();
+        clips.push(Summary {
+            id: made.clip.id.clone(),
+            title: pick.title.clone(),
+            file,
+            before: made.uncut_seconds,
+            after: made.clip.seconds(),
+            pauses: count(CutReason::Pause),
+            fillers: count(CutReason::Filler),
+            kept_edits,
+        });
+    }
+    Ok(Made { folder: clips_folder, clips, rules })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::intake::Kind;
+    use crate::process::scratch;
+    use crate::speech::Sentence;
+
+    pub(super) fn info() -> VideoInfo {
+        VideoInfo {
+            key: "youtube-test".into(),
+            kind: Kind::Link,
+            origin: "https://example.com/watch".into(),
+            title: "Kai plays".into(),
+            channel: None,
+            duration: 100.0,
+            width: 1920,
+            height: 1080,
+            fps: 30.0,
+            chapters: Vec::new(),
+            has_captions: false,
+            language: Some("en".into()),
+        }
+    }
+
+    /// Two sentences with a filler, a swear and a long pause in them.
+    pub(super) fn transcript() -> Transcript {
+        let said = [("Well,", 10.0, 10.3), ("um", 10.5, 10.8), ("that", 11.0, 11.3), ("was", 11.3, 11.5), ("fucking", 11.5, 12.0), ("wild.", 12.0, 12.5), ("Then", 15.0, 15.3), ("it", 15.3, 15.4), ("ended.", 15.4, 16.0)];
+        let words: Vec<Word> = said.iter().map(|&(text, start, end)| Word { text: text.into(), start, end, confidence: 0.9 }).collect();
+        let sentences = vec![
+            Sentence { text: "Well, um that was fucking wild.".into(), start: 10.0, end: 12.5, first_word: 0, word_count: 6 },
+            Sentence { text: "Then it ended.".into(), start: 15.0, end: 16.0, first_word: 6, word_count: 3 },
+        ];
+        Transcript { language: "en".into(), model: "test".into(), words, sentences }
+    }
+
+    pub(super) fn pick() -> Pick {
+        Pick {
+            first: 1,
+            last: 2,
+            start: 10.0,
+            end: 16.0,
+            category: Category::Funny,
+            scores: Scores { hook: 8, moment: 7, stands_alone: 7, energy: 9, share: 8 },
+            total: 7.8,
+            title: "That was wild, honestly!".into(),
+            reason: "It is funny.".into(),
+            punchline: "wild".into(),
+            risky: true,
+            opening_note: None,
+        }
+    }
+
+    /// The built-in rules: there is no settings file where this looks.
+    pub(super) fn rules() -> Rules {
+        Rules::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"), "en").unwrap()
+    }
+
+    pub(super) fn made() -> ClipFile {
+        from_pick(3, &pick(), &info(), &transcript(), &rules()).unwrap().clip
+    }
+
+    #[test]
+    fn a_pick_becomes_a_clip_file_with_everything_phase_five_decides() {
+        let clip = made();
+        assert_eq!((clip.version, clip.id.as_str()), (1, "3-that-was-wild-honestly"));
+        // The filler and the long pause are cut, with margins left either side.
+        let spans: Vec<(f64, f64)> = clip.kept.iter().map(|span| ((span.start * 100.0).round() / 100.0, (span.end * 100.0).round() / 100.0)).collect();
+        assert_eq!(spans, [(9.88, 10.42), (10.88, 12.62), (14.88, 16.12)]);
+        assert_eq!(clip.cuts.iter().map(|cut| cut.reason).collect::<Vec<_>>(), [CutReason::Filler, CutReason::Pause]);
+        assert!(clip.cuts.iter().all(|cut| cut.hide == Hide::Zoom));
+        // Every word stays in the list, and the swear is starred in the caption only.
+        assert_eq!(clip.words.len(), 9);
+        assert_eq!(caption(&clip.words[4]), Some("f***ing"));
+        assert_eq!(clip.words[4].text, "fucking");
+        assert_eq!(caption(&clip.words[0]), Some("Well,"));
+        // The defaults later phases will fill in.
+        assert_eq!((clip.parts.len(), clip.parts[0].layout.as_str(), clip.captions.style.as_str()), (1, "auto", "house"));
+        assert!(clip.sounds.cues.is_empty() && clip.zooms.is_empty() && clip.steps.is_empty());
+        let card = clip.scorecard.unwrap();
+        assert_eq!((card.total, card.punchline.as_str(), card.risky), (7.8, "wild", true));
+        assert!(check(&made()).is_ok());
+    }
+
+    #[test]
+    fn a_clip_file_is_saved_and_read_back_exactly() {
+        let folder = scratch("clips-roundtrip");
+        let (path, clip) = (folder.join("clip.json"), made());
+        save(&path, &clip).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.ends_with("}\n") && text.contains("\"version\": 1"));
+        let again = load(&path).unwrap();
+        assert_eq!(again, clip);
+        save(&path, &again).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn making_the_clips_again_leaves_a_clip_a_person_has_edited() {
+        let (home, folder) = (scratch("clips-make-home"), scratch("clips-make-folder"));
+        let picks = [pick()];
+        let first = make(&home, &folder, &info(), &transcript(), &picks).unwrap();
+        let summary = &first.clips[0];
+        assert_eq!((summary.id.as_str(), summary.pauses, summary.fillers, summary.kept_edits), ("1-that-was-wild-honestly", 1, 1, false));
+        // 6.24 s of sentences and margins before; the filler's 0.46 s and the pause's 2.26 s are cut after.
+        assert!((summary.before - 6.24).abs() < 1e-9 && (summary.after - 3.52).abs() < 1e-9, "{summary:?}");
+        assert!(summary.file.starts_with(folder.join(CLIPS_FOLDER)));
+
+        // Untouched, it is made again from the current settings.
+        std::fs::write(home.join("clip-settings.json"), r#"{"longest_pause": 5.0, "margin": 0.12}"#).unwrap();
+        assert_eq!(make(&home, &folder, &info(), &transcript(), &picks).unwrap().clips[0].pauses, 0);
+        assert_eq!(load(&summary.file).unwrap().cuts.len(), 1);
+
+        // Edited, it is left as the person made it.
+        let mut session = Session::new(load(&summary.file).unwrap());
+        session.edit(vec![("/captions/style".into(), Some(Value::from("bold")))]).unwrap();
+        save(&summary.file, &session.clip).unwrap();
+        std::fs::remove_file(home.join("clip-settings.json")).unwrap();
+        let again = make(&home, &folder, &info(), &transcript(), &picks).unwrap();
+        assert!(again.clips[0].kept_edits);
+        assert_eq!(load(&summary.file).unwrap().captions.style, "bold");
+    }
+
+    #[test]
+    fn a_title_becomes_a_short_file_name() {
+        assert_eq!(slug("Kai waited 13 years\nfor this moment — really"), "kai-waited-13-years-for-this");
+        assert_eq!(slug("!!!"), "clip");
+    }
+
+    #[test]
+    fn a_pick_that_names_missing_sentences_is_a_plain_problem() {
+        let mut pick = pick();
+        pick.last = 7;
+        let rules = Rules::load(&scratch("clips-bad-pick"), "en").unwrap();
+        let error = from_pick(1, &pick, &info(), &transcript(), &rules).err().unwrap();
+        assert_eq!(Problem::of(&error).code, Code::BadInput);
+    }
+
+    #[test]
+    fn a_broken_file_is_refused_with_its_name_and_a_reason() {
+        let folder = scratch("clips-broken");
+        let path = folder.join("broken.json");
+        let mut value = serde_json::to_value(made()).unwrap();
+        value["kept"][1]["end"] = Value::from(5.0);
+        std::fs::write(&path, value.to_string()).unwrap();
+        let problem = Problem::of(&load(&path).unwrap_err());
+        assert_eq!(problem.code, Code::BadFile);
+        assert!(problem.message.contains("broken.json") && problem.message.contains("kept part 2 ends before it starts"), "{}", problem.message);
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(Problem::of(&load(&path).unwrap_err()).code, Code::BadFile);
+        assert_eq!(Problem::of(&load(&folder.join("missing.json")).unwrap_err()).code, Code::BadFile);
+    }
+}

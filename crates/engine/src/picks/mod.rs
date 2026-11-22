@@ -218,6 +218,12 @@ struct Identity {
 }
 
 impl Identity {
+    /// Whether `transcript` is the one this was made from.
+    fn is_of(&self, transcript: &Transcript) -> bool {
+        (self.transcript_model.as_str(), self.transcript_words, self.transcript_sentences, self.language.as_str())
+            == (transcript.model.as_str(), transcript.words.len(), transcript.sentences.len(), transcript.language.as_str())
+    }
+
     fn new(info: &VideoInfo, transcript: &Transcript) -> Self {
         Self {
             transcript_model: transcript.model.clone(),
@@ -294,6 +300,16 @@ pub struct Finished {
     pub model_seconds: f64,
     /// How long the run took.
     pub seconds: f64,
+}
+
+/// The picks saved for the video in `folder`, once they are known to be of
+/// `transcript`: the sentence numbers in them mean nothing against another one.
+pub fn saved(folder: &Path, transcript: &Transcript) -> Result<Picks> {
+    let picks: Picks = paths::read_json(&folder.join(PICKS_FILE)).ok_or_else(|| Problem::new(Code::NoPicks, "This video has no picks yet.").fix("Pick the clips first."))?;
+    if !picks.made_from.model.video.is_of(transcript) {
+        return Err(Problem::new(Code::NoPicks, "The saved picks were made from a different transcript than this video has now.").fix("Pick the clips again.").into());
+    }
+    Ok(picks)
 }
 
 /// How many requests the video in `folder` has cost over all its runs, and how long the model took.
@@ -573,6 +589,17 @@ mod tests {
         let options = Options { instruction: Some("only the funny parts".into()), ..Options::default() };
         assert_eq!(picked(&folder, &home, 6, &model, &options).unwrap().1, 1);
         assert_eq!(picked(&folder, &home, 6, &model, &options).unwrap().1, 0);
+    }
+
+    #[test]
+    fn saved_picks_are_only_handed_out_for_the_transcript_they_were_made_from() {
+        let (home, folder) = (scratch("picks-home-saved"), scratch("picks-folder-saved"));
+        assert_eq!(Problem::of(&saved(&folder, &talk(6)).unwrap_err()).code, Code::NoPicks);
+        let (picks, _) = picked(&folder, &home, 6, &Fake::default(), &Options::default()).unwrap();
+        assert_eq!(saved(&folder, &talk(6)).unwrap(), picks);
+        let problem = Problem::of(&saved(&folder, &talk(7)).unwrap_err());
+        assert_eq!(problem.code, Code::NoPicks);
+        assert!(problem.message.contains("different transcript"), "{}", problem.message);
     }
 
     #[test]

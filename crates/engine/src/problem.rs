@@ -50,6 +50,8 @@ pub enum Code {
     NoSpeech,
     /// A step that works from the transcript was asked for before there is one.
     NoTranscript,
+    /// Clips were asked for before there are saved picks that fit the transcript.
+    NoPicks,
     /// Something the person typed or chose cannot be used.
     BadInput,
     /// Anything else. The message says what is known.

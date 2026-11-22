@@ -3,9 +3,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
+use clipkit_engine::clips;
 use clipkit_engine::intake;
 use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 use clipkit_engine::moments;
+use clipkit_engine::paths;
 use clipkit_engine::picks::{self, Category};
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::speech::sources::{self, Kind};
@@ -86,6 +88,11 @@ enum Commands {
         /// The kind of video: podcast or gaming; worked out from the video when not given.
         #[arg(long = "type")]
         content_type: Option<String>,
+    },
+    /// Make a clip file for each of the best saved picks of a video, with its long pauses and fillers cut.
+    Clips {
+        /// A video link, or the path of a video file, with its transcript and picks already made.
+        input: String,
     },
     /// List the speech models and cloud speech services, or download or remove a model.
     Models {
@@ -176,6 +183,7 @@ fn run(command: Commands) -> Result<()> {
             let (from, to) = (from.as_deref().map(parse_time).transpose()?, to.as_deref().map(parse_time).transpose()?);
             pick(&input, &picks::Options { instruction, categories, length, count, from, to, content_type })
         }
+        Commands::Clips { input } => make_clips(&input),
         Commands::Models { action: None, json } => list_sources(json),
         Commands::Keys { action: KeyAction::Set { service } } => {
             let spec = speech_service(&service)?;
@@ -386,6 +394,27 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
     let (calls, model_seconds) = picks::total_usage(&folder);
     println!("This run: {} model calls ({:.0} s of model time), {:.0} s in all. This video so far: {calls} calls, {model_seconds:.0} s.", done.calls, done.model_seconds, done.seconds);
     println!("{}", done.file.display());
+    Ok(())
+}
+
+fn make_clips(input: &str) -> Result<()> {
+    let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
+    let transcript = speech::saved(&folder)?;
+    // No saved picks is a plain problem here: the model is never asked from this command.
+    let found = picks::saved(&folder, &transcript)?;
+    let made = clips::make(&paths::home(), &folder, &manifest.info, &transcript, found.best())?;
+    println!("{} clip files, one for each of the best {} of {} picks:", made.clips.len(), made.clips.len(), found.picks.len());
+    for clip in &made.clips {
+        let kept = if clip.kept_edits { "  (already edited, left as it is)" } else { "" };
+        println!("{:48} \"{}\"  {:.1} s -> {:.1} s  ({} pauses, {} fillers cut){kept}", clip.id, clip.title, clip.before, clip.after, clip.pauses, clip.fillers);
+    }
+    if made.rules.fillers.is_none() {
+        println!("There is no filler list for the language \"{}\", so only pauses were cut.", transcript.language);
+    }
+    if made.rules.swears.is_none() {
+        println!("There is no swear list for the language \"{}\", so no captions were starred.", transcript.language);
+    }
+    println!("{}", made.folder.display());
     Ok(())
 }
 
