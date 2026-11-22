@@ -30,6 +30,9 @@ pub enum Code {
     NotDownloaded,
     NotSignedIn,
     NoKey,
+    /// No cloud key is saved and no local model is downloaded, so there is
+    /// nothing to turn speech into words with.
+    NoSpeechSource,
     KeyRefused,
     /// The account behind the key has run out of credit.
     NoCredit,
@@ -103,6 +106,11 @@ impl Problem {
     /// There is nothing said to work from. `message` says in what way.
     pub fn no_speech(message: &str) -> Self {
         Self::new(Code::NoSpeech, message).fix("Clipkit picks clips from what is said, so it needs a video with talking in it.")
+    }
+
+    /// A model that runs on this Mac has not been downloaded yet.
+    pub fn not_downloaded(label: &str, id: &str) -> Self {
+        Self::new(Code::NotDownloaded, format!("The speech model \"{label}\" is not downloaded yet.")).fix("Download it first.").about(id)
     }
 
     // What can go wrong with any outside service. `label` is the service's

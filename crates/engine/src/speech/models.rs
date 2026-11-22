@@ -22,7 +22,6 @@ pub struct ModelSpec {
 }
 
 const SOURCE: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
-pub const DEFAULT: &str = "whisper-turbo-compressed";
 
 /// One model for now. Others are added here once they have been compared.
 pub const CATALOGUE: &[ModelSpec] = &[
@@ -32,7 +31,7 @@ pub const CATALOGUE: &[ModelSpec] = &[
         file: "ggml-large-v3-turbo-q5_0.bin",
         approx_mb: 574,
         timing_preset: "large.v3.turbo",
-        good_for: "The default. English and about 100 other languages",
+        good_for: "English and about 100 other languages",
     },
 ];
 
@@ -83,8 +82,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_model_is_in_the_catalogue() {
-        assert_eq!(find(DEFAULT).unwrap().file, "ggml-large-v3-turbo-q5_0.bin");
+    fn a_model_is_found_by_its_id() {
+        assert_eq!(find("whisper-turbo-compressed").unwrap().file, "ggml-large-v3-turbo-q5_0.bin");
         assert!(find("nope").is_none());
     }
 }

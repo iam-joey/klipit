@@ -9,6 +9,7 @@ pub mod captions;
 pub mod deepgram;
 pub mod models;
 pub mod services;
+pub mod sources;
 pub mod whisper_cpp;
 
 use std::path::{Path, PathBuf};

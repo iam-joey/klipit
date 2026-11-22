@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 use clipkit_engine::intake;
 use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 use clipkit_engine::problem::{Code, Problem};
+use clipkit_engine::speech::sources::{self, Kind};
 use clipkit_engine::speech::{self, models, services};
 
 #[derive(Parser)]
@@ -38,9 +39,10 @@ enum Commands {
     Transcribe {
         /// A video link, or the path of a video file.
         input: String,
-        /// Which speech model or cloud service to use, by the name `clipkit models` shows.
-        #[arg(long, default_value = models::DEFAULT)]
-        model: String,
+        /// Which speech model or cloud service to use, by the name `clipkit models`
+        /// shows; a cloud service with a saved key, else a downloaded model, when not given.
+        #[arg(long)]
+        model: Option<String>,
         /// The spoken language as a two-letter code, such as en or hi; detected when not given.
         #[arg(long)]
         language: Option<String>,
@@ -53,6 +55,9 @@ enum Commands {
     Models {
         #[command(subcommand)]
         action: Option<ModelAction>,
+        /// Print the list as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Save, check or remove your own key for a cloud speech service.
     Keys {
@@ -127,18 +132,8 @@ fn run(command: Commands) -> Result<()> {
     match command {
         Commands::Doctor { json } => doctor(json),
         Commands::Fetch { input, sections, quality } => fetch(&input, sections.as_deref(), quality),
-        Commands::Transcribe { input, model, language, quick } => transcribe(&input, &model, language.as_deref(), quick),
-        Commands::Models { action: None } => {
-            for spec in models::CATALOGUE {
-                let state = if spec.installed() { "downloaded" } else { "not downloaded" };
-                println!("{:26} {:>5} MB  {state:14}  {}. {}", spec.id, spec.approx_mb, spec.label, spec.good_for);
-            }
-            for spec in services::CATALOGUE {
-                let state = if spec.key().is_some() { "key saved" } else { "no key" };
-                println!("{:26} {:>8}  {state:14}  {}. {}", spec.id, "cloud", spec.label, spec.good_for);
-            }
-            Ok(())
-        }
+        Commands::Transcribe { input, model, language, quick } => transcribe(&input, model, language.as_deref(), quick),
+        Commands::Models { action: None, json } => list_sources(json),
         Commands::Keys { action: KeyAction::Set { service } } => {
             let spec = speech_service(&service)?;
             eprintln!("Paste the {} key and press Return:", spec.label);
@@ -159,7 +154,7 @@ fn run(command: Commands) -> Result<()> {
             println!("{}", if spec.remove_key()? { format!("Removed the {} key.", spec.label) } else { format!("No {} key was saved.", spec.label) });
             Ok(())
         }
-        Commands::Models { action: Some(ModelAction::Download { id }) } => {
+        Commands::Models { action: Some(ModelAction::Download { id }), .. } => {
             let spec = speech_model(&id)?;
             let mut shown = None;
             let path = spec.download(&mut |done, total| {
@@ -172,7 +167,7 @@ fn run(command: Commands) -> Result<()> {
             println!("{}", path.display());
             Ok(())
         }
-        Commands::Models { action: Some(ModelAction::Remove { id }) } => {
+        Commands::Models { action: Some(ModelAction::Remove { id }), .. } => {
             let spec = speech_model(&id)?;
             println!("{}", if spec.remove()? { format!("Removed {}.", spec.label) } else { format!("{} was not downloaded.", spec.label) });
             Ok(())
@@ -244,21 +239,31 @@ fn speech_service(id: &str) -> Result<&'static services::ServiceSpec> {
     services::find(id).ok_or_else(|| Problem::new(Code::BadInput, format!("There is no cloud speech service called \"{id}\".")).fix(LISTED).into())
 }
 
-fn transcribe(input: &str, model: &str, language: Option<&str>, quick: bool) -> Result<()> {
+fn transcribe(input: &str, model: Option<String>, language: Option<&str>, quick: bool) -> Result<()> {
+    // With no model given, finding that nothing is set up happens before the video is fetched, not after.
+    let model = if quick {
+        None
+    } else {
+        let id = match model.as_deref() {
+            Some(id) => id,
+            None => sources::default_source()?,
+        };
+        Some(speech::open(id).map_err(|error| Problem::of(&error).fix(LISTED))?)
+    };
     let (folder, _) = intake::fetch(input, &mut |_| {})?;
     let started = Instant::now();
-    let (file, transcript) = if quick {
-        speech::from_captions(&folder)?.ok_or_else(|| anyhow!("this video has no captions with word timings; run it again without --quick"))?
-    } else {
-        let model = speech::open(model).map_err(|error| Problem::of(&error).fix(LISTED))?;
-        let mut shown = None;
-        speech::transcribe(&folder, model.as_ref(), language, &mut |done| {
-            let percent = (done * 100.0).round() as u32;
-            if shown != Some(percent) {
-                eprintln!("Transcribing {percent}%");
-                shown = Some(percent);
-            }
-        })?
+    let (file, transcript) = match &model {
+        None => speech::from_captions(&folder)?.ok_or_else(|| anyhow!("this video has no captions with word timings; run it again without --quick"))?,
+        Some(model) => {
+            let mut shown = None;
+            speech::transcribe(&folder, model.as_ref(), language, &mut |done| {
+                let percent = (done * 100.0).round() as u32;
+                if shown != Some(percent) {
+                    eprintln!("Transcribing {percent}%");
+                    shown = Some(percent);
+                }
+            })?
+        }
     };
     let doubtful = transcript.words.iter().filter(|word| word.doubtful()).count();
     eprintln!(
@@ -270,6 +275,30 @@ fn transcribe(input: &str, model: &str, language: Option<&str>, quick: bool) -> 
         started.elapsed().as_secs_f64()
     );
     println!("{}", file.display());
+    Ok(())
+}
+
+fn list_sources(json: bool) -> Result<()> {
+    let sources = sources::list();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&sources)?);
+        return Ok(());
+    }
+    for source in &sources {
+        let size = source.approx_mb.map_or("cloud".to_string(), |mb| format!("{mb} MB"));
+        let state = match (source.kind, source.ready) {
+            (Kind::Cloud, true) => "key saved",
+            (Kind::Cloud, false) => "no key",
+            (Kind::Local, true) => "downloaded",
+            (Kind::Local, false) => "not downloaded",
+        };
+        let mark = if source.is_default { '*' } else { ' ' };
+        println!("{mark} {:26} {size:>8}  {state:14}  {}. {}", source.id, source.label, source.good_for);
+    }
+    match sources.iter().find(|source| source.is_default) {
+        Some(source) => println!("Clipkit will use {} (*).", source.id),
+        None => println!("{}", sources::no_source()),
+    }
     Ok(())
 }
 

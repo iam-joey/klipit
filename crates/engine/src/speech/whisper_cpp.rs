@@ -58,7 +58,7 @@ impl WhisperCpp {
 
     fn command(&self, audio: &Path) -> Result<Command> {
         if !self.spec.installed() {
-            return Err(Problem::new(Code::NotDownloaded, format!("The speech model \"{}\" is not downloaded yet.", self.spec.label)).fix("Download it first.").about(self.spec.id).into());
+            return Err(Problem::not_downloaded(self.spec.label, self.spec.id).into());
         }
         let program = find_binary(PROGRAM).ok_or_else(|| Problem::not_installed(&format!("The speech program ({PROGRAM})"), PROGRAM))?;
         let mut command = Command::new(program);
