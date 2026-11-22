@@ -1,0 +1,442 @@
+//! Getting a video into the engine, downloading as little as possible.
+//!
+//! A link first gives up only its sound, which is all the transcript and the
+//! clip picker need. The picture is fetched later, and only for the ranges that
+//! became clips. A local file is read where it is.
+
+pub mod media;
+pub mod ytdlp;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::paths;
+use crate::process::run;
+
+/// Seconds added before and after each requested range, so an edit that
+/// lengthens a clip a little does not need another download.
+pub const SECTION_PADDING: f64 = 10.0;
+/// A download is refused when less than this is free.
+const MIN_FREE_GB: f64 = 2.0;
+/// A sound match below this is not trusted.
+const MIN_MATCH: f32 = 0.6;
+const MATCH_RATE: u32 = 8000;
+/// The small mono copy of a video's sound that the speech model reads.
+const SPEECH_FILE: &str = "speech.wav";
+
+/// A problem the user can act on, worded for them.
+#[derive(Debug, Clone, PartialEq)]
+pub enum IntakeError {
+    /// The site refused the download, taking it for a robot.
+    Blocked { site: String },
+    Private,
+    AgeRestricted,
+    NoInternet,
+    NotAVideo,
+    NotFound(String),
+    NoSpace { free_gb: f64 },
+    Failed(String),
+}
+
+impl fmt::Display for IntakeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Blocked { site } => write!(f, "{site} blocked this download. Drop the video file in instead."),
+            Self::Private => write!(f, "This video is private. Use a public link, or drop the video file in."),
+            Self::AgeRestricted => write!(f, "This video is age-restricted and cannot be downloaded. Drop the video file in instead."),
+            Self::NoInternet => write!(f, "No internet connection. Check it and try again."),
+            Self::NotAVideo => write!(f, "That link is not a video Clipkit can download."),
+            Self::NotFound(input) => write!(f, "\"{input}\" is not a link or a file on this Mac."),
+            Self::NoSpace { free_gb } => write!(f, "Only {free_gb:.1} GB is free on this Mac. Clipkit needs at least {MIN_FREE_GB:.0} GB."),
+            Self::Failed(reason) => write!(f, "The download failed: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for IntakeError {}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    Link(String),
+    File(PathBuf),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Reading the video's title, length and so on.
+    Details,
+    Download,
+    /// Preparing the sound for the transcript.
+    Audio,
+}
+
+/// One step of work, for the front end to show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    pub step: Step,
+    /// Which download this is out of how many, when there are several.
+    pub part: Option<(usize, usize)>,
+    pub percent: Option<f32>,
+    /// Speed and time left, when known.
+    pub detail: String,
+}
+
+impl Progress {
+    pub fn step(step: Step) -> Self {
+        Self { step, part: None, percent: None, detail: String::new() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Link,
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Chapter {
+    pub start: f64,
+    pub end: f64,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VideoInfo {
+    /// Names the video's work folder.
+    pub key: String,
+    pub kind: Kind,
+    /// The link, or the file's full path.
+    pub origin: String,
+    pub title: String,
+    pub channel: Option<String>,
+    pub duration: f64,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub chapters: Vec<Chapter>,
+    pub has_captions: bool,
+    pub language: Option<String>,
+}
+
+/// A stretch of the video's picture and sound that is on disk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Section {
+    /// The stretch of the source this file was fetched to cover.
+    pub start: f64,
+    pub end: f64,
+    pub max_height: u32,
+    /// Relative to the work folder for a download; the full path for a local file.
+    pub file: String,
+    /// The source time at this file's time zero: source time = file time + this.
+    pub source_start: f64,
+    /// How well the file's sound lined up with the full audio, 0 to 1.
+    pub match_score: f32,
+}
+
+/// Everything known about a video and what has been fetched for it. Saved as
+/// `video.json` in the work folder; it is what stops anything downloading twice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Manifest {
+    pub info: VideoInfo,
+    /// The sound as downloaded. Not kept for local files, which hold their own.
+    pub audio: Option<String>,
+    /// The small mono copy the speech model reads.
+    pub speech: String,
+    #[serde(default)]
+    pub sections: Vec<Section>,
+}
+
+/// A way to download from links. yt-dlp is the first; others slot in here.
+pub trait Downloader {
+    fn info(&self, url: &str) -> Result<VideoInfo>;
+    /// Saves only the sound into `folder` and returns the file.
+    fn audio(&self, url: &str, folder: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<PathBuf>;
+    /// Saves one stretch of picture and sound to `dest`, no taller than `max_height`.
+    fn section(&self, url: &str, start: f64, end: f64, max_height: u32, dest: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<()>;
+}
+
+fn downloader_for(_url: &str) -> Box<dyn Downloader> {
+    Box::new(ytdlp::YtDlp)
+}
+
+/// The work-folder name for a video from `site` with that site's `id`.
+pub fn link_key(site: &str, id: &str) -> String {
+    format!("{}-{id}", site.to_lowercase()).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
+pub fn parse_source(input: &str) -> Result<Source> {
+    let input = input.trim();
+    if input.starts_with("http://") || input.starts_with("https://") {
+        return Ok(Source::Link(input.to_string()));
+    }
+    let path = match input.strip_prefix("~/") {
+        Some(rest) => paths::user_home().join(rest),
+        None => PathBuf::from(input),
+    };
+    match path.canonicalize() {
+        Ok(path) if path.is_file() => Ok(Source::File(path)),
+        _ => Err(IntakeError::NotFound(input.to_string()).into()),
+    }
+}
+
+/// Brings a video in: its details and its sound. Returns the work folder.
+pub fn fetch(input: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
+    match parse_source(input)? {
+        Source::File(path) => fetch_file(&path, on_progress),
+        Source::Link(url) => fetch_link(&url, on_progress),
+    }
+}
+
+fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
+    let meta = path.metadata()?;
+    let stamp = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+    let key = format!("file-{:016x}", fnv1a(format!("{}|{}|{stamp}", path.display(), meta.len()).as_bytes()));
+    let folder = paths::videos_dir().join(&key);
+    if let Some(manifest) = load_complete(&folder) {
+        return Ok((folder, manifest));
+    }
+    let probe = media::probe(path)?;
+    if !probe.has_audio {
+        bail!("{} has no sound, so there is nothing to transcribe.", path.display());
+    }
+    std::fs::create_dir_all(&folder)?;
+    on_progress(Progress::step(Step::Audio));
+    media::speech_copy(path, &folder.join(SPEECH_FILE))?;
+    let whole = Section { start: 0.0, end: probe.duration, max_height: probe.height, file: path.display().to_string(), source_start: 0.0, match_score: 1.0 };
+    let manifest = Manifest {
+        info: VideoInfo {
+            key,
+            kind: Kind::File,
+            origin: path.display().to_string(),
+            title: path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default(),
+            channel: None,
+            duration: probe.duration,
+            width: probe.width,
+            height: probe.height,
+            fps: probe.fps,
+            chapters: Vec::new(),
+            has_captions: false,
+            language: None,
+        },
+        audio: None,
+        speech: SPEECH_FILE.into(),
+        sections: if probe.has_video { vec![whole] } else { Vec::new() },
+    };
+    save(&folder, &manifest)?;
+    Ok((folder, manifest))
+}
+
+fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
+    // A link seen before goes straight to its folder, with no request to the site.
+    if let Some(folder) = links().get(url).map(|key| paths::videos_dir().join(key)) {
+        if let Some(manifest) = load_complete(&folder) {
+            return Ok((folder, manifest));
+        }
+    }
+    let downloader = downloader_for(url);
+    on_progress(Progress::step(Step::Details));
+    let info = downloader.info(url)?;
+    let folder = paths::videos_dir().join(&info.key);
+    std::fs::create_dir_all(&folder)?;
+    remember_link(url, &info.key)?;
+    if let Some(manifest) = load_complete(&folder) {
+        return Ok((folder, manifest));
+    }
+    require_space(&folder)?;
+    let audio = downloader.audio(url, &folder, on_progress)?;
+    on_progress(Progress::step(Step::Audio));
+    media::speech_copy(&audio, &folder.join(SPEECH_FILE))?;
+    let manifest = Manifest {
+        info,
+        audio: audio.file_name().map(|name| name.to_string_lossy().into_owned()),
+        speech: SPEECH_FILE.into(),
+        sections: Vec::new(),
+    };
+    save(&folder, &manifest)?;
+    Ok((folder, manifest))
+}
+
+/// Makes sure the picture for `ranges` (source seconds) is on disk, fetching
+/// only what is missing. Returns the updated manifest.
+pub fn fetch_sections(folder: &Path, ranges: &[(f64, f64)], max_height: u32, on_progress: &mut dyn FnMut(Progress)) -> Result<Manifest> {
+    let mut manifest = load(folder).ok_or_else(|| anyhow!("{} has not been fetched yet.", folder.display()))?;
+    if manifest.info.kind == Kind::File {
+        return Ok(manifest); // the file itself is the picture
+    }
+    let audio = folder.join(manifest.audio.as_deref().ok_or_else(|| anyhow!("the audio is missing"))?);
+    let downloader = downloader_for(&manifest.info.origin);
+    let planned = plan_ranges(ranges, SECTION_PADDING, manifest.info.duration);
+    std::fs::create_dir_all(folder.join("sections"))?;
+    for (index, (start, end)) in planned.iter().copied().enumerate() {
+        let covered = manifest.sections.iter().any(|section| {
+            section.max_height >= max_height && section.start <= start + 0.001 && section.end >= end - 0.001 && folder.join(&section.file).is_file()
+        });
+        if covered {
+            continue;
+        }
+        require_space(folder)?;
+        let name = format!("sections/{:08}-{:08}-{max_height}.mp4", (start * 1000.0).round() as u64, (end * 1000.0).round() as u64);
+        let dest = folder.join(&name);
+        let mut report = |progress: Progress| on_progress(Progress { part: Some((index + 1, planned.len())), ..progress });
+        downloader.section(&manifest.info.origin, start, end, max_height, &dest, &mut report)?;
+        let (source_start, match_score) = align(&dest, &audio, start)?;
+        manifest.sections.retain(|section| section.file != name);
+        manifest.sections.push(Section { start, end, max_height, file: name, source_start, match_score });
+        save(folder, &manifest)?;
+    }
+    Ok(manifest)
+}
+
+/// Pads each range, keeps it inside the video, and joins ranges that touch.
+pub fn plan_ranges(ranges: &[(f64, f64)], padding: f64, duration: f64) -> Vec<(f64, f64)> {
+    let mut padded: Vec<(f64, f64)> = ranges
+        .iter()
+        .filter(|(start, end)| end > start)
+        .map(|(start, end)| ((start - padding).max(0.0), if duration > 0.0 { (end + padding).min(duration) } else { end + padding }))
+        .collect();
+    padded.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (start, end) in padded {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+/// Finds the source time at a downloaded part's time zero.
+///
+/// A site hands back a part that starts near the time asked for, not on it.
+/// The part's own sound is matched against the full audio already on disk,
+/// which gives the true position to within a fraction of a frame.
+fn align(section: &Path, audio: &Path, expected_start: f64) -> Result<(f64, f32)> {
+    let probe = media::probe(section)?;
+    let length = probe.duration.min(30.0);
+    let search_from = (expected_start - 15.0).max(0.0);
+    let needle = media::decode_mono(section, 0.0, length, MATCH_RATE)?;
+    let haystack = media::decode_mono(audio, search_from, length + 30.0, MATCH_RATE)?;
+    match media::find_offset(&haystack, &needle, MATCH_RATE as usize) {
+        // The needle's first sample plays at `audio_start` on the part's own clock.
+        Some((offset, score)) if score >= MIN_MATCH => Ok((search_from + offset - probe.audio_start, score)),
+        Some((_, score)) => Ok((expected_start, score)),
+        None => Ok((expected_start, 0.0)),
+    }
+}
+
+fn load(folder: &Path) -> Option<Manifest> {
+    paths::read_json(&folder.join("video.json"))
+}
+
+/// The saved manifest, but only when the files it names are still there.
+fn load_complete(folder: &Path) -> Option<Manifest> {
+    let manifest = load(folder)?;
+    let present = |name: &str| folder.join(name).is_file();
+    let audio_ok = manifest.info.kind == Kind::File || manifest.audio.as_deref().is_some_and(present);
+    (present(&manifest.speech) && audio_ok).then_some(manifest)
+}
+
+fn save(folder: &Path, manifest: &Manifest) -> Result<()> {
+    paths::write_atomic(&folder.join("video.json"), &serde_json::to_string_pretty(manifest)?)
+}
+
+/// Which work folder each link seen so far belongs to.
+fn links() -> BTreeMap<String, String> {
+    paths::read_json(&paths::videos_dir().join("links.json")).unwrap_or_default()
+}
+
+fn remember_link(url: &str, key: &str) -> Result<()> {
+    let mut all = links();
+    all.insert(url.to_string(), key.to_string());
+    paths::write_atomic(&paths::videos_dir().join("links.json"), &serde_json::to_string_pretty(&all)?)
+}
+
+fn require_space(folder: &Path) -> Result<()> {
+    match free_gb(folder) {
+        Some(free_gb) if free_gb < MIN_FREE_GB => Err(IntakeError::NoSpace { free_gb }.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Free space on the disk holding `folder`, or `None` when it cannot be read.
+fn free_gb(folder: &Path) -> Option<f64> {
+    let mut command = Command::new("/bin/df");
+    command.arg("-Pk").arg(folder);
+    let out = run(&mut command, None, Duration::from_secs(10)).ok()?;
+    parse_df(&out.stdout)
+}
+
+fn parse_df(text: &str) -> Option<f64> {
+    let kilobytes: f64 = text.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
+    Some(kilobytes / 1024.0 / 1024.0)
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ *byte as u64).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::scratch;
+
+    #[test]
+    fn tells_a_link_from_a_file() {
+        assert_eq!(parse_source(" https://youtu.be/abc ").unwrap(), Source::Link("https://youtu.be/abc".into()));
+        let file = scratch("source").join("video.mp4");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(parse_source(file.to_str().unwrap()).unwrap(), Source::File(file.canonicalize().unwrap()));
+
+        let err = parse_source("not-a-real-file.mp4").unwrap_err();
+        assert_eq!(err.downcast_ref::<IntakeError>(), Some(&IntakeError::NotFound("not-a-real-file.mp4".into())));
+    }
+
+    #[test]
+    fn ranges_are_padded_kept_inside_the_video_and_joined() {
+        let planned = plan_ranges(&[(100.0, 130.0), (5.0, 20.0), (135.0, 160.0), (590.0, 598.0)], 10.0, 600.0);
+        assert_eq!(planned, vec![(0.0, 30.0), (90.0, 170.0), (580.0, 600.0)]);
+        assert_eq!(plan_ranges(&[(50.0, 40.0)], 10.0, 600.0), vec![]);
+    }
+
+    #[test]
+    fn errors_read_as_plain_instructions() {
+        let blocked = IntakeError::Blocked { site: "YouTube".into() };
+        assert_eq!(blocked.to_string(), "YouTube blocked this download. Drop the video file in instead.");
+        assert_eq!(IntakeError::NoSpace { free_gb: 0.75 }.to_string(), "Only 0.8 GB is free on this Mac. Clipkit needs at least 2 GB.");
+    }
+
+    #[test]
+    fn reads_free_space_from_df() {
+        let text = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 239362496 80000000 158334976 34% /System/Volumes/Data\n";
+        assert!((parse_df(text).unwrap() - 151.0).abs() < 0.1);
+        assert_eq!(parse_df("garbage"), None);
+    }
+
+    #[test]
+    fn a_manifest_survives_saving_and_loading() {
+        let folder = scratch("manifest");
+        let manifest = Manifest {
+            info: VideoInfo {
+                key: "youtube-abc".into(), kind: Kind::Link, origin: "https://youtu.be/abc".into(), title: "T".into(), channel: None,
+                duration: 60.0, width: 1920, height: 1080, fps: 30.0, chapters: vec![], has_captions: true, language: Some("en".into()),
+            },
+            audio: Some("audio.m4a".into()),
+            speech: SPEECH_FILE.into(),
+            sections: vec![Section { start: 0.0, end: 30.0, max_height: 1080, file: "sections/a.mp4".into(), source_start: -0.12, match_score: 0.97 }],
+        };
+        save(&folder, &manifest).unwrap();
+        assert_eq!(load(&folder), Some(manifest.clone()));
+        // The sound files are not there, so the folder does not count as fetched.
+        assert_eq!(load_complete(&folder), None);
+        std::fs::write(folder.join("audio.m4a"), "").unwrap();
+        std::fs::write(folder.join(SPEECH_FILE), "").unwrap();
+        assert_eq!(load_complete(&folder), Some(manifest));
+    }
+}

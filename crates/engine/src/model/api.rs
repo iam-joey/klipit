@@ -1,6 +1,6 @@
 //! Any service with an OpenAI-style chat API, added by the user as settings.
 //!
-//! One entry in `providers.json` is one provider. DeepSeek, OpenRouter, Groq,
+//! One entry in `providers.json`, in Clipkit's home folder, is one provider. DeepSeek, OpenRouter, Groq,
 //! OpenAI and a local Ollama or LM Studio all work this way, with no new code:
 //!
 //! ```json
@@ -12,7 +12,6 @@
 //! variable named by `key_env`, or from the macOS Keychain (service `clipkit`,
 //! account = the provider's id).
 
-use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
@@ -20,8 +19,9 @@ use anyhow::{anyhow, bail, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::process::run;
 use super::{AskOptions, ModelProvider, ProviderStatus};
+use crate::paths;
+use crate::process::run;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ApiProvider {
@@ -34,22 +34,9 @@ pub struct ApiProvider {
     pub key_env: Option<String>,
 }
 
-/// Where the user's settings live: `CLIPKIT_CONFIG_DIR` when set, otherwise
-/// `~/Library/Application Support/Clipkit`.
-pub fn config_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("CLIPKIT_CONFIG_DIR") {
-        return PathBuf::from(dir);
-    }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    home.join("Library/Application Support/Clipkit")
-}
-
 /// The API providers the user has set up. A missing or unreadable file means none.
 pub fn configured() -> Vec<ApiProvider> {
-    std::fs::read_to_string(config_dir().join("providers.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    paths::read_json(&paths::home().join("providers.json")).unwrap_or_default()
 }
 
 impl ApiProvider {

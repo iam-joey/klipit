@@ -8,7 +8,6 @@
 pub mod api;
 pub mod claude;
 pub mod codex;
-pub mod process;
 pub mod schema;
 
 use std::path::PathBuf;

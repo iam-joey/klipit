@@ -9,8 +9,8 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 
-use super::process::{find_binary, run};
 use super::{AskOptions, ModelProvider, ProviderStatus};
+use crate::process::{find_binary, run};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -100,13 +100,9 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value>
     }
 
     let out = run(&mut command, Some(prompt), options.timeout).context("Claude Code did not answer")?;
-    parse_envelope(&out.stdout).map_err(|err| {
-        let stderr = out.stderr.trim();
-        if stderr.is_empty() {
-            err
-        } else {
-            err.context(stderr.lines().last().unwrap_or_default().to_string())
-        }
+    parse_envelope(&out.stdout).map_err(|err| match out.last_error_line() {
+        "" => err,
+        reason => err.context(reason.to_string()),
     })
 }
 

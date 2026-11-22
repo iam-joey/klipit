@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 
-use super::process::{find_binary, run};
 use super::{AskOptions, ModelProvider, ProviderStatus};
+use crate::process::{find_binary, run};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -90,10 +90,7 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value>
     let _ = std::fs::remove_dir_all(&workdir);
     let out = result?;
     let Ok(answer) = answer else {
-        bail!(
-            "Codex finished without an answer: {}",
-            out.stderr.trim().lines().last().unwrap_or("no details given")
-        );
+        bail!("Codex finished without an answer: {}", out.last_error_line());
     };
     serde_json::from_str(answer.trim()).map_err(|_| anyhow!("Codex answered without the JSON that was asked for."))
 }

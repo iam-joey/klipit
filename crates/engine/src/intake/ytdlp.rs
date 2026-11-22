@@ -1,0 +1,288 @@
+//! Downloading from links with yt-dlp.
+//!
+//! Clipkit keeps its own copy of yt-dlp in its tools folder and refreshes it
+//! once a day, because video sites change often and an old copy stops working.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime};
+
+use anyhow::{anyhow, Context, Result};
+use serde_json::Value;
+
+use super::{fnv1a, link_key, media, Chapter, Downloader, IntakeError, Kind, Progress, Step, VideoInfo};
+use crate::paths;
+use crate::process::{run, run_streaming, Output};
+
+const DOWNLOAD_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos";
+const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
+/// A site's media links stop working after a few hours, so saved details are
+/// only reused while they are fresh.
+const DETAILS_LAST: Duration = Duration::from_secs(3 * 3600);
+const PROGRESS_MARK: &str = "CLIPKIT|";
+const FILE_MARK: &str = "CLIPKIT_FILE|";
+
+pub struct YtDlp;
+
+impl Downloader for YtDlp {
+    fn info(&self, url: &str) -> Result<VideoInfo> {
+        let mut command = base_command()?;
+        command.args(["--dump-single-json", url]);
+        let out = run(&mut command, None, Duration::from_secs(180))?;
+        if !out.success {
+            return Err(classify(&out.stderr).into());
+        }
+        let json = out.stdout.trim();
+        let value: Value = serde_json::from_str(json).context("yt-dlp printed details that are not JSON")?;
+        // Kept so the downloads that follow do not ask the site for them again.
+        let _ = paths::write_atomic(&details_file(url), json);
+        parse_info(&value, url)
+    }
+
+    fn audio(&self, url: &str, folder: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<PathBuf> {
+        let out = download(url, on_progress, &|command| {
+            command.args(["-f", "ba[ext=m4a]/ba", "--print", &format!("after_move:{FILE_MARK}%(filepath)s")]);
+            command.arg("-o").arg(folder.join("audio.%(ext)s"));
+        })?;
+        out.stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(FILE_MARK))
+            .map(PathBuf::from)
+            .ok_or_else(|| anyhow!("yt-dlp finished without saving the audio."))
+    }
+
+    fn section(&self, url: &str, start: f64, end: f64, max_height: u32, dest: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<()> {
+        let format = format!("bv*[height<={max_height}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<={max_height}]+ba/b[height<={max_height}]/b");
+        download(url, on_progress, &|command| {
+            command.args(["-f", &format, "--merge-output-format", "mp4"]);
+            command.args(["--download-sections", &format!("*{start:.3}-{end:.3}")]);
+            command.arg("-o").arg(dest.with_extension("%(ext)s"));
+        })?;
+        if !dest.is_file() {
+            return Err(anyhow!("yt-dlp finished without saving that part of the video."));
+        }
+        Ok(())
+    }
+}
+
+/// Runs one download, reporting progress. `configure` adds what to fetch and
+/// where to put it.
+///
+/// The details saved by [`YtDlp::info`] are tried first, which skips a round
+/// trip to the site. If they have gone stale the site is asked again.
+fn download(url: &str, on_progress: &mut dyn FnMut(Progress), configure: &dyn Fn(&mut Command)) -> Result<Output> {
+    let mut attempt = |source: &dyn Fn(&mut Command)| -> Result<Output> {
+        let mut command = base_command()?;
+        // `--progress` keeps the progress lines coming when `--print` makes yt-dlp quiet.
+        command.args(["--progress", "--newline", "--progress-template"]);
+        command.arg(format!("download:{PROGRESS_MARK}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"));
+        configure(&mut command);
+        source(&mut command);
+        let out = run_streaming(&mut command, Duration::from_secs(2 * 3600), |line| {
+            if let Some((percent, detail)) = parse_progress(line) {
+                on_progress(Progress { percent: Some(percent), detail, ..Progress::step(Step::Download) });
+            }
+        })?;
+        if out.success {
+            Ok(out)
+        } else {
+            Err(classify(&out.stderr).into())
+        }
+    };
+    let details = details_file(url);
+    if age(&details).is_some_and(|age| age < DETAILS_LAST) {
+        if let Ok(out) = attempt(&|command| {
+            command.arg("--load-info-json").arg(&details);
+        }) {
+            return Ok(out);
+        }
+    }
+    attempt(&|command| {
+        command.arg(url);
+    })
+}
+
+fn details_file(url: &str) -> PathBuf {
+    paths::home().join("cache/yt-dlp").join(format!("{:016x}.json", fnv1a(url.as_bytes())))
+}
+
+/// yt-dlp with the options every call shares.
+fn base_command() -> Result<Command> {
+    let mut command = Command::new(binary()?);
+    command.arg("--no-playlist");
+    if let Some(folder) = media::tool("ffmpeg")?.parent() {
+        command.arg("--ffmpeg-location").arg(folder);
+    }
+    Ok(command)
+}
+
+/// Clipkit's copy of yt-dlp: downloaded on first use, refreshed once a day.
+fn binary() -> Result<PathBuf> {
+    let folder = paths::tools_dir();
+    let path = folder.join("yt-dlp");
+    let stamp = folder.join("yt-dlp.checked");
+    if !path.is_file() {
+        std::fs::create_dir_all(&folder)?;
+        install(DOWNLOAD_URL, &path).context("could not download yt-dlp")?;
+        let _ = std::fs::write(&stamp, "");
+    } else if age(&stamp).is_none_or(|age| age > REFRESH_EVERY) {
+        // A failed refresh is not fatal: the copy already here may still work.
+        let _ = run(Command::new(&path).arg("-U"), None, Duration::from_secs(300));
+        let _ = std::fs::write(&stamp, "");
+    }
+    Ok(path)
+}
+
+fn age(path: &Path) -> Option<Duration> {
+    SystemTime::now().duration_since(path.metadata().ok()?.modified().ok()?).ok()
+}
+
+/// Downloads a program to `dest` and makes it runnable.
+fn install(url: &str, dest: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let partial = dest.with_extension("part");
+    let response = ureq::AgentBuilder::new().timeout(Duration::from_secs(600)).build().get(url).call()?;
+    std::io::copy(&mut response.into_reader(), &mut std::fs::File::create(&partial)?)?;
+    std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o755))?;
+    std::fs::rename(&partial, dest)?;
+    Ok(())
+}
+
+/// Turns yt-dlp's description of a video into ours.
+pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
+    let text = |name: &str| value[name].as_str().map(str::to_owned);
+    let id = text("id").ok_or_else(|| anyhow!("yt-dlp did not say which video this is"))?;
+    let chapters = value["chapters"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|chapter| {
+                    Some(Chapter {
+                        start: chapter["start_time"].as_f64()?,
+                        end: chapter["end_time"].as_f64()?,
+                        title: chapter["title"].as_str().unwrap_or_default().to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let has_entries = |name: &str| value[name].as_object().is_some_and(|tracks| !tracks.is_empty());
+    Ok(VideoInfo {
+        key: link_key(text("extractor_key").as_deref().unwrap_or("video"), &id),
+        kind: Kind::Link,
+        origin: url.to_string(),
+        title: text("title").unwrap_or_else(|| id.clone()),
+        channel: text("channel").or_else(|| text("uploader")),
+        duration: value["duration"].as_f64().unwrap_or(0.0),
+        width: value["width"].as_u64().unwrap_or(0) as u32,
+        height: value["height"].as_u64().unwrap_or(0) as u32,
+        fps: value["fps"].as_f64().unwrap_or(0.0),
+        chapters,
+        has_captions: has_entries("subtitles") || has_entries("automatic_captions"),
+        language: text("language"),
+    })
+}
+
+/// One of our progress lines: the percent done, and "speed, time left".
+pub fn parse_progress(line: &str) -> Option<(f32, String)> {
+    let mut parts = line.trim().strip_prefix(PROGRESS_MARK)?.split('|').map(str::trim);
+    let percent = parts.next()?.trim_end_matches('%').parse::<f32>().ok()?;
+    let speed = parts.next().unwrap_or_default();
+    let left = parts.next().unwrap_or_default();
+    let known = |text: &str| !text.is_empty() && !text.contains("Unknown") && text != "NA";
+    let detail = match (known(speed), known(left)) {
+        (true, true) => format!("{speed}, {left} left"),
+        (true, false) => speed.to_string(),
+        _ => String::new(),
+    };
+    Some((percent, detail))
+}
+
+/// Works out why yt-dlp failed, from what it printed. yt-dlp reports every
+/// failure as text on stderr, so the text is the only signal there is.
+pub fn classify(stderr: &str) -> IntakeError {
+    let error = stderr.lines().rev().find(|line| line.starts_with("ERROR:")).map(|line| line.trim_start_matches("ERROR:").trim());
+    let lower = stderr.to_lowercase().replace('’', "'");
+    let has = |needle: &str| lower.contains(needle);
+    if has("not a bot") {
+        IntakeError::Blocked { site: site_name(error.unwrap_or_default()) }
+    } else if has("confirm your age") || has("age-restricted") || has("age restricted") {
+        IntakeError::AgeRestricted
+    } else if has("private video") || has("this video is private") || has("members-only") {
+        IntakeError::Private
+    } else if has("getaddrinfo") || has("name or service not known") || has("nodename nor servname") || has("network is unreachable") || has("temporary failure in name resolution") {
+        IntakeError::NoInternet
+    } else if has("unsupported url") || has("is not a valid url") {
+        IntakeError::NotAVideo
+    } else {
+        IntakeError::Failed(error.unwrap_or("yt-dlp stopped without saying why").to_string())
+    }
+}
+
+/// The site an error line such as "[youtube] abc: …" came from, as its name is written.
+fn site_name(error: &str) -> String {
+    let tag = error.strip_prefix('[').and_then(|rest| rest.split_once(']')).map(|(tag, _)| tag.to_lowercase());
+    match tag.as_deref() {
+        Some("youtube") => "YouTube",
+        Some("twitch") => "Twitch",
+        Some("kick") => "Kick",
+        _ => "The site",
+    }
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_a_videos_details() {
+        let value = json!({
+            "id": "gbeXe_o-Xf4", "extractor_key": "Youtube", "title": "A podcast", "channel": "Some Channel",
+            "duration": 367, "width": 1920, "height": 1080, "fps": 25, "language": "en",
+            "chapters": [{"start_time": 0.0, "end_time": 28.0, "title": "Intro"}],
+            "automatic_captions": {"en": [{"ext": "json3"}]}, "subtitles": {}
+        });
+        let info = parse_info(&value, "https://youtu.be/gbeXe_o-Xf4").unwrap();
+        assert_eq!(info.key, "youtube-gbeXe_o-Xf4");
+        assert_eq!(info.kind, Kind::Link);
+        assert_eq!((info.width, info.height, info.fps, info.duration), (1920, 1080, 25.0, 367.0));
+        assert_eq!(info.chapters, vec![Chapter { start: 0.0, end: 28.0, title: "Intro".into() }]);
+        assert!(info.has_captions);
+        assert_eq!(info.channel.as_deref(), Some("Some Channel"));
+    }
+
+    #[test]
+    fn a_video_without_captions_or_chapters_is_fine() {
+        let info = parse_info(&json!({"id": "abc/1", "uploader": "Me"}), "https://example.com/v").unwrap();
+        assert_eq!(info.key, "video-abc_1");
+        assert!(!info.has_captions && info.chapters.is_empty());
+        assert_eq!(info.channel.as_deref(), Some("Me"));
+        assert_eq!(info.title, "abc/1");
+    }
+
+    #[test]
+    fn reads_progress_lines_and_ignores_the_rest() {
+        assert_eq!(parse_progress("CLIPKIT| 45.2%|  1.20MiB/s|00:12"), Some((45.2, "1.20MiB/s, 00:12 left".into())));
+        assert_eq!(parse_progress("CLIPKIT|100.0%|Unknown B/s|NA"), Some((100.0, String::new())));
+        assert_eq!(parse_progress("[download] Destination: audio.m4a"), None);
+        assert_eq!(parse_progress("CLIPKIT_FILE|/tmp/audio.m4a"), None);
+    }
+
+    #[test]
+    fn names_the_reason_a_download_failed() {
+        let cases = [
+            ("ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies", IntakeError::Blocked { site: "YouTube".into() }),
+            ("ERROR: [SomeSite] abc: Please prove you're not a bot", IntakeError::Blocked { site: "The site".into() }),
+            ("ERROR: [youtube] abc: Private video. Sign in if you've been granted access", IntakeError::Private),
+            ("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate", IntakeError::AgeRestricted),
+            ("ERROR: Unable to download webpage: <urlopen error [Errno 8] nodename nor servname provided>", IntakeError::NoInternet),
+            ("ERROR: Unsupported URL: https://example.com/page", IntakeError::NotAVideo),
+            ("WARNING: something\nERROR: [youtube] abc: Video unavailable", IntakeError::Failed("[youtube] abc: Video unavailable".into())),
+        ];
+        for (stderr, expected) in cases {
+            assert_eq!(classify(stderr), expected, "{stderr}");
+        }
+    }
+}

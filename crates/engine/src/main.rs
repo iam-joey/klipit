@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
+use clipkit_engine::intake;
 use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 
 #[derive(Parser)]
@@ -19,6 +20,17 @@ enum Commands {
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
+    },
+    /// Bring a video in from a link or a file: its details and its sound.
+    Fetch {
+        /// A video link, or the path of a video file.
+        input: String,
+        /// Also fetch the picture for these ranges, in source seconds: 61.4-90.2,99.8-134
+        #[arg(long)]
+        sections: Option<String>,
+        /// The tallest picture to download for those ranges.
+        #[arg(long, default_value_t = 1080)]
+        quality: u32,
     },
     /// Send one prompt to the model and print its JSON reply.
     Ask {
@@ -45,6 +57,7 @@ enum Commands {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Commands::Doctor { json } => doctor(json),
+        Commands::Fetch { input, sections, quality } => fetch(&input, sections.as_deref(), quality),
         Commands::Ask { schema, prompt, provider, model, system, timeout } => {
             let schema: serde_json::Value = serde_json::from_str(
                 &std::fs::read_to_string(&schema).with_context(|| format!("could not read {}", schema.display()))?,
@@ -77,6 +90,42 @@ fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn fetch(input: &str, sections: Option<&str>, quality: u32) -> Result<()> {
+    let mut last = None;
+    let mut show = |progress: intake::Progress| {
+        // One line per step, part and whole percent, so a long download does not flood the terminal.
+        let point = (progress.step, progress.part, progress.percent.map(|percent| percent as u32));
+        if last != Some(point) {
+            let part = progress.part.map(|(number, of)| format!(" part {number} of {of}")).unwrap_or_default();
+            let percent = point.2.map(|percent| format!(" {percent}%")).unwrap_or_default();
+            eprintln!("{:?}{part}{percent} {}", progress.step, progress.detail);
+            last = Some(point);
+        }
+    };
+    let (folder, mut manifest) = intake::fetch(input, &mut show)?;
+    if let Some(text) = sections {
+        let ranges = parse_ranges(text)?;
+        manifest = intake::fetch_sections(&folder, &ranges, quality, &mut show)?;
+    }
+    eprintln!("Work folder: {}", folder.display());
+    println!("{}", serde_json::to_string_pretty(&manifest)?);
+    Ok(())
+}
+
+/// "61.4-90.2,99.8-134" -> [(61.4, 90.2), (99.8, 134.0)]
+fn parse_ranges(text: &str) -> Result<Vec<(f64, f64)>> {
+    text.split(',')
+        .map(|range| {
+            let (start, end) = range.trim().split_once('-').ok_or_else(|| anyhow!("\"{range}\" is not a range like 61.4-90.2"))?;
+            let (start, end): (f64, f64) = (start.trim().parse()?, end.trim().parse()?);
+            if end <= start {
+                bail!("the range {range} ends before it starts");
+            }
+            Ok((start, end))
+        })
+        .collect()
 }
 
 fn doctor(json: bool) -> Result<()> {
