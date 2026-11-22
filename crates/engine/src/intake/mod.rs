@@ -206,6 +206,15 @@ pub fn parse_source(input: &str) -> Result<Source> {
     }
 }
 
+/// The small mono copy of the sound in a video's work folder.
+pub fn speech_file(folder: &Path) -> Result<PathBuf> {
+    let audio = folder.join(SPEECH_FILE);
+    if !audio.is_file() {
+        return Err(Problem::new(Code::BadFile, "This video's sound is missing from its work folder.").fix("Bring the video in again.").into());
+    }
+    Ok(audio)
+}
+
 /// Brings a video in: its details and its sound. Returns the work folder.
 pub fn fetch(input: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
     match parse_source(input)? {

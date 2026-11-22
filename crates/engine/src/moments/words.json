@@ -1,0 +1,46 @@
+{
+  "en": {
+    "all": [
+      "oh my god",
+      "oh my gosh",
+      "no way",
+      "are you serious",
+      "you can't be serious",
+      "i can't believe",
+      "wait what",
+      "what the",
+      "holy",
+      "wow",
+      "oh no",
+      "shut up",
+      "stop it",
+      "you're kidding"
+    ],
+    "podcast": [
+      "that's crazy",
+      "that's insane",
+      "that's wild",
+      "that's incredible",
+      "i had no idea",
+      "blew my mind",
+      "hold on",
+      "wait a second",
+      "here's the thing",
+      "the truth is"
+    ],
+    "gaming": [
+      "let's go",
+      "no no no",
+      "he's cracked",
+      "he's cooked",
+      "i'm dead",
+      "i'm cooked",
+      "clutch",
+      "insane",
+      "bruh",
+      "gg",
+      "run it back",
+      "one more"
+    ]
+  }
+}

@@ -24,6 +24,7 @@ cargo build --release
 ./target/release/clipkit models                      # the speech models
 ./target/release/clipkit models download whisper-turbo-compressed
 ./target/release/clipkit transcribe <link or file>   # every word, with its time
+./target/release/clipkit moments <link or file> --type gaming   # the parts worth reading closely (after transcribe)
 ./target/release/clipkit keys set deepgram           # save your own cloud speech key
 ./target/release/clipkit transcribe <link or file> --model deepgram
 ```

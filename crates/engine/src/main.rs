@@ -5,6 +5,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use clipkit_engine::intake;
 use clipkit_engine::model::{self, AskOptions, ProviderStatus};
+use clipkit_engine::moments;
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::speech::sources::{self, Kind};
 use clipkit_engine::speech::{self, models, services};
@@ -50,6 +51,14 @@ enum Commands {
         /// seconds, but only good enough for picking clips.
         #[arg(long)]
         quick: bool,
+    },
+    /// Find the moments of a video worth reading closely, from its sound and its transcript.
+    Moments {
+        /// A video link, or the path of a video file, with its transcript already made.
+        input: String,
+        /// The kind of video, which picks the word list: podcast or gaming.
+        #[arg(long = "type")]
+        content_type: Option<String>,
     },
     /// List the speech models and cloud speech services, or download or remove a model.
     Models {
@@ -133,6 +142,7 @@ fn run(command: Commands) -> Result<()> {
         Commands::Doctor { json } => doctor(json),
         Commands::Fetch { input, sections, quality } => fetch(&input, sections.as_deref(), quality),
         Commands::Transcribe { input, model, language, quick } => transcribe(&input, model, language.as_deref(), quick),
+        Commands::Moments { input, content_type } => find_moments(&input, content_type.as_deref()),
         Commands::Models { action: None, json } => list_sources(json),
         Commands::Keys { action: KeyAction::Set { service } } => {
             let spec = speech_service(&service)?;
@@ -274,6 +284,28 @@ fn transcribe(input: &str, model: Option<String>, language: Option<&str>, quick:
         transcript.model,
         started.elapsed().as_secs_f64()
     );
+    println!("{}", file.display());
+    Ok(())
+}
+
+/// How many of the strongest moments the summary lists.
+const SUMMARY_MOMENTS: usize = 10;
+
+fn find_moments(input: &str, content_type: Option<&str>) -> Result<()> {
+    let (folder, _) = intake::fetch(input, &mut |_| {})?;
+    let transcript = speech::saved(&folder)?;
+    let started = Instant::now();
+    let (file, found) = moments::find(&folder, &transcript, content_type)?;
+    println!("{} moments in {} seconds of video, found in {:.1} seconds.", found.moments.len(), found.seconds(), started.elapsed().as_secs_f64());
+    if !found.used_words() {
+        println!("There is no word list for the language \"{}\", so only the sound was used.", transcript.language);
+    }
+    for moment in found.moments.iter().take(SUMMARY_MOMENTS) {
+        println!("{}  score {:.2}  {}", moments::clock(moment.start), moment.score, moment.reasons.join("; "));
+    }
+    if found.moments.len() > SUMMARY_MOMENTS {
+        println!("... and {} more, best first, in the file.", found.moments.len() - SUMMARY_MOMENTS);
+    }
     println!("{}", file.display());
     Ok(())
 }

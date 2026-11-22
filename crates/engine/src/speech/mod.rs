@@ -137,6 +137,11 @@ pub fn open(id: &str) -> Result<Box<dyn SpeechModel>> {
     }
 }
 
+/// The transcript already saved in `folder`.
+pub fn saved(folder: &Path) -> Result<Transcript> {
+    paths::read_json(&folder.join(TRANSCRIPT_FILE)).ok_or_else(|| Problem::new(Code::NoTranscript, "This video has no transcript yet.").fix("Make the transcript first.").into())
+}
+
 /// Transcribes the video in `folder` and saves the result there. A transcript
 /// already made by the same model is returned as it is.
 pub fn transcribe(folder: &Path, model: &dyn SpeechModel, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<(PathBuf, Transcript)> {
@@ -146,10 +151,7 @@ pub fn transcribe(folder: &Path, model: &dyn SpeechModel, language: Option<&str>
             return Ok((file, saved));
         }
     }
-    let audio = folder.join(intake::SPEECH_FILE);
-    if !audio.is_file() {
-        return Err(Problem::new(Code::BadFile, "This video's sound is missing from its work folder.").fix("Bring the video in again.").into());
-    }
+    let audio = intake::speech_file(folder)?;
     // A missing model or a refused key is found out now, not after minutes of work.
     model.ready()?;
     let Heard { language, words } = model.hear(&audio, language, &mut |done| on_progress(done * FIRST_LISTEN))?;

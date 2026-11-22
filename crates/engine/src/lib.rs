@@ -3,6 +3,7 @@
 pub mod download;
 pub mod intake;
 pub mod model;
+pub mod moments;
 pub mod paths;
 pub mod problem;
 pub mod process;

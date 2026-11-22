@@ -48,6 +48,8 @@ pub enum Code {
     /// A model or service answered with something that cannot be used.
     BadReply,
     NoSpeech,
+    /// A step that works from the transcript was asked for before there is one.
+    NoTranscript,
     /// Something the person typed or chose cannot be used.
     BadInput,
     /// Anything else. The message says what is known.
