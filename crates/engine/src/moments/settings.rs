@@ -27,7 +27,9 @@ const SHARED: &str = "all";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Weights {
-    /// Much louder than the minutes around it.
+    /// Loud for this video as a whole.
+    pub loudness: f32,
+    /// Much louder than the quarter of an hour around it.
     pub jump: f32,
     /// A raised voice.
     pub voice: f32,

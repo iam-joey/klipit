@@ -1,9 +1,10 @@
 {
+  "loudness": 2.0,
   "jump": 1.0,
   "voice": 0.5,
   "turn": 0.5,
-  "exclamation": 0.8,
-  "question": 0.2,
-  "exchange": 0.4,
-  "pause": 0.2
+  "exclamation": 0.6,
+  "question": 0.15,
+  "exchange": 0.3,
+  "pause": 0.15
 }

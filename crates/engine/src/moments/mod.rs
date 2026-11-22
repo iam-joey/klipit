@@ -1,11 +1,14 @@
 //! The moment map: which parts of a long video are worth reading closely.
 //!
 //! The language model is slow and costs money, so cheap code goes first. Every
-//! second gets a score from the sound (a sudden jump in loudness, a raised
-//! voice, a turn from quiet to loud) and from the words (exclamations,
-//! questions, quick back-and-forth, a pause before a line), each signal added
-//! with its weight. The best stretches, kept apart so they do not pile up on
-//! one scene, are the moments. None of this looks at the picture.
+//! second gets a score from the sound (how loud it is next to the whole video,
+//! a jump in loudness above the fifteen minutes around it, a raised voice, a
+//! turn from quiet to loud) and from the words (exclamations, questions, quick
+//! back-and-forth, a pause before a line), each signal added with its weight.
+//! A stretch is scored by the average of its sound and the peak of its words,
+//! since a word signal is brief and an average would water it down. The best
+//! stretches, kept apart so they do not pile up on one scene, are the moments.
+//! None of this looks at the picture.
 
 mod settings;
 mod sound;
@@ -25,7 +28,7 @@ use words::Words;
 
 pub const MOMENTS_FILE: &str = "moments.json";
 /// Raised whenever the way moments are found changes, so that files made the old way are made again.
-const METHOD: u32 = 1;
+const METHOD: u32 = 2;
 
 /// A moment is the best stretch of this many seconds.
 const MOMENT_SECONDS: usize = 8;
@@ -42,6 +45,9 @@ const MINOR_SHARE: f32 = 0.15;
 /// to count fully, in dB. Chosen from how these vary on streams and podcasts:
 /// the first is about the top tenth of seconds, the second the top hundredth.
 const JUMP_DB: (f32, f32) = (4.0, 10.0);
+/// The loudness is a rank, so these are shares of the video's seconds: only
+/// the loudest tenth counts at all, and the loudest hundredth counts fully.
+const LOUDNESS_RANK: (f32, f32) = (0.90, 0.99);
 const VOICE_DB: (f32, f32) = (1.5, 5.0);
 const TURN_DB: (f32, f32) = (6.0, 15.0);
 
@@ -51,7 +57,7 @@ pub struct Moment {
     /// Seconds from the start of the video.
     pub start: f64,
     pub end: f64,
-    /// The average score of its seconds.
+    /// The average of its sound signals plus the peak of its word signals.
     pub score: f32,
     /// Why it was picked, strongest reason first, in plain words.
     pub reasons: Vec<String>,
@@ -150,6 +156,7 @@ pub fn lines_for_model(transcript: &Transcript, moments: &[Moment]) -> String {
 /// The signals that make up a second's score.
 #[derive(Clone, Copy)]
 enum Signal {
+    Loudness,
     Jump,
     Voice,
     Turn,
@@ -159,11 +166,12 @@ enum Signal {
     Pause,
 }
 
-const SIGNALS: [Signal; 7] = [Signal::Jump, Signal::Voice, Signal::Turn, Signal::Exclamation, Signal::Question, Signal::Exchange, Signal::Pause];
+const SIGNALS: [Signal; 8] = [Signal::Loudness, Signal::Jump, Signal::Voice, Signal::Turn, Signal::Exclamation, Signal::Question, Signal::Exchange, Signal::Pause];
 
 impl Signal {
     fn weight(self, weights: &Weights) -> f32 {
         match self {
+            Signal::Loudness => weights.loudness,
             Signal::Jump => weights.jump,
             Signal::Voice => weights.voice,
             Signal::Turn => weights.turn,
@@ -176,8 +184,9 @@ impl Signal {
 
     /// How strong the signal is in each second, from 0 to 1.
     fn strength(self, sound: &Sound, words: &Words) -> Vec<f32> {
-        let scaled = |decibels: &[f32], (from, full): (f32, f32)| decibels.iter().map(|db| ((db - from) / (full - from)).clamp(0.0, 1.0)).collect();
+        let scaled = |values: &[f32], (from, full): (f32, f32)| values.iter().map(|value| ((value - from) / (full - from)).clamp(0.0, 1.0)).collect();
         match self {
+            Signal::Loudness => scaled(&sound.loudness_rank, LOUDNESS_RANK),
             Signal::Jump => scaled(&sound.jump, JUMP_DB),
             Signal::Voice => scaled(&sound.voice, VOICE_DB),
             Signal::Turn => scaled(&sound.turn, TURN_DB),
@@ -188,11 +197,23 @@ impl Signal {
         }
     }
 
+    /// How strong the signal is over a stretch of seconds. The sound is
+    /// averaged, so one loud second does not outweigh eight good ones. A word
+    /// signal is brief (an exclamation lasts a second or two), so the stretch
+    /// takes its peak: an average would water it down to almost nothing.
+    fn over(self, strength: &[f32]) -> f32 {
+        match self {
+            Signal::Loudness | Signal::Jump | Signal::Voice | Signal::Turn => average(strength),
+            Signal::Exclamation | Signal::Question | Signal::Exchange | Signal::Pause => peak(strength),
+        }
+    }
+
     /// What this signal means for a moment, in words, from the seconds it covers.
     fn reason(self, sound: &Sound, words: &Words, seconds: std::ops::Range<usize>) -> String {
-        let peak = |decibels: &[f32]| decibels[seconds.clone()].iter().copied().fold(0.0, f32::max);
+        let peak = |values: &[f32]| peak(&values[seconds.clone()]);
         match self {
-            Signal::Jump => format!("much louder than the two minutes around it (up to {:.0} dB more)", peak(&sound.jump)),
+            Signal::Loudness => format!("among the loudest parts of this video (louder than {:.0}% of it)", 100.0 * peak(&sound.loudness_rank)),
+            Signal::Jump => format!("much louder than the {} minutes around it (up to {:.0} dB more)", (2 * sound::JUMP_SURROUNDINGS + 1) / 60, peak(&sound.jump)),
             Signal::Voice => "raised voice".to_string(),
             Signal::Turn => "sudden turn from quiet to loud".to_string(),
             Signal::Exclamation => {
@@ -211,11 +232,10 @@ impl Signal {
 fn score(sound: &Sound, words: &Words, weights: &Weights) -> (Vec<f32>, Vec<Moment>) {
     let strengths: Vec<Vec<f32>> = SIGNALS.iter().map(|signal| signal.strength(sound, words)).collect();
     let seconds = sound.jump.len();
-    let scores: Vec<f32> = (0..seconds).map(|at| SIGNALS.iter().zip(&strengths).map(|(signal, strength)| signal.weight(weights) * strength[at]).sum()).collect();
+    let scores: Vec<f32> = (0..seconds).map(|at| stretch_score(weights, &strengths, at..at + 1)).collect();
 
-    // A moment is the stretch with the best average, so one loud second does
-    // not outweigh eight good ones.
-    let mut starts: Vec<(usize, f32)> = (0..seconds).map(|start| (start, average(&scores[start..(start + MOMENT_SECONDS).min(seconds)]))).collect();
+    // A moment is the stretch with the best score over its seconds.
+    let mut starts: Vec<(usize, f32)> = (0..seconds).map(|start| (start, stretch_score(weights, &strengths, start..(start + MOMENT_SECONDS).min(seconds)))).collect();
     starts.sort_by(|a, b| b.1.total_cmp(&a.1));
     let wanted = FEWEST_MOMENTS.max((seconds as f64 / SECONDS_PER_MOMENT).ceil() as usize);
     let mut chosen: Vec<(usize, f32)> = Vec::new();
@@ -238,8 +258,17 @@ fn score(sound: &Sound, words: &Words, weights: &Weights) -> (Vec<f32>, Vec<Mome
     (scores.into_iter().map(round).collect(), moments)
 }
 
+/// The score of a stretch of seconds: each signal's strength over it times its weight, added up.
+fn stretch_score(weights: &Weights, strengths: &[Vec<f32>], seconds: std::ops::Range<usize>) -> f32 {
+    SIGNALS.iter().zip(strengths).map(|(signal, strength)| signal.weight(weights) * signal.over(&strength[seconds.clone()])).sum()
+}
+
 fn average(values: &[f32]) -> f32 {
     values.iter().sum::<f32>() / values.len() as f32
+}
+
+fn peak(values: &[f32]) -> f32 {
+    values.iter().copied().fold(0.0, f32::max)
 }
 
 /// Two decimals are plenty, and keep the file small.
@@ -249,7 +278,7 @@ fn round(value: f32) -> f32 {
 
 /// The signals that gave a stretch most of its score, strongest first.
 fn reasons(sound: &Sound, words: &Words, weights: &Weights, strengths: &[Vec<f32>], seconds: std::ops::Range<usize>) -> Vec<String> {
-    let mut shares: Vec<(Signal, f32)> = SIGNALS.iter().zip(strengths).map(|(signal, strength)| (*signal, signal.weight(weights) * average(&strength[seconds.clone()]))).collect();
+    let mut shares: Vec<(Signal, f32)> = SIGNALS.iter().zip(strengths).map(|(signal, strength)| (*signal, signal.weight(weights) * signal.over(&strength[seconds.clone()]))).collect();
     let total: f32 = shares.iter().map(|(_, share)| share).sum();
     shares.sort_by(|a, b| b.1.total_cmp(&a.1));
     shares.into_iter().filter(|(_, share)| *share > 0.0 && *share >= MINOR_SHARE * total).map(|(signal, _)| signal.reason(sound, words, seconds.clone())).collect()
@@ -262,7 +291,7 @@ mod tests {
     use crate::speech::{Sentence, Word};
 
     fn quiet_sound(seconds: usize) -> Sound {
-        Sound { jump: vec![0.0; seconds], voice: vec![0.0; seconds], turn: vec![0.0; seconds] }
+        Sound { loudness_rank: vec![0.0; seconds], jump: vec![0.0; seconds], voice: vec![0.0; seconds], turn: vec![0.0; seconds] }
     }
 
     fn no_words(seconds: usize) -> Words {
@@ -270,18 +299,19 @@ mod tests {
     }
 
     fn weights() -> Weights {
-        Weights { jump: 1.0, voice: 0.5, turn: 0.5, exclamation: 1.0, question: 0.25, exchange: 0.5, pause: 0.25 }
+        Weights { loudness: 2.0, jump: 1.0, voice: 0.5, turn: 0.5, exclamation: 1.0, question: 0.25, exchange: 0.5, pause: 0.25 }
     }
 
     #[test]
     fn a_second_scores_each_signal_times_its_weight() {
         let mut sound = quiet_sound(300);
         let mut said = no_words(300);
+        sound.loudness_rank[100] = 1.0;
         sound.jump[100] = 12.0;
         sound.voice[100] = 5.0;
         said.question[100] = 1.0;
         let (scores, _) = score(&sound, &said, &weights());
-        assert_eq!((scores[100], scores[101]), (1.0 + 0.5 + 0.25, 0.0));
+        assert_eq!((scores[100], scores[101]), (2.0 + 1.0 + 0.5 + 0.25, 0.0));
         assert_eq!(scores.len(), 300);
     }
 
@@ -299,9 +329,37 @@ mod tests {
         assert_eq!(moments.len(), 1);
         assert_eq!((moments[0].start, moments[0].end), (198.0, 206.0));
         assert_eq!(moments[0].reasons.len(), 3, "{:?}", moments[0].reasons);
-        assert_eq!(moments[0].reasons[0], "much louder than the two minutes around it (up to 14 dB more)");
-        assert!(moments[0].reasons.contains(&"exclamation: \"no way\"".to_string()));
+        // The exclamation counts in full for the stretch, the jump only for the seconds it lasts, so it comes first.
+        assert_eq!(moments[0].reasons[0], "exclamation: \"no way\"");
+        assert_eq!(moments[0].reasons[1], "much louder than the 15 minutes around it (up to 14 dB more)");
         assert!(moments[0].reasons.contains(&"sudden turn from quiet to loud".to_string()));
+    }
+
+    #[test]
+    fn a_brief_word_signal_counts_in_full_while_the_sound_is_averaged() {
+        let mut sound = quiet_sound(600);
+        let mut said = no_words(600);
+        // One loud second and one exclamation, a second long each, in the middle of a quiet stretch.
+        sound.jump[300] = 10.0;
+        said.exclamation[303] = 1.0;
+        said.phrases.push((303, "no way".into()));
+        let (scores, moments) = score(&sound, &said, &weights());
+        // Each second keeps its own score; the stretch takes the sound's average (1 / 8) and the word's peak (1).
+        assert_eq!((scores[300], scores[303]), (1.0, 1.0));
+        assert_eq!(moments[0].score, round(1.0 / 8.0 + 1.0));
+        assert_eq!(moments[0].reasons[0], "exclamation: \"no way\"");
+    }
+
+    #[test]
+    fn a_loud_second_for_this_video_gives_a_moment_and_says_so() {
+        let mut sound = quiet_sound(600);
+        sound.loudness_rank[400..408].fill(0.99);
+        let (_, moments) = score(&sound, &no_words(600), &weights());
+        assert_eq!((moments[0].start, moments[0].reasons.len()), (400.0, 1));
+        assert_eq!(moments[0].reasons[0], "among the loudest parts of this video (louder than 99% of it)");
+        // The loudest tenth of seconds is where it starts to count, so a middling second is nothing.
+        sound.loudness_rank.fill(0.5);
+        assert!(score(&sound, &no_words(600), &weights()).1.is_empty());
     }
 
     #[test]

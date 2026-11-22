@@ -1,6 +1,6 @@
-//! What the sound alone says: how loud each second is, whether it is a sudden
-//! jump above its surroundings, whether the voice is raised, and whether it
-//! turns from quiet to loud.
+//! What the sound alone says: how loud each second is compared with the whole
+//! video, whether it is a jump above its surroundings, whether the voice is
+//! raised, and whether it turns from quiet to loud.
 //!
 //! The audio is read once, in pieces so a two-hour stream never sits in memory
 //! whole. The raised-voice measure needs no FFT: the sound is passed through a
@@ -24,16 +24,22 @@ const SILENCE_DB: f32 = -80.0;
 /// Shouting pushes more of the sound into this range than talking does.
 const SHOUT_LOW_HZ: f64 = 1000.0;
 const SHOUT_HIGH_HZ: f64 = 4000.0;
-/// A second is compared with the stretch this many seconds either side of it.
-const SURROUNDINGS: usize = 60;
+/// A jump is measured against the stretch this many seconds either side of the
+/// second, about fifteen minutes in all. Much shorter and a stream that stays
+/// loud for minutes at a time makes its biggest moments look ordinary.
+pub const JUMP_SURROUNDINGS: usize = 450;
+/// A raised voice is measured against the stretch this many seconds either side.
+const VOICE_SURROUNDINGS: usize = 60;
 /// A turn from quiet to loud is measured against this many seconds before it.
 const BEFORE: usize = 5;
 
-/// How far each second stands out, in dB. Never below zero: only a second that
-/// is louder than usual counts.
+/// How much each second stands out. Never below zero: only a second that is
+/// louder than usual counts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sound {
-    /// Louder than the roughly two minutes around it.
+    /// The share of the video's seconds that are quieter, from 0 to 1 (a rank, not dB).
+    pub loudness_rank: Vec<f32>,
+    /// Louder than the stretch of about fifteen minutes around it.
     pub jump: Vec<f32>,
     /// More of the sound in the shouting range than is usual around it.
     pub voice: Vec<f32>,
@@ -59,12 +65,13 @@ pub fn measure(speech: &Path, duration: f64) -> Result<Sound> {
 /// What stands out in a loudness track and a track of how much of the sound is
 /// in the shouting range, both in dB with one value per second.
 fn read(loudness: &[f32], shout_share: &[f32]) -> Sound {
-    let usual_loudness = surrounding_median(loudness, SURROUNDINGS);
-    let usual_share = surrounding_median(shout_share, SURROUNDINGS);
-    let jump: Vec<f32> = loudness.iter().zip(&usual_loudness).map(|(now, usual)| (now - usual).max(0.0)).collect();
+    let wide_loudness = surrounding_median(loudness, JUMP_SURROUNDINGS);
+    let jump: Vec<f32> = loudness.iter().zip(&wide_loudness).map(|(now, usual)| (now - usual).max(0.0)).collect();
+    let near_loudness = surrounding_median(loudness, VOICE_SURROUNDINGS);
+    let near_share = surrounding_median(shout_share, VOICE_SURROUNDINGS);
     // A higher share in a second that is not louder than usual is only a
     // change of subject (music, a game sound), not a voice being raised.
-    let voice = (0..loudness.len()).map(|at| if jump[at] > 0.0 { (shout_share[at] - usual_share[at]).max(0.0) } else { 0.0 }).collect();
+    let voice = (0..loudness.len()).map(|at| if loudness[at] > near_loudness[at] { (shout_share[at] - near_share[at]).max(0.0) } else { 0.0 }).collect();
     let turn = (0..loudness.len())
         .map(|at| {
             // Too near the start to know what came before.
@@ -75,20 +82,32 @@ fn read(loudness: &[f32], shout_share: &[f32]) -> Sound {
             (loudness[at] - before.iter().sum::<f32>() / BEFORE as f32).max(0.0)
         })
         .collect();
-    Sound { jump, voice, turn }
+    Sound { loudness_rank: loudness_rank(loudness), jump, voice, turn }
 }
 
 /// The middle value of the `radius` seconds either side of each second,
 /// itself included. The middle and not the average, so a few shouts do not
 /// raise what counts as usual.
 fn surrounding_median(values: &[f32], radius: usize) -> Vec<f32> {
+    let mut around = Vec::with_capacity(2 * radius + 1);
     (0..values.len())
         .map(|at| {
-            let mut around = values[at.saturating_sub(radius)..(at + radius + 1).min(values.len())].to_vec();
-            around.sort_unstable_by(f32::total_cmp);
-            around[around.len() / 2]
+            around.clear();
+            around.extend_from_slice(&values[at.saturating_sub(radius)..(at + radius + 1).min(values.len())]);
+            let middle = around.len() / 2;
+            *around.select_nth_unstable_by(middle, f32::total_cmp).1
         })
         .collect()
+}
+
+/// How loud each second is next to the whole video: the share of its seconds
+/// that are quieter, from 0 to 1. A rank and not a number of dB, because how
+/// far the loud seconds rise above the usual level varies a lot between a
+/// quiet podcast and a shouting stream.
+fn loudness_rank(loudness: &[f32]) -> Vec<f32> {
+    let mut sorted = loudness.to_vec();
+    sorted.sort_unstable_by(f32::total_cmp);
+    loudness.iter().map(|now| sorted.partition_point(|other| other < now) as f32 / sorted.len() as f32).collect()
 }
 
 /// A filter with one stage of two poles, from the standard audio-cookbook
@@ -227,6 +246,23 @@ mod tests {
 
         let loud_all_through = read(&[-15.0; 200], &share);
         assert_eq!(loud_all_through.jump, vec![0.0; 200]);
+    }
+
+    #[test]
+    fn a_stretch_that_stays_loud_still_has_its_shouts_stand_out_from_the_video_around_it() {
+        // 400 loud seconds in 1000: a shout in the middle of them is 8 dB above the loud
+        // stretch, but 28 dB above what is usual over the fifteen minutes around it.
+        let mut loudness = vec![-40.0; 1000];
+        loudness[300..700].fill(-20.0);
+        loudness[500] = -12.0;
+        let found = read(&loudness, &[-20.0; 1000]);
+        assert_eq!((found.jump[500], found.jump[400], found.jump[100]), (28.0, 20.0, 0.0));
+    }
+
+    #[test]
+    fn loudness_is_the_share_of_the_video_that_is_quieter() {
+        assert_eq!(loudness_rank(&[-30.0, -10.0, -20.0, -20.0]), [0.0, 0.75, 0.25, 0.25]);
+        assert!(loudness_rank(&[]).is_empty());
     }
 
     #[test]
