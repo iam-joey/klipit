@@ -1,0 +1,11 @@
+target/
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+work/
+out/
+runs/
+*.mp4
+*.wav
+!sounds/sfx/*.wav

@@ -1,0 +1,247 @@
+{
+  "source": "work/src.mp4",
+  "clips": [
+    {
+      "id": "1-first-heist-goes-wrong",
+      "title": [
+        "His first heist in GTA 6",
+        "went horribly wrong"
+      ],
+      "title_accent": [
+        "horribly wrong"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          116.62,
+          167.96
+        ]
+      ],
+      "speaker": [
+        [
+          116.62,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "162.62": "died"
+      },
+      "zooms": [],
+      "keywords": [
+        "engagement",
+        "rob",
+        "security",
+        "choke",
+        "sick",
+        "shooting",
+        "cops",
+        "die",
+        "died",
+        "heist",
+        "$0",
+        "disappointed"
+      ]
+    },
+    {
+      "id": "2-npcs-robbed-him-first",
+      "title": [
+        "He went to rob a store.",
+        "NPCs robbed him first."
+      ],
+      "title_accent": [
+        "NPCs robbed him first."
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          206.9,
+          246.0
+        ]
+      ],
+      "speaker": [
+        [
+          206.9,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "pawn",
+        "confidence",
+        "getaway",
+        "escape",
+        "robbing",
+        "npcs",
+        "crazy",
+        "coincidental"
+      ]
+    },
+    {
+      "id": "3-disappointed-dad",
+      "title": [
+        "When your dad wanted",
+        "a Lamborghini"
+      ],
+      "title_accent": [
+        "Lamborghini"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          357.55,
+          395.45
+        ]
+      ],
+      "speaker": [
+        [
+          357.55,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "385.02": "$3,500",
+        "385.20": "",
+        "388.66": ""
+      },
+      "zooms": [],
+      "keywords": [
+        "nervous",
+        "lock",
+        "lamborghini",
+        "tried",
+        "28",
+        "repay",
+        "garbage",
+        "proud",
+        "$600,000",
+        "terrible",
+        "$3,500",
+        "awful",
+        "moped"
+      ],
+      "face_zones": [
+        [
+          382.83,
+          [
+            1160,
+            604,
+            0,
+            476
+          ]
+        ]
+      ]
+    },
+    {
+      "id": "4-npc-drove-off-with-his-loot",
+      "title": [
+        "An NPC drove off",
+        "with his $10,000"
+      ],
+      "title_accent": [
+        "$10,000"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          897.5,
+          932.15
+        ]
+      ],
+      "speaker": [
+        [
+          897.5,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "doozy",
+        "jewelry",
+        "shoot",
+        "dropped",
+        "chances",
+        "crazy",
+        "$10,000",
+        "crime"
+      ]
+    },
+    {
+      "id": "5-npcs-robbed-the-same-bank",
+      "title": [
+        "NPCs robbed the bank",
+        "at the same time as him"
+      ],
+      "title_accent": [
+        "at the same time"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          1050.4,
+          1103.95
+        ],
+        [
+          1106.2,
+          1110.4
+        ]
+      ],
+      "speaker": [
+        [
+          1050.4,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "maximum",
+        "money",
+        "full",
+        "robbing",
+        "jewelry",
+        "bad",
+        "heal",
+        "bailing",
+        "npcs",
+        "odds",
+        "lost"
+      ]
+    }
+  ],
+  "gaming": {
+    "face_src": [
+      1000,
+      520,
+      0,
+      560
+    ],
+    "face_y": 290,
+    "face_h": 562,
+    "game_src": [
+      1150,
+      1080,
+      770,
+      0
+    ],
+    "game_y": 852,
+    "game_h": 1014,
+    "chip_src": [
+      440,
+      140,
+      0,
+      0
+    ],
+    "chip": [
+      414,
+      132
+    ],
+    "cap_y": 792
+  }
+}

@@ -1,0 +1,276 @@
+{
+  "source": "work/src.mp4",
+  "speakers": {
+    "host": "left",
+    "guest": "right"
+  },
+  "clips": [
+    {
+      "id": "1-gratitude-vs-instagram",
+      "title": [
+        "10 minutes of gratitude",
+        "vs 10 minutes of Instagram"
+      ],
+      "title_accent": [
+        "gratitude",
+        "Instagram"
+      ],
+      "layout": "full",
+      "style": "speaker_colour",
+      "keep": [
+        [
+          13.08,
+          27.56
+        ],
+        [
+          29.48,
+          60.44
+        ]
+      ],
+      "speaker": [
+        [
+          13.08,
+          "host"
+        ],
+        [
+          20.96,
+          "guest"
+        ],
+        [
+          21.26,
+          "host"
+        ],
+        [
+          38.3,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "13.16": "We",
+        "19.12": "",
+        "18.78": "50%"
+      },
+      "zooms": [],
+      "keywords": []
+    },
+    {
+      "id": "2-three-days-in-nature",
+      "title": [
+        "Spend 3 days in nature.",
+        "Watch what happens to your brain."
+      ],
+      "title_accent": [
+        "3 days",
+        "brain."
+      ],
+      "layout": "band",
+      "style": "band_plain",
+      "keep": [
+        [
+          61.4,
+          90.2
+        ]
+      ],
+      "speaker": [
+        [
+          61.4,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "61.46": "",
+        "72.22": "",
+        "71.98": "",
+        "61.86": "People",
+        "71.76": "and"
+      },
+      "zooms": [],
+      "keywords": [],
+      "broll": [
+        {
+          "at": 72.3,
+          "dur": 3.0,
+          "file": "broll_cache/mountain-fog-hd.mp4",
+          "skip": 0.3,
+          "credit": "Jeffrey Beach (Beachfront Productions), CC BY 3.0, via Internet Archive"
+        },
+        {
+          "at": 84.2,
+          "dur": 2.6,
+          "file": "broll_cache/waves-hd.mp4",
+          "skip": 0.5,
+          "credit": "Jeffrey Beach (Beachfront Productions), CC BY 3.0, via Internet Archive"
+        }
+      ]
+    },
+    {
+      "id": "3-before-sleep-the-door-opens",
+      "title": [
+        "What your brain does",
+        "right before sleep"
+      ],
+      "title_accent": [
+        "before",
+        "sleep"
+      ],
+      "layout": "full",
+      "style": "bold_keyword",
+      "keep": [
+        [
+          99.8,
+          123.4
+        ],
+        [
+          124.52,
+          134.08
+        ]
+      ],
+      "speaker": [
+        [
+          99.8,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "116.6": "",
+        "116.88": "",
+        "117.92": "",
+        "118.0": "",
+        "133.48": "50%.",
+        "116.44": "or",
+        "99.84": "When"
+      },
+      "zooms": [
+        [
+          105.6,
+          1.14
+        ],
+        [
+          109.52,
+          1.0
+        ],
+        [
+          121.2,
+          1.12
+        ],
+        [
+          124.52,
+          1.0
+        ],
+        [
+          129.96,
+          1.14
+        ]
+      ],
+      "keywords": [
+        "serotonin",
+        "beta",
+        "melatonin",
+        "delta",
+        "door",
+        "drop",
+        "limited",
+        "distract",
+        "volition",
+        "future",
+        "gratitude",
+        "immune",
+        "50%"
+      ]
+    },
+    {
+      "id": "4-ask-yourself-every-night",
+      "title": [
+        "Ask yourself this",
+        "every night"
+      ],
+      "title_accent": [
+        "every",
+        "night"
+      ],
+      "layout": "full",
+      "style": "minimal",
+      "keep": [
+        [
+          183.32,
+          228.48
+        ]
+      ],
+      "speaker": [
+        [
+          183.32,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "223.04": "",
+        "183.4": "If"
+      },
+      "zooms": [
+        [
+          196.56,
+          1.12
+        ]
+      ],
+      "keywords": []
+    },
+    {
+      "id": "5-what-happened-to-you",
+      "title": [
+        "Do this for 3 weeks",
+        "and people will notice"
+      ],
+      "title_accent": [
+        "3 weeks"
+      ],
+      "layout": "full",
+      "style": "glow",
+      "keep": [
+        [
+          228.44,
+          268.0
+        ],
+        [
+          269.72,
+          272.32
+        ]
+      ],
+      "speaker": [
+        [
+          228.44,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "230.98": "",
+        "235.84": "",
+        "256.62": "",
+        "258.8": "",
+        "249.84": "",
+        "249.88": "",
+        "262.96": "",
+        "263.02": "",
+        "271.76": "change.",
+        "249.98": "They",
+        "263.42": "You've"
+      },
+      "zooms": [],
+      "keywords": [
+        "promise",
+        "weeks",
+        "surprise",
+        "wow",
+        "calm",
+        "buttons",
+        "crazy",
+        "happened",
+        "drug",
+        "medication",
+        "secret",
+        "different",
+        "joy",
+        "change"
+      ]
+    }
+  ]
+}

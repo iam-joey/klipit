@@ -1,0 +1,17 @@
+[project]
+name = "clipkit"
+version = "0.0.1"
+description = "Turns a long video into scored, captioned vertical clips on your own computer."
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "pillow>=10",
+    "opencv-python-headless>=4.8",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["engine"]

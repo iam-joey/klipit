@@ -1,0 +1,256 @@
+{
+  "source": "work/src.mp4",
+  "gaming": {
+    "face_src": [
+      388,
+      218,
+      0,
+      472
+    ],
+    "face_y": 290,
+    "face_h": 607,
+    "game_src": [
+      1214,
+      1080,
+      392,
+      0
+    ],
+    "game_y": 897,
+    "game_h": 960,
+    "chip_src": null,
+    "chip": null,
+    "cap_y": 838
+  },
+  "clips": [
+    {
+      "id": "1-first-seconds-of-gta-6",
+      "title": [
+        "Speed's first 40 seconds",
+        "of GTA 6"
+      ],
+      "title_accent": [
+        "GTA 6"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          0.0,
+          39.0
+        ]
+      ],
+      "speaker": [
+        [
+          0.0,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "go",
+        "gta",
+        "here",
+        "backflip",
+        "crazy"
+      ],
+      "face_zones": [
+        [
+          0.0,
+          [
+            388,
+            218,
+            0,
+            472
+          ]
+        ],
+        [
+          31.85,
+          [
+            800,
+            450,
+            0,
+            415
+          ]
+        ],
+        [
+          36.2,
+          [
+            388,
+            218,
+            0,
+            472
+          ]
+        ]
+      ]
+    },
+    {
+      "id": "2-first-robbery-chaos",
+      "title": [
+        "His first robbery in GTA 6",
+        "was pure chaos"
+      ],
+      "title_accent": [
+        "pure chaos"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          253.7,
+          293.9
+        ],
+        [
+          301.5,
+          306.6
+        ]
+      ],
+      "speaker": [
+        [
+          253.7,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "stick-up",
+        "hands",
+        "money",
+        "cash",
+        "hurry",
+        "ass",
+        "days"
+      ]
+    },
+    {
+      "id": "3-he-found-a-tiger",
+      "title": [
+        "He found a tiger",
+        "in GTA 6"
+      ],
+      "title_accent": [
+        "tiger"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          1060.9,
+          1094.9
+        ]
+      ],
+      "speaker": [
+        [
+          1060.9,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "1075.12": "",
+        "1075.62": "",
+        "1075.84": "",
+        "1075.94": "",
+        "1077.34": "",
+        "1081.38": "",
+        "1081.82": "",
+        "1081.98": "",
+        "1084.48": "",
+        "1084.60": "",
+        "1084.74": "",
+        "1087.58": "",
+        "1088.06": "",
+        "1088.18": "",
+        "1088.28": "",
+        "1088.50": "",
+        "1088.78": "",
+        "1089.10": "",
+        "1089.26": "",
+        "1089.38": "",
+        "1089.58": "",
+        "1089.76": "",
+        "1090.20": ""
+      },
+      "zooms": [],
+      "keywords": [
+        "tiger",
+        "hell",
+        "tigers",
+        "locked",
+        "pissing"
+      ]
+    },
+    {
+      "id": "4-stole-a-plane-cant-fly",
+      "title": [
+        "He stole a plane",
+        "but can't fly it"
+      ],
+      "title_accent": [
+        "can't fly it"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          1570.4,
+          1612.0
+        ]
+      ],
+      "speaker": [
+        [
+          1570.4,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "die",
+        "plane",
+        "fly",
+        "god",
+        "out"
+      ]
+    },
+    {
+      "id": "5-speed-goes-to-war",
+      "title": [
+        "Speed went to war",
+        "in GTA 6"
+      ],
+      "title_accent": [
+        "war"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          1452.9,
+          1506.4
+        ]
+      ],
+      "speaker": [
+        [
+          1452.9,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "1467.02": "",
+        "1467.36": "",
+        "1474.86": "",
+        "1475.60": "",
+        "1475.86": ""
+      },
+      "zooms": [],
+      "keywords": [
+        "ready",
+        "war",
+        "die",
+        "tiger",
+        "go"
+      ]
+    }
+  ]
+}

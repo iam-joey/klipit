@@ -1,0 +1,1010 @@
+{
+  "source": "work/src.mp4",
+  "gaming": {
+    "face_src": [
+      388,
+      218,
+      2,
+      351
+    ],
+    "face_y": 290,
+    "face_h": 607,
+    "game_src": [
+      1214,
+      1080,
+      396,
+      0
+    ],
+    "game_y": 897,
+    "game_h": 960,
+    "chip_src": null,
+    "chip": null,
+    "cap_y": 838
+  },
+  "clips": [
+    {
+      "id": "1-waited-13-years",
+      "title": [
+        "Kai waited 13 years",
+        "for this moment"
+      ],
+      "title_accent": [
+        "13 years"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          36.96,
+          70.3
+        ]
+      ],
+      "speaker": [
+        [
+          36.96,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "37.14": "Let me",
+        "44.60": "",
+        "44.90": "",
+        "45.02": "",
+        "45.12": "",
+        "45.22": "",
+        "45.34": "",
+        "45.54": "",
+        "45.84": "",
+        "46.24": "",
+        "46.94": "",
+        "47.14": "",
+        "47.74": "",
+        "48.26": ""
+      },
+      "zooms": [],
+      "keywords": [
+        "god",
+        "13",
+        "years",
+        "survive",
+        "amen",
+        "clap",
+        "thank",
+        "curse"
+      ],
+      "face_zones": [
+        [
+          36.96,
+          [
+            372,
+            210,
+            1,
+            376
+          ]
+        ]
+      ],
+      "score": {
+        "hook": 9,
+        "moment": 7,
+        "standalone": 9,
+        "energy": 8,
+        "share": 9,
+        "total": 8.4
+      },
+      "category": "first_reaction",
+      "reason": "Opens on 'I waited 13 years', prays before pressing play, ends on 'Here we go'.",
+      "sfx": {
+        "auto": true,
+        "beats": [
+          [
+            39.5,
+            "impact"
+          ],
+          [
+            60.3,
+            "ding"
+          ],
+          [
+            69.7,
+            "riser"
+          ],
+          [
+            69.7,
+            "boom"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "2-cops-4000-volts",
+      "title": [
+        "GTA 6 cops threatened Kai",
+        "with 4,000 volts"
+      ],
+      "title_accent": [
+        "4,000 volts"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          5177.2,
+          5210.7
+        ]
+      ],
+      "speaker": [
+        [
+          5177.2,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "boys",
+        "stop",
+        "volts",
+        "4,000",
+        "no",
+        "gosh"
+      ],
+      "face_zones": [
+        [
+          5177.2,
+          [
+            388,
+            218,
+            2,
+            433
+          ]
+        ]
+      ],
+      "score": {
+        "hook": 7,
+        "moment": 9,
+        "standalone": 8,
+        "energy": 9,
+        "share": 8,
+        "total": 8.2
+      },
+      "category": "fail",
+      "reason": "Cops catch him, the taser threat is a quotable line, ends on the bust."
+    },
+    {
+      "id": "3-busted-cost-527",
+      "title": [
+        "Getting busted",
+        "cost Kai $527"
+      ],
+      "title_accent": [
+        "$527"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          5240.6,
+          5280.95
+        ]
+      ],
+      "speaker": [
+        [
+          5240.6,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "5274.25": "I",
+        "5278.85": "I'm",
+        "5280.53": ""
+      },
+      "zooms": [],
+      "keywords": [
+        "bike",
+        "god",
+        "quicker",
+        "harder",
+        "hard",
+        "527",
+        "broke"
+      ],
+      "face_zones": [
+        [
+          5240.6,
+          [
+            388,
+            218,
+            2,
+            433
+          ]
+        ]
+      ],
+      "score": {
+        "hook": 7,
+        "moment": 8,
+        "standalone": 7,
+        "energy": 9,
+        "share": 7,
+        "total": 7.6
+      },
+      "category": "fail",
+      "reason": "Second bust, with a punchline ending: 'I just lost 527 dollars, I'm broke'.",
+      "sfx": {
+        "auto": true,
+        "beats": [
+          [
+            5251.0,
+            "impact"
+          ],
+          [
+            5277.3,
+            "fail"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "4-first-baby-in-gta",
+      "title": [
+        "Kai found the first baby",
+        "ever in a GTA game"
+      ],
+      "title_accent": [
+        "first baby"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          884.0,
+          917.7
+        ]
+      ],
+      "speaker": [
+        [
+          884.0,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "baby",
+        "gta",
+        "first",
+        "cps",
+        "welfare",
+        "actual"
+      ],
+      "face_zones": [
+        [
+          884.0,
+          [
+            388,
+            218,
+            2,
+            351
+          ]
+        ]
+      ],
+      "score": {
+        "hook": 6,
+        "moment": 8,
+        "standalone": 7,
+        "energy": 8,
+        "share": 8,
+        "total": 7.4
+      },
+      "category": "discovery",
+      "reason": "Genuine surprise at a series first; opens on game dialogue, which weakens the hook."
+    },
+    {
+      "id": "5-first-police-chase",
+      "title": [
+        "Kai's first police chase",
+        "in GTA 6"
+      ],
+      "title_accent": [
+        "police chase"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          5023.3,
+          5043.6
+        ],
+        [
+          5049.4,
+          5052.8
+        ],
+        [
+          5058.8,
+          5072.3
+        ]
+      ],
+      "speaker": [
+        [
+          5023.3,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "police",
+        "cops",
+        "sorry",
+        "holy",
+        "backflip"
+      ],
+      "face_zones": [
+        [
+          5023.3,
+          [
+            388,
+            218,
+            2,
+            433
+          ]
+        ]
+      ],
+      "score": {
+        "hook": 8,
+        "moment": 7,
+        "standalone": 7,
+        "energy": 8,
+        "share": 6,
+        "total": 7.2
+      },
+      "category": "freakout",
+      "reason": "Strong question opener ('is that the police?'), panic, less of a payoff."
+    },
+    {
+      "id": "6-pedestrian-fell-on-kai",
+      "title": [
+        "A pedestrian fell on Kai.",
+        "It did not end well."
+      ],
+      "title_accent": [
+        "fell on Kai."
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          4954.9,
+          4984.9
+        ]
+      ],
+      "speaker": [
+        [
+          4954.9,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "again",
+        "shut",
+        "wrong",
+        "fell"
+      ],
+      "face_zones": [
+        [
+          4954.9,
+          [
+            388,
+            218,
+            2,
+            433
+          ]
+        ]
+      ],
+      "score": {
+        "total": 6.8
+      },
+      "category": "funny",
+      "reason": "Absurd trigger and a loud reaction, but one word repeated carries most of it."
+    },
+    {
+      "id": "7-first-shootout",
+      "title": [
+        "Kai's first shootout",
+        "in GTA 6"
+      ],
+      "title_accent": [
+        "first shootout"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          2006.2,
+          2037.4
+        ],
+        [
+          2042.9,
+          2045.0
+        ]
+      ],
+      "speaker": [
+        [
+          2006.2,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "2035.62": "",
+        "2036.10": "",
+        "2036.30": "",
+        "2036.44": "",
+        "2036.60": "",
+        "2036.76": "",
+        "2037.00": "",
+        "2028.58": "Heal,",
+        "2028.90": "heal,",
+        "2029.32": "heal,",
+        "2029.38": "heal!"
+      },
+      "zooms": [],
+      "keywords": [
+        "popped",
+        "going",
+        "heal",
+        "guns",
+        "ammo"
+      ],
+      "face_zones": [
+        [
+          2006.2,
+          [
+            388,
+            218,
+            2,
+            351
+          ]
+        ]
+      ],
+      "score": {
+        "total": 6.4
+      },
+      "category": "freakout",
+      "reason": "High energy, but hard to follow without context."
+    },
+    {
+      "id": "8-kai-panics",
+      "title": [
+        "Kai panicked",
+        "in his first gunfight"
+      ],
+      "title_accent": [
+        "panicked"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          1928.4,
+          1934.2
+        ],
+        [
+          1941.6,
+          1972.2
+        ]
+      ],
+      "speaker": [
+        [
+          1928.4,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "1958.24": "",
+        "1958.66": "",
+        "1958.84": "",
+        "1959.04": "",
+        "1959.14": "",
+        "1959.26": "",
+        "1959.44": "",
+        "1959.52": "",
+        "1959.76": "",
+        "1964.84": "",
+        "1965.26": "",
+        "1965.68": "",
+        "1942.22": "NO NO NO!",
+        "1942.46": "",
+        "1942.60": "",
+        "1942.86": "NO NO NO!",
+        "1943.08": "",
+        "1943.54": "NO NO NO!",
+        "1943.64": "",
+        "1943.82": "",
+        "1943.94": "",
+        "1944.06": "",
+        "1944.14": "",
+        "1944.44": "",
+        "1944.54": "",
+        "1944.76": "",
+        "1944.80": "",
+        "1945.16": "",
+        "1946.96": "",
+        "1946.98": "",
+        "1948.40": "",
+        "1948.48": "",
+        "1948.52": "",
+        "1948.56": "",
+        "1948.66": "",
+        "1948.92": "",
+        "1949.30": "",
+        "1950.04": "",
+        "1950.10": "",
+        "1950.38": "",
+        "1950.40": "",
+        "1950.42": "",
+        "1951.74": "",
+        "1951.76": "",
+        "1951.82": "",
+        "1953.08": "",
+        "1953.16": "",
+        "1953.44": "",
+        "1953.52": ""
+      },
+      "zooms": [],
+      "keywords": [
+        "bike",
+        "bad",
+        "no",
+        "together",
+        "down"
+      ],
+      "face_zones": [
+        [
+          1928.4,
+          [
+            388,
+            218,
+            2,
+            351
+          ]
+        ]
+      ],
+      "score": {
+        "total": 6.0
+      },
+      "category": "freakout",
+      "reason": "Pure panic; transcript is unreliable here so captions are approximate."
+    },
+    {
+      "id": "9-first-chase-reaction",
+      "title": [
+        "Kai's reaction to",
+        "the first GTA 6 chase"
+      ],
+      "title_accent": [
+        "first GTA 6 chase"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          657.3,
+          681.4
+        ],
+        [
+          709.4,
+          714.6
+        ],
+        [
+          739.5,
+          747.8
+        ]
+      ],
+      "speaker": [
+        [
+          657.3,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "710.32": "",
+        "710.54": "",
+        "710.88": "",
+        "711.04": "",
+        "711.20": ""
+      },
+      "zooms": [],
+      "keywords": [
+        "jump",
+        "go",
+        "good",
+        "god",
+        "perfect",
+        "die",
+        "lucia"
+      ],
+      "face_zones": [
+        [
+          657.3,
+          [
+            388,
+            218,
+            2,
+            351
+          ]
+        ]
+      ],
+      "score": {
+        "total": 5.5
+      },
+      "category": "first_reaction",
+      "reason": "Mostly the game's own dialogue with a few reactions."
+    },
+    {
+      "id": "10-the-car-can-drift",
+      "title": [
+        "Kai found out the car",
+        "can really drift"
+      ],
+      "title_accent": [
+        "really drift"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          4540.1,
+          4556.6
+        ],
+        [
+          4577.2,
+          4584.0
+        ]
+      ],
+      "speaker": [
+        [
+          4540.1,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "4555.85": "",
+        "4555.95": "",
+        "4555.97": "",
+        "4556.25": ""
+      },
+      "zooms": [],
+      "keywords": [
+        "fix",
+        "less",
+        "drift",
+        "real"
+      ],
+      "face_zones": [
+        [
+          4540.1,
+          [
+            388,
+            218,
+            2,
+            433
+          ]
+        ]
+      ],
+      "score": {
+        "total": 4.5
+      },
+      "category": "discovery",
+      "reason": "Short and low stakes."
+    },
+    {
+      "id": "11-every-gta-different",
+      "title": [
+        "Kai on why every GTA",
+        "feels different"
+      ],
+      "title_accent": [
+        "feels different"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          6700.3,
+          6725.4
+        ]
+      ],
+      "speaker": [
+        [
+          6700.3,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "6723.91": "",
+        "6725.01": "",
+        "6724.83": "f\u2014"
+      },
+      "zooms": [],
+      "keywords": [
+        "drips",
+        "risk",
+        "style",
+        "gta"
+      ],
+      "face_zones": [
+        [
+          6700.3,
+          [
+            388,
+            218,
+            2,
+            433
+          ]
+        ]
+      ],
+      "score": {
+        "total": 4.0
+      },
+      "category": "hot_take",
+      "reason": "He is interrupted before finishing the thought."
+    },
+    {
+      "id": "12-kai-kidnapped-two-cops",
+      "title": [
+        "Kai kidnapped two cops",
+        "in GTA 6"
+      ],
+      "title_accent": [
+        "kidnapped two cops"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          5367.0,
+          5393.4
+        ],
+        [
+          5401.9,
+          5417.2
+        ]
+      ],
+      "speaker": [
+        [
+          5367.0,
+          "guest"
+        ]
+      ],
+      "fixes": {},
+      "zooms": [],
+      "keywords": [
+        "pick",
+        "friend",
+        "car",
+        "cops",
+        "far",
+        "racist",
+        "fun"
+      ],
+      "face_zones": [
+        [
+          5367.0,
+          [
+            388,
+            218,
+            2,
+            433
+          ]
+        ]
+      ],
+      "score": {
+        "total": 8.0
+      },
+      "category": "funny",
+      "reason": "Escalating bit with a clear payoff line. Contains a slur (starred in captions), which is a platform risk.",
+      "sfx": {
+        "auto": true,
+        "beats": [
+          [
+            5389.1,
+            "boom"
+          ],
+          [
+            5413.2,
+            "pop"
+          ],
+          [
+            5416.5,
+            "impact"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "13-where-to-hide-the-bodies",
+      "title": [
+        "Kai asked chat where",
+        "to hide the bodies"
+      ],
+      "title_accent": [
+        "hide the bodies"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          5462.7,
+          5488.6
+        ]
+      ],
+      "speaker": [
+        [
+          5462.7,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "5464.97": "",
+        "5466.97": "",
+        "5467.01": "",
+        "5467.09": "",
+        "5469.67": "",
+        "5470.35": "",
+        "5470.41": "",
+        "5471.57": "",
+        "5472.01": "",
+        "5472.09": "",
+        "5472.31": "",
+        "5474.07": "",
+        "5474.33": "",
+        "5474.53": "",
+        "5474.87": "",
+        "5462.79": "What",
+        "5463.45": "chat,",
+        "5467.29": "Put",
+        "5468.75": "river?",
+        "5468.93": "Okay."
+      },
+      "zooms": [],
+      "keywords": [
+        "bodies",
+        "river",
+        "way",
+        "hot",
+        "know"
+      ],
+      "face_zones": [
+        [
+          5462.7,
+          [
+            388,
+            218,
+            2,
+            433
+          ]
+        ]
+      ],
+      "score": {
+        "total": 7.0
+      },
+      "category": "funny",
+      "reason": "Funny premise, messy delivery."
+    },
+    {
+      "id": "14-raised-by-michael-franklin-trevor",
+      "title": [
+        "Kai was raised by Michael,",
+        "Franklin and Trevor"
+      ],
+      "title_accent": [
+        "Michael,",
+        "Franklin and Trevor"
+      ],
+      "layout": "gaming",
+      "style": "gaming_bold",
+      "keep": [
+        [
+          5586.9,
+          5618.4
+        ]
+      ],
+      "speaker": [
+        [
+          5586.9,
+          "guest"
+        ]
+      ],
+      "fixes": {
+        "5608.63": "I",
+        "5609.13": "I",
+        "5611.59": "Michael,",
+        "5612.07": "Franklin",
+        "5612.83": "Trevor.",
+        "5616.53": "I"
+      },
+      "zooms": [],
+      "keywords": [
+        "racist",
+        "dumb",
+        "michael",
+        "franklin",
+        "trevor",
+        "smoke",
+        "calm"
+      ],
+      "face_zones": [
+        [
+          5586.9,
+          [
+            388,
+            218,
+            2,
+            433
+          ]
+        ]
+      ],
+      "score": {
+        "total": 7.4
+      },
+      "category": "funny",
+      "reason": "Quotable line that GTA fans will share.",
+      "sfx": {
+        "auto": true,
+        "beats": [
+          [
+            5611.1,
+            "riser"
+          ],
+          [
+            5611.6,
+            "boom"
+          ],
+          [
+            5615.2,
+            "impact"
+          ]
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "what": "Shootout, 'any guns!' (33:26)",
+      "category": "freakout",
+      "total": 6.4,
+      "why": "High energy but needs context to follow."
+    },
+    {
+      "what": "Fight with a pedestrian (1:22:30)",
+      "category": "funny",
+      "total": 6.8,
+      "why": "Mostly one swear word repeated; weak payoff."
+    },
+    {
+      "what": "Panic screaming 'no no no' (32:10)",
+      "category": "freakout",
+      "total": 6.0,
+      "why": "Transcript unreliable there, so captions would be wrong."
+    },
+    {
+      "what": "First chase, 'this is so good' (11:00)",
+      "category": "first_reaction",
+      "total": 5.5,
+      "why": "Mostly the game's own dialogue."
+    },
+    {
+      "what": "Drift car (1:16:15)",
+      "category": "discovery",
+      "total": 4.5,
+      "why": "Only 11 seconds."
+    },
+    {
+      "what": "'Each GTA has its own style' (1:51:49)",
+      "category": "hot_take",
+      "total": 4.0,
+      "why": "He gets interrupted mid-thought."
+    }
+  ]
+}
