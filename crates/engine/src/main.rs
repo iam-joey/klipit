@@ -198,6 +198,12 @@ enum Commands {
         /// How many clips.
         #[arg(long)]
         count: Option<usize>,
+        /// Clip only from this time of the video on, in seconds or as 1:30 or 1:02:05 (the whole video when not given).
+        #[arg(long)]
+        from: Option<String>,
+        /// Clip only up to this time of the video.
+        #[arg(long)]
+        to: Option<String>,
     },
     /// Make the finished vertical video of each clip (1080 x 1920, or 720p or 4K with --size), best first, leaving alone any that have not changed (after captions).
     Export {
@@ -323,12 +329,15 @@ fn run(command: Commands) -> Result<()> {
             let on = if on { Some(true) } else if off { Some(false) } else { None };
             make_sounds(&input, &sounds::run::Options { clip: clip.as_deref(), on, volume, add, remove, mix: mix.as_deref().map(|folder| sounds::run::MixTo { folder, plain, wav }) })
         }
-        Commands::Make { input, export, sounds, swears, model, language, content_type, layout, style, instruction, categories, length, count } => {
+        Commands::Make { input, export, sounds, swears, model, language, content_type, layout, style, instruction, categories, length, count, from, to } => {
+            let (from, to) = (from.as_deref().map(parse_time).transpose()?, to.as_deref().map(parse_time).transpose()?);
             let pick = picks::Options {
                 instruction,
                 categories: categories.iter().map(|name| Category::parse(name)).collect::<Result<Vec<_>>>()?,
                 length: length.as_deref().map(parse_length).transpose()?,
                 count,
+                from,
+                to,
                 ..Default::default()
             };
             let options = make::Options {
@@ -854,4 +863,20 @@ fn doctor(json: bool) -> Result<()> {
         None => println!("No model is ready yet."),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn make_takes_a_part_of_the_video_like_the_app_does() {
+        let cli = Cli::try_parse_from(["clipkit", "make", "https://youtu.be/x", "--from", "1:30", "--to", "1:02:05"]).unwrap();
+        let Commands::Make { from, to, .. } = cli.command else { panic!("not make") };
+        assert_eq!((from.as_deref().map(parse_time).transpose().unwrap(), to.as_deref().map(parse_time).transpose().unwrap()), (Some(90.0), Some(3725.0)));
+        // Both are optional: the whole video when they are not given.
+        let Commands::Make { from, to, .. } = Cli::try_parse_from(["clipkit", "make", "x.mp4"]).unwrap().command else { panic!("not make") };
+        assert_eq!((from, to), (None, None));
+        assert_eq!(Problem::of(&parse_time("soon").unwrap_err()).code, Code::BadInput);
+    }
 }
