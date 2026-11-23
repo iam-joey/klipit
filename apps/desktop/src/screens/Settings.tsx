@@ -1,0 +1,156 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AppInfo, Problem, Settings as SettingsData, Thinking } from "../bridge/types";
+import { useBridge, useSpeechSources } from "../context";
+import { toProblem } from "../lib/problem";
+import { Button, Card, ErrorNotice, PageHeader, Setting, Switch } from "../ui";
+
+/** Keeps the settings, saving each change at once (a slider waits a moment for the person to let go). */
+function useSettings(setProblem: (problem: Problem | null) => void) {
+  const bridge = useBridge();
+  const [settings, setSettings] = useState<SettingsData | null>(null);
+  const [saved, setSaved] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const latest = useRef<SettingsData | null>(null);
+
+  useEffect(() => {
+    void bridge.getSettings().then((loaded) => {
+      latest.current = loaded;
+      setSettings(loaded);
+    }, (thrown) => setProblem(toProblem(thrown)));
+    return () => clearTimeout(timer.current);
+  }, [bridge, setProblem]);
+
+  const update = useCallback(
+    (patch: Partial<SettingsData>) => {
+      if (!latest.current) return;
+      const next = { ...latest.current, ...patch };
+      latest.current = next;
+      setSettings(next);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        bridge.saveSettings(next).then(
+          () => {
+            setProblem(null);
+            setSaved(true);
+            setTimeout(() => setSaved(false), 1500);
+          },
+          (thrown) => setProblem(toProblem(thrown)),
+        );
+      }, 250);
+    },
+    [bridge, setProblem],
+  );
+
+  return { settings, update, saved };
+}
+
+export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
+  const bridge = useBridge();
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const { settings, update, saved } = useSettings(setProblem);
+  const { sources } = useSpeechSources();
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [thinking, setThinking] = useState<Thinking | null>(null);
+
+  useEffect(() => {
+    const fail = (thrown: unknown) => setProblem(toProblem(thrown));
+    void bridge.appInfo().then(setInfo, fail);
+    void bridge.checkThinking(false).then(setThinking, fail);
+  }, [bridge]);
+
+  if (!settings || !info) return <div className="page">{problem ? <ErrorNotice problem={problem} /> : null}</div>;
+
+  const exportFolder = settings.export_folder ?? info.default_export_folder;
+  const speechChoices = sources.filter((source) => source.ready);
+  const thinkingChoices = thinking?.options.filter((option) => option.state === "ready") ?? [];
+
+  async function chooseFolder() {
+    try {
+      const chosen = await bridge.chooseFolder(exportFolder);
+      if (chosen) update({ export_folder: chosen });
+    } catch (thrown) {
+      setProblem(toProblem(thrown));
+    }
+  }
+
+  return (
+    <div className="page">
+      <div className="row spread">
+        <PageHeader title="Settings" />
+        <span className={`saved ${saved ? "show" : ""}`} role="status">
+          {saved ? "Saved" : ""}
+        </span>
+      </div>
+      {problem ? <ErrorNotice problem={problem} /> : null}
+
+      <Card>
+        <Setting title="Speech model" help="What turns speech into words.">
+          <select className="field" aria-label="Speech model" value={settings.speech_model ?? ""} onChange={(event) => update({ speech_model: event.target.value || null })}>
+            <option value="">Automatic (first one that is ready)</option>
+            {speechChoices.map((source) => (
+              <option key={source.id} value={source.id}>
+                {source.label}
+              </option>
+            ))}
+          </select>
+        </Setting>
+        <Setting title="Thinking model" help="What picks the clips.">
+          <select className="field" aria-label="Thinking model" value={settings.thinking_model ?? ""} onChange={(event) => update({ thinking_model: event.target.value || null })}>
+            <option value="">Automatic (Claude Code first, then Codex)</option>
+            {thinkingChoices.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </Setting>
+      </Card>
+
+      <Card>
+        <Setting title="Export folder" help={<span className="path selectable" title={exportFolder}>{exportFolder}</span>}>
+          {settings.export_folder ? (
+            <Button variant="plain" onClick={() => update({ export_folder: null })}>
+              Use default
+            </Button>
+          ) : null}
+          <Button onClick={() => void chooseFolder()}>Choose…</Button>
+        </Setting>
+        <Setting title="Sound effects" help="Short sounds on the moments that matter. Off until you turn them on.">
+          <Switch checked={settings.sounds_on} onChange={(on) => update({ sounds_on: on })} label="Sound effects" />
+        </Setting>
+        <Setting title="Sound volume" help={settings.sounds_on ? `${Math.round(settings.sounds_volume * 100)}%` : "Turn sound effects on to change this."}>
+          <input
+            type="range"
+            min={0}
+            max={2}
+            step={0.05}
+            style={{ width: 180 }}
+            aria-label="Sound volume"
+            disabled={!settings.sounds_on}
+            value={settings.sounds_volume}
+            onChange={(event) => update({ sounds_volume: Number(event.target.value) })}
+          />
+        </Setting>
+      </Card>
+
+      <Card>
+        <h3 style={{ marginBottom: 10 }}>Where things are kept</h3>
+        {[
+          ["Settings", info.home],
+          ["Speech models", info.models_folder],
+          ["Each video’s work folder", info.videos_folder],
+        ].map(([title, path]) => (
+          <Setting key={path} title={title} help={<span className="path selectable" title={path}>{path}</span>}>
+            <Button onClick={() => void bridge.showInFinder(path).catch((thrown) => setProblem(toProblem(thrown)))}>Show in Finder</Button>
+          </Setting>
+        ))}
+      </Card>
+
+      <Card>
+        <Setting title="Setup" help="Add a speech key, download a model, or check the thinking model again.">
+          <Button onClick={onOpenSetup}>Open setup</Button>
+        </Setting>
+      </Card>
+    </div>
+  );
+}

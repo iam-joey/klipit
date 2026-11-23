@@ -30,11 +30,9 @@ pub struct Source {
     pub problem: Option<Problem>,
     /// Whether this is the one transcribing uses when none is chosen.
     pub is_default: bool,
-    // What the command line shows beside the name. Not sent to the app.
-    #[serde(skip)]
+    /// What the command line shows beside the name.
     pub good_for: &'static str,
     /// The download size of a local model.
-    #[serde(skip)]
     pub approx_mb: Option<u32>,
 }
 
@@ -43,9 +41,12 @@ pub fn list() -> Vec<Source> {
     list_with(|service| service.key().is_some(), ModelSpec::installed)
 }
 
-/// The id of the source to transcribe with when the user has not chosen one.
+/// The id of the source to transcribe with: the one chosen in the settings when it is ready, otherwise the first that is.
 pub fn default_source() -> Result<&'static str> {
-    list().iter().find(|source| source.is_default).map(|source| source.id).ok_or_else(|| no_source().into())
+    let sources = list();
+    let chosen = crate::settings::load().speech_model;
+    let chosen = chosen.and_then(|id| sources.iter().find(|source| source.id == id && source.ready));
+    chosen.or_else(|| sources.iter().find(|source| source.is_default)).map(|source| source.id).ok_or_else(|| no_source().into())
 }
 
 /// [`list`], told which keys are saved and which models are downloaded.

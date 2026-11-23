@@ -1,5 +1,6 @@
 //! Clipkit's engine: everything between a video link and finished clips.
 
+pub mod brand;
 pub mod captions;
 pub mod clips;
 pub mod download;
@@ -14,5 +15,7 @@ pub mod picks;
 pub mod problem;
 pub mod process;
 pub mod secrets;
+pub mod settings;
+pub mod setup;
 pub mod sounds;
 pub mod speech;

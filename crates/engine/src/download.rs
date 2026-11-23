@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+use crate::export::Cancel;
 use crate::paths::{finish, partial};
 use crate::problem::{Code, Problem};
 
@@ -13,6 +14,12 @@ use crate::problem::{Code, Problem};
 /// earlier attempt is continued, not restarted, when the server allows it.
 /// `host` is the name people know the server by, for when it says no.
 pub fn to_file(url: &str, host: &str, dest: &Path, on_progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+    to_file_until(url, host, dest, &Cancel::default(), on_progress)
+}
+
+/// Like [`to_file`], and `cancel` stops it. What has arrived is kept, so downloading again carries on from there; the
+/// error is [`Code::Cancelled`].
+pub fn to_file_until(url: &str, host: &str, dest: &Path, cancel: &Cancel, on_progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
     if let Some(folder) = dest.parent() {
         std::fs::create_dir_all(folder)?;
     }
@@ -38,6 +45,10 @@ pub fn to_file(url: &str, host: &str, dest: &Path, on_progress: &mut dyn FnMut(u
     let mut buffer = vec![0u8; 256 * 1024];
     let mut dropped = false;
     loop {
+        if cancel.is_cancelled() {
+            file.flush()?;
+            return Err(Problem::cancelled().into());
+        }
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => {
@@ -86,6 +97,24 @@ mod tests {
             reply
         });
         (format!("{address}/model.bin"), server)
+    }
+
+    #[test]
+    fn a_cancelled_download_keeps_what_arrived_and_carries_on_later() {
+        let dest = scratch("model-cancel").join("model.bin");
+        let (url, server) = serve_once(true, false);
+        let cancel = Cancel::default();
+        let stopped = Problem::of(&to_file_until(&url, "the test server", &dest, &cancel, &mut |_, _| cancel.cancel()).unwrap_err());
+        server.join().unwrap();
+        assert_eq!(stopped.code, Code::Cancelled);
+        assert!(!dest.exists());
+        let kept = std::fs::read(partial(&dest)).unwrap();
+        assert!(!kept.is_empty() && BODY.starts_with(&kept));
+
+        let (url, server) = serve_once(true, false);
+        to_file(&url, "the test server", &dest, &mut |_, _| {}).unwrap();
+        assert_eq!(resumes_from(&server.join().unwrap()), Some(kept.len()));
+        assert_eq!(std::fs::read(&dest).unwrap(), BODY);
     }
 
     #[test]

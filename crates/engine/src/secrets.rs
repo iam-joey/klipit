@@ -12,9 +12,15 @@ use anyhow::Result;
 use crate::problem::{Code, Problem};
 use crate::process::run;
 
-pub const KEYCHAIN_SERVICE: &str = "clipkit";
+const KEYCHAIN_SERVICE: &str = "clipkit";
 const KEYCHAIN_TOOL: &str = "/usr/bin/security";
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The Keychain service every key is kept under: `clipkit`, or what `CLIPKIT_KEYCHAIN_SERVICE` says, so that tests never
+/// touch the keys a person has really saved.
+pub fn service() -> String {
+    std::env::var("CLIPKIT_KEYCHAIN_SERVICE").ok().filter(|name| !name.is_empty()).unwrap_or_else(|| KEYCHAIN_SERVICE.to_string())
+}
 
 /// The key for `account`: from the environment variable `env` when that is
 /// set, otherwise from the Keychain.
@@ -23,7 +29,7 @@ pub fn find(account: &str, env: Option<&str>) -> Option<String> {
         return Some(key);
     }
     let mut lookup = Command::new(KEYCHAIN_TOOL);
-    lookup.args(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"]);
+    lookup.args(["find-generic-password", "-s", &service(), "-a", account, "-w"]);
     run(&mut lookup, None, TIMEOUT).ok().filter(|out| out.success).map(|out| out.stdout.trim().to_string()).filter(|key| !key.is_empty())
 }
 
@@ -37,7 +43,7 @@ pub fn save(account: &str, key: &str) -> Result<()> {
     // line, where other programs on the Mac could see it.
     let mut command = Command::new(KEYCHAIN_TOOL);
     command.arg("-i");
-    let typed = format!("add-generic-password -U -s {KEYCHAIN_SERVICE} -a {account} -w {key}\n");
+    let typed = format!("add-generic-password -U -s {} -a {account} -w {key}\n", service());
     let out = run(&mut command, Some(&typed), TIMEOUT)?;
     if !out.success || find(account, None).as_deref() != Some(key) {
         return Err(Problem::new(Code::Unexpected, "The Mac's Keychain did not save the key.").detail(out.last_error_line()).into());
@@ -48,6 +54,6 @@ pub fn save(account: &str, key: &str) -> Result<()> {
 /// Removes the key for `account` from the Keychain. Says whether there was one.
 pub fn remove(account: &str) -> Result<bool> {
     let mut command = Command::new(KEYCHAIN_TOOL);
-    command.args(["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account]);
+    command.args(["delete-generic-password", "-s", &service(), "-a", account]);
     Ok(run(&mut command, None, TIMEOUT)?.success)
 }

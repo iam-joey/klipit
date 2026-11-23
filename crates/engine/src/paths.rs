@@ -13,11 +13,11 @@ pub fn user_home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
 
-/// `CLIPKIT_HOME` when set, otherwise `~/Library/Application Support/Clipkit`.
+/// `CLIPKIT_HOME` when set, otherwise `~/Library/Application Support/<the product's folder name>` (see [`crate::brand`]).
 pub fn home() -> PathBuf {
     match std::env::var_os("CLIPKIT_HOME") {
         Some(dir) => PathBuf::from(dir),
-        None => user_home().join("Library/Application Support/Clipkit"),
+        None => user_home().join("Library/Application Support").join(crate::brand::folder()),
     }
 }
 
@@ -29,6 +29,20 @@ pub fn tools_dir() -> PathBuf {
 /// One work folder per video.
 pub fn videos_dir() -> PathBuf {
     home().join("videos")
+}
+
+/// The speech models downloaded to this Mac.
+pub fn speech_models_dir() -> PathBuf {
+    home().join("models/speech")
+}
+
+/// Makes the folders the app keeps its files in (the settings, the speech models and each video's work folder), if
+/// they are not there yet.
+pub fn ensure_folders() -> Result<()> {
+    for folder in [home(), speech_models_dir(), videos_dir()] {
+        std::fs::create_dir_all(&folder).with_context(|| format!("could not make the folder {}", folder.display()))?;
+    }
+    Ok(())
 }
 
 /// Does `work` in a new empty folder for its temporary files, and removes the
@@ -87,4 +101,23 @@ pub fn setting<T: DeserializeOwned>(home: &Path, name: &str, built_in: &str) -> 
 
 fn unreadable_setting(file: &Path, reason: String) -> Problem {
     Problem::new(Code::BadInput, format!("The file {} could not be read.", file.display())).fix("Fix it, or delete it to use the built-in settings.").detail(reason)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::with_home;
+
+    #[test]
+    fn the_app_folders_are_made_where_the_home_is() {
+        with_home("paths-folders", || {
+            std::fs::remove_dir_all(home()).unwrap();
+            ensure_folders().unwrap();
+            ensure_folders().unwrap();
+            for folder in [home(), speech_models_dir(), videos_dir()] {
+                assert!(folder.is_dir(), "{}", folder.display());
+            }
+            assert!(speech_models_dir().starts_with(home()) && videos_dir().starts_with(home()));
+        });
+    }
 }

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 
 use super::whisper_cpp::WhisperCpp;
+use crate::export::Cancel;
 use super::SpeechModel;
 use crate::{download, paths};
 
@@ -22,6 +23,11 @@ pub struct ModelSpec {
 }
 
 const SOURCE: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
+
+/// Where the models are downloaded from: `CLIPKIT_MODEL_SOURCE` when set (a mirror, or a test server), otherwise Hugging Face.
+fn source() -> String {
+    std::env::var("CLIPKIT_MODEL_SOURCE").ok().filter(|url| !url.is_empty()).map(|url| url.trim_end_matches('/').to_string()).unwrap_or_else(|| SOURCE.to_string())
+}
 
 /// One model for now. Others are added here once they have been compared.
 pub const CATALOGUE: &[ModelSpec] = &[
@@ -47,7 +53,7 @@ pub fn open(spec: &'static ModelSpec) -> Box<dyn SpeechModel> {
 
 impl ModelSpec {
     pub fn path(&self) -> PathBuf {
-        paths::home().join("models/speech").join(self.file)
+        paths::speech_models_dir().join(self.file)
     }
 
     pub fn installed(&self) -> bool {
@@ -57,11 +63,21 @@ impl ModelSpec {
     /// Downloads the model, carrying on from a partial download if there is one.
     /// `on_progress` gets the bytes saved so far and the total.
     pub fn download(&self, on_progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf> {
+        self.download_until(&Cancel::default(), on_progress)
+    }
+
+    /// Like [`download`](Self::download), and `cancel` pauses it (the partial download is kept).
+    pub fn download_until(&self, cancel: &Cancel, on_progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf> {
         let path = self.path();
         if !self.installed() {
-            download::to_file(&format!("{SOURCE}/{}", self.file), "Hugging Face", &path, on_progress).with_context(|| format!("could not download {}", self.label))?;
+            download::to_file_until(&format!("{}/{}", source(), self.file), "Hugging Face", &path, cancel, on_progress).with_context(|| format!("could not download {}", self.label))?;
         }
         Ok(path)
+    }
+
+    /// How many bytes of a download that stopped part-way are already on this Mac.
+    pub fn partial_bytes(&self) -> u64 {
+        paths::partial(&self.path()).metadata().map(|meta| meta.len()).unwrap_or(0)
     }
 
     /// Deletes the model and any partial download. Says whether anything was there.

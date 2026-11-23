@@ -273,6 +273,25 @@ pub(crate) fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// Runs `body` with `CLIPKIT_HOME` pointing at an empty folder, for a test of what is kept in Clipkit's home. The
+/// variable is shared by the whole test run, so tests that use it take turns.
+#[cfg(test)]
+pub(crate) fn with_home<T>(name: &str, body: impl FnOnce() -> T) -> T {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let before = std::env::var_os("CLIPKIT_HOME");
+    std::env::set_var("CLIPKIT_HOME", scratch(name));
+    // Keys saved by a test go under a Keychain service of their own, never the person's.
+    std::env::set_var("CLIPKIT_KEYCHAIN_SERVICE", "clipkit-test");
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body));
+    match before {
+        Some(value) => std::env::set_var("CLIPKIT_HOME", value),
+        None => std::env::remove_var("CLIPKIT_HOME"),
+    }
+    std::env::remove_var("CLIPKIT_KEYCHAIN_SERVICE");
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 /// A web server for one test that answers one request. `reply` turns the
 /// request (its headers and body) into the whole response. Returns the
 /// server's address, and a handle that gives back the request it was sent.

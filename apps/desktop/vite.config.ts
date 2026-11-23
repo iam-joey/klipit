@@ -1,0 +1,21 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vitest/config";
+
+// The product's name comes from one file at the top of the repository (app.json); see crates/engine/src/brand.rs.
+const brandFile = fileURLToPath(new URL("../../app.json", import.meta.url));
+const brand = JSON.parse(readFileSync(brandFile, "utf8")) as { name: string; identifier: string };
+
+export default defineConfig({
+  plugins: [
+    react(),
+    { name: "app-name", transformIndexHtml: (html) => html.replaceAll("%APP_NAME%", brand.name) },
+  ],
+  define: { __APP_NAME__: JSON.stringify(brand.name) },
+  // Tauri expects a fixed port and no screen-clearing, so its own messages stay readable.
+  clearScreen: false,
+  server: { port: 1420, strictPort: true },
+  build: { target: "safari15", outDir: "dist", emptyOutDir: true },
+  test: { environment: "jsdom", globals: false, include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"] },
+});

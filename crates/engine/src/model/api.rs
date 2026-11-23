@@ -49,7 +49,7 @@ impl ApiProvider {
     /// These services are set up by hand, so the fix says where a key goes.
     fn no_key(&self) -> Problem {
         let variable = self.key_env.as_deref().map(|name| format!("Set {name}, or add")).unwrap_or_else(|| "Add".into());
-        Problem::no_key(&self.label, &self.id).fix(format!("{variable} the key to the Mac's Keychain under service \"{}\", account \"{}\".", secrets::KEYCHAIN_SERVICE, self.id))
+        Problem::no_key(&self.label, &self.id).fix(format!("{variable} the key to the Mac's Keychain under service \"{}\", account \"{}\".", secrets::service(), self.id))
     }
 
     fn bad_reply(&self) -> Problem {

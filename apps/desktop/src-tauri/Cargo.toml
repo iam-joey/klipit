@@ -1,0 +1,24 @@
+[package]
+name = "clipkit-desktop"
+version = "0.0.1"
+edition = "2021"
+description = "The Mac app: a window around the engine."
+
+[lib]
+name = "clipkit_desktop"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "clipkit-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1"
+clipkit-engine = { path = "../../../crates/engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"

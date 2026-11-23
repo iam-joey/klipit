@@ -85,9 +85,15 @@ struct Record {
     report: Report,
 }
 
-/// Where videos go when no folder is said: in Movies, in a folder for the video.
+/// The folder all videos go in unless the person chose another: `~/Movies/<the product's folder name>`.
+pub fn movies_folder() -> PathBuf {
+    paths::user_home().join("Movies").join(crate::brand::folder())
+}
+
+/// Where videos go when no folder is said: the export folder chosen in the settings (`movies_folder` when none is), in a
+/// folder for the video.
 pub fn default_folder(title: &str) -> PathBuf {
-    paths::user_home().join("Movies/Clipkit").join(file_stem(title, "video"))
+    crate::settings::load().export_folder().join(file_stem(title, "video"))
 }
 
 /// A name for a file from a title: what a Mac allows, the way it was written, not too long.

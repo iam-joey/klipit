@@ -87,10 +87,22 @@ pub fn providers() -> Vec<Box<dyn ModelProvider>> {
     list
 }
 
-/// The first provider that is ready to use, or a plain problem when none is.
+/// Every provider, the one chosen in the settings first.
+pub fn providers_in_order() -> Vec<Box<dyn ModelProvider>> {
+    let mut all = providers();
+    let chosen = crate::settings::load().thinking_model;
+    if let Some(at) = chosen.and_then(|id| all.iter().position(|provider| provider.id() == id)) {
+        let first = all.remove(at);
+        all.insert(0, first);
+    }
+    all
+}
+
+/// The provider to use: the one chosen in the settings when it is ready, otherwise the first that is ready, or a plain
+/// problem when none is.
 pub fn default_provider() -> Result<Box<dyn ModelProvider>> {
     let mut first_problem = None;
-    for provider in providers() {
+    for provider in providers_in_order() {
         let status = provider.status();
         if status.ready() {
             return Ok(provider);

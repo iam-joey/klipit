@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { addSample, approxSize, formatBytes, minutesLeft, minutesLeftText, percent } from "./format";
+
+describe("sizes", () => {
+  it("writes bytes the way people read them", () => {
+    expect(formatBytes(574_000_000)).toBe("574 MB");
+    expect(formatBytes(1_230_000_000)).toBe("1.2 GB");
+    expect(formatBytes(12_000)).toBe("12 KB");
+  });
+
+  it("says a model is about 0.6 GB, as the Setup screen does", () => {
+    expect(approxSize(574)).toBe("about 0.6 GB");
+    expect(approxSize(150)).toBe("about 150 MB");
+  });
+});
+
+describe("minutes left", () => {
+  const total = 600_000_000;
+
+  it("is worked out from the recent speed", () => {
+    // 10 MB a second, with 540 MB to go: 54 seconds, which rounds up to a minute.
+    expect(minutesLeft([{ at: 0, done: 0 }, { at: 6000, done: 60_000_000 }], 60_000_000, total)).toBe(1);
+    // 1 MB a second, 540 MB to go: 9 minutes.
+    expect(minutesLeft([{ at: 0, done: 0 }, { at: 60_000, done: 60_000_000 }], 60_000_000, total)).toBe(9);
+  });
+
+  it("waits for enough to judge by", () => {
+    expect(minutesLeft([], 0, total)).toBeNull();
+    expect(minutesLeft([{ at: 0, done: 5 }], 5, total)).toBeNull();
+    expect(minutesLeft([{ at: 0, done: 5 }, { at: 100, done: 9 }], 9, total)).toBeNull();
+    expect(minutesLeft([{ at: 0, done: 5 }, { at: 5000, done: 5 }], 5, total)).toBeNull();
+  });
+
+  it("forgets what is older than a few seconds and a download that started again", () => {
+    let samples = addSample([], { at: 0, done: 100 });
+    samples = addSample(samples, { at: 5000, done: 200 });
+    samples = addSample(samples, { at: 20_000, done: 300 });
+    expect(samples).toEqual([{ at: 20_000, done: 300 }]);
+    // Back to a lower number means a new download: the old readings no longer mean anything.
+    expect(addSample([{ at: 0, done: 900 }], { at: 1000, done: 10 })).toEqual([{ at: 1000, done: 10 }]);
+  });
+
+  it("is said in words", () => {
+    expect(minutesLeftText(12)).toBe("About 12 minutes left");
+    expect(minutesLeftText(1)).toBe("About 1 minute left");
+    expect(minutesLeftText(null)).toBe("Working out the time left…");
+  });
+
+  it("gives a percentage that never passes 100", () => {
+    expect(percent(50, 200)).toBe(25);
+    expect(percent(300, 200)).toBe(100);
+    expect(percent(5, 0)).toBe(0);
+  });
+});

@@ -1,0 +1,181 @@
+// A stand-in for the engine, for developing the screens in a browser (`npm run dev:web`), for the front end's tests and
+// for the screenshots of states that are hard to reach on a real Mac. It answers like the engine does, from memory.
+// The scenario says where it starts: ?scenario=fresh|signed_out|at_limit|none|key_saved|downloading|paused|failed|ready
+
+import { toProblem } from "../lib/problem";
+import type {
+  AppInfo,
+  Bridge,
+  DownloadState,
+  EngineEvent,
+  LocalModel,
+  Problem,
+  Settings,
+  SpeechSource,
+  Thinking,
+  ThinkingOption,
+  ThinkingState,
+} from "./types";
+
+export type Scenario = "fresh" | "signed_out" | "at_limit" | "none" | "key_saved" | "downloading" | "paused" | "failed" | "ready";
+
+const MODEL_ID = "whisper-turbo-compressed";
+const MODEL_BYTES = 574_000_000;
+
+const info: AppInfo = {
+  home: "/Users/you/Library/Application Support/Clipkit",
+  models_folder: "/Users/you/Library/Application Support/Clipkit/models/speech",
+  videos_folder: "/Users/you/Library/Application Support/Clipkit/videos",
+  default_export_folder: "/Users/you/Movies/Clipkit",
+};
+
+const notSignedIn = (label: string, id: string): Problem => ({ code: "not_signed_in", message: `${label} is installed but not signed in.`, fix: `Run \`${id} login\` in a terminal.`, subject: id, detail: null });
+const busy = (label: string, id: string): Problem => ({
+  code: "busy",
+  message: `${label} is not taking more requests right now.`,
+  fix: `Wait a minute and try again. If it keeps happening, check the limits on the ${label} account.`,
+  subject: id,
+  detail: "You've hit your limit · resets 3pm",
+});
+const notInstalled = (label: string, id: string): Problem => ({ code: "not_installed", message: `${label} is not installed.`, fix: `Install ${label} and sign in to it.`, subject: id, detail: null });
+
+function option(id: string, label: string, state: ThinkingState): ThinkingOption {
+  const problem = { not_installed: notInstalled(label, id), not_signed_in: notSignedIn(label, id), at_limit: busy(label, id), failed: null, ready: null }[state];
+  return { id, label, state, plan: state === "ready" && id === "claude" ? "max" : null, problem, sign_in: id === "claude" ? "/Users/you/.local/bin/claude auth login" : `${id} login` };
+}
+
+function thinkingFor(scenario: Scenario, claudeOk: boolean): Thinking {
+  // Claude Code is what a scenario is about; Codex is not installed in any of them.
+  const claude: ThinkingState = ({ signed_out: "not_signed_in", at_limit: "at_limit", none: "not_installed" } as Partial<Record<Scenario, ThinkingState>>)[scenario] ?? "ready";
+  const codex: ThinkingState = "not_installed";
+  const options = [option("claude", "Claude Code", claudeOk ? "ready" : claude), option("codex", "Codex", codex)];
+  const using = options.find((o) => o.state === "ready")?.id ?? null;
+  const fix = using ? null : (options.find((o) => o.state !== "not_installed")?.id ?? null);
+  return { options, using, fix };
+}
+
+export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false } = {}): Bridge {
+  let settings: Settings = { setup_done: scenario === "ready", speech_model: null, thinking_model: null, export_folder: null, sounds_on: false, sounds_volume: 1 };
+  let keySaved = scenario === "key_saved" || scenario === "ready";
+  let installed = false;
+  let claudeOk = false;
+  let partial = scenario === "downloading" ? Math.round(MODEL_BYTES * 0.38) : scenario === "paused" || scenario === "failed" ? Math.round(MODEL_BYTES * 0.52) : 0;
+  let running = scenario === "downloading";
+  const listeners = new Set<(event: EngineEvent) => void>();
+  const say = (event: EngineEvent) => listeners.forEach((listener) => listener(event));
+  const download = (state: DownloadState, problem: Problem | null = null) => say({ type: "download", id: MODEL_ID, state, done: installed ? MODEL_BYTES : partial, total: MODEL_BYTES, problem });
+  const delay = (ms: number) => (fast ? Promise.resolve() : new Promise((done) => setTimeout(done, ms)));
+
+  let timer: ReturnType<typeof setInterval> | undefined;
+  function tick() {
+    if (!running || freeze) return;
+    partial = Math.min(MODEL_BYTES, partial + MODEL_BYTES / 150);
+    if (partial >= MODEL_BYTES) {
+      running = false;
+      installed = true;
+      clearInterval(timer);
+      download("done");
+    } else download("running");
+  }
+  function startTimer() {
+    clearInterval(timer);
+    timer = setInterval(tick, 250);
+  }
+  if (running && !freeze) startTimer();
+  // A download that is already going on when the window opens reports itself once the screen is listening.
+  const resumeReport = () => queueMicrotask(() => running && download("running"));
+
+  const sources = (): SpeechSource[] => {
+    const cloud: SpeechSource = { id: "deepgram", label: "Deepgram", kind: "cloud", ready: keySaved, is_default: false, good_for: "Fast: about a minute for a 2-hour video. The audio is sent to Deepgram, on your own key", approx_mb: null, problem: keySaved ? null : { code: "no_key", message: "No Deepgram key is saved yet.", fix: "Add your Deepgram key.", subject: "deepgram", detail: null } };
+    const local: SpeechSource = { id: MODEL_ID, label: "Whisper turbo, compressed", kind: "local", ready: installed, is_default: false, good_for: "English and about 100 other languages", approx_mb: 574, problem: installed ? null : { code: "not_downloaded", message: "The speech model \"Whisper turbo, compressed\" is not downloaded yet.", fix: "Download it first.", subject: MODEL_ID, detail: null } };
+    const all = [cloud, local];
+    const first = all.find((s) => s.ready);
+    if (first) first.is_default = true;
+    return all;
+  };
+
+  return {
+    appInfo: async () => info,
+    getSettings: async () => settings,
+    saveSettings: async (next) => (settings = next),
+    speechSources: async () => sources(),
+    async checkThinking() {
+      await delay(900);
+      return thinkingFor(scenario, claudeOk);
+    },
+    async saveSpeechKey(_service, key) {
+      await delay(700);
+      if (key.trim().toLowerCase().startsWith("bad")) throw toProblem({ code: "key_refused", message: "Deepgram did not accept the key.", fix: "Check the key, or save a new one.", subject: "deepgram", detail: "HTTP 401 INVALID_AUTH" });
+      keySaved = true;
+    },
+    removeSpeechKey: async () => {
+      const had = keySaved;
+      keySaved = false;
+      return had;
+    },
+    apiPresets: async () => [
+      { id: "openai", label: "OpenAI", model: "gpt-4o", keys_at: "https://platform.openai.com/api-keys" },
+      { id: "deepseek", label: "DeepSeek", model: "deepseek-chat", keys_at: "https://platform.deepseek.com/api_keys" },
+      { id: "openrouter", label: "OpenRouter", model: "openai/gpt-4o", keys_at: "https://openrouter.ai/keys" },
+    ],
+    addApiProvider: async () => {
+      await delay(300);
+    },
+    library: async (): Promise<LocalModel[]> => [
+      { id: MODEL_ID, label: "Whisper turbo, compressed", good_for: "English and about 100 other languages", approx_mb: 574, installed, partial_bytes: installed ? 0 : partial, bytes: installed ? MODEL_BYTES : null, path: `${info.models_folder}/ggml-large-v3-turbo-q5_0.bin` },
+    ],
+    async downloadModel() {
+      running = true;
+      download("running");
+      if (scenario === "failed" && partial < MODEL_BYTES * 0.6) {
+        // The connection drops at 60 %, as a real one does.
+        startTimer();
+        const watch = setInterval(() => {
+          if (partial >= MODEL_BYTES * 0.6) {
+            clearInterval(watch);
+            running = false;
+            clearInterval(timer);
+            download("failed", { code: "interrupted", message: "The download stopped part-way.", fix: "Start it again and it carries on from where it stopped.", subject: null, detail: `${partial} of ${MODEL_BYTES} bytes arrived` });
+          }
+        }, 100);
+        return;
+      }
+      startTimer();
+    },
+    async pauseDownload() {
+      running = false;
+      clearInterval(timer);
+      download("paused");
+      return true;
+    },
+    async removeModel() {
+      running = false;
+      clearInterval(timer);
+      const had = installed || partial > 0;
+      installed = false;
+      partial = 0;
+      return had;
+    },
+    openSignIn: async () => {
+      claudeOk = true;
+    },
+    openUrl: async () => {},
+    showInFinder: async () => {},
+    startVideo: async (input) => `video:${input}`,
+    cancelJob: async () => true,
+    chooseFolder: async () => "/Users/you/Desktop/Clips",
+    async onEvent(listener) {
+      listeners.add(listener);
+      resumeReport();
+      return () => void listeners.delete(listener);
+    },
+    // Only the real app has a menu to navigate from.
+    onNavigate: async () => () => {},
+  };
+}
+
+/** The mock the page asks for in its address (?scenario=...), for development in a browser. */
+export function mockFromLocation(search: string): Bridge {
+  const params = new URLSearchParams(search);
+  return createMockBridge((params.get("scenario") as Scenario) ?? "fresh", { freeze: params.has("freeze") });
+}

@@ -9,6 +9,8 @@ working names.
 | Folder | What it holds |
 |---|---|
 | `crates/engine` | The back end, in Rust. Builds the `clipkit` command. |
+| `apps/desktop` | The Mac app (Tauri v2, with a React + TypeScript front end). A window around the engine: first-launch Setup, Library, Settings. |
+| `app.json` | The product's name, in one place: the display name, the bundle id and the folder name. See "The app" below. |
 | `packages/captions` | The caption library, in TypeScript: draws captions and hook titles for the editor's preview and for the export. |
 | `prototype` | The Python prototype the engine is being ported from. Reference only. |
 | `examples` | Clip files produced by the prototype on four test videos. |
@@ -148,3 +150,52 @@ folder, so exporting at one size leaves the others as they are. Bitrates (the pr
 The captions library's tests: `cd packages/captions && npm install && npm test`.
 
 The prototype's own tests: `cd prototype && uv run pytest`.
+
+## The app
+
+`apps/desktop` is the Mac app: a Tauri v2 window with a React + TypeScript front end (Vite). The front end only draws and
+asks; the engine (`crates/engine`) does everything, called as a library from the Tauri commands in
+`apps/desktop/src-tauri/src/commands.rs`. Slow work (a model download, a video) runs on its own thread and reports back on
+one event channel (`engine`, see `events.rs`). The front end's only view of the engine is the `Bridge` interface
+(`apps/desktop/src/bridge/types.ts`); the same interface has a mock (`bridge/mock.ts`) that the front end's tests and
+`npm run dev:web` use.
+
+Node and npm and the Rust toolchain are needed. Once: `cd apps/desktop && npm install` (and `npm install` in
+`packages/captions`, which the engine runs).
+
+```sh
+cd apps/desktop
+npm run tauri:dev      # the app in a window, reloading as the front end changes
+npm run tauri:build    # an unsigned Clipkit.app in target/release/bundle/macos/ (double-click it; first time: right-click, Open)
+npm run dev:web        # just the front end in a browser, on the mock engine: ?scenario=fresh|signed_out|at_limit|none|key_saved|downloading|paused|failed|ready&screen=setup|library|settings
+npm test               # the front end's tests
+```
+
+**The name.** "Clipkit" is a working name. The display name, the bundle id and the folder name (Application Support and
+Movies) are in `app.json` and nowhere else: the engine reads it at compile time (`brand.rs`), the front end through Vite, and
+`npm run tauri ...` writes it into `tauri.conf.json` (`scripts/sync-name.mjs`) before Tauri starts. Renaming is a one-line
+change there. (The Keychain service stays `clipkit`, so saved keys survive a rename.)
+
+**Files on the Mac.** `~/Library/Application Support/<folder>` (or `CLIPKIT_HOME`) holds `settings.json`, `models/speech`
+and `videos/<each video's work folder>`; made when the app opens (`paths::ensure_folders`). Finished videos go to
+`~/Movies/<folder>/<title>` unless the export folder is changed in Settings. Settings (`settings.rs`) are the person's
+choices: which speech and thinking model, the export folder, sounds on and their volume, and whether Setup is done. The
+engine already follows the two model choices (`speech::sources::default_source`, `model::default_provider`).
+
+**Setup** (first launch only) has two lines that each get a tick. *Speech model*: add a Deepgram key (saved to the Keychain
+and checked with Deepgram at once) or download Whisper (nothing downloads unless chosen; a bar with the minutes left, Pause,
+and Resume, which carries on from the partial file). *Thinking model*: Claude Code, else Codex, else an API key, in the
+engine's own order (`setup::check_thinking`). Because being signed in says nothing about the plan having run out, the check also
+asks the model one tiny question ("at its limit" is only known that way). Not installed, signed out and at the limit each
+show their own steps; "Open sign-in" opens Terminal with the sign-in command running (`setup::open_sign_in`); "Check again"
+runs the check again. Every error is shown the same way (`ErrorNotice`): the engine's `Problem` as a short message, what to do,
+and a Details link for the technical text.
+
+**Test hooks** (for trying the app without touching a real sign-in or key):
+
+| Variable | What it does |
+|---|---|
+| `CLIPKIT_HOME` | Keeps the app's files in another folder, so a test starts as a first launch. |
+| `CLIPKIT_KEYCHAIN_SERVICE` | Keeps keys under another Keychain service, so a test never touches the real ones. |
+| `CLIPKIT_SIMULATE_CLAUDE` / `CLIPKIT_SIMULATE_CODEX` | `not_installed`, `not_signed_in`, `at_limit` or `ready`: the check acts as if that program were in that state. Can be the path of a file that holds the word, read again at every check, so "signing in" is changing the file. "Open sign-in" then runs nothing real. |
+| `CLIPKIT_MODEL_SOURCE` | Where speech models are downloaded from instead of Hugging Face. `node apps/desktop/scripts/model-server.mjs` is a slow local one that can cut the connection on purpose (`--cut-after MB`, or `curl -X POST localhost:8765/cut`). |

@@ -1,0 +1,50 @@
+/** A size in plain words: "574 MB", "1.2 GB". */
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
+  if (bytes >= 1_000_000) return `${Math.round(bytes / 1_000_000)} MB`;
+  if (bytes >= 1_000) return `${Math.round(bytes / 1_000)} KB`;
+  return `${bytes} bytes`;
+}
+
+/** A model's download size in the words the Setup screen uses: "about 0.6 GB". */
+export function approxSize(mb: number): string {
+  return mb >= 500 ? `about ${(mb / 1000).toFixed(1)} GB` : `about ${mb} MB`;
+}
+
+export interface Sample {
+  at: number;
+  done: number;
+}
+
+const WINDOW_MS = 10_000;
+
+/** Adds a reading of how much has arrived, keeping only the last few seconds, which is what the speed is judged from. */
+export function addSample(samples: Sample[], sample: Sample): Sample[] {
+  return [...samples.filter((s) => sample.at - s.at <= WINDOW_MS && s.done <= sample.done), sample];
+}
+
+/** Whole minutes left for a download, from its recent speed; null until there is enough to judge by. */
+export function minutesLeft(samples: Sample[], done: number, total: number): number | null {
+  if (samples.length < 2 || total <= done) return null;
+  const first = samples[0];
+  const last = samples[samples.length - 1];
+  const seconds = (last.at - first.at) / 1000;
+  const bytes = last.done - first.done;
+  if (seconds < 1 || bytes <= 0) return null;
+  return Math.max(1, Math.ceil((total - done) / (bytes / seconds) / 60));
+}
+
+/** "about 12 minutes left", "about 1 minute left". */
+export function minutesLeftText(minutes: number | null): string {
+  if (minutes === null) return "Working out the time left…";
+  return `About ${minutes} ${minutes === 1 ? "minute" : "minutes"} left`;
+}
+
+export function percent(done: number, total: number): number {
+  return total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
+}
+
+/** The last part of a path, for showing where a file is kept without the whole address. */
+export function folderName(path: string): string {
+  return path.split("/").filter(Boolean).pop() ?? path;
+}

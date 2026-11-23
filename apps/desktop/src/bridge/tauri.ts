@@ -1,0 +1,41 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import { toProblem } from "../lib/problem";
+import type { Bridge, EngineEvent, Screen } from "./types";
+
+/** One request to the engine. Whatever goes wrong comes back as a Problem. */
+async function ask<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (thrown) {
+    throw toProblem(thrown);
+  }
+}
+
+export const tauriBridge: Bridge = {
+  appInfo: () => ask("app_info"),
+  getSettings: () => ask("get_settings"),
+  saveSettings: (settings) => ask("save_settings", { settings }),
+  speechSources: () => ask("speech_sources"),
+  checkThinking: (live) => ask("check_thinking", { live }),
+  saveSpeechKey: (service, key) => ask("save_speech_key", { service, key }),
+  removeSpeechKey: (service) => ask("remove_speech_key", { service }),
+  apiPresets: () => ask("api_presets"),
+  addApiProvider: (preset, model, key) => ask("add_api_provider", { preset, model, key }),
+  library: () => ask("library"),
+  downloadModel: (id) => ask("download_model", { id }),
+  pauseDownload: (id) => ask("pause_download", { id }),
+  removeModel: (id) => ask("remove_model", { id }),
+  openSignIn: (id) => ask("open_sign_in", { id }),
+  openUrl: (url) => ask("open_url", { url }),
+  showInFinder: (path) => ask("show_in_finder", { path }),
+  startVideo: (input) => ask("start_video", { input }),
+  cancelJob: (name) => ask("cancel_job", { name }),
+  async chooseFolder(start) {
+    const chosen = await open({ directory: true, multiple: false, defaultPath: start ?? undefined, title: "Choose a folder" });
+    return typeof chosen === "string" ? chosen : null;
+  },
+  onEvent: (listener) => listen<EngineEvent>("engine", (message) => listener(message.payload)),
+  onNavigate: (listener) => listen<Screen>("navigate", (message) => listener(message.payload)),
+};
