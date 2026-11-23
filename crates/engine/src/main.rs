@@ -665,8 +665,8 @@ fn make_sounds(input: &str, options: &sounds::run::Options) -> Result<()> {
             println!("    {:>2}. {at:>9}  {:8} {}{}", cue.number, cue.name, cue.by.name(), if cue.volume == 1.0 { String::new() } else { format!("  volume {}", cue.volume) });
         }
         if let Some((file, mixed)) = &clip.mixed {
-            let lowered = if mixed.lowered < -0.05 { format!(", lowered {:.1} dB to hold -14", -mixed.lowered) } else { String::new() };
-            println!("    -> {}  {:.1} s, {} sounds, {:.1} LUFS, peak {:.1} dBFS{lowered}", file.display(), clip.seconds, mixed.sounds, mixed.lufs, mixed.peak);
+            let moved = if mixed.gain.abs() > 0.05 { format!(", {} {:.1} dB to land on -14", if mixed.gain < 0.0 { "lowered" } else { "raised" }, mixed.gain.abs()) } else { String::new() };
+            println!("    -> {}  {:.1} s, {} sounds, {:.1} LUFS, peak {:.1} dBFS{moved}", file.display(), clip.seconds, mixed.sounds, mixed.lufs, mixed.peak);
         }
     })?;
     println!("{} clips. {}", done.len(), folder.join(clips::CLIPS_FOLDER).display());

@@ -3,8 +3,10 @@
 //! The voice comes first: the clip's kept parts are cut out of the source sound, joined and
 //! levelled to -14 LUFS. The sounds are placed on a track of their own, each at its label's loudness
 //! times its cue's volume times the clip's volume, and added on top, so they never turn the voice
-//! down. The sum is measured; if the sounds have pushed it above -14 LUFS it is lowered to -14, and
-//! a limiter holds the peaks under -1 dBFS so nothing clips. With the sounds off the result is the
+//! down. The result is then finished: measured, moved by the gain that makes it -14 LUFS, held under
+//! -1 dBFS by a limiter (which takes some loudness back from a peaky sound), measured again and
+//! corrected until it is within a fifth of a LU of the target, so peaky game audio ends as loud as
+//! speech does and the export's own check never fails it. With the sounds off the result is the
 //! levelled voice and nothing else.
 //!
 //! Swear words the person chose to cover are taken out of the voice before it is levelled, word by word from its start
@@ -35,6 +37,10 @@ const FADE: f64 = 0.004;
 const BLEEP_HZ: f64 = 1000.0;
 const BLEEP_LEVEL: f64 = 0.25;
 const LIMIT: Duration = Duration::from_secs(900);
+/// The finished sound is accepted this close to the target, in LU (the export's check allows a whole one).
+const TOLERANCE: f64 = 0.2;
+/// How many times the level is corrected after the first try. A limiter that takes loudness back needs one or two.
+const CORRECTIONS: usize = 3;
 
 /// What was written: how many sounds are in the track and how loud it came out.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,8 +50,8 @@ pub struct Mixed {
     /// How loud the file is, measured: integrated loudness in LUFS, and the highest peak in dBFS.
     pub lufs: f64,
     pub peak: f64,
-    /// How far the sum was lowered to reach -14 LUFS, in dB (zero or below).
-    pub lowered: f64,
+    /// How far the finishing moved the level to land on -14 LUFS, in dB: below zero is lowered, above is raised.
+    pub gain: f64,
 }
 
 /// The file with the sound of the video in `folder`: the audio that was downloaded, or the video file itself.
@@ -201,6 +207,32 @@ pub fn loudness(file: &Path) -> Result<(f64, f64)> {
     }
 }
 
+/// Moves `input` to -14 LUFS with its peaks held under the ceiling, and returns the file and how many dB it was moved.
+///
+/// A sound whose peaks are far above its average (a game: explosions over a quiet bed) cannot be brought to -14 by loudnorm,
+/// which keeps its peaks under -1.5 dBFS and so stops short; and a limiter that holds the peaks takes loudness back too. So the
+/// gain is worked out from the measured loudness, the limiter is put after it, the result is measured again, and the gain is
+/// corrected by what is still missing, at most [`CORRECTIONS`] times, from the same input each time (limiters are not stacked).
+fn finish(input: &Path, dir: &Path) -> Result<(PathBuf, f64)> {
+    let (heard, peak) = loudness(input)?;
+    let ceiling_db = 20.0 * CEILING.log10();
+    let mut gain = TARGET_LUFS - heard;
+    // Already there, with nothing above the ceiling: nothing to do (speech that loudnorm levelled, most of the time).
+    if gain.abs() <= TOLERANCE && peak <= ceiling_db {
+        return Ok((input.to_path_buf(), 0.0));
+    }
+    let out = dir.join("finished.wav");
+    for attempt in 0..=CORRECTIONS {
+        ffmpeg(&["-i", &text(input), "-af", &format!("volume={gain:.3}dB,alimiter=limit={CEILING}:level=disabled"), "-c:a", "pcm_f32le", &text(&out)])?;
+        let (now, _) = loudness(&out)?;
+        if (TARGET_LUFS - now).abs() <= TOLERANCE || attempt == CORRECTIONS {
+            break;
+        }
+        gain += TARGET_LUFS - now;
+    }
+    Ok((out, gain))
+}
+
 /// The encoder for an output file, by its extension: `.m4a` or `.wav`.
 fn encoder(out: &Path) -> Result<&'static [&'static str]> {
     match out.extension().and_then(|extension| extension.to_str()) {
@@ -226,28 +258,26 @@ pub fn mix(clip: &ClipFile, library: &Library, audio: &Path, out: &Path, censor:
         std::fs::create_dir_all(parent)?;
     }
     let seconds = format!("{:.3}", clip.seconds());
-    let lowered = paths::in_scratch_dir("sounds", |dir| {
+    let gain = paths::in_scratch_dir("sounds", |dir| {
         let (voice, sounds_wav, summed) = (dir.join("voice.wav"), dir.join("sounds.wav"), dir.join("sum.wav"));
         let level = leveller(clip, audio, voice_start, span, &covered)?;
         ffmpeg(&["-ss", &format!("{voice_start:.3}"), "-t", &format!("{span:.3}"), "-i", &text(audio), "-filter_complex", &voice_filter(clip, &level, &covered), "-map", "[voice]", "-c:a", "pcm_f32le", &text(&voice)])?;
-        let (input, filter, lowered) = if sounds == 0 && !bleeping {
-            (voice, None, 0.0)
+        let input = if sounds == 0 && !bleeping {
+            voice
         } else {
             write_wav(&sounds_wav, &track)?;
             ffmpeg(&["-i", &text(&voice), "-i", &text(&sounds_wav), "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:normalize=0[sum]", "-map", "[sum]", "-c:a", "pcm_f32le", &text(&summed)])?;
-            // The voice is at -14, so the sum can only be louder. Bring it back to -14 rather than let the sounds push it up.
-            let lowered = (TARGET_LUFS - loudness(&summed)?.0).min(0.0);
-            (summed, Some(format!("volume={lowered:.3}dB,alimiter=limit={CEILING}:level=disabled")), lowered)
+            summed
         };
-        let mut args = vec!["-i".to_string(), text(&input), "-t".to_string(), seconds.clone()];
-        args.extend(filter.into_iter().flat_map(|filter| ["-af".to_string(), filter]));
+        let (finished, gain) = finish(&input, dir)?;
+        let mut args = vec!["-i".to_string(), text(&finished), "-t".to_string(), seconds.clone()];
         args.extend(encoder.iter().map(|argument| argument.to_string()));
         args.push(text(out));
         ffmpeg(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
-        Ok(lowered)
+        Ok(gain)
     })?;
     let (lufs, peak) = loudness(out)?;
-    Ok(Mixed { sounds, lufs, peak, lowered })
+    Ok(Mixed { sounds, lufs, peak, gain })
 }
 
 /// The sound of `clip` as the export wants it: with its sounds when the clip has them turned on, otherwise the levelled voice alone.
@@ -272,6 +302,15 @@ mod tests {
         tool("ffmpeg").ok()?;
         let file = folder.join("source.wav");
         ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=220:duration=20", "-af", "tremolo=f=3:d=0.8,volume=0.3", "-ar", "48000", &text(&file)]).ok()?;
+        Some(file)
+    }
+
+    /// Twenty seconds of game-like audio: a quiet hum with a loud, short boom every second, so the peaks are high and the
+    /// average is low (the kind of sound a single pass of loudnorm cannot bring to -14 without clipping the booms).
+    fn peaky_file(folder: &Path) -> Option<PathBuf> {
+        tool("ffmpeg").ok()?;
+        let file = folder.join("peaky.wav");
+        ffmpeg(&["-f", "lavfi", "-i", "aevalsrc=0.95*sin(2*PI*70*t)*exp(-40*mod(t\\,1))+0.01*sin(2*PI*300*t):d=20:s=48000:c=stereo", &text(&file)]).ok()?;
         Some(file)
     }
 
@@ -340,6 +379,25 @@ mod tests {
         off.sounds.on = true;
         mix_for_export(&off, &library, &source, &folder.join("export-on.wav"), &Censor::none()).unwrap();
         assert_eq!(std::fs::read(folder.join("export-on.wav")).unwrap(), std::fs::read(folder.join("mixed.wav")).unwrap());
+    }
+
+    #[test]
+    fn peaky_game_audio_still_ends_at_minus_14_with_the_peaks_held_under_the_ceiling() {
+        let folder = scratch("sounds-peaky");
+        let Some(source) = peaky_file(&folder) else { return };
+        let (clip, library) = (clip(), Library::starter().unwrap());
+        let (measured, _) = loudness(&source).unwrap();
+        assert!(measured < -16.0, "the test sound should be quiet on average: {measured}");
+        for (name, on) in [("plain", false), ("with-sounds", true)] {
+            let mut each = clip.clone();
+            each.sounds.on = on;
+            let out = folder.join(format!("{name}.m4a"));
+            let mixed = mix_for_export(&each, &library, &source, &out, &Censor::none()).unwrap();
+            // What the export's own check measures, of the finished file.
+            let (lufs, peak) = loudness(&out).unwrap();
+            assert!((lufs - TARGET_LUFS).abs() <= 0.5, "{name}: {lufs} LUFS, {mixed:?}");
+            assert!(peak <= -0.5, "{name}: peak {peak}");
+        }
     }
 
     /// The left channel of a 16-bit WAV file.
