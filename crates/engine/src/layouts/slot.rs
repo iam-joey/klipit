@@ -1,0 +1,240 @@
+//! The layout slot: what every layout is, so that each one is an add-on.
+//!
+//! A layout decides how a part of the source picture fills the vertical frame
+//! of 1080 x 1920. It is given the picture's size and who or what is in it,
+//! and either says which pieces of the source to show, where on the frame each
+//! goes, and where the title and the captions may sit, or refuses and says why.
+//! A new layout is one new file in `kinds` that implements [`Layout`], and one
+//! line in [`all`].
+
+use std::collections::BTreeMap;
+
+use super::settings;
+use crate::clips::Rect;
+
+/// The vertical frame every layout fills.
+pub const CANVAS_WIDTH: f64 = 1080.0;
+pub const CANVAS_HEIGHT: f64 = 1920.0;
+
+/// A rectangle with fractions of a pixel, for working things out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Area {
+    pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self { x, y, width, height }
+    }
+
+    pub fn right(&self) -> f64 {
+        self.x + self.width
+    }
+
+    pub fn bottom(&self) -> f64 {
+        self.y + self.height
+    }
+
+    pub fn centre(&self) -> (f64, f64) {
+        (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+
+    /// The share of `other` that lies inside this area, 0 to 1.
+    pub fn holds(&self, other: &Area) -> f64 {
+        let wide = (self.right().min(other.right()) - self.x.max(other.x)).max(0.0);
+        let high = (self.bottom().min(other.bottom()) - self.y.max(other.y)).max(0.0);
+        if other.width * other.height <= 0.0 {
+            return 0.0;
+        }
+        wide * high / (other.width * other.height)
+    }
+
+    /// Where a piece of the source that sits in `from`, shown `from` -> `to`, lands.
+    pub fn mapped(&self, from: &Area, to: &Area) -> Area {
+        let (sx, sy) = (to.width / from.width, to.height / from.height);
+        Area::new(to.x + (self.x - from.x) * sx, to.y + (self.y - from.y) * sy, self.width * sx, self.height * sy)
+    }
+
+    /// The nearest whole pixels that still lie inside a picture of `width` x `height`.
+    pub fn to_rect(&self, width: f64, height: f64) -> Rect {
+        let (x, y) = (self.x.floor().clamp(0.0, width - 1.0), self.y.floor().clamp(0.0, height - 1.0));
+        Rect { x: x as u32, y: y as u32, width: (self.right().ceil().min(width) - x).max(1.0) as u32, height: (self.bottom().ceil().min(height) - y).max(1.0) as u32 }
+    }
+
+    /// The area scaled about the origin, to go from pixels of one picture to pixels of another.
+    pub fn scaled(&self, by: f64) -> Area {
+        Area::new(self.x * by, self.y * by, self.width * by, self.height * by)
+    }
+}
+
+impl From<Rect> for Area {
+    fn from(rect: Rect) -> Self {
+        Area::new(f64::from(rect.x), f64::from(rect.y), f64::from(rect.width), f64::from(rect.height))
+    }
+}
+
+/// A streamer's camera in the picture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub border: Area,
+    /// Where the face usually is inside it, when known.
+    pub face: Option<Area>,
+}
+
+/// What a layout is given for one stretch of the picture.
+pub struct View<'a> {
+    /// The size of the picture, in pixels.
+    pub width: f64,
+    pub height: f64,
+    /// The face to show: whoever is talking, or the only one there.
+    pub focus: Option<Area>,
+    pub camera: Option<Camera>,
+    /// Whether the layout may leave room to zoom in on jump cuts.
+    pub allow_zoom: bool,
+    pub settings: &'a settings::Layouts,
+}
+
+/// Why a layout cannot show a stretch of the picture. Said in plain words.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reason {
+    NoFace,
+    NoCamera,
+    /// The face does not fit in the crop.
+    FaceCut,
+    /// Showing it would blow a crop up past the limit.
+    TooBig { needed: f64, most: f64 },
+    /// There is no room on the frame for the title and the captions without covering a face.
+    NoRoom,
+    /// The picture is too small to lay out.
+    TooSmall,
+    /// Two or more people are in the picture and it cannot be told which one is talking.
+    Unsure,
+}
+
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Reason::NoFace => write!(f, "no face to show"),
+            Reason::NoCamera => write!(f, "no streamer camera"),
+            Reason::FaceCut => write!(f, "the face does not fit in the crop"),
+            Reason::TooBig { needed, most } => write!(f, "the crop would be enlarged {needed:.2} times, more than the {most:.2} allowed"),
+            Reason::NoRoom => write!(f, "no room for the title and captions without covering a face"),
+            Reason::TooSmall => write!(f, "the picture is too small"),
+            Reason::Unsure => write!(f, "it could not be told who is talking"),
+        }
+    }
+}
+
+/// How a layout shows one stretch of the picture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fit {
+    /// The pieces of the source that are shown, by name, in pixels of the picture.
+    pub crops: BTreeMap<&'static str, Area>,
+    /// Where each piece goes on the 1080 x 1920 frame, by the same names.
+    pub placement: BTreeMap<&'static str, Area>,
+    /// The most any piece is blown up by: its size on the frame over its size in the source.
+    pub enlargement: f64,
+    /// Faces as they land on the frame: the title and the captions stay off these.
+    pub clear: Vec<Area>,
+    /// How far a jump cut may zoom in: 1 for not at all.
+    pub zoom: f64,
+}
+
+/// Where the title and the captions may sit on the frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Zones {
+    pub title: Area,
+    pub captions: Area,
+}
+
+pub trait Layout: Sync {
+    /// The name written in clip files.
+    fn name(&self) -> &'static str;
+
+    /// Whether the picture follows one person: the layout is given the speaker's face, and the
+    /// picture is moved when the speaker changes.
+    fn follows_person(&self) -> bool {
+        false
+    }
+
+    /// How the layout shows `view`, or why it cannot.
+    fn fit(&self, view: &View) -> Result<Fit, Reason>;
+
+    /// Where the title and the captions may sit given every stretch the layout is used for, or
+    /// `None` when there is no room without covering a face.
+    fn zones(&self, fits: &[&Fit], settings: &settings::Layouts) -> Option<Zones>;
+}
+
+/// Every layout the engine has.
+pub fn all() -> [&'static dyn Layout; 4] {
+    use super::kinds::{band_on_black::BandOnBlack, facecam_above_gameplay::FacecamAboveGameplay, full_frame_on_blur::FullFrameOnBlur, speaker_focus::SpeakerFocus};
+    [&SpeakerFocus, &BandOnBlack, &FacecamAboveGameplay, &FullFrameOnBlur]
+}
+
+pub fn find(name: &str) -> Option<&'static dyn Layout> {
+    all().into_iter().find(|layout| layout.name() == name)
+}
+
+/// The safe fallback, which can show anything.
+pub const FALLBACK: &str = "full_frame_on_blur";
+
+/// The picture, whole, as large as fits the frame's width, in the middle.
+pub fn whole_picture(view: &View) -> (Area, Area, f64) {
+    let scale = (CANVAS_WIDTH / view.width).min(CANVAS_HEIGHT / view.height);
+    let (width, height) = (view.width * scale, view.height * scale);
+    let picture = Area::new(0.0, 0.0, view.width, view.height);
+    (picture, Area::new((CANVAS_WIDTH - width) / 2.0, (CANVAS_HEIGHT - height) / 2.0, width, height), scale)
+}
+
+/// How the whole picture is shown, in the middle of the frame: what the band and the blur layouts both do.
+pub fn whole_picture_fit(view: &View) -> Fit {
+    let (picture, shown, scale) = whole_picture(view);
+    Fit { crops: BTreeMap::from([("picture", picture)]), placement: BTreeMap::from([("picture", shown)]), enlargement: scale, clear: Vec::new(), zoom: 1.0 }
+}
+
+/// The zones of a layout that shows the whole picture: the title above it and the captions below.
+pub fn whole_picture_zones(fits: &[&Fit], settings: &settings::Layouts) -> Option<Zones> {
+    Some(above_and_below(&fits.first()?.placement["picture"], &settings.zones))
+}
+
+/// The title above a picture shown at `shown` and the captions below it. When the picture leaves no room
+/// they go to the top and bottom margins anyway, over the picture.
+pub fn above_and_below(shown: &Area, zones: &settings::Zones) -> Zones {
+    let (side, wide) = (f64::from(zones.side), CANVAS_WIDTH - 2.0 * f64::from(zones.side));
+    let (title_height, captions_height, gap) = (f64::from(zones.title_height), f64::from(zones.captions_height), f64::from(zones.gap));
+    let title_y = (shown.y - gap - title_height).max(f64::from(zones.top));
+    let captions_y = (shown.bottom() + gap).min(CANVAS_HEIGHT - f64::from(zones.bottom) - captions_height);
+    Zones { title: Area::new(side, title_y, wide, title_height), captions: Area::new(side, captions_y, wide, captions_height) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn areas_know_how_much_of_one_lies_in_another_and_where_it_lands() {
+        let crop = Area::new(100.0, 0.0, 600.0, 1000.0);
+        assert_eq!(crop.holds(&Area::new(200.0, 100.0, 100.0, 100.0)), 1.0);
+        assert_eq!(crop.holds(&Area::new(650.0, 100.0, 100.0, 100.0)), 0.5);
+        assert_eq!(crop.holds(&Area::new(900.0, 100.0, 100.0, 100.0)), 0.0);
+        // Shown at 1080 wide, the crop's 600 pixels grow by 1.8.
+        let frame = Area::new(0.0, 0.0, 1080.0, 1800.0);
+        assert_eq!(Area::new(200.0, 100.0, 100.0, 100.0).mapped(&crop, &frame), Area::new(180.0, 180.0, 180.0, 180.0));
+    }
+
+    #[test]
+    fn an_area_becomes_whole_pixels_inside_the_picture() {
+        let rect = Area::new(1900.4, 10.6, 50.0, 20.2).to_rect(1920.0, 1080.0);
+        assert_eq!((rect.x, rect.y, rect.width, rect.height), (1900, 10, 20, 21));
+    }
+
+    #[test]
+    fn layouts_are_found_by_the_name_written_in_clip_files() {
+        let names: Vec<&str> = all().iter().map(|layout| layout.name()).collect();
+        assert_eq!(names, ["speaker_focus", "band_on_black", "facecam_above_gameplay", "full_frame_on_blur"]);
+        assert!(find(FALLBACK).is_some() && find("nothing").is_none());
+    }
+}

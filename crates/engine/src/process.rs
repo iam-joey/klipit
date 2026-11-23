@@ -146,6 +146,44 @@ fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, mut on_line: 
     Ok(Output { success: status.success(), stdout, stderr })
 }
 
+/// Runs a program that prints a stream of equal-sized chunks (the frames of a
+/// video, as raw pixels) and hands each to `on_chunk` as it arrives, so a
+/// whole video never has to sit in memory. `on_chunk` may stop the program by
+/// returning an error. The program's stderr is returned when it has finished.
+pub fn stream_chunks(command: &mut Command, chunk_len: usize, timeout: Duration, mut on_chunk: impl FnMut(&[u8]) -> Result<()>) -> Result<Output> {
+    let mut child = spawn(command, Stdio::null())?;
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let stderr = read_all(child.stderr.take().expect("stderr is piped"));
+    // A short queue keeps the program from running far ahead of the work done on each chunk.
+    let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(4);
+    let reader = thread::spawn(move || loop {
+        let mut chunk = vec![0; chunk_len];
+        if stdout.read_exact(&mut chunk).is_err() || sender.send(chunk).is_err() {
+            break;
+        }
+    });
+    let deadline = Instant::now() + timeout;
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(200)) {
+            Ok(chunk) => {
+                if let Err(error) = on_chunk(&chunk) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(error);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if Instant::now() >= deadline {
+            return Err(stop(&mut child, command, timeout));
+        }
+    }
+    let status = child.wait()?;
+    let _ = reader.join();
+    Ok(Output { success: status.success(), stdout: String::new(), stderr: text(stderr) })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Stream {
     Out,
@@ -291,6 +329,24 @@ mod tests {
         let out = run_streaming_stderr(&mut command, Duration::from_secs(5), |line| seen.push(line.to_string())).unwrap();
         assert_eq!(seen, ["progress"]);
         assert_eq!((out.stdout.as_str(), out.stderr.as_str()), ("", "progress\n"));
+    }
+
+    #[test]
+    fn hands_over_a_stream_in_equal_chunks() {
+        let mut chunks = Vec::new();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "printf 'aabbcc'; echo note >&2"]);
+        let out = stream_chunks(&mut command, 2, Duration::from_secs(5), |chunk| {
+            chunks.push(String::from_utf8_lossy(chunk).into_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(chunks, ["aa", "bb", "cc"]);
+        assert!(out.success && out.stderr == "note\n");
+        // The handler can stop the program.
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "yes | head -c 100000"]);
+        assert!(stream_chunks(&mut command, 10, Duration::from_secs(5), |_| Err(anyhow::anyhow!("enough"))).is_err());
     }
 
     #[test]

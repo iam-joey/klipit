@@ -26,6 +26,7 @@ cargo build --release
 ./target/release/clipkit transcribe <link or file>   # every word, with its time
 ./target/release/clipkit moments <link or file> --type gaming   # the parts worth reading closely (after transcribe)
 ./target/release/clipkit clips <link or file>        # a clip file for each best pick (after picking)
+./target/release/clipkit layouts <link or file>      # crops, safe zones and zooms in each clip file (after clips)
 ./target/release/clipkit keys set deepgram           # save your own cloud speech key
 ./target/release/clipkit transcribe <link or file> --model deepgram
 ```
@@ -42,5 +43,21 @@ play, and only fillers ("um", "uh") are cut. A clip that is under 20 s after cle
 kept, flagged `TOO SHORT` in the output and given a `length_note` on its scorecard. The
 numbers live in `crates/engine/src/clips/settings.json` (per content type), and a file
 named `clip-settings.json` in `CLIPKIT_HOME` replaces it.
+
+`layouts` decides how each clip fills the vertical frame. It downloads the clip parts it needs, scans
+each clip once for camera cuts and faces (the YuNet model, built into the engine and run in Rust; the
+scan is saved in the video's `layout-scans` folder), and writes a plan into the clip file: `parts` (a
+layout, its crops and who is talking, starting on the exact frame of a camera cut), `layout_settings`
+(where each piece goes on the 1080 x 1920 frame and the safe zones for the title and captions) and
+`zooms` that hide the jump cuts. Podcasts get speaker focus, gaming gets facecam above gameplay, and
+anything it cannot show cleanly (no face, nobody clearly talking, a crop that would be blown up too far,
+no room for the title) falls back to full frame on blur, with the reason printed. For gaming the
+streamer's camera is found per clip; if there is no clean one, the clip is shown on blur and the
+command asks for a box: put it under `layout_settings.facecam_above_gameplay.facecam` with
+`"confirmed": true` and run `layouts` again, and it is used as it is. `--layout <name>` uses one layout
+for every clip. The numbers (enlargement limits, zoom, face sizes, speaker rules) live in
+`crates/engine/src/layouts/settings.json`; a file named `layout-settings.json` in `CLIPKIT_HOME` replaces it.
+`cargo test --release --test ground_truth -- --ignored --nocapture` checks the layouts against the test
+videos' hand-measured boxes and speakers (needs them in `CLIPKIT_HOME`).
 
 The prototype's own tests: `cd prototype && uv run pytest`.

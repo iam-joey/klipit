@@ -1,0 +1,558 @@
+//! The layout plan: how each part of a clip fills the vertical frame.
+//!
+//! The clip is cut into stretches, each of which sits in one camera shot and
+//! shows one person (when the layout follows people). Each stretch gets a layout
+//! (the one the person picked, or the one chosen for the kind of video), a crop
+//! for each piece of the picture, and the zoom that hides the jump cuts. A
+//! stretch that the layout cannot show falls back to the whole picture on blur,
+//! and the reason is kept. Nothing here reads or writes a file: the plan is
+//! made from a clip and its scan and handed back to be written into the clip file.
+
+use std::collections::BTreeMap;
+
+use serde_json::{json, Value};
+
+use super::kinds::full_frame_on_blur::FullFrameOnBlur;
+use super::frames::median;
+use super::scan::{Face, Scan};
+use super::settings::Settings;
+use super::slot::{self, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH, FALLBACK};
+use super::speaker;
+use super::tracks::{self, Person};
+use crate::clips::{ClipFile, Part, Rect, Zoom};
+use crate::problem::{Code, Problem};
+
+/// The name the facecam layout goes by in clip files.
+pub const FACECAM_LAYOUT: &str = "facecam_above_gameplay";
+/// A stretch that follows a person is never cut shorter than this when the person drifts out of the crop.
+const LEAST_STRETCH: f64 = 1.0;
+/// A zoom smaller than this is not worth making.
+const LEAST_ZOOM: f64 = 1.04;
+
+/// The streamer's camera as far as the plan is concerned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraBox {
+    /// Its border, in pixels of the clip's video.
+    pub rect: Rect,
+    /// A person said this is the camera, so it is not searched for again.
+    pub confirmed: bool,
+}
+
+/// What the plan came to, for people to read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Report {
+    /// Seconds of the clip each layout shows.
+    pub seconds: BTreeMap<String, f64>,
+    /// Stretches that fell back to the whole picture on blur, and why.
+    pub fallbacks: Vec<Fallback>,
+    /// Things only a person can settle.
+    pub asks: Vec<Problem>,
+    pub parts: usize,
+    /// The most any crop is blown up by.
+    pub most_enlarged: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fallback {
+    /// The time in the source video the stretch starts at.
+    pub at: f64,
+    pub wanted: String,
+    pub reason: String,
+}
+
+/// The parts, zooms and layout settings to write into a clip file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub parts: Vec<Part>,
+    pub zooms: Vec<Zoom>,
+    pub layout_settings: BTreeMap<String, BTreeMap<String, Value>>,
+    pub report: Report,
+}
+
+/// Where the plan reads from: the clip's scan, the camera (for gaming clips), and what was asked.
+pub struct Inputs<'a> {
+    pub scan: &'a Scan,
+    pub settings: &'a Settings,
+    pub content_type: &'a str,
+    /// The camera found for a gaming clip, or the one a person confirmed. `None` is "no clean facecam".
+    pub camera: Option<CameraBox>,
+    /// A layout the person picked for the whole clip.
+    pub layout: Option<&'a str>,
+    /// Whether a camera is needed: when it is and none is given, the plan asks for one.
+    pub wants_camera: bool,
+}
+
+/// A stretch of the clip in one camera shot.
+struct Atom {
+    start: f64,
+    end: f64,
+    shot: usize,
+}
+
+/// A stretch with one layout and one crop.
+struct Stretch {
+    start: f64,
+    end: f64,
+    shot: usize,
+    layout: &'static dyn Layout,
+    view: Shown,
+    fit: Fit,
+    speaker: Option<String>,
+}
+
+/// What the layout was shown, kept so that it can be asked again.
+#[derive(Clone, Copy)]
+struct Shown {
+    focus: Option<Area>,
+    camera: Option<Camera>,
+}
+
+pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
+    let scan = inputs.scan;
+    let size = (f64::from(scan.width), f64::from(scan.height));
+    // Everything is worked out in pixels of the part that was scanned; the file gets pixels of the video.
+    let to_video = f64::from(clip.video.width) / size.0;
+    let camera = inputs.camera.map(|camera| camera_in(scan, Area::from(camera.rect).scaled(1.0 / to_video)));
+    let mut report = Report::default();
+    let words: Vec<speaker::Spoken> = clip.words.iter().map(|word| (word.start, word.end)).collect();
+    let mut people: BTreeMap<usize, Vec<Person>> = BTreeMap::new();
+    let mut stretches: Vec<Stretch> = Vec::new();
+    for atom in atoms(clip, scan) {
+        let people = people.entry(atom.shot).or_insert_with(|| {
+            let (from, to) = scan.shot_span(atom.shot);
+            tracks::people(scan, from, to, &inputs.settings.people)
+        });
+        let wanted = preferred(clip, inputs, atom.start, camera.is_some());
+        let made = match slot::find(&wanted) {
+            Some(layout) => stretches_of(layout, &atom, people, &words, size, camera, inputs.settings),
+            None => Err(format!("there is no layout called \"{wanted}\"")),
+        };
+        match made {
+            Ok(made) => stretches.extend(made),
+            Err(reason) => {
+                report.fallbacks.push(Fallback { at: atom.start, wanted, reason });
+                stretches.push(whole(&atom, size, inputs.settings));
+            }
+        }
+    }
+    settle(&mut stretches, size, inputs.settings, &mut report);
+    let zones = zones_of(&stretches, inputs.settings);
+    let (parts, zooms) = (parts_of(clip, &stretches, to_video), zooms_of(clip, &stretches, scan));
+    let layout_settings = layout_settings_of(&stretches, &zones, inputs.camera);
+    if inputs.wants_camera && camera.is_none() {
+        report.asks.push(Problem::new(Code::NoFacecam, format!("No clean facecam was found in clip {}.", clip.id)).fix("Draw a box around the streamer's camera.").about(clip.id.clone()));
+    }
+    for stretch in &stretches {
+        *report.seconds.entry(stretch.layout.name().to_string()).or_default() += stretch.end - stretch.start;
+        report.most_enlarged = report.most_enlarged.max(stretch.fit.enlargement);
+    }
+    report.parts = parts.len();
+    Plan { parts, zooms, layout_settings, report }
+}
+
+/// The layout wanted at `time`: the one a person picked for the clip or for the part, else the one chosen for the kind of video.
+fn preferred(clip: &ClipFile, inputs: &Inputs, time: f64, has_camera: bool) -> String {
+    if let Some(name) = inputs.layout {
+        return name.to_string();
+    }
+    if let Some(part) = picked_part(clip, time) {
+        return part.layout.clone();
+    }
+    let name = match inputs.content_type {
+        "gaming" if has_camera => FACECAM_LAYOUT,
+        "gaming" => FALLBACK,
+        _ => "speaker_focus",
+    };
+    name.to_string()
+}
+
+/// The part a person picked the layout of, that holds `time`.
+fn picked_part(clip: &ClipFile, time: f64) -> Option<&Part> {
+    clip.parts.iter().rfind(|part| part.start <= time + 1e-6).filter(|part| part.picked)
+}
+
+/// The kept stretches of the clip, cut at each camera cut.
+fn atoms(clip: &ClipFile, scan: &Scan) -> Vec<Atom> {
+    let mut atoms = Vec::new();
+    for span in &clip.kept {
+        let mut from = span.start;
+        for &cut in scan.cuts.iter().filter(|&&cut| cut > span.start + 1e-6 && cut < span.end - 1e-6) {
+            atoms.push(Atom { start: from, end: cut, shot: scan.shot_at(from) });
+            from = cut;
+        }
+        atoms.push(Atom { start: from, end: span.end, shot: scan.shot_at(from) });
+    }
+    atoms
+}
+
+/// The camera with the face seen in it.
+fn camera_in(scan: &Scan, border: Area) -> Camera {
+    let inside: Vec<&Face> = scan
+        .samples
+        .iter()
+        .flat_map(|sample| sample.faces.iter())
+        .filter(|face| {
+            let (x, y) = face.centre();
+            x > border.x && x < border.right() && y > border.y && y < border.bottom()
+        })
+        .collect();
+    let of = |value: fn(&Face) -> f32| median(&mut inside.iter().map(|face| f64::from(value(face))).collect::<Vec<f64>>());
+    let face = (!inside.is_empty()).then(|| Area::new(of(|face| face.x), of(|face| face.y), of(|face| face.width), of(|face| face.height)));
+    Camera { border, face }
+}
+
+/// The stretches `layout` makes of `atom`, or why it cannot.
+fn stretches_of(layout: &'static dyn Layout, atom: &Atom, people: &[Person], words: &[speaker::Spoken], size: (f64, f64), camera: Option<Camera>, settings: &Settings) -> Result<Vec<Stretch>, String> {
+    let show = |start: f64, end: f64, focus: Option<Area>, speaker: Option<String>| -> Result<Stretch, Reason> {
+        let view = Shown { focus, camera };
+        let fit = layout.fit(&View { width: size.0, height: size.1, focus, camera, allow_zoom: true, settings: &settings.layouts })?;
+        Ok(Stretch { start, end, shot: atom.shot, layout, view, fit, speaker })
+    };
+    let result = (|| -> Result<Vec<Stretch>, Reason> {
+        if !layout.follows_person() {
+            return Ok(vec![show(atom.start, atom.end, None, None)?]);
+        }
+        let turns = match people.len() {
+            0 => return Err(Reason::NoFace),
+            1 => vec![speaker::Turn { start: atom.start, end: atom.end, person: 0 }],
+            _ => {
+                let said: Vec<speaker::Spoken> = words.iter().copied().filter(|&(start, end)| end > atom.start && start < atom.end).collect();
+                speaker::turns(people, &said, (atom.start, atom.end), &settings.speaker).ok_or(Reason::Unsure)?
+            }
+        };
+        let mut made = Vec::new();
+        for turn in turns {
+            let label = (people.len() > 1).then(|| position_name(turn.person, people.len()));
+            made.extend(follow(&people[turn.person], (turn.start, turn.end), label, &show, settings.layouts.speaker_focus.face_fit)?);
+        }
+        Ok(made)
+    })();
+    result.map_err(|reason| reason.to_string())
+}
+
+/// The stretches that show one person from `start` to `end`: one crop, moved on only if the face drifts out of it.
+fn follow(person: &Person, (start, end): (f64, f64), label: Option<String>, show: &dyn Fn(f64, f64, Option<Area>, Option<String>) -> Result<Stretch, Reason>, face_fit: f64) -> Result<Vec<Stretch>, Reason> {
+    let mut made = Vec::new();
+    let mut from = start;
+    while from < end - 1e-6 {
+        let usual = person.usual(from, end).or_else(|| person.usual(f64::MIN, f64::MAX)).ok_or(Reason::NoFace)?;
+        let (x, y, width, height) = usual.bounds();
+        let first = show(from, end, Some(Area::new(x, y, width, height)), label.clone())?;
+        let crop = first.fit.crops["picture"];
+        let left = person.track.iter().filter(|point| point.t >= from + LEAST_STRETCH && point.t < end).find(|point| {
+            let (x, y, width, height) = point.bounds();
+            crop.holds(&Area::new(x, y, width, height)) < face_fit
+        });
+        match left {
+            Some(point) => {
+                made.push(Stretch { end: point.t, ..first });
+                from = point.t;
+            }
+            None => {
+                made.push(first);
+                break;
+            }
+        }
+    }
+    Ok(made)
+}
+
+/// "left" and "right" for two people, "left", "middle" and "right" for three, otherwise a number.
+fn position_name(index: usize, count: usize) -> String {
+    match (count, index) {
+        (2, 0) | (3, 0) => "left".into(),
+        (2, 1) | (3, 2) => "right".into(),
+        (3, 1) => "middle".into(),
+        _ => format!("person {}", index + 1),
+    }
+}
+
+/// The whole picture on blur, for an atom that nothing else could show.
+fn whole(atom: &Atom, size: (f64, f64), settings: &Settings) -> Stretch {
+    let view = Shown { focus: None, camera: None };
+    Stretch { start: atom.start, end: atom.end, shot: atom.shot, layout: &FullFrameOnBlur, fit: blur_fit(size, settings), view, speaker: None }
+}
+
+fn blur_fit(size: (f64, f64), settings: &Settings) -> Fit {
+    FullFrameOnBlur.fit(&View { width: size.0, height: size.1, focus: None, camera: None, allow_zoom: false, settings: &settings.layouts }).expect("the fallback never refuses")
+}
+
+/// Makes sure each stretch has room for the title and the captions: without a zoom if it has none with one, and
+/// otherwise it goes to the whole picture on blur. The room a layout leaves is the room its worst stretch leaves,
+/// so each stretch that has some leaves some for all of them.
+fn settle(stretches: &mut [Stretch], size: (f64, f64), settings: &Settings, report: &mut Report) {
+    for stretch in stretches.iter_mut() {
+        let has_room = |stretch: &Stretch| stretch.layout.zones(&[&stretch.fit], &settings.layouts).is_some();
+        if has_room(stretch) {
+            continue;
+        }
+        let view = View { width: size.0, height: size.1, focus: stretch.view.focus, camera: stretch.view.camera, allow_zoom: false, settings: &settings.layouts };
+        if let Ok(fit) = stretch.layout.fit(&view) {
+            stretch.fit = fit;
+        }
+        if !has_room(stretch) {
+            report.fallbacks.push(Fallback { at: stretch.start, wanted: stretch.layout.name().to_string(), reason: Reason::NoRoom.to_string() });
+            *stretch = whole(&Atom { start: stretch.start, end: stretch.end, shot: stretch.shot }, size, settings);
+        }
+    }
+}
+
+/// The zones of each layout in use.
+fn zones_of(stretches: &[Stretch], settings: &Settings) -> BTreeMap<&'static str, Zones> {
+    let mut zones = BTreeMap::new();
+    for stretch in stretches {
+        let name = stretch.layout.name();
+        if zones.contains_key(name) {
+            continue;
+        }
+        let fits: Vec<&Fit> = stretches.iter().filter(|other| other.layout.name() == name).map(|other| &other.fit).collect();
+        if let Some(found) = stretch.layout.zones(&fits, &settings.layouts) {
+            zones.insert(name, found);
+        }
+    }
+    zones
+}
+
+/// The parts: one for each change of layout, crop or speaker.
+fn parts_of(clip: &ClipFile, stretches: &[Stretch], to_video: f64) -> Vec<Part> {
+    let mut parts: Vec<Part> = Vec::new();
+    for stretch in stretches {
+        let crop: BTreeMap<String, Rect> = stretch.fit.crops.iter().map(|(name, area)| (name.to_string(), area.scaled(to_video).to_rect(f64::from(clip.video.width), f64::from(clip.video.height)))).collect();
+        let part = Part { start: stretch.start, layout: stretch.layout.name().to_string(), crop, speaker: stretch.speaker.clone(), picked: picked_part(clip, stretch.start).is_some() };
+        match parts.last() {
+            Some(last) if (last.layout.as_str(), &last.crop, &last.speaker) == (part.layout.as_str(), &part.crop, &part.speaker) => {}
+            _ => parts.push(part),
+        }
+    }
+    if let Some(first) = parts.first_mut() {
+        first.start = clip.kept[0].start;
+    }
+    parts
+}
+
+/// The zoom that hides each jump cut: in a little on the first, back out on the next. It is only used where the
+/// layout can take it, and a camera cut hides a jump on its own, so the zoom is let go there.
+fn zooms_of(clip: &ClipFile, stretches: &[Stretch], scan: &Scan) -> Vec<Zoom> {
+    let stretch_at = |time: f64| stretches.iter().rfind(|stretch| stretch.start <= time + 1e-6);
+    let mut events: Vec<(f64, Option<usize>)> = stretches.iter().map(|stretch| (stretch.start, None)).collect();
+    events.extend((0..clip.cuts.len()).map(|index| (clip.kept[index + 1].start, Some(index))));
+    events.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.is_some().cmp(&b.1.is_some())));
+    let mut zoom = Zooming { now: 1.0, zooms: Vec::new() };
+    let mut shot = stretches.first().map(|stretch| stretch.shot);
+    for (at, cut) in events {
+        let Some(here) = stretch_at(at) else { continue };
+        let room = if here.fit.zoom >= LEAST_ZOOM { here.fit.zoom } else { 1.0 };
+        match cut {
+            None => {
+                // A new stretch: a camera cut lets the zoom go; a change of crop keeps it as far as the crop can take it.
+                if shot != Some(here.shot) || room == 1.0 {
+                    zoom.to(at, 1.0);
+                } else if zoom.now > room {
+                    zoom.to(at, room);
+                }
+                shot = Some(here.shot);
+            }
+            Some(index) => {
+                let camera_cut = scan.shot_at(clip.kept[index].end - 1e-3) != scan.shot_at(clip.kept[index + 1].start);
+                if camera_cut || room == 1.0 {
+                    zoom.to(at, 1.0);
+                } else {
+                    zoom.to(at, if zoom.now > 1.0 { 1.0 } else { room });
+                }
+            }
+        }
+    }
+    zoom.zooms
+}
+
+/// The zoom as it changes through the clip.
+struct Zooming {
+    now: f64,
+    zooms: Vec<Zoom>,
+}
+
+impl Zooming {
+    /// From `at` the picture is zoomed by `to`, written down only when that is a change.
+    fn to(&mut self, at: f64, to: f64) {
+        if (self.now - to).abs() < 1e-9 {
+            return;
+        }
+        match self.zooms.last_mut() {
+            Some(last) if last.at == at => last.zoom = to,
+            _ => self.zooms.push(Zoom { at, zoom: to }),
+        }
+        self.now = to;
+    }
+}
+
+/// What each layout used needs besides its crops: where each piece goes on the frame, where the title and the
+/// captions may sit, and for the facecam layout the camera.
+fn layout_settings_of(stretches: &[Stretch], zones: &BTreeMap<&'static str, Zones>, camera: Option<CameraBox>) -> BTreeMap<String, BTreeMap<String, Value>> {
+    let canvas = |area: &Area| serde_json::to_value(area.to_rect(CANVAS_WIDTH, CANVAS_HEIGHT)).unwrap_or(Value::Null);
+    let mut settings: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+    for stretch in stretches {
+        let name = stretch.layout.name().to_string();
+        let entry = settings.entry(name.clone()).or_default();
+        let most = entry.get("enlargement").and_then(Value::as_f64).unwrap_or(0.0).max(stretch.fit.enlargement);
+        entry.insert("enlargement".into(), json!((most * 100.0).round() / 100.0));
+        entry.entry("placement".to_string()).or_insert_with(|| Value::Object(stretch.fit.placement.iter().map(|(piece, area)| (piece.to_string(), canvas(area))).collect()));
+        if let Some(zones) = zones.get(stretch.layout.name()) {
+            entry.entry("safe_zones".to_string()).or_insert_with(|| json!({"title": canvas(&zones.title), "captions": canvas(&zones.captions)}));
+        }
+    }
+    // The camera belongs to the facecam layout whether or not it was used: a person confirms or moves it there.
+    if let Some(camera) = camera {
+        let entry = settings.entry(FACECAM_LAYOUT.to_string()).or_default();
+        entry.insert("facecam".into(), serde_json::to_value(camera.rect).unwrap_or(Value::Null));
+        entry.insert("confirmed".into(), json!(camera.confirmed));
+    }
+    settings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clips::tests::made;
+    use crate::layouts::scan::{Face, Key, Sample};
+
+    fn settings() -> Settings {
+        Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here")).unwrap()
+    }
+
+    fn face(x: f32, y: f32, mouth: f32) -> Face {
+        Face { x, y, width: 260.0, height: 340.0, score: 0.9, mouth: Some(mouth) }
+    }
+
+    /// A scan of 8 to 20 seconds of a 1920 x 1080 video, five looks a second, with `faces(time)` seen at each look.
+    fn scan(cuts: Vec<f64>, faces: impl Fn(f64) -> Vec<Face>) -> Scan {
+        let samples = (0..60).map(|look| 8.0 + look as f64 * 0.2).map(|t| Sample { t, faces: faces(t) }).collect();
+        Scan { key: Key { version: 1, file: String::new(), from: 0.0, to: 0.0, settings: 0 }, from: 8.0, to: 20.0, width: 1920, height: 1080, cuts, samples }
+    }
+
+    /// The clip of the clips tests: kept 9.88-10.42, 10.88-12.62, 14.88-16.12 of a 1920 x 1080 video, in two cuts.
+    fn clip() -> ClipFile {
+        made()
+    }
+
+    fn inputs<'a>(scan: &'a Scan, settings: &'a Settings, content_type: &'a str) -> Inputs<'a> {
+        Inputs { scan, settings, content_type, camera: None, layout: None, wants_camera: content_type == "gaming" }
+    }
+
+    #[test]
+    fn a_podcast_clip_with_one_person_is_one_part_that_holds_the_face() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+        assert_eq!(plan.parts.len(), 1);
+        let part = &plan.parts[0];
+        assert_eq!((part.layout.as_str(), part.start, part.speaker.as_deref()), ("speaker_focus", 9.88, None));
+        let crop = part.crop["picture"];
+        assert_eq!((crop.height, crop.width), (1080, 606));
+        assert!(crop.x <= 1100 && crop.x + crop.width >= 1360, "the face is inside the crop: {crop:?}");
+        assert!(plan.report.most_enlarged < 2.5 && plan.report.fallbacks.is_empty());
+        assert!(plan.layout_settings["speaker_focus"].contains_key("safe_zones"));
+    }
+
+    #[test]
+    fn every_jump_cut_zooms_in_and_back_out_and_a_camera_cut_lets_the_zoom_go() {
+        let settings = settings();
+        // Cuts at 10.88 and 14.88 of the clip are jump cuts; a camera cut at 11.5 is in the middle of a kept part.
+        let scan = scan(vec![11.5], |_| vec![face(1100.0, 200.0, 0.5)]);
+        let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+        let zooms: Vec<(f64, f64)> = plan.zooms.iter().map(|zoom| (zoom.at, (zoom.zoom * 100.0).round() / 100.0)).collect();
+        // In at the first jump cut, let go at the camera cut at 11.5, in again at the last jump cut.
+        assert_eq!(zooms, [(10.88, 1.12), (11.5, 1.0), (14.88, 1.12)]);
+        assert_eq!(plan.parts.len(), 1, "both shots have the face where it was, so the crop is the same");
+    }
+
+    #[test]
+    fn a_camera_cut_makes_a_new_part_exactly_where_the_cut_is() {
+        let settings = settings();
+        let scan = scan(vec![11.5], |t| vec![face(if t < 11.5 { 400.0 } else { 1300.0 }, 200.0, 0.5)]);
+        let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+        assert_eq!(plan.parts.iter().map(|part| part.start).collect::<Vec<_>>(), [9.88, 11.5]);
+        assert!(plan.parts[0].crop["picture"].x < plan.parts[1].crop["picture"].x);
+    }
+
+    #[test]
+    fn with_two_people_the_crop_follows_the_one_whose_mouth_moves() {
+        let settings = settings();
+        let scan = scan(Vec::new(), |t| {
+            let right_talks = t >= 13.0;
+            vec![face(400.0, 200.0, if right_talks { 0.1 } else { 0.9 }), face(1300.0, 200.0, if right_talks { 0.9 } else { 0.1 })]
+        });
+        let mut clip = clip();
+        // Words all through the clip, one every 0.2 s, in the parts that are kept.
+        let said: Vec<f64> = clip.kept.iter().flat_map(|span| (0..).map(move |index| span.start + 0.05 + index as f64 * 0.2).take_while(move |&at| at + 0.15 < span.end)).collect();
+        clip.words = said.iter().map(|&start| crate::clips::ClipWord { text: "w".into(), start, end: start + 0.15, confidence: 0.9, fix: None }).collect();
+        let plan = plan(&clip, &inputs(&scan, &settings, "podcast"));
+        assert_eq!(plan.parts.iter().map(|part| (part.start, part.speaker.as_deref())).collect::<Vec<_>>(), [(9.88, Some("left")), (14.88, Some("right"))]);
+        assert!(plan.parts[0].crop["picture"].x < 400 && plan.parts[1].crop["picture"].x > 1000);
+    }
+
+    #[test]
+    fn two_people_and_no_clear_speaker_falls_back_to_the_whole_picture_on_blur_with_the_reason() {
+        let settings = settings();
+        let scan = scan(Vec::new(), |_| vec![face(400.0, 200.0, 0.5), face(1300.0, 200.0, 0.52)]);
+        let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+        assert_eq!(plan.parts.iter().map(|part| part.layout.as_str()).collect::<Vec<_>>(), ["full_frame_on_blur"]);
+        assert_eq!(plan.parts[0].crop["picture"], Rect { x: 0, y: 0, width: 1920, height: 1080 });
+        assert!(plan.report.fallbacks[0].reason.contains("who is talking"), "{:?}", plan.report.fallbacks);
+        assert!(plan.zooms.is_empty());
+    }
+
+    #[test]
+    fn a_picture_too_small_to_crop_falls_back_and_no_crop_is_blown_up_past_the_limit() {
+        let settings = settings();
+        let mut small = clip();
+        small.video.width = 1280;
+        small.video.height = 720;
+        let mut scan = scan(Vec::new(), |_| vec![face(700.0, 100.0, 0.5)]);
+        (scan.width, scan.height) = (1280, 720);
+        let plan = plan(&small, &inputs(&scan, &settings, "podcast"));
+        assert_eq!(plan.parts[0].layout, "full_frame_on_blur");
+        assert!(plan.report.fallbacks[0].reason.contains("more than the 2.50 allowed"), "{:?}", plan.report.fallbacks);
+    }
+
+    #[test]
+    fn a_gaming_clip_with_a_camera_puts_the_streamer_above_the_game_and_without_one_asks() {
+        let settings = settings();
+        let scan = scan(Vec::new(), |_| vec![Face { x: 168.0, y: 549.0, width: 65.0, height: 83.0, score: 0.9, mouth: None }]);
+        let camera = CameraBox { rect: Rect { x: 0, y: 472, width: 388, height: 218 }, confirmed: false };
+        let with = plan(&clip(), &Inputs { camera: Some(camera), ..inputs(&scan, &settings, "gaming") });
+        assert_eq!(with.parts.iter().map(|part| part.layout.as_str()).collect::<Vec<_>>(), ["facecam_above_gameplay"]);
+        assert_eq!(with.parts[0].crop["face"], Rect { x: 0, y: 472, width: 388, height: 218 });
+        assert!(with.parts[0].crop["game"].x >= 388);
+        assert!(with.report.asks.is_empty() && with.zooms.is_empty());
+        assert_eq!(with.layout_settings["facecam_above_gameplay"]["confirmed"], json!(false));
+        assert_eq!(with.layout_settings["facecam_above_gameplay"]["facecam"]["width"], json!(388));
+        let without = plan(&clip(), &inputs(&scan, &settings, "gaming"));
+        assert_eq!(without.parts[0].layout, "full_frame_on_blur");
+        assert_eq!(without.report.asks.len(), 1);
+        assert_eq!(without.report.asks[0].code, Code::NoFacecam);
+        assert!(without.report.asks[0].message.contains(&clip().id));
+    }
+
+    #[test]
+    fn a_layout_a_person_picked_is_kept_and_one_that_is_not_known_falls_back() {
+        let settings = settings();
+        let scan = scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]);
+        let mut picked = clip();
+        picked.parts[0].layout = "band_on_black".into();
+        picked.parts[0].picked = true;
+        let plan_one = plan(&picked, &inputs(&scan, &settings, "podcast"));
+        assert_eq!((plan_one.parts[0].layout.as_str(), plan_one.parts[0].picked), ("band_on_black", true));
+        let forced = plan(&clip(), &Inputs { layout: Some("no_such_layout"), ..inputs(&scan, &settings, "podcast") });
+        assert_eq!(forced.parts[0].layout, "full_frame_on_blur");
+        assert!(forced.report.fallbacks[0].reason.contains("no layout called"));
+    }
+
+    #[test]
+    fn the_title_and_captions_have_zones_clear_of_the_face() {
+        let settings = settings();
+        let scan = scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]);
+        let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+        let zones = &plan.layout_settings["speaker_focus"]["safe_zones"];
+        assert!(zones["title"]["y"].as_u64().unwrap() > 200, "{zones}");
+        assert_eq!(plan.layout_settings["speaker_focus"]["placement"]["picture"]["height"], json!(1920));
+    }
+}

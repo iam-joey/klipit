@@ -148,13 +148,17 @@ pub struct Part {
     pub start: f64,
     /// "auto" until a later phase chooses.
     pub layout: String,
-    /// The pieces of the source picture this layout shows, by name: "picture",
-    /// or "face", "game" and "chip". Empty until a later phase decides.
+    /// The pieces of the source picture this layout shows, by name: "picture"
+    /// (and "focus", the face it is centred on), or "face", "game" and "chip".
+    /// Empty until a later phase decides.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub crop: BTreeMap<String, Rect>,
     /// Who is talking, when it is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker: Option<String>,
+    /// Set when a person chose this layout: planning the layouts again keeps it and only fills in its crops.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -361,7 +365,7 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
         version: VERSION,
         id: format!("{rank}-{}", slug(&pick.title)),
         video: Video::new(info, transcript),
-        parts: vec![Part { start: cleaned.kept[0].start, layout: "auto".into(), crop: BTreeMap::new(), speaker: None }],
+        parts: vec![Part { start: cleaned.kept[0].start, layout: "auto".into(), crop: BTreeMap::new(), speaker: None, picked: false }],
         kept: cleaned.kept,
         cuts: cleaned.cuts,
         words,
@@ -453,7 +457,7 @@ pub fn make(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcrip
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::intake::Kind;
     use crate::process::scratch;
@@ -509,7 +513,7 @@ mod tests {
         Rules::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"), "en", "podcast").unwrap()
     }
 
-    pub(super) fn made() -> ClipFile {
+    pub(crate) fn made() -> ClipFile {
         from_pick(3, &pick(), &info(), &transcript(), &rules()).unwrap().clip
     }
 

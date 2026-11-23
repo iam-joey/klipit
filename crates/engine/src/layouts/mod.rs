@@ -1,0 +1,24 @@
+//! Layouts: how each clip fills the vertical frame, without anyone measuring boxes by hand.
+//!
+//! The parts of the video that the clips use are scanned once for camera cuts
+//! ([`cuts`]) and faces ([`faces`], the YuNet face model run in Rust), and the
+//! faces are grouped into people in each shot ([`tracks`]). With two people in a
+//! shot, the one whose mouth moves with the words is the speaker ([`speaker`]).
+//! For gaming clips the streamer's camera is found ([`facecam`]). A layout
+//! ([`slot`], one file each in [`kinds`]) turns that into crops, where each piece
+//! goes on the frame, and where the title and captions may sit. [`plan`] puts
+//! it together, and [`run`] does it for every clip of a video and writes the
+//! result into the clip files.
+
+pub mod cuts;
+pub mod facecam;
+pub mod faces;
+pub mod frames;
+pub mod kinds;
+pub mod plan;
+pub mod run;
+pub mod scan;
+pub mod settings;
+pub mod slot;
+pub mod speaker;
+pub mod tracks;

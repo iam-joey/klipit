@@ -54,6 +54,9 @@ pub enum Code {
     NoPicks,
     /// Something the person typed or chose cannot be used.
     BadInput,
+    /// A gaming clip has no streamer camera that could be found cleanly, so the
+    /// person has to say where it is.
+    NoFacecam,
     /// Anything else. The message says what is known.
     Unexpected,
 }

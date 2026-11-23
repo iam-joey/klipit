@@ -1,0 +1,275 @@
+//! The scan: one pass over a clip's part of the video for camera cuts and
+//! faces, saved in the video's work folder so that it is done once.
+//!
+//! Faces are looked for about five times a second, and for each face the
+//! scan also notes how much its mouth moved since the last look, which is what
+//! tells who is talking. Times are seconds of the source video.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use super::cuts::{self, THUMB_HEIGHT, THUMB_LEN, THUMB_WIDTH};
+use super::faces::{Detection, Detector};
+use super::frames::{self, Rgb};
+use super::settings::Settings;
+use crate::intake::{media, Manifest, Section};
+#[cfg(test)]
+use crate::intake::{Kind, VideoInfo};
+use crate::paths;
+use crate::problem::{Code, Problem};
+use crate::process::stream_chunks;
+
+/// The folder of a video's work folder that holds the saved scans.
+pub const SCANS_FOLDER: &str = "layout-scans";
+/// Goes up when the scan changes in a way that makes saved ones stale.
+const VERSION: u32 = 1;
+/// How long a scan of one clip may take.
+pub(super) const SCAN_TIME: Duration = Duration::from_secs(1800);
+/// The grid a mouth is compared on.
+const MOUTH_COLUMNS: usize = 24;
+const MOUTH_ROWS: usize = 12;
+
+/// A face seen at one moment, in pixels of the source video.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Face {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub score: f32,
+    /// How much the mouth changed since the last look, when the same face was seen then. About 0 for a still mouth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mouth: Option<f32>,
+}
+
+impl Face {
+    pub fn centre(&self) -> (f64, f64) {
+        (f64::from(self.x + self.width / 2.0), f64::from(self.y + self.height / 2.0))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sample {
+    pub t: f64,
+    pub faces: Vec<Face>,
+}
+
+/// What a saved scan was made from; it is used again only when this is the same.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Key {
+    pub version: u32,
+    pub file: String,
+    pub from: f64,
+    pub to: f64,
+    pub settings: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Scan {
+    pub key: Key,
+    /// The first and last second of the video that were scanned.
+    pub from: f64,
+    pub to: f64,
+    pub width: u32,
+    pub height: u32,
+    /// The time of the first frame of each camera shot after the first.
+    pub cuts: Vec<f64>,
+    pub samples: Vec<Sample>,
+}
+
+impl Scan {
+    /// The camera shot that holds `time`: the number of cuts up to it.
+    pub fn shot_at(&self, time: f64) -> usize {
+        self.cuts.iter().filter(|&&cut| cut <= time + 1e-6).count()
+    }
+
+    /// The times a shot runs between, cut to the scanned stretch.
+    pub fn shot_span(&self, shot: usize) -> (f64, f64) {
+        let start = if shot == 0 { self.from } else { self.cuts[shot - 1] };
+        let end = self.cuts.get(shot).copied().unwrap_or(self.to);
+        (start, end)
+    }
+
+    /// The samples taken between `from` and `to`.
+    pub fn samples_between(&self, from: f64, to: f64) -> impl Iterator<Item = &Sample> {
+        self.samples.iter().filter(move |sample| sample.t >= from && sample.t < to)
+    }
+}
+
+/// The part of the downloaded video that covers `from` to `to`, and how to read it.
+pub struct Part {
+    pub file: PathBuf,
+    /// The time in the file that is `from` in the source video.
+    pub file_from: f64,
+    pub name: String,
+    source_start: f64,
+}
+
+/// Finds the downloaded part of the video that holds `from` to `to`.
+pub fn part_for(folder: &Path, manifest: &Manifest, from: f64, to: f64) -> Result<Part> {
+    let holds = |section: &&Section| section.start <= from + 0.001 && section.end >= to - 0.001;
+    let section = manifest.sections.iter().filter(holds).filter(|section| folder.join(&section.file).is_file()).max_by_key(|section| section.max_height);
+    let Some(section) = section else {
+        return Err(Problem::new(Code::BadFile, format!("The picture for {from:.1} to {to:.1} seconds of this video has not been downloaded.")).fix("Download the clip parts first.").into());
+    };
+    Ok(Part { file: folder.join(&section.file), file_from: from - section.source_start, name: section.file.clone(), source_start: section.source_start })
+}
+
+/// The scan of `from` to `to` of the video, made now or read from where it was saved.
+pub fn scan(folder: &Path, manifest: &Manifest, name: &str, from: f64, to: f64, settings: &Settings, detector: &Detector) -> Result<Scan> {
+    let (from, to) = ((from - settings.scan.margin).max(0.0), (to + settings.scan.margin).min(manifest.info.duration));
+    let part = part_for(folder, manifest, from, to)?;
+    let key = Key { version: VERSION, file: part.name.clone(), from, to, settings: settings.scan_fingerprint() };
+    let saved = folder.join(SCANS_FOLDER).join(format!("{name}.json"));
+    if let Some(done) = paths::read_json::<Scan>(&saved).filter(|done| done.key == key) {
+        return Ok(done);
+    }
+    let probe = media::probe(&part.file)?;
+    let (width, height) = (probe.width, probe.height);
+    if width == 0 || height == 0 {
+        return Err(Problem::new(Code::BadFile, "This clip part has no picture.").fix("Download the clip parts again.").into());
+    }
+    let (times, thumbs) = thumbnails(&part, to - from)?;
+    let shots = cuts::find(&thumbs, &times.iter().map(|time| time + part.source_start).collect::<Vec<_>>(), &settings.scan);
+    let samples = look_for_faces(&part, to - from, (width, height), settings, detector)?;
+    let done = Scan { key, from, to, width, height, cuts: shots, samples };
+    paths::write_atomic(&saved, &serde_json::to_string(&done)?)?;
+    Ok(done)
+}
+
+/// ffmpeg printing `length` seconds of the part, from its start, as raw pictures of `filter` in `pixels`.
+/// The log includes each frame's time when the filter ends in `showinfo`.
+pub(super) fn ffmpeg(part: &Part, length: f64, filter: &str, pixels: &str) -> Result<Command> {
+    let mut command = Command::new(media::tool("ffmpeg")?);
+    command.args(["-v", "info", "-nostats", "-ss", &format!("{:.3}", part.file_from.max(0.0)), "-t", &format!("{length:.3}"), "-copyts", "-i"]);
+    command.arg(&part.file).args(["-an", "-sn", "-vf", filter, "-pix_fmt", pixels, "-fps_mode", "passthrough", "-f", "rawvideo", "-"]);
+    Ok(command)
+}
+
+/// The time of each frame that went through `showinfo`, on the file's own clock.
+fn frame_times(log: &str) -> Vec<f64> {
+    log.lines().filter(|line| line.contains("Parsed_showinfo")).filter_map(|line| line.split("pts_time:").nth(1)?.split_whitespace().next()?.parse().ok()).collect()
+}
+
+pub(super) fn bad_picture(out: &crate::process::Output) -> anyhow::Error {
+    Problem::new(Code::BadFile, "The picture of this clip part could not be read.").detail(out.last_error_line()).into()
+}
+
+/// A thumbnail of every frame, and each frame's time on the file's own clock.
+fn thumbnails(part: &Part, length: f64) -> Result<(Vec<f64>, Vec<u8>)> {
+    let filter = format!("scale={THUMB_WIDTH}:{THUMB_HEIGHT}:flags=area,format=gray,showinfo");
+    let mut thumbs = Vec::new();
+    let out = stream_chunks(&mut ffmpeg(part, length, &filter, "gray")?, THUMB_LEN, SCAN_TIME, |chunk| {
+        thumbs.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    if !out.success {
+        return Err(bad_picture(&out));
+    }
+    let count = thumbs.len() / THUMB_LEN;
+    let times = frame_times(&out.stderr);
+    if times.len() != count {
+        return Err(Problem::new(Code::BadFile, "The frames of this clip part could not be timed.").detail(format!("{} frames, {} times", count, times.len())).into());
+    }
+    Ok((times, thumbs))
+}
+
+/// What was seen of one face at the last look, to tell how much its mouth has moved.
+struct Seen {
+    centre: (f64, f64),
+    height: f32,
+    mouth: Vec<f32>,
+}
+
+fn look_for_faces(part: &Part, length: f64, (width, height): (u32, u32), settings: &Settings, detector: &Detector) -> Result<Vec<Sample>> {
+    let rules = &settings.scan;
+    let (wide, high) = frames::even_grid(rules.face_width, width, height);
+    let filter = format!("fps={},scale={wide}:{high}:flags=area,showinfo", rules.face_fps);
+    let to_source = f64::from(width) / wide as f64;
+    let mut samples: Vec<Sample> = Vec::new();
+    let mut before: Vec<Seen> = Vec::new();
+    let out = stream_chunks(&mut ffmpeg(part, length, &filter, "rgb24")?, wide * high * 3, SCAN_TIME, |chunk| {
+        let picture = Rgb { width: wide, height: high, data: chunk };
+        let mut seen = Vec::new();
+        let mut faces = Vec::new();
+        for found in detector.detect(&picture, rules.face_score, rules.face_overlap)? {
+            let face = Face { x: found.x * to_source as f32, y: found.y * to_source as f32, width: found.width * to_source as f32, height: found.height * to_source as f32, score: found.score, mouth: None };
+            if f64::from(face.height) < f64::from(rules.face_smallest) * f64::from(height) {
+                continue;
+            }
+            let mouth = mouth_patch(&picture, &found);
+            let moved = before.iter().filter(|old| near(old, &face)).min_by(|a, b| distance(a, &face).total_cmp(&distance(b, &face))).map(|old| change(&old.mouth, &mouth));
+            seen.push(Seen { centre: face.centre(), height: face.height, mouth });
+            faces.push(Face { mouth: moved, ..face });
+        }
+        samples.push(Sample { t: 0.0, faces });
+        before = seen;
+        Ok(())
+    })?;
+    if !out.success {
+        return Err(bad_picture(&out));
+    }
+    let times = frame_times(&out.stderr);
+    for (index, sample) in samples.iter_mut().enumerate() {
+        sample.t = times.get(index).copied().unwrap_or(part.file_from + index as f64 / rules.face_fps) + part.source_start;
+    }
+    Ok(samples)
+}
+
+/// The mouth as a small grid of brightness, found from the two corners of the mouth.
+fn mouth_patch(picture: &Rgb, face: &Detection) -> Vec<f32> {
+    let [(x0, y0), (x1, y1)] = face.mouth;
+    let across = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt().max(2.0);
+    let (centre_x, centre_y) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0 + across * 0.1);
+    picture.patch(centre_x - across * 0.9, centre_y - across * 0.5, across * 1.8, across, MOUTH_COLUMNS, MOUTH_ROWS)
+}
+
+fn change(old: &[f32], new: &[f32]) -> f32 {
+    old.iter().zip(new).map(|(a, b)| (a - b).abs()).sum::<f32>() / old.len().max(1) as f32
+}
+
+fn distance(old: &Seen, face: &Face) -> f64 {
+    let (x, y) = face.centre();
+    ((old.centre.0 - x).powi(2) + (old.centre.1 - y).powi(2)).sqrt()
+}
+
+/// Whether `face` is where `old` was, give or take a little of its size.
+fn near(old: &Seen, face: &Face) -> bool {
+    distance(old, face) < f64::from(old.height.max(face.height)) * 0.5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_times_are_read_from_the_log() {
+        let log = "Input #0, mov\n[Parsed_showinfo_2 @ 0x1] n:   0 pts:   3600 pts_time:12.5 duration: 1\n[Parsed_showinfo_2 @ 0x1] n:   1 pts:   3640 pts_time:12.54 duration: 1\nother pts_time:1\n";
+        assert_eq!(frame_times(log), [12.5, 12.54]);
+    }
+
+    #[test]
+    fn the_shot_of_a_moment_is_counted_from_the_cuts() {
+        let key = Key { version: 1, file: String::new(), from: 0.0, to: 0.0, settings: 0 };
+        let scan = Scan { key, from: 10.0, to: 40.0, width: 1920, height: 1080, cuts: vec![15.0, 25.0], samples: Vec::new() };
+        assert_eq!((scan.shot_at(12.0), scan.shot_at(15.0), scan.shot_at(30.0)), (0, 1, 2));
+        assert_eq!((scan.shot_span(0), scan.shot_span(1), scan.shot_span(2)), ((10.0, 15.0), (15.0, 25.0), (25.0, 40.0)));
+    }
+
+    #[test]
+    fn a_part_is_found_by_the_stretch_it_holds_and_a_missing_one_is_a_plain_problem() {
+        let info = VideoInfo { key: "k".into(), kind: Kind::Link, origin: "o".into(), title: "t".into(), channel: None, duration: 100.0, width: 1920, height: 1080, fps: 30.0, chapters: Vec::new(), has_captions: false, language: None };
+        let folder = crate::process::scratch("scan-part");
+        std::fs::create_dir_all(folder.join("sections")).unwrap();
+        std::fs::write(folder.join("sections/a.mp4"), "x").unwrap();
+        let section = Section { start: 10.0, end: 60.0, max_height: 1080, file: "sections/a.mp4".into(), source_start: 9.9, match_score: 1.0 };
+        let manifest = Manifest { info, audio: None, speech: "speech.wav".into(), sections: vec![section] };
+        let part = part_for(&folder, &manifest, 20.0, 50.0).unwrap();
+        assert!((part.file_from - 10.1).abs() < 1e-9);
+        assert_eq!(Problem::of(&part_for(&folder, &manifest, 20.0, 70.0).err().unwrap()).code, Code::BadFile);
+    }
+}

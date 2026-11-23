@@ -299,7 +299,7 @@ fn parts(clip: &Prototype, gaming: Option<&Gaming>, layout: &str, from: f64, unt
                     crop.insert("chip".to_string(), rect(chip));
                 }
             }
-            Part { start, layout: layout.to_string(), crop, speaker }
+            Part { start, layout: layout.to_string(), crop, speaker, picked: false }
         })
         .collect()
 }

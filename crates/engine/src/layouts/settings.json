@@ -1,0 +1,47 @@
+{
+  "scan": {
+    "face_fps": 5,
+    "face_width": 1280,
+    "face_score": 0.6,
+    "face_overlap": 0.3,
+    "face_smallest": 0.03,
+    "margin": 1.0,
+    "cut_change": 12,
+    "cut_spike": 4,
+    "cut_flash": 0.5,
+    "cut_gap": 0.3
+  },
+  "people": {
+    "smallest": 0.08,
+    "reach": 0.6,
+    "reach_floor": 40,
+    "share": 0.3,
+    "smooth": 1.0
+  },
+  "speaker": {
+    "ratio": 1.35,
+    "least_motion": 0.03,
+    "min_turn": 1.2,
+    "least_sure": 0.6,
+    "lead": 0.1
+  },
+  "facecam": {
+    "sample_fps": 1,
+    "width": 960,
+    "edge": 16,
+    "line": 0.4,
+    "side_support": 0.6,
+    "narrowest": 1.0,
+    "widest": 2.5,
+    "smallest": 0.015,
+    "largest": 0.3,
+    "least_face_share": 0.4,
+    "face_smallest": 0.03
+  },
+  "layouts": {
+    "speaker_focus": { "max_enlargement": 2.5, "jump_zoom": 1.12, "face_fit": 0.9 },
+    "band_on_black": { "max_enlargement": 2.5 },
+    "facecam_above_gameplay": { "max_enlargement": 3.0, "face_top": 290, "face_tallest": 608, "game_bottom": 1857, "captions_height": 160 },
+    "zones": { "side": 60, "title_height": 220, "captions_height": 300, "gap": 24, "bottom": 140, "top": 60 }
+  }
+}

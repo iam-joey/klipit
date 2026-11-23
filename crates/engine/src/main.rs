@@ -5,6 +5,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use clipkit_engine::clips;
 use clipkit_engine::intake;
+use clipkit_engine::layouts;
 use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 use clipkit_engine::moments;
 use clipkit_engine::paths;
@@ -93,6 +94,20 @@ enum Commands {
     Clips {
         /// A video link, or the path of a video file, with its transcript and picks already made.
         input: String,
+    },
+    /// Decide how each clip fills the vertical frame: crops, safe zones for the title and captions, and zooms.
+    Layouts {
+        /// A video link, or the path of a video file, with its clip files already made.
+        input: String,
+        /// Use this layout for every clip, instead of choosing one: speaker_focus, band_on_black, facecam_above_gameplay or full_frame_on_blur.
+        #[arg(long)]
+        layout: Option<String>,
+        /// The kind of video: podcast or gaming; the one its picks were made for when not given.
+        #[arg(long = "type")]
+        content_type: Option<String>,
+        /// The tallest picture to download for the parts the clips use.
+        #[arg(long, default_value_t = 1080)]
+        quality: u32,
     },
     /// List the speech models and cloud speech services, or download or remove a model.
     Models {
@@ -184,6 +199,7 @@ fn run(command: Commands) -> Result<()> {
             pick(&input, &picks::Options { instruction, categories, length, count, from, to, content_type })
         }
         Commands::Clips { input } => make_clips(&input),
+        Commands::Layouts { input, layout, content_type, quality } => plan_layouts(&input, layout.as_deref(), content_type.as_deref(), quality),
         Commands::Models { action: None, json } => list_sources(json),
         Commands::Keys { action: KeyAction::Set { service } } => {
             let spec = speech_service(&service)?;
@@ -423,6 +439,44 @@ fn make_clips(input: &str) -> Result<()> {
         println!("There is no swear list for the language \"{}\", so no captions were starred.", transcript.language);
     }
     println!("{}", made.folder.display());
+    Ok(())
+}
+
+fn plan_layouts(input: &str, layout: Option<&str>, content_type: Option<&str>, quality: u32) -> Result<()> {
+    let (folder, _) = intake::fetch(input, &mut |_| {})?;
+    let content_type = match content_type {
+        Some(content_type) => content_type.to_string(),
+        None => picks::saved(&folder, &speech::saved(&folder)?)?.content_type().to_string(),
+    };
+    let options = layouts::run::Options { content_type: &content_type, layout, quality };
+    let mut asked = 0;
+    let done = layouts::run::run(
+        &paths::home(),
+        &folder,
+        &options,
+        &mut |progress| {
+            if let (Some((index, count)), Some(percent)) = (progress.part, progress.percent) {
+                eprint!("\rDownloading part {index} of {count}: {percent:.0}%   ");
+            }
+        },
+        &mut |clip| {
+            eprint!("\r{:78}\r", "");
+            let shown: Vec<String> = clip.report.seconds.iter().map(|(name, seconds)| format!("{name} {seconds:.1} s")).collect();
+            let camera = clip.camera.map_or(String::new(), |camera| format!("  camera {}x{} at ({}, {}){}", camera.rect.width, camera.rect.height, camera.rect.x, camera.rect.y, if camera.confirmed { " (confirmed)" } else { " (to confirm)" }));
+            println!("{:48} {}  {} parts, most enlarged {:.2}x{camera}", clip.id, shown.join(", "), clip.report.parts, clip.report.most_enlarged);
+            for fallback in &clip.report.fallbacks {
+                println!("    {} at {:.1} s fell back to full_frame_on_blur: {}.", fallback.wanted, fallback.at, fallback.reason);
+            }
+            for ask in &clip.report.asks {
+                println!("    {ask}");
+                asked += 1;
+            }
+        },
+    )?;
+    println!("{} clips planned. {}", done.len(), folder.join(clips::CLIPS_FOLDER).display());
+    if asked > 0 {
+        println!("{asked} need a person: set \"facecam\" and \"confirmed\": true under \"facecam_above_gameplay\" in the clip's layout_settings, and run this again.");
+    }
     Ok(())
 }
 
