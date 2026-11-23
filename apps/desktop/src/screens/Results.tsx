@@ -5,7 +5,6 @@ import { findAgainWith } from "../lib/find";
 import { toProblem } from "../lib/problem";
 import { categoriesOf, formatClock, isActive, plural, visibleCards } from "../lib/results";
 import { Button, Card, ErrorNotice } from "../ui";
-import { Dialog } from "../ui/Dialog";
 import type { ResultsTarget } from "./Home";
 import { FileDrop } from "./home/FileDrop";
 import { ClipCard } from "./results/ClipCard";
@@ -27,7 +26,6 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const [category, setCategory] = useState("all");
   const [minScore, setMinScore] = useState(0);
   const [exporting, setExporting] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
   const seen = useRef(new Set<string>());
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -152,7 +150,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
           </div>
           <div className="clips">
             {shown.map((card) => (
-              <ClipCard key={card.id} card={card} ticked={ticked.has(card.id)} onTick={(on) => tick(card.id, on)} onEdit={() => setEditing(card.title)} />
+              <ClipCard key={card.id} card={card} ticked={ticked.has(card.id)} onTick={(on) => tick(card.id, on)} />
             ))}
           </div>
           {shown.length === 0 ? <p className="muted">No clips match these filters.</p> : null}
@@ -180,14 +178,6 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
             void start(() => bridge.exportClips(key, chosen.map((card) => card.id), size));
           }}
         />
-      ) : null}
-      {editing ? (
-        <Dialog title="Edit clip" onClose={() => setEditing(null)}>
-          <p>The editor arrives in the next phase. You will be able to change the words, the cuts and the look of “{editing}” there.</p>
-          <div className="dialog-actions">
-            <Button variant="primary" onClick={() => setEditing(null)}>OK</Button>
-          </div>
-        </Dialog>
       ) : null}
     </div>
   );

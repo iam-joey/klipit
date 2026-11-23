@@ -2,10 +2,10 @@ import { useState } from "react";
 import type { Card } from "../../bridge/types";
 import { useBridge } from "../../context";
 import { SCORE_LABELS, formatClock, plural, scoreText } from "../../lib/results";
-import { Badge, Button, ProgressBar } from "../../ui";
+import { Badge, ProgressBar } from "../../ui";
 
 /** One clip: a preview to play, its hook title, score, kind and the reason it was picked. */
-export function ClipCard({ card, ticked, onTick, onEdit }: { card: Card; ticked: boolean; onTick: (on: boolean) => void; onEdit: () => void }) {
+export function ClipCard({ card, ticked, onTick }: { card: Card; ticked: boolean; onTick: (on: boolean) => void }) {
   const bridge = useBridge();
   const [open, setOpen] = useState(false);
   const poster = card.poster ? bridge.assetUrl(card.poster) : undefined;
@@ -46,9 +46,8 @@ export function ClipCard({ card, ticked, onTick, onEdit }: { card: Card; ticked:
             ))}
           </div>
         ) : null}
-        <div className="row spread" style={{ marginTop: "auto" }}>
+        <div style={{ marginTop: "auto" }}>
           <span className="muted small">{formatClock(card.seconds)}</span>
-          <Button onClick={onEdit}>Edit</Button>
         </div>
       </div>
     </article>

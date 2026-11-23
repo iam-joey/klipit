@@ -125,15 +125,14 @@ describe("Results with clips", () => {
     await screen.findByText("Changing the look of your clips");
   });
 
-  it("shows more clips and opens a placeholder for Edit", async () => {
+  it("shows more clips, and a clip card has no Edit button (the editor is not in this version)", async () => {
     const user = userEvent.setup();
     const { bridge } = await open("cards");
     const more = vi.spyOn(bridge, "showMore");
     await screen.findAllByRole("article");
     await user.click(screen.getByRole("button", { name: "Show more clips (2)" }));
     expect(more).toHaveBeenCalledWith("youtube-startup");
-    await user.click(within(screen.getAllByRole("article")[0]).getByRole("button", { name: "Edit" }));
-    expect(within(screen.getByRole("dialog")).getByText(/editor arrives in the next phase/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 });
 

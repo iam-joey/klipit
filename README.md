@@ -255,7 +255,7 @@ confirm, drag, draw, or give up on ("use full frame on blur"). The run does not 
 the camera the engine found, and an answer re-plans and re-renders them. As each clip's preview is rendered (Mac hardware encoder, in
 the video's `previews` folder) its card appears, best first: playable preview, hook title, score, kind, one-line reason, the five
 scores on click, a tick (clips at 7 or above start ticked, later choices are kept), "Check captions" when words in it are doubtful,
-and an Edit button (a placeholder until the editor). Filters by kind and lowest score, "Show more clips" (makes the next five of the
+and nothing to edit (the editor is not in this version). Filters by kind and lowest score, "Show more clips" (makes the next five of the
 picks that were not clips), and "Change the look of all clips" (layout, caption style, sounds on/off and volume) which draws and renders
 again without asking the model. **Export selected** asks for a size (only those the video can do, 1080p unless it cannot) and makes the
 finished files in the export folder from Settings, in a folder named for the video.
