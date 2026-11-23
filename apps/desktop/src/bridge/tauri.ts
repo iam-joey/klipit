@@ -1,5 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { toProblem } from "../lib/problem";
 import type { Bridge, EngineEvent, Screen } from "./types";
@@ -30,8 +31,28 @@ export const tauriBridge: Bridge = {
   openSignIn: (id) => ask("open_sign_in", { id }),
   openUrl: (url) => ask("open_url", { url }),
   showInFinder: (path) => ask("show_in_finder", { path }),
-  startVideo: (input) => ask("start_video", { input }),
-  cancelJob: (name) => ask("cancel_job", { name }),
+  choices: () => ask("choices"),
+  guessType: (input) => ask("guess_type", { input }),
+  findClips: (options) => ask("find_clips", { options }),
+  listVideos: () => ask("list_videos"),
+  openVideo: (key) => ask("open_video", { key }),
+  currentJob: () => ask("current_job"),
+  getJob: (id) => ask("get_job", { id }),
+  cancelJob: (id) => ask("cancel_job", { id }),
+  setTicks: (key, ids) => ask("set_ticks", { key, ids }),
+  restyle: (key, options) => ask("restyle", { key, options }),
+  showMore: (key) => ask("show_more", { key }),
+  setCamera: (key, box) => ask("set_camera", { key, rect: box }),
+  exportClips: (key, ids, size) => ask("export_clips", { key, ids, size }),
+  transcriptText: (key) => ask("transcript_text", { key }),
+  assetUrl: (path) => convertFileSrc(path),
+  async chooseFile() {
+    const chosen = await open({ multiple: false, title: "Choose a video", filters: [{ name: "Video", extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mp3", "m4a", "wav"] }] });
+    return typeof chosen === "string" ? chosen : null;
+  },
+  onFileDrop: (listener) => getCurrentWebview().onDragDropEvent((event) => {
+    if (event.payload.type === "drop" && event.payload.paths[0]) listener(event.payload.paths[0]);
+  }),
   async chooseFolder(start) {
     const chosen = await open({ directory: true, multiple: false, defaultPath: start ?? undefined, title: "Choose a folder" });
     return typeof chosen === "string" ? chosen : null;

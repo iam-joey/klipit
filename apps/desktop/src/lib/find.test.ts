@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+import { buildOptions, emptyForm, findAgainWith, rememberFind } from "./find";
+
+describe("the Find clips form", () => {
+  it("needs a link or file", () => {
+    expect(buildOptions(emptyForm())).toMatchObject({ problem: { message: "There is no video link yet." } });
+  });
+
+  it("sends plain defaults for an untouched form", () => {
+    const built = buildOptions({ ...emptyForm(true, 0.5), input: "  https://youtu.be/a " });
+    expect(built).toEqual({ options: { input: "https://youtu.be/a", content_type: "podcast", count: "auto", length: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: true, sounds_volume: 0.5 } });
+  });
+
+  it("refuses a part of the video that ends before it starts, and a longest clip shorter than the shortest", () => {
+    expect(buildOptions({ ...emptyForm(), input: "x", from: "5:00", to: "1:00" })).toHaveProperty("problem");
+    expect(buildOptions({ ...emptyForm(), input: "x", minLength: "40", maxLength: "30" })).toHaveProperty("problem");
+  });
+
+  it("starts again with the same choices and another video", () => {
+    const built = buildOptions({ ...emptyForm(), input: "https://youtu.be/a", contentType: "gaming", count: "5" });
+    if ("options" in built) rememberFind(built.options);
+    expect(findAgainWith("/Users/you/a.mp4")).toMatchObject({ input: "/Users/you/a.mp4", content_type: "gaming", count: "5" });
+  });
+});

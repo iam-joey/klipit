@@ -27,17 +27,7 @@ pub struct YtDlp;
 
 impl Downloader for YtDlp {
     fn info(&self, url: &str) -> Result<VideoInfo> {
-        let mut command = base_command()?;
-        command.args(["--dump-single-json", url]);
-        let out = run(&mut command, None, Duration::from_secs(180))?;
-        if !out.success {
-            return Err(classify(&out.stderr).into());
-        }
-        let json = out.stdout.trim();
-        let value: Value = serde_json::from_str(json).context("yt-dlp printed details that are not JSON")?;
-        // Kept so the downloads that follow do not ask the site for them again.
-        let _ = paths::write_atomic(&details_file(url), json);
-        parse_info(&value, url)
+        parse_info(&details(url)?, url)
     }
 
     fn audio(&self, url: &str, folder: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<PathBuf> {
@@ -131,7 +121,37 @@ fn download(url: &str, on_progress: &mut dyn FnMut(Progress), configure: &dyn Fn
     })
 }
 
-fn details_file(url: &str) -> PathBuf {
+/// Everything the site says about a video, asked of it now.
+pub fn details(url: &str) -> Result<Value> {
+    if let Some(blocked) = simulated_block() {
+        return Err(blocked.into());
+    }
+    // Asked a moment ago (the Home screen's guess, or an earlier run): not asked again.
+    let saved = details_file(url);
+    if age(&saved).is_some_and(|age| age < DETAILS_LAST) {
+        if let Some(value) = paths::read_json::<Value>(&saved) {
+            return Ok(value);
+        }
+    }
+    let mut command = base_command()?;
+    command.args(["--dump-single-json", url]);
+    let out = run(&mut command, None, Duration::from_secs(180))?;
+    if !out.success {
+        return Err(classify(&out.stderr).into());
+    }
+    let json = out.stdout.trim();
+    let value: Value = serde_json::from_str(json).context("yt-dlp printed details that are not JSON")?;
+    // Kept so the downloads that follow do not ask the site for them again.
+    let _ = paths::write_atomic(&details_file(url), json);
+    Ok(value)
+}
+
+/// A test hook: with `CLIPKIT_SIMULATE_DOWNLOAD=blocked` every link is refused the way YouTube refuses a robot, without any request.
+fn simulated_block() -> Option<Problem> {
+    (std::env::var("CLIPKIT_SIMULATE_DOWNLOAD").as_deref() == Ok("blocked")).then(|| classify("ERROR: [youtube] abc: Sign in to confirm you're not a bot"))
+}
+
+pub fn details_file(url: &str) -> PathBuf {
     paths::home().join("cache/yt-dlp").join(format!("{:016x}.json", fnv1a(url.as_bytes())))
 }
 

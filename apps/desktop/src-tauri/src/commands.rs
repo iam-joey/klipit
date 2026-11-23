@@ -12,7 +12,13 @@ use clipkit_engine::settings::{self, Settings};
 use clipkit_engine::setup::{self, ApiPreset, LocalModel, Thinking};
 use clipkit_engine::speech::sources::{self, Source};
 use clipkit_engine::speech::models;
-use clipkit_engine::{make, paths};
+use clipkit_engine::adjust::Restyle;
+use clipkit_engine::clips::Rect;
+use clipkit_engine::guess;
+use clipkit_engine::library::{Library, VideoSummary};
+use clipkit_engine::paths;
+use clipkit_engine::results::{self, Results};
+use clipkit_engine::runner::{FindOptions, JobView, Request, Runner};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
@@ -188,86 +194,82 @@ fn open_with_mac(args: &[&OsStr]) -> Reply<()> {
     }
 }
 
-/// Starts making clips from a video link or file, with what the settings say. Returns at once and reports with `video`
-/// events; `cancel_job` with the returned name stops it.
+/// Every question the window asks about videos and their clips goes to the engine's runner and library; each answer is a
+/// few lines. The runner reports back with `job`, `clip`, `transcript` and `camera` events (clipkit_engine::runner::Event).
+
+/// The layouts, caption styles and categories for the menus.
 #[tauri::command]
-pub fn start_video(app: AppHandle, jobs: State<Jobs>, input: String) -> Reply<String> {
-    let input = input.trim().to_string();
-    if input.is_empty() {
-        return Err(Problem::new(Code::BadInput, "There is no video link yet.").fix("Paste a video link, or choose a video file."));
-    }
-    let name = format!("video:{input}");
-    let Some(cancel) = jobs.start(&name) else {
-        return Err(Problem::new(Code::BadInput, "That video is already being made."));
-    };
-    let job = name.clone();
-    std::thread::spawn(move || {
-        let video = Video { app, job };
-        // The speech and thinking models chosen in the settings are followed by the engine itself.
-        let options = make::Options { sounds_on: settings::load().sounds_on, ..Default::default() };
-        let phase = |number: usize| make::PHASES.get(number.wrapping_sub(1)).copied();
-        let mut shown = 0;
-        let result = make::run(&input, &options, &cancel, &mut |event| match event {
-            make::Event::Starting { number } => video.say("starting", Some(number), phase(number), None),
-            make::Event::Finished { number, note, .. } => video.say("finished", Some(number), phase(number), Some(note)),
-            make::Event::Working(note) => video.say("working", None, None, Some(note)),
-            make::Event::Export(event) => video.export(event, &mut shown),
-        });
-        match result {
-            Ok(made) => video.say("done", None, None, Some(made.folder.display().to_string())),
-            Err(error) => match problem(error) {
-                stopped if stopped.code == Code::Cancelled => video.say("cancelled", None, None, None),
-                failed => video.failed(failed),
-            },
-        }
-        video.app.state::<Jobs>().finish(&video.job);
-    });
-    Ok(name)
+pub fn choices() -> results::Choices {
+    results::choices()
 }
 
-/// Tells the window how one video is going.
-struct Video {
-    app: AppHandle,
-    job: String,
-}
-
-impl Video {
-    fn send(&self, state: &'static str, number: Option<usize>, phase: Option<&'static str>, note: Option<String>, fraction: Option<f64>, problem: Option<Problem>) {
-        send(&self.app, &Event::Video { job: self.job.clone(), state, number, phase, note, fraction, problem });
-    }
-
-    fn say(&self, state: &'static str, number: Option<usize>, phase: Option<&'static str>, note: Option<String>) {
-        self.send(state, number, phase, note, None, None);
-    }
-
-    fn failed(&self, problem: Problem) {
-        self.send("failed", None, None, None, None, Some(problem));
-    }
-
-    /// `shown` is the last whole percent of a render that was sent, so the bar gets a message for each percent, not for each frame.
-    fn export(&self, event: clipkit_engine::export::batch::Event, shown: &mut u32) {
-        use clipkit_engine::export::batch::Event::*;
-        let note = match event {
-            Starting { number, of, id, .. } => format!("video {number} of {of}: {id}"),
-            Mixing => "mixing the sound".into(),
-            Finished(done) => format!("finished {}", done.id),
-            Fetching(_) => "downloading a bigger picture".into(),
-            Rendering(progress) => {
-                let percent = (progress.fraction() * 100.0) as u32;
-                if percent != *shown {
-                    *shown = percent;
-                    self.send("working", None, None, None, Some(progress.fraction()), None);
-                }
-                return;
-            }
-        };
-        *shown = 0;
-        self.say("working", None, None, Some(note));
-    }
-}
-
-/// Stops a download or a video by the name it was started under.
+/// The app's guess for the Podcast / Gaming switch. Asks the site about a link, so not on the window's thread.
 #[tauri::command]
-pub fn cancel_job(jobs: State<Jobs>, name: String) -> bool {
-    jobs.cancel(&name)
+pub async fn guess_type(input: String) -> Reply<String> {
+    blocking(move || Ok(guess::content_type(&input).to_string())).await
+}
+
+/// "Find clips". Returns at once; the job reports with events.
+#[tauri::command]
+pub fn find_clips(runner: State<Runner>, options: FindOptions) -> Reply<JobView> {
+    runner.submit(Request::Find(options)).map_err(problem)
+}
+
+#[tauri::command]
+pub async fn list_videos() -> Reply<Vec<VideoSummary>> {
+    blocking(|| Library::open().and_then(|library| library.videos()).map_err(problem)).await
+}
+
+/// A past (or running) video with its clips, from the library, with no new transcript.
+#[tauri::command]
+pub async fn open_video(runner: State<'_, Runner>, key: String) -> Reply<Results> {
+    let runner = runner.inner().clone();
+    blocking(move || runner.results(&key).map_err(problem)).await
+}
+
+/// The job running now, or waiting: asked when the app opens, to carry on showing it.
+#[tauri::command]
+pub fn current_job(runner: State<Runner>) -> Option<JobView> {
+    runner.current()
+}
+
+#[tauri::command]
+pub fn get_job(runner: State<Runner>, id: i64) -> Option<JobView> {
+    runner.job(id)
+}
+
+#[tauri::command]
+pub fn cancel_job(runner: State<Runner>, id: i64) -> bool {
+    runner.cancel(id)
+}
+
+#[tauri::command]
+pub async fn set_ticks(key: String, ids: Vec<String>) -> Reply<()> {
+    blocking(move || Library::open().and_then(|library| library.set_ticks(&key, &ids)).map_err(problem)).await
+}
+
+#[tauri::command]
+pub fn restyle(runner: State<Runner>, key: String, options: Restyle) -> Reply<JobView> {
+    runner.submit(Request::Restyle { video: key, change: options }).map_err(problem)
+}
+
+#[tauri::command]
+pub fn show_more(runner: State<Runner>, key: String) -> Reply<JobView> {
+    runner.submit(Request::More { video: key }).map_err(problem)
+}
+
+/// The facecam box (pixels of the video), or none for "use the full frame on blur".
+#[tauri::command]
+pub fn set_camera(runner: State<Runner>, key: String, rect: Option<Rect>) -> Reply<JobView> {
+    runner.submit(Request::Camera { video: key, rect }).map_err(problem)
+}
+
+#[tauri::command]
+pub fn export_clips(runner: State<Runner>, key: String, ids: Vec<String>, size: String) -> Reply<JobView> {
+    runner.submit(Request::Export { video: key, ids, size }).map_err(problem)
+}
+
+#[tauri::command]
+pub async fn transcript_text(key: String) -> Reply<String> {
+    blocking(move || results::transcript_text(&key).map_err(problem)).await
 }

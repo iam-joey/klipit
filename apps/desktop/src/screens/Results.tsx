@@ -1,0 +1,193 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Choices, JobView, Problem, Rect, RestyleOptions, SizeOption } from "../bridge/types";
+import { useBridge } from "../context";
+import { findAgainWith } from "../lib/find";
+import { toProblem } from "../lib/problem";
+import { categoriesOf, formatClock, isActive, plural, visibleCards } from "../lib/results";
+import { Button, Card, ErrorNotice } from "../ui";
+import { Dialog } from "../ui/Dialog";
+import type { ResultsTarget } from "./Home";
+import { FileDrop } from "./home/FileDrop";
+import { ClipCard } from "./results/ClipCard";
+import { ExportDialog } from "./results/ExportDialog";
+import { FacecamBlock } from "./results/FacecamBlock";
+import { JobPanel } from "./results/JobPanel";
+import { RestyleBar } from "./results/RestyleBar";
+import { Transcript } from "./results/Transcript";
+import { useResults } from "./results/useResults";
+
+const MIN_SCORES = [0, 6, 7, 8, 9];
+
+/** The clips of one video: the steps while they are made, then the cards to tick, restyle and export. */
+export function Results({ target, onBack, onRestart }: { target: ResultsTarget; onBack: () => void; onRestart: (target: ResultsTarget) => void }) {
+  const bridge = useBridge();
+  const { results, job, transcript, problem, setProblem, follow } = useResults(target);
+  const [choices, setChoices] = useState<Choices | null>(null);
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [category, setCategory] = useState("all");
+  const [minScore, setMinScore] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const seen = useRef(new Set<string>());
+  const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  useEffect(() => void bridge.choices().then(setChoices, () => {}), [bridge]);
+
+  // A card that arrives is ticked or not as the engine says; after that the person's own choice stands.
+  useEffect(() => {
+    if (!results) return;
+    const fresh = results.clips.filter((card) => !seen.current.has(card.id));
+    if (fresh.length === 0) return;
+    fresh.forEach((card) => seen.current.add(card.id));
+    setTicked((now) => new Set([...now, ...fresh.filter((card) => card.ticked).map((card) => card.id)]));
+  }, [results]);
+
+  const key = results?.video.key ?? null;
+  const cards = results?.clips ?? [];
+  const shown = useMemo(() => visibleCards(cards, category, minScore), [cards, category, minScore]);
+  const chosen = shown.filter((card) => ticked.has(card.id));
+  const active = isActive(job);
+
+  function tick(id: string, on: boolean) {
+    const next = new Set(ticked);
+    if (on) next.add(id);
+    else next.delete(id);
+    setTicked(next);
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => key && void bridge.setTicks(key, [...next]).catch((thrown) => setProblem(toProblem(thrown))), 300);
+  }
+
+  async function start(make: () => Promise<JobView>) {
+    try {
+      follow(await make());
+    } catch (thrown) {
+      setProblem(toProblem(thrown));
+    }
+  }
+
+  async function again(path: string) {
+    try {
+      const started = await bridge.findClips(findAgainWith(path));
+      onRestart({ key: started.video_key, jobId: started.id });
+    } catch (thrown) {
+      setProblem(toProblem(thrown));
+    }
+  }
+
+  const failed: Problem | null = job?.state === "failed" ? (job.problem ?? { code: "unexpected", message: "Something went wrong.", fix: "Try again.", subject: null, detail: null }) : null;
+  const title = results?.video.title ?? job?.title ?? "Your video";
+  const meta = results ? `${formatClock(results.video.duration)} · ${results.video.content_type === "gaming" ? "Gaming" : "Podcast"}` : "";
+  const exportedNow = job?.kind === "export" && job.state === "done";
+  const sizes: SizeOption[] = results?.sizes ?? [];
+
+  return (
+    <div className="page wide">
+      <Button variant="plain" className="back" onClick={onBack}>
+        ← Back to Home
+      </Button>
+      <header className="page-header">
+        <h1>{title}</h1>
+        {meta ? <p className="muted">{meta}</p> : null}
+      </header>
+
+      {problem ? <ErrorNotice problem={problem} /> : null}
+      {failed ? (
+        <>
+          <ErrorNotice problem={failed} />
+          {failed.code === "blocked" ? (
+            <Card>
+              <div className="stack">
+                <h2>Use the video file instead</h2>
+                <p className="muted small">Download the video yourself, then drop the file here to carry on.</p>
+                <FileDrop onFile={(path) => void again(path)} onProblem={setProblem} />
+              </div>
+            </Card>
+          ) : null}
+        </>
+      ) : null}
+      {job?.state === "cancelled" ? <p className="muted">Stopped. Nothing more is being made.</p> : null}
+      {job && active ? <JobPanel job={job} onCancel={() => void bridge.cancelJob(job.id).catch((thrown) => setProblem(toProblem(thrown)))} /> : null}
+      {results?.facecam && key ? (
+        <FacecamBlock ask={results.facecam} startOpen={active || cards.length === 0} onBox={(box: Rect) => void start(() => bridge.setCamera(key, box))} onBlur={() => void start(() => bridge.setCamera(key, null))} />
+      ) : null}
+
+      {job?.kind === "find" && active ? <Transcript text={transcript} /> : null}
+
+      {exportedNow && results ? (
+        <div className="notice" style={{ background: "var(--good-soft)", borderColor: "var(--good)" }} role="status">
+          <div className="notice-title">{plural(job.clips_done, "clip")} exported to {results.export_folder}</div>
+          <div>
+            <Button onClick={() => void bridge.showInFinder(results.export_folder).catch((thrown) => setProblem(toProblem(thrown)))}>Show in Finder</Button>
+          </div>
+        </div>
+      ) : null}
+
+      {cards.length > 0 ? (
+        <>
+          <div className="toolbar" aria-label="Filters">
+            <label className="row">
+              <span className="muted">Kind</span>
+              <select className="field" value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Filter by kind of clip">
+                <option value="all">All</option>
+                {categoriesOf(cards).map((c) => (
+                  <option key={c.id} value={c.id}>{c.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="row">
+              <span className="muted">Score</span>
+              <select className="field" value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} aria-label="Lowest score to show">
+                {MIN_SCORES.map((n) => (
+                  <option key={n} value={n}>{n === 0 ? "All scores" : `${n} and above`}</option>
+                ))}
+              </select>
+            </label>
+            <span className="muted small grow">{plural(shown.length, "clip")} shown</span>
+            {results && results.more_available > 0 ? (
+              <Button disabled={active} onClick={() => key && void start(() => bridge.showMore(key))}>
+                Show more clips ({results.more_available})
+              </Button>
+            ) : null}
+          </div>
+          <div className="clips">
+            {shown.map((card) => (
+              <ClipCard key={card.id} card={card} ticked={ticked.has(card.id)} onTick={(on) => tick(card.id, on)} onEdit={() => setEditing(card.title)} />
+            ))}
+          </div>
+          {shown.length === 0 ? <p className="muted">No clips match these filters.</p> : null}
+          {!active ? <RestyleBar key={cards.map((c) => `${c.layout}${c.style}${c.sounds_on}`).join()} cards={cards} choices={choices} onApply={(changes: RestyleOptions) => key && void start(() => bridge.restyle(key, changes))} /> : null}
+          <div className="export-bar">
+            <span>
+              <strong>{chosen.length}</strong> of {plural(shown.length, "clip")} ticked
+            </span>
+            <Button variant="primary" large disabled={chosen.length === 0 || active} onClick={() => setExporting(true)}>
+              Export selected ({chosen.length})
+            </Button>
+          </div>
+        </>
+      ) : null}
+      {results && cards.length === 0 && !active && !failed && job?.state !== "cancelled" ? <p className="muted">No clips were made for this video yet.</p> : null}
+
+      {exporting && results && key ? (
+        <ExportDialog
+          sizes={sizes}
+          count={chosen.length}
+          folder={results.export_folder}
+          onClose={() => setExporting(false)}
+          onExport={(size) => {
+            setExporting(false);
+            void start(() => bridge.exportClips(key, chosen.map((card) => card.id), size));
+          }}
+        />
+      ) : null}
+      {editing ? (
+        <Dialog title="Edit clip" onClose={() => setEditing(null)}>
+          <p>The editor arrives in the next phase. You will be able to change the words, the cuts and the look of “{editing}” there.</p>
+          <div className="dialog-actions">
+            <Button variant="primary" onClick={() => setEditing(null)}>OK</Button>
+          </div>
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}

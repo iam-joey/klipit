@@ -16,7 +16,7 @@ export function useBridge(): Bridge {
 }
 
 /** Listens for something the engine sends (`subscribe`) for as long as the component is on screen. */
-function useSubscription<T>(subscribe: (listener: (message: T) => void) => Promise<() => void>, listener: (message: T) => void) {
+export function useSubscription<T>(subscribe: (listener: (message: T) => void) => Promise<() => void>, listener: (message: T) => void) {
   const latest = useRef(listener);
   latest.current = listener;
   useEffect(() => {

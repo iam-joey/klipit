@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schema/desktop-schema.json",
   "identifier": "default",
-  "description": "What the app's window may ask of the Mac: its own commands, events, and the folder picker.",
-  "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "description": "What the app's window may ask of the Mac: its own commands, events, the folder picker and notifications.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "notification:default"
+  ]
 }

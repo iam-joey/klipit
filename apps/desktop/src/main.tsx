@@ -7,12 +7,15 @@ import type { Screen } from "./bridge/types";
 import "./ui/styles.css";
 
 // ?screen=library opens a screen directly, for developing in a browser.
-const requested = new URLSearchParams(window.location.search).get("screen") as Screen | null;
+const params = new URLSearchParams(window.location.search);
+const requested = params.get("screen") as Screen | null;
+// ?video=<key> opens a video's clips.
+const video = params.get("video");
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BridgeProvider bridge={defaultBridge()}>
-      <App initial={requested ?? undefined} />
+      <App initial={requested ?? (video ? "home" : undefined)} video={video ?? undefined} />
     </BridgeProvider>
   </StrictMode>,
 );

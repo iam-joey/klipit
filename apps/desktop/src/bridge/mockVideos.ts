@@ -1,0 +1,399 @@
+// The mock engine's videos, jobs and results (the part of the stand-in that Phase 11 added; see mock.ts). A find job moves
+// along by timers like the real one: the steps advance, the transcript is written, the cards arrive one by one, best first.
+// With `freeze` nothing moves by itself, so a screenshot or a test sees exactly the state the scenario starts in.
+
+import { toProblem } from "../lib/problem";
+import type { Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, JobKind, JobView, Problem, Rect, Results, SizeOption, StepId, StepView, VideoSummary } from "./types";
+
+type Methods = Pick<
+  Bridge,
+  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "assetUrl" | "chooseFile" | "onFileDrop"
+>;
+
+const NOW = Math.floor(Date.now() / 1000);
+const DAY = 86400;
+
+const CHOICES: Choices = {
+  layouts: [
+    { id: "speaker_focus", label: "Speaker focus" },
+    { id: "band_on_black", label: "Band on black" },
+    { id: "facecam_above_gameplay", label: "Facecam above gameplay" },
+    { id: "full_frame_on_blur", label: "Full frame on blur" },
+  ],
+  styles: [
+    { id: "speaker_colour", label: "Speaker colours" },
+    { id: "plain", label: "Plain" },
+    { id: "bold", label: "Bold" },
+    { id: "minimal", label: "Minimal" },
+    { id: "glow", label: "Glow" },
+  ],
+  categories: [
+    { id: "funny", label: "Funny" },
+    { id: "freakout", label: "Freakout" },
+    { id: "fail", label: "Fail" },
+    { id: "discovery", label: "Discovery" },
+    { id: "first_reaction", label: "First reaction" },
+    { id: "hot_take", label: "Hot take" },
+  ],
+};
+
+const SIZES: Record<string, SizeOption[]> = {
+  "2160": [
+    { id: "720", label: "720p", is_default: false },
+    { id: "1080", label: "1080p", is_default: true },
+    { id: "2160", label: "4K", is_default: false },
+  ],
+  "1080": [
+    { id: "720", label: "720p", is_default: false },
+    { id: "1080", label: "1080p", is_default: true },
+  ],
+  "720": [{ id: "720", label: "720p", is_default: true }],
+};
+
+const SENTENCES = [
+  "So the first thing I tell every founder is to write down who the customer is.",
+  "Not a market, not a persona, one actual person with a name.",
+  "And honestly, nobody does that. They build for a crowd that does not exist.",
+  "We made that mistake for two years, and it nearly ended us.",
+  "Then one Tuesday a customer called and said the product was broken.",
+  "It was not broken. She just did not understand the first screen.",
+  "That was the moment we threw away the whole onboarding.",
+  "You would not believe how much simpler it got after that.",
+  "People ask me about hiring, and my answer is always the same.",
+  "Hire slowly, and when you are wrong, fix it in a week, not a year.",
+  "The worst hire I ever made was someone I liked a lot.",
+  "That is the trap: you hire for the dinner, not for the job.",
+  "Funding is the same. Raise when you do not need it.",
+  "If you need the money, the investors can smell it from across the room.",
+  "I did not expect the reaction we got when we showed the new version.",
+  "Half the room clapped, the other half asked for a refund.",
+  "The lesson is that you cannot please a room, you can only pick a side.",
+  "So we picked a side, and it was the right one.",
+  "Anyway, that is the whole story, and I would do all of it again.",
+  "Except the printer. I would never buy that printer again.",
+];
+
+const poster = (hue: number): string => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="320" viewBox="0 0 180 320"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},70%,52%)"/><stop offset="1" stop-color="hsl(${(hue + 60) % 360},65%,28%)"/></linearGradient></defs><rect width="180" height="320" fill="url(#g)"/><circle cx="90" cy="130" r="38" fill="rgba(255,255,255,0.25)"/><rect x="40" y="200" width="100" height="10" rx="5" fill="rgba(255,255,255,0.5)"/><rect x="55" y="222" width="70" height="10" rx="5" fill="rgba(255,255,255,0.35)"/></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+};
+
+const FRAME = (() => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b2f5a"/><stop offset="1" stop-color="#7a3f6e"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><rect x="60" y="80" width="760" height="420" rx="10" fill="rgba(255,255,255,0.12)"/><circle cx="1040" cy="560" r="60" fill="rgba(255,255,255,0.35)"/><rect x="980" y="620" width="120" height="100" rx="30" fill="rgba(255,255,255,0.3)"/></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+})();
+
+const PODCAST_CLIPS: [string, number, string, string][] = [
+  ["The one rule that saved the company", 9.1, "discovery", "A clear, surprising rule stated in the first five seconds."],
+  ["Why nobody reads the contract", 8.6, "funny", "A real laugh lands at the end and it makes sense alone."],
+  ["He quit on live TV", 8.2, "freakout", "High energy and a strong payoff in under a minute."],
+  ["The worst hire I ever made", 7.8, "fail", "A story with a turn: what went wrong, and what it cost."],
+  ["Do this before you raise money", 7.4, "hot_take", "A bold claim that people will want to argue about."],
+  ["I did not expect that reaction", 7.0, "first_reaction", "An honest first reaction, a little hard to hear in places."],
+  ["A story about a broken printer", 6.4, "funny", "Funny, but it mentions a brand and a name."],
+  ["Short one-liner about sleep", 5.8, "discovery", "Nice idea, but over quickly."],
+  ["The thing about pricing nobody says", 6.1, "hot_take", "A fair point, but it needs context from earlier."],
+  ["A tangent about coffee", 5.2, "funny", "Pleasant, but not really a clip."],
+];
+
+const GAMING_CLIPS: [string, number, string, string][] = [
+  ["Nobody survives this boss", 9.0, "freakout", "A huge scream at the exact moment of the hit."],
+  ["The lag that cost the run", 8.4, "fail", "A clear mistake with a big, funny reaction."],
+  ["First time seeing the secret door", 7.9, "first_reaction", "Real surprise, easy to follow without context."],
+  ["One health left", 7.1, "discovery", "Tense, with a clean payoff."],
+  ["Chat was right again", 6.6, "funny", "A quick joke that lands."],
+  ["Wrong button, again", 5.9, "fail", "A small slip with a small laugh."],
+  ["Loading screen thoughts", 5.1, "discovery", "Rambling, with a few good lines."],
+];
+
+function cardsFor(content: ContentType): Card[] {
+  const rows = content === "gaming" ? GAMING_CLIPS : PODCAST_CLIPS;
+  return rows.map(([title, total, category, reason], index) => ({
+    id: `${index + 1}-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24)}`,
+    title,
+    total,
+    category,
+    category_label: CHOICES.categories.find((c) => c.id === category)?.label ?? category,
+    reason,
+    scores: { hook: Math.min(10, Math.round(total + 1)), moment: Math.round(total), stands_alone: Math.max(3, Math.round(total - 1)), energy: Math.min(10, Math.round(total + (index % 2))), share: Math.round(total - (index % 3)) },
+    seconds: 28 + index * 4,
+    risky: title.includes("printer"),
+    doubtful_words: title.includes("reaction") ? 3 : 0,
+    length_note: title.includes("sleep") ? "Only 14.2 s after cleanup, under the 20 s minimum." : null,
+    preview: `/mock/previews/${index + 1}.mp4`,
+    preview_version: 1,
+    poster: poster(index * 47 + (content === "gaming" ? 160 : 10)),
+    layout: content === "gaming" ? "facecam_above_gameplay" : "speaker_focus",
+    style: content === "gaming" ? "bold" : "speaker_colour",
+    sounds_on: false,
+    ticked: total >= 7,
+    exported: [],
+  }));
+}
+
+interface Video {
+  summary: VideoSummary;
+  content: ContentType;
+  /** Every card the video can show, best first, and how many of them are shown now. */
+  cards: Card[];
+  shown: number;
+  facecam: FacecamAsk | null;
+}
+
+function summary(key: string, title: string, content: ContentType, height: number, extra: Partial<VideoSummary> = {}): VideoSummary {
+  return { key, title, origin: `https://www.youtube.com/watch?v=${key}`, channel: "Mock Channel", duration: 2892, width: Math.round((height * 16) / 9), height, content_type: content, state: "ready", clips: 0, exported: 0, updated_at: NOW - DAY, poster: poster(key.length * 37), problem: null, ...extra };
+}
+
+interface Run {
+  job: JobView;
+  /** 0 to 1 over the whole job. */
+  p: number;
+  video: Video | null;
+  ids: string[];
+  size: string;
+  options: Record<string, unknown>;
+  shown: number;
+}
+
+const STEP_TABLE: [StepId, string, number, number, number][] = [
+  ["download", "Download the video", 0, 0.1, 2],
+  ["transcript", "Write the transcript", 0.1, 0.45, 5],
+  ["picking", "Pick the best moments", 0.45, 0.6, 3],
+  ["rendering", "Make the clips", 0.6, 1, 8],
+];
+
+function stepsAt(kind: JobKind, p: number): StepView[] {
+  return STEP_TABLE.map(([id, label, from, to, minutes]) => {
+    const rendersOnly = kind !== "find";
+    const [a, b] = rendersOnly ? (id === "rendering" ? [0, 1] : [-1, -0.5]) : [from, to];
+    const state = p >= b ? "done" : p > a ? "running" : "waiting";
+    const fraction = state === "running" ? (p - a) / (b - a) : state === "done" ? 1 : null;
+    const left = state === "running" ? Math.max(1, Math.ceil((1 - (fraction ?? 0)) * (rendersOnly ? 3 : minutes))) : null;
+    // Picking is one request to the model, so it has no bar, only a guess at the time.
+    return { id, label, state, fraction: id === "picking" && state === "running" ? null : fraction, minutes_left: left, note: null };
+  });
+}
+
+const problemOf = (code: string, message: string, fix: string | null = null, detail: string | null = null): Problem => ({ code, message, fix, subject: null, detail });
+
+export function createVideoMock({ scenario, freeze, say }: { scenario: string; freeze: boolean; say: (event: EngineEvent) => void }): Methods {
+  const make = (key: string, title: string, content: ContentType, height: number, extra: Partial<VideoSummary> = {}, shown = 0): Video => ({
+    summary: summary(key, title, content, height, { clips: shown, ...extra }),
+    content,
+    cards: cardsFor(content),
+    shown,
+    facecam: null,
+  });
+  const podcast = make("youtube-startup", "How to Build a Startup in 2026: The Full Interview", "podcast", 2160, { duration: 2892 });
+  const gaming = make("youtube-eldenring", "Elden Ring, no-hit run attempt (part 3)", "gaming", 1080, { duration: 1450 });
+  const small = make("file-lecture", "Lecture recording.mp4", "podcast", 720, { origin: "/Users/you/Movies/Lecture recording.mp4", channel: null, duration: 1800 });
+  const past = [
+    make("youtube-speed", "IShowSpeed plays GTA 6", "gaming", 1080, { exported: 5, updated_at: NOW - DAY, duration: 1320 }, 5),
+    make("youtube-4k-tips", "SHOULD You Film 4K Video or is 1080 Enough?", "podcast", 2160, { exported: 2, updated_at: NOW - 3 * DAY, duration: 216 }, 5),
+    make("youtube-sleep", "Why we sleep: a long conversation", "podcast", 1080, { updated_at: NOW - 9 * DAY, duration: 5410 }, 8),
+  ];
+  const videos = new Map([podcast, gaming, small, ...past].map((v) => [v.summary.key, v]));
+  const inLibrary = (v: Video) => past.includes(v) || v.shown > 0 || runs.some((r) => r.video === v);
+  let ticks: Record<string, string[]> = {};
+  const runs: Run[] = [];
+  let lastId = 0;
+  const written = new Map<string, number>();
+
+  const total = (video: Video) => video.cards.length - 2;
+  const emit = (run: Run) => {
+    run.job = { ...run.job, steps: stepsAt(run.job.kind, run.p), clips_done: run.shown, clips_total: run.job.kind === "find" && run.video ? total(run.video) : run.job.clips_total };
+    say({ type: "job", job: run.job });
+  };
+  const show = (video: Video, count: number) => {
+    video.shown = count;
+    video.summary = { ...video.summary, clips: count, state: "ready" };
+  };
+
+  function newRun(kind: JobKind, video: Video | null, p = 0, extra: Partial<Run> = {}): Run {
+    const run: Run = {
+      job: { id: ++lastId, kind, video_key: video?.summary.key ?? null, title: video?.summary.title ?? null, state: "running", steps: stepsAt(kind, p), note: null, problem: null, clips_done: 0, clips_total: null, started_at: NOW, finished_at: null },
+      p,
+      video,
+      ids: [],
+      size: "1080",
+      options: {},
+      shown: 0,
+      ...extra,
+    };
+    runs.push(run);
+    return run;
+  }
+
+  /** The cards that exist at this point of a find job: they arrive one by one while the clips are made. */
+  const shownAt = (p: number, video: Video) => (p < 0.6 ? 0 : Math.min(total(video), Math.floor(((p - 0.6) / 0.4) * (total(video) + 1))));
+  const sentencesAt = (p: number) => Math.floor(Math.max(0, Math.min(1, (p - 0.1) / 0.35)) * SENTENCES.length);
+  const ask = (video: Video, box: Rect | null, confirmed = false): FacecamAsk => ({ frame: FRAME, video_width: video.summary.width, video_height: video.summary.height, box, confirmed });
+  const guessBox = (video: Video): Rect => ({ x: Math.round(video.summary.width * 0.72), y: Math.round(video.summary.height * 0.6), width: Math.round(video.summary.width * 0.24), height: Math.round(video.summary.height * 0.27) });
+  const cameraFor = (video: Video) => (video.content === "gaming" ? ask(video, scenario === "waiting_no_cam" ? null : guessBox(video)) : null);
+
+  function advance(run: Run) {
+    if (run.job.state !== "running") return;
+    const video = run.video;
+    if (run.job.kind === "find" && video) {
+      run.p = Math.min(1, run.p + 0.03);
+      const before = run.shown;
+      run.shown = shownAt(run.p, video);
+      show(video, run.shown);
+      if (run.p >= 0.6 && !video.facecam) {
+        video.facecam = cameraFor(video);
+        if (video.facecam) say({ type: "camera", video_key: video.summary.key });
+      }
+      const was = written.get(video.summary.key) ?? 0;
+      const now = sentencesAt(run.p);
+      if (now > was) {
+        written.set(video.summary.key, now);
+        say({ type: "transcript", video_key: video.summary.key, text: SENTENCES.slice(was, now).join(" ") + " " });
+      }
+      for (let n = before; n < run.shown; n++) say({ type: "clip", video_key: video.summary.key, clip_id: video.cards[n].id });
+    } else {
+      run.p = Math.min(1, run.p + 0.25);
+    }
+    if (run.p >= 1) complete(run);
+    else emit(run);
+  }
+
+  function complete(run: Run) {
+    const { video } = run;
+    run.p = 1;
+    run.job = { ...run.job, state: "done", finished_at: NOW };
+    if (video) {
+      const key = video.summary.key;
+      const options = run.options as { layout?: string; style?: string; sounds_on?: boolean; box?: Rect | null };
+      switch (run.job.kind) {
+        case "find":
+          show(video, total(video));
+          ticks[key] = video.cards.slice(0, video.shown).filter((c) => c.ticked).map((c) => c.id);
+          break;
+        case "more":
+          show(video, Math.min(video.cards.length, video.shown + 2));
+          break;
+        case "camera":
+          if (video.facecam) video.facecam = { ...video.facecam, box: options.box ?? null, confirmed: true };
+          break;
+        case "restyle":
+          video.cards = video.cards.map((c) => ({ ...c, layout: options.layout ?? c.layout, style: options.style ?? c.style, sounds_on: options.sounds_on ?? c.sounds_on }));
+          break;
+        case "export": {
+          const label = (SIZES[String(video.summary.height)] ?? SIZES["1080"]).find((s) => s.id === run.size)?.label ?? "1080p";
+          video.cards = video.cards.map((c) => (run.ids.includes(c.id) ? { ...c, exported: [...c.exported.filter((e) => e.size !== label), { size: label, path: `/Users/you/Movies/Clipkit/${c.title}.mp4` }] } : c));
+          video.summary = { ...video.summary, exported: video.cards.filter((c) => c.exported.length).length };
+          break;
+        }
+      }
+      run.shown = run.job.kind === "export" ? run.ids.length : video.shown;
+    }
+    emit(run);
+    if (video) say({ type: "clip", video_key: video.summary.key, clip_id: "" });
+  }
+
+  if (!freeze) setInterval(() => runs.forEach(advance), 450);
+
+  // ---- The scenario's starting state ----
+  const startFind = (video: Video, p: number) => {
+    const run = newRun("find", video, p);
+    run.shown = shownAt(p, video);
+    show(video, run.shown);
+    written.set(video.summary.key, sentencesAt(p));
+    if (p >= 0.6) video.facecam = cameraFor(video);
+    emit(run);
+  };
+  if (scenario === "waiting") startFind(podcast, 0.3);
+  else if (scenario === "waiting_gaming" || scenario === "waiting_no_cam") startFind(gaming, 0.62);
+  else if (scenario === "cards" || scenario === "cards_720") {
+    const video = scenario === "cards" ? podcast : small;
+    const run = newRun("find", video, 1);
+    run.job = { ...run.job, state: "done", finished_at: NOW };
+    show(video, total(video));
+    ticks[video.summary.key] = video.cards.slice(0, video.shown).filter((c) => c.ticked).map((c) => c.id);
+    video.cards[0] = { ...video.cards[0], exported: [{ size: "1080p", path: `/Users/you/Movies/Clipkit/${video.cards[0].title}.mp4` }] };
+    video.summary = { ...video.summary, exported: 1 };
+    written.set(video.summary.key, SENTENCES.length);
+    emit(run);
+  }
+  for (const video of past) {
+    video.cards = video.cards.map((c, i) => (i < video.summary.exported ? { ...c, exported: [{ size: "1080p", path: `/Users/you/Movies/Clipkit/${c.title}.mp4` }] } : c));
+    written.set(video.summary.key, SENTENCES.length);
+  }
+
+  const lastRun = (video: Video) => [...runs].reverse().find((r) => r.video === video);
+  const find = (key: string): Video => {
+    const video = videos.get(key);
+    if (!video) throw toProblem(problemOf("bad_input", "That video is not in the library.", null, key));
+    return video;
+  };
+  const results = (video: Video): Results => {
+    const run = lastRun(video);
+    const defaults = video.cards.filter((c) => c.ticked).map((c) => c.id);
+    const clips = video.cards.slice(0, video.shown).map((c) => ({ ...c, ticked: (ticks[video.summary.key] ?? defaults).includes(c.id) }));
+    const finding = run?.job.kind === "find" && run.job.state === "running";
+    return {
+      video: { ...video.summary, clips: clips.length },
+      job: run?.job ?? null,
+      clips: clips.sort((a, b) => b.total - a.total),
+      more_available: finding || video.summary.state !== "ready" ? 0 : video.cards.length - video.shown,
+      sizes: SIZES[String(Math.min(2160, video.summary.height))] ?? SIZES["1080"],
+      facecam: video.facecam,
+      export_folder: `/Users/you/Movies/Clipkit/${video.summary.title}`,
+    };
+  };
+  const start = (kind: JobKind, key: string, extra: Partial<Run> = {}): JobView => {
+    const run = newRun(kind, find(key), 0, extra);
+    emit(run);
+    return run.job;
+  };
+
+  return {
+    choices: async () => CHOICES,
+    guessType: async (input) => (/game|play|stream|elden|minecraft|fortnite|gta/i.test(input) ? "gaming" : "podcast"),
+    async findClips(options) {
+      if (!options.input.trim()) throw toProblem(problemOf("bad_input", "There is no video link yet.", "Paste a video link, or choose a video file."));
+      if (runs.some((r) => r.job.state === "running" && r.job.kind === "find")) throw toProblem(problemOf("bad_input", "A video is already being made.", "Wait for it to finish, or cancel it first."));
+      if (scenario === "blocked" && /^https?:/.test(options.input)) {
+        const run = newRun("find", null, 0.02);
+        queueMicrotask(() => {
+          run.job = { ...run.job, state: "failed", finished_at: NOW, problem: problemOf("blocked", "YouTube blocked this download.", "Drop the video file here instead, or try again later.", "ERROR: [youtube] Sign in to confirm you're not a bot") };
+          say({ type: "job", job: run.job });
+        });
+        return run.job;
+      }
+      const video = options.content_type === "gaming" ? gaming : podcast;
+      show(video, 0);
+      video.summary = { ...video.summary, state: "working" };
+      video.facecam = null;
+      written.set(video.summary.key, 0);
+      const run = newRun("find", video, 0.01, { options: { ...options } });
+      emit(run);
+      return run.job;
+    },
+    listVideos: async () => [...videos.values()].filter(inLibrary).map((v) => v.summary).sort((a, b) => b.updated_at - a.updated_at),
+    openVideo: async (key) => results(find(key)),
+    async currentJob() {
+      return runs.find((r) => r.job.state === "running" || r.job.state === "queued")?.job ?? null;
+    },
+    getJob: async (id) => runs.find((r) => r.job.id === id)?.job ?? null,
+    async cancelJob(id) {
+      const run = runs.find((r) => r.job.id === id);
+      if (!run || run.job.state !== "running") return false;
+      run.job = { ...run.job, state: "cancelled", finished_at: NOW };
+      if (run.video) run.video.summary = { ...run.video.summary, state: run.video.shown > 0 ? "ready" : "cancelled" };
+      say({ type: "job", job: run.job });
+      return true;
+    },
+    async setTicks(key, ids) {
+      ticks = { ...ticks, [key]: ids };
+    },
+    restyle: async (key, options) => start("restyle", key, { options: { ...options } }),
+    showMore: async (key) => start("more", key),
+    setCamera: async (key, box) => start("camera", key, { options: { box } }),
+    exportClips: async (key, ids, size) => start("export", key, { ids, size }),
+    transcriptText: async (key) => SENTENCES.slice(0, written.get(key) ?? 0).join(" ") + " ",
+    assetUrl: (path) => path,
+    chooseFile: async () => "/Users/you/Movies/My video.mp4",
+    onFileDrop: async () => () => {},
+  };
+}

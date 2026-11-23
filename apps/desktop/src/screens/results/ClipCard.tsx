@@ -1,0 +1,56 @@
+import { useState } from "react";
+import type { Card } from "../../bridge/types";
+import { useBridge } from "../../context";
+import { SCORE_LABELS, formatClock, plural, scoreText } from "../../lib/results";
+import { Badge, Button, ProgressBar } from "../../ui";
+
+/** One clip: a preview to play, its hook title, score, kind and the reason it was picked. */
+export function ClipCard({ card, ticked, onTick, onEdit }: { card: Card; ticked: boolean; onTick: (on: boolean) => void; onEdit: () => void }) {
+  const bridge = useBridge();
+  const [open, setOpen] = useState(false);
+  const poster = card.poster ? bridge.assetUrl(card.poster) : undefined;
+  return (
+    <article className={`clip ${ticked ? "" : "unticked"}`} aria-label={card.title}>
+      <div className="clip-media">
+        {card.preview ? <video controls preload="none" poster={poster} src={`${bridge.assetUrl(card.preview)}?v=${card.preview_version}`} aria-label={`Preview of ${card.title}`} /> : poster ? <img src={poster} alt="" /> : <span>Making the preview…</span>}
+      </div>
+      <div className="clip-body">
+        <div className="clip-title">
+          <input type="checkbox" checked={ticked} onChange={(e) => onTick(e.target.checked)} aria-label={`Export ${card.title}`} />
+          <h3>{card.title}</h3>
+        </div>
+        <div className="wrap">
+          <button type="button" className="score" aria-expanded={open} aria-label={`Score ${scoreText(card.total)} out of 10. Show the five scores`} onClick={() => setOpen(!open)}>
+            {scoreText(card.total)}
+            <small> / 10</small>
+          </button>
+          <Badge>{card.category_label}</Badge>
+          {card.doubtful_words > 0 ? <Badge tone="warn" title={`${plural(card.doubtful_words, "word")} the speech model was not sure of`}>Check captions</Badge> : null}
+          {card.risky ? <Badge tone="warn" title="Something here a platform could take down">Check before posting</Badge> : null}
+          {card.exported.map((file) => (
+            <Badge key={file.size} tone="good" title={file.path}>
+              Exported ({file.size})
+            </Badge>
+          ))}
+        </div>
+        <p className="muted small">{card.reason}</p>
+        {card.length_note ? <p className="small" style={{ color: "var(--warn)" }}>{card.length_note}</p> : null}
+        {open && card.scores ? (
+          <div className="score-bars" aria-label="The five scores">
+            {SCORE_LABELS.map(([id, label]) => (
+              <span key={id} style={{ display: "contents" }}>
+                <span>{label}</span>
+                <ProgressBar value={card.scores![id] * 10} label={label} />
+                <span>{card.scores![id]}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <div className="row spread" style={{ marginTop: "auto" }}>
+          <span className="muted small">{formatClock(card.seconds)}</span>
+          <Button onClick={onEdit}>Edit</Button>
+        </div>
+      </div>
+    </article>
+  );
+}

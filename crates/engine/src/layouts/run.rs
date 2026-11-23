@@ -90,7 +90,6 @@ pub fn run_files(home: &Path, folder: &Path, files: Vec<PathBuf>, options: &Opti
     for (file, mut clip) in files.into_iter().zip(clips) {
         let (from, to) = window(&clip);
         let scan = scan::scan(folder, &manifest, &clip.id, (from, to), options.quality, &settings, &detector)?;
-        let to_video = f64::from(clip.video.width) / f64::from(scan.width);
         let camera = if wants_camera(options) { camera_for(folder, &manifest, &clip, &scan, (from, to), options.quality, &settings)? } else { None };
         let made = plan::plan(&clip, &Inputs { scan: &scan, settings: &settings, content_type: options.content_type, camera, layout: options.layout, wants_camera: wants_camera(options) });
         clip.parts = made.parts;

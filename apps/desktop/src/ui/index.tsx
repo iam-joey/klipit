@@ -65,8 +65,12 @@ export function Tick({ state }: { state: TickState }) {
   );
 }
 
-export function Badge({ children, tone }: { children: ReactNode; tone?: "good" }) {
-  return <span className={`badge ${tone ?? ""}`}>{children}</span>;
+export function Badge({ children, tone, title }: { children: ReactNode; tone?: "good" | "warn" | "plain"; title?: string }) {
+  return (
+    <span className={`badge ${tone ?? ""}`} title={title}>
+      {children}
+    </span>
+  );
 }
 
 /**

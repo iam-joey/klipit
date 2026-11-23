@@ -79,6 +79,18 @@ impl SettingsFile {
     }
 }
 
+/// What is cut from a clip, as the person chose it for a run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cleanup {
+    /// By the kind of video: a podcast has pauses and fillers cut, gaming only fillers.
+    #[default]
+    Auto,
+    PausesAndFillers,
+    FillersOnly,
+    Nothing,
+}
+
 /// Everything that decides how a clip is cleaned up and captioned, for one language and kind of video.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rules {
@@ -97,6 +109,26 @@ impl Rules {
         let fillers = list(home, FILLERS_FILE, BUILT_IN_FILLERS, language)?.map(|words| words.iter().map(|word| plain(word)).filter(|word| !word.is_empty()).collect());
         let swears = list(home, SWEARS_FILE, BUILT_IN_SWEARS, language)?.map(|words| words.iter().map(|word| word.to_lowercase()).collect());
         Ok(Self { settings, fillers, swears })
+    }
+
+    /// The rules with the person's own choice of what to cut laid over them.
+    pub fn cleaned(mut self, cleanup: Cleanup, home: &Path) -> Result<Self> {
+        match cleanup {
+            Cleanup::Auto => {}
+            Cleanup::PausesAndFillers => {
+                // A kind of video that keeps its pauses cuts them at the length a podcast does.
+                if self.settings.longest_pause.is_none() {
+                    let file: SettingsFile = paths::setting(home, SETTINGS_FILE, BUILT_IN_SETTINGS)?;
+                    self.settings.longest_pause = file.types.get("podcast").and_then(|kind| kind.longest_pause);
+                }
+            }
+            Cleanup::FillersOnly => self.settings.longest_pause = None,
+            Cleanup::Nothing => {
+                self.settings.longest_pause = None;
+                self.fillers = None;
+            }
+        }
+        Ok(self)
     }
 
     pub fn is_filler(&self, text: &str) -> bool {
@@ -147,6 +179,18 @@ mod tests {
         assert_eq!(rules.settings, Settings { longest_pause: Some(1.2), margin: 0.12, shortest_clip: 20.0 });
         assert!(rules.is_filler("Um,") && rules.is_filler("uh") && !rules.is_filler("umbrella"));
         assert!(rules.star("fuck").is_some());
+    }
+
+    #[test]
+    fn the_person_can_choose_what_is_cut() {
+        let home = scratch("clip-settings-cleanup");
+        let gaming = || Rules::load(&home, "en", "gaming").unwrap();
+        let podcast = || Rules::load(&home, "en", "podcast").unwrap();
+        assert_eq!(gaming().cleaned(Cleanup::Auto, &home).unwrap(), gaming());
+        assert_eq!(gaming().cleaned(Cleanup::PausesAndFillers, &home).unwrap().settings.longest_pause, Some(1.2));
+        assert_eq!(podcast().cleaned(Cleanup::FillersOnly, &home).unwrap().settings.longest_pause, None);
+        let nothing = podcast().cleaned(Cleanup::Nothing, &home).unwrap();
+        assert!(nothing.settings.longest_pause.is_none() && !nothing.is_filler("um"));
     }
 
     #[test]

@@ -43,6 +43,8 @@ const KEYWORDS_FROM: u32 = 4;
 const DEFAULT_LENGTH: (f64, f64) = (20.0, 60.0);
 /// About one clip for every five minutes of video, and never fewer than five.
 const SECONDS_PER_CLIP: f64 = 300.0;
+/// "All" asks for a clip for every minute of the video.
+const SECONDS_PER_ALL: f64 = 60.0;
 const FEWEST_CLIPS: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +164,8 @@ pub struct Options {
     /// The shortest and longest clip, in seconds.
     pub length: Option<(f64, f64)>,
     pub count: Option<usize>,
+    /// Every clip worth making rather than a number: about one for each minute of the part looked at. Overrides `count`.
+    pub all: bool,
     /// The part of the video to look at, in seconds. The whole video when not given.
     pub from: Option<f64>,
     pub to: Option<f64>,
@@ -211,7 +215,11 @@ impl Options {
             categories,
             shortest,
             longest,
-            count: self.count.unwrap_or_else(|| FEWEST_CLIPS.max(((to - from) / SECONDS_PER_CLIP).ceil() as usize)),
+            count: match (self.all, self.count) {
+                (true, _) => FEWEST_CLIPS.max(((to - from) / SECONDS_PER_ALL).ceil() as usize),
+                (false, Some(count)) => count,
+                (false, None) => FEWEST_CLIPS.max(((to - from) / SECONDS_PER_CLIP).ceil() as usize),
+            },
             from,
             to,
             content_type: content_type.to_string(),

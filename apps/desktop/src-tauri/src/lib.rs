@@ -8,15 +8,27 @@ mod commands;
 mod events;
 mod jobs;
 mod menu;
+mod notify;
 mod probe;
+
+use tauri::Manager;
 
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(jobs::Jobs::default())
         .setup(|app| {
             // The folders the app keeps its files in: settings, speech models, each video's work folder.
             clipkit_engine::paths::ensure_folders()?;
+            // The window may show a preview or a picture from any video's work folder, and nothing else of the disk.
+            app.asset_protocol_scope().allow_directory(clipkit_engine::paths::videos_dir(), true)?;
+            // The runner takes up again whatever was running when the app was last closed.
+            let handle = app.handle().clone();
+            app.manage(clipkit_engine::runner::Runner::start(move |event| {
+                events::send(&handle, &event);
+                notify::ready(&handle, &event);
+            })?);
             menu::install(app.handle())?;
             probe::start(app.handle());
             Ok(())
@@ -39,8 +51,20 @@ pub fn run() {
             commands::open_sign_in,
             commands::open_url,
             commands::show_in_finder,
-            commands::start_video,
+            commands::choices,
+            commands::guess_type,
+            commands::find_clips,
+            commands::list_videos,
+            commands::open_video,
+            commands::current_job,
+            commands::get_job,
             commands::cancel_job,
+            commands::set_ticks,
+            commands::restyle,
+            commands::show_more,
+            commands::set_camera,
+            commands::export_clips,
+            commands::transcript_text,
             probe::ui_probe_report,
         ])
         .run(tauri::generate_context!())

@@ -43,6 +43,8 @@ pub struct Options<'a> {
     pub out: Option<&'a Path>,
     /// Only the clip whose name starts with this.
     pub clip: Option<&'a str>,
+    /// Only these clips, by their names, when not empty.
+    pub only: &'a [String],
     /// Render again even when nothing changed.
     pub force: bool,
 }
@@ -130,6 +132,12 @@ fn record_path(folder: &Path, id: &str, (mode, size): (Mode, Size)) -> PathBuf {
     folder.join(EXPORTS_FOLDER).join(format!("{id}.{}{size}.json", mode.name()))
 }
 
+/// The file made for a clip in a mode and size, when it was made and is still there.
+pub fn exported_file(folder: &Path, id: &str, mode: Mode, size: Size) -> Option<PathBuf> {
+    let record = paths::read_json::<Record>(&record_path(folder, id, (mode, size)))?;
+    record.file.metadata().is_ok_and(|meta| meta.len() == record.report.bytes).then_some(record.file)
+}
+
 fn file_stamp(path: &Path) -> String {
     let meta = path.metadata().ok();
     let stamp = meta.as_ref().and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |since| since.as_secs());
@@ -200,6 +208,9 @@ fn fingerprint(run: &Run, clip: &ClipFile, (picture, source_start): (&Path, f64)
 pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, cancel: &Cancel, on_event: &mut dyn FnMut(Event)) -> Result<Vec<Exported>> {
     let size = size::choose(&manifest.info, options.size)?;
     let mut clips: Vec<ClipFile> = select_clips(clip_files(folder)?, options.clip)?.iter().map(|file| clips::load(file)).collect::<Result<_>>()?;
+    if !options.only.is_empty() {
+        clips.retain(|clip| options.only.contains(&clip.id));
+    }
     // What is downloaded already is used; only a picture too small for the size is fetched, for the stretches of the video the clips use.
     let windows: Vec<(f64, f64)> = clips.iter().map(|clip| reach(clip, manifest.info.duration)).collect();
     let manifest = &intake::fetch_sections(folder, &windows, size.width(), &mut |progress| on_event(Event::Fetching(progress)))?;

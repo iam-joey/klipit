@@ -57,10 +57,17 @@ const shots = [
   }],
   ["11-library", "scenario=downloading&freeze=1&screen=library", 600, async () => {}],
   ["12-settings", "scenario=ready&screen=settings", 900, async () => {}],
-  ["13-home-placeholder", "scenario=ready&screen=home", 500, async () => {}],
   ["14-setup-first-launch-dark", "scenario=fresh&screen=setup", 900, async () => {}, "dark"],
   ["15-setup-claude-signed-out-dark", "scenario=signed_out&screen=setup", 1000, async () => {}, "dark"],
   ["16-settings-dark", "scenario=ready&screen=settings", 900, async () => {}, "dark"],
+  ["17-home", "scenario=home&screen=home", 1000, async () => {}],
+  ["18-results-waiting", "scenario=waiting&freeze=1&screen=home", 760, async () => {}],
+  ["19-results-cards", "scenario=cards&freeze=1&video=youtube-startup", 1500, async () => {}],
+  ["20-facecam-confirm", "scenario=waiting_gaming&freeze=1&screen=home", 1050, async () => {}],
+  ["21-export-size-picker", "scenario=cards&freeze=1&video=youtube-startup", 900, async (p) => {
+    await click(p, "Export selected");
+  }],
+  ["22-results-cards-dark", "scenario=cards&freeze=1&video=youtube-startup", 1500, async () => {}, "dark"],
 ];
 
 const server = await createServer({ root: join(here, ".."), server: { port: 1431, strictPort: false }, logLevel: "error" });

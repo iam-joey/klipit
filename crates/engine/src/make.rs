@@ -11,7 +11,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use crate::captions;
-use crate::clips::{self, ClipFile};
+use crate::clips::{self, ClipFile, Cleanup};
 use crate::export::batch::{self, Exported};
 use crate::export::{self, Cancel, Mode, Size};
 use crate::intake::{self, fnv1a};
@@ -38,12 +38,20 @@ pub struct Options<'a> {
     pub layout: Option<&'a str>,
     /// Draw every clip's captions in this style.
     pub style: Option<&'a str>,
-    /// Turn the sounds on for the export. They keep whatever they were set to otherwise (off to begin with).
-    pub sounds_on: bool,
+    /// Write `style` into the clip files, so that it is theirs from now on, instead of only drawing in it this once.
+    pub keep_style: bool,
+    /// Turn the sounds on or off for the export. `None` leaves them as they were set (off to begin with).
+    pub sounds_on: Option<bool>,
+    /// One volume for all the sounds: 1 is as the library labels them.
+    pub sounds_volume: Option<f64>,
+    /// What to cut from each clip when the clip files are made.
+    pub cleanup: Cleanup,
     pub mode: Mode,
     /// The size of the videos; see [`batch::Options::size`].
     pub size: Option<Size>,
     pub out: Option<&'a Path>,
+    /// When `out` is not given: a folder of this name in the video's own work folder (the app's previews go there).
+    pub out_in_work_folder: Option<&'a str>,
     /// Only the clip whose name starts with this, in the last four phases.
     pub clip: Option<&'a str>,
     /// Export again even what has not changed.
@@ -58,6 +66,14 @@ pub enum Event<'a> {
     Finished { number: usize, reused: bool, note: String },
     /// A line about how a long phase is going: a download or a transcription.
     Working(String),
+    /// How far a long phase has got, 0 to 1: a download, a transcription.
+    Progress { number: usize, fraction: f64 },
+    /// The video is known: its work folder and what is known of it.
+    Video { folder: &'a Path, info: &'a intake::VideoInfo },
+    /// The transcript is ready.
+    Transcript(&'a speech::Transcript),
+    /// The picks are known, and which kind of video they were made for.
+    Picked { content_type: &'a str },
     Export(batch::Event<'a>),
 }
 
@@ -86,13 +102,25 @@ fn download_note(progress: &intake::Progress) -> Option<String> {
     (percent as u32 % 25 == 0).then(|| format!("downloading part {number} of {of}: {percent:.0}%"))
 }
 
+/// How far the download has got, over all its parts.
+fn download_fraction(progress: &intake::Progress) -> Option<f64> {
+    let ((number, of), percent) = progress.part.zip(progress.percent)?;
+    Some(((number.saturating_sub(1)) as f64 + f64::from(percent) / 100.0) / of.max(1) as f64)
+}
+
 /// Runs everything for `input`.
 pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn FnMut(Event)) -> Result<Made> {
     let home = paths::home();
 
     // 1. fetch
     on_event(Event::Starting { number: 1 });
-    let (folder, manifest) = intake::fetch(input, &mut |progress| download_note(&progress).into_iter().for_each(|note| on_event(Event::Working(note))))?;
+    let (folder, manifest) = intake::fetch(input, &mut |progress| {
+        if let Some(fraction) = download_fraction(&progress) {
+            on_event(Event::Progress { number: 1, fraction });
+        }
+        download_note(&progress).into_iter().for_each(|note| on_event(Event::Working(note)));
+    })?;
+    on_event(Event::Video { folder: &folder, info: &manifest.info });
     // A size the video does not offer is refused now, before anything that costs time or model calls.
     let size = export::size::choose(&manifest.info, options.size)?;
     on_event(Event::Finished { number: 1, reused: true, note: format!("\"{}\", {:.0} s; videos at {}, which it can do at {}", manifest.info.title, manifest.info.duration, size.label(), export::size::available_text(&manifest.info)) });
@@ -112,6 +140,7 @@ pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn F
             let model = speech::open(id)?;
             let mut shown = None;
             speech::transcribe(&folder, model.as_ref(), options.language, &mut |done| {
+                on_event(Event::Progress { number: 2, fraction: done });
                 let percent = (done * 100.0) as u32 / 10 * 10;
                 if shown != Some(percent) {
                     shown = Some(percent);
@@ -121,12 +150,13 @@ pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn F
             .1
         }
     };
+    on_event(Event::Transcript(&transcript));
     on_event(Event::Finished { number: 2, reused, note: format!("{} words, language {}, by {}", transcript.words.len(), transcript.language, transcript.model) });
     cancel.check()?;
 
     // 3 and 4. moments and pick. Picking finds the moments itself, once it knows the kind of video.
     on_event(Event::Starting { number: 3 });
-    let asked = options.pick.instruction.is_some() || !options.pick.categories.is_empty() || options.pick.length.is_some() || options.pick.count.is_some() || options.pick.from.is_some() || options.pick.to.is_some();
+    let asked = options.pick.instruction.is_some() || !options.pick.categories.is_empty() || options.pick.length.is_some() || options.pick.count.is_some() || options.pick.all || options.pick.from.is_some() || options.pick.to.is_some();
     let mut pick_options = options.pick.clone();
     if pick_options.content_type.is_none() {
         pick_options.content_type = options.content_type.map(str::to_string);
@@ -148,16 +178,23 @@ pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn F
         }
     };
     let content_type = found.content_type().to_string();
+    on_event(Event::Picked { content_type: &content_type });
     cancel.check()?;
 
     // 5. clips
     on_event(Event::Starting { number: 5 });
     let reused = !picked_now && clip_files(&folder).is_ok_and(|files| files.len() >= found.best().len());
     if !reused {
-        clips::make(&home, &folder, &manifest.info, &transcript, found.best(), &content_type)?;
+        clips::make_ranked(&home, &folder, &manifest.info, &transcript, found.best(), 1, &content_type, options.cleanup)?;
     }
     let files = select_clips(clip_files(&folder)?, options.clip)?;
     let mut loaded: Vec<(PathBuf, ClipFile)> = files.iter().map(|file| Ok((file.clone(), clips::load(file)?))).collect::<Result<_>>()?;
+    if let Some(style) = options.style.filter(|_| options.keep_style) {
+        for (file, clip) in loaded.iter_mut().filter(|(_, clip)| clip.captions.style != style) {
+            clip.captions.style = style.to_string();
+            clips::save(file, clip)?;
+        }
+    }
     on_event(Event::Finished { number: 5, reused, note: format!("{} clip files", files.len()) });
     cancel.check()?;
 
@@ -212,14 +249,15 @@ pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn F
 
     // 8. sounds: planning is quick and leaves a clip file alone when nothing changes; what a person added is kept.
     on_event(Event::Starting { number: 8 });
-    let sound_options = sounds::run::Options { clip: options.clip, on: options.sounds_on.then_some(true), ..Default::default() };
+    let sound_options = sounds::run::Options { clip: options.clip, on: options.sounds_on, volume: options.sounds_volume, ..Default::default() };
     let with_sounds = sounds::run::run(&home, &folder, &manifest, &sound_options, &mut |_| {})?.iter().filter(|clip| clip.on).count();
     on_event(Event::Finished { number: 8, reused: false, note: format!("sounds on for {with_sounds} of {} clips", files.len()) });
     cancel.check()?;
 
     // 9. export
     on_event(Event::Starting { number: 9 });
-    let export_options = batch::Options { mode: options.mode, size: options.size, out: options.out, clip: options.clip, force: options.force };
+    let work_out = options.out_in_work_folder.map(|name| folder.join(name));
+    let export_options = batch::Options { mode: options.mode, size: options.size, out: options.out.or(work_out.as_deref()), clip: options.clip, only: &[], force: options.force };
     let exported = batch::run(&home, &folder, &manifest, &export_options, cancel, &mut |event| on_event(Event::Export(event)))?;
     let made = exported.iter().filter(|done| done.status == batch::Status::Rendered).count();
     on_event(Event::Finished { number: 9, reused: made == 0, note: format!("{made} of {} videos made now", exported.len()) });

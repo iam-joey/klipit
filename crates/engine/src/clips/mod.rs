@@ -34,7 +34,7 @@ use crate::problem::{Code, Problem};
 use crate::speech::{plain, Transcript, Word};
 pub use check::check;
 pub use edit::{Change, Session, Step};
-pub use settings::{star, Rules};
+pub use settings::{star, Cleanup, Rules};
 pub use timeline::Timeline;
 pub use upgrade::{upgrade, Upgrade};
 
@@ -121,6 +121,13 @@ pub struct ClipWord {
     pub confidence: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<Fix>,
+}
+
+impl ClipWord {
+    /// The speech model was unsure of this word.
+    pub fn doubtful(&self) -> bool {
+        self.confidence < crate::speech::DOUBTFUL_BELOW
+    }
 }
 
 /// The title shown over the start of the clip.
@@ -502,11 +509,18 @@ pub struct Made {
 /// the built-in ones. A clip file that a person has edited since it was made
 /// is left alone, so making the clips again never throws an edit away.
 pub fn make(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, picks: &[Pick], content_type: &str) -> Result<Made> {
-    let rules = Rules::load(home, &transcript.language, content_type)?;
+    make_ranked(home, folder, info, transcript, picks, 1, content_type, Cleanup::Auto)
+}
+
+/// Like [`make`], for picks that are not the first ones: the first of `picks` has number `first_rank` in the list of picks,
+/// which is what its clip file is numbered by. `cleanup` is what the person chose to cut.
+#[allow(clippy::too_many_arguments)]
+pub fn make_ranked(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, picks: &[Pick], first_rank: usize, content_type: &str, cleanup: Cleanup) -> Result<Made> {
+    let rules = Rules::load(home, &transcript.language, content_type)?.cleaned(cleanup, home)?;
     let clips_folder = folder.join(CLIPS_FOLDER);
     let mut clips = Vec::new();
     for (index, pick) in picks.iter().enumerate() {
-        let made = from_pick(index + 1, pick, info, transcript, &rules, content_type)?;
+        let made = from_pick(first_rank + index, pick, info, transcript, &rules, content_type)?;
         let file = clips_folder.join(format!("{}.json", made.clip.id));
         let kept_edits = load(&file).is_ok_and(|saved| saved.edited());
         if !kept_edits {

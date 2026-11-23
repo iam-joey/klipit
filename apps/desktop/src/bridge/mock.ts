@@ -1,8 +1,12 @@
 // A stand-in for the engine, for developing the screens in a browser (`npm run dev:web`), for the front end's tests and
 // for the screenshots of states that are hard to reach on a real Mac. It answers like the engine does, from memory.
 // The scenario says where it starts: ?scenario=fresh|signed_out|at_limit|none|key_saved|downloading|paused|failed|ready
+// and, for the Home and Results screens (the videos and jobs are in mockVideos.ts):
+//   home | waiting | waiting_gaming | waiting_no_cam | cards | cards_720 | blocked
+// ?freeze=1 stops everything that moves by itself; ?video=<key> opens a video's Results.
 
 import { toProblem } from "../lib/problem";
+import { createVideoMock } from "./mockVideos";
 import type {
   AppInfo,
   Bridge,
@@ -17,7 +21,10 @@ import type {
   ThinkingState,
 } from "./types";
 
-export type Scenario = "fresh" | "signed_out" | "at_limit" | "none" | "key_saved" | "downloading" | "paused" | "failed" | "ready";
+export type Scenario = "fresh" | "signed_out" | "at_limit" | "none" | "key_saved" | "downloading" | "paused" | "failed" | "ready" | "home" | "waiting" | "waiting_gaming" | "waiting_no_cam" | "cards" | "cards_720" | "blocked";
+
+/** The scenarios that start on a Mac that is already set up. */
+const SET_UP: Scenario[] = ["ready", "home", "waiting", "waiting_gaming", "waiting_no_cam", "cards", "cards_720", "blocked"];
 
 const MODEL_ID = "whisper-turbo-compressed";
 const MODEL_BYTES = 574_000_000;
@@ -55,8 +62,8 @@ function thinkingFor(scenario: Scenario, claudeOk: boolean): Thinking {
 }
 
 export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false } = {}): Bridge {
-  let settings: Settings = { setup_done: scenario === "ready", speech_model: null, thinking_model: null, export_folder: null, sounds_on: false, sounds_volume: 1 };
-  let keySaved = scenario === "key_saved" || scenario === "ready";
+  let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, export_folder: null, sounds_on: false, sounds_volume: 1 };
+  let keySaved = scenario === "key_saved" || SET_UP.includes(scenario);
   let installed = false;
   let claudeOk = false;
   let partial = scenario === "downloading" ? Math.round(MODEL_BYTES * 0.38) : scenario === "paused" || scenario === "failed" ? Math.round(MODEL_BYTES * 0.52) : 0;
@@ -161,8 +168,7 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     },
     openUrl: async () => {},
     showInFinder: async () => {},
-    startVideo: async (input) => `video:${input}`,
-    cancelJob: async () => true,
+    ...createVideoMock({ scenario, freeze, say }),
     chooseFolder: async () => "/Users/you/Desktop/Clips",
     async onEvent(listener) {
       listeners.add(listener);

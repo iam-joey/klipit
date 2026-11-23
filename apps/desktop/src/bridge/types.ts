@@ -86,18 +86,215 @@ export type DownloadState = "running" | "paused" | "failed" | "done";
 /** Everything the engine reports while something runs (src-tauri/src/events.rs). */
 export type EngineEvent =
   | { type: "download"; id: string; state: DownloadState; done: number; total: number; problem: Problem | null }
-  | {
-      type: "video";
-      job: string;
-      state: "starting" | "finished" | "working" | "done" | "failed" | "cancelled";
-      number: number | null;
-      phase: string | null;
-      note: string | null;
-      fraction: number | null;
-      problem: Problem | null;
-    };
+  /** A job's whole state, sent whenever it changes (progress at most a few times a second). */
+  | { type: "job"; job: JobView }
+  /** A clip's preview is ready: its card can be shown (ask `openVideo` for it). */
+  | { type: "clip"; video_key: string; clip_id: string }
+  /** More of the transcript has been written. `text` is new words only; join them to the earlier ones. */
+  | { type: "transcript"; video_key: string; text: string }
+  /** The facecam picture for a gaming video is ready, or its box changed (ask `openVideo`). */
+  | { type: "camera"; video_key: string };
 
 export type Screen = "setup" | "home" | "library" | "settings";
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Phase 11: videos, jobs and results. These mirror crates/engine/src/{library,results,runner}.rs field for field.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type ContentType = "podcast" | "gaming";
+/** What is cut from each clip: "auto" is by the kind of video (podcast: pauses and fillers; gaming: fillers only). */
+export type Cleanup = "auto" | "pauses_and_fillers" | "fillers_only" | "nothing";
+export type ClipCount = "auto" | "3" | "5" | "10" | "all";
+
+/** Everything the Home screen sends with "Find clips". */
+export interface FindOptions {
+  /** A video link, or the full path of a video file. */
+  input: string;
+  content_type: ContentType;
+  count: ClipCount;
+  /** The shortest and longest clip, in seconds. null: the engine's 20 to 60. */
+  length: [number, number] | null;
+  /** The part of the video to look at, in seconds. null: from the start / to the end. */
+  from: number | null;
+  to: number | null;
+  /** In the person's own words, e.g. "only the funny parts". */
+  instruction: string | null;
+  /** A layout id from `choices()`. null: the engine chooses for each clip. */
+  layout: string | null;
+  /** A caption style id from `choices()`. null: the kind of video's own. */
+  style: string | null;
+  cleanup: Cleanup;
+  sounds_on: boolean;
+  /** 1 is as the sound library labels it; 0 to 2. */
+  sounds_volume: number;
+}
+
+export interface Choice {
+  id: string;
+  label: string;
+}
+
+/** The layouts, caption styles and clip categories the engine knows, for the menus. */
+export interface Choices {
+  layouts: Choice[];
+  styles: Choice[];
+  categories: Choice[];
+}
+
+export type JobKind = "find" | "restyle" | "more" | "camera" | "export";
+export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
+export type StepId = "download" | "transcript" | "picking" | "rendering";
+
+/** One of the four steps shown while clips are made. */
+export interface StepView {
+  id: StepId;
+  label: string;
+  state: "waiting" | "running" | "done";
+  /** 0 to 1 within the step, when known. */
+  fraction: number | null;
+  /** Whole minutes left for the step, when the engine can tell. */
+  minutes_left: number | null;
+  /** A short line about what it is doing. */
+  note: string | null;
+}
+
+export interface JobView {
+  id: number;
+  kind: JobKind;
+  /** null until the video is known (the first seconds of a download). */
+  video_key: string | null;
+  title: string | null;
+  state: JobState;
+  /** The four steps, always in this order. For a job that only renders (restyle, export) the other steps are "done". */
+  steps: StepView[];
+  note: string | null;
+  /** Set when state is "failed". code "blocked" is the YouTube block: offer the file drop. */
+  problem: Problem | null;
+  /** Clips whose preview (or, for an export, final file) is ready, out of how many are being made, once known. */
+  clips_done: number;
+  clips_total: number | null;
+  started_at: number;
+  finished_at: number | null;
+}
+
+export type VideoState = "working" | "ready" | "failed" | "cancelled";
+
+/** One line of the library of past videos. */
+export interface VideoSummary {
+  key: string;
+  title: string;
+  origin: string;
+  channel: string | null;
+  duration: number;
+  width: number;
+  height: number;
+  content_type: ContentType | null;
+  state: VideoState;
+  clips: number;
+  /** Clips that have a finished file in the export folder. */
+  exported: number;
+  /** Unix seconds. */
+  updated_at: number;
+  /** A picture of the video: a file path, shown with `assetUrl`. */
+  poster: string | null;
+  problem: Problem | null;
+}
+
+export interface Scores {
+  hook: number;
+  moment: number;
+  stands_alone: number;
+  energy: number;
+  share: number;
+}
+
+export interface ExportedFile {
+  /** "720p", "1080p" or "4K". */
+  size: string;
+  path: string;
+}
+
+/** One clip card. */
+export interface Card {
+  id: string;
+  /** The hook title. */
+  title: string;
+  /** Out of 10. */
+  total: number;
+  /** "funny", "first_reaction"... */
+  category: string;
+  category_label: string;
+  /** One line on why it was picked. */
+  reason: string;
+  scores: Scores | null;
+  seconds: number;
+  risky: boolean;
+  /** How many words in it the speech model was unsure of. More than 0 shows the "Check captions" badge. */
+  doubtful_words: number;
+  /** Set when the clip is shorter than the minimum after cleanup. */
+  length_note: string | null;
+  /** A playable preview file (shown with `assetUrl`), null until it has been rendered. */
+  preview: string | null;
+  /** Changes whenever the preview is rendered again: add it to the address (`?v=`) so a cached copy is not played. */
+  preview_version: number;
+  poster: string | null;
+  layout: string;
+  style: string;
+  sounds_on: boolean;
+  ticked: boolean;
+  exported: ExportedFile[];
+}
+
+export interface SizeOption {
+  id: "720" | "1080" | "2160";
+  label: "720p" | "1080p" | "4K";
+  is_default: boolean;
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A gaming video's camera, for the person to confirm, drag or say there is none. Boxes are in pixels of the video. */
+export interface FacecamAsk {
+  /** A picture from the video, shown with `assetUrl`. */
+  frame: string;
+  video_width: number;
+  video_height: number;
+  /** Where the engine thinks the camera is; null: it found no clean one (then offer: draw one, or use the full frame on blur). */
+  box: Rect | null;
+  /** The person has already confirmed it. */
+  confirmed: boolean;
+}
+
+/** Everything the Results screen draws for one video. */
+export interface Results {
+  video: VideoSummary;
+  /** The job running or last run for this video, if any. */
+  job: JobView | null;
+  /** Clips shown so far, best first. */
+  clips: Card[];
+  /** How many lower-scored clips "Show more clips" could still add. */
+  more_available: number;
+  /** The export sizes this video can do, smallest first. */
+  sizes: SizeOption[];
+  /** For a gaming video once its layouts are planned; null otherwise. */
+  facecam: FacecamAsk | null;
+  /** Where "Export selected" puts the files (the Settings folder, plus the video's own folder). */
+  export_folder: string;
+}
+
+/** Changes to every clip of a video, re-rendered without asking the model again. Leave a field out to leave it as it is. */
+export interface RestyleOptions {
+  /** A layout id, or "auto" to let the engine choose for each clip. */
+  layout?: string;
+  style?: string;
+  sounds_on?: boolean;
+  sounds_volume?: number;
+}
 
 /** Everything the window can ask of the engine. A failed request rejects with a Problem. */
 export interface Bridge {
@@ -118,8 +315,39 @@ export interface Bridge {
   openSignIn(id: string): Promise<void>;
   openUrl(url: string): Promise<void>;
   showInFinder(path: string): Promise<void>;
-  startVideo(input: string): Promise<string>;
-  cancelJob(name: string): Promise<boolean>;
+  /** The layouts, caption styles and categories for the menus. */
+  choices(): Promise<Choices>;
+  /** The app's guess for the Podcast / Gaming switch, from the link or file. */
+  guessType(input: string): Promise<ContentType>;
+  /** "Find clips": returns at once; the job reports with `job` events. A video already being made is refused. */
+  findClips(options: FindOptions): Promise<JobView>;
+  /** Every past video, newest first. */
+  listVideos(): Promise<VideoSummary[]>;
+  /** A past (or running) video with its clips, from the library, with no new transcript. */
+  openVideo(key: string): Promise<Results>;
+  /** The job running or waiting now, if any; asked once when the app opens, to carry on showing it. */
+  currentJob(): Promise<JobView | null>;
+  /** One job by number, as it is now (also after it has finished). null when there is no such job. */
+  getJob(id: number): Promise<JobView | null>;
+  cancelJob(id: number): Promise<boolean>;
+  /** Saves which cards are ticked. */
+  setTicks(key: string, ids: string[]): Promise<void>;
+  /** Re-renders every clip with the new look (the model is not asked again). */
+  restyle(key: string, options: RestyleOptions): Promise<JobView>;
+  /** Makes the next batch of lower-scored clips. */
+  showMore(key: string): Promise<JobView>;
+  /** Confirms or moves the facecam box (pixels of the video), or null for "use the full frame on blur". Re-renders. */
+  setCamera(key: string, box: Rect | null): Promise<JobView>;
+  /** Makes the finished files of the ticked clips at one size (`SizeOption.id`) in the export folder. */
+  exportClips(key: string, ids: string[], size: string): Promise<JobView>;
+  /** The transcript written so far, for a screen opened part-way. */
+  transcriptText(key: string): Promise<string>;
+  /** An address the window can play or show for a file on this Mac (a preview, a picture). */
+  assetUrl(path: string): string;
+  /** The Mac's file picker for a video file. null when the person cancels. */
+  chooseFile(): Promise<string | null>;
+  /** A video file was dropped on the window: its full path. */
+  onFileDrop(listener: (path: string) => void): Promise<() => void>;
   /** The Mac's folder picker. null when the person cancels. */
   chooseFolder(start: string | null): Promise<string | null>;
   onEvent(listener: (event: EngineEvent) => void): Promise<() => void>;

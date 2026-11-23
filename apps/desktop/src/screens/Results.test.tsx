@@ -1,0 +1,209 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { createMockBridge, type Scenario } from "../bridge/mock";
+import type { ResultsTarget } from "./Home";
+import { BridgeProvider } from "../context";
+import { Results } from "./Results";
+
+async function open(scenario: Scenario, target: ResultsTarget = { key: "youtube-startup", jobId: null }, freeze = true) {
+  const bridge = createMockBridge(scenario, { fast: true, freeze });
+  const onBack = vi.fn();
+  const onRestart = vi.fn();
+  render(
+    <BridgeProvider bridge={bridge}>
+      <Results target={target} onBack={onBack} onRestart={onRestart} />
+    </BridgeProvider>,
+  );
+  return { bridge, onBack, onRestart };
+}
+
+const titles = () => screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"));
+const exportButton = () => screen.getByRole("button", { name: /^Export selected/ });
+
+describe("Results with clips", () => {
+  it("shows the cards best first, ticks those at 7 or above and keeps the video's title", async () => {
+    await open("cards");
+    await screen.findByRole("heading", { level: 1, name: /How to Build a Startup/ });
+    await screen.findAllByRole("article");
+    const names = titles();
+    expect(names).toHaveLength(8);
+    expect(names[0]).toBe("The one rule that saved the company");
+    const ticked = screen.getAllByRole("checkbox").filter((box) => (box as HTMLInputElement).checked);
+    expect(ticked).toHaveLength(6);
+    expect(exportButton().textContent).toBe("Export selected (6)");
+    expect(screen.getByText("Exported (1080p)")).toBeTruthy();
+  });
+
+  it("shows the five scores when the score is pressed", async () => {
+    const user = userEvent.setup();
+    await open("cards");
+    const first = (await screen.findAllByRole("article"))[0];
+    expect(within(first).queryByLabelText("The five scores")).toBeNull();
+    await user.click(within(first).getByRole("button", { name: /^Score 9.1/ }));
+    expect(within(first).getByLabelText("The five scores").textContent).toContain("Makes sense alone");
+  });
+
+  it("flags clips with doubtful words, risky ones and short ones", async () => {
+    await open("cards");
+    await screen.findAllByRole("article");
+    expect(screen.getAllByText("Check captions")).toHaveLength(1);
+    expect(screen.getByText("Check before posting")).toBeTruthy();
+    expect(screen.getByText(/Only 14.2 s after cleanup/)).toBeTruthy();
+  });
+
+  it("filters by kind and by lowest score", async () => {
+    const user = userEvent.setup();
+    await open("cards");
+    await screen.findAllByRole("article");
+    await user.selectOptions(screen.getByLabelText("Filter by kind of clip"), "funny");
+    expect(titles()).toEqual(["Why nobody reads the contract", "A story about a broken printer", "A tangent about coffee"].filter((t) => titles().includes(t)));
+    await user.selectOptions(screen.getByLabelText("Lowest score to show"), "7");
+    expect(titles()).toEqual(["Why nobody reads the contract"]);
+    expect(exportButton().textContent).toBe("Export selected (1)");
+  });
+
+  it("saves the ticks and offers only the sizes the video can do", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const save = vi.spyOn(bridge, "setTicks");
+    const exporting = vi.spyOn(bridge, "exportClips");
+    await screen.findAllByRole("article");
+    await user.click(screen.getByLabelText("Export He quit on live TV"));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][1]).not.toContain("3-he-quit-on-live-tv");
+    await user.click(exportButton());
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getAllByRole("radio").map((r) => r.querySelector("strong")?.textContent)).toEqual(["720p", "1080p", "4K"]);
+    expect(within(dialog).getByRole("radio", { name: /1080p/ }).getAttribute("aria-checked")).toBe("true");
+    await user.click(within(dialog).getByRole("radio", { name: /4K/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Export" }));
+    expect(exporting).toHaveBeenCalledWith("youtube-startup", expect.any(Array), "2160");
+    expect(exporting.mock.calls[0][1]).toHaveLength(5);
+  });
+
+  it("offers only 720p for a small video", async () => {
+    const user = userEvent.setup();
+    await open("cards_720", { key: "file-lecture", jobId: null });
+    await screen.findAllByRole("article");
+    await user.click(exportButton());
+    expect(within(screen.getByRole("dialog")).getAllByRole("radio")).toHaveLength(1);
+  });
+
+  it("sends only what changed when the look of all clips is changed", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const restyle = vi.spyOn(bridge, "restyle");
+    await screen.findAllByRole("article");
+    const apply = screen.getByRole("button", { name: "Apply to all clips" });
+    expect(apply.hasAttribute("disabled")).toBe(true);
+    await user.selectOptions(screen.getByLabelText("Caption style for all clips"), "glow");
+    await user.click(screen.getByRole("switch", { name: "Sound effects for all clips" }));
+    await user.click(apply);
+    expect(restyle).toHaveBeenCalledWith("youtube-startup", { style: "glow", sounds_on: true });
+    expect(await screen.findByText("Changing the look of your clips")).toBeTruthy();
+  });
+
+  it("shows more clips and opens a placeholder for Edit", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const more = vi.spyOn(bridge, "showMore");
+    await screen.findAllByRole("article");
+    await user.click(screen.getByRole("button", { name: "Show more clips (2)" }));
+    expect(more).toHaveBeenCalledWith("youtube-startup");
+    await user.click(within(screen.getAllByRole("article")[0]).getByRole("button", { name: "Edit" }));
+    expect(within(screen.getByRole("dialog")).getByText(/editor arrives in the next phase/)).toBeTruthy();
+  });
+});
+
+describe("Results while clips are made", () => {
+  it("shows the four steps with the time left and the transcript so far", async () => {
+    await open("waiting", { key: "youtube-startup", jobId: 1 });
+    const steps = await screen.findByRole("list", { name: "Steps" });
+    const items = within(steps).getAllByRole("listitem");
+    expect(items.map((li) => li.getAttribute("data-step"))).toEqual(["download", "transcript", "picking", "rendering"]);
+    expect(items.map((li) => li.getAttribute("data-state"))).toEqual(["done", "running", "waiting", "waiting"]);
+    expect(within(items[1]).getByText(/minutes? left/)).toBeTruthy();
+    expect(screen.getByText(/You can leave this running/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText("Transcript").textContent).toContain("write down who the customer is"));
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  it("adds written words to the transcript as they arrive", async () => {
+    await open("waiting", { key: "youtube-startup", jobId: 1 }, false);
+    const before = (await screen.findByLabelText("Transcript")).textContent!.length;
+    await waitFor(() => expect(screen.getByLabelText("Transcript").textContent!.length).toBeGreaterThan(before), { timeout: 4000 });
+  });
+
+  it("shows the cards one by one, best first, as the previews are made", async () => {
+    await open("waiting_gaming", { key: "youtube-eldenring", jobId: 1 }, false);
+    await waitFor(() => expect(screen.getAllByRole("article").length).toBeGreaterThanOrEqual(1), { timeout: 4000 });
+    await waitFor(() => expect(screen.getAllByRole("article").length).toBeGreaterThanOrEqual(2), { timeout: 4000 });
+    expect(titles()[0]).toBe("Nobody survives this boss");
+  });
+
+  it("cancels the job", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("waiting", { key: "youtube-startup", jobId: 1 });
+    const cancel = vi.spyOn(bridge, "cancelJob");
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(cancel).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("The facecam", () => {
+  it("confirms the box the engine found, in pixels of the video", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("waiting_gaming", { key: "youtube-eldenring", jobId: 1 });
+    const camera = vi.spyOn(bridge, "setCamera");
+    expect(await screen.findByText(/Is this your facecam/)).toBeTruthy();
+    expect(screen.getByTestId("cam-box")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(camera).toHaveBeenCalledWith("youtube-eldenring", { x: 1382, y: 648, width: 461, height: 292 });
+  });
+
+  it("says plainly when there is no clean facecam, and offers drawing one or blur", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("waiting_no_cam", { key: "youtube-eldenring", jobId: 1 });
+    const camera = vi.spyOn(bridge, "setCamera");
+    expect(await screen.findByText(/No clean facecam was found/)).toBeTruthy();
+    expect(screen.queryByTestId("cam-box")).toBeNull();
+    expect(screen.getByRole("button", { name: "Use this box" }).hasAttribute("disabled")).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Use full frame on blur" }));
+    expect(camera).toHaveBeenCalledWith("youtube-eldenring", null);
+  });
+
+  it("draws a box by dragging on the picture", async () => {
+    const { bridge } = await open("waiting_no_cam", { key: "youtube-eldenring", jobId: 1 });
+    const camera = vi.spyOn(bridge, "setCamera");
+    const frame = await screen.findByTestId("frame");
+    frame.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 225, right: 400, bottom: 225, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerDown(frame, { clientX: 200, clientY: 100, pointerId: 1 });
+    fireEvent.pointerMove(frame, { clientX: 300, clientY: 190, pointerId: 1 });
+    fireEvent.pointerUp(frame, { pointerId: 1 });
+    expect(screen.getByTestId("cam-box")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Use this box" }));
+    expect(camera).toHaveBeenCalledWith("youtube-eldenring", { x: 960, y: 480, width: 480, height: 432 });
+  });
+});
+
+describe("A blocked download", () => {
+  it("says so in plain words and offers the file drop, then starts again with the file", async () => {
+    const user = userEvent.setup();
+    const bridge = createMockBridge("blocked", { fast: true, freeze: true });
+    const job = await bridge.findClips({ input: "https://youtu.be/x", content_type: "podcast", count: "auto", length: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: false, sounds_volume: 1 });
+    const onRestart = vi.fn();
+    render(
+      <BridgeProvider bridge={bridge}>
+        <Results target={{ key: null, jobId: job.id }} onBack={() => {}} onRestart={onRestart} />
+      </BridgeProvider>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("YouTube blocked this download.")).toBeTruthy();
+    expect(screen.getByText("Use the video file instead")).toBeTruthy();
+    const again = vi.spyOn(bridge, "findClips");
+    await user.click(screen.getByRole("button", { name: "Choose a file…" }));
+    await waitFor(() => expect(again).toHaveBeenCalledWith(expect.objectContaining({ input: "/Users/you/Movies/My video.mp4", content_type: "podcast" })));
+    await waitFor(() => expect(onRestart).toHaveBeenCalled());
+  });
+});

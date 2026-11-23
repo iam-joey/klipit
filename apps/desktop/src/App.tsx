@@ -3,7 +3,8 @@ import type { Problem, Screen } from "./bridge/types";
 import { DownloadsProvider, useBridge, useNavigation } from "./context";
 import { toProblem } from "./lib/problem";
 import { APP_NAME } from "./lib/steps";
-import { Home } from "./screens/Home";
+import { Home, type ResultsTarget } from "./screens/Home";
+import { Results } from "./screens/Results";
 import { Library } from "./screens/Library";
 import { Settings } from "./screens/Settings";
 import { Setup } from "./screens/Setup";
@@ -42,18 +43,34 @@ const NAV: { screen: Exclude<Screen, "setup">; label: string; icon: ReactNode }[
   },
 ];
 
-export function App({ initial }: { initial?: Screen }) {
+/** `video` opens that video's clips straight away (for development in a browser: ?video=<key>). */
+export function App({ initial, video }: { initial?: Screen; video?: string }) {
   const bridge = useBridge();
   const [screen, setScreen] = useState<Screen | null>(initial ?? null);
   const [problem, setProblem] = useState<Problem | null>(null);
+  // The video whose clips are open on the Home tab, or being made. A video that was being made when the app was closed
+  // is picked up again here.
+  const [results, setResults] = useState<ResultsTarget | null>(video ? { key: video, jobId: null } : null);
 
   // First launch: Setup. After it, Home, and Setup is only a click away in Settings.
   useEffect(() => {
-    if (initial) return;
-    bridge.getSettings().then((settings) => setScreen(settings.setup_done ? "home" : "setup"), (thrown) => setProblem(toProblem(thrown)));
-  }, [bridge, initial]);
+    if (initial && initial !== "home") return;
+    bridge.getSettings().then(
+      async (settings) => {
+        setScreen(initial ?? (settings.setup_done ? "home" : "setup"));
+        if (!settings.setup_done || video) return;
+        const running = await bridge.currentJob().catch(() => null);
+        if (running) setResults({ key: running.video_key, jobId: running.id });
+      },
+      (thrown) => setProblem(toProblem(thrown)),
+    );
+  }, [bridge, initial, video]);
 
-  useNavigation((to) => setScreen((now) => (now === "setup" ? now : to)));
+  const go = (to: Screen) => {
+    setScreen(to);
+    setResults(null);
+  };
+  useNavigation((to) => (screen === "setup" ? undefined : go(to)));
 
   async function finishSetup() {
     try {
@@ -98,16 +115,17 @@ export function App({ initial }: { initial?: Screen }) {
               {APP_NAME}
             </div>
             {NAV.map((item) => (
-              <button key={item.screen} type="button" className="nav-item" aria-current={screen === item.screen ? "page" : undefined} onClick={() => setScreen(item.screen)}>
+              <button key={item.screen} type="button" className="nav-item" aria-current={screen === item.screen ? "page" : undefined} onClick={() => go(item.screen)}>
                 {item.icon}
                 {item.label}
               </button>
             ))}
           </nav>
           <main className="main">
-            {screen === "home" ? <Home /> : null}
-            {screen === "library" ? <Library onOpenSetup={() => setScreen("setup")} /> : null}
-            {screen === "settings" ? <Settings onOpenSetup={() => setScreen("setup")} /> : null}
+            {screen === "home" && !results ? <Home onOpen={setResults} /> : null}
+            {screen === "home" && results ? <Results key={results.jobId ?? results.key ?? "new"} target={results} onBack={() => setResults(null)} onRestart={setResults} /> : null}
+            {screen === "library" ? <Library onOpenSetup={() => go("setup")} /> : null}
+            {screen === "settings" ? <Settings onOpenSetup={() => go("setup")} /> : null}
           </main>
         </div>
       )}

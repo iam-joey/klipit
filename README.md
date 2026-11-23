@@ -8,8 +8,8 @@ working names.
 
 | Folder | What it holds |
 |---|---|
-| `crates/engine` | The back end, in Rust. Builds the `clipkit` command. |
-| `apps/desktop` | The Mac app (Tauri v2, with a React + TypeScript front end). A window around the engine: first-launch Setup, Library, Settings. |
+| `crates/engine` | The back end, in Rust. Builds the `clipkit` command, and holds what the app asks of it: the library (`library.rs`), the job runner (`runner.rs`), the Results view (`results.rs`) and changes to finished clips (`adjust.rs`). |
+| `apps/desktop` | The Mac app (Tauri v2, with a React + TypeScript front end). A window around the engine: first-launch Setup, Home, Results, Library (speech models), Settings. |
 | `app.json` | The product's name, in one place: the display name, the bundle id and the folder name. See "The app" below. |
 | `packages/captions` | The caption library, in TypeScript: draws captions and hook titles for the editor's preview and for the export. |
 | `prototype` | The Python prototype the engine is being ported from. Reference only. |
@@ -191,6 +191,31 @@ show their own steps; "Open sign-in" opens Terminal with the sign-in command run
 runs the check again. Every error is shown the same way (`ErrorNotice`): the engine's `Problem` as a short message, what to do,
 and a Details link for the technical text.
 
+**Home and Results.** Home is where a video starts: a box for a link and an area to drop (or choose) a file, the Podcast / Gaming
+switch (set from the app's guess, `guess.rs`: the site's category, title, channel and tags, no model), How many clips (Auto, 3, 5,
+10, All; "All" asks for about a clip for each minute), More options (clip length, part of the video, a typed instruction, layout,
+caption style, cleanup, sounds) and the list of past videos. **Find clips** is a job. Results shows its four steps (download,
+transcript, picking, rendering) with minutes left, the transcript as it arrives, and for gaming a frame with the facecam box to
+confirm, drag, draw, or give up on ("use full frame on blur"). The run does not wait for the answer: the clips are first made with
+the camera the engine found, and an answer re-plans and re-renders them. As each clip's preview is rendered (Mac hardware encoder, in
+the video's `previews` folder) its card appears, best first: playable preview, hook title, score, kind, one-line reason, the five
+scores on click, a tick (clips at 7 or above start ticked, later choices are kept), "Check captions" when words in it are doubtful,
+and an Edit button (a placeholder until the editor). Filters by kind and lowest score, "Show more clips" (makes the next five of the
+picks that were not clips), and "Change the look of all clips" (layout, caption style, sounds on/off and volume) which draws and renders
+again without asking the model. **Export selected** asks for a size (only those the video can do, 1080p unless it cannot) and makes the
+finished files in the export folder from Settings, in a folder named for the video.
+
+**The library** (`library.rs`) is `library.db` (SQLite) in the home folder: every video (title, link, kind, state), its clips (title,
+score, ticked, preview, exported files) and every job with what was asked. A past video reopens from it and its clip files, with no new
+transcript and no model call. Clip files in the video's work folder stay the source of everything else about a clip.
+
+**The job runner** (`runner.rs`) runs one job at a time, in order: find clips (the nine phases of `make`), restyle, show more clips, set
+the camera, export. It reports with events (`job` with the four steps, `clip`, `transcript`, `camera`) and a job can be cancelled (a
+running one stops at the next safe point: between phases and between clips; a download or a transcription in progress is finished
+first). Each job is written to the library when asked, so one that was running when the app was closed goes back in the line at the next
+start and carries on from the step it had got to, since every phase keeps what it made. The window's Tauri commands
+(`src-tauri/src/commands.rs`) are a few lines each over the runner and the library. A Mac notification says when a video's clips are ready.
+
 **Test hooks** (for trying the app without touching a real sign-in or key):
 
 | Variable | What it does |
@@ -198,4 +223,5 @@ and a Details link for the technical text.
 | `CLIPKIT_HOME` | Keeps the app's files in another folder, so a test starts as a first launch. |
 | `CLIPKIT_KEYCHAIN_SERVICE` | Keeps keys under another Keychain service, so a test never touches the real ones. |
 | `CLIPKIT_SIMULATE_CLAUDE` / `CLIPKIT_SIMULATE_CODEX` | `not_installed`, `not_signed_in`, `at_limit` or `ready`: the check acts as if that program were in that state. Can be the path of a file that holds the word, read again at every check, so "signing in" is changing the file. "Open sign-in" then runs nothing real. |
+| `CLIPKIT_SIMULATE_DOWNLOAD` | `blocked`: every link is refused the way YouTube refuses a robot ("YouTube blocked this download."), with no request made. |
 | `CLIPKIT_MODEL_SOURCE` | Where speech models are downloaded from instead of Hugging Face. `node apps/desktop/scripts/model-server.mjs` is a slow local one that can cut the connection on purpose (`--cut-after MB`, or `curl -X POST localhost:8765/cut`). |

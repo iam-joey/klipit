@@ -1,0 +1,979 @@
+//! The job runner: runs one video at a time, reports how it is going, can be stopped, and carries on after the app has been
+//! closed and opened again.
+//!
+//! Everything the app does that takes time is a job: finding the clips of a video (all nine phases), giving every clip a new
+//! look, showing more clips, setting a gaming video's camera, and exporting the ticked clips. A job is written to the library
+//! when it is asked for and again when it ends, so one that was running when the app was closed is run again on the next
+//! start, and `make::run` carries on from the step it had got to (everything finished is kept). Jobs wait in a line and run
+//! on one thread, one at a time. The runner knows nothing of windows: it tells whoever started it with [`Event`]s.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use crate::adjust::{self, Restyle};
+use crate::clips::{Cleanup, Rect};
+use crate::export::batch;
+use crate::export::size::Size;
+use crate::export::{Cancel, Mode};
+use crate::intake;
+use crate::library::{now, JobRow, JobState, Library, VideoState};
+use crate::make;
+use crate::paths;
+use crate::picks;
+use crate::problem::{Code, Problem};
+use crate::results::{self, Results};
+use crate::speech;
+
+/// Progress is sent at most this often, except when something changes.
+const SEND_EVERY: Duration = Duration::from_millis(250);
+/// A minutes-left estimate needs this long and this much of the step to go on.
+const ETA_AFTER: Duration = Duration::from_secs(3);
+const ETA_FROM: f64 = 0.03;
+/// How long picking takes, as the model has been seen to take: a start-up and so much for each minute of video.
+const PICKING_FIXED: f64 = 20.0;
+const PICKING_PER_MINUTE: f64 = 5.5;
+/// The transcript goes to the window in pieces of this many sentences.
+const TRANSCRIPT_PIECE: usize = 20;
+/// The part of the rendering step the phases before the export take; the export takes the rest.
+const BEFORE_EXPORT: f64 = 0.16;
+
+/// What the Home screen sends with "Find clips".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FindOptions {
+    /// A video link, or the full path of a video file.
+    pub input: String,
+    pub content_type: String,
+    /// "auto", "3", "5", "10" or "all".
+    #[serde(default = "auto")]
+    pub count: String,
+    #[serde(default)]
+    pub length: Option<(f64, f64)>,
+    #[serde(default)]
+    pub from: Option<f64>,
+    #[serde(default)]
+    pub to: Option<f64>,
+    #[serde(default)]
+    pub instruction: Option<String>,
+    /// A layout; the engine chooses for each clip when not given.
+    #[serde(default)]
+    pub layout: Option<String>,
+    /// A caption style; the kind of video's own when not given.
+    #[serde(default)]
+    pub style: Option<String>,
+    #[serde(default)]
+    pub cleanup: Cleanup,
+    #[serde(default)]
+    pub sounds_on: bool,
+    #[serde(default = "full")]
+    pub sounds_volume: f64,
+}
+
+fn auto() -> String {
+    "auto".into()
+}
+
+fn full() -> f64 {
+    1.0
+}
+
+/// What can be asked of the runner.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Request {
+    Find(FindOptions),
+    Restyle {
+        video: String,
+        #[serde(flatten)]
+        change: Restyle,
+    },
+    More {
+        video: String,
+    },
+    Camera {
+        video: String,
+        rect: Option<Rect>,
+    },
+    Export {
+        video: String,
+        ids: Vec<String>,
+        /// "720", "1080" or "2160".
+        size: String,
+    },
+}
+
+impl Request {
+    fn kind(&self) -> JobKind {
+        match self {
+            Request::Find(_) => JobKind::Find,
+            Request::Restyle { .. } => JobKind::Restyle,
+            Request::More { .. } => JobKind::More,
+            Request::Camera { .. } => JobKind::Camera,
+            Request::Export { .. } => JobKind::Export,
+        }
+    }
+
+    fn video(&self) -> Option<&str> {
+        match self {
+            Request::Find(_) => None,
+            Request::Restyle { video, .. } | Request::More { video } | Request::Camera { video, .. } | Request::Export { video, .. } => Some(video),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    Find,
+    Restyle,
+    More,
+    Camera,
+    Export,
+}
+
+impl JobKind {
+    fn name(self) -> &'static str {
+        match self {
+            JobKind::Find => "find",
+            JobKind::Restyle => "restyle",
+            JobKind::More => "more",
+            JobKind::Camera => "camera",
+            JobKind::Export => "export",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepId {
+    Download,
+    Transcript,
+    Picking,
+    Rendering,
+}
+
+const STEPS: [(StepId, &str); 4] = [(StepId::Download, "Download"), (StepId::Transcript, "Transcript"), (StepId::Picking, "Picking clips"), (StepId::Rendering, "Rendering")];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Waiting,
+    Running,
+    Done,
+}
+
+/// One of the four steps shown while clips are made.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StepView {
+    pub id: StepId,
+    pub label: &'static str,
+    pub state: StepState,
+    pub fraction: Option<f64>,
+    pub minutes_left: Option<u32>,
+    pub note: Option<String>,
+}
+
+/// How a job stands, as the window shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JobView {
+    pub id: i64,
+    pub kind: JobKind,
+    pub video_key: Option<String>,
+    pub title: Option<String>,
+    pub state: JobState,
+    pub steps: Vec<StepView>,
+    pub note: Option<String>,
+    pub problem: Option<Problem>,
+    pub clips_done: usize,
+    pub clips_total: Option<usize>,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+impl JobView {
+    fn new(id: i64, kind: JobKind, video_key: Option<String>, state: JobState, started_at: i64) -> Self {
+        let steps = STEPS.iter().map(|(id, label)| StepView { id: *id, label, state: StepState::Waiting, fraction: None, minutes_left: None, note: None }).collect();
+        Self { id, kind, video_key, title: None, state, steps, note: None, problem: None, clips_done: 0, clips_total: None, started_at, finished_at: None }
+    }
+}
+
+/// What the runner tells whoever started it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    /// A job's whole state, whenever it changes.
+    Job { job: JobView },
+    /// A clip's preview is ready.
+    Clip { video_key: String, clip_id: String },
+    /// More of the transcript (new words only).
+    Transcript { video_key: String, text: String },
+    /// The camera picture of a gaming video is ready, or the box changed.
+    Camera { video_key: String },
+}
+
+type Sink = Arc<dyn Fn(Event) + Send + Sync>;
+
+struct State {
+    queue: VecDeque<i64>,
+    requests: HashMap<i64, Request>,
+    views: HashMap<i64, JobView>,
+    running: Option<(i64, Cancel)>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    wake: Condvar,
+    sink: Sink,
+}
+
+/// A handle on the runner. Clones share it.
+#[derive(Clone)]
+pub struct Runner(Arc<Shared>);
+
+fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
+    Problem::new(Code::BadInput, message).fix(fix).into()
+}
+
+impl Runner {
+    /// Starts the runner and puts back in the line every job that was waiting or running when the app was last closed.
+    pub fn start(sink: impl Fn(Event) + Send + Sync + 'static) -> Result<Self> {
+        let shared = Arc::new(Shared { state: Mutex::new(State { queue: VecDeque::new(), requests: HashMap::new(), views: HashMap::new(), running: None }), wake: Condvar::new(), sink: Arc::new(sink) });
+        let runner = Runner(shared);
+        let library = Library::open()?;
+        for row in library.unfinished_jobs()? {
+            match serde_json::from_str::<Request>(&row.request) {
+                Ok(request) => {
+                    library.set_job(row.id, JobState::Queued, None, None)?;
+                    let mut state = runner.lock();
+                    let mut view = JobView::new(row.id, request.kind(), row.video_key.clone().or_else(|| request.video().map(str::to_string)), JobState::Queued, row.started_at);
+                    view.title = row.video_key.as_deref().and_then(|key| library.video(key).ok().flatten()).map(|video| video.title);
+                    state.views.insert(row.id, view);
+                    state.requests.insert(row.id, request);
+                    state.queue.push_back(row.id);
+                }
+                Err(error) => library.set_job(row.id, JobState::Failed, None, Some(&Problem::new(Code::Unexpected, "A job from before could not be carried on.").detail(error.to_string())))?,
+            }
+        }
+        let worker = runner.clone();
+        std::thread::Builder::new().name("job-runner".into()).spawn(move || worker.work())?;
+        Ok(runner)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.0.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn send(&self, event: Event) {
+        (self.0.sink)(event);
+    }
+
+    /// Asks for a job. It runs when the ones before it are done; the view says where it stands.
+    pub fn submit(&self, request: Request) -> Result<JobView> {
+        let library = Library::open()?;
+        self.check(&request, &library)?;
+        let video = request.video().map(str::to_string);
+        let id = library.add_job(request.kind().name(), video.as_deref(), &serde_json::to_string(&request)?)?;
+        let mut view = JobView::new(id, request.kind(), video.clone(), JobState::Queued, now());
+        view.title = video.as_deref().and_then(|key| library.video(key).ok().flatten()).map(|video| video.title);
+        {
+            let mut state = self.lock();
+            state.views.insert(id, view.clone());
+            state.requests.insert(id, request);
+            state.queue.push_back(id);
+        }
+        self.0.wake.notify_all();
+        self.send(Event::Job { job: view.clone() });
+        Ok(view)
+    }
+
+    /// Refuses what cannot be done before it takes a place in the line.
+    fn check(&self, request: &Request, library: &Library) -> Result<()> {
+        if let Request::Find(options) = request {
+            if options.input.trim().is_empty() {
+                return Err(bad("There is no video link yet.", "Paste a video link, or choose a video file."));
+            }
+        }
+        let state = self.lock();
+        let waiting = state.queue.iter().copied().chain(state.running.as_ref().map(|(id, _)| *id));
+        for id in waiting {
+            let same = match (state.requests.get(&id), request) {
+                (Some(Request::Find(had)), Request::Find(asked)) => had.input.trim() == asked.input.trim(),
+                (Some(had), asked) => matches!((had.video(), asked.video()), (Some(had), Some(asked)) if had == asked),
+                _ => false,
+            };
+            if same {
+                return Err(bad("That video is already being worked on.", "Wait for it to finish, or stop it first."));
+            }
+        }
+        if let Some(key) = request.video() {
+            if library.video(key)?.is_none() {
+                return Err(bad("That video is not in the library.", "Go back to Home and find clips again."));
+            }
+        }
+        Ok(())
+    }
+
+    /// Stops a job: one waiting is taken out of the line, one running is stopped at the next safe moment.
+    pub fn cancel(&self, id: i64) -> bool {
+        let waiting = {
+            let mut state = self.lock();
+            if let Some((running, cancel)) = &state.running {
+                if *running == id {
+                    cancel.cancel();
+                    return true;
+                }
+            }
+            let before = state.queue.len();
+            state.queue.retain(|queued| *queued != id);
+            state.queue.len() != before
+        };
+        if waiting {
+            if let Ok(library) = Library::open() {
+                let _ = library.set_job(id, JobState::Cancelled, None, None);
+            }
+            self.finish_view(id, |view| view.state = JobState::Cancelled);
+        }
+        waiting
+    }
+
+    fn finish_view(&self, id: i64, change: impl FnOnce(&mut JobView)) {
+        let view = {
+            let mut state = self.lock();
+            let Some(view) = state.views.get_mut(&id) else { return };
+            change(view);
+            view.finished_at = Some(now());
+            view.clone()
+        };
+        self.send(Event::Job { job: view });
+    }
+
+    /// The job running now, or else the next in the line.
+    pub fn current(&self) -> Option<JobView> {
+        let state = self.lock();
+        let id = state.running.as_ref().map(|(id, _)| *id).or_else(|| state.queue.front().copied())?;
+        state.views.get(&id).cloned()
+    }
+
+    /// One job by its number: the one in memory, else what the library remembers of it.
+    pub fn job(&self, id: i64) -> Option<JobView> {
+        let live = self.lock().views.get(&id).cloned();
+        live.or_else(|| Library::open().ok()?.job(id).ok().flatten().map(|row| view_of(&row)))
+    }
+
+    /// The job last run for a video: the one in memory, else what the library remembers of it.
+    pub fn job_for(&self, key: &str) -> Option<JobView> {
+        let live = self.lock().views.values().filter(|view| view.video_key.as_deref() == Some(key)).max_by_key(|view| view.id).cloned();
+        live.or_else(|| {
+            let row = Library::open().ok()?.last_job_of(key).ok().flatten()?;
+            Some(view_of(&row))
+        })
+    }
+
+    /// Everything the Results screen draws for a video.
+    pub fn results(&self, key: &str) -> Result<Results> {
+        results::open(key, self.job_for(key))
+    }
+
+    fn work(&self) {
+        loop {
+            let (id, request, cancel) = {
+                let mut state = self.lock();
+                let id = loop {
+                    if let Some(id) = state.queue.pop_front() {
+                        break id;
+                    }
+                    state = self.0.wake.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
+                };
+                let cancel = Cancel::default();
+                state.running = Some((id, cancel.clone()));
+                (id, state.requests.get(&id).cloned(), cancel)
+            };
+            if let Some(request) = request {
+                self.run_job(id, &request, &cancel);
+            }
+            let mut state = self.lock();
+            state.running = None;
+            state.requests.remove(&id);
+        }
+    }
+
+    fn run_job(&self, id: i64, request: &Request, cancel: &Cancel) {
+        let library = match Library::open() {
+            Ok(library) => library,
+            Err(error) => return self.finish(id, request, Err(error), None),
+        };
+        let _ = library.set_job(id, JobState::Running, None, None);
+        let view = {
+            let mut state = self.lock();
+            let view = state.views.entry(id).or_insert_with(|| JobView::new(id, request.kind(), request.video().map(str::to_string), JobState::Running, now()));
+            view.state = JobState::Running;
+            view.clone()
+        };
+        let mut tracker = Tracker::new(self.clone(), view, request.kind() == JobKind::Find);
+        tracker.send(true);
+        let result = self.execute(request, cancel, &mut tracker);
+        self.finish(id, request, result, Some(tracker));
+    }
+
+    fn finish(&self, id: i64, request: &Request, result: Result<()>, tracker: Option<Tracker>) {
+        let library = Library::open().ok();
+        let key = tracker.as_ref().and_then(|tracker| tracker.view.video_key.clone()).or_else(|| request.video().map(str::to_string));
+        let problem = result.err().map(|error| Problem::of(&error));
+        let state = match &problem {
+            None => JobState::Done,
+            Some(problem) if problem.code == Code::Cancelled => JobState::Cancelled,
+            Some(_) => JobState::Failed,
+        };
+        if let (Some(library), Some(key)) = (&library, &key) {
+            if let Some(tracker) = &tracker {
+                let _ = results::sync_clips(key, &tracker.folder.clone().unwrap_or_else(|| results::folder_of(key)));
+            }
+            // A video that has clips stays ready even when a later job on it failed or was stopped.
+            let has_clips = library.clips(key).is_ok_and(|clips| !clips.is_empty());
+            let video_state = match (&problem, has_clips) {
+                (None, _) | (Some(_), true) => VideoState::Ready,
+                (Some(problem), false) if problem.code == Code::Cancelled => VideoState::Cancelled,
+                (Some(_), false) => VideoState::Failed,
+            };
+            let _ = library.set_video_state(key, video_state, problem.as_ref().filter(|_| !has_clips));
+        }
+        if let Some(library) = &library {
+            let _ = library.set_job(id, state, key.as_deref(), problem.as_ref());
+        }
+        self.finish_view(id, |view| {
+            view.state = state;
+            view.problem = problem.clone();
+            if state == JobState::Done {
+                for step in &mut view.steps {
+                    step.state = StepState::Done;
+                    step.fraction = Some(1.0);
+                    step.minutes_left = None;
+                }
+                view.note = None;
+            }
+        });
+    }
+
+    fn execute(&self, request: &Request, cancel: &Cancel, tracker: &mut Tracker) -> Result<()> {
+        let home = paths::home();
+        match request {
+            Request::Find(options) => self.find(options, cancel, tracker),
+            Request::Restyle { video, change } => {
+                let folder = results::folder_of(video);
+                let layout = adjust::restyle(&folder, &home, change)?;
+                let look = Look { layout, sounds_on: change.sounds_on, sounds_volume: change.sounds_volume, ..Look::default() };
+                self.remake(video, &look, cancel, tracker)
+            }
+            Request::More { video } => {
+                let folder = results::folder_of(video);
+                let remembered: Option<FindOptions> = adjust::remembered_find(&folder);
+                let look = remembered.as_ref().map_or_else(Look::default, Look::of);
+                adjust::more(&home, &folder, look.cleanup)?;
+                self.remake(video, &look, cancel, tracker)
+            }
+            Request::Camera { video, rect } => {
+                let layout = adjust::set_camera(&results::folder_of(video), *rect)?.map(str::to_string);
+                self.remake(video, &Look { layout, ..Look::default() }, cancel, tracker)?;
+                self.send(Event::Camera { video_key: video.clone() });
+                Ok(())
+            }
+            Request::Export { video, ids, size } => self.export(video, ids, size, cancel, tracker),
+        }
+    }
+
+    /// Finds the clips of a video: every phase, from the link to the previews.
+    fn find(&self, options: &FindOptions, cancel: &Cancel, tracker: &mut Tracker) -> Result<()> {
+        let count = match options.count.as_str() {
+            "auto" | "all" | "" => None,
+            number => Some(number.parse::<usize>().map_err(|_| bad(format!("\"{number}\" is not a number of clips."), "Pick Auto, 3, 5, 10 or All."))?),
+        };
+        let pick = picks::Options {
+            instruction: options.instruction.clone().filter(|text| !text.trim().is_empty()),
+            length: options.length,
+            count,
+            all: options.count == "all",
+            from: options.from,
+            to: options.to,
+            ..Default::default()
+        };
+        tracker.on_video = Some(Box::new({
+            let options = options.clone();
+            move |folder| {
+                // A video found again with other choices starts its clips afresh: the ones of the last time are not its clips now.
+                if adjust::remembered_find::<FindOptions>(folder).is_some_and(|before| picks_differ(&before, &options)) {
+                    let _ = std::fs::remove_dir_all(folder.join(crate::clips::CLIPS_FOLDER));
+                    let _ = std::fs::remove_dir_all(folder.join(crate::captions::CAPTIONS_FOLDER));
+                    if let Some(key) = folder.file_name().and_then(|name| name.to_str()) {
+                        let _ = Library::open().and_then(|library| library.forget_clips(key));
+                    }
+                }
+                let _ = adjust::remember_find(folder, &options);
+            }
+        }));
+        self.run_make(&options.input, pick, Some(&options.content_type), &Look::of(options), cancel, tracker)
+    }
+
+    /// Plans, draws and renders again what a change touches, for a video already found. The model is not asked.
+    fn remake(&self, key: &str, look: &Look, cancel: &Cancel, tracker: &mut Tracker) -> Result<()> {
+        let video = Library::open()?.video(key)?.ok_or_else(|| bad("That video is not in the library.", "Go back to Home and find clips again."))?;
+        // The saved picks are found again as they are: nothing is asked for, so nothing is picked again.
+        self.run_make(&video.origin, picks::Options::default(), None, look, cancel, tracker)
+    }
+
+    fn run_make(&self, input: &str, pick: picks::Options, content_type: Option<&str>, look: &Look, cancel: &Cancel, tracker: &mut Tracker) -> Result<()> {
+        let options = make::Options {
+            pick,
+            content_type,
+            layout: look.layout.as_deref(),
+            style: look.style.as_deref(),
+            keep_style: true,
+            sounds_on: look.sounds_on,
+            sounds_volume: look.sounds_volume,
+            cleanup: look.cleanup,
+            mode: Mode::Preview,
+            out_in_work_folder: Some(results::PREVIEWS_FOLDER),
+            ..Default::default()
+        };
+        make::run(input, &options, cancel, &mut |event| tracker.on_make(&event)).map(|_| ())
+    }
+
+    /// Makes the finished files of the ticked clips, at one size, in the export folder.
+    fn export(&self, key: &str, ids: &[String], size: &str, cancel: &Cancel, tracker: &mut Tracker) -> Result<()> {
+        if ids.is_empty() {
+            return Err(bad("No clips are ticked.", "Tick the clips to export."));
+        }
+        let size = Size::parse(size)?;
+        let folder = results::folder_of(key);
+        let manifest = intake::open(&folder)?;
+        tracker.export_span = (0.0, 1.0);
+        tracker.final_size = Some(size);
+        tracker.folder = Some(folder.clone());
+        let options = batch::Options { mode: Mode::Final, size: Some(size), out: None, clip: None, only: ids, force: false };
+        batch::run(&paths::home(), &folder, &manifest, &options, cancel, &mut |event| tracker.on_export(&event))?;
+        Ok(())
+    }
+}
+
+/// Whether two finds ask the model for different picks (anything else about them only changes the look).
+fn picks_differ(before: &FindOptions, now: &FindOptions) -> bool {
+    (&before.instruction, &before.length, &before.count, &before.from, &before.to, &before.content_type) != (&now.instruction, &now.length, &now.count, &now.from, &now.to, &now.content_type)
+}
+
+/// How the clips are made and look, apart from which are picked.
+#[derive(Default)]
+struct Look {
+    layout: Option<String>,
+    style: Option<String>,
+    sounds_on: Option<bool>,
+    sounds_volume: Option<f64>,
+    cleanup: Cleanup,
+}
+
+impl Look {
+    fn of(options: &FindOptions) -> Self {
+        Self {
+            layout: options.layout.clone().filter(|layout| layout != adjust::AUTO),
+            style: options.style.clone(),
+            sounds_on: Some(options.sounds_on),
+            sounds_volume: Some(options.sounds_volume),
+            cleanup: options.cleanup,
+        }
+    }
+}
+
+/// A job as the library remembers it, for one that is not in memory.
+fn view_of(row: &JobRow) -> JobView {
+    let kind = match row.kind.as_str() {
+        "restyle" => JobKind::Restyle,
+        "more" => JobKind::More,
+        "camera" => JobKind::Camera,
+        "export" => JobKind::Export,
+        _ => JobKind::Find,
+    };
+    let mut view = JobView::new(row.id, kind, row.video_key.clone(), row.state, row.started_at);
+    view.problem = row.problem.clone();
+    view.finished_at = row.finished_at;
+    if row.state == JobState::Done {
+        for step in &mut view.steps {
+            step.state = StepState::Done;
+            step.fraction = Some(1.0);
+        }
+    }
+    view
+}
+
+/// Turns what `make::run` and the export report into the job's four steps.
+struct Tracker {
+    runner: Runner,
+    view: JobView,
+    folder: Option<PathBuf>,
+    /// Only a find shows the steps before the rendering one; the other jobs start with them done.
+    quiet_early: bool,
+    /// Where in the rendering step the export falls: from this fraction, this much of it.
+    export_span: (f64, f64),
+    /// Set for the export of finished files: the size they are made at.
+    final_size: Option<Size>,
+    step_began: Instant,
+    /// When the export of the clips began: the rendering step's time left is judged from it, since the phases before it
+    /// (planning and downloading for clips that are new) say nothing of how fast the renders go.
+    export_began: Option<Instant>,
+    last_sent: Instant,
+    span_minutes: f64,
+    /// Called once the video's folder is known.
+    on_video: Option<Box<dyn Fn(&std::path::Path) + Send>>,
+}
+
+impl Tracker {
+    fn new(runner: Runner, view: JobView, find: bool) -> Self {
+        let mut tracker = Self {
+            runner,
+            view,
+            folder: None,
+            quiet_early: !find,
+            export_span: (BEFORE_EXPORT, 1.0 - BEFORE_EXPORT),
+            final_size: None,
+            step_began: Instant::now(),
+            export_began: None,
+            last_sent: Instant::now() - SEND_EVERY,
+            span_minutes: 0.0,
+            on_video: None,
+        };
+        if !find {
+            tracker.begin_step(3);
+        }
+        tracker
+    }
+
+    fn send(&mut self, force: bool) {
+        if !force && self.last_sent.elapsed() < SEND_EVERY {
+            return;
+        }
+        self.last_sent = Instant::now();
+        self.refresh_eta();
+        let view = self.view.clone();
+        self.runner.lock().views.insert(view.id, view.clone());
+        self.runner.send(Event::Job { job: view });
+    }
+
+    /// Makes step `at` the one being worked on and the ones before it done.
+    fn begin_step(&mut self, at: usize) {
+        for (index, step) in self.view.steps.iter_mut().enumerate() {
+            if index < at {
+                step.state = StepState::Done;
+                step.fraction = Some(1.0);
+                step.minutes_left = None;
+            } else if index == at && step.state != StepState::Running {
+                step.state = StepState::Running;
+                self.step_began = Instant::now();
+            }
+        }
+    }
+
+    fn running(&mut self) -> Option<(usize, &mut StepView)> {
+        self.view.steps.iter_mut().enumerate().find(|(_, step)| step.state == StepState::Running)
+    }
+
+    fn set_fraction(&mut self, fraction: f64) {
+        if let Some((_, step)) = self.running() {
+            step.fraction = Some(fraction.clamp(0.0, 1.0));
+        }
+    }
+
+    fn refresh_eta(&mut self) {
+        let elapsed = self.step_began.elapsed();
+        let (export_from, export_elapsed) = (self.export_span.0, self.export_began.map(|began| began.elapsed()));
+        let estimate_picking = PICKING_FIXED + PICKING_PER_MINUTE * self.span_minutes;
+        let Some((index, step)) = self.running() else { return };
+        step.minutes_left = match (index, step.fraction) {
+            (2, _) if estimate_picking > PICKING_FIXED => {
+                let left = estimate_picking - elapsed.as_secs_f64();
+                (left > 0.0).then(|| (left / 60.0).ceil().max(1.0) as u32)
+            }
+            (3, Some(fraction)) => {
+                let done = fraction - export_from;
+                export_elapsed.filter(|elapsed| done >= ETA_FROM && *elapsed >= ETA_AFTER && fraction < 1.0).map(|elapsed| (elapsed.as_secs_f64() * (1.0 - fraction) / done / 60.0).ceil().max(1.0) as u32)
+            }
+            (_, Some(fraction)) if fraction >= ETA_FROM && elapsed >= ETA_AFTER && fraction < 1.0 => Some((elapsed.as_secs_f64() * (1.0 - fraction) / fraction / 60.0).ceil().max(1.0) as u32),
+            _ => None,
+        };
+    }
+
+    fn note(&mut self, note: impl Into<String>) {
+        let note = note.into();
+        if let Some((_, step)) = self.running() {
+            step.note = Some(note);
+        }
+    }
+
+    fn on_make(&mut self, event: &make::Event) {
+        match event {
+            make::Event::Starting { number } => {
+                let at = match number {
+                    1 => 0,
+                    2 => 1,
+                    3 | 4 => 2,
+                    _ => 3,
+                };
+                if !(self.quiet_early && at < 3) {
+                    self.begin_step(at);
+                    self.note(match number {
+                        1 => "Getting the video",
+                        2 => "Writing down what is said",
+                        3 | 4 => "Finding the best moments",
+                        5 => "Cutting the clips",
+                        6 => "Planning how each clip fills the screen",
+                        7 => "Drawing the captions",
+                        8 => "Planning the sounds",
+                        _ => "Making a preview of each clip",
+                    });
+                    if *number >= 5 {
+                        self.set_fraction(BEFORE_EXPORT * (*number as f64 - 5.0) / 4.0);
+                    }
+                }
+                self.send(true);
+            }
+            make::Event::Progress { fraction, .. } => {
+                if !self.quiet_early {
+                    self.set_fraction(*fraction);
+                    self.send(false);
+                }
+            }
+            make::Event::Working(note) => {
+                self.note(note.clone());
+                self.send(false);
+            }
+            make::Event::Video { folder, info } => {
+                self.folder = Some(folder.to_path_buf());
+                self.view.video_key = Some(info.key.clone());
+                self.view.title = Some(info.title.clone());
+                self.span_minutes = info.duration / 60.0;
+                if let Ok(library) = Library::open() {
+                    let _ = library.upsert_video(&info.key, &info.origin, &info.title, info.channel.as_deref(), (info.duration, info.width, info.height));
+                    if !self.quiet_early {
+                        let _ = library.set_video_state(&info.key, VideoState::Working, None);
+                    }
+                    let _ = library.set_job(self.view.id, JobState::Running, Some(&info.key), None);
+                }
+                if let Some(on_video) = &self.on_video {
+                    on_video(folder);
+                }
+                self.send(true);
+            }
+            make::Event::Transcript(transcript) => {
+                if let (Some(key), false) = (self.view.video_key.clone(), self.quiet_early) {
+                    send_transcript(&self.runner, &key, transcript);
+                }
+            }
+            make::Event::Picked { content_type } => {
+                if let (Some(key), Ok(library)) = (&self.view.video_key, Library::open()) {
+                    let _ = library.set_content_type(key, content_type);
+                }
+            }
+            make::Event::Finished { number, .. } => {
+                if let Some(key) = self.view.video_key.clone() {
+                    match number {
+                        5 => {
+                            let _ = results::sync_clips(&key, self.folder.as_deref().unwrap_or(&results::folder_of(&key)));
+                        }
+                        6 => self.runner.send(Event::Camera { video_key: key }),
+                        _ => {}
+                    }
+                }
+            }
+            make::Event::Export(event) => self.on_export(event),
+        }
+    }
+
+    fn on_export(&mut self, event: &batch::Event) {
+        match event {
+            batch::Event::Fetching(_) => {
+                self.note("Downloading a bigger picture");
+                self.send(false);
+            }
+            batch::Event::Starting { number, of, .. } => {
+                self.export_began.get_or_insert_with(Instant::now);
+                if self.view.steps[3].state != StepState::Running {
+                    self.begin_step(3);
+                }
+                self.view.clips_total = Some(*of);
+                self.view.clips_done = number - 1;
+                let (from, span) = self.export_span;
+                self.set_fraction(from + span * (*number as f64 - 1.0) / *of as f64);
+                self.note(format!("{} {number} of {of}", if self.final_size.is_some() { "Making the finished video" } else { "Making the preview" }));
+                self.send(true);
+            }
+            batch::Event::Mixing => {}
+            batch::Event::Rendering(progress) => {
+                let (from, span) = self.export_span;
+                let (done, of) = (self.view.clips_done as f64, self.view.clips_total.unwrap_or(1).max(1) as f64);
+                self.set_fraction(from + span * (done + progress.fraction()) / of);
+                self.send(false);
+            }
+            batch::Event::Finished(done) => {
+                self.view.clips_done += 1;
+                if let (Some(key), Ok(library)) = (self.view.video_key.clone(), Library::open()) {
+                    match self.final_size {
+                        Some(size) => {
+                            let _ = library.set_exported(&key, &done.id, size.label(), &done.file);
+                        }
+                        None => {
+                            let folder = self.folder.clone().unwrap_or_else(|| results::folder_of(&key));
+                            let poster = results::make_poster(&folder, &done.id, &done.file).ok();
+                            let _ = library.set_preview(&key, &done.id, &done.file, poster.as_deref());
+                        }
+                    }
+                    self.runner.send(Event::Clip { video_key: key, clip_id: done.id.clone() });
+                }
+                self.send(true);
+            }
+        }
+    }
+}
+
+/// Sends the transcript to the window in pieces, as it would arrive if it were being written now.
+fn send_transcript(runner: &Runner, key: &str, transcript: &speech::Transcript) {
+    for piece in transcript.sentences.chunks(TRANSCRIPT_PIECE) {
+        let text = piece.iter().map(|sentence| sentence.text.trim()).collect::<Vec<_>>().join(" ");
+        runner.send(Event::Transcript { video_key: key.to_string(), text: format!("{text} ") });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::with_home;
+
+    fn collect() -> (Arc<Mutex<Vec<Event>>>, impl Fn(Event) + Send + Sync + 'static) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        (seen, move |event| sink.lock().unwrap().push(event))
+    }
+
+    fn find(input: &str) -> Request {
+        Request::Find(FindOptions {
+            input: input.into(),
+            content_type: "podcast".into(),
+            count: "auto".into(),
+            length: None,
+            from: None,
+            to: None,
+            instruction: None,
+            layout: None,
+            style: None,
+            cleanup: Cleanup::Auto,
+            sounds_on: false,
+            sounds_volume: 1.0,
+        })
+    }
+
+    #[test]
+    fn a_request_is_written_and_read_back_as_it_was_asked() {
+        let request = Request::Restyle { video: "youtube-abc".into(), change: Restyle { style: Some("glow".into()), sounds_on: Some(false), ..Default::default() } };
+        let text = serde_json::to_string(&request).unwrap();
+        assert!(text.contains(r#""kind":"restyle""#), "{text}");
+        assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
+        let asked: Request = serde_json::from_str(r#"{"kind":"find","input":"https://youtu.be/x","content_type":"gaming"}"#).unwrap();
+        assert!(matches!(asked, Request::Find(options) if options.count == "auto" && options.sounds_volume == 1.0));
+    }
+
+    #[test]
+    fn the_nine_phases_show_as_four_steps_and_the_rendering_step_counts_clips() {
+        with_home("runner-steps", || {
+            let (_, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            let view = JobView::new(1, JobKind::Find, None, JobState::Running, now());
+            let mut tracker = Tracker::new(runner, view, true);
+            let states = |tracker: &Tracker| tracker.view.steps.iter().map(|step| step.state).collect::<Vec<_>>();
+            tracker.on_make(&make::Event::Starting { number: 2 });
+            assert_eq!(states(&tracker), [StepState::Done, StepState::Running, StepState::Waiting, StepState::Waiting]);
+            tracker.on_make(&make::Event::Progress { number: 2, fraction: 0.5 });
+            assert_eq!(tracker.view.steps[1].fraction, Some(0.5));
+            tracker.on_make(&make::Event::Starting { number: 4 });
+            assert_eq!(states(&tracker)[2], StepState::Running);
+            tracker.on_make(&make::Event::Starting { number: 9 });
+            assert_eq!(states(&tracker)[3], StepState::Running);
+            let progress = crate::export::Progress { frames: 50, of: 100, speed: 4.0 };
+            tracker.on_export(&batch::Event::Starting { number: 2, of: 4, id: "b", file: std::path::Path::new("b.mp4") });
+            tracker.on_export(&batch::Event::Rendering(progress));
+            // Phases 5 to 8 take the first 16%; the export the rest, shared by four clips (one done, half of the second).
+            let expected = BEFORE_EXPORT + (1.0 - BEFORE_EXPORT) * 1.5 / 4.0;
+            assert!((tracker.view.steps[3].fraction.unwrap() - expected).abs() < 1e-9);
+            assert_eq!((tracker.view.clips_done, tracker.view.clips_total), (1, Some(4)));
+        });
+    }
+
+    #[test]
+    fn a_job_that_only_renders_starts_with_the_other_steps_done() {
+        with_home("runner-quiet", || {
+            let (_, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            let mut tracker = Tracker::new(runner, JobView::new(2, JobKind::Restyle, Some("k".into()), JobState::Running, now()), false);
+            // The fetch and the reused phases of a re-render do not bring the earlier steps back.
+            tracker.on_make(&make::Event::Starting { number: 1 });
+            tracker.on_make(&make::Event::Starting { number: 3 });
+            let states: Vec<_> = tracker.view.steps.iter().map(|step| step.state).collect();
+            assert_eq!(states, [StepState::Done, StepState::Done, StepState::Done, StepState::Running]);
+        });
+    }
+
+    #[test]
+    fn nothing_to_find_and_a_video_that_is_not_there_are_refused_at_once() {
+        with_home("runner-refuse", || {
+            let (_, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            assert_eq!(Problem::of(&runner.submit(find("   ")).unwrap_err()).code, Code::BadInput);
+            let problem = Problem::of(&runner.submit(Request::More { video: "youtube-nope".into() }).unwrap_err());
+            assert_eq!(problem.code, Code::BadInput);
+        });
+    }
+
+    #[test]
+    fn a_blocked_download_ends_the_job_with_the_plain_message() {
+        with_home("runner-blocked", || {
+            std::env::set_var("CLIPKIT_SIMULATE_DOWNLOAD", "blocked");
+            let (seen, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            let view = runner.submit(find("https://www.youtube.com/watch?v=abc")).unwrap();
+            assert_eq!(view.state, JobState::Queued);
+            let ended = (0..200).find_map(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                seen.lock().unwrap().iter().rev().find_map(|event| match event {
+                    Event::Job { job } if job.state.is_finished() => Some(job.clone()),
+                    _ => None,
+                })
+            });
+            std::env::remove_var("CLIPKIT_SIMULATE_DOWNLOAD");
+            let ended = ended.expect("the job ends");
+            assert_eq!(ended.state, JobState::Failed);
+            assert_eq!(ended.problem.as_ref().map(|problem| problem.code), Some(Code::Blocked));
+            assert_eq!(ended.problem.unwrap().message, "YouTube blocked this download.");
+            // It is remembered, and does not come back as work to carry on.
+            assert!(Library::open().unwrap().unfinished_jobs().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_job_that_was_running_when_the_app_closed_is_back_in_the_line_when_it_opens() {
+        with_home("runner-resume", || {
+            let library = Library::open().unwrap();
+            let id = library.add_job("find", None, &serde_json::to_string(&find("/no/such/video.mp4")).unwrap()).unwrap();
+            library.set_job(id, JobState::Running, None, None).unwrap();
+            let (seen, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            // It is the current job as soon as the runner starts (or already over: the file is not there, so it fails at once).
+            let ended = (0..200).find_map(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                runner.job_for("none");
+                let after = Library::open().unwrap().job(id).unwrap().unwrap();
+                after.state.is_finished().then_some(after)
+            });
+            let ended = ended.expect("it was run again");
+            assert_eq!(ended.state, JobState::Failed, "{:?}", seen.lock().unwrap().len());
+            assert_eq!(ended.problem.map(|problem| problem.code), Some(Code::NotFound));
+        });
+    }
+}

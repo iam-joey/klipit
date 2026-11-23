@@ -311,7 +311,7 @@ fn run(command: Commands) -> Result<()> {
             let length = length.as_deref().map(parse_length).transpose()?;
             let categories = categories.iter().map(|name| Category::parse(name)).collect::<Result<Vec<_>>>()?;
             let (from, to) = (from.as_deref().map(parse_time).transpose()?, to.as_deref().map(parse_time).transpose()?);
-            pick(&input, &picks::Options { instruction, categories, length, count, from, to, content_type })
+            pick(&input, &picks::Options { instruction, categories, length, count, from, to, content_type, ..Default::default() })
         }
         Commands::Clips { input } => make_clips(&input),
         Commands::Captions { input, style, content_type, fps } => draw_captions(&input, style.as_deref(), content_type.as_deref(), fps),
@@ -335,12 +335,13 @@ fn run(command: Commands) -> Result<()> {
                 content_type: content_type.as_deref(),
                 layout: layout.as_deref(),
                 style: style.as_deref(),
-                sounds_on: sounds,
+                sounds_on: sounds.then_some(true),
                 mode: export::Mode::parse(&export.mode)?,
                 size: export.size.as_deref().map(Size::parse).transpose()?,
                 out: export.out.as_deref(),
                 clip: export.clip.as_deref(),
                 force: export.force,
+                ..Default::default()
             };
             make_everything(&input, &options)
         }
@@ -718,7 +719,7 @@ fn describe_export(done: &batch::Exported) -> String {
 }
 
 fn export_clips(input: &str, args: &ExportArgs) -> Result<()> {
-    let options = batch::Options { mode: export::Mode::parse(&args.mode)?, size: args.size.as_deref().map(Size::parse).transpose()?, out: args.out.as_deref(), clip: args.clip.as_deref(), force: args.force };
+    let options = batch::Options { mode: export::Mode::parse(&args.mode)?, size: args.size.as_deref().map(Size::parse).transpose()?, out: args.out.as_deref(), clip: args.clip.as_deref(), only: &[], force: args.force };
     let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
     let size = export::size::choose(&manifest.info, options.size)?;
     eprintln!("Exporting at {}. This video can be exported at {}.", size.label(), export::size::available_text(&manifest.info));
@@ -752,6 +753,7 @@ fn make_everything(input: &str, options: &make::Options) -> Result<()> {
         make::Event::Finished { number, reused, note } => println!("[{number}/{}] {}: {} {note}", make::PHASES.len(), make::PHASES[number - 1], if reused { "reused," } else { "done," }),
         make::Event::Working(text) => eprintln!("    {text}"),
         make::Event::Export(event) => show_export(&mut line, event),
+        make::Event::Video { .. } | make::Event::Progress { .. } | make::Event::Transcript(_) | make::Event::Picked { .. } => {}
     })?;
     finish_export(&made.exported)
 }
