@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use serde_json::json;
 
+use crate::adjust;
 use crate::captions;
 use crate::clips::{self, ClipFile, Cleanup, SwearMode};
 use crate::export::batch::{self, Exported};
@@ -191,7 +192,12 @@ pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn F
     on_event(Event::Starting { number: 5 });
     let reused = !picked_now && clip_files(&folder).is_ok_and(|files| files.len() >= found.best().len());
     if !reused {
-        clips::make_ranked(&home, &folder, &manifest.info, &transcript, found.best(), 1, &content_type, options.cleanup)?;
+        let made = clips::make_ranked(&home, &folder, &manifest.info, &transcript, found.best(), 1, &content_type, options.cleanup)?;
+        // New picks (another kind of video, another instruction) are a new set of clips: the last set is not kept beside it.
+        if picked_now {
+            let keep: Vec<String> = made.clips.iter().map(|clip| clip.id.clone()).collect();
+            adjust::drop_clips_except(&folder, &keep);
+        }
     }
     let files = select_clips(clip_files(&folder)?, options.clip)?;
     let mut loaded: Vec<(PathBuf, ClipFile)> = files.iter().map(|file| Ok((file.clone(), clips::load(file)?))).collect::<Result<_>>()?;

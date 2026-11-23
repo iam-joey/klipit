@@ -509,8 +509,7 @@ impl Runner {
             move |folder| {
                 // A video found again with other choices starts its clips afresh: the ones of the last time are not its clips now.
                 if adjust::remembered_find::<FindOptions>(folder).is_some_and(|before| picks_differ(&before, &options)) {
-                    let _ = std::fs::remove_dir_all(folder.join(crate::clips::CLIPS_FOLDER));
-                    let _ = std::fs::remove_dir_all(folder.join(crate::captions::CAPTIONS_FOLDER));
+                    adjust::drop_clips_except(folder, &[]);
                     if let Some(key) = folder.file_name().and_then(|name| name.to_str()) {
                         let _ = Library::open().and_then(|library| library.forget_clips(key));
                     }

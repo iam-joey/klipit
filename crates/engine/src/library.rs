@@ -264,6 +264,12 @@ impl Library {
         Ok(())
     }
 
+    /// Forgets one clip of a video.
+    pub fn forget_clip(&self, video_key: &str, id: &str) -> Result<()> {
+        self.db.execute("DELETE FROM clips WHERE video_key = ?1 AND id = ?2", params![video_key, id])?;
+        Ok(())
+    }
+
     pub fn set_preview(&self, video_key: &str, id: &str, preview: &std::path::Path, poster: Option<&std::path::Path>) -> Result<()> {
         self.db.execute(
             "UPDATE clips SET preview = ?3, poster = COALESCE(?4, poster) WHERE video_key = ?1 AND id = ?2",

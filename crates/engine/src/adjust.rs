@@ -17,6 +17,7 @@ use crate::layouts::plan::FACECAM_LAYOUT;
 use crate::layouts::run::{clip_files, confirmed_camera};
 use crate::layouts::slot;
 use crate::picks;
+use crate::results;
 use crate::problem::{Code, Problem};
 use crate::speech;
 use crate::tools;
@@ -186,6 +187,50 @@ pub fn remembered_find<T: serde::de::DeserializeOwned>(folder: &Path) -> Option<
     crate::paths::read_json(&folder.join(FIND_FILE))
 }
 
+/// Removes the clips of a video that are not in `keep`, and everything made for them in its work folder: the clip file, the caption
+/// pictures, the scans, the previews and pictures for the cards, and the records of what was made. Returns the ids removed.
+///
+/// A video found again with other picks (another kind, instruction or length) has new clips, and the old ones must not stay beside
+/// them: five picks would turn into ten clips. Only the work folder is touched; a finished video in the export folder is the
+/// person's and stays, even though the work folder holds its record.
+pub fn drop_clips_except(folder: &Path, keep: &[String]) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(folder.join(clips::CLIPS_FOLDER)) else { return Vec::new() };
+    let stale: Vec<String> = entries
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.strip_suffix(".json").map(str::to_string))
+        .filter(|id| !keep.contains(id))
+        .collect();
+    let captions = folder.join(captions::CAPTIONS_FOLDER);
+    for id in &stale {
+        let _ = std::fs::remove_file(folder.join(clips::CLIPS_FOLDER).join(format!("{id}.json")));
+        let _ = std::fs::remove_dir_all(captions.join(id));
+        let _ = std::fs::remove_file(captions.join(".clips").join(format!("{id}.json")));
+        let _ = std::fs::remove_file(folder.join(results::POSTERS_FOLDER).join(format!("{id}.jpg")));
+        // Each scan, and the facecam found in it, is named for its clip.
+        remove_named(&folder.join(crate::layouts::scan::SCANS_FOLDER), id, |_| {});
+        // A record says which file was made for the clip. A preview is in the work folder and goes with it; a finished video
+        // is somewhere else, and only the record of it goes.
+        remove_named(&folder.join(crate::export::batch::EXPORTS_FOLDER), id, |record| {
+            let made = crate::paths::read_json::<serde_json::Value>(record).and_then(|value| value["file"].as_str().map(PathBuf::from));
+            if let Some(file) = made.filter(|file| file.starts_with(folder)) {
+                let _ = std::fs::remove_file(file);
+            }
+        });
+    }
+    stale
+}
+
+/// Removes the files in `dir` named `<id>.<something>`, after `before_removing` has seen each.
+fn remove_named(dir: &Path, id: &str, before_removing: impl Fn(&Path)) {
+    let prefix = format!("{id}.");
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
+        if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(&prefix)) {
+            before_removing(&path);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// How many picks the video has that are not clips yet.
 pub fn more_available(folder: &Path) -> usize {
     let Ok(transcript) = speech::saved(folder) else { return 0 };
@@ -227,6 +272,45 @@ mod tests {
         clip.parts[0].layout = "speaker_focus".into();
         clips::save(&file, &clip).unwrap();
         (folder, file)
+    }
+
+    #[test]
+    fn clips_that_are_replaced_go_with_everything_made_for_them_but_never_the_exported_videos() {
+        let (folder, old) = folder_with_clip("adjust-drop");
+        let kept = folder.join(clips::CLIPS_FOLDER).join("2-kept.json");
+        std::fs::copy(&old, &kept).unwrap();
+        let export_folder = scratch("adjust-drop-export");
+        let finished = export_folder.join("Old clip.mp4");
+        std::fs::write(&finished, "the person's video").unwrap();
+        let preview = folder.join("previews/Old clip (preview).mp4");
+        let write = |path: PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(preview.clone(), "preview");
+        write(folder.join("exports/1-kai.preview.json"), &json!({"fingerprint": "f", "file": preview}).to_string());
+        write(folder.join("exports/1-kai.final.json"), &json!({"fingerprint": "f", "file": finished}).to_string());
+        write(folder.join("exports/2-kept.final.json"), "{}");
+        write(folder.join("captions/1-kai/0001.png"), "x");
+        write(folder.join("captions/.clips/1-kai.json"), "{}");
+        write(folder.join("captions/2-kept/0001.png"), "x");
+        write(folder.join("posters/1-kai.jpg"), "x");
+        write(folder.join("layout-scans/1-kai.json"), "{}");
+        write(folder.join("layout-scans/1-kai.facecam.json"), "{}");
+        write(folder.join("layout-scans/2-kept.json"), "{}");
+
+        assert_eq!(drop_clips_except(&folder, &["2-kept".to_string()]), vec!["1-kai".to_string()]);
+        for gone in ["clips/1-kai.json", "previews/Old clip (preview).mp4", "exports/1-kai.preview.json", "exports/1-kai.final.json", "captions/1-kai", "captions/.clips/1-kai.json", "posters/1-kai.jpg", "layout-scans/1-kai.json", "layout-scans/1-kai.facecam.json"] {
+            assert!(!folder.join(gone).exists(), "{gone} should be gone");
+        }
+        for stays in ["clips/2-kept.json", "exports/2-kept.final.json", "captions/2-kept/0001.png", "layout-scans/2-kept.json"] {
+            assert!(folder.join(stays).exists(), "{stays} should stay");
+        }
+        assert_eq!(std::fs::read_to_string(&finished).unwrap(), "the person's video", "a finished video in the export folder is never touched");
+        // Nothing to drop the second time; and asking to keep none drops the rest.
+        assert!(drop_clips_except(&folder, &["2-kept".to_string()]).is_empty());
+        assert_eq!(drop_clips_except(&folder, &[]), vec!["2-kept".to_string()]);
+        assert!(drop_clips_except(&scratch("adjust-drop-nothing"), &[]).is_empty());
     }
 
     #[test]

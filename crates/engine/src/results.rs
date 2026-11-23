@@ -28,7 +28,7 @@ use crate::speech;
 /// Clips scoring this much or more start ticked.
 pub const TICK_FROM: f64 = 7.0;
 /// The folder of a video's work folder with a picture from each clip's preview.
-const POSTERS_FOLDER: &str = "posters";
+pub(crate) const POSTERS_FOLDER: &str = "posters";
 /// Where the previews of a video's clips are made.
 pub const PREVIEWS_FOLDER: &str = "previews";
 const FRAME_FILE: &str = "facecam-frame.jpg";
@@ -117,14 +117,17 @@ pub fn folder_of(key: &str) -> PathBuf {
     paths::videos_dir().join(key)
 }
 
-/// Brings the library's list of a video's clips up to date with its clip files and the files that were made for them.
+/// Brings the library's list of a video's clips up to date with its clip files and the files that were made for them: a clip
+/// with no clip file any more (the video was found again with other picks) is forgotten.
 /// A clip is ticked when it first appears, if its score is high enough, and never again by this.
 pub fn sync_clips(key: &str, folder: &Path) -> Result<()> {
     let library = Library::open()?;
     let Ok(files) = clip_files(folder) else { return Ok(()) };
     let manifest = intake::open(folder).ok();
+    let mut ids = Vec::new();
     for file in files {
         let clip = clips::load(&file)?;
+        ids.push(clip.id.clone());
         let card = clip.scorecard.as_ref();
         library.upsert_clip(key, &clip.id, &clip.hook.lines.join(" "), card.map_or(0.0, |card| f64::from(card.total)), card.and_then(|card| card.category).map(Category::name), TICK_FROM)?;
         if let Some(preview) = batch::exported_file(folder, &clip.id, Mode::Preview, Size::default()) {
@@ -136,6 +139,9 @@ pub fn sync_clips(key: &str, folder: &Path) -> Result<()> {
                 library.set_exported(key, &clip.id, size.label(), &done)?;
             }
         }
+    }
+    for row in library.clips(key)?.into_iter().filter(|row| !ids.contains(&row.id)) {
+        library.forget_clip(key, &row.id)?;
     }
     Ok(())
 }
@@ -300,6 +306,21 @@ mod tests {
         assert!(card.exported.is_empty(), "a file that is gone is not shown as exported");
         assert_eq!(card.layout, "auto");
         assert_eq!(capitalised("first reaction"), "First reaction");
+    }
+
+    #[test]
+    fn a_clip_whose_file_is_gone_is_forgotten_when_the_clips_are_synced() {
+        with_home("results-sync", || {
+            let library = Library::open().unwrap();
+            library.upsert_video("youtube-abc", "https://youtu.be/abc", "A talk", None, (600.0, 1920, 1080)).unwrap();
+            let folder = folder_of("youtube-abc");
+            let clip = made();
+            clips::save(&folder.join(clips::CLIPS_FOLDER).join(format!("{}.json", clip.id)), &clip).unwrap();
+            library.upsert_clip("youtube-abc", "9-old-pick", "Old", 8.0, None, 7.0).unwrap();
+            sync_clips("youtube-abc", &folder).unwrap();
+            let ids: Vec<String> = library.clips("youtube-abc").unwrap().into_iter().map(|row| row.id).collect();
+            assert_eq!(ids, vec![clip.id]);
+        });
     }
 
     #[test]

@@ -258,7 +258,8 @@ scores on click, a tick (clips at 7 or above start ticked, later choices are kep
 and nothing to edit (the editor is not in this version). Filters by kind and lowest score, "Show more clips" (makes the next five of the
 picks that were not clips), and "Change the look of all clips" (layout, caption style, sounds on/off and volume) which draws and renders
 again without asking the model. **Export selected** asks for a size (only those the video can do, 1080p unless it cannot) and makes the
-finished files in the export folder from Settings, in a folder named for the video.
+finished files in the export folder from Settings, in a folder named for the video. Finding a video again with other picks (another kind of video, instruction or length) replaces its clips: the old clip files, caption
+pictures, previews and records are removed (`adjust::drop_clips_except`), never the finished videos in the export folder.
 
 **The library** (`library.rs`) is `library.db` (SQLite) in the home folder: every video (title, link, kind, state), its clips (title,
 score, ticked, preview, exported files) and every job with what was asked. A past video reopens from it and its clip files, with no new
