@@ -14,7 +14,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{clip_words, default_style, upgrade, Captions, ClipFile, Cut, CutReason, Hide, Hook, Part, Rect, Rules, Scorecard, SoundCue, Sounds, Span, Video, Zoom, VERSION};
+use super::{clip_words, default_style, upgrade, Captions, ClipFile, CueSource, Cut, CutReason, Hide, Hook, Part, Rect, Rules, Scorecard, SoundCue, Sounds, Span, Video, Zoom, VERSION};
 use crate::intake::VideoInfo;
 use crate::picks::{Category, Scores};
 use crate::problem::{Code, Problem};
@@ -257,8 +257,8 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         captions: Captions { style: clip.style.clone().unwrap_or_else(|| default_style(if gaming.is_some() { "gaming" } else { "podcast" }).into()), keywords: clip.keywords.clone() },
         zooms: clip.zooms.iter().map(|&(at, zoom)| Zoom { at, zoom }).collect(),
         sounds: match &clip.sfx {
-            Some(sfx) => Sounds { auto: sfx.auto, cues: sfx.beats.iter().map(|(at, name)| SoundCue { at: *at, name: name.clone() }).collect() },
-            None => Sounds { auto: false, cues: Vec::new() },
+            Some(sfx) => Sounds { on: false, volume: 1.0, auto: sfx.auto, cues: sfx.beats.iter().map(|(at, name)| SoundCue::new(*at, name.clone(), CueSource::Manual)).collect() },
+            None => Sounds { on: false, volume: 1.0, auto: true, cues: Vec::new() },
         },
         scorecard,
         steps: Vec::new(),
@@ -383,7 +383,7 @@ mod tests {
         assert_eq!(gaming.layout_settings["gaming"]["cap_y"], json!(838));
         let card = gaming.scorecard.as_ref().unwrap();
         assert_eq!((card.category, card.scores.unwrap().stands_alone, card.total), (Some(Category::FirstReaction), 9, 8.4));
-        assert_eq!((gaming.sounds.auto, gaming.sounds.cues.clone()), (true, vec![SoundCue { at: 15.4, name: "impact".into() }]));
+        assert_eq!((gaming.sounds.auto, gaming.sounds.cues.clone()), (true, vec![SoundCue::new(15.4, "impact", CueSource::Manual)]));
     }
 
     #[test]

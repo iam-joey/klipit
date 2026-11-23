@@ -17,6 +17,7 @@ pub mod cleanup;
 mod edit;
 pub mod prototype;
 mod settings;
+mod timeline;
 mod upgrade;
 
 use std::collections::BTreeMap;
@@ -34,6 +35,7 @@ use crate::speech::{plain, Transcript, Word};
 pub use check::check;
 pub use edit::{Change, Session, Step};
 pub use settings::{star, Rules};
+pub use timeline::Timeline;
 pub use upgrade::{upgrade, Upgrade};
 
 /// The version of the format that is written today. A file with a lower
@@ -178,17 +180,73 @@ pub struct Zoom {
     pub zoom: f64,
 }
 
+/// Who put a sound cue in the clip.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CueSource {
+    /// A person, or a clip file from before cues said where they came from. Planning the sounds again keeps these.
+    #[default]
+    Manual,
+    /// The rules put it on a picture event: the opening, a jump cut or a highlighted word.
+    Auto,
+    /// The rules put it on a punchline the model marked.
+    Tagged,
+}
+
+impl CueSource {
+    pub fn name(self) -> &'static str {
+        match self {
+            CueSource::Manual => "manual",
+            CueSource::Auto => "auto",
+            CueSource::Tagged => "tagged",
+        }
+    }
+
+    fn is_manual(&self) -> bool {
+        *self == CueSource::Manual
+    }
+}
+
+fn full_volume() -> f64 {
+    1.0
+}
+
+fn is_full(volume: &f64) -> bool {
+    *volume == 1.0
+}
+
+/// One sound on the clip: which, and when. A riser, which builds up to its moment, ends at `at`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SoundCue {
+    /// The moment it is for, in seconds of the source video.
     pub at: f64,
+    /// A sound in the sound library.
     pub name: String,
+    /// How loud this one is against the others: 1 is as the library labels it.
+    #[serde(default = "full_volume", skip_serializing_if = "is_full")]
+    pub volume: f64,
+    #[serde(default, skip_serializing_if = "CueSource::is_manual")]
+    pub by: CueSource,
+}
+
+impl SoundCue {
+    pub fn new(at: f64, name: impl Into<String>, by: CueSource) -> Self {
+        Self { at, name: name.into(), volume: 1.0, by }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sounds {
-    /// Whether the sound step may add cues of its own.
+    /// Whether the sounds go into the exported video. Off until someone has listened to the levels.
+    #[serde(default)]
+    pub on: bool,
+    /// One volume for all of them: 1 is as the library labels it.
+    #[serde(default = "full_volume")]
+    pub volume: f64,
+    /// Whether planning the sounds may add cues of its own (the opening, jump cuts, highlighted words),
+    /// besides those for the punchlines the model marked.
     pub auto: bool,
     pub cues: Vec<SoundCue>,
 }
@@ -377,7 +435,7 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
         layout_settings: BTreeMap::new(),
         captions: Captions { style: default_style(content_type).into(), keywords: pick.keywords.clone() },
         zooms: Vec::new(),
-        sounds: Sounds { auto: false, cues: Vec::new() },
+        sounds: Sounds { on: false, volume: 1.0, auto: true, cues: Vec::new() },
         scorecard: Some(Scorecard {
             category: Some(pick.category),
             scores: Some(pick.scores),

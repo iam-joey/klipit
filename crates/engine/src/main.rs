@@ -12,6 +12,7 @@ use clipkit_engine::moments;
 use clipkit_engine::paths;
 use clipkit_engine::picks::{self, Category};
 use clipkit_engine::problem::{Code, Problem};
+use clipkit_engine::sounds;
 use clipkit_engine::speech::sources::{self, Kind};
 use clipkit_engine::speech::{self, models, services};
 
@@ -124,6 +125,38 @@ enum Commands {
         #[arg(long)]
         fps: Option<u32>,
     },
+    /// Plan each clip's sound effects into its clip file (after clips), turn them on or off, and write the sound track of each clip for listening.
+    Sounds {
+        /// A video link, or the path of a video file, with its clip files already made.
+        input: String,
+        /// Only the clip whose name starts with this.
+        #[arg(long)]
+        clip: Option<String>,
+        /// Turn the sounds on for the export. They are off until you do, because the levels need listening to.
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        /// Turn the sounds off for the export.
+        #[arg(long)]
+        off: bool,
+        /// One volume for all the sounds of the clip: 1 is as the library labels them, 0 to 2.
+        #[arg(long)]
+        volume: Option<f64>,
+        /// Add one sound to a clip (with --clip), such as boom@12.5: its name and the second of the clip it plays at.
+        #[arg(long, requires = "clip")]
+        add: Option<String>,
+        /// Take away the sound with this number from a clip (with --clip), as the list shows it.
+        #[arg(long, requires = "clip")]
+        remove: Option<usize>,
+        /// Write each clip's sound track, with its sounds, into this folder to listen to.
+        #[arg(long)]
+        mix: Option<PathBuf>,
+        /// With --mix: write the voice alone, as the export is with the sounds off.
+        #[arg(long, requires = "mix")]
+        plain: bool,
+        /// With --mix: write .wav files instead of .m4a.
+        #[arg(long, requires = "mix")]
+        wav: bool,
+    },
     /// List the speech models and cloud speech services, or download or remove a model.
     Models {
         #[command(subcommand)]
@@ -215,6 +248,11 @@ fn run(command: Commands) -> Result<()> {
         }
         Commands::Clips { input } => make_clips(&input),
         Commands::Captions { input, style, content_type, fps } => draw_captions(&input, style.as_deref(), content_type.as_deref(), fps),
+        Commands::Sounds { input, clip, on, off, volume, add, remove, mix, plain, wav } => {
+            let add = add.as_deref().map(parse_sound_cue).transpose()?;
+            let on = if on { Some(true) } else if off { Some(false) } else { None };
+            make_sounds(&input, &sounds::run::Options { clip: clip.as_deref(), on, volume, add, remove, mix: mix.as_deref().map(|folder| sounds::run::MixTo { folder, plain, wav }) })
+        }
         Commands::Layouts { input, layout, content_type, quality } => plan_layouts(&input, layout.as_deref(), content_type.as_deref(), quality),
         Commands::Models { action: None, json } => list_sources(json),
         Commands::Keys { action: KeyAction::Set { service } } => {
@@ -521,6 +559,33 @@ fn draw_captions(input: &str, style: Option<&str>, content_type: Option<&str>, f
     })?;
     println!("{} clips drawn. {}", done.len(), folder.join(captions::CAPTIONS_FOLDER).display());
     Ok(())
+}
+
+fn make_sounds(input: &str, options: &sounds::run::Options) -> Result<()> {
+    let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
+    let done = sounds::run::run(&paths::home(), &folder, &manifest, options, &mut |clip| {
+        println!("{:48} sounds {}, volume {}, {} sound{}", clip.id, if clip.on { "on" } else { "off" }, clip.volume, clip.cues.len(), if clip.cues.len() == 1 { "" } else { "s" });
+        for cue in &clip.cues {
+            let at = cue.start.map_or("cut out".to_string(), |start| format!("{start:.2} s"));
+            println!("    {:>2}. {at:>9}  {:8} {}{}", cue.number, cue.name, cue.by.name(), if cue.volume == 1.0 { String::new() } else { format!("  volume {}", cue.volume) });
+        }
+        if let Some((file, mixed)) = &clip.mixed {
+            let lowered = if mixed.lowered < -0.05 { format!(", lowered {:.1} dB to hold -14", -mixed.lowered) } else { String::new() };
+            println!("    -> {}  {:.1} s, {} sounds, {:.1} LUFS, peak {:.1} dBFS{lowered}", file.display(), clip.seconds, mixed.sounds, mixed.lufs, mixed.peak);
+        }
+    })?;
+    println!("{} clips. {}", done.len(), folder.join(clips::CLIPS_FOLDER).display());
+    if options.on.is_none() && done.iter().all(|clip| !clip.on) {
+        println!("The sounds are off until you turn them on with --on (the export leaves them out). Listen first with --mix <folder>.");
+    }
+    Ok(())
+}
+
+/// "boom@12.5" -> ("boom", 12.5)
+fn parse_sound_cue(text: &str) -> Result<(String, f64)> {
+    let bad = || Problem::new(Code::BadInput, format!("\"{text}\" is not a sound and a time such as boom@12.5 or boom@1:02."));
+    let (name, seconds) = text.split_once('@').ok_or_else(bad)?;
+    Ok((name.trim().to_string(), parse_time(seconds).map_err(|_| bad())?))
 }
 
 /// "90", "1:30" or "1:02:05" -> seconds

@@ -12,4 +12,5 @@ pub mod picks;
 pub mod problem;
 pub mod process;
 pub mod secrets;
+pub mod sounds;
 pub mod speech;

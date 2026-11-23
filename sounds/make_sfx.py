@@ -2,8 +2,10 @@
 
 Usage: make_sfx.py <out_dir>
 
+The starter set is the folder sounds/sfx: these files and labels.json, which gives each its kind and loudness.
+
 Writes 48 kHz mono 16-bit WAVs, each peaking at -6 dBFS:
-  impact  short low thump for an opener or a hard cut
+  impact  (kind hit) short low thump for an opener or a hard cut
   boom    longer low hit for a punchline
   whoosh  air sweep to cover a jump cut
   pop     tiny blip for a highlighted word

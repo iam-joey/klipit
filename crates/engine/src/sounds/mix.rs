@@ -1,0 +1,313 @@
+//! Laying the sounds over the voice, at export.
+//!
+//! The voice comes first: the clip's kept parts are cut out of the source sound, joined and
+//! levelled to -14 LUFS. The sounds are placed on a track of their own, each at its label's loudness
+//! times its cue's volume times the clip's volume, and added on top, so they never turn the voice
+//! down. The sum is measured; if the sounds have pushed it above -14 LUFS it is lowered to -14, and
+//! a limiter holds the peaks under -1 dBFS so nothing clips. With the sounds off the result is the
+//! levelled voice and nothing else.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use anyhow::Result;
+
+use super::library::{Library, RATE};
+use super::place::starts;
+use crate::clips::{ClipFile, Timeline};
+use crate::intake::media::tool;
+use crate::intake::{Kind as SourceKind, Manifest};
+use crate::paths;
+use crate::problem::{Code, Problem};
+use crate::process::run;
+
+/// The loudness every clip ends at.
+pub const TARGET_LUFS: f64 = -14.0;
+/// The limiter's ceiling: -1 dBFS.
+const CEILING: f64 = 0.891;
+const LIMIT: Duration = Duration::from_secs(900);
+
+/// What was written: how many sounds are in the track and how loud it came out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mixed {
+    /// How many sounds are in it. Zero for the plain voice.
+    pub sounds: usize,
+    /// How loud the file is, measured: integrated loudness in LUFS, and the highest peak in dBFS.
+    pub lufs: f64,
+    pub peak: f64,
+    /// How far the sum was lowered to reach -14 LUFS, in dB (zero or below).
+    pub lowered: f64,
+}
+
+/// The file with the sound of the video in `folder`: the audio that was downloaded, or the video file itself.
+pub fn source_audio(folder: &Path, manifest: &Manifest) -> PathBuf {
+    match (&manifest.audio, manifest.info.kind) {
+        (Some(audio), _) => folder.join(audio),
+        (None, SourceKind::File) => PathBuf::from(&manifest.info.origin),
+        (None, SourceKind::Link) => folder.join("audio.m4a"),
+    }
+}
+
+fn ffmpeg(args: &[&str]) -> Result<String> {
+    ffmpeg_saying("error", args)
+}
+
+/// Runs ffmpeg with `level` of log, which is what it reports its measurements at ("info").
+fn ffmpeg_saying(level: &str, args: &[&str]) -> Result<String> {
+    let mut command = Command::new(tool("ffmpeg")?);
+    command.args(["-v", level, "-nostats", "-nostdin", "-y"]).args(args);
+    let output = run(&mut command, None, LIMIT)?;
+    if !output.success {
+        return Err(Problem::new(Code::Unexpected, "ffmpeg could not make the sound track.").detail(output.last_error_line()).into());
+    }
+    Ok(output.stderr)
+}
+
+fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// The voice of the clip, as `voice` in a filter graph that reads the source sound from its start at the first kept part:
+/// joined from the kept parts and then passed through `level`, a loudnorm filter.
+fn voice_filter(clip: &ClipFile, level: &str) -> String {
+    let origin = clip.kept[0].start;
+    let parts = clip.kept.len();
+    let mut graph = Vec::new();
+    if parts > 1 {
+        graph.push(format!("[0:a]asplit={parts}{}", (0..parts).map(|index| format!("[a{index}]")).collect::<String>()));
+    }
+    for (index, span) in clip.kept.iter().enumerate() {
+        let source = if parts > 1 { format!("[a{index}]") } else { "[0:a]".to_string() };
+        graph.push(format!(
+            "{source}atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,afade=t=in:d=0.01,afade=t=out:st={:.3}:d=0.012[k{index}]",
+            span.start - origin,
+            span.end - origin,
+            (span.seconds() - 0.012).max(0.0)
+        ));
+    }
+    let joined: String = (0..parts).map(|index| format!("[k{index}]")).collect();
+    graph.push(format!("{joined}concat=n={parts}:v=0:a=1,aformat=channel_layouts=stereo,{level},aresample={RATE}[voice]"));
+    graph.join(";")
+}
+
+/// Listens to the clip's voice once, as it is before levelling, and returns the loudnorm filter that levels it exactly
+/// (ffmpeg's two-pass loudnorm).
+fn leveller(clip: &ClipFile, audio: &Path, from: f64, span: f64) -> Result<String> {
+    let first = format!("loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:print_format=json");
+    let report = ffmpeg_saying("info", &["-ss", &format!("{from:.3}"), "-t", &format!("{span:.3}"), "-i", &text(audio), "-filter_complex", &voice_filter(clip, &first), "-map", "[voice]", "-f", "null", "-"])?;
+    let unheard = || Problem::new(Code::Unexpected, "The loudness of the voice could not be measured.").detail(report.lines().last().unwrap_or_default());
+    let json: serde_json::Value = report.rfind('{').zip(report.rfind('}')).and_then(|(start, end)| serde_json::from_str(report.get(start..=end)?).ok()).ok_or_else(unheard)?;
+    let field = |name: &str| json[name].as_str().ok_or_else(unheard);
+    Ok(format!(
+        "loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:measured_I={}:measured_TP={}:measured_LRA={}:measured_thresh={}:offset={}:linear=true",
+        field("input_i")?,
+        field("input_tp")?,
+        field("input_lra")?,
+        field("input_thresh")?,
+        field("target_offset")?
+    ))
+}
+
+/// The sounds of `clip` on a track as long as the clip: stereo, 32-bit float, ready to add to the voice.
+/// Returns the track and how many sounds are on it.
+fn sound_track(clip: &ClipFile, library: &Library) -> Result<(Vec<f32>, usize)> {
+    let timeline = Timeline::new(clip);
+    let frames = (clip.seconds() * f64::from(RATE)).ceil() as usize + 1;
+    let mut track = vec![0.0f32; frames * 2];
+    let mut placed = 0;
+    for cue in &clip.sounds.cues {
+        let sound = library.get(&cue.name)?;
+        let Some(start) = starts(cue, library, &timeline) else { continue };
+        let gain = (10f64.powf(sound.loudness / 20.0) * cue.volume * clip.sounds.volume) as f32;
+        let first = (start * f64::from(RATE)) as usize;
+        for (offset, sample) in sound.samples.iter().enumerate().take(frames.saturating_sub(first)) {
+            let value = sample * gain;
+            track[(first + offset) * 2] += value;
+            track[(first + offset) * 2 + 1] += value;
+        }
+        placed += 1;
+    }
+    Ok((track, placed))
+}
+
+/// A stereo WAV file of 32-bit float samples (left and right interleaved).
+fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
+    let channels: u16 = 2;
+    let bytes = (samples.len() * 4) as u32;
+    let mut file = Vec::with_capacity(samples.len() * 4 + 44);
+    file.extend_from_slice(b"RIFF");
+    file.extend_from_slice(&(36 + bytes).to_le_bytes());
+    file.extend_from_slice(b"WAVEfmt ");
+    file.extend_from_slice(&16u32.to_le_bytes());
+    file.extend_from_slice(&3u16.to_le_bytes());
+    file.extend_from_slice(&channels.to_le_bytes());
+    file.extend_from_slice(&RATE.to_le_bytes());
+    file.extend_from_slice(&(RATE * 4 * u32::from(channels)).to_le_bytes());
+    file.extend_from_slice(&(4 * channels).to_le_bytes());
+    file.extend_from_slice(&32u16.to_le_bytes());
+    file.extend_from_slice(b"data");
+    file.extend_from_slice(&bytes.to_le_bytes());
+    file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+    std::fs::write(path, file)?;
+    Ok(())
+}
+
+/// How loud a sound file is: its integrated loudness in LUFS and its highest peak in dBFS.
+pub fn loudness(file: &Path) -> Result<(f64, f64)> {
+    let report = ffmpeg_saying("info", &["-i", &text(file), "-af", "ebur128=peak=true", "-f", "null", "-"])?;
+    let after = |marker: &str, label: &str| -> Option<f64> {
+        let rest = &report[report.find(marker)?..];
+        let line = rest.lines().find(|line| line.trim_start().starts_with(label))?;
+        line.split_whitespace().nth(1)?.parse().ok()
+    };
+    match (after("Integrated loudness:", "I:"), after("True peak:", "Peak:")) {
+        (Some(lufs), Some(peak)) => Ok((lufs, peak)),
+        _ => Err(Problem::new(Code::Unexpected, "The loudness of the sound track could not be measured.").detail(report.lines().last().unwrap_or_default()).into()),
+    }
+}
+
+/// The encoder for an output file, by its extension: `.m4a` or `.wav`.
+fn encoder(out: &Path) -> Result<&'static [&'static str]> {
+    match out.extension().and_then(|extension| extension.to_str()) {
+        Some("m4a") => Ok(&["-c:a", "aac", "-b:a", "192k"]),
+        Some("wav") => Ok(&["-c:a", "pcm_s16le", "-ar", "48000"]),
+        _ => Err(Problem::new(Code::BadInput, format!("The sound track {} must be a .m4a or a .wav file.", out.display())).into()),
+    }
+}
+
+/// Writes the sound of `clip` to `out` (`.m4a` or `.wav`): its voice from `audio`, levelled, with the clip's sound
+/// cues from `library` on top. A clip with no cues in it gets the levelled voice alone.
+pub fn mix(clip: &ClipFile, library: &Library, audio: &Path, out: &Path) -> Result<Mixed> {
+    let encoder = encoder(out)?;
+    let (voice_start, span) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end - clip.kept[0].start + 0.5);
+    let (track, sounds) = sound_track(clip, library)?;
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let seconds = format!("{:.3}", clip.seconds());
+    let lowered = paths::in_scratch_dir("sounds", |dir| {
+        let (voice, sounds_wav, summed) = (dir.join("voice.wav"), dir.join("sounds.wav"), dir.join("sum.wav"));
+        let level = leveller(clip, audio, voice_start, span)?;
+        ffmpeg(&["-ss", &format!("{voice_start:.3}"), "-t", &format!("{span:.3}"), "-i", &text(audio), "-filter_complex", &voice_filter(clip, &level), "-map", "[voice]", "-c:a", "pcm_f32le", &text(&voice)])?;
+        let (input, filter, lowered) = if sounds == 0 {
+            (voice, None, 0.0)
+        } else {
+            write_wav(&sounds_wav, &track)?;
+            ffmpeg(&["-i", &text(&voice), "-i", &text(&sounds_wav), "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:normalize=0[sum]", "-map", "[sum]", "-c:a", "pcm_f32le", &text(&summed)])?;
+            // The voice is at -14, so the sum can only be louder. Bring it back to -14 rather than let the sounds push it up.
+            let lowered = (TARGET_LUFS - loudness(&summed)?.0).min(0.0);
+            (summed, Some(format!("volume={lowered:.3}dB,alimiter=limit={CEILING}:level=disabled")), lowered)
+        };
+        let mut args = vec!["-i".to_string(), text(&input), "-t".to_string(), seconds.clone()];
+        args.extend(filter.into_iter().flat_map(|filter| ["-af".to_string(), filter]));
+        args.extend(encoder.iter().map(|argument| argument.to_string()));
+        args.push(text(out));
+        ffmpeg(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
+        Ok(lowered)
+    })?;
+    let (lufs, peak) = loudness(out)?;
+    Ok(Mixed { sounds, lufs, peak, lowered })
+}
+
+/// The sound of `clip` as the export wants it: with its sounds when the clip has them turned on, otherwise the levelled voice alone.
+pub fn mix_for_export(clip: &ClipFile, library: &Library, audio: &Path, out: &Path) -> Result<Mixed> {
+    if clip.sounds.on {
+        return mix(clip, library, audio, out);
+    }
+    let mut plain = clip.clone();
+    plain.sounds.cues.clear();
+    mix(&plain, library, audio, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clips::tests::made;
+    use crate::clips::{CueSource, SoundCue, Span};
+    use crate::process::scratch;
+
+    /// Twelve seconds of "speech" at an arbitrary level: a tone that comes and goes.
+    fn voice_file(folder: &Path) -> Option<PathBuf> {
+        tool("ffmpeg").ok()?;
+        let file = folder.join("source.wav");
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=220:duration=20", "-af", "tremolo=f=3:d=0.8,volume=0.3", "-ar", "48000", &text(&file)]).ok()?;
+        Some(file)
+    }
+
+    fn clip() -> ClipFile {
+        let mut clip = made();
+        clip.kept = vec![Span { start: 1.0, end: 5.0 }, Span { start: 7.0, end: 12.0 }];
+        clip.cuts.truncate(1);
+        clip.cuts[0].earliest = 5.0;
+        clip.cuts[0].latest = 7.0;
+        clip.sounds.cues = vec![SoundCue::new(1.0, "impact", CueSource::Auto), SoundCue::new(4.8, "whoosh", CueSource::Auto), SoundCue::new(9.0, "boom", CueSource::Tagged), SoundCue::new(11.5, "riser", CueSource::Tagged)];
+        clip
+    }
+
+    #[test]
+    fn the_sounds_sit_on_a_track_at_their_labelled_levels_and_the_volume_scales_them_all() {
+        let (clip, library) = (clip(), Library::starter().unwrap());
+        let (track, placed) = sound_track(&clip, &library).unwrap();
+        assert_eq!(placed, 4);
+        let frame = |seconds: f64| (seconds * f64::from(RATE)) as usize * 2;
+        // The hit opens the clip, and its loudest point is at its label, -13 dBFS.
+        let hit_peak = track[frame(0.0)..frame(0.35)].iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        assert!((20.0 * f64::from(hit_peak).log10() + 13.0).abs() < 0.05, "{hit_peak}");
+        // The boom is at 6.0 s into the clip and the riser (1.6 s) ends on its moment, 8.5 s, so it starts at 6.9: quiet before the boom, a riser after it.
+        assert!(track[frame(4.4)..frame(5.99)].iter().all(|sample| *sample == 0.0));
+        assert!(track[frame(8.3)..frame(8.5)].iter().any(|sample| *sample != 0.0));
+        assert!(track[frame(8.51)..].iter().all(|sample| *sample == 0.0));
+        // One volume scales the whole track.
+        let mut quieter = clip.clone();
+        quieter.sounds.volume = 0.5;
+        let (half, _) = sound_track(&quieter, &library).unwrap();
+        assert!(half.iter().zip(&track).all(|(half, full)| (half * 2.0 - full).abs() < 1e-6));
+    }
+
+    #[test]
+    fn a_wav_is_written_as_float_stereo() {
+        let folder = scratch("sounds-wav");
+        let file = folder.join("x.wav");
+        write_wav(&file, &[0.5, -0.5, 0.25, -0.25]).unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        assert_eq!((&bytes[0..4], &bytes[8..12], bytes.len()), (&b"RIFF"[..], &b"WAVE"[..], 44 + 16));
+        assert_eq!(f32::from_le_bytes(bytes[44..48].try_into().unwrap()), 0.5);
+    }
+
+    #[test]
+    fn the_mix_is_at_minus_14_with_sounds_and_the_plain_voice_without_them() {
+        let folder = scratch("sounds-mix");
+        let Some(source) = voice_file(&folder) else { return };
+        let (clip, library) = (clip(), Library::starter().unwrap());
+        let plain = mix_for_export(&{ let mut off = clip.clone(); off.sounds.on = false; off }, &library, &source, &folder.join("plain.wav")).unwrap();
+        let mixed = mix(&clip, &library, &source, &folder.join("mixed.wav")).unwrap();
+        assert_eq!((plain.sounds, mixed.sounds), (0, 4));
+        assert!((plain.lufs - TARGET_LUFS).abs() < 1.0, "{plain:?}");
+        assert!((mixed.lufs - TARGET_LUFS).abs() < 1.0, "{mixed:?}");
+        assert!(mixed.peak <= -0.9, "{mixed:?}");
+        // The plain voice is the levelled voice and nothing else: the same as a mix whose cues are all cut out.
+        let mut none = clip.clone();
+        none.sounds.cues.clear();
+        mix(&none, &library, &source, &folder.join("empty.wav")).unwrap();
+        assert_eq!(std::fs::read(folder.join("plain.wav")).unwrap(), std::fs::read(folder.join("empty.wav")).unwrap());
+        assert_ne!(std::fs::read(folder.join("plain.wav")).unwrap(), std::fs::read(folder.join("mixed.wav")).unwrap());
+        // For the export, sounds that are off give the plain voice, and on give the mix.
+        let mut off = clip.clone();
+        off.sounds.on = false;
+        mix_for_export(&off, &library, &source, &folder.join("export-off.wav")).unwrap();
+        assert_eq!(std::fs::read(folder.join("export-off.wav")).unwrap(), std::fs::read(folder.join("plain.wav")).unwrap());
+        off.sounds.on = true;
+        mix_for_export(&off, &library, &source, &folder.join("export-on.wav")).unwrap();
+        assert_eq!(std::fs::read(folder.join("export-on.wav")).unwrap(), std::fs::read(folder.join("mixed.wav")).unwrap());
+    }
+
+    #[test]
+    fn an_output_that_is_not_m4a_or_wav_is_refused_and_an_unknown_sound_is_named() {
+        let (mut clip, library) = (clip(), Library::starter().unwrap());
+        assert_eq!(Problem::of(&mix(&clip, &library, Path::new("x.wav"), Path::new("out.mp3")).unwrap_err()).code, Code::BadInput);
+        clip.sounds.cues.push(SoundCue::new(2.0, "kaboom", CueSource::Manual));
+        let problem = Problem::of(&sound_track(&clip, &library).unwrap_err());
+        assert!(problem.message.contains("kaboom") && problem.fix.unwrap().contains("impact"));
+    }
+}

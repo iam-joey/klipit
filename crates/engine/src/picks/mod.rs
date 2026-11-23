@@ -30,7 +30,7 @@ use crate::problem::{Code, Problem};
 use crate::speech::Transcript;
 pub use checks::Dropped;
 use settings::{Opening, Weights};
-pub use tags::{LineKeywords, Punchline, Tag, TagKind};
+pub use tags::{norm, LineKeywords, Punchline, Tag, TagKind};
 
 pub const PICKS_FILE: &str = "picks.json";
 const KIND_FILE: &str = "pick-type.json";

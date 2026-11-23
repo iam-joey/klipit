@@ -1,0 +1,11 @@
+{
+  "min_gap": 0.6,
+  "opening": { "sound": "hit" },
+  "jump_cut": { "sound": "whoosh", "lead": 0.2 },
+  "highlight": { "sound": "pop", "every": 3 },
+  "punchline": {
+    "sound": { "punchline": "boom", "bust": "fail", "reveal": "ding" },
+    "edge": "last_word"
+  },
+  "riser": { "sound": "riser", "before": ["punchline"], "moment_score_at_least": 8, "first_only": true }
+}
