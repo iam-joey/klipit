@@ -1,0 +1,234 @@
+// A clip's captions and hook title, ready to draw at any moment of the clip.
+
+import * as block from './block.ts';
+import type { Canvas2D } from './canvas.ts';
+import { CANVAS, type ClipFile, type Rect, type Zones } from './clipfile.ts';
+import { groupWords, type Group } from './group.ts';
+import { Problem } from './problem.ts';
+import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
+import { captionWords, timeline } from './timeline.ts';
+
+export interface SceneOptions {
+  /** Frames per second of the picture the text goes over: text appears and changes on these. */
+  fps?: number;
+  /** Use this style (by name) instead of the one the clip file names. */
+  style?: string;
+}
+
+/** Something on screen from `start` to `end` (seconds of the clip), and where it may sit. */
+export interface Shown {
+  kind: 'caption' | 'title';
+  start: number;
+  end: number;
+  /** The words as they are written on screen. */
+  text: string;
+  words: string[];
+  zone: Rect;
+  /** The part of the clip (its layout) it is in. */
+  part: number;
+}
+
+export interface Scene {
+  style: Style;
+  fps: number;
+  /** Seconds of the clip. */
+  duration: number;
+  /** The groups of caption words and the pieces of the title, in the order they appear. */
+  shown: Shown[];
+  /** Says what is on screen at `t` and how: equal for two moments exactly when their pictures are. `''` when nothing is. */
+  keyAt(t: number): string;
+  /** Clears `ctx` and draws what is on screen at `t` (seconds of the clip). */
+  draw(ctx: Canvas2D, t: number): void;
+  /** The stretches of the clip in which the picture does not change, as `[start, end)`, in order. */
+  changes(): { start: number; end: number; key: string }[];
+}
+
+/** Floating point noise in times that sit on the frame grid. */
+const EPS = 1e-6;
+
+/** How a thing looks at one moment: its scale (the pop) and, for each word, 0 hidden, 1 coming in, 2 there. */
+interface View {
+  scale: number;
+  steps: number[];
+}
+
+interface Item {
+  shown: Shown;
+  state(t: number): { key: string; view: View };
+  paint(ctx: Canvas2D, view: View): void;
+}
+
+const norm = (text: string) => [...text.toLowerCase()].filter((ch) => /[\p{L}\p{N}%]/u.test(ch)).join('');
+
+/** The scale of a pop `after` seconds since the text came on. */
+function popScale(pop: Pop | null, after: number): number {
+  let scale = 1;
+  if (pop) for (const [at, to] of pop) if (at <= after + EPS) scale = to;
+  return scale;
+}
+
+function zonesOf(clip: ClipFile, part: number): Zones {
+  const layout = clip.parts[part]?.layout ?? 'auto';
+  const zones = clip.layout_settings[layout]?.safe_zones;
+  if (!zones) {
+    throw new Problem('no_layouts', `The clip ${clip.id} has no room planned for its captions: its layout "${layout}" has no safe zones.`, {
+      fix: 'Plan the layouts first.',
+      subject: clip.id,
+    });
+  }
+  return zones;
+}
+
+const lookOf = (style: CaptionStyle | TitleStyle): block.Look => ({
+  outline: style.outline,
+  shadow: style.shadow,
+  box: style.box,
+  glow: style.glow,
+  lineGap: style.lineGap,
+});
+
+/**
+ * Text that is laid out the first time it is drawn: wrapped to its zone, shrunk if it is still too
+ * big for the zone, and placed in it as the style says (0 at the top, 1 at the bottom).
+ */
+function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run[][], look: block.Look) {
+  let made: { laid: block.Laid; scale: number; cy: number } | null = null;
+  return {
+    paint(ctx: Canvas2D, scale: number, opacity: (index: number) => number) {
+      if (!made) {
+        const laid = block.layout(ctx, paragraphs, look, wrap ? zone.width - 2 * block.reachOf(look) : null);
+        const ink = block.inkSize(laid);
+        const fit = Math.min(1, zone.width / ink.width, zone.height / ink.height);
+        made = { laid, scale: fit, cy: zone.y + anchor * (zone.height - ink.height * fit) + (ink.height * fit) / 2 };
+      }
+      block.draw(ctx, made.laid, look, zone.x + zone.width / 2, made.cy, made.scale * scale, opacity);
+    },
+  };
+}
+
+type Snap = (seconds: number) => number;
+type Bounds = { start: number; end: number }[];
+
+function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap): Item[] {
+  const keywords = new Set(clip.captions.keywords.map(norm));
+  return groups.map((group) => {
+    const zone = zonesOf(clip, group.part).captions;
+    const keyword = style.keyword && group.words.findIndex((word) => keywords.has(norm(word.text)));
+    const texts = group.words.map((word) => (style.case === 'upper' ? word.text.toUpperCase() : word.text));
+    const runs: block.Run[] = texts.map((text, index) => {
+      const special = style.keyword !== null && index === keyword;
+      return {
+        text,
+        font: (special && style.keyword?.font) || style.font,
+        size: (special && style.keyword?.size) || style.size,
+        colour: special && style.keyword ? style.keyword.colour : (group.speaker && style.speakerColours?.[group.speaker]) || style.colour,
+        glows: style.glow !== null && (style.glow.words === 'all' || special),
+      };
+    });
+    // A keyword on a line of its own splits the group into lines: its own, and those of the words around it.
+    const paragraphs: block.Run[][] = [];
+    for (const [index, run] of runs.entries()) {
+      const own = style.keyword?.ownLine === true && index === keyword;
+      const last = paragraphs[paragraphs.length - 1];
+      const lastIsOwn = style.keyword?.ownLine === true && index - 1 === keyword;
+      if (last && !own && !lastIsOwn) last.push(run);
+      else paragraphs.push([run]);
+    }
+    const reveal = group.words.map((word, index) => (index === 0 ? 0 : snap(word.start) - group.start));
+    const text = placed(zone, style.anchor, style.wrap, paragraphs, lookOf(style));
+    const id = `c${group.words[0]!.start.toFixed(3)}`;
+    return {
+      shown: { kind: 'caption', start: group.start, end: group.end, text: texts.join(' '), words: texts, zone, part: group.part },
+      state(t) {
+        const after = t - group.start;
+        const steps = style.reveal
+          ? reveal.map((at) => (after < at - EPS ? 0 : after < at + style.reveal!.seconds - EPS ? 1 : 2))
+          : reveal.map(() => 2);
+        const scale = popScale(style.pop, after);
+        return { key: `${id}|${scale}|${steps.join('')}`, view: { scale, steps } };
+      },
+      paint: (ctx, view) => text.paint(ctx, view.scale, (index) => [0, style.reveal?.dim ?? 1, 1][view.steps[index] ?? 2]!),
+    };
+  });
+}
+
+function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: number, snap: Snap): Item[] {
+  const lines = clip.hook.lines.map((line) => line.split(/\s+/).filter(Boolean));
+  const words = lines.flat();
+  if (words.length === 0) return [];
+  const highlighted = new Set(clip.hook.highlight);
+  const start = snap(style.start);
+  const end = Math.min(duration, snap(style.until));
+  const items: Item[] = [];
+  for (const [part, bounds] of parts.entries()) {
+    const from = Math.max(start, bounds.start);
+    const to = Math.min(end, bounds.end);
+    if (to - from <= EPS) continue;
+    const zone = zonesOf(clip, part).title;
+    let counter = 0;
+    const paragraphs = lines.map((line) =>
+      line.map((word): block.Run => {
+        const lit = highlighted.has(counter++);
+        return {
+          text: style.case === 'upper' ? word.toUpperCase() : word,
+          font: style.font,
+          size: style.size,
+          colour: (lit && style.highlight) || style.colour,
+          glows: style.glow !== null && (style.glow.words === 'all' || lit),
+        };
+      }),
+    );
+    const text = placed(zone, style.anchor, true, paragraphs, lookOf(style));
+    items.push({
+      shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
+      state(t) {
+        const scale = popScale(style.pop, t - start);
+        return { key: `t${part}|${scale}`, view: { scale, steps: [] } };
+      },
+      paint: (ctx, view) => text.paint(ctx, view.scale, () => 1),
+    });
+  }
+  return items;
+}
+
+export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOptions = {}): Scene {
+  const style = styles.get(options.style ?? clip.captions.style);
+  const fps = options.fps ?? 30;
+  const snap: Snap = (seconds) => Math.round(seconds * fps) / fps;
+  const time = timeline(clip.kept);
+  const parts: Bounds = clip.parts.map((part, index) => ({
+    start: time.outTime(part.start),
+    end: index + 1 < clip.parts.length ? time.outTime(clip.parts[index + 1]!.start) : time.duration,
+  }));
+  const groups = groupWords(captionWords(clip), style.caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
+
+  const items = [...captionItems(clip, style.caption, groups, snap), ...titleItems(clip, style.title, parts, time.duration, snap)];
+  const visible = (t: number) => items.filter((item) => item.shown.start - EPS <= t && t < item.shown.end - EPS);
+
+  const scene: Scene = {
+    style,
+    fps,
+    duration: time.duration,
+    shown: items.map((item) => item.shown),
+    keyAt: (t) =>
+      visible(t)
+        .map((item) => item.state(t).key)
+        .join(';'),
+    draw(ctx, t) {
+      ctx.clearRect(0, 0, CANVAS.width, CANVAS.height);
+      for (const item of visible(t)) item.paint(ctx, item.state(t).view);
+    },
+    changes() {
+      const out: { start: number; end: number; key: string }[] = [];
+      const count = Math.ceil(time.duration * fps - EPS);
+      for (let frame = 0; frame < count; frame++) {
+        const key = scene.keyAt(frame / fps);
+        const last = out[out.length - 1];
+        if (last && last.key === key) last.end = (frame + 1) / fps;
+        else out.push({ start: frame / fps, end: (frame + 1) / fps, key });
+      }
+      return out;
+    },
+  };
+  return scene;
+}

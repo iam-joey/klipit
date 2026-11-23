@@ -8,10 +8,10 @@
 
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Code {
     /// The video site refused the download, taking it for a robot.
@@ -54,14 +54,17 @@ pub enum Code {
     NoPicks,
     /// Something the person typed or chose cannot be used.
     BadInput,
+    /// Captions were asked for before the clips have layouts, so there is nowhere planned to put the text.
+    NoLayouts,
     /// A gaming clip has no streamer camera that could be found cleanly, so the
     /// person has to say where it is.
     NoFacecam,
-    /// Anything else. The message says what is known.
+    /// Anything else. The message says what is known. A code this engine does not know reads as this too.
+    #[serde(other)]
     Unexpected,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
     pub code: Code,
     /// What went wrong, in one plain sentence.

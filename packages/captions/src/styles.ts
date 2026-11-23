@@ -1,0 +1,178 @@
+// Caption styles are data: one JSON file each (styles/*.json). A new style is a new file.
+
+import { isObject } from './clipfile.ts';
+import { Problem } from './problem.ts';
+
+export interface Outline { width: number; colour: string }
+export interface Shadow { dx: number; dy: number; blur: number; colour: string }
+export interface Box { colour: string; padX: number; padY: number; radius: number }
+/** `blur` is the spread of the halo in pixels; `words` says which words glow. */
+export interface Glow { blur: number; words: 'all' | 'keyword' }
+/** Scale steps of the pop: `[seconds after the text appears, scale]`. */
+export type Pop = [number, number][];
+
+interface Text {
+  font: string;
+  size: number;
+  case: 'none' | 'upper';
+  colour: string;
+  outline: Outline | null;
+  shadow: Shadow | null;
+  box: Box | null;
+  glow: Glow | null;
+  lineGap: number;
+  /** Where the block sits in its zone: 0 at the top, 1 at the bottom. */
+  anchor: number;
+  pop: Pop | null;
+}
+
+export interface Keyword {
+  colour: string;
+  /** Another font or size for the keyword, or null for the style's own. */
+  font: string | null;
+  size: number | null;
+  /** The keyword goes on a line of its own. */
+  ownLine: boolean;
+}
+
+export interface CaptionStyle extends Text {
+  /** Colour by who is talking (`left`, `right`), or null for the style's colour. */
+  speakerColours: Record<string, string> | null;
+  keyword: Keyword | null;
+  /** A group has at most this many words and characters, and a pause longer than `pause` seconds ends it. */
+  words: number;
+  chars: number;
+  pause: number;
+  /** Wrap to the zone's width, otherwise a line that is too wide is shrunk to fit. */
+  wrap: boolean;
+  /** Words appear one by one: not yet said ones are hidden, the one being said starts at `dim` opacity for `seconds`. */
+  reveal: { dim: number; seconds: number } | null;
+}
+
+export interface TitleStyle extends Text {
+  /** The colour of highlighted words, or null for the style's colour. */
+  highlight: string | null;
+  /** The title is on screen from `start` until `until`, in seconds of the clip. */
+  start: number;
+  until: number;
+}
+
+export interface Style {
+  name: string;
+  aliases: string[];
+  caption: CaptionStyle;
+  title: TitleStyle;
+}
+
+// ---------------------------------------------------------------- checking ---
+
+/** Throws when `value` is wrong. `path` says where in the file, `source` which file. */
+type Rule = (value: unknown, path: string, source: string) => void;
+
+const fail = (path: string, wanted: string, source: string): never => {
+  throw new Problem('bad_input', `The caption style ${source} is not right: "${path}" should be ${wanted}.`, {
+    fix: 'Fix the file, or delete it to use the built-in styles.',
+  });
+};
+const num = (min?: number, max?: number): Rule => (value, path, source) => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || (min !== undefined && value < min) || (max !== undefined && value > max)) {
+    fail(path, min !== undefined && max !== undefined ? `a number from ${min} to ${max}` : 'a number', source);
+  }
+};
+const str: Rule = (value, path, source) => {
+  if (typeof value !== 'string' || value === '') fail(path, 'text', source);
+};
+const colour: Rule = (value, path, source) => {
+  if (typeof value !== 'string' || !/^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(value)) fail(path, 'a colour such as #ffe23d', source);
+};
+const bool: Rule = (value, path, source) => {
+  if (typeof value !== 'boolean') fail(path, 'true or false', source);
+};
+const oneOf = (...options: string[]): Rule => (value, path, source) => {
+  if (!options.includes(value as string)) fail(path, `one of ${options.join(', ')}`, source);
+};
+const orNull = (rule: Rule): Rule => (value, path, source) => {
+  if (value !== null) rule(value, path, source);
+};
+const list = (rule: Rule): Rule => (value, path, source) => {
+  if (!Array.isArray(value)) return fail(path, 'a list', source);
+  value.forEach((item, index) => rule(item, `${path}[${index}]`, source));
+};
+const step: Rule = (value, path, source) => {
+  if (!Array.isArray(value) || value.length !== 2) return fail(path, 'a pair [seconds, scale]', source);
+  num(0)(value[0], path, source);
+  num(0.1, 3)(value[1], path, source);
+};
+const colours: Rule = (value, path, source) => {
+  if (!isObject(value)) return fail(path, 'a list of colours by name', source);
+  for (const [key, one] of Object.entries(value)) colour(one, `${path}.${key}`, source);
+};
+const shape = (fields: Record<string, Rule>): Rule => (value, path, source) => {
+  if (!isObject(value)) return fail(path, 'an object', source);
+  for (const key of Object.keys(value)) if (!(key in fields)) fail(`${path}.${key}`, 'a name this style knows', source);
+  for (const [key, rule] of Object.entries(fields)) {
+    if (!(key in value)) fail(`${path}.${key}`, 'there', source);
+    rule(value[key], `${path}.${key}`, source);
+  }
+};
+
+const text = {
+  font: str,
+  size: num(1),
+  case: oneOf('none', 'upper'),
+  colour,
+  outline: orNull(shape({ width: num(0), colour })),
+  shadow: orNull(shape({ dx: num(), dy: num(), blur: num(0), colour })),
+  box: orNull(shape({ colour, padX: num(0), padY: num(0), radius: num(0) })),
+  glow: orNull(shape({ blur: num(0), words: oneOf('all', 'keyword') })),
+  lineGap: num(),
+  anchor: num(0, 1),
+  pop: orNull(list(step)),
+};
+const rules = shape({
+  name: str,
+  aliases: list(str),
+  caption: shape({
+    ...text,
+    speakerColours: orNull(colours),
+    keyword: orNull(shape({ colour, font: orNull(str), size: orNull(num(1)), ownLine: bool })),
+    words: num(1),
+    chars: num(1),
+    pause: num(0),
+    wrap: bool,
+    reveal: orNull(shape({ dim: num(0, 1), seconds: num(0) })),
+  }),
+  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }),
+});
+
+/** A style from parsed JSON, checked. `source` names the file, for the message. */
+export function parseStyle(value: unknown, source: string): Style {
+  rules(value, 'style', source);
+  return value as Style;
+}
+
+/** Styles by name; an old name works as an alias of the style that replaced it. */
+export class StyleSet {
+  private readonly byName = new Map<string, Style>();
+
+  constructor(styles: Style[]) {
+    for (const style of styles) this.add(style);
+  }
+
+  /** Adds a style, replacing any with the same name. */
+  add(style: Style): void {
+    this.byName.set(style.name, style);
+  }
+
+  names(): string[] {
+    return [...this.byName.keys()];
+  }
+
+  get(name: string): Style {
+    const found = this.byName.get(name) ?? [...this.byName.values()].find((style) => style.aliases.includes(name));
+    if (!found) {
+      throw new Problem('bad_input', `"${name}" is not a caption style.`, { fix: `Use one of: ${this.names().join(', ')}.` });
+    }
+    return found;
+  }
+}

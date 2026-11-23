@@ -1,0 +1,213 @@
+// A block of text: laid out in lines, then drawn with the outline, shadow, box and glow of a style.
+
+import type { Canvas2D } from './canvas.ts';
+import type { Box, Glow, Outline, Shadow } from './styles.ts';
+
+/** A piece of a line in one font and colour: a word. */
+export interface Run {
+  text: string;
+  font: string;
+  size: number;
+  colour: string;
+  /** Whether the glow of the block applies to this word. */
+  glows: boolean;
+}
+
+/** How the whole block is dressed. */
+export interface Look {
+  outline: Outline | null;
+  shadow: Shadow | null;
+  box: Box | null;
+  glow: Glow | null;
+  lineGap: number;
+}
+
+interface Placed {
+  run: Run;
+  /** Where the word starts on its line, and the index of the run in the block, for per-word opacity. */
+  x: number;
+  index: number;
+  advance: number;
+}
+
+interface Line {
+  placed: Placed[];
+  width: number;
+  ascent: number;
+  descent: number;
+}
+
+export interface Laid {
+  lines: Line[];
+  /** The size of the text itself, with the box padding but without the outline's reach. */
+  width: number;
+  height: number;
+  /** The reach of the outline and glow beyond that. */
+  reach: number;
+}
+
+/** How far the outline and glow reach beyond the text. */
+export const reachOf = (look: Look): number => (look.outline?.width ?? 0) + (look.glow ? look.glow.blur * 2 : 0);
+
+export const fontOf = (run: Pick<Run, 'font' | 'size'>): string => `${run.size}px "${run.font}"`;
+
+const spaces = new WeakMap<Canvas2D, Map<string, number>>();
+
+/** The width of a space in a run's font. */
+function space(ctx: Canvas2D, run: Run): number {
+  let known = spaces.get(ctx);
+  if (!known) spaces.set(ctx, (known = new Map()));
+  const key = fontOf(run);
+  let width = known.get(key);
+  if (width === undefined) {
+    ctx.font = key;
+    width = ctx.measureText('a a').width - ctx.measureText('aa').width;
+    known.set(key, width);
+  }
+  return width;
+}
+
+/** The lines of a paragraph, broken at spaces so that none is wider than `maxWidth`. */
+function wrap(ctx: Canvas2D, line: Run[], maxWidth: number): Run[][] {
+  const lines: Run[][] = [];
+  let current: Run[] = [];
+  let width = 0;
+  for (const run of line) {
+    ctx.font = fontOf(run);
+    const advance = ctx.measureText(run.text).width;
+    const gap = current.length ? space(ctx, current[current.length - 1]!) : 0;
+    if (current.length && width + gap + advance > maxWidth) {
+      lines.push(current);
+      current = [];
+      width = 0;
+    }
+    width += (current.length ? gap : 0) + advance;
+    current.push(run);
+  }
+  if (current.length) lines.push(current);
+  return lines;
+}
+
+/**
+ * Measures `paragraphs` (each a line of runs) and breaks them to `maxWidth` when it is given.
+ * Runs are numbered in reading order, so that a word's opacity can be given by its number.
+ */
+export function layout(ctx: Canvas2D, paragraphs: Run[][], look: Look, maxWidth: number | null): Laid {
+  const padX = look.box?.padX ?? 0;
+  const padY = look.box?.padY ?? 0;
+  const lines: Line[] = [];
+  let index = 0;
+  for (const paragraph of paragraphs) {
+    for (const runs of maxWidth === null ? [paragraph] : wrap(ctx, paragraph, maxWidth - 2 * padX)) {
+      let x = 0;
+      let ascent = 0;
+      let descent = 0;
+      const placed: Placed[] = [];
+      for (const [position, run] of runs.entries()) {
+        ctx.font = fontOf(run);
+        const measured = ctx.measureText(run.text);
+        const advance = measured.width + (position < runs.length - 1 ? space(ctx, run) : 0);
+        placed.push({ run, x, index: index++, advance });
+        x += advance;
+        ascent = Math.max(ascent, measured.fontBoundingBoxAscent);
+        descent = Math.max(descent, measured.fontBoundingBoxDescent);
+      }
+      lines.push({ placed, width: x, ascent, descent });
+    }
+  }
+  const width = Math.max(...lines.map((line) => line.width)) + 2 * padX;
+  const height = lines.reduce((sum, line) => sum + line.ascent + line.descent + 2 * padY, 0) + look.lineGap * (lines.length - 1);
+  return { lines, width, height, reach: reachOf(look) };
+}
+
+/** The width and height of the block with the outline and glow, which is the room it needs. */
+export const inkSize = (laid: Laid): { width: number; height: number } => ({
+  width: laid.width + 2 * laid.reach,
+  height: laid.height + 2 * laid.reach,
+});
+
+/**
+ * Draws the block with its middle at (`cx`, `cy`), `scale` times its size. `opacity(i)` is the
+ * opacity of the i-th word (0 hides it, but it keeps its place).
+ */
+export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: number, scale: number, opacity: (index: number) => number): void {
+  const padX = look.box?.padX ?? 0;
+  const padY = look.box?.padY ?? 0;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.translate(-laid.width / 2, -laid.height / 2);
+  ctx.lineJoin = 'round';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+
+  const baselines: number[] = [];
+  let top = 0;
+  for (const line of laid.lines) {
+    baselines.push(top + padY + line.ascent);
+    if (look.box) {
+      ctx.fillStyle = look.box.colour;
+      ctx.beginPath();
+      ctx.roundRect((laid.width - line.width) / 2 - padX, top, line.width + 2 * padX, line.ascent + line.descent + 2 * padY, look.box.radius);
+      ctx.fill();
+    }
+    top += line.ascent + line.descent + 2 * padY + look.lineGap;
+  }
+
+  const eachWord = (paint: (placed: Placed, x: number, y: number, alpha: number) => void) => {
+    for (const [row, line] of laid.lines.entries()) {
+      const left = (laid.width - line.width) / 2;
+      for (const placed of line.placed) {
+        const alpha = opacity(placed.index);
+        if (alpha <= 0) continue;
+        ctx.font = fontOf(placed.run);
+        paint(placed, left + placed.x, baselines[row]!, alpha);
+      }
+    }
+  };
+  const stroked = (placed: Placed, x: number, y: number) => {
+    if (!look.outline) return;
+    ctx.lineWidth = 2 * look.outline.width;
+    ctx.strokeStyle = look.outline.colour;
+    ctx.strokeText(placed.run.text, x, y);
+  };
+
+  // The glow comes first, so that the word is drawn over its own halo; the shadow goes under everything.
+  if (look.shadow && !look.box) {
+    const { dx, dy, blur, colour } = look.shadow;
+    eachWord((placed, x, y, alpha) => {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.shadowColor = colour;
+      ctx.shadowBlur = blur;
+      ctx.shadowOffsetX = dx;
+      ctx.shadowOffsetY = dy;
+      ctx.fillStyle = look.outline?.colour ?? '#000000';
+      stroked(placed, x, y);
+      // Under a thin outline the word's own body casts the shadow too.
+      if ((look.outline?.width ?? 0) < 3) ctx.fillText(placed.run.text, x, y);
+      ctx.restore();
+    });
+  }
+  if (look.glow) {
+    const glow = look.glow;
+    eachWord((placed, x, y, alpha) => {
+      if (!placed.run.glows) return;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.shadowColor = placed.run.colour;
+      ctx.shadowBlur = glow.blur * 2;
+      ctx.fillStyle = placed.run.colour;
+      ctx.fillText(placed.run.text, x, y);
+      ctx.fillText(placed.run.text, x, y);
+      ctx.restore();
+    });
+  }
+  eachWord((placed, x, y, alpha) => {
+    ctx.globalAlpha = alpha;
+    stroked(placed, x, y);
+    ctx.fillStyle = placed.run.colour;
+    ctx.fillText(placed.run.text, x, y);
+  });
+  ctx.restore();
+}

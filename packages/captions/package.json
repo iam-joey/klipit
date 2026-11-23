@@ -1,0 +1,29 @@
+{
+  "name": "@clipkit/captions",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Draws a clip's captions and hook title on a transparent Canvas2D, the same way in the editor's preview and in the export.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./browser": "./src/browser.ts",
+    "./node": "./src/node.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/build-assets.mjs",
+    "check": "tsc --noEmit",
+    "test": "node --test test/",
+    "dev": "npm run build && node scripts/dev-server.mjs",
+    "compare:browser": "npm run build && node scripts/compare-browser.mjs",
+    "compare:prototype": "node scripts/compare-prototype.mjs",
+    "sheet": "node scripts/sheet.mjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "puppeteer-core": "^25.18.1",
+    "typescript": "^5.9.3"
+  }
+}

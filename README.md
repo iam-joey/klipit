@@ -9,6 +9,7 @@ working names.
 | Folder | What it holds |
 |---|---|
 | `crates/engine` | The back end, in Rust. Builds the `clipkit` command. |
+| `packages/captions` | The caption library, in TypeScript: draws captions and hook titles for the editor's preview and for the export. |
 | `prototype` | The Python prototype the engine is being ported from. Reference only. |
 | `examples` | Clip files produced by the prototype on four test videos. |
 | `models` | The YuNet face model (MIT licence, from OpenCV Zoo). |
@@ -27,6 +28,7 @@ cargo build --release
 ./target/release/clipkit moments <link or file> --type gaming   # the parts worth reading closely (after transcribe)
 ./target/release/clipkit clips <link or file>        # a clip file for each best pick (after picking)
 ./target/release/clipkit layouts <link or file>      # crops, safe zones and zooms in each clip file (after clips)
+./target/release/clipkit captions <link or file>     # caption pictures and times for each clip (after layouts)
 ./target/release/clipkit keys set deepgram           # save your own cloud speech key
 ./target/release/clipkit transcribe <link or file> --model deepgram
 ```
@@ -60,5 +62,17 @@ for every clip. The numbers (enlargement limits, zoom, face sizes, speaker rules
 `crates/engine/src/layouts/settings.json`; a file named `layout-settings.json` in `CLIPKIT_HOME` replaces it.
 `cargo test --release --test ground_truth -- --ignored --nocapture` checks the layouts against the test
 videos' hand-measured boxes and speakers (needs them in `CLIPKIT_HOME`).
+
+`captions` draws each clip's captions and hook title (the style in its clip file: `speaker_colour`,
+`plain`, `bold`, `minimal` or `glow`) as a transparent 1080 x 1920 picture for each time the text changes, plus a
+list of when each is on screen, into the video's `captions/<clip>` folder. `clips` starts a podcast clip in
+`speaker_colour` and a gaming clip in `bold`; `--style` draws every clip in another style. The drawing is
+the TypeScript library in `packages/captions`, which the editor's live preview will use too; run `npm install`
+there once, and the engine runs it with Node (`brew install node`). `CLIPKIT_CAPTIONS` points the engine at
+another copy of it. Your own styles go in `caption-styles` in `CLIPKIT_HOME`, one JSON file each (see
+`packages/captions/README.md`). Layouts have to be planned first: the title and captions go in the safe zones
+`layouts` wrote.
+
+The captions library's tests: `cd packages/captions && npm install && npm test`.
 
 The prototype's own tests: `cd prototype && uv run pytest`.

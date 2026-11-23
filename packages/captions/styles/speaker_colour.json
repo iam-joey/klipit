@@ -1,0 +1,40 @@
+{
+  "name": "speaker_colour",
+  "aliases": [],
+  "caption": {
+    "font": "Nunito Sans ExtraBold",
+    "size": 73,
+    "case": "none",
+    "colour": "#ffffff",
+    "speakerColours": { "left": "#ffffff", "right": "#ffe23d" },
+    "keyword": null,
+    "outline": { "width": 7, "colour": "#000000" },
+    "shadow": { "dx": 3, "dy": 5, "blur": 10, "colour": "rgba(0,0,0,0.75)" },
+    "box": null,
+    "glow": null,
+    "lineGap": 8,
+    "words": 4,
+    "chars": 22,
+    "pause": 0.5,
+    "wrap": true,
+    "anchor": 0.5,
+    "pop": [[0, 0.86], [0.03, 1.04], [0.065, 1]],
+    "reveal": null
+  },
+  "title": {
+    "font": "Nunito Sans ExtraBold",
+    "size": 64,
+    "case": "none",
+    "colour": "#0e0e12",
+    "highlight": "#e11d2e",
+    "outline": null,
+    "shadow": null,
+    "box": { "colour": "#ffffff", "padX": 26, "padY": 12, "radius": 22 },
+    "glow": null,
+    "lineGap": -4,
+    "start": 0.12,
+    "until": 4,
+    "anchor": 1,
+    "pop": [[0, 0.86], [0.03, 1.04], [0.065, 1]]
+  }
+}

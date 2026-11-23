@@ -1,0 +1,119 @@
+// The headless side, for export: fonts and styles from disk, and one transparent PNG for each time
+// the text on screen changes. Runs on @napi-rs/canvas (Skia), which draws closest to a browser.
+
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
+import { CANVAS, readClipFile, type ClipFile } from './clipfile.ts';
+import { Problem } from './problem.ts';
+import { createScene, type SceneOptions } from './scene.ts';
+import { parseStyle, StyleSet } from './styles.ts';
+
+const here = join(fileURLToPath(import.meta.url), '..', '..');
+export const FONTS_DIR = join(here, 'fonts');
+export const STYLES_DIR = join(here, 'styles');
+
+/** Makes the bundled fonts known to the canvas, under the names style files use. */
+export function registerFonts(dir = FONTS_DIR): void {
+  const fonts: Record<string, string> = JSON.parse(readFileSync(join(dir, 'fonts.json'), 'utf8'));
+  for (const [family, file] of Object.entries(fonts)) {
+    if (!GlobalFonts.registerFromPath(join(dir, file), family)) {
+      throw new Problem('bad_file', `The font file ${join(dir, file)} could not be loaded.`, { fix: 'Put back the font from a fresh copy of Clipkit.' });
+    }
+  }
+}
+
+/** The styles in `dirs`, one JSON file each. A later folder adds styles to the earlier ones, or replaces those of the same name. */
+export function loadStyles(...dirs: string[]): StyleSet {
+  const set = new StyleSet([]);
+  for (const dir of dirs) {
+    let files: string[];
+    try {
+      files = readdirSync(dir).filter((file) => file.endsWith('.json')).sort();
+    } catch {
+      continue; // a folder of one's own styles need not exist
+    }
+    for (const file of files) {
+      const path = join(dir, file);
+      let json: unknown;
+      try {
+        json = JSON.parse(readFileSync(path, 'utf8'));
+      } catch (error) {
+        throw new Problem('bad_input', `The caption style ${path} could not be read.`, { fix: 'Fix the file, or delete it to use the built-in styles.', detail: String(error) });
+      }
+      set.add(parseStyle(json, path));
+    }
+  }
+  return set;
+}
+
+/** The clip file at `path`, checked; a file that cannot be read or is not JSON is a plain problem. */
+export function readClipFileAt(path: string): ClipFile {
+  const where = `The clip file ${resolve(path)}`;
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    const unreadable = !(error instanceof SyntaxError);
+    throw new Problem('bad_file', `${where} ${unreadable ? 'could not be read' : 'is not valid JSON'}.`, { detail: String(error) });
+  }
+  return readClipFile(json, where);
+}
+
+export interface Frame {
+  /** On screen from `start` to `end`, seconds of the clip. */
+  start: number;
+  end: number;
+  /** The image, or the shared transparent one when nothing is on screen. */
+  file: string;
+}
+
+export interface Rendered {
+  clip: string;
+  style: string;
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  /** Pictures with text in them (the transparent one is not counted). */
+  images: number;
+  frames: Frame[];
+}
+
+const BLANK = 'blank.png';
+/** How many images are being encoded and written at once: encoding is the slow part and runs off the main thread. */
+const IN_FLIGHT = 8;
+
+/** Writes the captions of a clip into `folder`: a PNG for each time they change, and `list.json` saying when. */
+export async function renderClip(clip: ClipFile, styles: StyleSet, folder: string, options: SceneOptions = {}): Promise<Rendered> {
+  const scene = createScene(clip, styles, options);
+  const canvas = createCanvas(CANVAS.width, CANVAS.height);
+  const ctx = canvas.getContext('2d');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, BLANK), canvas.toBuffer('image/png'));
+  const frames: Frame[] = [];
+  const writing = new Set<Promise<void>>();
+  let images = 0;
+  for (const { start, end, key } of scene.changes()) {
+    let file = BLANK;
+    if (key !== '') {
+      file = `${String(images++).padStart(4, '0')}.png`;
+      scene.draw(ctx, start);
+      // The canvas is drawn on again straight away: encoding works from a snapshot of what it held now.
+      const path = join(folder, file);
+      const job: Promise<void> = canvas
+        .encode('png', { compressionLevel: 1 })
+        .then((png) => writeFile(path, png))
+        .finally(() => writing.delete(job));
+      writing.add(job);
+      if (writing.size >= IN_FLIGHT) await Promise.race(writing);
+    }
+    frames.push({ start, end: Math.min(end, scene.duration), file });
+  }
+  await Promise.all(writing);
+  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width: CANVAS.width, height: CANVAS.height, fps: scene.fps, duration: scene.duration, images, frames };
+  writeFileSync(join(folder, 'list.json'), JSON.stringify(rendered, null, 1) + '\n');
+  return rendered;
+}

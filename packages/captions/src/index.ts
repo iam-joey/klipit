@@ -1,0 +1,12 @@
+// Draws a clip's captions and hook title on a transparent Canvas2D. Nothing here touches files
+// or a browser, so the editor's live preview and the export run exactly the same code.
+
+export type { Canvas2D } from './canvas.ts';
+export { CANVAS, readClipFile } from './clipfile.ts';
+export type { ClipFile, ClipWord, Part, Rect, Zones } from './clipfile.ts';
+export { Problem } from './problem.ts';
+export type { Code } from './problem.ts';
+export { createScene } from './scene.ts';
+export type { Scene, SceneOptions, Shown } from './scene.ts';
+export { parseStyle, StyleSet } from './styles.ts';
+export type { CaptionStyle, Style, TitleStyle } from './styles.ts';

@@ -1,0 +1,766 @@
+{
+ "version": 1,
+ "id": "12-kai-finds-a-baby-in-the",
+ "kept": [
+  {
+   "start": 874.24,
+   "end": 915.64
+  }
+ ],
+ "cuts": [],
+ "words": [
+  {
+   "text": "Get",
+   "start": 874.36,
+   "end": 874.44
+  },
+  {
+   "text": "up.",
+   "start": 874.44,
+   "end": 874.6
+  },
+  {
+   "text": "No.",
+   "start": 876.06,
+   "end": 876.2
+  },
+  {
+   "text": "Wait.",
+   "start": 876.2,
+   "end": 876.48
+  },
+  {
+   "text": "No.",
+   "start": 878.86,
+   "end": 879.28
+  },
+  {
+   "text": "Wait.",
+   "start": 879.74,
+   "end": 879.9
+  },
+  {
+   "text": "No.",
+   "start": 880.08,
+   "end": 880.18
+  },
+  {
+   "text": "I",
+   "start": 880.18,
+   "end": 880.34
+  },
+  {
+   "text": "said",
+   "start": 880.34,
+   "end": 880.58
+  },
+  {
+   "text": "it.",
+   "start": 880.58,
+   "end": 880.68
+  },
+  {
+   "text": "Wait.",
+   "start": 880.76,
+   "end": 880.9
+  },
+  {
+   "text": "I",
+   "start": 880.9,
+   "end": 881.1
+  },
+  {
+   "text": "gotta",
+   "start": 881.1,
+   "end": 881.3
+  },
+  {
+   "text": "get",
+   "start": 881.3,
+   "end": 881.46
+  },
+  {
+   "text": "back",
+   "start": 881.46,
+   "end": 881.72
+  },
+  {
+   "text": "there.",
+   "start": 881.72,
+   "end": 881.98
+  },
+  {
+   "text": "Yo.",
+   "start": 882.5,
+   "end": 882.92
+  },
+  {
+   "text": "Who",
+   "start": 882.92,
+   "end": 883.06
+  },
+  {
+   "text": "put",
+   "start": 883.06,
+   "end": 883.18
+  },
+  {
+   "text": "that",
+   "start": 883.18,
+   "end": 883.3
+  },
+  {
+   "text": "in",
+   "start": 883.3,
+   "end": 883.4
+  },
+  {
+   "text": "the",
+   "start": 883.4,
+   "end": 883.44
+  },
+  {
+   "text": "car?",
+   "start": 883.44,
+   "end": 883.66
+  },
+  {
+   "text": "I",
+   "start": 884.02,
+   "end": 884.38
+  },
+  {
+   "text": "gotta",
+   "start": 884.38,
+   "end": 884.56
+  },
+  {
+   "text": "get",
+   "start": 884.56,
+   "end": 884.72
+  },
+  {
+   "text": "back",
+   "start": 884.72,
+   "end": 884.9
+  },
+  {
+   "text": "to",
+   "start": 884.9,
+   "end": 884.98
+  },
+  {
+   "text": "the",
+   "start": 884.98,
+   "end": 885.08
+  },
+  {
+   "text": "coffee",
+   "start": 885.08,
+   "end": 885.36
+  },
+  {
+   "text": "shop.",
+   "start": 885.36,
+   "end": 885.56
+  },
+  {
+   "text": "You",
+   "start": 885.56,
+   "end": 885.7
+  },
+  {
+   "text": "don't",
+   "start": 885.7,
+   "end": 885.84
+  },
+  {
+   "text": "understand.",
+   "start": 885.84,
+   "end": 886.2
+  },
+  {
+   "text": "I",
+   "start": 886.2,
+   "end": 886.38
+  },
+  {
+   "text": "gotta",
+   "start": 886.38,
+   "end": 886.54
+  },
+  {
+   "text": "get",
+   "start": 886.54,
+   "end": 886.7
+  },
+  {
+   "text": "back",
+   "start": 886.7,
+   "end": 886.94
+  },
+  {
+   "text": "to",
+   "start": 886.94,
+   "end": 887.08
+  },
+  {
+   "text": "the",
+   "start": 887.08,
+   "end": 887.16
+  },
+  {
+   "text": "coffee",
+   "start": 887.16,
+   "end": 887.48
+  },
+  {
+   "text": "shop.",
+   "start": 887.48,
+   "end": 887.8
+  },
+  {
+   "text": "What's",
+   "start": 889.42,
+   "end": 890.02
+  },
+  {
+   "text": "she",
+   "start": 890.02,
+   "end": 890.14
+  },
+  {
+   "text": "saying?",
+   "start": 890.14,
+   "end": 890.52
+  },
+  {
+   "text": "Something",
+   "start": 891.06,
+   "end": 891.48
+  },
+  {
+   "text": "like",
+   "start": 891.48,
+   "end": 891.66
+  },
+  {
+   "text": "a",
+   "start": 891.66,
+   "end": 891.86
+  },
+  {
+   "text": "coffee",
+   "start": 891.86,
+   "end": 892.24
+  },
+  {
+   "text": "shop.",
+   "start": 892.24,
+   "end": 892.54
+  },
+  {
+   "text": "She",
+   "start": 892.64,
+   "end": 892.72
+  },
+  {
+   "text": "left",
+   "start": 892.72,
+   "end": 892.86
+  },
+  {
+   "text": "something",
+   "start": 892.86,
+   "end": 893.02
+  },
+  {
+   "text": "behind.",
+   "start": 893.02,
+   "end": 893.34
+  },
+  {
+   "text": "Copy.",
+   "start": 894.0,
+   "end": 894.34
+  },
+  {
+   "text": "Yep.",
+   "start": 894.62,
+   "end": 894.8
+  },
+  {
+   "text": "Copy",
+   "start": 894.96,
+   "end": 895.16
+  },
+  {
+   "text": "that.",
+   "start": 895.16,
+   "end": 895.34
+  },
+  {
+   "text": "Copy.",
+   "start": 895.7,
+   "end": 895.94
+  },
+  {
+   "text": "We're",
+   "start": 896.12,
+   "end": 896.52
+  },
+  {
+   "text": "here.",
+   "start": 896.52,
+   "end": 896.72
+  },
+  {
+   "text": "Oh",
+   "start": 897.24,
+   "end": 897.38
+  },
+  {
+   "text": "Yang.",
+   "start": 897.38,
+   "end": 897.52
+  },
+  {
+   "text": "We've",
+   "start": 897.52,
+   "end": 897.76
+  },
+  {
+   "text": "been",
+   "start": 897.76,
+   "end": 897.86
+  },
+  {
+   "text": "calling",
+   "start": 897.86,
+   "end": 898.18
+  },
+  {
+   "text": "you.",
+   "start": 898.18,
+   "end": 898.38
+  },
+  {
+   "text": "She",
+   "start": 898.52,
+   "end": 898.66
+  },
+  {
+   "text": "just",
+   "start": 898.66,
+   "end": 898.8
+  },
+  {
+   "text": "walked",
+   "start": 898.8,
+   "end": 899.06
+  },
+  {
+   "text": "out",
+   "start": 899.06,
+   "end": 899.26
+  },
+  {
+   "text": "and",
+   "start": 899.26,
+   "end": 899.4
+  },
+  {
+   "text": "left",
+   "start": 899.4,
+   "end": 899.56
+  },
+  {
+   "text": "it",
+   "start": 899.56,
+   "end": 899.72
+  },
+  {
+   "text": "here.",
+   "start": 899.72,
+   "end": 899.82
+  },
+  {
+   "text": "We",
+   "start": 899.82,
+   "end": 899.98
+  },
+  {
+   "text": "don't",
+   "start": 899.98,
+   "end": 900.14
+  },
+  {
+   "text": "know",
+   "start": 900.14,
+   "end": 900.28
+  },
+  {
+   "text": "what",
+   "start": 900.28,
+   "end": 900.44
+  },
+  {
+   "text": "to",
+   "start": 900.44,
+   "end": 900.56
+  },
+  {
+   "text": "do",
+   "start": 900.56,
+   "end": 900.76
+  },
+  {
+   "text": "with",
+   "start": 900.76,
+   "end": 900.92
+  },
+  {
+   "text": "this.",
+   "start": 900.92,
+   "end": 901.14
+  },
+  {
+   "text": "You",
+   "start": 901.14,
+   "end": 901.38
+  },
+  {
+   "text": "know.",
+   "start": 901.38,
+   "end": 901.52
+  },
+  {
+   "text": "I",
+   "start": 901.52,
+   "end": 901.68
+  },
+  {
+   "text": "got",
+   "start": 901.68,
+   "end": 901.84
+  },
+  {
+   "text": "frijoles",
+   "start": 901.84,
+   "end": 902.34
+  },
+  {
+   "text": "burning",
+   "start": 902.34,
+   "end": 902.8
+  },
+  {
+   "text": "back",
+   "start": 902.8,
+   "end": 903.04
+  },
+  {
+   "text": "there.",
+   "start": 903.04,
+   "end": 903.2
+  },
+  {
+   "text": "Yeah.",
+   "start": 903.2,
+   "end": 903.3
+  },
+  {
+   "text": "We",
+   "start": 903.3,
+   "end": 903.32
+  },
+  {
+   "text": "have",
+   "start": 903.32,
+   "end": 903.44
+  },
+  {
+   "text": "the",
+   "start": 903.44,
+   "end": 903.54
+  },
+  {
+   "text": "baby.",
+   "start": 903.54,
+   "end": 903.78
+  },
+  {
+   "text": "I'm",
+   "start": 903.78,
+   "end": 904.02
+  },
+  {
+   "text": "gonna",
+   "start": 904.02,
+   "end": 904.1
+  },
+  {
+   "text": "need",
+   "start": 904.1,
+   "end": 904.28
+  },
+  {
+   "text": "a",
+   "start": 904.28,
+   "end": 904.4
+  },
+  {
+   "text": "CPS",
+   "start": 904.4,
+   "end": 904.82
+  },
+  {
+   "text": "option.",
+   "start": 904.82,
+   "end": 905.18
+  },
+  {
+   "text": "Oh",
+   "start": 907.32,
+   "end": 907.53
+  },
+  {
+   "text": "my",
+   "start": 907.53,
+   "end": 907.74
+  },
+  {
+   "text": "god.",
+   "start": 907.76,
+   "end": 908.24
+  },
+  {
+   "text": "That's",
+   "start": 908.42,
+   "end": 908.72
+  },
+  {
+   "text": "the",
+   "start": 908.72,
+   "end": 908.9
+  },
+  {
+   "text": "first",
+   "start": 908.9,
+   "end": 909.16
+  },
+  {
+   "text": "baby",
+   "start": 909.16,
+   "end": 909.56
+  },
+  {
+   "text": "ever!",
+   "start": 909.56,
+   "end": 909.98
+  },
+  {
+   "text": "Okay,",
+   "start": 910.22,
+   "end": 910.76
+  },
+  {
+   "text": "I",
+   "start": 910.88,
+   "end": 910.98
+  },
+  {
+   "text": "call",
+   "start": 910.98,
+   "end": 911.18
+  },
+  {
+   "text": "child",
+   "start": 911.18,
+   "end": 911.42
+  },
+  {
+   "text": "welfare,",
+   "start": 911.42,
+   "end": 911.82
+  },
+  {
+   "text": "they're",
+   "start": 912.0,
+   "end": 912.08
+  },
+  {
+   "text": "gonna",
+   "start": 912.08,
+   "end": 912.18
+  },
+  {
+   "text": "send",
+   "start": 912.18,
+   "end": 912.42
+  },
+  {
+   "text": "someone",
+   "start": 912.42,
+   "end": 912.68
+  },
+  {
+   "text": "as",
+   "start": 912.68,
+   "end": 912.86
+  },
+  {
+   "text": "soon",
+   "start": 912.86,
+   "end": 912.96
+  },
+  {
+   "text": "as",
+   "start": 912.96,
+   "end": 913.06
+  },
+  {
+   "text": "they",
+   "start": 913.06,
+   "end": 913.18
+  },
+  {
+   "text": "can.",
+   "start": 913.18,
+   "end": 913.48
+  },
+  {
+   "text": "In",
+   "start": 913.48,
+   "end": 913.9
+  },
+  {
+   "text": "the",
+   "start": 913.9,
+   "end": 914.02
+  },
+  {
+   "text": "meantime,",
+   "start": 914.02,
+   "end": 914.38
+  },
+  {
+   "text": "you're",
+   "start": 914.38,
+   "end": 914.66
+  },
+  {
+   "text": "just",
+   "start": 914.66,
+   "end": 914.8
+  },
+  {
+   "text": "gonna",
+   "start": 914.8,
+   "end": 914.92
+  },
+  {
+   "text": "have",
+   "start": 914.92,
+   "end": 915.04
+  },
+  {
+   "text": "to",
+   "start": 915.04,
+   "end": 915.12
+  },
+  {
+   "text": "hold",
+   "start": 915.12,
+   "end": 915.3
+  },
+  {
+   "text": "tight.",
+   "start": 915.3,
+   "end": 915.52
+  }
+ ],
+ "hook": {
+  "lines": [
+   "Kai finds a baby",
+   "in the getaway car"
+  ],
+  "highlight": [
+   3
+  ]
+ },
+ "parts": [
+  {
+   "start": 874.24,
+   "layout": "facecam_above_gameplay",
+   "crop": {
+    "face": {
+     "x": 0,
+     "y": 348,
+     "width": 390,
+     "height": 220
+    },
+    "game": {
+     "x": 390,
+     "y": 0,
+     "width": 1216,
+     "height": 1080
+    }
+   }
+  }
+ ],
+ "layout_settings": {
+  "facecam_above_gameplay": {
+   "confirmed": false,
+   "enlargement": 2.77,
+   "facecam": {
+    "height": 224,
+    "width": 390,
+    "x": 0,
+    "y": 346
+   },
+   "placement": {
+    "face": {
+     "height": 608,
+     "width": 1080,
+     "x": 0,
+     "y": 290
+    },
+    "game": {
+     "height": 959,
+     "width": 1080,
+     "x": 0,
+     "y": 898
+    }
+   },
+   "safe_zones": {
+    "captions": {
+     "height": 160,
+     "width": 960,
+     "x": 60,
+     "y": 922
+    },
+    "title": {
+     "height": 206,
+     "width": 960,
+     "x": 60,
+     "y": 60
+    }
+   }
+  }
+ },
+ "captions": {
+  "style": "bold",
+  "keywords": [
+   "baby",
+   "coffee",
+   "shop",
+   "copy",
+   "gotta",
+   "wait",
+   "back",
+   "something"
+  ]
+ },
+ "zooms": []
+}

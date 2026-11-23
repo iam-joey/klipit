@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Captions dev page</title>
+<style>
+  :root { color-scheme: dark; --bg: #14171c; --panel: #1d2128; --line: #343b46; --text: #e8ebf0; --dim: #98a1ae; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; display: flex; min-height: 100vh; }
+  aside { width: 300px; padding: 16px; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
+  main { flex: 1; display: grid; place-items: center; padding: 16px; }
+  label { display: grid; gap: 4px; color: var(--dim); }
+  select, input[type=range], button { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .row input { width: auto; }
+  #stage { position: relative; height: calc(100vh - 32px); aspect-ratio: 9 / 16; background: repeating-conic-gradient(#2a3039 0% 25%, #343b46 0% 50%) 0 0 / 40px 40px; }
+  #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #message { color: #ff9c9c; white-space: pre-wrap; }
+  small { color: var(--dim); }
+</style>
+</head>
+<body>
+<aside>
+  <h1 style="font-size:16px;margin:0">Captions dev page</h1>
+  <label>Clip file <select id="clip"></select></label>
+  <label>…or open one <input id="file" type="file" accept=".json"></label>
+  <label>Style <select id="style"></select></label>
+  <label>Time <input id="time" type="range" min="0" max="1" step="0.0333" value="0"></label>
+  <div class="row"><button id="play">Play</button><span id="clock">0.00 s</span></div>
+  <div class="row"><input id="zones" type="checkbox" checked><label for="zones" style="display:inline">Show safe zones</label></div>
+  <small>Draws with the same code as the export. A clip file needs its layouts planned (<code>clipkit layouts</code>) so that it has safe zones.</small>
+  <div id="message"></div>
+</aside>
+<main><div id="stage"><canvas id="zonesLayer" width="1080" height="1920"></canvas><canvas id="text" width="1080" height="1920"></canvas></div></main>
+<script type="module">
+  import { createScene, loadFonts, loadStyles, readClipFile, Problem } from '/dist/browser.js';
+  const $ = (id) => document.getElementById(id);
+  const text = $('text').getContext('2d');
+  const zonesLayer = $('zonesLayer').getContext('2d');
+  await loadFonts('/dist');
+  const styles = await loadStyles('/dist');
+  for (const name of styles.names()) $('style').add(new Option(name, name));
+  for (const path of await (await fetch('/api/clips')).json()) $('clip').add(new Option(path.split('/').pop(), path));
+
+  let clip = null, scene = null, playing = false, started = 0;
+  function show(message) { $('message').textContent = message ?? ''; }
+  function build() {
+    if (!clip) return;
+    try {
+      scene = createScene(clip, styles, { style: $('style').value });
+      $('time').max = scene.duration; show();
+      draw();
+    } catch (error) { scene = null; show(error instanceof Problem ? `${error.message} ${error.fix ?? ''}` : String(error)); }
+  }
+  function draw() {
+    if (!scene) return;
+    const t = Number($('time').value);
+    $('clock').textContent = `${t.toFixed(2)} s`;
+    scene.draw(text, t);
+    zonesLayer.clearRect(0, 0, 1080, 1920);
+    if ($('zones').checked) for (const item of scene.shown) {
+      if (item.start <= t && t < item.end) {
+        zonesLayer.strokeStyle = item.kind === 'title' ? '#ff4db8' : '#33c9ff'; zonesLayer.lineWidth = 4;
+        zonesLayer.strokeRect(item.zone.x, item.zone.y, item.zone.width, item.zone.height);
+      }
+    }
+  }
+  async function open(json) { clip = readClipFile(json); try { $('style').value = styles.get(clip.captions.style).name; } catch { $('style').value = styles.names()[0]; } build(); }
+  $('clip').onchange = async () => open(await (await fetch($('clip').value)).json());
+  $('file').onchange = async () => open(JSON.parse(await $('file').files[0].text()));
+  $('style').onchange = build;
+  $('zones').onchange = draw;
+  $('time').oninput = draw;
+  $('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; started = performance.now() - Number($('time').value) * 1000; if (playing) requestAnimationFrame(tick); };
+  function tick(now) { if (!playing) return; const t = (now - started) / 1000; if (t >= scene.duration) { playing = false; $('play').textContent = 'Play'; return; } $('time').value = t; draw(); requestAnimationFrame(tick); }
+  if ($('clip').options.length) { await open(await (await fetch($('clip').value)).json()); }
+</script>
+</body>
+</html>

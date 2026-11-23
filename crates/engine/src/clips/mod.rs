@@ -7,10 +7,10 @@
 //! and the editor changes it. Every change is a step recorded on the file, so
 //! that it can be undone.
 //!
-//! Layouts, crops, caption styles and sounds are built in later phases. Their
-//! places are here already, with plain defaults ("auto", "house", no cues), so
-//! that filling them in does not change the format. All times are seconds of
-//! the source video.
+//! Layouts, crops and sounds are built in later phases. Their places are here
+//! already, with plain defaults ("auto", no cues), so that filling them in does
+//! not change the format. The caption style starts as the one that suits the
+//! kind of video ([`default_style`]). All times are seconds of the source video.
 
 mod check;
 pub mod cleanup;
@@ -164,7 +164,7 @@ pub struct Part {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Captions {
-    /// "house" until a later phase offers others.
+    /// The name of a caption style (`packages/captions/styles`); an old prototype name works too.
     pub style: String,
     /// Words the style makes stand out.
     pub keywords: Vec<String>,
@@ -351,7 +351,7 @@ pub struct Drafted {
 }
 
 /// The clip file for `pick`, which has number `rank` in the list of picks.
-pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transcript, rules: &Rules) -> Result<Drafted> {
+pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transcript, rules: &Rules, content_type: &str) -> Result<Drafted> {
     let sentences = &transcript.sentences;
     if pick.first == 0 || pick.first > pick.last || pick.last > sentences.len() {
         return Err(Problem::new(Code::BadInput, format!("The pick \"{}\" names sentences that are not in the transcript.", pick.title)).fix("Pick the clips again.").into());
@@ -371,7 +371,7 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
         words,
         hook: Hook { lines: vec![pick.title.clone()], highlight: Vec::new() },
         layout_settings: BTreeMap::new(),
-        captions: Captions { style: "house".into(), keywords: Vec::new() },
+        captions: Captions { style: default_style(content_type).into(), keywords: Vec::new() },
         zooms: Vec::new(),
         sounds: Sounds { auto: false, cues: Vec::new() },
         scorecard: Some(Scorecard {
@@ -387,6 +387,15 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
         steps: Vec::new(),
     };
     Ok(Drafted { clip, uncut_seconds: cleaned.before.seconds() })
+}
+
+/// The caption style a clip starts with: speaker colours for a podcast, bold for gaming.
+pub fn default_style(content_type: &str) -> &'static str {
+    if content_type == "gaming" {
+        "bold"
+    } else {
+        "speaker_colour"
+    }
 }
 
 /// The first words of a title as a file name: "Kai waited 13 years!" -> "kai-waited-13-years"
@@ -434,7 +443,7 @@ pub fn make(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcrip
     let clips_folder = folder.join(CLIPS_FOLDER);
     let mut clips = Vec::new();
     for (index, pick) in picks.iter().enumerate() {
-        let made = from_pick(index + 1, pick, info, transcript, &rules)?;
+        let made = from_pick(index + 1, pick, info, transcript, &rules, content_type)?;
         let file = clips_folder.join(format!("{}.json", made.clip.id));
         let kept_edits = load(&file).is_ok_and(|saved| saved.edited());
         if !kept_edits {
@@ -514,7 +523,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn made() -> ClipFile {
-        from_pick(3, &pick(), &info(), &transcript(), &rules()).unwrap().clip
+        from_pick(3, &pick(), &info(), &transcript(), &rules(), "podcast").unwrap().clip
     }
 
     #[test]
@@ -532,7 +541,7 @@ pub(crate) mod tests {
         assert_eq!(clip.words[4].text, "fucking");
         assert_eq!(caption(&clip.words[0]), Some("Well,"));
         // The defaults later phases will fill in.
-        assert_eq!((clip.parts.len(), clip.parts[0].layout.as_str(), clip.captions.style.as_str()), (1, "auto", "house"));
+        assert_eq!((clip.parts.len(), clip.parts[0].layout.as_str(), clip.captions.style.as_str()), (1, "auto", "speaker_colour"));
         assert!(clip.sounds.cues.is_empty() && clip.zooms.is_empty() && clip.steps.is_empty());
         let card = clip.scorecard.unwrap();
         assert_eq!((card.total, card.punchline.as_str(), card.risky), (7.8, "wild", true));
@@ -595,7 +604,7 @@ pub(crate) mod tests {
     #[test]
     fn gaming_clips_keep_their_pauses_and_the_filler_is_still_cut() {
         let rules = Rules::load(&scratch("clips-gaming-rules"), "en", "gaming").unwrap();
-        let clip = from_pick(1, &pick(), &info(), &transcript(), &rules).unwrap().clip;
+        let clip = from_pick(1, &pick(), &info(), &transcript(), &rules, "podcast").unwrap().clip;
         assert_eq!(clip.cuts.iter().map(|cut| cut.reason).collect::<Vec<_>>(), [CutReason::Filler]);
         assert_eq!(clip.kept.len(), 2);
     }
@@ -611,7 +620,7 @@ pub(crate) mod tests {
         let mut pick = pick();
         pick.last = 7;
         let rules = Rules::load(&scratch("clips-bad-pick"), "en", "podcast").unwrap();
-        let error = from_pick(1, &pick, &info(), &transcript(), &rules).err().unwrap();
+        let error = from_pick(1, &pick, &info(), &transcript(), &rules, "podcast").err().unwrap();
         assert_eq!(Problem::of(&error).code, Code::BadInput);
     }
 

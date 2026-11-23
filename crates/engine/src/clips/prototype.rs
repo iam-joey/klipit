@@ -14,7 +14,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{clip_words, upgrade, Captions, ClipFile, Cut, CutReason, Hide, Hook, Part, Rect, Rules, Scorecard, SoundCue, Sounds, Span, Video, Zoom, VERSION};
+use super::{clip_words, default_style, upgrade, Captions, ClipFile, Cut, CutReason, Hide, Hook, Part, Rect, Rules, Scorecard, SoundCue, Sounds, Span, Video, Zoom, VERSION};
 use crate::intake::VideoInfo;
 use crate::picks::{Category, Scores};
 use crate::problem::{Code, Problem};
@@ -253,7 +253,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         words: clip_words(&words, &changed, swears.as_deref()),
         hook: Hook { lines, highlight },
         layout_settings,
-        captions: Captions { style: clip.style.clone().unwrap_or_else(|| "house".into()), keywords: clip.keywords.clone() },
+        captions: Captions { style: clip.style.clone().unwrap_or_else(|| default_style(if gaming.is_some() { "gaming" } else { "podcast" }).into()), keywords: clip.keywords.clone() },
         zooms: clip.zooms.iter().map(|&(at, zoom)| Zoom { at, zoom }).collect(),
         sounds: match &clip.sfx {
             Some(sfx) => Sounds { auto: sfx.auto, cues: sfx.beats.iter().map(|(at, name)| SoundCue { at: *at, name: name.clone() }).collect() },

@@ -207,7 +207,7 @@ mod tests {
         session.edit(set("/captions/style", json!("bold"))).unwrap();
         let edited = session.clip.clone();
         assert!(session.undo().unwrap());
-        assert_eq!(session.clip.captions.style, "house");
+        assert_eq!(session.clip.captions.style, "speaker_colour");
         assert!(session.redo().unwrap());
         assert_eq!(session.clip, edited);
         assert!(!session.redo().unwrap());

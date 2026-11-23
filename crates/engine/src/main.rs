@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
+use clipkit_engine::captions;
 use clipkit_engine::clips;
 use clipkit_engine::intake;
 use clipkit_engine::layouts;
@@ -109,6 +110,20 @@ enum Commands {
         #[arg(long, default_value_t = 1080)]
         quality: u32,
     },
+    /// Draw each clip's captions and hook title as transparent pictures with the times they change (after layouts).
+    Captions {
+        /// A video link, or the path of a video file, with its clip files already planned by `layouts`.
+        input: String,
+        /// Draw every clip in this style instead of the one its file names: speaker_colour, plain, bold, minimal or glow.
+        #[arg(long)]
+        style: Option<String>,
+        /// The kind of video: podcast or gaming; the one its picks were made for when not given.
+        #[arg(long = "type")]
+        content_type: Option<String>,
+        /// Frames per second of the video the text goes over.
+        #[arg(long)]
+        fps: Option<u32>,
+    },
     /// List the speech models and cloud speech services, or download or remove a model.
     Models {
         #[command(subcommand)]
@@ -199,6 +214,7 @@ fn run(command: Commands) -> Result<()> {
             pick(&input, &picks::Options { instruction, categories, length, count, from, to, content_type })
         }
         Commands::Clips { input } => make_clips(&input),
+        Commands::Captions { input, style, content_type, fps } => draw_captions(&input, style.as_deref(), content_type.as_deref(), fps),
         Commands::Layouts { input, layout, content_type, quality } => plan_layouts(&input, layout.as_deref(), content_type.as_deref(), quality),
         Commands::Models { action: None, json } => list_sources(json),
         Commands::Keys { action: KeyAction::Set { service } } => {
@@ -444,10 +460,7 @@ fn make_clips(input: &str) -> Result<()> {
 
 fn plan_layouts(input: &str, layout: Option<&str>, content_type: Option<&str>, quality: u32) -> Result<()> {
     let (folder, _) = intake::fetch(input, &mut |_| {})?;
-    let content_type = match content_type {
-        Some(content_type) => content_type.to_string(),
-        None => picks::saved(&folder, &speech::saved(&folder)?)?.content_type().to_string(),
-    };
+    let content_type = content_type_of(&folder, content_type)?;
     let options = layouts::run::Options { content_type: &content_type, layout, quality };
     let mut asked = 0;
     let done = layouts::run::run(
@@ -477,6 +490,26 @@ fn plan_layouts(input: &str, layout: Option<&str>, content_type: Option<&str>, q
     if asked > 0 {
         println!("{asked} need a person: set \"facecam\" and \"confirmed\": true under \"facecam_above_gameplay\" in the clip's layout_settings, and run this again.");
     }
+    Ok(())
+}
+
+/// The kind of video: the one asked for, else the one its picks were made for.
+fn content_type_of(folder: &std::path::Path, asked: Option<&str>) -> Result<String> {
+    Ok(match asked {
+        Some(content_type) => content_type.to_string(),
+        None => picks::saved(folder, &speech::saved(folder)?)?.content_type().to_string(),
+    })
+}
+
+fn draw_captions(input: &str, style: Option<&str>, content_type: Option<&str>, fps: Option<u32>) -> Result<()> {
+    let (folder, _) = intake::fetch(input, &mut |_| {})?;
+    let content_type = content_type_of(&folder, content_type)?;
+    let files = layouts::run::clip_files(&folder)?;
+    let options = captions::Options { content_type: &content_type, style, fps };
+    let done = captions::run(&paths::home(), &folder, &files, &options, &mut |clip| {
+        println!("{:48} {}  {} pictures, {} changes over {:.1} s, drawn in {:.1} s", clip.id, clip.style, clip.images, clip.changes, clip.seconds, clip.ms as f64 / 1000.0);
+    })?;
+    println!("{} clips drawn. {}", done.len(), folder.join(captions::CAPTIONS_FOLDER).display());
     Ok(())
 }
 

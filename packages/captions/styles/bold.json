@@ -1,0 +1,40 @@
+{
+  "name": "bold",
+  "aliases": ["bold_keyword", "gaming_bold"],
+  "caption": {
+    "font": "League Gothic",
+    "size": 112,
+    "case": "upper",
+    "colour": "#ffffff",
+    "speakerColours": null,
+    "keyword": { "colour": "#ffe23d", "font": null, "size": null, "ownLine": false },
+    "outline": { "width": 9, "colour": "#000000" },
+    "shadow": { "dx": 3, "dy": 5, "blur": 10, "colour": "rgba(0,0,0,0.75)" },
+    "box": null,
+    "glow": null,
+    "lineGap": -6,
+    "words": 3,
+    "chars": 16,
+    "pause": 0.5,
+    "wrap": false,
+    "anchor": 0.5,
+    "pop": [[0, 0.86], [0.03, 1.04], [0.065, 1]],
+    "reveal": null
+  },
+  "title": {
+    "font": "League Gothic",
+    "size": 86,
+    "case": "upper",
+    "colour": "#0e0e12",
+    "highlight": "#e11d2e",
+    "outline": null,
+    "shadow": null,
+    "box": { "colour": "#ffe23d", "padX": 24, "padY": 6, "radius": 14 },
+    "glow": null,
+    "lineGap": -2,
+    "start": 0.12,
+    "until": 4,
+    "anchor": 1,
+    "pop": [[0, 0.86], [0.03, 1.04], [0.065, 1]]
+  }
+}
