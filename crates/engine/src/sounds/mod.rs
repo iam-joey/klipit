@@ -19,6 +19,6 @@ mod rules;
 pub mod run;
 
 pub use library::{Kind, Library, Sound};
-pub use mix::{mix, mix_for_export, source_audio, Mixed, TARGET_LUFS};
+pub use mix::{loudness, mix, mix_for_export, source_audio, Mixed, TARGET_LUFS};
 pub use place::{plan, starts};
 pub use rules::Rules;

@@ -3,6 +3,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -55,6 +56,23 @@ pub fn find_binary(name: &str) -> Option<PathBuf> {
     find_binary_in(name, &search_dirs())
 }
 
+/// Where programs that ship inside the app are: next to the program that is running, in the app's
+/// `Resources` folder beside it, and in the folder Clipkit keeps the programs it manages itself.
+fn bundled_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(here) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+        dirs.push(here.join("../Resources"));
+        dirs.push(here);
+    }
+    dirs.push(paths::tools_dir());
+    dirs
+}
+
+/// A program the app ships with when it ships with one (see [`bundled_dirs`]), else the one on this Mac.
+pub fn find_shipped_binary(name: &str) -> Option<PathBuf> {
+    find_binary_in(name, &bundled_dirs()).or_else(|| find_binary(name))
+}
+
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata()
@@ -102,16 +120,22 @@ pub fn run_bytes(command: &mut Command, stdin: Option<&str>, timeout: Duration) 
 /// stderr, to `on_line` as it arrives, for programs that report progress
 /// while they work.
 pub fn run_streaming(command: &mut Command, timeout: Duration, on_line: impl FnMut(&str)) -> Result<Output> {
-    stream(command, Stdio::piped(), timeout, on_line)
+    stream(command, Stdio::piped(), timeout, None, on_line)
+}
+
+/// Like [`run_streaming`], but the program is stopped as soon as `cancel` is set, which comes back as
+/// [`Code::Cancelled`].
+pub fn run_cancellable(command: &mut Command, timeout: Duration, cancel: &AtomicBool, on_line: impl FnMut(&str)) -> Result<Output> {
+    stream(command, Stdio::piped(), timeout, Some(cancel), on_line)
 }
 
 /// Like [`run_streaming`], for a program whose stdout nobody reads: it is
 /// thrown away as it is printed, and only stderr is handed over and kept.
 pub fn run_streaming_stderr(command: &mut Command, timeout: Duration, on_line: impl FnMut(&str)) -> Result<Output> {
-    stream(command, Stdio::null(), timeout, on_line)
+    stream(command, Stdio::null(), timeout, None, on_line)
 }
 
-fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, mut on_line: impl FnMut(&str)) -> Result<Output> {
+fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, cancel: Option<&AtomicBool>, mut on_line: impl FnMut(&str)) -> Result<Output> {
     command.stdin(Stdio::null()).stdout(stdout).stderr(Stdio::piped());
     let mut child = start(command)?;
     let (sender, receiver) = mpsc::channel::<(Stream, String)>();
@@ -134,6 +158,11 @@ fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, mut on_line: 
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Problem::cancelled().into());
         }
         if Instant::now() >= deadline {
             return Err(stop(&mut child, command, timeout));

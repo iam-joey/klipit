@@ -1,0 +1,19 @@
+{
+  "final": {
+    "encoder": "libx264",
+    "preset": "slow",
+    "crf": 15,
+    "keyframe_seconds": 2,
+    "fallback_video_kbps": 24000,
+    "audio_kbps": 256,
+    "resize": "lanczos+accurate_rnd+full_chroma_int"
+  },
+  "preview": {
+    "encoder": "h264_videotoolbox",
+    "video_kbps": 9000,
+    "audio_kbps": 160,
+    "resize": "bicubic"
+  },
+  "blur": { "shrink": 10, "radius": 3 },
+  "checks": { "loudness_target": -14.0, "loudness_within": 1.0, "length_frames": 1.0 }
+}

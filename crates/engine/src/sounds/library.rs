@@ -4,7 +4,7 @@
 //! folder, such as meme sounds, is the same thing.
 //!
 //! `loudness` is where the loudest point of the sound lands when it plays at
-//! volume 1, in dB below full scale (so -13 is quiet, -6 is loud). The voice is
+//! volume 1, in dB below full scale (so -13 is quiet, -4 is loud). The voice is
 //! levelled to -14 LUFS, which puts its own peaks at about -2. The file's own level
 //! does not matter: each sound is scaled to its label.
 

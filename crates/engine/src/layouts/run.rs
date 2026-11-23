@@ -52,6 +52,16 @@ pub fn clip_files(folder: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+/// The clip files whose names start with `prefix`; all of them when there is none.
+pub fn select_clips(files: Vec<PathBuf>, prefix: Option<&str>) -> Result<Vec<PathBuf>> {
+    let Some(wanted) = prefix else { return Ok(files) };
+    let chosen: Vec<PathBuf> = files.into_iter().filter(|file| file.file_name().is_some_and(|name| name.to_string_lossy().starts_with(wanted))).collect();
+    if chosen.is_empty() {
+        return Err(Problem::new(Code::BadInput, format!("No clip of this video has a name that starts with \"{wanted}\".")).fix("Use the start of a clip's name as `clipkit clips` lists it.").into());
+    }
+    Ok(chosen)
+}
+
 /// Plans the layout of every clip of the video in `folder` and writes it into the clip files.
 /// `on_done` hears of each clip as it is finished, since a scan takes a while.
 pub fn run(home: &Path, folder: &Path, options: &Options, on_download: &mut dyn FnMut(Progress), on_done: &mut dyn FnMut(&Done)) -> Result<Vec<Done>> {

@@ -77,13 +77,7 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, o
     }
     let (library, rules) = (Library::open(home)?, Rules::load(home)?);
     let audio = source_audio(folder, manifest);
-    let mut files: Vec<PathBuf> = layouts::run::clip_files(folder)?;
-    if let Some(wanted) = options.clip {
-        files.retain(|file| file.file_name().is_some_and(|name| name.to_string_lossy().starts_with(wanted)));
-        if files.is_empty() {
-            return Err(Problem::new(Code::BadInput, format!("No clip of this video has a name that starts with \"{wanted}\".")).fix("Use the start of a clip's name as `clipkit clips` lists it.").into());
-        }
-    }
+    let files = layouts::run::select_clips(layouts::run::clip_files(folder)?, options.clip)?;
     let mut done = Vec::new();
     for file in &files {
         let mut clip = clips::load(file)?;

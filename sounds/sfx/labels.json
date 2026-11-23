@@ -1,11 +1,11 @@
 {
   "sounds": [
-    { "name": "impact", "file": "impact.wav", "kind": "hit", "loudness": -13 },
-    { "name": "boom", "file": "boom.wav", "kind": "boom", "loudness": -11 },
-    { "name": "whoosh", "file": "whoosh.wav", "kind": "whoosh", "loudness": -17 },
-    { "name": "pop", "file": "pop.wav", "kind": "pop", "loudness": -20 },
-    { "name": "ding", "file": "ding.wav", "kind": "ding", "loudness": -15 },
-    { "name": "fail", "file": "fail.wav", "kind": "fail", "loudness": -12 },
-    { "name": "riser", "file": "riser.wav", "kind": "riser", "loudness": -17 }
+    { "name": "impact", "file": "impact.wav", "kind": "hit", "loudness": -4 },
+    { "name": "boom", "file": "boom.wav", "kind": "boom", "loudness": -2 },
+    { "name": "whoosh", "file": "whoosh.wav", "kind": "whoosh", "loudness": -8 },
+    { "name": "pop", "file": "pop.wav", "kind": "pop", "loudness": -11 },
+    { "name": "ding", "file": "ding.wav", "kind": "ding", "loudness": -6 },
+    { "name": "fail", "file": "fail.wav", "kind": "fail", "loudness": -3 },
+    { "name": "riser", "file": "riser.wav", "kind": "riser", "loudness": -8 }
   ]
 }

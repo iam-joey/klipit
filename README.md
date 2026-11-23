@@ -30,12 +30,16 @@ cargo build --release
 ./target/release/clipkit layouts <link or file>      # crops, safe zones and zooms in each clip file (after clips)
 ./target/release/clipkit captions <link or file>     # caption pictures and times for each clip (after layouts)
 ./target/release/clipkit sounds <link or file>       # plan each clip's sound effects (after clips); --mix <folder> writes tracks to listen to
+./target/release/clipkit export <link or file>       # the finished 1080 x 1920 MP4 of each clip, best first (after captions); --mode preview|final, --out <folder>
+./target/release/clipkit make <link or file>         # everything above in order, from a link to finished clips; carries on from where it stopped
 ./target/release/clipkit keys set deepgram           # save your own cloud speech key
 ./target/release/clipkit transcribe <link or file> --model deepgram
 ```
 
 For now the engine uses programs already on the Mac: `ffmpeg`, and `whisper-cli`
-for speech (`brew install ffmpeg whisper-cpp`). The app will ship its own copies.
+for speech (`brew install ffmpeg whisper-cpp`). The app will ship its own copies: ffmpeg and ffprobe are looked
+for in one place (`intake::media::tool`), first where the app ships them (next to the program, in the app's
+`Resources` folder, or `tools` in `CLIPKIT_HOME`), then on the Mac.
 Cloud speech (Deepgram) is optional and uses your own key, kept in the Mac's Keychain.
 Set `CLIPKIT_HOME` to keep its files somewhere other than
 `~/Library/Application Support/Clipkit`.
@@ -95,6 +99,33 @@ sounds are added on top, and the sum is held at -14 LUFS under a limiter. **Soun
 each clip's sound track with its sounds (`--plain` for the voice alone, `--wav` for .wav instead of .m4a) and prints
 its measured loudness. `--volume` is one volume for all the sounds of a clip. Export is a later phase; it calls
 `sounds::mix_for_export`.
+
+`export` turns each clip file into the finished video: a 1080 x 1920 MP4 at the source's frame rate and colour tags. One
+ffmpeg run does everything (`crates/engine/src/export`): it cuts the kept parts on whole frames, crops and resizes each
+part for its layout with Lanczos, stacks the panels (facecam above gameplay, the picture on a blurred copy of itself, the
+band on black), applies the zooms, lays the caption pictures over it and adds the sound track that `sounds::mix_for_export`
+makes (the voice at -14 LUFS, the sounds on top only where `sounds.on` is set). `--mode preview` uses the Mac's hardware
+encoder (about 3 to 8 times faster than playback, for a quick look); `--mode final` (the default) uses x264 at CRF 15 with
+the `slow` preset and 256 kbit/s sound. The numbers live in `crates/engine/src/export/settings.json`; `export-settings.json`
+in `CLIPKIT_HOME` replaces it. An ffmpeg without x264 (an LGPL build) makes Final with VideoToolbox at 24 Mbit/s instead.
+The clips are made best score first, each named from its hook title in `--out` (`~/Movies/Clipkit/<the video's title>` when
+not given; `(preview)` is added to a preview's name, and a number to a title another clip already has). What each file was
+made from (clip file, caption pictures, sounds, picture, settings) is fingerprinted in the video's `exports` folder, so
+running it again renders only the clips that changed, and a clip whose only change is its title is renamed. After every
+render the file is measured and the result recorded: 1080 x 1920, the source frame rate, the number of frames and the length
+(within one frame of the clip file), a sound track present and within 1 LU of -14 LUFS; a file that fails says why and the
+command ends with an error. The cut and the sound are on the same frames: the kept parts are moved onto whole frames before
+the sound is cut (`export::aligned`), so picture and sound never drift apart over many cuts. The export itself
+(`export::render`) takes a clip file, the picture, the caption folder and a sound track and makes an MP4 and a check report;
+it can be stopped from another thread (`Cancel`) and reports progress frame by frame (`Progress`), which `clipkit export`
+prints. Only `export::batch` knows about the other phases.
+
+`make <link or file>` runs fetch, transcript, moments, pick, clips, layouts, captions, sounds and export in order. Each phase's
+result is kept, and `make` reuses it: a transcript, picks and clip files that are there are not made again (so an unchanged
+video costs no model calls), layouts are planned only for clips that have none, captions are drawn only for clips whose
+text or layout changed, and the export renders only the clips that changed. Stop it at any point (Ctrl-C) and run it again:
+it carries on from where it was. It takes the options of the phases it runs (`--type`, `--model`, `--instruction`, `--count`,
+`--layout`, `--style`, `--mode`, `--out`, `--sounds` to turn the sounds on, `--clip`, `--force`).
 
 The captions library's tests: `cd packages/captions && npm install && npm test`.
 

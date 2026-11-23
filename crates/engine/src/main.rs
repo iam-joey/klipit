@@ -5,8 +5,10 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use clipkit_engine::captions;
 use clipkit_engine::clips;
+use clipkit_engine::export::{self, batch, Cancel};
 use clipkit_engine::intake;
 use clipkit_engine::layouts;
+use clipkit_engine::make;
 use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 use clipkit_engine::moments;
 use clipkit_engine::paths;
@@ -157,6 +159,50 @@ enum Commands {
         #[arg(long, requires = "mix")]
         wav: bool,
     },
+    /// Everything, from a video link or file to finished clips: fetch, transcript, moments, pick, clips, layouts, captions, sounds, export. A run that was stopped carries on from where it left off.
+    Make {
+        /// A video link, or the path of a video file.
+        input: String,
+        #[command(flatten)]
+        export: ExportArgs,
+        /// Turn the sounds on for the export (they are off until you do).
+        #[arg(long)]
+        sounds: bool,
+        /// Which speech model or cloud service to transcribe with; the one `clipkit models` marks when not given.
+        #[arg(long)]
+        model: Option<String>,
+        /// The spoken language as a two-letter code; detected when not given.
+        #[arg(long)]
+        language: Option<String>,
+        /// The kind of video: podcast or gaming; worked out from the video when not given.
+        #[arg(long = "type")]
+        content_type: Option<String>,
+        /// Use this layout for every clip: speaker_focus, band_on_black, facecam_above_gameplay or full_frame_on_blur.
+        #[arg(long)]
+        layout: Option<String>,
+        /// Draw every clip's captions in this style.
+        #[arg(long)]
+        style: Option<String>,
+        /// What to look for, in your own words: "only the funny parts".
+        #[arg(long)]
+        instruction: Option<String>,
+        /// Only these categories, separated by commas.
+        #[arg(long, value_delimiter = ',')]
+        categories: Vec<String>,
+        /// The shortest and longest clip in seconds, such as 20-60.
+        #[arg(long)]
+        length: Option<String>,
+        /// How many clips.
+        #[arg(long)]
+        count: Option<usize>,
+    },
+    /// Make the finished 1080 x 1920 video of each clip, best first, leaving alone any that have not changed (after captions).
+    Export {
+        /// A video link, or the path of a video file, with its clips already planned and their captions drawn.
+        input: String,
+        #[command(flatten)]
+        export: ExportArgs,
+    },
     /// List the speech models and cloud speech services, or download or remove a model.
     Models {
         #[command(subcommand)]
@@ -190,6 +236,23 @@ enum Commands {
         #[arg(long, default_value_t = 600)]
         timeout: u64,
     },
+}
+
+/// What `export` and `make` both say about the finished videos.
+#[derive(clap::Args)]
+struct ExportArgs {
+    /// preview (the Mac's hardware encoder, for a quick look) or final (x264 at a high quality).
+    #[arg(long, default_value = "final")]
+    mode: String,
+    /// The folder for the videos; Movies/Clipkit/<the video's title> when not given.
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Only the clip whose name starts with this (for `make`, from the clips on).
+    #[arg(long)]
+    clip: Option<String>,
+    /// Make the videos again even when nothing about them has changed.
+    #[arg(long)]
+    force: bool,
 }
 
 #[derive(Subcommand)]
@@ -253,6 +316,30 @@ fn run(command: Commands) -> Result<()> {
             let on = if on { Some(true) } else if off { Some(false) } else { None };
             make_sounds(&input, &sounds::run::Options { clip: clip.as_deref(), on, volume, add, remove, mix: mix.as_deref().map(|folder| sounds::run::MixTo { folder, plain, wav }) })
         }
+        Commands::Make { input, export, sounds, model, language, content_type, layout, style, instruction, categories, length, count } => {
+            let pick = picks::Options {
+                instruction,
+                categories: categories.iter().map(|name| Category::parse(name)).collect::<Result<Vec<_>>>()?,
+                length: length.as_deref().map(parse_length).transpose()?,
+                count,
+                ..Default::default()
+            };
+            let options = make::Options {
+                speech_model: model.as_deref(),
+                language: language.as_deref(),
+                pick,
+                content_type: content_type.as_deref(),
+                layout: layout.as_deref(),
+                style: style.as_deref(),
+                sounds_on: sounds,
+                mode: export::Mode::parse(&export.mode)?,
+                out: export.out.as_deref(),
+                clip: export.clip.as_deref(),
+                force: export.force,
+            };
+            make_everything(&input, &options)
+        }
+        Commands::Export { input, export } => export_clips(&input, &export),
         Commands::Layouts { input, layout, content_type, quality } => plan_layouts(&input, layout.as_deref(), content_type.as_deref(), quality),
         Commands::Models { action: None, json } => list_sources(json),
         Commands::Keys { action: KeyAction::Set { service } } => {
@@ -577,6 +664,93 @@ fn make_sounds(input: &str, options: &sounds::run::Options) -> Result<()> {
     println!("{} clips. {}", done.len(), folder.join(clips::CLIPS_FOLDER).display());
     if options.on.is_none() && done.iter().all(|clip| !clip.on) {
         println!("The sounds are off until you turn them on with --on (the export leaves them out). Listen first with --mix <folder>.");
+    }
+    Ok(())
+}
+
+/// Shows how far a render has got: a line that updates in a terminal, a line for each quarter in a log.
+struct ProgressLine {
+    shown: Option<u32>,
+    terminal: bool,
+}
+
+impl ProgressLine {
+    fn new() -> Self {
+        Self { shown: None, terminal: std::io::IsTerminal::is_terminal(&std::io::stderr()) }
+    }
+
+    fn show(&mut self, label: &str, progress: export::Progress) {
+        let percent = (progress.fraction() * 100.0) as u32;
+        if self.terminal {
+            eprint!("\r    {label} {percent:>3}%  {:.1}x   ", progress.speed);
+        } else if self.shown.is_none_or(|shown| percent >= shown + 25 || percent == 100 && shown != 100) {
+            eprintln!("    {label} {percent}% ({:.1}x)", progress.speed);
+        } else {
+            return;
+        }
+        self.shown = Some(percent);
+    }
+
+    fn done(&mut self) {
+        if self.terminal && self.shown.is_some() {
+            eprint!("\r{:50}\r", "");
+        }
+        self.shown = None;
+    }
+}
+
+/// One clip's line in the list of what was exported.
+fn describe_export(done: &batch::Exported) -> String {
+    let report = &done.report;
+    let what = match done.status {
+        batch::Status::Rendered => format!("mixed in {:.1} s, rendered in {:.1} s", done.mix_took.as_secs_f64(), done.render_took.as_secs_f64()),
+        batch::Status::Unchanged => "unchanged, left as it is".to_string(),
+        batch::Status::Renamed => "unchanged, given its new name".to_string(),
+    };
+    let checks = if report.passed() { "checks passed".to_string() } else { format!("CHECKS FAILED: {}", report.problems.join(" ")) };
+    format!("{} x {}, {:.2} fps, {:.2} s, {:.1} MB, {:.1} LUFS; {what}; {checks}", report.width, report.height, report.fps, report.seconds, report.bytes as f64 / 1e6, report.lufs)
+}
+
+fn export_clips(input: &str, args: &ExportArgs) -> Result<()> {
+    let options = batch::Options { mode: export::Mode::parse(&args.mode)?, out: args.out.as_deref(), clip: args.clip.as_deref(), force: args.force };
+    let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
+    let mut line = ProgressLine::new();
+    let exported = batch::run(&paths::home(), &folder, &manifest, &options, &Cancel::default(), &mut |event| show_export(&mut line, event))?;
+    finish_export(&exported)
+}
+
+/// Shows what the export is doing: progress on stderr, each clip listed as it is finished.
+fn show_export(line: &mut ProgressLine, event: batch::Event) {
+    match event {
+        batch::Event::Starting { number, of, id, file } => eprintln!("[{number}/{of}] {id} -> {}", file.display()),
+        batch::Event::Mixing => eprintln!("    mixing the sound"),
+        batch::Event::Rendering(progress) => line.show("rendering", progress),
+        batch::Event::Finished(done) => {
+            line.done();
+            println!("{:48} {}", done.id, describe_export(done));
+        }
+    }
+}
+
+fn make_everything(input: &str, options: &make::Options) -> Result<()> {
+    let mut line = ProgressLine::new();
+    let made = make::run(input, options, &Cancel::default(), &mut |event| match event {
+        make::Event::Starting { number } => eprintln!("[{number}/{}] {} ...", make::PHASES.len(), make::PHASES[number - 1]),
+        make::Event::Finished { number, reused, note } => println!("[{number}/{}] {}: {} {note}", make::PHASES.len(), make::PHASES[number - 1], if reused { "reused," } else { "done," }),
+        make::Event::Working(text) => eprintln!("    {text}"),
+        make::Event::Export(event) => show_export(&mut line, event),
+    })?;
+    finish_export(&made.exported)
+}
+
+/// Summarises an export and fails when a file did not pass its checks.
+fn finish_export(exported: &[batch::Exported]) -> Result<()> {
+    let made = exported.iter().filter(|done| done.status == batch::Status::Rendered).count();
+    let failed: Vec<&str> = exported.iter().filter(|done| !done.report.passed()).map(|done| done.id.as_str()).collect();
+    let folder = exported.first().and_then(|done| done.file.parent()).map(|folder| folder.display().to_string()).unwrap_or_default();
+    println!("{} videos: {made} made, {} left as they were. {folder}", exported.len(), exported.len() - made);
+    if !failed.is_empty() {
+        return Err(Problem::new(Code::Unexpected, format!("{} of the files did not pass their checks: {}.", failed.len(), failed.join(", "))).into());
     }
     Ok(())
 }

@@ -1,0 +1,248 @@
+//! `clipkit make`: one command from a video link or file to finished clips.
+//!
+//! It runs the nine phases in order: fetch, transcript, moments, pick, clips, layouts, captions, sounds, export. Each phase
+//! keeps what it made, and this reuses it, so a run that was stopped (or one made again for a video already worked on)
+//! carries on from where it left off: a phase whose result is there is not done again, and the export only renders the
+//! clips whose clip file, captions, sounds or picture have changed.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use serde_json::json;
+
+use crate::captions;
+use crate::clips::{self, ClipFile};
+use crate::export::batch::{self, Exported};
+use crate::export::{Cancel, Mode};
+use crate::intake::{self, fnv1a};
+use crate::layouts::{self, run::{clip_files, select_clips}};
+use crate::model;
+use crate::paths;
+use crate::picks;
+use crate::sounds;
+use crate::speech::{self, sources};
+
+/// The phases, in the order they run.
+pub const PHASES: [&str; 9] = ["fetch", "transcript", "moments", "pick", "clips", "layouts", "captions", "sounds", "export"];
+
+#[derive(Default)]
+pub struct Options<'a> {
+    /// Which speech model or service to transcribe with; the default one when not given.
+    pub speech_model: Option<&'a str>,
+    pub language: Option<&'a str>,
+    /// What to pick; anything given here picks (or finds the same picks saved).
+    pub pick: picks::Options,
+    /// "podcast" or "gaming"; the one the picks were made for when not given.
+    pub content_type: Option<&'a str>,
+    /// One layout for every clip, instead of choosing.
+    pub layout: Option<&'a str>,
+    /// Draw every clip's captions in this style.
+    pub style: Option<&'a str>,
+    /// Turn the sounds on for the export. They keep whatever they were set to otherwise (off to begin with).
+    pub sounds_on: bool,
+    pub mode: Mode,
+    pub out: Option<&'a Path>,
+    /// Only the clip whose name starts with this, in the last four phases.
+    pub clip: Option<&'a str>,
+    /// Export again even what has not changed.
+    pub force: bool,
+}
+
+/// What is happening, for a screen to show.
+pub enum Event<'a> {
+    /// Phase `number` (counting from 1) of [`PHASES`] has begun.
+    Starting { number: usize },
+    /// Phase `number` is done; `reused` says its result was already there. `note` is what it came to.
+    Finished { number: usize, reused: bool, note: String },
+    /// A line about how a long phase is going: a download or a transcription.
+    Working(String),
+    Export(batch::Event<'a>),
+}
+
+pub struct Made {
+    pub folder: PathBuf,
+    pub exported: Vec<Exported>,
+}
+
+/// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
+/// are planned after it and change the clip file, which must not make the captions be drawn again.
+fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: u32) -> String {
+    let whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": clip.captions, "style": style, "fps": fps, "v": 1});
+    format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
+}
+
+const DRAWN_FROM_FILE: &str = ".drawn-from";
+
+fn captions_are_current(folder: &Path, clip: &ClipFile, style: Option<&str>, fps: u32) -> bool {
+    let at = folder.join(captions::CAPTIONS_FOLDER).join(&clip.id);
+    at.join("list.json").is_file() && std::fs::read_to_string(at.join(DRAWN_FROM_FILE)).is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps))
+}
+
+/// The line to show for a download that has got to a quarter of a part, and nothing for the progress between.
+fn download_note(progress: &intake::Progress) -> Option<String> {
+    let ((number, of), percent) = progress.part.zip(progress.percent)?;
+    (percent as u32 % 25 == 0).then(|| format!("downloading part {number} of {of}: {percent:.0}%"))
+}
+
+/// Runs everything for `input`.
+pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn FnMut(Event)) -> Result<Made> {
+    let home = paths::home();
+
+    // 1. fetch
+    on_event(Event::Starting { number: 1 });
+    let (folder, manifest) = intake::fetch(input, &mut |progress| download_note(&progress).into_iter().for_each(|note| on_event(Event::Working(note))))?;
+    on_event(Event::Finished { number: 1, reused: true, note: format!("\"{}\", {:.0} s", manifest.info.title, manifest.info.duration) });
+    cancel.check()?;
+
+    // 2. transcript
+    on_event(Event::Starting { number: 2 });
+    let saved = speech::saved(&folder).ok().filter(|_| options.speech_model.is_none() && options.language.is_none());
+    let reused = saved.is_some();
+    let transcript = match saved {
+        Some(transcript) => transcript,
+        None => {
+            let id = match options.speech_model {
+                Some(id) => id,
+                None => sources::default_source()?,
+            };
+            let model = speech::open(id)?;
+            let mut shown = None;
+            speech::transcribe(&folder, model.as_ref(), options.language, &mut |done| {
+                let percent = (done * 100.0) as u32 / 10 * 10;
+                if shown != Some(percent) {
+                    shown = Some(percent);
+                    on_event(Event::Working(format!("transcribing {percent}%")));
+                }
+            })?
+            .1
+        }
+    };
+    on_event(Event::Finished { number: 2, reused, note: format!("{} words, language {}, by {}", transcript.words.len(), transcript.language, transcript.model) });
+    cancel.check()?;
+
+    // 3 and 4. moments and pick. Picking finds the moments itself, once it knows the kind of video.
+    on_event(Event::Starting { number: 3 });
+    let asked = options.pick.instruction.is_some() || !options.pick.categories.is_empty() || options.pick.length.is_some() || options.pick.count.is_some() || options.pick.from.is_some() || options.pick.to.is_some();
+    let mut pick_options = options.pick.clone();
+    if pick_options.content_type.is_none() {
+        pick_options.content_type = options.content_type.map(str::to_string);
+    }
+    let (found, picked_now) = match picks::saved(&folder, &transcript) {
+        Ok(found) if !asked && options.content_type.is_none_or(|kind| kind == found.content_type()) => {
+            on_event(Event::Finished { number: 3, reused: true, note: "found with the picks".into() });
+            on_event(Event::Starting { number: 4 });
+            on_event(Event::Finished { number: 4, reused: true, note: format!("{} clips picked, {} video", found.best().len(), found.content_type()) });
+            (found, false)
+        }
+        _ => {
+            let provider = model::default_provider()?;
+            on_event(Event::Starting { number: 4 });
+            let done = picks::pick(&folder, &manifest.info, &transcript, provider.as_ref(), &pick_options)?;
+            on_event(Event::Finished { number: 3, reused: false, note: "found while picking".into() });
+            on_event(Event::Finished { number: 4, reused: done.calls == 0, note: format!("{} clips picked, {} video, {} model calls", done.picks.best().len(), done.picks.content_type(), done.calls) });
+            (done.picks, done.calls > 0)
+        }
+    };
+    let content_type = found.content_type().to_string();
+    cancel.check()?;
+
+    // 5. clips
+    on_event(Event::Starting { number: 5 });
+    let reused = !picked_now && clip_files(&folder).is_ok_and(|files| files.len() >= found.best().len());
+    if !reused {
+        clips::make(&home, &folder, &manifest.info, &transcript, found.best(), &content_type)?;
+    }
+    let files = select_clips(clip_files(&folder)?, options.clip)?;
+    let mut loaded: Vec<(PathBuf, ClipFile)> = files.iter().map(|file| Ok((file.clone(), clips::load(file)?))).collect::<Result<_>>()?;
+    on_event(Event::Finished { number: 5, reused, note: format!("{} clip files", files.len()) });
+    cancel.check()?;
+
+    // 6. layouts: only the clips that have none yet.
+    on_event(Event::Starting { number: 6 });
+    let unplanned: Vec<PathBuf> = loaded
+        .iter()
+        .filter(|(_, clip)| clip.parts.iter().any(|part| part.layout == "auto") || options.layout.is_some_and(|name| clip.parts.iter().any(|part| part.layout != name)))
+        .map(|(file, _)| file.clone())
+        .collect();
+    let planned_now = unplanned.len();
+    if !unplanned.is_empty() {
+        let layout_options = layouts::run::Options { content_type: &content_type, layout: options.layout, quality: 1080 };
+        let mut laid_out = Vec::new();
+        layouts::run::run_files(
+            &home,
+            &folder,
+            unplanned,
+            &layout_options,
+            &mut |progress| download_note(&progress).into_iter().for_each(|note| on_event(Event::Working(note))),
+            &mut |clip| {
+                laid_out.push(format!("{} laid out, {} parts", clip.id, clip.report.parts));
+                laid_out.extend(clip.report.asks.iter().map(ToString::to_string));
+            },
+        )?;
+        laid_out.into_iter().for_each(|line| on_event(Event::Working(line)));
+        // Planning rewrote the clip files.
+        for (file, clip) in &mut loaded {
+            *clip = clips::load(file)?;
+        }
+    }
+    // Planning downloads the parts of the video the clips use, which the manifest read at the start does not list.
+    let manifest = intake::open(&folder)?;
+    on_event(Event::Finished { number: 6, reused: planned_now == 0, note: format!("{planned_now} of {} clips planned now", files.len()) });
+    cancel.check()?;
+
+    // 7. captions: only the clips whose captions are missing or were drawn from something else.
+    on_event(Event::Starting { number: 7 });
+    let fps = manifest.info.fps.round().max(1.0) as u32;
+    let stale: Vec<PathBuf> = loaded.iter().filter(|(_, clip)| !captions_are_current(&folder, clip, options.style, fps)).map(|(file, _)| file.clone()).collect();
+    let drawn = stale.len();
+    if !stale.is_empty() {
+        let caption_options = captions::Options { content_type: &content_type, style: options.style, fps: Some(fps) };
+        captions::run(&home, &folder, &stale, &caption_options, &mut |clip| on_event(Event::Working(format!("{} drawn, {} pictures", clip.id, clip.images))))?;
+        for file in &stale {
+            let clip = clips::load(file)?;
+            paths::write_atomic(&folder.join(captions::CAPTIONS_FOLDER).join(&clip.id).join(DRAWN_FROM_FILE), &drawn_from(&clip, options.style, fps))?;
+        }
+    }
+    on_event(Event::Finished { number: 7, reused: drawn == 0, note: format!("{drawn} of {} clips drawn now", files.len()) });
+    cancel.check()?;
+
+    // 8. sounds: planning is quick and leaves a clip file alone when nothing changes; what a person added is kept.
+    on_event(Event::Starting { number: 8 });
+    let sound_options = sounds::run::Options { clip: options.clip, on: options.sounds_on.then_some(true), ..Default::default() };
+    let with_sounds = sounds::run::run(&home, &folder, &manifest, &sound_options, &mut |_| {})?.iter().filter(|clip| clip.on).count();
+    on_event(Event::Finished { number: 8, reused: false, note: format!("sounds on for {with_sounds} of {} clips", files.len()) });
+    cancel.check()?;
+
+    // 9. export
+    on_event(Event::Starting { number: 9 });
+    let export_options = batch::Options { mode: options.mode, out: options.out, clip: options.clip, force: options.force };
+    let exported = batch::run(&home, &folder, &manifest, &export_options, cancel, &mut |event| on_event(Event::Export(event)))?;
+    let made = exported.iter().filter(|done| done.status == batch::Status::Rendered).count();
+    on_event(Event::Finished { number: 9, reused: made == 0, note: format!("{made} of {} videos made now", exported.len()) });
+    Ok(Made { folder, exported })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clips::tests::made;
+
+    #[test]
+    fn captions_are_drawn_again_only_when_what_they_are_drawn_from_changes() {
+        let mut clip = made();
+        let before = drawn_from(&clip, None, 25);
+        // Sounds are planned after the captions and rewrite the clip file; the captions do not care.
+        clip.sounds.on = true;
+        clip.scorecard = None;
+        assert_eq!(drawn_from(&clip, None, 25), before);
+        assert_ne!(drawn_from(&clip, Some("glow"), 25), before);
+        assert_ne!(drawn_from(&clip, None, 30), before);
+        clip.hook.lines = vec!["Another title".into()];
+        assert_ne!(drawn_from(&clip, None, 25), before);
+    }
+
+    #[test]
+    fn the_phases_are_nine_in_the_order_of_the_spec() {
+        assert_eq!(PHASES.join(" "), "fetch transcript moments pick clips layouts captions sounds export");
+    }
+}

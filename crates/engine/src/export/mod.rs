@@ -1,0 +1,278 @@
+//! Export: a clip file turned into the finished 1080 x 1920 video.
+//!
+//! This part stands alone. Its input is the clip file, the picture it is cut from, the caption pictures and the clip's
+//! finished sound track; its output is an MP4 and a check report. Nothing here makes captions or sound: [`batch`] is
+//! what joins the phases for a whole video (and is the only part that knows about them).
+//!
+//! * [`plan`] reads the clip file and builds one ffmpeg job that cuts the kept parts on whole frames, crops and resizes
+//!   each for its layout with a sharp method, stacks the panels, applies the zooms, lays the caption pictures over it and
+//!   adds the sound.
+//! * [`encode`] runs it, with progress and a way to stop it.
+//! * [`check`] measures what came out: size, frame rate, length, sound, loudness.
+//!
+//! Two modes: [`Mode::Preview`] uses the Mac's hardware encoder for a quick look; [`Mode::Final`] uses x264 at a high
+//! quality, keeping the source's frame rate and colour tags and giving the sound a high bitrate.
+
+pub mod batch;
+pub mod check;
+mod encode;
+mod plan;
+mod settings;
+pub mod source;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+pub use check::{Expected, Report};
+pub use plan::{CaptionList, HEIGHT, WIDTH};
+pub use settings::Settings;
+pub use source::{aligned, probe, Picture};
+
+use crate::clips::ClipFile;
+use crate::paths;
+use crate::problem::{Code, Problem};
+
+/// How good a render is, against how long it takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// The Mac's hardware encoder: for a quick look.
+    Preview,
+    /// x264 at a high quality: the file to post.
+    #[default]
+    Final,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Preview => "preview",
+            Mode::Final => "final",
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Self> {
+        match text {
+            "preview" => Ok(Mode::Preview),
+            "final" => Ok(Mode::Final),
+            _ => Err(Problem::new(Code::BadInput, format!("\"{text}\" is not an export mode.")).fix("Use preview or final.").into()),
+        }
+    }
+}
+
+/// A way to stop a render that is running, from another thread (the app's Cancel button). Clones share one switch.
+#[derive(Debug, Clone, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Fails with [`Code::Cancelled`] once it has been set.
+    pub fn check(&self) -> Result<()> {
+        if self.is_cancelled() {
+            return Err(Problem::cancelled().into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
+    }
+}
+
+/// How far a render has got.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Progress {
+    pub frames: i64,
+    pub of: i64,
+    /// Seconds of video made for each second that has passed.
+    pub speed: f64,
+}
+
+impl Progress {
+    pub fn fraction(&self) -> f64 {
+        if self.of > 0 {
+            (self.frames as f64 / self.of as f64).min(1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Everything one clip's export is made from.
+pub struct Inputs<'a> {
+    pub clip: &'a ClipFile,
+    /// The picture the clip is cut from, as [`probe`] read it.
+    pub picture: &'a Picture,
+    /// The folder `clipkit captions` made for this clip (its `list.json` and pictures). With none, no text is laid over the picture.
+    pub captions: Option<&'a Path>,
+    /// The clip's finished sound track, made for [`aligned`] of the clip so that it is as long as the picture.
+    pub sound: &'a Path,
+    pub out: &'a Path,
+    pub mode: Mode,
+}
+
+/// What a render made.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rendered {
+    /// How long the render took.
+    pub took: Duration,
+    pub report: Report,
+}
+
+/// Renders the clip to `inputs.out` and checks the file that came out. The file is written under another name and given
+/// its own only once it is whole, so that a render that stops leaves nothing that looks finished. `on_progress` hears
+/// how far it has got; setting `cancel` stops it, which comes back as [`Code::Cancelled`].
+pub fn render(home: &Path, inputs: &Inputs, cancel: &Cancel, on_progress: &mut dyn FnMut(Progress)) -> Result<Rendered> {
+    let settings = Settings::load(home)?;
+    let list = inputs.captions.map(|folder| Ok::<_, anyhow::Error>((folder, read_captions(folder)?))).transpose()?;
+    let partial = paths::partial(inputs.out);
+    if let Some(folder) = inputs.out.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let started = Instant::now();
+    let made = paths::in_scratch_dir("export", |scratch| {
+        let listing = scratch.join("captions.ffconcat");
+        let wanted = plan::Wanted {
+            clip: inputs.clip,
+            picture: inputs.picture,
+            captions: list.as_ref().map(|(folder, list)| (*folder, list)),
+            sound: inputs.sound,
+            out: &partial,
+            listing_path: &listing,
+            mode: inputs.mode,
+            encoders: encode::encoders()?,
+        };
+        let job = plan::build(&wanted, &settings)?;
+        if let Some(text) = &job.listing {
+            std::fs::write(&listing, text)?;
+        }
+        let began = Instant::now();
+        encode::run_plan(&job, cancel, &mut |frames| {
+            let seconds = began.elapsed().as_secs_f64().max(0.001);
+            on_progress(Progress { frames, of: job.frames, speed: frames as f64 / inputs.picture.fps_value() / seconds });
+        })?;
+        check::check(&partial, Expected { fps: inputs.picture.fps_value(), frames: job.frames, seconds: inputs.clip.seconds() }, &settings.checks)
+    });
+    // Whatever went wrong, nothing that looks finished is left behind.
+    let report = made.inspect_err(|_| {
+        let _ = std::fs::remove_file(&partial);
+    })?;
+    paths::finish(inputs.out)?;
+    Ok(Rendered { took: started.elapsed(), report })
+}
+
+pub(super) fn read_captions(folder: &Path) -> Result<CaptionList> {
+    let missing = || Problem::new(Code::NoCaptions, format!("There are no caption pictures in {}.", folder.display())).fix("Draw the captions first.");
+    let list: CaptionList = paths::read_json(&folder.join("list.json")).ok_or_else(missing)?;
+    if list.frames.is_empty() || list.frames.iter().any(|frame| !folder.join(&frame.file).is_file()) {
+        return Err(missing().into());
+    }
+    Ok(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clips::tests::made;
+    use crate::clips::Rect;
+    use crate::intake::media::tool;
+    use crate::process::scratch;
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    fn ffmpeg(args: &[&str]) -> bool {
+        tool("ffmpeg").is_ok_and(|program| Command::new(program).args(["-v", "error", "-y"]).args(args).status().is_ok_and(|status| status.success()))
+    }
+
+    /// An 8 second 1920 x 1080 picture, a 20 ms tick of sound, a caption picture, and a clip file that crops the middle of the picture.
+    fn set_up(folder: &Path) -> Option<(ClipFile, PathBuf, PathBuf, PathBuf)> {
+        let (video, sound, captions) = (folder.join("section.mp4"), folder.join("sound.wav"), folder.join("captions"));
+        std::fs::create_dir_all(&captions).ok()?;
+        let made_all = ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=8", "-c:v", "libx264", "-pix_fmt", "yuv420p", video.to_str()?])
+            && ffmpeg(&["-f", "lavfi", "-i", "color=c=red@0.6:s=1080x1920,format=rgba", "-frames:v", "1", captions.join("0000.png").to_str()?])
+            && ffmpeg(&["-f", "lavfi", "-i", "color=c=black@0.0:s=1080x1920,format=rgba", "-frames:v", "1", captions.join("blank.png").to_str()?]);
+        // A tone, made as loud as the sound mix makes every clip.
+        let tone = |volume: f64| ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=300:duration=3.6", "-af", &format!("volume={volume}dB,aformat=channel_layouts=stereo"), "-ar", "48000", sound.to_str().unwrap_or_default()]);
+        if !made_all || !tone(0.0) {
+            return None;
+        }
+        let (lufs, _) = crate::sounds::loudness(&sound).ok()?;
+        if !tone(crate::sounds::TARGET_LUFS - lufs) {
+            return None;
+        }
+        std::fs::write(captions.join("list.json"), json!({"frames": [{"start": 0.0, "end": 1.0, "file": "blank.png"}, {"start": 1.0, "end": 2.0, "file": "0000.png"}, {"start": 2.0, "end": 3.6, "file": "blank.png"}]}).to_string()).ok()?;
+        let mut clip = made();
+        clip.video.width = 1920;
+        clip.video.height = 1080;
+        clip.parts[0].layout = "speaker_focus".into();
+        clip.parts[0].crop.insert("picture".into(), Rect { x: 600, y: 0, width: 606, height: 1080 });
+        clip.parts[0].crop.insert("focus".into(), Rect { x: 700, y: 200, width: 200, height: 300 });
+        clip.layout_settings.entry("speaker_focus".into()).or_default().insert("placement".into(), json!({"picture": {"x": 0, "y": 0, "width": 1080, "height": 1920}}));
+        clip.zooms = vec![crate::clips::Zoom { at: 10.88, zoom: 1.12 }, crate::clips::Zoom { at: 11.9, zoom: 1.0 }];
+        Some((clip, video, sound, captions))
+    }
+
+    #[test]
+    fn a_clip_is_rendered_in_both_modes_and_passes_its_own_checks() {
+        let folder = scratch("export-render");
+        let Some((clip, video, sound, captions)) = set_up(&folder) else { return };
+        let picture = probe(&video, 9.0).unwrap();
+        let aligned_clip = aligned(&clip, &picture);
+        // The sound is as long as the picture, since it was cut from the same frames.
+        assert!((aligned_clip.seconds() - 88.0 / 25.0).abs() < 1e-9);
+        let home = folder.join("home");
+        for mode in [Mode::Preview, Mode::Final] {
+            let out = folder.join(format!("{}.mp4", mode.name()));
+            let mut last = 0.0;
+            let made = render(&home, &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), sound: &sound, out: &out, mode }, &Cancel::default(), &mut |progress| last = progress.fraction()).unwrap();
+            let report = &made.report;
+            assert!(report.passed(), "{mode:?}: {:?}", report.problems);
+            assert_eq!((report.width, report.height, report.frames), (1080, 1920, 88));
+            assert!((report.fps - 25.0).abs() < 1e-9 && last > 0.9, "{last}");
+            assert!(out.is_file() && !paths::partial(&out).exists(), "only the finished file is left");
+        }
+    }
+
+    #[test]
+    fn a_render_can_be_stopped_and_leaves_nothing_behind() {
+        let folder = scratch("export-cancel");
+        let Some((clip, video, sound, captions)) = set_up(&folder) else { return };
+        let picture = probe(&video, 9.0).unwrap();
+        let (cancel, out) = (Cancel::default(), folder.join("stopped.mp4"));
+        cancel.cancel();
+        let error = render(&folder.join("home"), &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), sound: &sound, out: &out, mode: Mode::Final }, &cancel, &mut |_| {}).unwrap_err();
+        assert_eq!(Problem::of(&error).code, Code::Cancelled);
+        assert!(!out.exists() && !paths::partial(&out).exists());
+    }
+
+    #[test]
+    fn missing_caption_pictures_are_a_plain_problem() {
+        let folder = scratch("export-no-captions");
+        let Some((clip, video, sound, _)) = set_up(&folder) else { return };
+        let picture = probe(&video, 9.0).unwrap();
+        let empty = folder.join("none");
+        std::fs::create_dir_all(&empty).unwrap();
+        let error = render(&folder.join("home"), &Inputs { clip: &clip, picture: &picture, captions: Some(&empty), sound: &sound, out: &folder.join("x.mp4"), mode: Mode::Preview }, &Cancel::default(), &mut |_| {}).unwrap_err();
+        assert_eq!(Problem::of(&error).code, Code::NoCaptions);
+    }
+
+    #[test]
+    fn modes_are_named_and_read_back() {
+        assert_eq!(Mode::parse("final").unwrap(), Mode::Final);
+        assert_eq!(Mode::parse("preview").unwrap().name(), "preview");
+        assert_eq!(Problem::of(&Mode::parse("best").unwrap_err()).code, Code::BadInput);
+    }
+}

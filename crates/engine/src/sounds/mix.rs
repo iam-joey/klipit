@@ -155,7 +155,7 @@ fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
 
 /// How loud a sound file is: its integrated loudness in LUFS and its highest peak in dBFS.
 pub fn loudness(file: &Path) -> Result<(f64, f64)> {
-    let report = ffmpeg_saying("info", &["-i", &text(file), "-af", "ebur128=peak=true", "-f", "null", "-"])?;
+    let report = ffmpeg_saying("info", &["-i", &text(file), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"])?;
     let after = |marker: &str, label: &str| -> Option<f64> {
         let rest = &report[report.find(marker)?..];
         let line = rest.lines().find(|line| line.trim_start().starts_with(label))?;
@@ -251,9 +251,9 @@ mod tests {
         let (track, placed) = sound_track(&clip, &library).unwrap();
         assert_eq!(placed, 4);
         let frame = |seconds: f64| (seconds * f64::from(RATE)) as usize * 2;
-        // The hit opens the clip, and its loudest point is at its label, -13 dBFS.
+        // The hit opens the clip, and its loudest point is at its label, -4 dBFS.
         let hit_peak = track[frame(0.0)..frame(0.35)].iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
-        assert!((20.0 * f64::from(hit_peak).log10() + 13.0).abs() < 0.05, "{hit_peak}");
+        assert!((20.0 * f64::from(hit_peak).log10() + 4.0).abs() < 0.05, "{hit_peak}");
         // The boom is at 6.0 s into the clip and the riser (1.6 s) ends on its moment, 8.5 s, so it starts at 6.9: quiet before the boom, a riser after it.
         assert!(track[frame(4.4)..frame(5.99)].iter().all(|sample| *sample == 0.0));
         assert!(track[frame(8.3)..frame(8.5)].iter().any(|sample| *sample != 0.0));

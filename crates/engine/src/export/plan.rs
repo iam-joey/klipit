@@ -1,0 +1,466 @@
+//! The render planner: a clip file turned into one ffmpeg job that does everything in a single pass.
+//!
+//! The picture is cut into stretches on whole frames: where a kept part starts or ends, where the layout changes and where
+//! the zoom changes. Each stretch is cropped, resized with a sharp method and placed on a 1080 x 1920 frame by its layout
+//! (the clip file's own crops and placements, which `layouts` wrote), and the stretches are joined. The caption pictures are
+//! laid over the joined picture, and the sound track made for the clip is its sound.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use anyhow::Result;
+
+use super::settings::Settings;
+use super::source::{frame_spans, total_frames, Colour, FrameSpan, Picture};
+use super::Mode;
+use crate::clips::{ClipFile, Part, Rect, Zoom};
+use crate::layouts::kinds::speaker_focus::zoomed;
+use crate::layouts::slot::Area;
+use crate::problem::{Code, Problem};
+
+/// The frame every clip is made on.
+pub const WIDTH: u32 = 1080;
+pub const HEIGHT: u32 = 1920;
+
+/// Layouts the planner can draw.
+const SPEAKER_FOCUS: &str = "speaker_focus";
+const FACECAM_ABOVE_GAMEPLAY: &str = "facecam_above_gameplay";
+const FULL_FRAME_ON_BLUR: &str = "full_frame_on_blur";
+const BAND_ON_BLACK: &str = "band_on_black";
+
+/// One stretch of the picture that is drawn one way.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stretch {
+    /// The number of its first frame in the picture file.
+    pub first: i64,
+    pub frames: i64,
+    /// Which of the clip's parts shows it, and the zoom it is at.
+    pub part: usize,
+    pub zoom: f64,
+}
+
+/// What ffmpeg is to be run with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub args: Vec<String>,
+    /// The text of the list that gives the caption pictures their times, when there are captions. It is to be written to
+    /// the file [`Wanted::listing_path`] names before ffmpeg runs.
+    pub listing: Option<String>,
+    /// How many frames the finished clip has.
+    pub frames: i64,
+}
+
+/// What the caption program wrote for one clip: when each picture is on screen.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct CaptionList {
+    pub frames: Vec<CaptionFrame>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct CaptionFrame {
+    pub start: f64,
+    pub end: f64,
+    pub file: String,
+}
+
+/// Which encoders this ffmpeg has, since a build without x264 cannot make the final quality the usual way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Encoders {
+    pub x264: bool,
+}
+
+pub struct Wanted<'a> {
+    pub clip: &'a ClipFile,
+    pub picture: &'a Picture,
+    pub captions: Option<(&'a Path, &'a CaptionList)>,
+    pub sound: &'a Path,
+    /// Where ffmpeg writes (a partial file, finished by the caller).
+    pub out: &'a Path,
+    /// Where the caption list is written, when there are captions.
+    pub listing_path: &'a Path,
+    pub mode: Mode,
+    pub encoders: Encoders,
+}
+
+fn bad_layout(clip: &ClipFile, layout: &str) -> Problem {
+    Problem::new(Code::NoLayouts, format!("The clip {} has no planned layout \"{layout}\" to draw.", clip.id)).fix("Plan the layouts first.").about(clip.id.clone())
+}
+
+/// The part that shows the moment `at` of the source video.
+fn part_at(parts: &[Part], at: f64) -> usize {
+    parts.iter().rposition(|part| part.start <= at + 1e-6).unwrap_or(0)
+}
+
+fn zoom_at(zooms: &[Zoom], at: f64) -> f64 {
+    zooms.iter().filter(|zoom| zoom.at <= at + 1e-6).max_by(|a, b| a.at.total_cmp(&b.at)).map_or(1.0, |zoom| zoom.zoom)
+}
+
+/// The stretches of the clip, in order, each on whole frames.
+pub fn stretches(clip: &ClipFile, spans: &[FrameSpan], fps: f64) -> Vec<Stretch> {
+    let mut all: Vec<Stretch> = Vec::new();
+    for span in spans {
+        let to_frame = |at: f64| (((at - span.from) * fps).round() as i64).clamp(1, span.count.max(1) - 1);
+        let mut edges: BTreeSet<i64> = BTreeSet::from([0, span.count]);
+        let inside = |at: f64| at > span.from && at < span.from + span.count as f64 / fps;
+        edges.extend(clip.parts.iter().map(|part| part.start).filter(|at| inside(*at)).map(to_frame));
+        edges.extend(clip.zooms.iter().map(|zoom| zoom.at).filter(|at| inside(*at)).map(to_frame));
+        let edges: Vec<i64> = edges.into_iter().collect();
+        let mut these: Vec<Stretch> = Vec::new();
+        for pair in edges.windows(2) {
+            // Decided at the middle of the stretch's first frame.
+            let at = span.from + (pair[0] as f64 + 0.5) / fps;
+            let (part, zoom) = (part_at(&clip.parts, at), zoom_at(&clip.zooms, at));
+            match these.last_mut() {
+                Some(previous) if previous.part == part && previous.zoom == zoom => previous.frames += pair[1] - pair[0],
+                _ => these.push(Stretch { first: span.first + pair[0], frames: pair[1] - pair[0], part, zoom }),
+            }
+        }
+        all.extend(these);
+    }
+    all
+}
+
+/// A rectangle of the clip's video in pixels of the picture file, on even numbers and inside the picture.
+fn pixels(rect: Rect, (sx, sy): (f64, f64), picture: &Picture) -> (u32, u32, u32, u32) {
+    let even = |value: f64| (value.floor() as u32) & !1;
+    let x = even(f64::from(rect.x) * sx).min(picture.width.saturating_sub(2));
+    let y = even(f64::from(rect.y) * sy).min(picture.height.saturating_sub(2));
+    let (w, h) = (even(f64::from(rect.width) * sx).max(2), even(f64::from(rect.height) * sy).max(2));
+    (x, y, w.min(picture.width - x), h.min(picture.height - y))
+}
+
+/// Where a piece goes on the frame, on even numbers.
+fn placement(clip: &ClipFile, layout: &str, piece: &str) -> Result<(u32, u32, u32, u32)> {
+    let area = clip.layout_settings.get(layout).and_then(|settings| settings.get("placement")).and_then(|placement| placement.get(piece)).and_then(|area| serde_json::from_value::<Rect>(area.clone()).ok()).ok_or_else(|| bad_layout(clip, layout))?;
+    let even = |value: u32| value & !1;
+    Ok((even(area.x), even(area.y), even(area.width).max(2), even(area.height).max(2)))
+}
+
+fn crop_of(part: &Part, clip: &ClipFile, name: &str) -> Result<Rect> {
+    part.crop.get(name).copied().ok_or_else(|| bad_layout(clip, &part.layout).into())
+}
+
+/// `crop=` for a rectangle.
+fn crop_filter((x, y, w, h): (u32, u32, u32, u32)) -> String {
+    format!("crop={w}:{h}:{x}:{y}")
+}
+
+/// Scales to the size of a placement and, when that is not the whole frame, puts it on black.
+fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str) -> String {
+    let scale = format!("scale={w}:{h}:flags={resize}");
+    if (x, y, w, h) == (0, 0, WIDTH, HEIGHT) {
+        scale
+    } else {
+        format!("{scale},pad={WIDTH}:{HEIGHT}:{x}:{y}:color=black")
+    }
+}
+
+/// The filters that draw one stretch, from the label `[t{n}]` to `[s{n}]`.
+fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Result<Vec<String>> {
+    let (clip, picture) = (wanted.clip, wanted.picture);
+    let part = &clip.parts[stretch.part];
+    let resize = settings.resize(wanted.mode);
+    let scale = (f64::from(picture.width) / f64::from(clip.video.width), f64::from(picture.height) / f64::from(clip.video.height));
+    let layout = part.layout.as_str();
+    let mut graph = Vec::new();
+    match layout {
+        SPEAKER_FOCUS | BAND_ON_BLACK => {
+            let mut crop = crop_of(part, clip, "picture")?;
+            if layout == SPEAKER_FOCUS && stretch.zoom > 1.0 {
+                let size = (f64::from(clip.video.width), f64::from(clip.video.height));
+                let closer = zoomed(&Area::from(crop), &Area::from(crop_of(part, clip, "focus")?), stretch.zoom, size);
+                crop = Rect { x: closer.x as u32, y: closer.y as u32, width: closer.width as u32, height: closer.height as u32 };
+            }
+            graph.push(format!("[t{n}]{},{},setsar=1[s{n}]", crop_filter(pixels(crop, scale, picture)), place_filter(placement(clip, layout, "picture")?, resize)));
+        }
+        FACECAM_ABOVE_GAMEPLAY => {
+            let (face, game) = (crop_of(part, clip, "face")?, crop_of(part, clip, "game")?);
+            let (face_at, game_at) = (placement(clip, layout, "face")?, placement(clip, layout, "game")?);
+            graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
+            graph.push(format!("[a{n}]{},{}[f{n}]", crop_filter(pixels(face, scale, picture)), place_filter(face_at, resize)));
+            graph.push(format!("[b{n}]{},scale={}:{}:flags={resize}[g{n}]", crop_filter(pixels(game, scale, picture)), game_at.2, game_at.3));
+            graph.push(format!("[f{n}][g{n}]overlay={}:{},setsar=1[s{n}]", game_at.0, game_at.1));
+        }
+        FULL_FRAME_ON_BLUR => {
+            let shown = crop_of(part, clip, "picture")?;
+            let (x, y, w, h) = placement(clip, layout, "picture")?;
+            let blur = &settings.blur;
+            graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
+            graph.push(format!(
+                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,boxblur={}:1,scale={WIDTH}:{HEIGHT}:flags=bicubic[bg{n}]",
+                WIDTH / blur.shrink.max(1),
+                HEIGHT / blur.shrink.max(1),
+                blur.radius
+            ));
+            graph.push(format!("[b{n}]{},scale={w}:{h}:flags={resize}[fg{n}]", crop_filter(pixels(shown, scale, picture))));
+            graph.push(format!("[bg{n}][fg{n}]overlay={x}:{y},setsar=1[s{n}]"));
+        }
+        other => return Err(bad_layout(clip, other).into()),
+    }
+    Ok(graph)
+}
+
+/// The colour matrix the caption pictures are converted with, so that their colours match the picture they are laid on.
+fn matrix(colour: &Colour) -> &'static str {
+    match colour.space.as_str() {
+        "bt470bg" | "smpte170m" => "bt601",
+        _ => "bt709",
+    }
+}
+
+/// `-ss` and `-t` for the picture input and the time of a frame inside it: it is read from just before the first frame it
+/// needs, and the time of a frame after that point is not the same as the time of the frame in the whole file.
+struct Reading {
+    seek: Option<f64>,
+    base: i64,
+}
+
+impl Reading {
+    fn new(first: i64, fps: f64) -> Self {
+        if first > 0 {
+            Self { seek: Some((first as f64 - 0.5) / fps), base: first }
+        } else {
+            Self { seek: None, base: 0 }
+        }
+    }
+
+    /// Where the frame `frame` of the file begins, in the time the filters see: halfway between it and the one before.
+    fn edge(&self, frame: i64, fps: f64) -> f64 {
+        let past = (frame - self.base) as f64;
+        (if self.seek.is_some() { past } else { past - 0.5 }) / fps
+    }
+}
+
+/// The encoder's arguments.
+fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
+    let fps = wanted.picture.fps_value();
+    let mut args: Vec<String> = Vec::new();
+    let mut add = |items: &[&str]| args.extend(items.iter().map(|item| item.to_string()));
+    match wanted.mode {
+        Mode::Final if wanted.encoders.x264 => {
+            let keyframes = (settings.finished.keyframe_seconds * fps).round().max(1.0);
+            add(&["-c:v", &settings.finished.encoder, "-preset", &settings.finished.preset, "-crf", &settings.finished.crf.to_string(), "-profile:v", "high", "-g", &keyframes.to_string()]);
+        }
+        mode => {
+            let kbps = if mode == Mode::Final { settings.finished.fallback_video_kbps } else { settings.preview.video_kbps };
+            add(&["-c:v", &settings.preview.encoder, "-b:v", &format!("{kbps}k"), "-profile:v", "high", "-allow_sw", "1"]);
+        }
+    }
+    let audio = settings.audio_kbps(wanted.mode);
+    let colour = &wanted.picture.colour;
+    add(&["-pix_fmt", "yuv420p", "-colorspace", &colour.space, "-color_primaries", &colour.primaries, "-color_trc", &colour.transfer, "-color_range", &colour.range]);
+    add(&["-r", &wanted.picture.fps_text(), "-fps_mode", "cfr", "-tag:v", "avc1"]);
+    add(&["-c:a", "aac", "-b:a", &format!("{audio}k"), "-ar", "48000", "-ac", "2"]);
+    args
+}
+
+/// The ffmpeg job for one clip.
+pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
+    let (clip, picture) = (wanted.clip, wanted.picture);
+    let fps = picture.fps_value();
+    let spans = frame_spans(clip, picture);
+    if spans.is_empty() || spans[0].first < 0 {
+        return Err(Problem::new(Code::BadFile, format!("The picture file does not reach the start of the clip {}.", clip.id)).fix("Download the clip parts again.").about(clip.id.clone()).into());
+    }
+    let shown: Vec<Stretch> = stretches(clip, &spans, fps);
+    let reading = Reading::new(spans[0].first, fps);
+    let last_frame = spans.iter().map(|span| span.first + span.count).max().unwrap_or(0);
+    let frames = total_frames(&spans);
+    let seconds = frames as f64 / fps;
+
+    let count = shown.len();
+    let mut graph: Vec<String> = Vec::new();
+    if count == 1 {
+        graph.push("[0:v]null[v0]".into());
+    } else {
+        graph.push(format!("[0:v]split={count}{}", (0..count).map(|n| format!("[v{n}]")).collect::<String>()));
+    }
+    for (n, stretch) in shown.iter().enumerate() {
+        let (from, to) = (reading.edge(stretch.first, fps), reading.edge(stretch.first + stretch.frames, fps));
+        graph.push(format!("[v{n}]trim=start={from:.6}:end={to:.6},setpts=PTS-STARTPTS[t{n}]"));
+        graph.extend(draw(n, stretch, wanted, settings)?);
+    }
+    let joined: String = (0..count).map(|n| format!("[s{n}]")).collect();
+    let joined_into = if wanted.captions.is_some() { "base" } else { "vout" };
+    let join = if count == 1 { String::new() } else { format!("concat=n={count}:v=1:a=0,") };
+    graph.push(format!("{joined}{join}fps={},format=yuv420p[{joined_into}]", picture.fps_text()));
+    let mut listing = None;
+    if let Some((folder, list)) = wanted.captions {
+        graph.push(format!("[1:v]fps={},format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
+        graph.push("[base][cap]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[vout]".into());
+        listing = Some(caption_listing(folder, list)?);
+    }
+
+    let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-v", "error", "-nostats", "-progress", "pipe:1"].map(String::from).to_vec();
+    if let Some(seek) = reading.seek {
+        args.extend(["-ss".into(), format!("{seek:.6}")]);
+    }
+    args.extend(["-t".into(), format!("{:.6}", (last_frame - reading.base + 2) as f64 / fps), "-i".into(), picture.file.display().to_string()]);
+    if listing.is_some() {
+        args.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), wanted.listing_path.display().to_string()]);
+    }
+    args.extend(["-i".into(), wanted.sound.display().to_string()]);
+    args.extend(["-filter_complex".into(), graph.join(";")]);
+    args.extend(["-map".into(), "[vout]".into(), "-map".into(), format!("{}:a", if listing.is_some() { 2 } else { 1 })]);
+    args.extend(encoder_args(wanted, settings));
+    args.extend(["-t".into(), format!("{seconds:.6}"), "-movflags".into(), "+faststart".into(), "-f".into(), "mp4".into(), wanted.out.display().to_string()]);
+    Ok(Plan { args, listing, frames })
+}
+
+/// An ffconcat list that shows each caption picture for its time.
+fn caption_listing(folder: &Path, list: &CaptionList) -> Result<String> {
+    let last = list.frames.last().ok_or_else(|| Problem::new(Code::NoCaptions, "The caption list has no pictures in it.").fix("Draw the captions again."))?;
+    let quoted = |file: &str| format!("file '{}'", folder.join(file).display().to_string().replace('\'', "'\\''"));
+    let mut text = String::from("ffconcat version 1.0\n");
+    for frame in &list.frames {
+        text.push_str(&format!("{}\nduration {:.6}\n", quoted(&frame.file), (frame.end - frame.start).max(0.001)));
+    }
+    // The last picture is named again, which is how the concat list says that it has ended.
+    text.push_str(&quoted(&last.file));
+    text.push('\n');
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clips::tests::made;
+    use crate::clips::{Zoom, Span};
+    use serde_json::json;
+
+    fn picture() -> Picture {
+        Picture { file: "/v/section.mp4".into(), source_start: 9.0, width: 1920, height: 1080, fps: (25, 1), first_frame_at: 0.0, colour: Colour { space: "bt709".into(), primaries: "bt709".into(), transfer: "bt709".into(), range: "tv".into() } }
+    }
+
+    fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
+        Rect { x, y, width, height }
+    }
+
+    fn planned() -> ClipFile {
+        let mut clip = made();
+        clip.video.width = 1920;
+        clip.video.height = 1080;
+        clip.parts[0].layout = SPEAKER_FOCUS.into();
+        clip.parts[0].crop.insert("picture".into(), rect(838, 0, 606, 1080));
+        clip.parts[0].crop.insert("focus".into(), rect(1003, 218, 277, 371));
+        clip.layout_settings.entry(SPEAKER_FOCUS.into()).or_default().insert("placement".into(), json!({"picture": {"x": 0, "y": 0, "width": 1080, "height": 1920}}));
+        clip
+    }
+
+    fn wanted<'a>(clip: &'a ClipFile, picture: &'a Picture, mode: Mode) -> Wanted<'a> {
+        Wanted { clip, picture, captions: None, sound: Path::new("/tmp/sound.wav"), out: Path::new("/tmp/out.part"), listing_path: Path::new("/tmp/list.txt"), mode, encoders: Encoders { x264: true } }
+    }
+
+    fn settings() -> Settings {
+        Settings::load(Path::new("/no/such/home")).unwrap()
+    }
+
+    fn graph_of(plan: &Plan) -> &str {
+        let at = plan.args.iter().position(|arg| arg == "-filter_complex").unwrap();
+        &plan.args[at + 1]
+    }
+
+    #[test]
+    fn stretches_break_at_parts_and_zooms_and_never_join_across_a_cut() {
+        let mut clip = planned();
+        clip.zooms = vec![Zoom { at: 10.88, zoom: 1.12 }, Zoom { at: 11.5, zoom: 1.0 }, Zoom { at: 14.88, zoom: 1.12 }];
+        let spans = frame_spans(&clip, &picture());
+        let shown = stretches(&clip, &spans, 25.0);
+        // 9.88-10.42 (13 frames), 10.88-12.62 split at 11.5 (15 + 29 frames), 14.88-16.12 (31 frames); at 25 frames a second.
+        assert_eq!(shown.iter().map(|stretch| (stretch.first, stretch.frames, stretch.zoom)).collect::<Vec<_>>(), [(22, 13, 1.0), (47, 15, 1.12), (62, 29, 1.0), (147, 31, 1.12)]);
+        assert_eq!(shown.iter().map(|stretch| stretch.frames).sum::<i64>(), total_frames(&spans));
+    }
+
+    #[test]
+    fn a_new_part_starts_a_new_stretch() {
+        let mut clip = planned();
+        let mut second = clip.parts[0].clone();
+        second.start = 11.5;
+        second.crop.insert("picture".into(), rect(404, 0, 606, 1080));
+        clip.parts.push(second);
+        let shown = stretches(&clip, &frame_spans(&clip, &picture()), 25.0);
+        assert_eq!(shown.iter().map(|stretch| (stretch.part, stretch.frames)).collect::<Vec<_>>(), [(0, 13), (0, 15), (1, 29), (1, 31)]);
+    }
+
+    #[test]
+    fn the_job_cuts_crops_resizes_sharply_and_joins_in_one_pass() {
+        let (clip, picture) = (planned(), picture());
+        let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(graph.contains("split=3") && graph.contains("concat=n=3:v=1:a=0,fps=25/1,format=yuv420p[vout]"), "{graph}");
+        assert!(graph.contains("trim=start=0.000000:end=0.520000"), "{graph}");
+        assert!(graph.contains("crop=606:1080:838:0,scale=1080:1920:flags=lanczos+accurate_rnd+full_chroma_int,setsar=1[s0]"), "{graph}");
+        assert_eq!(plan.frames, 13 + 44 + 31);
+        let has = |a: &str, b: &str| plan.args.windows(2).any(|pair| pair[0] == a && pair[1] == b);
+        assert!(has("-c:v", "libx264") && has("-crf", "15") && has("-preset", "slow") && has("-map", "1:a") && has("-colorspace", "bt709") && has("-r", "25/1"));
+        assert!(has("-ss", "0.860000"), "{:?}", plan.args);
+    }
+
+    #[test]
+    fn preview_uses_the_hardware_encoder_and_a_build_without_x264_falls_back_to_it_for_final() {
+        let (clip, picture) = (planned(), picture());
+        let has = |plan: &Plan, a: &str, b: &str| plan.args.windows(2).any(|pair| pair[0] == a && pair[1] == b);
+        let preview = build(&wanted(&clip, &picture, Mode::Preview), &settings()).unwrap();
+        assert!(has(&preview, "-c:v", "h264_videotoolbox") && has(&preview, "-b:v", "9000k"));
+        let mut without = wanted(&clip, &picture, Mode::Final);
+        without.encoders.x264 = false;
+        let fallback = build(&without, &settings()).unwrap();
+        assert!(has(&fallback, "-c:v", "h264_videotoolbox") && has(&fallback, "-b:v", "24000k"));
+    }
+
+    #[test]
+    fn the_caption_pictures_go_over_the_picture_with_the_times_they_were_made_for() {
+        let (clip, picture) = (planned(), picture());
+        let list = CaptionList { frames: vec![CaptionFrame { start: 0.0, end: 0.5, file: "blank.png".into() }, CaptionFrame { start: 0.5, end: 1.25, file: "0000.png".into() }] };
+        let mut job = wanted(&clip, &picture, Mode::Final);
+        job.captions = Some((Path::new("/c/it's"), &list));
+        let plan = build(&job, &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(graph.contains("[base][cap]overlay=0:0:eof_action=pass"), "{graph}");
+        assert!(graph.contains("scale=out_color_matrix=bt709:out_range=tv"), "{graph}");
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-map" && pair[1] == "2:a"));
+        let listing = plan.listing.unwrap();
+        assert_eq!(listing, "ffconcat version 1.0\nfile '/c/it'\\''s/blank.png'\nduration 0.500000\nfile '/c/it'\\''s/0000.png'\nduration 0.750000\nfile '/c/it'\\''s/0000.png'\n");
+    }
+
+    #[test]
+    fn facecam_and_blur_layouts_are_drawn_from_the_clip_files_own_placements() {
+        let mut clip = planned();
+        clip.parts[0].layout = FACECAM_ABOVE_GAMEPLAY.into();
+        clip.parts[0].crop.clear();
+        clip.parts[0].crop.insert("face".into(), rect(0, 470, 390, 220));
+        clip.parts[0].crop.insert("game".into(), rect(390, 0, 1216, 1080));
+        clip.layout_settings.entry(FACECAM_ABOVE_GAMEPLAY.into()).or_default().insert("placement".into(), json!({"face": {"x": 0, "y": 290, "width": 1080, "height": 608}, "game": {"x": 0, "y": 898, "width": 1080, "height": 959}}));
+        clip.kept = vec![Span { start: 10.0, end: 11.0 }];
+        clip.cuts.clear();
+        let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(graph.contains("crop=390:220:0:470,scale=1080:608:flags=lanczos+accurate_rnd+full_chroma_int,pad=1080:1920:0:290:color=black[f0]"), "{graph}");
+        assert!(graph.contains("crop=1216:1080:390:0,scale=1080:958:flags=lanczos") && graph.contains("[f0][g0]overlay=0:898,setsar=1[s0]"), "{graph}");
+
+        clip.parts[0].layout = FULL_FRAME_ON_BLUR.into();
+        clip.parts[0].crop.clear();
+        clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
+        clip.layout_settings.entry(FULL_FRAME_ON_BLUR.into()).or_default().insert("placement".into(), json!({"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}}));
+        let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(graph.contains("boxblur=3:1") && graph.contains("[bg0][fg0]overlay=0:656,setsar=1[s0]") && graph.contains("scale=1080:608:flags=lanczos"), "{graph}");
+    }
+
+    #[test]
+    fn a_clip_whose_layout_is_not_planned_is_refused_with_the_plain_problem() {
+        let mut clip = planned();
+        clip.parts[0].layout = "auto".into();
+        let problem = Problem::of(&build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap_err());
+        assert_eq!(problem.code, Code::NoLayouts);
+    }
+
+    #[test]
+    fn a_smaller_picture_file_is_cropped_in_its_own_pixels() {
+        let (clip, mut small) = (planned(), picture());
+        small.width = 1280;
+        small.height = 720;
+        let plan = build(&wanted(&clip, &small, Mode::Preview), &settings()).unwrap();
+        assert!(graph_of(&plan).contains("crop=404:720:558:0"), "{}", graph_of(&plan));
+    }
+}

@@ -1,0 +1,287 @@
+//! Exporting every clip of a video: best first, only what changed, named from the hook title.
+//!
+//! This is where the phases meet. For each clip it makes the sound track (phase 8's `mix_for_export`), finds the caption
+//! pictures (phase 7's folder) and the downloaded picture (phase 1), and hands them to [`super::render`]. What was exported
+//! is recorded in the video's `exports` folder with a fingerprint of everything the file was made from, so that the next
+//! run leaves alone every clip whose clip file, captions, sounds and picture are as they were.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::check::Report;
+use super::source::{aligned, probe};
+use super::{read_captions, render, Cancel, Inputs, Mode, Progress, Settings};
+use crate::captions::CAPTIONS_FOLDER;
+use crate::clips::{self, ClipFile};
+use crate::intake::{fnv1a, Manifest};
+use crate::layouts::run::{clip_files, select_clips};
+use crate::layouts::scan::part_for;
+use crate::paths;
+use crate::problem::{Code, Problem};
+use crate::sounds::{mix_for_export, source_audio, Library};
+
+/// The folder of a video's work folder that records what was exported.
+pub const EXPORTS_FOLDER: &str = "exports";
+/// Changes whenever a change to the engine would change the files it makes, so that old exports are made again.
+const VERSION: u32 = 1;
+/// Slack when looking for the downloaded picture that holds a clip, in seconds.
+const REACH: f64 = 0.1;
+
+pub struct Options<'a> {
+    pub mode: Mode,
+    /// The folder the videos go in; `~/Movies/Clipkit/<the video's title>` when not given.
+    pub out: Option<&'a Path>,
+    /// Only the clip whose name starts with this.
+    pub clip: Option<&'a str>,
+    /// Render again even when nothing changed.
+    pub force: bool,
+}
+
+/// What happened to one clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Rendered,
+    /// Nothing it is made from has changed since it was last exported, so it was left alone.
+    Unchanged,
+    /// Unchanged, but its hook title changed, so the file was given its new name.
+    Renamed,
+}
+
+#[derive(Debug, Clone)]
+pub struct Exported {
+    pub id: String,
+    pub file: PathBuf,
+    pub status: Status,
+    /// How long making the sound track took, and the render, in this run (zero when left alone).
+    pub mix_took: Duration,
+    pub render_took: Duration,
+    pub report: Report,
+}
+
+/// What is happening, for a screen to show.
+pub enum Event<'a> {
+    Starting { number: usize, of: usize, id: &'a str, file: &'a Path },
+    Mixing,
+    Rendering(Progress),
+    Finished(&'a Exported),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Record {
+    fingerprint: String,
+    file: PathBuf,
+    report: Report,
+}
+
+/// Where videos go when no folder is said: in Movies, in a folder for the video.
+pub fn default_folder(title: &str) -> PathBuf {
+    paths::user_home().join("Movies/Clipkit").join(file_stem(title, "video"))
+}
+
+/// A name for a file from a title: what a Mac allows, the way it was written, not too long.
+pub fn file_stem(title: &str, fallback: &str) -> String {
+    let clean: String = title.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
+    let mut words = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().count() > 90 {
+        words = words.chars().take(90).collect::<String>();
+        if let Some((kept, _)) = words.rsplit_once(' ') {
+            words = kept.to_string();
+        }
+    }
+    let words = words.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_string();
+    if words.is_empty() {
+        fallback.to_string()
+    } else {
+        words
+    }
+}
+
+/// The name of the file for a clip: its title, with a number after it when another clip has it already.
+fn file_name(dir: &Path, stem: &str, mode: Mode, taken: &HashSet<PathBuf>, own: Option<&Path>) -> PathBuf {
+    let suffix = if mode == Mode::Preview { " (preview)" } else { "" };
+    (1..)
+        .map(|number| dir.join(if number == 1 { format!("{stem}{suffix}.mp4") } else { format!("{stem} {number}{suffix}.mp4") }))
+        .find(|path| !taken.contains(path) && (!path.exists() || Some(path.as_path()) == own))
+        .expect("a name is free sometime")
+}
+
+fn record_path(folder: &Path, id: &str, mode: Mode) -> PathBuf {
+    folder.join(EXPORTS_FOLDER).join(format!("{id}.{}.json", mode.name()))
+}
+
+fn file_stamp(path: &Path) -> String {
+    let meta = path.metadata().ok();
+    let stamp = meta.as_ref().and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |since| since.as_secs());
+    format!("{}|{}|{stamp}", path.display(), meta.map_or(0, |meta| meta.len()))
+}
+
+/// What every clip of one run shares.
+struct Run<'a> {
+    home: &'a Path,
+    folder: &'a Path,
+    manifest: &'a Manifest,
+    library: Library,
+    audio: PathBuf,
+    /// The export settings as written, which is what a fingerprint holds of them.
+    settings: String,
+    options: &'a Options<'a>,
+    cancel: &'a Cancel,
+}
+
+/// Everything the exported file is made from, boiled down to a number: a clip whose number is as it was need not be made again.
+/// The pictures are told apart by their size and time of writing, which is enough since they are only ever written whole.
+fn fingerprint(run: &Run, clip: &ClipFile, (picture, source_start): (&Path, f64), captions: &Path) -> Result<String> {
+    let sounds = if clip.sounds.on {
+        let used: Result<Vec<_>> = clip
+            .sounds
+            .cues
+            .iter()
+            .map(|cue| {
+                let sound = run.library.get(&cue.name)?;
+                let samples: Vec<u8> = sound.samples.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+                Ok(json!([cue.at, cue.name, cue.volume, sound.loudness, fnv1a(&samples)]))
+            })
+            .collect();
+        json!({"volume": clip.sounds.volume, "cues": used?})
+    } else {
+        json!(null)
+    };
+    let list = read_captions(captions)?;
+    let mut pictures: Vec<&str> = list.frames.iter().map(|frame| frame.file.as_str()).collect();
+    pictures.sort_unstable();
+    pictures.dedup();
+    let drawn: Vec<String> = pictures.into_iter().map(|name| file_stamp(&captions.join(name))).collect();
+    let whole = json!({
+        "version": VERSION,
+        "mode": run.options.mode.name(),
+        "settings": run.settings,
+        "video": [clip.video.key, clip.video.width, clip.video.height],
+        "kept": clip.kept,
+        "parts": clip.parts,
+        "layout_settings": clip.layout_settings,
+        "zooms": clip.zooms,
+        "sounds": sounds,
+        "picture": file_stamp(picture),
+        "source_start": source_start,
+        "audio": file_stamp(&run.audio),
+        "captions": [fnv1a(&std::fs::read(captions.join("list.json"))?), drawn.join(";")],
+    });
+    Ok(format!("{:016x}", fnv1a(whole.to_string().as_bytes())))
+}
+
+/// Exports the clips of the video in `folder`, best first.
+pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, cancel: &Cancel, on_event: &mut dyn FnMut(Event)) -> Result<Vec<Exported>> {
+    let mut clips: Vec<ClipFile> = select_clips(clip_files(folder)?, options.clip)?.iter().map(|file| clips::load(file)).collect::<Result<_>>()?;
+    let run = Run {
+        home,
+        folder,
+        manifest,
+        library: Library::open(home)?,
+        audio: source_audio(folder, manifest),
+        settings: Settings::text(home)?,
+        options,
+        cancel,
+    };
+    let out = options.out.map_or_else(|| default_folder(&manifest.info.title), Path::to_path_buf);
+
+    // Names are given in the order of the clips' numbers, so that a clip keeps its name from one run to the next.
+    let mut taken = HashSet::new();
+    let mut jobs: Vec<(ClipFile, Option<Record>, PathBuf)> = Vec::new();
+    for clip in clips.drain(..) {
+        let record = paths::read_json::<Record>(&record_path(folder, &clip.id, options.mode));
+        let name = file_name(&out, &file_stem(&clip.hook.lines.join(" "), &clip.id), options.mode, &taken, record.as_ref().map(|record| record.file.as_path()));
+        taken.insert(name.clone());
+        jobs.push((clip, record, name));
+    }
+    let score = |clip: &ClipFile| clip.scorecard.as_ref().map_or(0.0, |card| card.total);
+    jobs.sort_by(|a, b| score(&b.0).total_cmp(&score(&a.0)));
+
+    let count = jobs.len();
+    let mut done = Vec::new();
+    for (position, (clip, record, target)) in jobs.into_iter().enumerate() {
+        cancel.check()?;
+        on_event(Event::Starting { number: position + 1, of: count, id: &clip.id, file: &target });
+        let exported = export_one(&run, &clip, record, &target, on_event)?;
+        on_event(Event::Finished(&exported));
+        done.push(exported);
+    }
+    Ok(done)
+}
+
+fn export_one(run: &Run, clip: &ClipFile, record: Option<Record>, target: &Path, on_event: &mut dyn FnMut(Event)) -> Result<Exported> {
+    let (folder, options) = (run.folder, run.options);
+    let captions = folder.join(CAPTIONS_FOLDER).join(&clip.id);
+    if !captions.join("list.json").is_file() {
+        return Err(Problem::new(Code::NoCaptions, format!("The clip {} has no caption pictures yet.", clip.id)).fix("Draw the captions first.").about(clip.id.clone()).into());
+    }
+    let (from, to) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+    let found = part_for(folder, run.manifest, (from - REACH).max(0.0), (to + REACH).min(run.manifest.info.duration))?;
+    let source_start = from - found.file_from;
+    let print = fingerprint(run, clip, (&found.file, source_start), &captions)?;
+    let finished = |status, report: Report, mix_took, render_took| Exported { id: clip.id.clone(), file: target.to_path_buf(), status, mix_took, render_took, report };
+
+    let record_file = record_path(folder, &clip.id, options.mode);
+    if let Some(record) = record.filter(|record| !options.force && record.fingerprint == print && record.report.passed() && record.file.metadata().is_ok_and(|meta| meta.len() == record.report.bytes)) {
+        if record.file == target {
+            return Ok(finished(Status::Unchanged, record.report, Duration::ZERO, Duration::ZERO));
+        }
+        if !target.exists() {
+            std::fs::rename(&record.file, target)?;
+            let renamed = Record { file: target.to_path_buf(), ..record };
+            paths::write_atomic(&record_file, &serde_json::to_string_pretty(&renamed)?)?;
+            return Ok(finished(Status::Renamed, renamed.report, Duration::ZERO, Duration::ZERO));
+        }
+    }
+
+    on_event(Event::Mixing);
+    let picture = probe(&found.file, source_start)?;
+    let (rendered, mix_took) = paths::in_scratch_dir("export-sound", |scratch| {
+        let started = Instant::now();
+        let sound = scratch.join("sound.wav");
+        mix_for_export(&aligned(clip, &picture), &run.library, &run.audio, &sound)?;
+        let mix_took = started.elapsed();
+        let inputs = Inputs { clip, picture: &picture, captions: Some(&captions), sound: &sound, out: target, mode: options.mode };
+        Ok((render(run.home, &inputs, run.cancel, &mut |progress| on_event(Event::Rendering(progress)))?, mix_took))
+    })?;
+    paths::write_atomic(&record_file, &serde_json::to_string_pretty(&Record { fingerprint: print, file: target.to_path_buf(), report: rendered.report.clone() })?)?;
+    Ok(finished(Status::Rendered, rendered.report, mix_took, rendered.took))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::scratch;
+
+    #[test]
+    fn a_title_becomes_a_file_name_a_mac_allows() {
+        let name = |text: &str| file_stem(text, "clip-3");
+        assert_eq!(name("Speed Finds Caged Tigers in GTA 6 and Gets Mad"), "Speed Finds Caged Tigers in GTA 6 and Gets Mad");
+        assert_eq!(name("Why: \"never\" quit?  /  ever"), "Why never quit ever");
+        assert_eq!(name("...  "), "clip-3");
+        let long = "word ".repeat(40);
+        assert!(name(&long).chars().count() <= 90 && name(&long).ends_with("word"));
+        assert_eq!(file_stem("Two lines of a title", "x"), "Two lines of a title");
+    }
+
+    #[test]
+    fn a_clip_keeps_its_name_and_another_with_the_same_title_gets_a_number() {
+        let dir = scratch("export-names");
+        let mut taken = HashSet::new();
+        let first = file_name(&dir, "Same", Mode::Final, &taken, None);
+        assert_eq!(first, dir.join("Same.mp4"));
+        taken.insert(first.clone());
+        let second = file_name(&dir, "Same", Mode::Final, &taken, None);
+        assert_eq!(second, dir.join("Same 2.mp4"));
+        // A file that is there already and is not this clip's own is not overwritten; this clip's own is reused.
+        std::fs::write(&second, "x").unwrap();
+        assert_eq!(file_name(&dir, "Same", Mode::Final, &HashSet::new(), Some(&second)), dir.join("Same.mp4"));
+        std::fs::write(dir.join("Same.mp4"), "x").unwrap();
+        assert_eq!(file_name(&dir, "Same", Mode::Final, &HashSet::new(), Some(&second)), second);
+        assert_eq!(file_name(&dir, "Same", Mode::Preview, &HashSet::new(), None), dir.join("Same (preview).mp4"));
+    }
+}

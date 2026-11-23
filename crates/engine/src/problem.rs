@@ -56,6 +56,10 @@ pub enum Code {
     BadInput,
     /// Captions were asked for before the clips have layouts, so there is nowhere planned to put the text.
     NoLayouts,
+    /// The person (or the app) stopped what was running.
+    Cancelled,
+    /// A video was asked for before its clips have caption pictures to lay over it.
+    NoCaptions,
     /// A gaming clip has no streamer camera that could be found cleanly, so the
     /// person has to say where it is.
     NoFacecam,
@@ -106,6 +110,11 @@ impl Problem {
             Some(problem) => problem.clone(),
             None => Self::new(Code::Unexpected, format!("{error:#}")),
         }
+    }
+
+    /// The person (or the app) stopped what was running.
+    pub fn cancelled() -> Self {
+        Self::new(Code::Cancelled, "Stopped.")
     }
 
     /// A program the engine runs is missing. `label` is how people know it.
