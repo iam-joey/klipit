@@ -76,6 +76,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   }
 
   const failed: Problem | null = job?.state === "failed" ? (job.problem ?? { code: "unexpected", message: "Something went wrong.", fix: "Try again.", subject: null, detail: null }) : null;
+  // A find that failed for want of a connection can be started again with the same choices.
+  const retry = failed && job?.kind === "find" && WORTH_RETRYING.has(failed.code) ? lastFind() : null;
   const title = results?.video.title ?? job?.title ?? "Your video";
   const meta = results ? [formatClock(results.video.duration), results.video.content_type === "gaming" ? "Gaming" : "Podcast", results.picked_with ? `Picked with ${results.picked_with}` : null].filter(Boolean).join(" · ") : "";
   const exportedNow = job?.kind === "export" && job.state === "done";
@@ -96,9 +98,9 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
       {failed ? (
         <>
           <ErrorNotice problem={failed} />
-          {failed.code !== "blocked" && WORTH_RETRYING.has(failed.code) && job?.kind === "find" && lastFind() ? (
+          {retry ? (
             <div>
-              <Button variant="primary" onClick={() => void start(() => bridge.findClips(lastFind()!))}>
+              <Button variant="primary" onClick={() => void start(() => bridge.findClips(retry))}>
                 Try again
               </Button>
             </div>

@@ -363,7 +363,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
       // "stalled" fails the first link only: the second try (the Try again button) goes through.
       const refused = scenario === "blocked" ? BLOCKED : scenario === "stalled" && !stalledOnce ? STALLED : null;
       if (refused && /^https?:/.test(options.input)) {
-        stalledOnce = true;
+        stalledOnce = scenario === "stalled";
         const run = newRun("find", null, 0.02);
         queueMicrotask(() => {
           run.job = { ...run.job, state: "failed", finished_at: NOW, problem: refused };

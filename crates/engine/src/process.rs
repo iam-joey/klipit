@@ -108,18 +108,31 @@ pub fn run_streaming(command: &mut Command, timeout: Duration, on_line: impl FnM
 
 /// Like [`run_streaming`], and a program that prints nothing at all for `stall` is stopped too: a download that has stopped
 /// getting data prints no more progress, and would otherwise be waited for until `timeout`. That comes back as
-/// [`Code::Interrupted`] with [`STALLED`] as its detail, which [`is_stall`] knows.
+/// [`Code::Interrupted`] marked [`Stalled`], which [`is_stall`] knows.
 pub fn run_watched(command: &mut Command, timeout: Duration, stall: Duration, on_line: impl FnMut(&str)) -> Result<Output> {
     stream(command, Stdio::piped(), timeout, None, Some(stall), on_line)
 }
 
-/// What the detail of the problem of a program that stopped getting anything starts with.
-pub const STALLED: &str = "stalled";
+/// Marks an error as a stall: something that stopped getting data and is worth starting again.
+#[derive(Debug)]
+pub struct Stalled;
 
-/// Whether `error` is the one [`run_watched`] gives for a program that went quiet.
+impl std::fmt::Display for Stalled {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("stalled")
+    }
+}
+
+impl std::error::Error for Stalled {}
+
+/// `problem` as the error of a stall.
+pub fn stall(problem: Problem) -> anyhow::Error {
+    anyhow::Error::from(problem).context(Stalled)
+}
+
+/// Whether `error` is a stall: [`run_watched`]'s program that went quiet, or a download that came out cut off.
 pub fn is_stall(error: &anyhow::Error) -> bool {
-    let problem = Problem::of(error);
-    problem.code == Code::Interrupted && problem.detail.as_deref().is_some_and(|detail| detail.starts_with(STALLED))
+    error.downcast_ref::<Stalled>().is_some()
 }
 
 /// Like [`run_streaming`], but the program is stopped as soon as `cancel` is set, which comes back as
@@ -168,8 +181,8 @@ fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, cancel: Optio
         if Instant::now() >= deadline {
             return Err(stop(&mut child, command, timeout));
         }
-        if stall.is_some_and(|stall| last_heard.elapsed() >= stall) {
-            return Err(stalled(&mut child, command, stall.unwrap_or_default()));
+        if let Some(stall) = stall.filter(|stall| last_heard.elapsed() >= *stall) {
+            return Err(stalled(&mut child, command, stall));
         }
     }
     let status: ExitStatus = child.wait()?;
@@ -261,20 +274,23 @@ fn text(reader: JoinHandle<Vec<u8>>) -> String {
     String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned()
 }
 
-/// Ends a program that ran past its time limit and says so.
-fn stop(child: &mut Child, command: &Command, timeout: Duration) -> anyhow::Error {
+/// Kills `child` and returns the name of its program.
+fn kill(child: &mut Child, command: &Command) -> String {
     let _ = child.kill();
     let _ = child.wait();
-    let program = Path::new(command.get_program()).file_name().unwrap_or(command.get_program()).to_string_lossy().into_owned();
+    Path::new(command.get_program()).file_name().unwrap_or(command.get_program()).to_string_lossy().into_owned()
+}
+
+/// Ends a program that ran past its time limit and says so.
+fn stop(child: &mut Child, command: &Command, timeout: Duration) -> anyhow::Error {
+    let program = kill(child, command);
     Problem::new(Code::TookTooLong, format!("{program} timed out after {} seconds and was stopped.", timeout.as_secs())).fix("Try again.").about(program).into()
 }
 
 /// Ends a program that has said nothing for too long.
 fn stalled(child: &mut Child, command: &Command, quiet: Duration) -> anyhow::Error {
-    let _ = child.kill();
-    let _ = child.wait();
-    let program = Path::new(command.get_program()).file_name().unwrap_or(command.get_program()).to_string_lossy().into_owned();
-    Problem::new(Code::Interrupted, format!("{program} stopped getting anything for {} seconds and was stopped.", quiet.as_secs())).fix("Check the internet connection and try again.").about(program).detail(STALLED).into()
+    let program = kill(child, command);
+    stall(Problem::new(Code::Interrupted, format!("{program} stopped getting anything for {} seconds and was stopped.", quiet.as_secs())).fix("Check the internet connection and try again.").about(program))
 }
 
 /// An empty folder for one test.

@@ -195,7 +195,7 @@ fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
 
 /// How loud a sound file is: its integrated loudness in LUFS and its highest peak in dBFS.
 pub fn loudness(file: &Path) -> Result<(f64, f64)> {
-    let report = ffmpeg_saying("info", &["-i", &text(file), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"])?;
+    let report = ffmpeg_saying("info", &["-i", &text(file), "-vn", "-af", "ebur128=peak=true:framelog=quiet", "-f", "null", "-"])?;
     let after = |marker: &str, label: &str| -> Option<f64> {
         let rest = &report[report.find(marker)?..];
         let line = rest.lines().find(|line| line.trim_start().starts_with(label))?;

@@ -11,10 +11,9 @@ use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
 use super::{age_restricted, blocked, download_failed, gone, link_key, media, no_internet, not_a_video, private, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo};
-use crate::problem::Problem;
+use crate::problem::{Code, Problem};
+use crate::process::{is_stall, run, run_watched, stall, Output};
 use crate::{download, paths};
-use crate::problem::Code;
-use crate::process::{is_stall, run, run_watched, Output, STALLED};
 use crate::tools;
 
 const DOWNLOAD_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos";
@@ -163,26 +162,26 @@ fn retrying_stalls<T>(tries: usize, url: &str, mut once: impl FnMut() -> Result<
             other => return other,
         }
     }
-    let site = site_of(url);
+    let site = site_label(site_tag_of(url));
     let detail = stuck.map(|error| format!("{error:#}")).unwrap_or_default();
     Err(Problem::new(Code::Interrupted, format!("{site} stopped sending the video, and did not start again.")).fix("Check the internet connection and press Try again. A busy site often carries on a minute later.").detail(detail).into())
 }
 
-/// The site a link is on, as it is said to a person.
-fn site_of(url: &str) -> String {
+/// yt-dlp's name for the site a link is on ("youtube", "twitch", "kick"), or nothing when it is not one that is known.
+fn site_tag_of(url: &str) -> &str {
     let host = url.split("//").nth(1).and_then(|rest| rest.split(['/', '?', ':']).next()).unwrap_or_default().to_ascii_lowercase();
     match host.strip_prefix("www.").unwrap_or(&host) {
-        "youtube.com" | "m.youtube.com" | "youtu.be" => "YouTube".into(),
-        host if host.ends_with("twitch.tv") => "Twitch".into(),
-        "kick.com" => "Kick".into(),
-        _ => "The video site".into(),
+        "youtube.com" | "m.youtube.com" | "youtu.be" => "youtube",
+        host if host.ends_with("twitch.tv") => "twitch",
+        "kick.com" => "kick",
+        _ => "",
     }
 }
 
 /// The error for a part that came out much shorter than asked for: the site stopped sending it part-way and ffmpeg
 /// (whose own read timeout ended the wait) kept what it had.
 fn cut_off(got: f64, wanted: f64) -> anyhow::Error {
-    Problem::new(Code::Interrupted, "The video site stopped sending a part of the video before it was all there.").fix("Try again.").detail(format!("{STALLED}: got {got:.1} s of {wanted:.1} s")).into()
+    stall(Problem::new(Code::Interrupted, "The video site stopped sending a part of the video before it was all there.").fix("Try again.").detail(format!("got {got:.1} s of {wanted:.1} s")))
 }
 
 /// Only a web address goes to yt-dlp as the video to fetch: a "link" that starts with `-` would be one of yt-dlp's own options
@@ -444,13 +443,17 @@ pub fn classify(stderr: &str) -> Problem {
 /// The site an error line such as "[youtube] abc: …" came from, as its name is written.
 fn site_name(error: &str) -> String {
     let tag = error.strip_prefix('[').and_then(|rest| rest.split_once(']')).map(|(tag, _)| tag.to_lowercase());
-    match tag.as_deref() {
-        Some("youtube") => "YouTube",
-        Some("twitch") => "Twitch",
-        Some("kick") => "Kick",
+    site_label(tag.as_deref().unwrap_or_default()).to_string()
+}
+
+/// A site as it is written to a person, from yt-dlp's name for it.
+fn site_label(tag: &str) -> &'static str {
+    match tag {
+        "youtube" => "YouTube",
+        "twitch" => "Twitch",
+        "kick" => "Kick",
         _ => "The site",
     }
-    .to_string()
 }
 
 #[cfg(test)]

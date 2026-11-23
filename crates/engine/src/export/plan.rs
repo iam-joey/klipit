@@ -321,7 +321,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     }
     args.extend(["-i".into(), wanted.sound.display().to_string()]);
     // The picture and the sound came from a download: they may open files, and nothing on the network.
-    let mut args = guard_inputs(&args);
+    args = guard_inputs(&args);
     args.extend(["-filter_complex".into(), graph.join(";")]);
     args.extend(["-map".into(), "[vout]".into(), "-map".into(), format!("{}:a", if listing.is_some() { 2 } else { 1 })]);
     args.extend(encoder_args(wanted, settings));

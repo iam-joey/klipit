@@ -154,10 +154,7 @@ fn read_windows(job: &Job, basis: &Basis, plan: &[Window], answers: &Mutex<Answe
         }
         // The window that asked is told here, as each answer arrives; the loop ends when every worker has finished.
         drop(answered_tx);
-        for read in already + 1..=plan.len() {
-            if answered_rx.recv().is_err() {
-                break;
-            }
+        for read in (already + 1..).take_while(|_| answered_rx.recv().is_ok()) {
             on_progress(read, plan.len());
         }
     });
