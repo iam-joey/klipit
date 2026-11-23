@@ -158,7 +158,7 @@ pub fn make_poster(folder: &Path, id: &str, preview: &Path) -> Result<PathBuf> {
         std::fs::create_dir_all(parent)?;
     }
     let mut command = Command::new(media::tool("ffmpeg")?);
-    command.args(["-y", "-v", "error", "-ss", "1.0", "-i"]).arg(preview).args(["-frames:v", "1", "-vf", "scale=-2:640", "-q:v", "4"]).arg(&poster);
+    command.args(media::OPEN_ONLY).args(["-y", "-v", "error", "-ss", "1.0", "-i"]).arg(preview).args(["-frames:v", "1", "-vf", "scale=-2:640", "-q:v", "4"]).arg(&poster);
     let out = process::run(&mut command, None, Duration::from_secs(60))?;
     if !out.success {
         return Err(Problem::new(Code::BadFile, "Could not take a picture from the preview.").detail(out.last_error_line()).into());
@@ -237,7 +237,7 @@ fn facecam_of(folder: &Path, video: &VideoSummary) -> Result<Option<FacecamAsk>>
     if !frame.is_file() {
         let part = part_for(folder, &manifest, from, to, 1080)?;
         let mut command = Command::new(media::tool("ffmpeg")?);
-        command.args(["-y", "-v", "error", "-ss", &format!("{:.2}", ((from + to) / 2.0 - part.file_from).max(0.0)), "-i"]).arg(&part.file).args(["-frames:v", "1", "-q:v", "3"]).arg(&frame);
+        command.args(media::OPEN_ONLY).args(["-y", "-v", "error", "-ss", &format!("{:.2}", ((from + to) / 2.0 - part.file_from).max(0.0)), "-i"]).arg(&part.file).args(["-frames:v", "1", "-q:v", "3"]).arg(&frame);
         let out = process::run(&mut command, None, Duration::from_secs(60))?;
         if !out.success {
             return Err(Problem::new(Code::BadFile, "Could not take a picture from the video.").detail(out.last_error_line()).into());
@@ -357,5 +357,16 @@ mod tests {
             assert_eq!(results.clips[0].preview.as_deref(), Some(preview.as_path()));
             assert!(results.facecam.is_none());
         });
+    }
+
+    #[test]
+    fn a_playlist_posing_as_a_preview_cannot_make_the_poster_reach_the_network() {
+        if media::tool("ffmpeg").is_err() {
+            return;
+        }
+        let (listener, playlist) = media::hostile_playlist("results-playlist");
+        let folder = playlist.parent().unwrap().to_path_buf();
+        assert!(make_poster(&folder, "evil", &playlist).is_err());
+        assert!(listener.accept().is_err(), "ffmpeg followed the playlist to the network");
     }
 }

@@ -14,7 +14,20 @@ use crate::tools;
 
 /// What a media file may make ffmpeg open: files, and nothing on the network. A "video" can really be a playlist (HLS, ffconcat)
 /// that names other things to open, such as `http://169.254.169.254/` or a file on this Mac; without this ffmpeg would follow it.
-const OPEN_ONLY: [&str; 2] = ["-protocol_whitelist", "file,crypto,data,pipe"];
+pub const OPEN_ONLY: [&str; 2] = ["-protocol_whitelist", "file,crypto,data,pipe"];
+
+/// `args` for ffmpeg with [`OPEN_ONLY`] put before every input (`-i`), which is where it counts: an input option applies to the
+/// next input only. For the later steps (layouts, export, the sound mix) whose inputs are files that came from a download.
+pub fn guard_inputs<S: AsRef<str>>(args: &[S]) -> Vec<String> {
+    let mut guarded = Vec::with_capacity(args.len() + 2);
+    for arg in args {
+        if arg.as_ref() == "-i" {
+            guarded.extend(OPEN_ONLY.map(String::from));
+        }
+        guarded.push(arg.as_ref().to_string());
+    }
+    guarded
+}
 
 /// Container formats that are not media but lists of other things to open.
 const NOT_MEDIA: [&str; 8] = ["hls", "applehttp", "concat", "dash", "sdp", "rtsp", "rtp", "tee"];
@@ -190,6 +203,19 @@ fn similarity(a: &[f32], b: &[f32]) -> f32 {
 }
 
 #[cfg(test)]
+/// A hostile "video": an HLS playlist that names a web address, in `name` under a scratch folder, and a listener on that
+/// address that a test then asks whether anything connected to it.
+pub(crate) fn hostile_playlist(name: &str) -> (std::net::TcpListener, PathBuf) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let playlist = crate::process::scratch(name).join("evil.m3u8");
+    std::fs::write(&playlist, format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-VERSION:3\n#EXTINF:10,\n{address}/ssrf.ts\n#EXT-X-ENDLIST\n")).unwrap();
+    (listener, playlist)
+}
+
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -251,18 +277,20 @@ mod tests {
         assert!(parse_probe(r#"{"streams":[{"codec_type":"audio"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"12.5"}}"#).is_ok());
     }
 
+    #[test]
+    fn every_input_of_a_guarded_command_is_preceded_by_the_whitelist() {
+        let guarded = guard_inputs(&["-y", "-i", "a.mp4", "-f", "concat", "-i", "b.txt", "-t", "3", "out.mp4"]);
+        assert_eq!(guarded.join(" "), "-y -protocol_whitelist file,crypto,data,pipe -i a.mp4 -f concat -protocol_whitelist file,crypto,data,pipe -i b.txt -t 3 out.mp4");
+    }
+
     /// A playlist (HLS) that names a web address must not make ffmpeg open it.
     #[test]
     fn a_playlist_cannot_make_ffmpeg_reach_the_network() {
         if tool("ffmpeg").is_err() {
             return;
         }
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-        let dir = crate::process::scratch("media-playlist");
-        let playlist = dir.join("evil.m3u8");
-        std::fs::write(&playlist, format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-VERSION:3\n#EXTINF:10,\n{address}/ssrf.ts\n#EXT-X-ENDLIST\n")).unwrap();
+        let (listener, playlist) = hostile_playlist("media-playlist");
+        let dir = playlist.parent().unwrap().to_path_buf();
         assert!(probe(&playlist).is_err());
         assert!(mono_copy(&playlist, &dir.join("out.wav"), &["-c:a", "pcm_s16le"]).is_err());
         assert!(listener.accept().is_err(), "ffmpeg followed the playlist to the network");

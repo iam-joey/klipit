@@ -161,8 +161,12 @@ never trusted for paths, only sanitised**.
    compromise of the upstream project or of GitHub reaches the app; a process of the same user can replace that copy.
    (The development fallback download now verifies the release's `SHA2-256SUMS`.) Pinning the managed copy to the bundled
    one is a trade against sites breaking daily.
-5. **Later ffmpeg steps** (layouts, export, sound mix) do not carry the protocol whitelist; they read files that already passed
-   the probe and speech copy. Adding it to every `-i` is cheap hardening for a later pass.
+5. ~~**Later ffmpeg steps** (layouts, export, sound mix) did not carry the protocol whitelist.~~ **Fixed (2026-11-24, second pass).**
+   Every ffmpeg and ffprobe that reads a file that came from a download now has `-protocol_whitelist file,crypto,data,pipe`
+   before each `-i`: the layouts scan, the export job (`media::guard_inputs` puts it before the picture, the caption list and the
+   sound), the sound mix, the sound library decode, the export's probe and read-back check, the poster and the facecam frame.
+   Tests: a playlist posing as the file in each of them, with a listener that must see no connection (they fail when the whitelist
+   is widened to `http,tcp`), and `export::plan::tests::every_input_of_the_export_may_open_files…`.
 6. **No app ACL manifest.** App commands are allowed to the app's own pages and denied to remote origins by Tauri; adding an
    `AppManifest` (a permission per command) would make the allow-list explicit.
 7. `style-src 'unsafe-inline'` remains in the CSP (styles only; no script). `CLIPKIT_UI_PROBE` (an env var) lets whoever sets

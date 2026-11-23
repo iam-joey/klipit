@@ -21,7 +21,7 @@ use anyhow::Result;
 use super::library::{Library, RATE};
 use super::place::starts;
 use crate::clips::{Censor, ClipFile, Cover, Span, Timeline};
-use crate::intake::media::tool;
+use crate::intake::media::{guard_inputs, tool};
 use crate::intake::{Kind as SourceKind, Manifest};
 use crate::paths;
 use crate::problem::{Code, Problem};
@@ -70,7 +70,7 @@ fn ffmpeg(args: &[&str]) -> Result<String> {
 /// Runs ffmpeg with `level` of log, which is what it reports its measurements at ("info").
 fn ffmpeg_saying(level: &str, args: &[&str]) -> Result<String> {
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(["-v", level, "-nostats", "-nostdin", "-y"]).args(args);
+    command.args(["-v", level, "-nostats", "-nostdin", "-y"]).args(guard_inputs(args));
     let output = run(&mut command, None, LIMIT)?;
     if !output.success {
         return Err(Problem::new(Code::Unexpected, "ffmpeg could not make the sound track.").detail(output.last_error_line()).into());
@@ -454,5 +454,16 @@ mod tests {
         clip.sounds.cues.push(SoundCue::new(2.0, "kaboom", CueSource::Manual));
         let problem = Problem::of(&sound_track(&clip, &library).unwrap_err());
         assert!(problem.message.contains("kaboom") && problem.fix.unwrap().contains("impact"));
+    }
+
+    #[test]
+    fn a_playlist_posing_as_the_source_sound_cannot_make_the_mix_reach_the_network() {
+        if tool("ffmpeg").is_err() {
+            return;
+        }
+        let (listener, playlist) = crate::intake::media::hostile_playlist("mix-playlist");
+        let out = playlist.with_file_name("out.m4a");
+        assert!(mix(&clip(), &Library::starter().unwrap(), &playlist, &out, &Censor::none()).is_err());
+        assert!(listener.accept().is_err(), "ffmpeg followed the playlist to the network");
     }
 }

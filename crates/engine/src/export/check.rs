@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::settings::Checks;
 use super::size::Size;
 use super::source::fraction;
-use crate::intake::media::tool;
+use crate::intake::media::{tool, OPEN_ONLY};
 use crate::problem::{Code, Problem};
 use crate::process::run;
 use crate::sounds::loudness;
@@ -57,7 +57,7 @@ fn number(value: &Value) -> Option<f64> {
 /// Measures the file at `file` and says what is wrong with it against `expected`.
 pub fn check(file: &Path, expected: Expected, rules: &Checks) -> Result<Report> {
     let mut command = Command::new(tool("ffprobe")?);
-    command.args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"]).arg(file);
+    command.args(OPEN_ONLY).args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"]).arg(file);
     let out = run(&mut command, None, Duration::from_secs(60))?;
     let unreadable = |detail: &str| Problem::new(Code::BadFile, "The exported file cannot be read back.").detail(detail);
     if !out.success {

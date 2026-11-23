@@ -14,7 +14,7 @@ use anyhow::Result;
 use serde_json::Value;
 
 use crate::clips::{ClipFile, Span};
-use crate::intake::media::tool;
+use crate::intake::media::{tool, OPEN_ONLY};
 use crate::problem::{Code, Problem};
 use crate::process::run;
 
@@ -75,7 +75,7 @@ pub(super) fn fraction(text: &str) -> Option<(u32, u32)> {
 /// Reads the details of the picture in `file`.
 pub fn probe(file: &Path, source_start: f64) -> Result<Picture> {
     let mut command = Command::new(tool("ffprobe")?);
-    command.args(["-v", "error", "-select_streams", "v:0", "-print_format", "json", "-show_streams"]).arg(file);
+    command.args(OPEN_ONLY).args(["-v", "error", "-select_streams", "v:0", "-print_format", "json", "-show_streams"]).arg(file);
     let out = run(&mut command, None, Duration::from_secs(60))?;
     if !out.success {
         return Err(unreadable(file, out.last_error_line()).into());
@@ -179,5 +179,15 @@ mod tests {
             assert!((before.start - after.start).abs() <= 0.02 + 1e-9);
         }
         assert!((moved.seconds() - total as f64 / 25.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_playlist_posing_as_the_picture_cannot_make_the_probe_reach_the_network() {
+        if tool("ffprobe").is_err() {
+            return;
+        }
+        let (listener, playlist) = crate::intake::media::hostile_playlist("source-playlist");
+        assert!(probe(&playlist, 0.0).is_err());
+        assert!(listener.accept().is_err(), "ffprobe followed the playlist to the network");
     }
 }

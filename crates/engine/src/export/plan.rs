@@ -18,6 +18,7 @@ use super::source::{frame_spans, total_frames, Colour, FrameSpan, Picture};
 use super::Mode;
 use crate::clips::{ClipFile, Part, Rect, Zoom};
 use crate::layouts::kinds::speaker_focus::zoomed;
+use crate::intake::media::guard_inputs;
 use crate::layouts::slot::Area;
 use crate::problem::{Code, Problem};
 
@@ -319,6 +320,8 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         args.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), wanted.listing_path.display().to_string()]);
     }
     args.extend(["-i".into(), wanted.sound.display().to_string()]);
+    // The picture and the sound came from a download: they may open files, and nothing on the network.
+    let mut args = guard_inputs(&args);
     args.extend(["-filter_complex".into(), graph.join(";")]);
     args.extend(["-map".into(), "[vout]".into(), "-map".into(), format!("{}:a", if listing.is_some() { 2 } else { 1 })]);
     args.extend(encoder_args(wanted, settings));
@@ -551,5 +554,16 @@ mod tests {
         small.height = 720;
         let plan = build(&wanted(&clip, &small, Mode::Preview), &settings()).unwrap();
         assert!(graph_of(&plan).contains("crop=404:720:558:0"), "{}", graph_of(&plan));
+    }
+
+    #[test]
+    fn every_input_of_the_export_may_open_files_and_nothing_on_the_network() {
+        let (clip, picture) = (planned(), picture());
+        let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
+        let inputs: Vec<usize> = plan.args.iter().enumerate().filter(|(_, arg)| *arg == "-i").map(|(at, _)| at).collect();
+        assert!(!inputs.is_empty());
+        for at in inputs {
+            assert_eq!(&plan.args[at - 2..at], ["-protocol_whitelist", "file,crypto,data,pipe"], "{:?}", plan.args);
+        }
     }
 }

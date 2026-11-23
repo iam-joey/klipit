@@ -212,7 +212,7 @@ fn decode(path: &Path) -> Result<Vec<f32>> {
         return Ok(samples);
     }
     let mut command = std::process::Command::new(tool("ffmpeg")?);
-    command.args(["-v", "error", "-i"]).arg(path).args(["-vn", "-ac", "1", "-ar", &RATE.to_string(), "-f", "f32le", "-"]);
+    command.args(crate::intake::media::OPEN_ONLY).args(["-v", "error", "-i"]).arg(path).args(["-vn", "-ac", "1", "-ar", &RATE.to_string(), "-f", "f32le", "-"]);
     let (ok, bytes, stderr) = run_bytes(&mut command, None, Duration::from_secs(60))?;
     if !ok || bytes.is_empty() {
         return Err(Problem::new(Code::BadFile, format!("The sound file {} cannot be read.", path.display())).fix("Use a WAV, MP3 or M4A file.").detail(stderr).into());
@@ -282,5 +282,15 @@ mod tests {
         std::fs::write(folder.join("a.wav"), b"not a sound").unwrap();
         assert!(Problem::of(&Library::load(&folder).unwrap_err()).message.contains("loudness"));
         assert_eq!(Problem::of(&Library::load(&scratch("sounds-library-none")).unwrap_err()).code, Code::BadFile);
+    }
+
+    #[test]
+    fn a_playlist_posing_as_a_sound_file_cannot_make_ffmpeg_reach_the_network() {
+        if tool("ffmpeg").is_err() {
+            return;
+        }
+        let (listener, playlist) = crate::intake::media::hostile_playlist("library-playlist");
+        assert!(decode(&playlist).is_err());
+        assert!(listener.accept().is_err(), "ffmpeg followed the playlist to the network");
     }
 }

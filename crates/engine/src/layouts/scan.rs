@@ -148,7 +148,7 @@ pub fn scan(folder: &Path, manifest: &Manifest, name: &str, (from, to): (f64, f6
 /// The log includes each frame's time when the filter ends in `showinfo`.
 pub(super) fn ffmpeg(part: &Part, length: f64, filter: &str, pixels: &str) -> Result<Command> {
     let mut command = Command::new(media::tool("ffmpeg")?);
-    command.args(["-v", "info", "-nostats", "-ss", &format!("{:.3}", part.file_from.max(0.0)), "-t", &format!("{length:.3}"), "-copyts", "-i"]);
+    command.args(media::OPEN_ONLY).args(["-v", "info", "-nostats", "-ss", &format!("{:.3}", part.file_from.max(0.0)), "-t", &format!("{length:.3}"), "-copyts", "-i"]);
     command.arg(&part.file).args(["-an", "-sn", "-vf", filter, "-pix_fmt", pixels, "-fps_mode", "passthrough", "-f", "rawvideo", "-"]);
     Ok(command)
 }
@@ -281,5 +281,17 @@ mod tests {
         let manifest = Manifest { sections: vec![more("sections/c.mp4", 2160), more("sections/a.mp4", 1080), more("sections/b.mp4", 720)], ..manifest };
         let used = |height| part_for(&folder, &manifest, 20.0, 50.0, height).unwrap().name;
         assert_eq!((used(720), used(1080), used(2160), used(4000)), ("sections/b.mp4".into(), "sections/a.mp4".into(), "sections/c.mp4".into(), "sections/c.mp4".into()));
+    }
+
+    #[test]
+    fn a_playlist_posing_as_a_downloaded_part_cannot_make_the_scan_reach_the_network() {
+        if media::tool("ffmpeg").is_err() {
+            return;
+        }
+        let (listener, playlist) = media::hostile_playlist("scan-playlist");
+        let part = Part { file: playlist, file_from: 0.0, name: "evil".into(), source_start: 0.0 };
+        let mut command = ffmpeg(&part, 2.0, "scale=64:36", "gray").unwrap();
+        let _ = crate::process::run_bytes(&mut command, None, std::time::Duration::from_secs(30));
+        assert!(listener.accept().is_err(), "ffmpeg followed the playlist to the network");
     }
 }
