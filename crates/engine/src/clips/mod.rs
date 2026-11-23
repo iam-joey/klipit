@@ -28,7 +28,7 @@ use serde_json::Value;
 
 use crate::intake::VideoInfo;
 use crate::paths;
-use crate::picks::{Category, Pick, Scores};
+use crate::picks::{Category, Pick, Punchline, Scores};
 use crate::problem::{Code, Problem};
 use crate::speech::{plain, Transcript, Word};
 pub use check::check;
@@ -205,8 +205,11 @@ pub struct Scorecard {
     /// Out of 10.
     pub total: f32,
     pub reason: String,
-    /// The words where the laugh or the payoff lands.
+    /// The words where the laugh or the payoff lands (the first of `punchlines`).
     pub punchline: String,
+    /// Every punchline the model marked, in the order they are said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub punchlines: Vec<Punchline>,
     /// A person should look before posting: a slur, or something a platform could take down.
     pub risky: bool,
     /// What was wrong with the opening and what was done about it.
@@ -359,7 +362,8 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
     let cleaned = cleanup::clean(transcript, pick.first, pick.last, info.duration, rules);
     let first_word = sentences[pick.first - 1].first_word;
     let last = &sentences[pick.last - 1];
-    let words = clip_words(&transcript.words[first_word..last.first_word + last.word_count], &BTreeMap::new(), rules.swears.as_deref());
+    let said = &transcript.words[first_word..last.first_word + last.word_count];
+    let words = clip_words(said, &BTreeMap::new(), rules.swears.as_deref());
     let seconds = cleaned.kept_seconds();
     let clip = ClipFile {
         version: VERSION,
@@ -371,7 +375,7 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
         words,
         hook: Hook { lines: vec![pick.title.clone()], highlight: Vec::new() },
         layout_settings: BTreeMap::new(),
-        captions: Captions { style: default_style(content_type).into(), keywords: Vec::new() },
+        captions: Captions { style: default_style(content_type).into(), keywords: pick.keywords.clone() },
         zooms: Vec::new(),
         sounds: Sounds { auto: false, cues: Vec::new() },
         scorecard: Some(Scorecard {
@@ -379,7 +383,8 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
             scores: Some(pick.scores),
             total: pick.total,
             reason: pick.reason.clone(),
-            punchline: pick.punchline.clone(),
+            punchline: pick.punchlines.first().map(|punchline| punchline.words.clone()).unwrap_or_default(),
+            punchlines: pick.punchlines.clone(),
             risky: pick.risky,
             opening_note: pick.opening_note.clone(),
             length_note: (seconds < rules.settings.shortest_clip).then(|| format!("Only {seconds:.1} s after cleanup, under the {} s minimum.", rules.settings.shortest_clip)),
@@ -468,6 +473,7 @@ pub fn make(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcrip
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::picks::TagKind;
     use crate::intake::Kind;
     use crate::process::scratch;
     use crate::speech::Sentence;
@@ -511,7 +517,8 @@ pub(crate) mod tests {
             total: 7.8,
             title: "That was wild, honestly!".into(),
             reason: "It is funny.".into(),
-            punchline: "wild".into(),
+            punchlines: vec![Punchline { kind: TagKind::Punchline, words: "wild".into(), start: 12.0, end: 12.5 }],
+            keywords: vec!["wild".into()],
             risky: true,
             opening_note: None,
         }
@@ -543,8 +550,11 @@ pub(crate) mod tests {
         // The defaults later phases will fill in.
         assert_eq!((clip.parts.len(), clip.parts[0].layout.as_str(), clip.captions.style.as_str()), (1, "auto", "speaker_colour"));
         assert!(clip.sounds.cues.is_empty() && clip.zooms.is_empty() && clip.steps.is_empty());
-        let card = clip.scorecard.unwrap();
+        let card = clip.scorecard.as_ref().unwrap();
         assert_eq!((card.total, card.punchline.as_str(), card.risky), (7.8, "wild", true));
+        // The punchline is found in the words, with its time, and the keywords go to the captions.
+        assert_eq!(card.punchlines, [Punchline { kind: TagKind::Punchline, words: "wild".into(), start: 12.0, end: 12.5 }]);
+        assert_eq!(clip.captions.keywords, ["wild"]);
         assert!(check(&made()).is_ok());
     }
 

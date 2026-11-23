@@ -97,7 +97,7 @@ pub fn picks(job: &Job, basis: Basis) -> Result<Picks> {
     let mut dropped = Dropped::default();
     let mut drafts = Vec::new();
     for answered in &answers.windows {
-        drafts.extend(checks::refine(&answered.clips, plan[answered.index].numbers.clone(), sentences, &job.settled, basis.opening.as_ref(), &mut dropped));
+        drafts.extend(checks::refine(&answered.clips, plan[answered.index].numbers.clone(), sentences, &job.transcript.words, &job.settled, basis.opening.as_ref(), &mut dropped));
     }
     let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Scores from different windows cannot be compared, so one more request scores them together.

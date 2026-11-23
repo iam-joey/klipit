@@ -3,8 +3,9 @@
 //! half-thought or pick an advertisement, and none of that reaches a person.
 
 use super::settings::{Opening, Weights};
+use super::tags::{keywords_in, punchlines_in, Punchline};
 use super::{Candidate, Category, Pick, Scores, Settled};
-use crate::speech::Sentence;
+use crate::speech::{Sentence, Word};
 
 /// How many clips each check threw out, so a person can see what happened to them.
 #[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -37,7 +38,8 @@ pub struct Draft {
     pub scores: Scores,
     pub title: String,
     pub reason: String,
-    pub punchline: String,
+    pub punchlines: Vec<Punchline>,
+    pub keywords: Vec<String>,
     pub risky: bool,
     /// How much the hook score loses for a poor opening that could not be fixed.
     pub penalty: u8,
@@ -66,8 +68,8 @@ impl Draft {
 
 /// The clips of one window that pass: named sentences that exist in that
 /// window, not an advertisement, a good start, and the right length.
-/// `numbers` are the window's sentences.
-pub fn refine(clips: &[Candidate], numbers: std::ops::RangeInclusive<usize>, sentences: &[Sentence], settled: &Settled, opening: Option<&Opening>, dropped: &mut Dropped) -> Vec<Draft> {
+/// `numbers` are the window's sentences, and `words` all the words of the transcript.
+pub fn refine(clips: &[Candidate], numbers: std::ops::RangeInclusive<usize>, sentences: &[Sentence], words: &[Word], settled: &Settled, opening: Option<&Opening>, dropped: &mut Dropped) -> Vec<Draft> {
     let mut drafts = Vec::new();
     for clip in clips {
         if !numbers.contains(&clip.first) || !numbers.contains(&clip.last) || clip.first > clip.last {
@@ -86,6 +88,8 @@ pub fn refine(clips: &[Candidate], numbers: std::ops::RangeInclusive<usize>, sen
                 dropped.length += 1;
                 continue;
             }
+            let (starts, ends) = (&sentences[first - 1], &sentences[clip.last - 1]);
+            let said = words.get(starts.first_word..ends.first_word + ends.word_count).unwrap_or_default();
             drafts.push(Draft {
                 first,
                 last: clip.last,
@@ -93,7 +97,8 @@ pub fn refine(clips: &[Candidate], numbers: std::ops::RangeInclusive<usize>, sen
                 scores: clip.scores,
                 title: clip.title.trim().to_string(),
                 reason: clip.reason.trim().to_string(),
-                punchline: clip.punchline.trim().to_string(),
+                punchlines: punchlines_in(&clip.punchlines, said),
+                keywords: keywords_in(&clip.keywords, first, clip.last, sentences),
                 risky: clip.risky,
                 penalty,
                 note,
@@ -179,7 +184,8 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             total: draft.total(weights),
             title: draft.title,
             reason: draft.reason,
-            punchline: draft.punchline,
+            punchlines: draft.punchlines,
+            keywords: draft.keywords,
             risky: draft.risky,
             opening_note: draft.note,
         })
@@ -214,7 +220,7 @@ mod tests {
     }
 
     fn clip(first: usize, last: usize) -> Candidate {
-        Candidate { first, last, category: Category::Funny, scores: scores(7), title: "A title".into(), reason: "Because.".into(), punchline: "no way".into(), sponsor_or_intro: false, risky: false }
+        Candidate { first, last, category: Category::Funny, scores: scores(7), title: "A title".into(), reason: "Because.".into(), punchlines: Vec::new(), keywords: Vec::new(), sponsor_or_intro: false, risky: false }
     }
 
     #[test]
@@ -254,7 +260,7 @@ mod tests {
         assert_eq!((first, penalty), (1, 3));
         assert!(note.unwrap().contains("lowered by 3"));
         // The hook never goes below zero, and the total counts the lowered hook.
-        let draft = Draft { first: 1, last: 5, category: Category::Funny, scores: Scores { hook: 2, ..scores(8) }, title: String::new(), reason: String::new(), punchline: String::new(), risky: false, penalty: 3, note: None };
+        let draft = Draft { first: 1, last: 5, category: Category::Funny, scores: Scores { hook: 2, ..scores(8) }, title: String::new(), reason: String::new(), punchlines: Vec::new(), keywords: Vec::new(), risky: false, penalty: 3, note: None };
         assert_eq!(draft.counted().hook, 0);
         assert_eq!(draft.total(&weights()), 6.4);
     }
@@ -278,7 +284,7 @@ mod tests {
             sponsor,
             wrong_category,
         ];
-        let kept = refine(&clips, 1..=8, &sentences, &only_funny, Some(&rules()), &mut dropped);
+        let kept = refine(&clips, 1..=8, &sentences, &[], &only_funny, Some(&rules()), &mut dropped);
         assert_eq!(kept.iter().map(|draft| (draft.first, draft.last)).collect::<Vec<_>>(), [(1, 6), (1, 8), (1, 5)]);
         assert_eq!(dropped, Dropped { invalid: 3, sponsor: 1, length: 1, category: 1, overlap: 0 });
     }
@@ -287,7 +293,7 @@ mod tests {
     fn a_clip_must_be_inside_the_part_that_was_read() {
         let sentences = said(&["Kai ran away.", "Kai kept going.", "Kai got far.", "Kai hid well.", "Kai got caught.", "Kai laughed a lot.", "Kai said no way.", "Kai gave up."]);
         let mut dropped = Dropped::default();
-        let kept = refine(&[clip(2, 7)], 4..=8, &sentences, &settled(20.0, 60.0), None, &mut dropped);
+        let kept = refine(&[clip(2, 7)], 4..=8, &sentences, &[], &settled(20.0, 60.0), None, &mut dropped);
         assert_eq!((kept.len(), dropped.invalid), (0, 1));
     }
 
@@ -296,10 +302,10 @@ mod tests {
         let sentences = said(&["But he did.", "Kai did it.", "Kai did more.", "Kai did most.", "Kai did all."]);
         let mut dropped = Dropped::default();
         // 25 seconds from sentence 1; 20 from sentence 2, which is still long enough.
-        let kept = refine(&[clip(1, 5)], 1..=5, &sentences, &settled(20.0, 60.0), Some(&rules()), &mut dropped);
+        let kept = refine(&[clip(1, 5)], 1..=5, &sentences, &[], &settled(20.0, 60.0), Some(&rules()), &mut dropped);
         assert_eq!((kept[0].first, kept[0].penalty), (2, 0));
         // Where the move would make it too short, the start stays and the hook pays.
-        let kept = refine(&[clip(1, 5)], 1..=5, &sentences, &settled(25.0, 60.0), Some(&rules()), &mut dropped);
+        let kept = refine(&[clip(1, 5)], 1..=5, &sentences, &[], &settled(25.0, 60.0), Some(&rules()), &mut dropped);
         assert_eq!((kept[0].first, kept[0].penalty), (1, 3));
     }
 
@@ -310,7 +316,7 @@ mod tests {
         let mut better = clip(2, 7);
         better.scores = scores(9);
         // 1-6 shares 25 of its 30 seconds with 2-7. 7-10 shares 5 seconds with 2-7: not enough to count.
-        let drafts = refine(&[clip(1, 6), better, clip(7, 10)], 1..=10, &sentences, &settled(20.0, 60.0), None, &mut dropped);
+        let drafts = refine(&[clip(1, 6), better, clip(7, 10)], 1..=10, &sentences, &[], &settled(20.0, 60.0), None, &mut dropped);
         let kept = merge_overlaps(drafts, &sentences, &weights(), &mut dropped);
         assert_eq!(kept.iter().map(|draft| (draft.first, draft.last)).collect::<Vec<_>>(), [(2, 7), (7, 10)]);
         assert_eq!(dropped.overlap, 1);
@@ -324,7 +330,7 @@ mod tests {
         low.scores = scores(5);
         let mut high = clip(3, 6);
         high.scores = scores(9);
-        let drafts = refine(&[low, high], 1..=6, &sentences, &settled(5.0, 60.0), None, &mut dropped);
+        let drafts = refine(&[low, high], 1..=6, &sentences, &[], &settled(5.0, 60.0), None, &mut dropped);
         let picks = rank(drafts, &sentences, &weights());
         assert_eq!(picks.iter().map(|pick| (pick.first, pick.start, pick.end, pick.total)).collect::<Vec<_>>(), [(3, 10.0, 30.0, 9.0), (1, 0.0, 20.0, 5.0)]);
     }

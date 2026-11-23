@@ -1,0 +1,176 @@
+//! What the model marks inside a clip while it picks it: the words worth
+//! highlighting in the captions, and the punchlines where a sound effect can
+//! land. Both come back in the same reply as the clip itself, as words copied
+//! from the transcript. The code checks each of them against the sentences
+//! the clip really holds, so a made-up word never reaches a clip file.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::speech::{Sentence, Word};
+
+/// What kind of moment a punchline is. A sound is chosen from it later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TagKind {
+    /// The laugh, the shock or the payoff of a bit.
+    Punchline,
+    /// Something goes wrong: a fail, a loss, getting caught.
+    Bust,
+    /// A discovery, a "wait, really?" or a "yes!".
+    Reveal,
+}
+
+impl TagKind {
+    pub const ALL: [TagKind; 3] = [TagKind::Punchline, TagKind::Bust, TagKind::Reveal];
+
+    /// The name used in files and in the model's reply: "bust".
+    pub fn name(self) -> &'static str {
+        match self {
+            TagKind::Punchline => "punchline",
+            TagKind::Bust => "bust",
+            TagKind::Reveal => "reveal",
+        }
+    }
+}
+
+/// A punchline as the model marked it: the words where it lands, and what kind it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tag {
+    pub kind: TagKind,
+    pub words: String,
+}
+
+/// A punchline found in the clip's words: where a sound effect can land.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Punchline {
+    pub kind: TagKind,
+    /// The words, as the model copied them from the transcript.
+    pub words: String,
+    /// When the first of them starts and the last ends, in seconds of the source video.
+    pub start: f64,
+    pub end: f64,
+}
+
+/// The words the model chose to highlight in one sentence.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LineKeywords {
+    /// Counted from 1 over the whole transcript, as in the request.
+    pub sentence: usize,
+    pub words: Vec<String>,
+}
+
+/// How many highlighted words a sentence may have, and how many punchlines a clip.
+const KEYWORDS_PER_SENTENCE: usize = 2;
+const MOST_PUNCHLINES: usize = 3;
+
+/// A word as the captions compare it: lower case letters, digits and `%`, nothing else.
+/// The caption library matches keywords with the same rule.
+pub fn norm(text: &str) -> String {
+    text.chars().filter(|letter| letter.is_alphanumeric() || *letter == '%').flat_map(char::to_lowercase).collect()
+}
+
+/// The words of `text` as [`norm`] writes them; a piece with no letter or digit in it is left out.
+fn tokens<'a>(pieces: impl Iterator<Item = &'a str>) -> Vec<String> {
+    pieces.map(norm).filter(|piece| !piece.is_empty()).collect()
+}
+
+/// Where `wanted` first appears in `words` as a run of consecutive words.
+fn find_run(words: &[String], wanted: &[String]) -> Option<usize> {
+    if wanted.is_empty() {
+        return None;
+    }
+    words.windows(wanted.len()).position(|window| window == wanted)
+}
+
+/// The words of the clip made of sentences `first` to `last` (numbered from 1) to highlight, each as
+/// it is said in its sentence, lower case, once. Only words that are in the sentence they were named for count.
+pub fn keywords_in(lines: &[LineKeywords], first: usize, last: usize, sentences: &[Sentence]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for line in lines.iter().filter(|line| (first..=last).contains(&line.sentence)) {
+        let Some(sentence) = sentences.get(line.sentence - 1) else { continue };
+        let said: Vec<(String, &str)> = sentence.text.split_whitespace().map(|piece| (norm(piece), piece)).collect();
+        // A phrase is taken as the words it is made of.
+        for wanted in tokens(line.words.iter().flat_map(|phrase| phrase.split_whitespace())).into_iter().take(KEYWORDS_PER_SENTENCE) {
+            let Some((_, piece)) = said.iter().find(|(piece, _)| *piece == wanted) else { continue };
+            if seen.insert(wanted) {
+                found.push(piece.trim_matches(|letter: char| !letter.is_alphanumeric() && letter != '%').to_lowercase());
+            }
+        }
+    }
+    found
+}
+
+/// The punchlines among `tags` whose words really are said, one after another, in `words` (the words
+/// of the clip), with the time they are said, at most three.
+pub fn punchlines_in(tags: &[Tag], words: &[Word]) -> Vec<Punchline> {
+    let (spoken, indexes): (Vec<String>, Vec<usize>) = words.iter().enumerate().map(|(index, word)| (norm(&word.text), index)).filter(|(piece, _)| !piece.is_empty()).unzip();
+    let found = tags.iter().filter_map(|tag| {
+        let wanted = tokens(tag.words.split_whitespace());
+        let start = find_run(&spoken, &wanted)?;
+        let (first, last) = (&words[indexes[start]], &words[indexes[start + wanted.len() - 1]]);
+        Some(Punchline { kind: tag.kind, words: tag.words.trim().to_string(), start: first.start, end: last.end })
+    });
+    found.take(MOST_PUNCHLINES).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sentence(text: &str) -> Sentence {
+        Sentence { text: text.into(), start: 0.0, end: 1.0, first_word: 0, word_count: 1 }
+    }
+
+    fn word(text: &str, start: f64) -> Word {
+        Word { text: text.into(), start, end: start + 0.4, confidence: 0.9 }
+    }
+
+    #[test]
+    fn the_same_rule_as_the_captions_decides_what_a_word_is() {
+        assert_eq!(norm("$10,000!"), "10000");
+        assert_eq!(norm("Stick-up,"), "stickup");
+        assert_eq!(norm("50%"), "50%");
+        assert_eq!(norm("—"), "");
+    }
+
+    #[test]
+    fn keywords_must_be_said_in_the_sentence_they_were_named_for_and_inside_the_clip() {
+        let sentences = [sentence("A tiger!"), sentence("It cost $600,000, honestly."), sentence("The stick-up was wild."), sentence("Then it ended.")];
+        let lines = [
+            LineKeywords { sentence: 1, words: vec!["tiger".into()] },
+            LineKeywords { sentence: 2, words: vec!["$600,000".into(), "Honestly".into(), "extra".into()] },
+            LineKeywords { sentence: 3, words: vec!["Stick-up wild".into(), "Tiger".into()] },
+            LineKeywords { sentence: 4, words: vec!["ended".into()] },
+        ];
+        // Sentence 1 is before the clip and sentence 4 after it. Two words at most for each sentence (a phrase counts as its words).
+        assert_eq!(keywords_in(&lines, 2, 3, &sentences), ["600,000", "honestly", "stick-up", "wild"]);
+        // A word named for a sentence that does not hold it is not a keyword.
+        assert_eq!(keywords_in(&[LineKeywords { sentence: 2, words: vec!["tiger".into()] }], 1, 4, &sentences), Vec::<String>::new());
+        assert!(keywords_in(&[LineKeywords { sentence: 9, words: vec!["x".into()] }], 1, 4, &sentences).is_empty());
+    }
+
+    #[test]
+    fn a_punchline_stays_only_when_its_words_run_on_in_the_clip_and_is_given_its_time() {
+        let words = [word("Then", 1.0), word("he", 1.5), word("said,", 1.9), word("no", 2.4), word("—", 2.6), word("way!", 2.9), word("Wow", 3.5), word("It", 4.0), word("was", 4.2), word("over.", 4.4)];
+        let tags = [
+            Tag { kind: TagKind::Punchline, words: " No way ".into() },
+            Tag { kind: TagKind::Bust, words: "way no".into() },
+            Tag { kind: TagKind::Bust, words: "he said way".into() },
+            Tag { kind: TagKind::Reveal, words: "it was over".into() },
+            Tag { kind: TagKind::Reveal, words: "".into() },
+        ];
+        let kept = punchlines_in(&tags, &words);
+        assert_eq!(
+            kept,
+            [
+                Punchline { kind: TagKind::Punchline, words: "No way".into(), start: 2.4, end: 2.9 + 0.4 },
+                Punchline { kind: TagKind::Reveal, words: "it was over".into(), start: 4.0, end: 4.4 + 0.4 },
+            ]
+        );
+        assert!(punchlines_in(&tags, &[]).is_empty());
+    }
+}

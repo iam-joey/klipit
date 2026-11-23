@@ -155,6 +155,9 @@ fn extras_fault(clip: &ClipFile) -> Option<String> {
         return Some("a sound cue has no name, or is outside the video".into());
     }
     let card = clip.scorecard.as_ref()?;
+    if card.punchlines.iter().any(|punchline| punchline.end < punchline.start || !inside(punchline.start) || !inside(punchline.end)) {
+        return Some("a punchline on the scorecard ends before it starts, or is outside the video".into());
+    }
     if card.scores.is_some_and(|scores| [scores.hook, scores.moment, scores.stands_alone, scores.energy, scores.share].iter().any(|&score| score > 10)) {
         return Some("a score on the scorecard is above 10".into());
     }
@@ -211,6 +214,7 @@ mod tests {
         .contains("\"picture\" crop"));
         assert!(reason(|clip| clip.captions.style.clear()).contains("caption style"));
         assert!(reason(|clip| clip.sounds.cues.push(super::super::SoundCue { at: 1.0, name: String::new() })).contains("sound cue"));
+        assert!(reason(|clip| clip.scorecard.as_mut().unwrap().punchlines.push(crate::picks::Punchline { kind: crate::picks::TagKind::Bust, words: "x".into(), start: 3.0, end: 2.0 })).contains("punchline"));
         assert!(reason(|clip| clip.scorecard.as_mut().unwrap().total = 11.0).contains("total"));
     }
 

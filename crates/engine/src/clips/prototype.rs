@@ -233,6 +233,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         total: score.total,
         reason: clip.reason.clone().unwrap_or_default(),
         punchline: String::new(),
+        punchlines: Vec::new(),
         risky: false,
         opening_note: None,
         length_note: None,

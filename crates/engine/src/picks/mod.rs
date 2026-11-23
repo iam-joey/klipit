@@ -12,6 +12,7 @@ mod checks;
 mod prompts;
 mod run;
 mod settings;
+mod tags;
 mod usage;
 mod windows;
 
@@ -29,11 +30,14 @@ use crate::problem::{Code, Problem};
 use crate::speech::Transcript;
 pub use checks::Dropped;
 use settings::{Opening, Weights};
+pub use tags::{LineKeywords, Punchline, Tag, TagKind};
 
 pub const PICKS_FILE: &str = "picks.json";
 const KIND_FILE: &str = "pick-type.json";
 /// Raised whenever the way clips are picked changes, so that files made the old way are made again.
-const METHOD: u32 = 3;
+const METHOD: u32 = 4;
+/// The first method whose answers name the words to highlight and the punchlines. Picks made by an earlier one have neither.
+const KEYWORDS_FROM: u32 = 4;
 
 /// A clip is 20 to 60 seconds long unless the person says otherwise.
 const DEFAULT_LENGTH: (f64, f64) = (20.0, 60.0);
@@ -102,7 +106,12 @@ pub struct Candidate {
     pub scores: Scores,
     pub title: String,
     pub reason: String,
-    pub punchline: String,
+    /// Where the laughs and payoffs land, as the model marked them.
+    #[serde(default)]
+    pub punchlines: Vec<Tag>,
+    /// The words it would highlight in each sentence's captions.
+    #[serde(default)]
+    pub keywords: Vec<LineKeywords>,
     /// A sponsor read, an intro or a sign-off.
     pub sponsor_or_intro: bool,
     pub risky: bool,
@@ -125,8 +134,12 @@ pub struct Pick {
     /// The hook title.
     pub title: String,
     pub reason: String,
-    /// The words where the laugh or the payoff lands, for a sound effect later.
-    pub punchline: String,
+    /// Where the laughs and payoffs land (up to three), each with its kind and time, for the sound effects.
+    #[serde(default)]
+    pub punchlines: Vec<Punchline>,
+    /// The words to highlight in the captions, from the sentences of the clip.
+    #[serde(default)]
+    pub keywords: Vec<String>,
     /// Kept, but a person should look: a slur or something a platform could take down.
     pub risky: bool,
     /// What was wrong with the opening and what was done about it.
@@ -281,6 +294,12 @@ impl Picks {
     /// The best clips, as many as the options asked for.
     pub fn best(&self) -> &[Pick] {
         &self.picks[..self.made_from.model.settled.count.min(self.picks.len())]
+    }
+
+    /// Whether these picks say which words to highlight and where the punchlines are. Picks made by an
+    /// earlier version do not, and picking again (which asks the model again) is the only way to get them.
+    pub fn marks_known(&self) -> bool {
+        self.made_from.model.method >= KEYWORDS_FROM
     }
 
     /// Whether the opening of each clip was tested. It is not for a language with no rules.
@@ -452,7 +471,7 @@ mod tests {
                 let clip = json!({
                     "first": first + 1, "last": first + 8, "category": "funny",
                     "scores": {"hook": 5 + first / 120 % 5, "moment": 7, "stands_alone": 7, "energy": 7, "share": 7},
-                    "title": format!("Clip after {first}"), "reason": "It is funny.", "punchline": "thing", "sponsor_or_intro": false, "risky": false
+                    "title": format!("Clip after {first}"), "reason": "It is funny.", "punchlines": [{"kind": "punchline", "words": "thing"}], "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
                 });
                 (format!("window {first}"), json!({"clips": [clip]}))
             };
@@ -518,6 +537,9 @@ mod tests {
         // The times come from the sentence numbers: a clip of sentences 122-129 runs 605 to 645 seconds.
         let pick = long.picks.iter().find(|pick| pick.first == 122).unwrap();
         assert_eq!((pick.last, pick.start, pick.end), (129, 605.0, 645.0));
+        // What the model marked comes through the checks with the pick, and only what is really said in it.
+        assert_eq!(pick.keywords, ["thing"]);
+        assert_eq!(pick.punchlines.len(), 0, "the test transcript has no words, so no punchline can be found in them");
         assert!(long.picks.windows(2).all(|pair| pair[0].total >= pair[1].total));
         // The ranking's scores, not the windows', are the ones that count.
         assert!(long.picks.iter().all(|pick| pick.scores.energy == 8));

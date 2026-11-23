@@ -401,7 +401,14 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
         println!("    {}", pick.title);
         println!("    why: {}", pick.reason);
         let scores = &pick.scores;
-        println!("    hook {} · moment {} · stands alone {} · energy {} · share {}   punchline: \"{}\"", scores.hook, scores.moment, scores.stands_alone, scores.energy, scores.share, pick.punchline);
+        println!("    hook {} · moment {} · stands alone {} · energy {} · share {}", scores.hook, scores.moment, scores.stands_alone, scores.energy, scores.share);
+        if !pick.punchlines.is_empty() {
+            let marked: Vec<String> = pick.punchlines.iter().map(|tag| format!("{} \"{}\"", tag.kind.name(), tag.words)).collect();
+            println!("    punchlines: {}", marked.join(", "));
+        }
+        if !pick.keywords.is_empty() {
+            println!("    highlighted words: {}", pick.keywords.join(", "));
+        }
         if let Some(note) = &pick.opening_note {
             println!("    opening: {note}");
         }
@@ -440,6 +447,9 @@ fn make_clips(input: &str) -> Result<()> {
         let kept = if clip.kept_edits { "  (already edited, left as it is)" } else { "" };
         let short = if clip.too_short { format!("  TOO SHORT (under {} s)", made.rules.settings.shortest_clip) } else { String::new() };
         println!("{:48} \"{}\"  {:.1} s -> {:.1} s  ({} pauses, {} fillers cut){short}{kept}", clip.id, clip.title, clip.before, clip.after, clip.pauses, clip.fillers);
+    }
+    if !found.marks_known() {
+        println!("These picks were made before the model named highlighted words and punchlines, so the captions have no keywords and the clips no punchlines. Run `clipkit pick` again to get them (it asks the model again).");
     }
     let flagged = made.clips.iter().filter(|clip| clip.too_short).count();
     if flagged > 0 {

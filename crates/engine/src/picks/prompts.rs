@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::checks::Draft;
 use super::settings;
 use super::windows::Window;
-use super::{Category, Settled};
+use super::{Category, Settled, TagKind};
 use crate::intake::VideoInfo;
 use crate::moments::{self, Moment};
 use crate::speech::Transcript;
@@ -32,10 +32,11 @@ pub fn asked_for(settled: &Settled, window_seconds: f64, span: f64) -> usize {
 fn clip_schema(categories: &[Category]) -> Value {
     let score = json!({"type": "integer", "minimum": 0, "maximum": 10});
     let names: Vec<&str> = categories.iter().map(|category| category.name()).collect();
+    let kinds: Vec<&str> = TagKind::ALL.iter().map(|kind| kind.name()).collect();
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["first", "last", "category", "scores", "title", "reason", "punchline", "sponsor_or_intro", "risky"],
+        "required": ["first", "last", "category", "scores", "title", "reason", "punchlines", "keywords", "sponsor_or_intro", "risky"],
         "properties": {
             "first": {"type": "integer", "minimum": 1},
             "last": {"type": "integer", "minimum": 1},
@@ -48,7 +49,18 @@ fn clip_schema(categories: &[Category]) -> Value {
             },
             "title": {"type": "string", "minLength": 1, "maxLength": 90},
             "reason": {"type": "string", "minLength": 1, "maxLength": 300},
-            "punchline": {"type": "string", "maxLength": 200},
+            "punchlines": {"type": "array", "maxItems": 3, "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "words"],
+                "properties": {"kind": {"enum": kinds}, "words": {"type": "string", "minLength": 1, "maxLength": 200}}
+            }},
+            "keywords": {"type": "array", "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sentence", "words"],
+                "properties": {"sentence": {"type": "integer", "minimum": 1}, "words": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"type": "string", "minLength": 1, "maxLength": 40}}}
+            }},
             "sponsor_or_intro": {"type": "boolean"},
             "risky": {"type": "boolean"}
         }
@@ -200,7 +212,7 @@ mod tests {
 
     #[test]
     fn replies_are_checked_against_the_schema() {
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "punchline": "", "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "punchlines": [{"kind": "bust", "words": "no way"}], "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
         let schema = window_schema(&settled());
         assert_eq!(crate::model::schema::check(&schema, &json!({"clips": [clip.clone()]})), Ok(()));
         let mut too_high = clip.clone();

@@ -39,6 +39,12 @@ Cloud speech (Deepgram) is optional and uses your own key, kept in the Mac's Key
 Set `CLIPKIT_HOME` to keep its files somewhere other than
 `~/Library/Application Support/Clipkit`.
 
+Picking (`pick`) also has the model mark, in the same request as the clip itself, the words worth highlighting (one or
+two for each sentence, up to the model's judgement) and up to three punchlines with a kind (`punchline`, `bust` or
+`reveal`). Only words that really are in the clip's sentences are kept. `clips` puts the words into `captions.keywords`
+(the bold style's yellow word and glow's big word) and the punchlines, with their times, on the scorecard (for the
+sound effects). Picks made before this have neither: `clips` says so, and `clipkit pick` run again asks the model again.
+
 `clips` cleans each pick by the video's content type (the one its picks were made for).
 A podcast has pauses over 1.2 s cut; gaming keeps its pauses, since silence is often the
 play, and only fillers ("um", "uh") are cut. A clip that is under 20 s after cleanup is
