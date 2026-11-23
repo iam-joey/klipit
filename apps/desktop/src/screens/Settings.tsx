@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppInfo, Problem, Settings as SettingsData, Thinking, ThinkingOption } from "../bridge/types";
 import { useBridge, useSpeechSources } from "../context";
 import { toProblem } from "../lib/problem";
+import { SwearSelect } from "../lib/swears";
 import { Button, Card, ErrorNotice, PageHeader, Setting, Switch } from "../ui";
 
 /** Keeps the settings, saving each change at once (a slider waits a moment for the person to let go). */
@@ -144,6 +145,9 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
             </Button>
           ) : null}
           <Button onClick={() => void chooseFolder()}>Choose…</Button>
+        </Setting>
+        <Setting title="Swear words" help="Nothing is censored unless you choose it. This is the starting choice for new videos; you can change it for one video in More options, or for all its clips on the Results screen.">
+          <SwearSelect label="Swear words" value={settings.swears} onChange={(swears) => update({ swears })} />
         </Setting>
         <Setting title="Sound effects" help="Short sounds on the moments that matter. Off until you turn them on.">
           <Switch checked={settings.sounds_on} onChange={(on) => update({ sounds_on: on })} label="Sound effects" />

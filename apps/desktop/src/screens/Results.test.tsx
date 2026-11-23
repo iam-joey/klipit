@@ -110,6 +110,21 @@ describe("Results with clips", () => {
     expect(await screen.findByText("Changing the look of your clips")).toBeTruthy();
   });
 
+  it("offers the swear words choice for all clips, starting on as said, and sends it alone when it is changed", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const restyle = vi.spyOn(bridge, "restyle");
+    await screen.findAllByRole("article");
+    const menu = screen.getByLabelText("Swear words for all clips") as HTMLSelectElement;
+    expect(menu.value).toBe("show");
+    expect(within(menu).getAllByRole("option").map((option) => option.textContent)).toEqual(["Show as said", "Star them in captions (f***)", "Star them and mute the word", "Star them and bleep the word"]);
+    await user.selectOptions(menu, "star_mute");
+    await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
+    expect(restyle).toHaveBeenCalledWith("youtube-startup", { swears: "star_mute" });
+    // Once applied, every clip says so, and the choice reads back from them.
+    await screen.findByText("Changing the look of your clips");
+  });
+
   it("shows more clips and opens a placeholder for Edit", async () => {
     const user = userEvent.setup();
     const { bridge } = await open("cards");
@@ -197,7 +212,7 @@ describe("A blocked download", () => {
   it("says so in plain words and offers the file drop, then starts again with the file", async () => {
     const user = userEvent.setup();
     const bridge = createMockBridge("blocked", { fast: true, freeze: true });
-    const job = await bridge.findClips({ input: "https://youtu.be/x", content_type: "podcast", count: "auto", length: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: false, sounds_volume: 1 });
+    const job = await bridge.findClips({ input: "https://youtu.be/x", content_type: "podcast", count: "auto", length: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: false, sounds_volume: 1, swears: "show" });
     const onRestart = vi.fn();
     render(
       <BridgeProvider bridge={bridge}>

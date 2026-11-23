@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::clips::SwearMode;
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::sounds::controls::LOUDEST;
@@ -33,11 +34,13 @@ pub struct Settings {
     pub sounds_on: bool,
     /// One volume for all the sounds: 1 is as the library labels them.
     pub sounds_volume: f64,
+    /// What to do about swear words in new clips: as said until the person chooses otherwise.
+    pub swears: SwearMode,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { setup_done: false, speech_model: None, thinking_model: None, thinking_models: BTreeMap::new(), export_folder: None, sounds_on: false, sounds_volume: 1.0 }
+        Self { setup_done: false, speech_model: None, thinking_model: None, thinking_models: BTreeMap::new(), export_folder: None, sounds_on: false, sounds_volume: 1.0, swears: SwearMode::Show }
     }
 }
 
@@ -87,6 +90,7 @@ mod tests {
             let settings = load();
             assert_eq!(settings, Settings::default());
             assert!(!settings.setup_done && !settings.sounds_on);
+            assert_eq!(settings.swears, SwearMode::Show, "nothing is censored unless the person chooses it");
             assert!(settings.export_folder().ends_with(format!("Movies/{}", crate::brand::folder())));
         });
     }
@@ -94,7 +98,7 @@ mod tests {
     #[test]
     fn what_is_saved_comes_back_and_a_part_of_it_is_enough() {
         in_home("settings-saved", || {
-            let chosen = Settings { setup_done: true, speech_model: Some("deepgram".into()), export_folder: Some("/Users/someone/Exports".into()), sounds_on: true, sounds_volume: 0.5, ..Default::default() };
+            let chosen = Settings { setup_done: true, speech_model: Some("deepgram".into()), export_folder: Some("/Users/someone/Exports".into()), sounds_on: true, sounds_volume: 0.5, swears: SwearMode::StarBleep, ..Default::default() };
             save(&chosen).unwrap();
             assert_eq!(load(), chosen);
             assert_eq!(load().export_folder(), PathBuf::from("/Users/someone/Exports"));

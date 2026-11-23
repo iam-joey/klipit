@@ -35,7 +35,7 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
 
   useEffect(() => {
     const fail = (thrown: unknown) => setProblem(toProblem(thrown));
-    void bridge.getSettings().then((s) => set({ soundsOn: s.sounds_on, soundsVolume: s.sounds_volume }), fail);
+    void bridge.getSettings().then((s) => set({ soundsOn: s.sounds_on, soundsVolume: s.sounds_volume, swears: s.swears }), fail);
     void bridge.choices().then(setChoices, fail);
     void bridge.listVideos().then(setVideos, fail);
     void bridge.currentJob().then(setRunning, fail);

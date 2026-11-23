@@ -3,7 +3,7 @@
 // With `freeze` nothing moves by itself, so a screenshot or a test sees exactly the state the scenario starts in.
 
 import { toProblem } from "../lib/problem";
-import type { Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, JobKind, JobView, Problem, Rect, Results, SizeOption, StepId, StepView, VideoSummary } from "./types";
+import type { Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, JobKind, JobView, Problem, Rect, Results, SizeOption, StepId, StepView, SwearMode, VideoSummary } from "./types";
 
 type Methods = Pick<
   Bridge,
@@ -126,6 +126,7 @@ function cardsFor(content: ContentType): Card[] {
     layout: content === "gaming" ? "facecam_above_gameplay" : "speaker_focus",
     style: content === "gaming" ? "bold" : "speaker_colour",
     sounds_on: false,
+    swears: "show",
     ticked: total >= 7,
     exported: [],
   }));
@@ -263,7 +264,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     run.job = { ...run.job, state: "done", finished_at: NOW };
     if (video) {
       const key = video.summary.key;
-      const options = run.options as { layout?: string; style?: string; sounds_on?: boolean; box?: Rect | null };
+      const options = run.options as { layout?: string; style?: string; sounds_on?: boolean; swears?: SwearMode; box?: Rect | null };
       switch (run.job.kind) {
         case "find":
           show(video, total(video));
@@ -276,7 +277,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
           if (video.facecam) video.facecam = { ...video.facecam, box: options.box ?? null, confirmed: true };
           break;
         case "restyle":
-          video.cards = video.cards.map((c) => ({ ...c, layout: options.layout ?? c.layout, style: options.style ?? c.style, sounds_on: options.sounds_on ?? c.sounds_on }));
+          video.cards = video.cards.map((c) => ({ ...c, layout: options.layout ?? c.layout, style: options.style ?? c.style, sounds_on: options.sounds_on ?? c.sounds_on, swears: options.swears ?? c.swears }));
           break;
         case "export": {
           const label = (SIZES[String(video.summary.height)] ?? SIZES["1080"]).find((s) => s.id === run.size)?.label ?? "1080p";

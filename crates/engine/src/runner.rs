@@ -16,7 +16,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::adjust::{self, Restyle};
-use crate::clips::{Cleanup, Rect};
+use crate::clips::{Cleanup, Rect, SwearMode};
 use crate::export::batch;
 use crate::export::size::Size;
 use crate::export::{Cancel, Mode};
@@ -71,6 +71,9 @@ pub struct FindOptions {
     pub sounds_on: bool,
     #[serde(default = "full")]
     pub sounds_volume: f64,
+    /// What to do about swear words: as said unless the person chooses otherwise.
+    #[serde(default)]
+    pub swears: SwearMode,
 }
 
 fn auto() -> String {
@@ -471,7 +474,8 @@ impl Runner {
             Request::More { video } => {
                 let folder = results::folder_of(video);
                 let remembered: Option<FindOptions> = adjust::remembered_find(&folder);
-                let look = remembered.as_ref().map_or_else(Look::default, Look::of);
+                // New clips follow the clips there are already about swear words, even after they were changed for all of them.
+                let look = Look { swears: Some(adjust::swears_of(&folder)?), ..remembered.as_ref().map_or_else(Look::default, Look::of) };
                 adjust::more(&home, &folder, look.cleanup)?;
                 self.remake(video, &look, cancel, tracker)
             }
@@ -533,6 +537,7 @@ impl Runner {
             keep_style: true,
             sounds_on: look.sounds_on,
             sounds_volume: look.sounds_volume,
+            swears: look.swears,
             cleanup: look.cleanup,
             mode: Mode::Preview,
             out_in_work_folder: Some(results::PREVIEWS_FOLDER),
@@ -570,6 +575,7 @@ struct Look {
     style: Option<String>,
     sounds_on: Option<bool>,
     sounds_volume: Option<f64>,
+    swears: Option<SwearMode>,
     cleanup: Cleanup,
 }
 
@@ -580,6 +586,7 @@ impl Look {
             style: options.style.clone(),
             sounds_on: Some(options.sounds_on),
             sounds_volume: Some(options.sounds_volume),
+            swears: Some(options.swears),
             cleanup: options.cleanup,
         }
     }
@@ -875,6 +882,7 @@ mod tests {
             cleanup: Cleanup::Auto,
             sounds_on: false,
             sounds_volume: 1.0,
+            swears: SwearMode::Show,
         })
     }
 
@@ -885,7 +893,9 @@ mod tests {
         assert!(text.contains(r#""kind":"restyle""#), "{text}");
         assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
         let asked: Request = serde_json::from_str(r#"{"kind":"find","input":"https://youtu.be/x","content_type":"gaming"}"#).unwrap();
-        assert!(matches!(asked, Request::Find(options) if options.count == "auto" && options.sounds_volume == 1.0));
+        assert!(matches!(asked, Request::Find(options) if options.count == "auto" && options.sounds_volume == 1.0 && options.swears == SwearMode::Show));
+        let star = Request::Restyle { video: "youtube-abc".into(), change: Restyle { swears: Some(SwearMode::StarMute), ..Default::default() } };
+        assert!(serde_json::to_string(&star).unwrap().contains(r#""swears":"star_mute""#));
     }
 
     #[test]

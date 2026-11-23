@@ -1,6 +1,6 @@
 // Small helpers for the Home and Results screens: what is shown, in plain words.
 
-import type { Card, JobView, RestyleOptions, SizeOption } from "../bridge/types";
+import type { Card, JobView, RestyleOptions, SizeOption, SwearMode } from "../bridge/types";
 
 /** Clips at this score or above start ticked. The engine decides; this is only for telling the person why. */
 
@@ -70,11 +70,12 @@ export const SIZE_NOTES: Record<SizeOption["id"], string> = {
 };
 
 /** The changes in a restyle bar, without what is as it was. Empty when nothing changed. */
-export function restyleChanges(now: { layout: string; style: string; soundsOn: boolean; volume: number }, was: { soundsOn: boolean; volume: number }): RestyleOptions {
+export function restyleChanges(now: { layout: string; style: string; soundsOn: boolean; volume: number; swears: SwearMode }, was: { soundsOn: boolean; volume: number; swears: SwearMode }): RestyleOptions {
   const changes: RestyleOptions = {};
   if (now.layout) changes.layout = now.layout;
   if (now.style) changes.style = now.style;
   if (now.soundsOn !== was.soundsOn) changes.sounds_on = now.soundsOn;
   if (now.volume !== was.volume) changes.sounds_volume = now.volume;
+  if (now.swears !== was.swears) changes.swears = now.swears;
   return changes;
 }

@@ -14,7 +14,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{clip_words, default_style, upgrade, Captions, ClipFile, CueSource, Cut, CutReason, Hide, Hook, Part, Rect, Rules, Scorecard, SoundCue, Sounds, Span, Video, Zoom, VERSION};
+use super::{clip_words, default_style, upgrade, Captions, ClipFile, CueSource, Cut, CutReason, Hide, Hook, Part, Rect, Scorecard, SoundCue, Sounds, Span, SwearMode, Video, Zoom};
 use crate::intake::VideoInfo;
 use crate::picks::{Category, Scores};
 use crate::problem::{Code, Problem};
@@ -37,7 +37,6 @@ struct Zero {
     speakers: Option<BTreeMap<String, String>>,
     video: Video,
     words: Vec<Word>,
-    swears: Option<Vec<String>>,
 }
 
 /// One clip as the prototype wrote it. What the new format has no place for is not read.
@@ -111,7 +110,7 @@ fn not_a_prototype(what: impl Into<String>) -> Problem {
 /// A prototype clips file as version 0 clips, one for each clip in it, each
 /// bundled with the words of `transcript` it covers. `video` is the video the
 /// clips are of; the file itself only names a path of the prototype's.
-pub fn version_0(file: &Value, video: &VideoInfo, transcript: &Transcript, rules: &Rules) -> Result<Vec<Value>> {
+pub fn version_0(file: &Value, video: &VideoInfo, transcript: &Transcript) -> Result<Vec<Value>> {
     let clips = file.get("clips").and_then(Value::as_array).ok_or_else(|| not_a_prototype("it has no list of clips"))?;
     let (gaming, speakers) = (file.get("gaming").cloned().unwrap_or(Value::Null), file.get("speakers").cloned().unwrap_or(Value::Null));
     let video = serde_json::to_value(Video::new(video, transcript))?;
@@ -126,7 +125,7 @@ pub fn version_0(file: &Value, video: &VideoInfo, transcript: &Transcript, rules
             let words: Vec<&Word> = transcript.words.iter().filter(|word| word.start >= first.0 - WORDS_FROM && word.start < last.1).collect();
             Ok(json!({
                 "version": 0, "id": id, "clip": clip, "gaming": gaming, "speakers": speakers, "video": video,
-                "words": words, "swears": rules.swears,
+                "words": words,
             }))
         })
         .collect()
@@ -144,8 +143,8 @@ pub struct Converted {
 }
 
 /// Version 1 clip files for every clip in a prototype clips file.
-pub fn convert_file(file: &Value, video: &VideoInfo, transcript: &Transcript, rules: &Rules) -> Result<Vec<Converted>> {
-    version_0(file, video, transcript, rules)?
+pub fn convert_file(file: &Value, video: &VideoInfo, transcript: &Transcript) -> Result<Vec<Converted>> {
+    version_0(file, video, transcript)?
         .into_iter()
         .map(|zero| {
             let (clip, notes) = convert(zero)?;
@@ -157,7 +156,7 @@ pub fn convert_file(file: &Value, video: &VideoInfo, transcript: &Transcript, ru
 }
 
 fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
-    let Zero { id, clip, gaming, speakers, video, words, swears } = serde_json::from_value(zero).map_err(|error| not_a_prototype("a clip is missing something").detail(error.to_string()))?;
+    let Zero { id, clip, gaming, speakers, video, words } = serde_json::from_value(zero).map_err(|error| not_a_prototype("a clip is missing something").detail(error.to_string()))?;
     let mut notes = Vec::new();
     let kept: Vec<Span> = clip.keep.iter().map(|&(start, end)| Span { start, end }).collect();
     let (Some(first), Some(last)) = (kept.first(), kept.last()) else {
@@ -246,15 +245,16 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
     }
 
     let made = ClipFile {
-        version: VERSION,
+        // This step makes a version 1 file; the steps after it bring it up to date.
+        version: 1,
         id: id.clone(),
         video,
         parts: parts(&clip, gaming.as_ref(), &layout, first.start, last.end),
         cuts,
-        words: clip_words(&words, &changed, swears.as_deref()),
+        words: clip_words(&words, &changed),
         hook: Hook { lines, highlight },
         layout_settings,
-        captions: Captions { style: clip.style.clone().unwrap_or_else(|| default_style(if gaming.is_some() { "gaming" } else { "podcast" }).into()), keywords: clip.keywords.clone() },
+        captions: Captions { style: clip.style.clone().unwrap_or_else(|| default_style(if gaming.is_some() { "gaming" } else { "podcast" }).into()), keywords: clip.keywords.clone(), swears: SwearMode::Show },
         zooms: clip.zooms.iter().map(|&(at, zoom)| Zoom { at, zoom }).collect(),
         sounds: match &clip.sfx {
             Some(sfx) => Sounds { on: false, volume: 1.0, auto: sfx.auto, cues: sfx.beats.iter().map(|(at, name)| SoundCue::new(*at, name.clone(), CueSource::Manual)).collect() },
@@ -307,8 +307,8 @@ fn parts(clip: &Prototype, gaming: Option<&Gaming>, layout: &str, from: f64, unt
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{info, rules, transcript};
-    use super::super::{caption, check, load, save};
+    use super::super::tests::{info, transcript};
+    use super::super::{caption, check, load, save, VERSION};
     use super::*;
     use crate::process::scratch;
 
@@ -337,14 +337,14 @@ mod tests {
     }
 
     fn converted() -> Vec<Converted> {
-        convert_file(&file(), &info(), &transcript(), &rules()).unwrap()
+        convert_file(&file(), &info(), &transcript()).unwrap()
     }
 
     #[test]
     fn every_clip_of_a_prototype_file_becomes_a_checked_clip_file() {
         let clips = converted();
         assert_eq!(clips.iter().map(|made| made.clip.id.as_str()).collect::<Vec<_>>(), ["1-wild", "2-ended"]);
-        assert!(clips.iter().all(|made| check(&made.clip).is_ok() && made.clip.version == 1 && made.clip.steps.is_empty()));
+        assert!(clips.iter().all(|made| check(&made.clip).is_ok() && made.clip.version == VERSION && made.clip.steps.is_empty()));
     }
 
     #[test]
@@ -354,11 +354,11 @@ mod tests {
         assert_eq!(clip.kept, [Span { start: 9.9, end: 10.42 }, Span { start: 10.9, end: 12.6 }]);
         // The cut can move from the end of "um"'s neighbour to the start of "that".
         assert_eq!((clip.cuts[0].reason, clip.cuts[0].earliest, clip.cuts[0].latest, clip.cuts[0].hide), (CutReason::Hand, 10.3, 11.0, Hide::Zoom));
-        // "Well," is fixed at 10.00, "um" removed at 10.50, "that" changed at 11.02 (the nearest word); the swear is starred.
+        // "Well," is fixed at 10.00, "um" removed at 10.50, "that" changed at 11.02 (the nearest word); the swear is left as said.
         assert_eq!(caption(&clip.words[0]), Some("Well"));
         assert_eq!(caption(&clip.words[1]), None);
         assert_eq!(caption(&clip.words[2]), Some("THAT"));
-        assert_eq!(caption(&clip.words[4]), Some("f***ing"));
+        assert_eq!(caption(&clip.words[4]), Some("fucking"));
         assert_eq!((clip.hook.lines.clone(), clip.hook.highlight.clone()), (vec!["That was wild,".to_string(), "honestly!".to_string()], vec![2]));
         assert_eq!((clip.captions.style.as_str(), clip.captions.keywords.clone()), ("bold_keyword", vec!["wild".to_string()]));
         assert_eq!(clip.zooms, [Zoom { at: 11.0, zoom: 1.12 }]);
@@ -398,11 +398,10 @@ mod tests {
 
     #[test]
     fn the_first_step_of_the_upgrade_path_is_this_conversion() {
-        let zero = version_0(&file(), &info(), &transcript(), &rules()).unwrap();
+        let zero = version_0(&file(), &info(), &transcript()).unwrap();
         assert_eq!(zero[0]["version"], 0);
-        let upgraded = upgrade(zero[0].clone()).unwrap();
-        assert_eq!(upgraded, convert(zero[0].clone()).unwrap().0);
-        assert_eq!(upgraded["version"], 1);
+        assert_eq!(to_version_1(zero[0].clone()).unwrap()["version"], 1);
+        assert_eq!(upgrade(zero[0].clone()).unwrap()["version"], VERSION);
     }
 
     #[test]
@@ -416,7 +415,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_prototype_one_is_refused_in_plain_words() {
         for bad in [json!({}), json!({"clips": [{"title": []}]}), json!({"clips": [{"id": "x", "keep": []}]})] {
-            let problem = Problem::of(&version_0(&bad, &info(), &transcript(), &rules()).unwrap_err());
+            let problem = Problem::of(&version_0(&bad, &info(), &transcript()).unwrap_err());
             assert_eq!(problem.code, Code::BadFile);
             assert!(problem.message.contains("not a prototype clips file"), "{}", problem.message);
         }

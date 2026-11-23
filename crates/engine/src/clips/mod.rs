@@ -17,6 +17,7 @@ pub mod cleanup;
 mod edit;
 pub mod prototype;
 mod settings;
+mod swears;
 mod timeline;
 mod upgrade;
 
@@ -34,14 +35,15 @@ use crate::problem::{Code, Problem};
 use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::check;
 pub use edit::{Change, Session, Step};
-pub use settings::{star, Cleanup, Rules};
+pub use settings::{Cleanup, Rules};
+pub use swears::{Censor, Cover, SwearMode};
 pub use timeline::Timeline;
 pub use upgrade::{upgrade, Upgrade};
 
 /// The version of the format that is written today. A file with a lower
 /// number is upgraded when it is opened; one with a higher number was made by
 /// a newer Clipkit and is refused.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// The folder of a video's work folder that holds its clip files.
 pub const CLIPS_FOLDER: &str = "clips";
 
@@ -101,12 +103,7 @@ pub struct Cut {
 #[serde(tag = "change", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Fix {
     /// The caption says this instead of the word.
-    Text {
-        text: String,
-        /// Set when it was starred because it is a swear word, not changed by a person.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        starred: bool,
-    },
+    Text { text: String },
     /// The word is left out of the captions. The sound is not changed.
     Removed,
 }
@@ -177,6 +174,9 @@ pub struct Captions {
     pub style: String,
     /// Words the style makes stand out.
     pub keywords: Vec<String>,
+    /// What is done about swear words in the captions and the sound. The words themselves stay as they were said.
+    #[serde(default)]
+    pub swears: SwearMode,
 }
 
 /// A change of zoom: from `at` the picture is zoomed by `zoom` (1.0 is none).
@@ -385,7 +385,7 @@ pub fn save(path: &Path, clip: &ClipFile) -> Result<()> {
 /// itself. `None` when the word is left out.
 pub fn caption(word: &ClipWord) -> Option<&str> {
     match &word.fix {
-        Some(Fix::Text { text, .. }) => Some(text),
+        Some(Fix::Text { text }) => Some(text),
         Some(Fix::Removed) => None,
         None => Some(&word.text),
     }
@@ -393,25 +393,16 @@ pub fn caption(word: &ClipWord) -> Option<&str> {
 
 /// The words of a clip with their fixes. `changed` maps the position of a word
 /// to what its caption should say instead ("" to leave it out). Swear words
-/// are starred unless a person already gave them a caption of their own,
-/// and a swear a person wrote is starred too, as it would be on screen.
-pub(crate) fn clip_words(words: &[Word], changed: &BTreeMap<usize, String>, swears: Option<&[String]>) -> Vec<ClipWord> {
+/// are left as said: starring them is a choice made when the captions are drawn.
+pub(crate) fn clip_words(words: &[Word], changed: &BTreeMap<usize, String>) -> Vec<ClipWord> {
     words
         .iter()
         .enumerate()
         .map(|(index, word)| {
-            let fix = match changed.get(&index) {
-                Some(text) if text.is_empty() => Some(Fix::Removed),
-                Some(text) => Some(starred(swears, text).unwrap_or_else(|| Fix::Text { text: text.clone(), starred: false })),
-                None => starred(swears, &word.text),
-            };
+            let fix = changed.get(&index).map(|text| if text.is_empty() { Fix::Removed } else { Fix::Text { text: text.clone() } });
             ClipWord { text: word.text.clone(), start: word.start, end: word.end, confidence: word.confidence, fix }
         })
         .collect()
-}
-
-fn starred(swears: Option<&[String]>, text: &str) -> Option<Fix> {
-    star(swears?, text).map(|text| Fix::Text { text, starred: true })
 }
 
 /// What `from_pick` made, and how long the clip was before the cuts in its middle.
@@ -431,7 +422,7 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
     let first_word = sentences[pick.first - 1].first_word;
     let last = &sentences[pick.last - 1];
     let said = &transcript.words[first_word..last.first_word + last.word_count];
-    let words = clip_words(said, &BTreeMap::new(), rules.swears.as_deref());
+    let words = clip_words(said, &BTreeMap::new());
     let seconds = cleaned.kept_seconds();
     let clip = ClipFile {
         version: VERSION,
@@ -443,7 +434,7 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
         words,
         hook: Hook { lines: vec![pick.title.clone()], highlight: Vec::new() },
         layout_settings: BTreeMap::new(),
-        captions: Captions { style: default_style(content_type).into(), keywords: pick.keywords.clone() },
+        captions: Captions { style: default_style(content_type).into(), keywords: pick.keywords.clone(), swears: SwearMode::Show },
         zooms: Vec::new(),
         sounds: Sounds { on: false, volume: 1.0, auto: true, cues: Vec::new() },
         scorecard: Some(Scorecard {
@@ -611,16 +602,16 @@ pub(crate) mod tests {
     #[test]
     fn a_pick_becomes_a_clip_file_with_everything_phase_five_decides() {
         let clip = made();
-        assert_eq!((clip.version, clip.id.as_str()), (1, "3-that-was-wild-honestly"));
+        assert_eq!((clip.version, clip.id.as_str()), (2, "3-that-was-wild-honestly"));
         // The filler and the long pause are cut, with margins left either side.
         let spans: Vec<(f64, f64)> = clip.kept.iter().map(|span| ((span.start * 100.0).round() / 100.0, (span.end * 100.0).round() / 100.0)).collect();
         assert_eq!(spans, [(9.88, 10.42), (10.88, 12.62), (14.88, 16.12)]);
         assert_eq!(clip.cuts.iter().map(|cut| cut.reason).collect::<Vec<_>>(), [CutReason::Filler, CutReason::Pause]);
         assert!(clip.cuts.iter().all(|cut| cut.hide == Hide::Zoom));
-        // Every word stays in the list, and the swear is starred in the caption only.
+        // Every word stays in the list, and the swear is as said: nothing is censored unless the person chooses it.
         assert_eq!(clip.words.len(), 9);
-        assert_eq!(caption(&clip.words[4]), Some("f***ing"));
-        assert_eq!(clip.words[4].text, "fucking");
+        assert_eq!(caption(&clip.words[4]), Some("fucking"));
+        assert_eq!(clip.captions.swears, SwearMode::Show);
         assert_eq!(caption(&clip.words[0]), Some("Well,"));
         // The defaults later phases will fill in.
         assert_eq!((clip.parts.len(), clip.parts[0].layout.as_str(), clip.captions.style.as_str()), (1, "auto", "speaker_colour"));
@@ -639,7 +630,7 @@ pub(crate) mod tests {
         let (path, clip) = (folder.join("clip.json"), made());
         save(&path, &clip).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.ends_with("}\n") && text.contains("\"version\": 1"));
+        assert!(text.ends_with("}\n") && text.contains("\"version\": 2"));
         let again = load(&path).unwrap();
         assert_eq!(again, clip);
         save(&path, &again).unwrap();

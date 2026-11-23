@@ -20,6 +20,9 @@ export interface AppInfo {
   default_export_folder: string;
 }
 
+/** What is done about swear words: as said, starred in the captions, or starred and the word muted or bleeped in the sound. */
+export type SwearMode = "show" | "star" | "star_mute" | "star_bleep";
+
 export interface Settings {
   setup_done: boolean;
   /** null: the first speech source that is ready. */
@@ -33,6 +36,8 @@ export interface Settings {
   sounds_on: boolean;
   /** 1 is as the sound library labels it; 0 to 2. */
   sounds_volume: number;
+  /** For new videos: "show" (as said) until the person chooses otherwise. */
+  swears: SwearMode;
 }
 
 export interface SpeechSource {
@@ -142,6 +147,7 @@ export interface FindOptions {
   sounds_on: boolean;
   /** 1 is as the sound library labels it; 0 to 2. */
   sounds_volume: number;
+  swears: SwearMode;
 }
 
 export interface Choice {
@@ -256,6 +262,7 @@ export interface Card {
   layout: string;
   style: string;
   sounds_on: boolean;
+  swears: SwearMode;
   ticked: boolean;
   exported: ExportedFile[];
 }
@@ -311,6 +318,8 @@ export interface RestyleOptions {
   style?: string;
   sounds_on?: boolean;
   sounds_volume?: number;
+  /** The clip files keep the words as said, so this can be changed back. */
+  swears?: SwearMode;
 }
 
 /** Everything the window can ask of the engine. A failed request rejects with a Problem. */

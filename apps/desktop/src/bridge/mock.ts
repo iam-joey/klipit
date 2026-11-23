@@ -85,7 +85,7 @@ function thinkingFor(scenario: Scenario, claudeOk: boolean): Thinking {
 }
 
 export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false } = {}): Bridge {
-  let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, sounds_on: false, sounds_volume: 1 };
+  let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, sounds_on: false, sounds_volume: 1, swears: "show" };
   let keySaved = scenario === "key_saved" || SET_UP.includes(scenario);
   let installed = false;
   let claudeOk = false;

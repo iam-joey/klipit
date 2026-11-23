@@ -13,13 +13,16 @@ use std::time::Duration;
 use anyhow::Result;
 use serde::Deserialize;
 
-use crate::clips::{self, ClipFile};
+use crate::clips::{self, Censor, ClipFile};
 use crate::problem::{Code, Problem};
+use crate::paths;
 use crate::process;
 use crate::tools;
 
 /// The folder of a video's work folder that holds the caption pictures, one folder for each clip.
 pub const CAPTIONS_FOLDER: &str = "captions";
+/// Inside the captions folder: the clip files as the captions are drawn from them, with the swear words as the person chose to show them.
+const DRAWN_FROM_FOLDER: &str = ".clips";
 /// The folder of the Clipkit home folder with a person's own caption styles, one JSON file each.
 pub const STYLES_FOLDER: &str = "caption-styles";
 /// The caption style that stood in until the styles were built: it is replaced by the kind of video's own.
@@ -53,12 +56,14 @@ pub struct Done {
 
 /// The clip files of `folder` drawn into its captions folder. `on_done` hears of each clip as it is finished.
 pub fn run(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, on_done: &mut dyn FnMut(&Done)) -> Result<Vec<Done>> {
+    let mut inputs = Vec::new();
     for file in files {
-        let clip = clips::load(file)?;
+        let mut clip = clips::load(file)?;
         if let Some(layout) = unplanned(&clip) {
             return Err(Problem::new(Code::NoLayouts, format!("The clip {} has no room planned for its captions: its layout \"{layout}\" has no safe zones.", clip.id)).fix("Plan the layouts first.").about(clip.id).into());
         }
-        replace_placeholder(file, clip, options.content_type)?;
+        replace_placeholder(file, &mut clip, options.content_type)?;
+        inputs.push(write_view(home, folder, file, &clip)?);
     }
     let missing = || Problem::new(Code::NotInstalled, "The program that draws captions is not set up yet.").fix("Reinstall Clipkit. (In development: run `npm install` in packages/captions.)").about("captions");
     let dir = tools::captions_dir().filter(|dir| dir.join("node_modules").is_dir()).ok_or_else(missing)?;
@@ -76,7 +81,7 @@ pub fn run(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, on_
     if own_styles.is_dir() {
         command.arg("--styles").arg(own_styles);
     }
-    command.args(files);
+    command.args(&inputs);
 
     let mut done = Vec::new();
     let output = process::run_streaming(&mut command, LIMIT, |line| {
@@ -96,11 +101,19 @@ fn unplanned(clip: &ClipFile) -> Option<&str> {
     clip.parts.iter().map(|part| part.layout.as_str()).find(|layout| clip.layout_settings.get(*layout).is_none_or(|settings| !settings.contains_key("safe_zones")))
 }
 
+/// The clip file as its captions are drawn from it: swear words starred or not as the clip says. The clip file itself is not changed.
+fn write_view(home: &Path, folder: &Path, file: &Path, clip: &ClipFile) -> Result<PathBuf> {
+    let view = Censor::for_clip(home, clip)?.caption_view(clip);
+    let path = folder.join(CAPTIONS_FOLDER).join(DRAWN_FROM_FOLDER).join(file.file_name().unwrap_or_default());
+    paths::write_atomic(&path, &serde_json::to_string(&view)?)?;
+    Ok(path)
+}
+
 /// A clip file made before there were styles says "house". It gets the style of its kind of video.
-fn replace_placeholder(file: &Path, mut clip: ClipFile, content_type: &str) -> Result<()> {
+fn replace_placeholder(file: &Path, clip: &mut ClipFile, content_type: &str) -> Result<()> {
     if clip.captions.style == PLACEHOLDER_STYLE {
         clip.captions.style = clips::default_style(content_type).to_string();
-        clips::save(file, &clip)?;
+        clips::save(file, clip)?;
     }
     Ok(())
 }
@@ -115,6 +128,7 @@ fn failure(output: &process::Output) -> Problem {
 mod tests {
     use super::*;
     use crate::clips::tests::made;
+    use crate::clips::SwearMode;
     use crate::process::scratch;
     use serde_json::json;
 
@@ -145,17 +159,49 @@ mod tests {
         assert!(problem.fix.unwrap().contains("layouts"));
     }
 
+    /// What the swear in the test clip (its fifth word) says in the captions drawn from `file`.
+    fn drawn_as(home: &Path, folder: &Path, file: &Path) -> String {
+        let view = write_view(home, folder, file, &clips::load(file).unwrap()).unwrap();
+        clips::caption(&clips::load(&view).unwrap().words[4]).unwrap().to_string()
+    }
+
+    #[test]
+    fn the_captions_are_drawn_from_the_clip_with_swears_as_the_person_chose_and_the_clip_file_is_left_alone() {
+        let (home, folder) = (scratch("captions-view-home"), scratch("captions-view"));
+        let file = folder.join("clip.json");
+        let mut clip = planned();
+        assert_eq!(clip.captions.swears, SwearMode::Show, "nothing is censored unless the person chooses it");
+        for (mode, shown) in [(SwearMode::Show, "fucking"), (SwearMode::Star, "f***ing"), (SwearMode::StarMute, "f***ing"), (SwearMode::StarBleep, "f***ing"), (SwearMode::Show, "fucking")] {
+            clip.captions.swears = mode;
+            clips::save(&file, &clip).unwrap();
+            assert_eq!(drawn_as(&home, &folder, &file), shown, "{mode:?}");
+            assert_eq!(clips::load(&file).unwrap().words[4].fix, None, "the clip file keeps the word as it was said");
+        }
+    }
+
+    #[test]
+    fn an_old_clip_file_with_stars_from_automatic_starring_is_drawn_as_said() {
+        let (home, folder) = (scratch("captions-old-home"), scratch("captions-old"));
+        let file = folder.join("clip.json");
+        let mut old = serde_json::to_value(planned()).unwrap();
+        old["version"] = json!(1);
+        old["captions"].as_object_mut().unwrap().remove("swears");
+        old["words"][4]["fix"] = json!({"change": "text", "text": "f***ing", "starred": true});
+        std::fs::write(&file, old.to_string()).unwrap();
+        assert_eq!(drawn_as(&home, &folder, &file), "fucking");
+    }
+
     #[test]
     fn the_placeholder_style_becomes_the_style_of_the_kind_of_video() {
         let folder = scratch("captions-placeholder");
         let file = folder.join("clip.json");
         let mut clip = planned();
         clip.captions.style = PLACEHOLDER_STYLE.into();
-        replace_placeholder(&file, clip.clone(), "gaming").unwrap();
+        replace_placeholder(&file, &mut clip.clone(), "gaming").unwrap();
         assert_eq!(clips::load(&file).unwrap().captions.style, "bold");
         clip.captions.style = "minimal".into();
         std::fs::remove_file(&file).unwrap();
-        replace_placeholder(&file, clip, "gaming").unwrap();
+        replace_placeholder(&file, &mut clip, "gaming").unwrap();
         assert!(!file.exists(), "a style a person chose is left as it is");
     }
 

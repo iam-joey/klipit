@@ -20,7 +20,7 @@ test('only the words inside the kept parts are captioned, with their fixes', () 
   const clip = changed(fixture('podcast'), (copy) => {
     copy.kept = [{ start: 121.13, end: 130 }, { start: 135, end: 140 }];
     const second = copy.words.find((word) => word.start > 122)!;
-    second.fix = { change: 'text', text: 'f***', starred: true };
+    second.fix = { change: 'text', text: 'f***' };
     const third = copy.words.find((word) => word.start > second.start)!;
     third.fix = { change: 'removed' };
   });

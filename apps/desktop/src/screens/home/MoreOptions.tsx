@@ -1,5 +1,6 @@
 import type { Choices } from "../../bridge/types";
 import type { FindForm } from "../../lib/find";
+import { SwearSelect } from "../../lib/swears";
 import { Switch } from "../../ui";
 
 /** The options behind "More options". Everything here has a sensible default, so most people never open it. */
@@ -52,6 +53,10 @@ export function MoreOptions({ form, set, choices }: { form: FindForm; set: (patc
           <option value="fillers_only">Cut only “um”s</option>
           <option value="nothing">Keep everything</option>
         </select>
+      </label>
+      <label>
+        <span>Swear words</span>
+        <SwearSelect label="Swear words" value={form.swears} onChange={(swears) => set({ swears })} />
       </label>
       <div className="labelled">
         <span>Sound effects</span>

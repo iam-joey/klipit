@@ -14,7 +14,7 @@ export interface ClipWord {
   text: string;
   start: number;
   end: number;
-  fix?: { change: 'text'; text: string; starred?: boolean } | { change: 'removed' };
+  fix?: { change: 'text'; text: string } | { change: 'removed' };
 }
 
 export interface Part {

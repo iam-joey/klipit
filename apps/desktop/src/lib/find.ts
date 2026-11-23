@@ -1,7 +1,7 @@
 // What the Home screen sends with "Find clips", and the last thing it sent (so that a blocked download can be started
 // again with a file and the same choices).
 
-import type { Cleanup, ClipCount, ContentType, FindOptions, Problem } from "../bridge/types";
+import type { Cleanup, ClipCount, ContentType, FindOptions, Problem, SwearMode } from "../bridge/types";
 import { parseClock } from "./results";
 
 export interface FindForm {
@@ -18,10 +18,11 @@ export interface FindForm {
   cleanup: Cleanup;
   soundsOn: boolean;
   soundsVolume: number;
+  swears: SwearMode;
 }
 
 export const emptyForm = (soundsOn = false, soundsVolume = 1): FindForm => ({
-  input: "", contentType: "podcast", count: "auto", minLength: "", maxLength: "", from: "", to: "", instruction: "", layout: "", style: "", cleanup: "auto", soundsOn, soundsVolume,
+  input: "", contentType: "podcast", count: "auto", minLength: "", maxLength: "", from: "", to: "", instruction: "", layout: "", style: "", cleanup: "auto", soundsOn, soundsVolume, swears: "show",
 });
 
 const bad = (message: string, fix: string): Problem => ({ code: "bad_input", message, fix, subject: null, detail: null });
@@ -41,7 +42,7 @@ export function buildOptions(form: FindForm): { options: FindOptions } | { probl
     options: {
       input, content_type: form.contentType, count: form.count, length, from, to,
       instruction: form.instruction.trim() || null, layout: form.layout || null, style: form.style || null,
-      cleanup: form.cleanup, sounds_on: form.soundsOn, sounds_volume: form.soundsVolume,
+      cleanup: form.cleanup, sounds_on: form.soundsOn, sounds_volume: form.soundsVolume, swears: form.swears,
     },
   };
 }

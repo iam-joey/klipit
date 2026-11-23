@@ -2,12 +2,14 @@
 //! the next one, so a file made years ago is upgraded one step at a time.
 //!
 //! Version 0 is the prototype's clip, bundled with what it needs to be read
-//! (see [`super::prototype`]). Version 1 is the first real format. When the
+//! (see [`super::prototype`]). Version 1 is the first real format. Version 2 keeps
+//! swear words as said: the clip says what to do about them ([`super::SwearMode`]) and
+//! no longer holds the stars. When the
 //! format changes, VERSION goes up by one and one step is added here that
 //! turns a file of the old version into one of the new.
 
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::{prototype, VERSION};
 use crate::problem::{Code, Problem};
@@ -19,7 +21,22 @@ pub struct Upgrade {
 }
 
 /// Every step there is, in no particular order.
-const STEPS: &[Upgrade] = &[Upgrade { from: 0, run: prototype::to_version_1 }];
+const STEPS: &[Upgrade] = &[Upgrade { from: 0, run: prototype::to_version_1 }, Upgrade { from: 1, run: to_version_2 }];
+
+/// The step from version 1 to version 2. Version 1 starred swear words by itself and kept the stars as the word's caption.
+/// They are taken out, so that a clip shows its words as said unless the person chooses to star them. A caption a person
+/// wrote is kept, unless it was a swear too, which version 1 had starred as well and cannot be told from the rest.
+fn to_version_2(mut file: Value) -> Result<Value> {
+    for word in file.get_mut("words").and_then(Value::as_array_mut).into_iter().flatten() {
+        if word.pointer("/fix/starred").and_then(Value::as_bool) == Some(true) {
+            if let Some(fields) = word.as_object_mut() {
+                fields.remove("fix");
+            }
+        }
+    }
+    file["version"] = json!(2);
+    Ok(file)
+}
 
 /// `file` as a file of the current version.
 pub fn upgrade(file: Value) -> Result<Value> {
@@ -48,7 +65,6 @@ fn upgrade_with(mut file: Value, steps: &[Upgrade], current: u32) -> Result<Valu
 mod tests {
     use super::super::tests::made;
     use super::*;
-    use serde_json::json;
 
     /// A made-up change to the format: version 2 calls the title "headline".
     fn to_two(mut file: Value) -> Result<Value> {
@@ -56,6 +72,24 @@ mod tests {
         file["headline"] = hook;
         file["version"] = json!(2);
         Ok(file)
+    }
+
+    #[test]
+    fn a_version_1_clip_loses_the_stars_it_was_given_and_shows_its_words_as_said() {
+        let mut one = serde_json::to_value(made()).unwrap();
+        one["version"] = json!(1);
+        one["captions"].as_object_mut().unwrap().remove("swears");
+        one["words"][4]["fix"] = json!({"change": "text", "text": "f***ing", "starred": true});
+        one["words"][2]["fix"] = json!({"change": "text", "text": "THAT"});
+        one["words"][1]["fix"] = json!({"change": "removed"});
+        let new = upgrade(one).unwrap();
+        assert_eq!(new["version"], json!(VERSION));
+        assert!(new["words"][4].get("fix").is_none());
+        assert_eq!(new["words"][2]["fix"], json!({"change": "text", "text": "THAT"}));
+        assert_eq!(new["words"][1]["fix"], json!({"change": "removed"}));
+        let clip: super::super::ClipFile = serde_json::from_value(new).unwrap();
+        assert_eq!(clip.captions.swears, super::super::SwearMode::Show);
+        assert_eq!(super::super::caption(&clip.words[4]), Some("fucking"));
     }
 
     #[test]
@@ -71,7 +105,8 @@ mod tests {
             file["steps"] = json!([]);
             Ok(file)
         } }];
-        let one = serde_json::to_value(made()).unwrap();
+        let mut one = serde_json::to_value(made()).unwrap();
+        one["version"] = json!(1);
         let three = upgrade_with(one.clone(), &steps, 3).unwrap();
         assert_eq!((three["version"].clone(), three["headline"]["lines"].clone()), (json!(3), one["hook"]["lines"].clone()));
         assert!(three.get("hook").is_none());

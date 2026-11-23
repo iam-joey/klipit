@@ -6,6 +6,9 @@
 //! down. The sum is measured; if the sounds have pushed it above -14 LUFS it is lowered to -14, and
 //! a limiter holds the peaks under -1 dBFS so nothing clips. With the sounds off the result is the
 //! levelled voice and nothing else.
+//!
+//! Swear words the person chose to cover are taken out of the voice before it is levelled, word by word from its start
+//! to its end, and a beep goes on the sounds' track in their place when the choice is a bleep.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,7 +18,7 @@ use anyhow::Result;
 
 use super::library::{Library, RATE};
 use super::place::starts;
-use crate::clips::{ClipFile, Timeline};
+use crate::clips::{Censor, ClipFile, Cover, Span, Timeline};
 use crate::intake::media::tool;
 use crate::intake::{Kind as SourceKind, Manifest};
 use crate::paths;
@@ -26,6 +29,11 @@ use crate::process::run;
 pub const TARGET_LUFS: f64 = -14.0;
 /// The limiter's ceiling: -1 dBFS.
 const CEILING: f64 = 0.891;
+/// A covered word fades out and back in over this many seconds, so that its edges do not click.
+const FADE: f64 = 0.004;
+/// The beep that takes a swear's place: a tone this high, at this height (-12 dBFS) on the sounds' track.
+const BLEEP_HZ: f64 = 1000.0;
+const BLEEP_LEVEL: f64 = 0.25;
 const LIMIT: Duration = Duration::from_secs(900);
 
 /// What was written: how many sounds are in the track and how loud it came out.
@@ -68,9 +76,20 @@ fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// A filter that silences each stretch of `covered` (seconds into the clip), with a short fade at both ends. Its gain is worked
+/// out for every sample, so the silence starts and ends where the word does.
+fn silencer(covered: &[Span]) -> String {
+    let gains: Vec<String> = covered.iter().map(|span| format!("(1-between(t,{0:.4},{1:.4})*min(1,min(t-{0:.4},{1:.4}-t)/{FADE}))", span.start, span.end)).collect();
+    if gains.is_empty() {
+        return String::new();
+    }
+    // One expression for every channel.
+    format!("aeval='val(ch)*{}':c=same,", gains.join("*"))
+}
+
 /// The voice of the clip, as `voice` in a filter graph that reads the source sound from its start at the first kept part:
-/// joined from the kept parts and then passed through `level`, a loudnorm filter.
-fn voice_filter(clip: &ClipFile, level: &str) -> String {
+/// joined from the kept parts, with the `covered` stretches silenced, and then passed through `level`, a loudnorm filter.
+fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span]) -> String {
     let origin = clip.kept[0].start;
     let parts = clip.kept.len();
     let mut graph = Vec::new();
@@ -87,15 +106,15 @@ fn voice_filter(clip: &ClipFile, level: &str) -> String {
         ));
     }
     let joined: String = (0..parts).map(|index| format!("[k{index}]")).collect();
-    graph.push(format!("{joined}concat=n={parts}:v=0:a=1,aformat=channel_layouts=stereo,{level},aresample={RATE}[voice]"));
+    graph.push(format!("{joined}concat=n={parts}:v=0:a=1,aformat=channel_layouts=stereo,{}{level},aresample={RATE}[voice]", silencer(covered)));
     graph.join(";")
 }
 
 /// Listens to the clip's voice once, as it is before levelling, and returns the loudnorm filter that levels it exactly
 /// (ffmpeg's two-pass loudnorm).
-fn leveller(clip: &ClipFile, audio: &Path, from: f64, span: f64) -> Result<String> {
+fn leveller(clip: &ClipFile, audio: &Path, from: f64, span: f64, covered: &[Span]) -> Result<String> {
     let first = format!("loudnorm=I={TARGET_LUFS}:TP=-1.5:LRA=11:print_format=json");
-    let report = ffmpeg_saying("info", &["-ss", &format!("{from:.3}"), "-t", &format!("{span:.3}"), "-i", &text(audio), "-filter_complex", &voice_filter(clip, &first), "-map", "[voice]", "-f", "null", "-"])?;
+    let report = ffmpeg_saying("info", &["-ss", &format!("{from:.3}"), "-t", &format!("{span:.3}"), "-i", &text(audio), "-filter_complex", &voice_filter(clip, &first, covered), "-map", "[voice]", "-f", "null", "-"])?;
     let unheard = || Problem::new(Code::Unexpected, "The loudness of the voice could not be measured.").detail(report.lines().last().unwrap_or_default());
     let json: serde_json::Value = report.rfind('{').zip(report.rfind('}')).and_then(|(start, end)| serde_json::from_str(report.get(start..=end)?).ok()).ok_or_else(unheard)?;
     let field = |name: &str| json[name].as_str().ok_or_else(unheard);
@@ -129,6 +148,21 @@ fn sound_track(clip: &ClipFile, library: &Library) -> Result<(Vec<f32>, usize)> 
         placed += 1;
     }
     Ok((track, placed))
+}
+
+/// Puts a beep on `track` over each stretch of `covered`.
+fn add_bleeps(track: &mut [f32], covered: &[Span]) {
+    let rate = f64::from(RATE);
+    for span in covered {
+        let (first, last) = ((span.start * rate) as usize, ((span.end * rate) as usize).min(track.len() / 2));
+        for frame in first..last {
+            let t = (frame - first) as f64 / rate;
+            let fade = (t / FADE).min((span.seconds() - t) / FADE).clamp(0.0, 1.0);
+            let value = ((std::f64::consts::TAU * BLEEP_HZ * t).sin() * BLEEP_LEVEL * fade) as f32;
+            track[frame * 2] += value;
+            track[frame * 2 + 1] += value;
+        }
+    }
 }
 
 /// A stereo WAV file of 32-bit float samples (left and right interleaved).
@@ -177,20 +211,26 @@ fn encoder(out: &Path) -> Result<&'static [&'static str]> {
 }
 
 /// Writes the sound of `clip` to `out` (`.m4a` or `.wav`): its voice from `audio`, levelled, with the clip's sound
-/// cues from `library` on top. A clip with no cues in it gets the levelled voice alone.
-pub fn mix(clip: &ClipFile, library: &Library, audio: &Path, out: &Path) -> Result<Mixed> {
+/// cues from `library` on top. A clip with no cues in it gets the levelled voice alone. The swear words `censor` covers
+/// are silent, or a beep where they were.
+pub fn mix(clip: &ClipFile, library: &Library, audio: &Path, out: &Path, censor: &Censor) -> Result<Mixed> {
     let encoder = encoder(out)?;
     let (voice_start, span) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end - clip.kept[0].start + 0.5);
-    let (track, sounds) = sound_track(clip, library)?;
+    let (mut track, sounds) = sound_track(clip, library)?;
+    let covered = censor.covered(clip);
+    let bleeping = censor.cover() == Some(Cover::Bleep) && !covered.is_empty();
+    if bleeping {
+        add_bleeps(&mut track, &covered);
+    }
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let seconds = format!("{:.3}", clip.seconds());
     let lowered = paths::in_scratch_dir("sounds", |dir| {
         let (voice, sounds_wav, summed) = (dir.join("voice.wav"), dir.join("sounds.wav"), dir.join("sum.wav"));
-        let level = leveller(clip, audio, voice_start, span)?;
-        ffmpeg(&["-ss", &format!("{voice_start:.3}"), "-t", &format!("{span:.3}"), "-i", &text(audio), "-filter_complex", &voice_filter(clip, &level), "-map", "[voice]", "-c:a", "pcm_f32le", &text(&voice)])?;
-        let (input, filter, lowered) = if sounds == 0 {
+        let level = leveller(clip, audio, voice_start, span, &covered)?;
+        ffmpeg(&["-ss", &format!("{voice_start:.3}"), "-t", &format!("{span:.3}"), "-i", &text(audio), "-filter_complex", &voice_filter(clip, &level, &covered), "-map", "[voice]", "-c:a", "pcm_f32le", &text(&voice)])?;
+        let (input, filter, lowered) = if sounds == 0 && !bleeping {
             (voice, None, 0.0)
         } else {
             write_wav(&sounds_wav, &track)?;
@@ -211,20 +251,20 @@ pub fn mix(clip: &ClipFile, library: &Library, audio: &Path, out: &Path) -> Resu
 }
 
 /// The sound of `clip` as the export wants it: with its sounds when the clip has them turned on, otherwise the levelled voice alone.
-pub fn mix_for_export(clip: &ClipFile, library: &Library, audio: &Path, out: &Path) -> Result<Mixed> {
+pub fn mix_for_export(clip: &ClipFile, library: &Library, audio: &Path, out: &Path, censor: &Censor) -> Result<Mixed> {
     if clip.sounds.on {
-        return mix(clip, library, audio, out);
+        return mix(clip, library, audio, out, censor);
     }
     let mut plain = clip.clone();
     plain.sounds.cues.clear();
-    mix(&plain, library, audio, out)
+    mix(&plain, library, audio, out, censor)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::clips::tests::made;
-    use crate::clips::{CueSource, SoundCue, Span};
+    use crate::clips::{CueSource, SoundCue, Span, SwearMode};
     use crate::process::scratch;
 
     /// Twelve seconds of "speech" at an arbitrary level: a tone that comes and goes.
@@ -280,8 +320,8 @@ mod tests {
         let folder = scratch("sounds-mix");
         let Some(source) = voice_file(&folder) else { return };
         let (clip, library) = (clip(), Library::starter().unwrap());
-        let plain = mix_for_export(&{ let mut off = clip.clone(); off.sounds.on = false; off }, &library, &source, &folder.join("plain.wav")).unwrap();
-        let mixed = mix(&clip, &library, &source, &folder.join("mixed.wav")).unwrap();
+        let plain = mix_for_export(&{ let mut off = clip.clone(); off.sounds.on = false; off }, &library, &source, &folder.join("plain.wav"), &Censor::none()).unwrap();
+        let mixed = mix(&clip, &library, &source, &folder.join("mixed.wav"), &Censor::none()).unwrap();
         assert_eq!((plain.sounds, mixed.sounds), (0, 4));
         assert!((plain.lufs - TARGET_LUFS).abs() < 1.0, "{plain:?}");
         assert!((mixed.lufs - TARGET_LUFS).abs() < 1.0, "{mixed:?}");
@@ -289,23 +329,70 @@ mod tests {
         // The plain voice is the levelled voice and nothing else: the same as a mix whose cues are all cut out.
         let mut none = clip.clone();
         none.sounds.cues.clear();
-        mix(&none, &library, &source, &folder.join("empty.wav")).unwrap();
+        mix(&none, &library, &source, &folder.join("empty.wav"), &Censor::none()).unwrap();
         assert_eq!(std::fs::read(folder.join("plain.wav")).unwrap(), std::fs::read(folder.join("empty.wav")).unwrap());
         assert_ne!(std::fs::read(folder.join("plain.wav")).unwrap(), std::fs::read(folder.join("mixed.wav")).unwrap());
         // For the export, sounds that are off give the plain voice, and on give the mix.
         let mut off = clip.clone();
         off.sounds.on = false;
-        mix_for_export(&off, &library, &source, &folder.join("export-off.wav")).unwrap();
+        mix_for_export(&off, &library, &source, &folder.join("export-off.wav"), &Censor::none()).unwrap();
         assert_eq!(std::fs::read(folder.join("export-off.wav")).unwrap(), std::fs::read(folder.join("plain.wav")).unwrap());
         off.sounds.on = true;
-        mix_for_export(&off, &library, &source, &folder.join("export-on.wav")).unwrap();
+        mix_for_export(&off, &library, &source, &folder.join("export-on.wav"), &Censor::none()).unwrap();
         assert_eq!(std::fs::read(folder.join("export-on.wav")).unwrap(), std::fs::read(folder.join("mixed.wav")).unwrap());
+    }
+
+    /// The left channel of a 16-bit WAV file.
+    fn wav_left(file: &Path) -> Vec<f32> {
+        let bytes = std::fs::read(file).unwrap();
+        let data = bytes.windows(4).position(|window| window == b"data").unwrap() + 8;
+        bytes[data..].chunks_exact(4).map(|frame| f32::from(i16::from_le_bytes([frame[0], frame[1]])) / 32768.0).collect()
+    }
+
+    fn rms(samples: &[f32]) -> f64 {
+        (samples.iter().map(|sample| f64::from(*sample).powi(2)).sum::<f64>() / samples.len().max(1) as f64).sqrt()
+    }
+
+    #[test]
+    fn a_swear_is_heard_as_said_silent_or_a_beep_exactly_where_the_word_was() {
+        let folder = scratch("sounds-swears");
+        let Some(source) = voice_file(&folder) else { return };
+        let (clip, library) = (clip(), Library::starter().unwrap());
+        // The list can be anything: this one covers "was", which has room around it in the clip.
+        let (timeline, word) = (Timeline::new(&clip), &clip.words[3]);
+        let (from, to) = (timeline.clip_time(word.start).unwrap(), timeline.clip_time(word.end).unwrap());
+        let heard = |mode: SwearMode| {
+            let out = folder.join(format!("{}.wav", mode.name()));
+            mix_for_export(&clip, &library, &source, &out, &Censor::new(mode, vec!["was".into()])).unwrap();
+            wav_left(&out)
+        };
+        let (show, mute, bleep) = (heard(SwearMode::Show), heard(SwearMode::StarMute), heard(SwearMode::StarBleep));
+        let part = |samples: &[f32], (start, end): (f64, f64)| samples[(start * 48000.0) as usize..(end * 48000.0) as usize].to_vec();
+        let (inside, before, after) = ((from + 0.02, to - 0.02), (from - 0.2, from - 0.05), (to + 0.05, to + 0.2));
+        // As said is the plain voice.
+        mix_for_export(&clip, &library, &source, &folder.join("plain.wav"), &Censor::none()).unwrap();
+        assert_eq!(std::fs::read(folder.join("plain.wav")).unwrap(), std::fs::read(folder.join("show.wav")).unwrap());
+        assert!(rms(&part(&show, inside)) > 0.02);
+        // Muted: nothing in the word, and the voice either side of it as before.
+        assert!(rms(&part(&mute, inside)) < 1e-4, "{}", rms(&part(&mute, inside)));
+        for around in [before, after] {
+            let ratio = rms(&part(&mute, around)) / rms(&part(&show, around));
+            assert!((0.8..1.25).contains(&ratio), "{ratio}");
+        }
+        // Bleeped: the voice is gone from the word and a 1 kHz tone is there.
+        let tone = part(&bleep, inside);
+        let crossings = tone.windows(2).filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0)).count() as f64;
+        assert!((crossings / (inside.1 - inside.0) - 2000.0).abs() < 150.0, "{crossings}");
+        assert!(rms(&tone) > 0.05);
+        assert!(rms(&part(&bleep, before)) > 0.02 && rms(&part(&bleep, before)) < 0.5);
+        // Nothing changes in how long the sound is.
+        assert_eq!((mute.len(), bleep.len()), (show.len(), show.len()));
     }
 
     #[test]
     fn an_output_that_is_not_m4a_or_wav_is_refused_and_an_unknown_sound_is_named() {
         let (mut clip, library) = (clip(), Library::starter().unwrap());
-        assert_eq!(Problem::of(&mix(&clip, &library, Path::new("x.wav"), Path::new("out.mp3")).unwrap_err()).code, Code::BadInput);
+        assert_eq!(Problem::of(&mix(&clip, &library, Path::new("x.wav"), Path::new("out.mp3"), &Censor::none()).unwrap_err()).code, Code::BadInput);
         clip.sounds.cues.push(SoundCue::new(2.0, "kaboom", CueSource::Manual));
         let problem = Problem::of(&sound_track(&clip, &library).unwrap_err());
         assert!(problem.message.contains("kaboom") && problem.fix.unwrap().contains("impact"));

@@ -10,7 +10,7 @@ use super::library::Library;
 use super::mix::{mix, source_audio, Mixed};
 use super::place::{plan, starts};
 use super::rules::Rules;
-use crate::clips::{self, ClipFile, CueSource, Timeline};
+use crate::clips::{self, Censor, ClipFile, CueSource, Timeline};
 use crate::intake::Manifest;
 use crate::layouts;
 use crate::problem::{Code, Problem};
@@ -107,7 +107,7 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, o
                 if to.plain {
                     heard.sounds.cues.clear();
                 }
-                let result = mix(&heard, &library, &audio, &file)?;
+                let result = mix(&heard, &library, &audio, &file, &Censor::for_clip(home, &clip)?)?;
                 Some((file, result))
             }
             None => None,

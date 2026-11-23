@@ -1,16 +1,19 @@
 import { useState } from "react";
-import type { Card, Choices, RestyleOptions } from "../../bridge/types";
+import type { Card, Choices, RestyleOptions, SwearMode } from "../../bridge/types";
 import { restyleChanges } from "../../lib/results";
+import { SwearSelect } from "../../lib/swears";
 import { Button, Card as Panel, Switch } from "../../ui";
 
 /** Changes the look of every clip at once. The clips are drawn again; the model is not asked again. */
 export function RestyleBar({ cards, choices, onApply }: { cards: Card[]; choices: Choices | null; onApply: (changes: RestyleOptions) => void }) {
-  const was = { soundsOn: cards.length > 0 && cards.every((card) => card.sounds_on), volume: 1 };
+  // The clips of a video all do the same about swear words, so the first says.
+  const was = { soundsOn: cards.length > 0 && cards.every((card) => card.sounds_on), volume: 1, swears: cards[0]?.swears ?? "show" };
   const [layout, setLayout] = useState("");
   const [style, setStyle] = useState("");
   const [soundsOn, setSoundsOn] = useState(was.soundsOn);
   const [volume, setVolume] = useState(was.volume);
-  const changes = restyleChanges({ layout, style, soundsOn, volume }, was);
+  const [swears, setSwears] = useState<SwearMode>(was.swears);
+  const changes = restyleChanges({ layout, style, soundsOn, volume, swears }, was);
   const changed = Object.keys(changes).length > 0;
 
   return (
@@ -39,6 +42,10 @@ export function RestyleBar({ cards, choices, onApply }: { cards: Card[]; choices
                 <option key={c.id} value={c.id}>{c.label}</option>
               ))}
             </select>
+          </label>
+          <label className="labelled">
+            <span>Swear words</span>
+            <SwearSelect label="Swear words for all clips" value={swears} onChange={setSwears} />
           </label>
           <div className="labelled">
             <span>Sound effects</span>

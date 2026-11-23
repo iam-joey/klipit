@@ -11,7 +11,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use crate::captions;
-use crate::clips::{self, ClipFile, Cleanup};
+use crate::clips::{self, ClipFile, Cleanup, SwearMode};
 use crate::export::batch::{self, Exported};
 use crate::export::{self, Cancel, Mode, Size};
 use crate::intake::{self, fnv1a};
@@ -44,6 +44,8 @@ pub struct Options<'a> {
     pub sounds_on: Option<bool>,
     /// One volume for all the sounds: 1 is as the library labels them.
     pub sounds_volume: Option<f64>,
+    /// What to do about swear words in every clip, written into the clip files. `None` leaves each as it is (as said to begin with).
+    pub swears: Option<SwearMode>,
     /// What to cut from each clip when the clip files are made.
     pub cleanup: Cleanup,
     pub mode: Mode,
@@ -88,7 +90,7 @@ pub struct Made {
 /// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
 /// are planned after it and change the clip file, which must not make the captions be drawn again.
 fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: u32) -> String {
-    let whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": clip.captions, "style": style, "fps": fps, "v": 1});
+    let whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
     format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
 }
 
@@ -193,9 +195,15 @@ pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn F
     }
     let files = select_clips(clip_files(&folder)?, options.clip)?;
     let mut loaded: Vec<(PathBuf, ClipFile)> = files.iter().map(|file| Ok((file.clone(), clips::load(file)?))).collect::<Result<_>>()?;
-    if let Some(style) = options.style.filter(|_| options.keep_style) {
-        for (file, clip) in loaded.iter_mut().filter(|(_, clip)| clip.captions.style != style) {
+    for (file, clip) in &mut loaded {
+        let before = clip.captions.clone();
+        if let Some(style) = options.style.filter(|_| options.keep_style) {
             clip.captions.style = style.to_string();
+        }
+        if let Some(swears) = options.swears {
+            clip.captions.swears = swears;
+        }
+        if clip.captions != before {
             clips::save(file, clip)?;
         }
     }
@@ -285,6 +293,12 @@ mod tests {
         assert_ne!(drawn_from(&clip, None, 30), before);
         clip.hook.lines = vec!["Another title".into()];
         assert_ne!(drawn_from(&clip, None, 25), before);
+        // Starring the swears changes the pictures; the sound choices among the star modes do not.
+        let mut starred = made();
+        starred.captions.swears = SwearMode::Star;
+        assert_ne!(drawn_from(&starred, None, 25), before);
+        starred.captions.swears = SwearMode::StarBleep;
+        assert_eq!(drawn_from(&starred, None, 25), drawn_from(&{ let mut mute = made(); mute.captions.swears = SwearMode::StarMute; mute }, None, 25));
     }
 
     #[test]

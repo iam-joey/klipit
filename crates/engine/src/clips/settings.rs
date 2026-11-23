@@ -1,7 +1,6 @@
 //! The files that can be tuned without rebuilding the engine: how long a
 //! silence may be before it is cut (for each kind of video), how short a
-//! clip may get, which sounds are fillers, and which words are starred in
-//! captions.
+//! clip may get, and which sounds are fillers.
 //!
 //! Each ships with the engine as a built-in default. A file of the same name
 //! in the Clipkit home folder replaces the built-in one as a whole.
@@ -18,10 +17,8 @@ use crate::speech::plain;
 
 const SETTINGS_FILE: &str = "clip-settings.json";
 const FILLERS_FILE: &str = "clip-fillers.json";
-const SWEARS_FILE: &str = "clip-swears.json";
 const BUILT_IN_SETTINGS: &str = include_str!("settings.json");
 const BUILT_IN_FILLERS: &str = include_str!("fillers.json");
-const BUILT_IN_SWEARS: &str = include_str!("swears.json");
 
 /// The settings file as written: what holds for every video, and what depends on its kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,8 +94,6 @@ pub struct Rules {
     pub settings: Settings,
     /// Sounds to cut, as plain lower-case words. `None` when there is no list for the language.
     pub fillers: Option<Vec<String>>,
-    /// The start of each word to star in captions, in lower case. `None` when there is no list for the language.
-    pub swears: Option<Vec<String>>,
 }
 
 impl Rules {
@@ -107,8 +102,7 @@ impl Rules {
         file.check()?;
         let settings = file.of(content_type)?;
         let fillers = list(home, FILLERS_FILE, BUILT_IN_FILLERS, language)?.map(|words| words.iter().map(|word| plain(word)).filter(|word| !word.is_empty()).collect());
-        let swears = list(home, SWEARS_FILE, BUILT_IN_SWEARS, language)?.map(|words| words.iter().map(|word| word.to_lowercase()).collect());
-        Ok(Self { settings, fillers, swears })
+        Ok(Self { settings, fillers })
     }
 
     /// The rules with the person's own choice of what to cut laid over them.
@@ -134,38 +128,12 @@ impl Rules {
     pub fn is_filler(&self, text: &str) -> bool {
         self.fillers.as_ref().is_some_and(|fillers| fillers.contains(&plain(text)))
     }
-
-    /// The caption text for `text` with its swear words starred, or `None` when it has none.
-    pub fn star(&self, text: &str) -> Option<String> {
-        star(self.swears.as_deref()?, text)
-    }
 }
 
 /// The word lists of `language` in a file that holds one list per language.
-fn list(home: &Path, name: &str, built_in: &str, language: &str) -> Result<Option<Vec<String>>> {
+pub(super) fn list(home: &Path, name: &str, built_in: &str, language: &str) -> Result<Option<Vec<String>>> {
     let mut all: BTreeMap<String, Vec<String>> = paths::setting(home, name, built_in)?;
     Ok(all.remove(language))
-}
-
-/// Keeps the first letter of each swear and stars the rest: "fucking" -> "f***ing".
-/// `stems` are lower case and match anywhere in a word, so "bullshit" is starred too.
-pub fn star(stems: &[String], text: &str) -> Option<String> {
-    // Nearly every word is clean, so find that out before building anything.
-    let lower = text.to_lowercase();
-    if !stems.iter().any(|stem| !stem.is_empty() && lower.contains(stem.as_str())) {
-        return None;
-    }
-    let mut shown: Vec<char> = text.chars().collect();
-    let mut changed = false;
-    for stem in stems.iter().filter(|stem| !stem.is_empty()) {
-        let stem: Vec<char> = stem.chars().collect();
-        // Lower-casing letter by letter keeps both lists the same length.
-        while let Some(at) = shown.windows(stem.len()).position(|part| part.iter().zip(&stem).all(|(letter, wanted)| letter.to_lowercase().next() == Some(*wanted))) {
-            shown[at + 1..at + stem.len()].fill('*');
-            changed = true;
-        }
-    }
-    changed.then(|| shown.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -178,7 +146,6 @@ mod tests {
         let rules = Rules::load(&scratch("clip-settings-built-in"), "en", "podcast").unwrap();
         assert_eq!(rules.settings, Settings { longest_pause: Some(1.2), margin: 0.12, shortest_clip: 20.0 });
         assert!(rules.is_filler("Um,") && rules.is_filler("uh") && !rules.is_filler("umbrella"));
-        assert!(rules.star("fuck").is_some());
     }
 
     #[test]
@@ -200,19 +167,9 @@ mod tests {
     }
 
     #[test]
-    fn a_language_with_no_lists_cuts_and_stars_nothing() {
+    fn a_language_with_no_list_cuts_no_fillers() {
         let rules = Rules::load(&scratch("clip-settings-hindi"), "hi", "podcast").unwrap();
-        assert_eq!((rules.fillers, rules.swears), (None, None));
-    }
-
-    #[test]
-    fn swears_keep_their_first_letter_and_the_rest_is_starred() {
-        let rules = Rules::load(&scratch("clip-settings-stars"), "en", "podcast").unwrap();
-        assert_eq!(rules.star("fucking").as_deref(), Some("f***ing"));
-        assert_eq!(rules.star("Shit,").as_deref(), Some("S***,"));
-        assert_eq!(rules.star("motherfucker").as_deref(), Some("m*********er"));
-        assert_eq!(rules.star("bullshit!").as_deref(), Some("bulls***!"));
-        assert_eq!(rules.star("hello"), None);
+        assert_eq!(rules.fillers, None);
     }
 
     #[test]

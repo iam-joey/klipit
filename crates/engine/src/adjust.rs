@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::captions;
-use crate::clips::{self, Cleanup, ClipFile, Part, Rect};
+use crate::clips::{self, Cleanup, ClipFile, Part, Rect, SwearMode};
 use crate::layouts::plan::FACECAM_LAYOUT;
 use crate::layouts::run::{clip_files, confirmed_camera};
 use crate::layouts::slot;
@@ -92,6 +92,8 @@ pub struct Restyle {
     pub style: Option<String>,
     pub sounds_on: Option<bool>,
     pub sounds_volume: Option<f64>,
+    /// What to do about swear words in every clip. The clip files keep the words as said, so this can be changed back.
+    pub swears: Option<SwearMode>,
 }
 
 /// Writes the new caption style, and for "automatic" the clearing of the layouts, into every clip file. Returns the layout
@@ -111,6 +113,9 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle) -> Result<Option<St
         let before = clip.clone();
         if let Some(style) = &change.style {
             clip.captions.style.clone_from(style);
+        }
+        if let Some(swears) = change.swears {
+            clip.captions.swears = swears;
         }
         if change.layout.as_deref() == Some(AUTO) {
             forget_layout(&mut clip);
@@ -204,6 +209,11 @@ pub fn more(home: &Path, folder: &Path, cleanup: Cleanup) -> Result<usize> {
     Ok(next.len())
 }
 
+/// What the clips of a video do about swear words: all of them do the same, so the first one says. As said when there are none.
+pub fn swears_of(folder: &Path) -> Result<SwearMode> {
+    clip_files(folder)?.first().map_or(Ok(SwearMode::Show), |file| Ok(clips::load(file)?.captions.swears))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +246,24 @@ mod tests {
         assert_eq!(problem.code, Code::BadInput);
         let problem = Problem::of(&restyle(&folder, &home, &Restyle { style: Some("nope".into()), ..Default::default() }).unwrap_err());
         assert_eq!(problem.code, Code::BadInput);
+    }
+
+    #[test]
+    fn the_swear_choice_is_written_into_every_clip_and_read_back_from_them() {
+        let (folder, file) = folder_with_clip("adjust-swears");
+        let other = folder.join(clips::CLIPS_FOLDER).join("2-other.json");
+        let mut second = clips::load(&file).unwrap();
+        second.id = "2-other".into();
+        clips::save(&other, &second).unwrap();
+        let home = scratch("adjust-swears-home");
+        assert_eq!(swears_of(&folder).unwrap(), SwearMode::Show);
+        restyle(&folder, &home, &Restyle { swears: Some(SwearMode::StarBleep), ..Default::default() }).unwrap();
+        assert_eq!([&file, &other].map(|file| clips::load(file).unwrap().captions.swears), [SwearMode::StarBleep; 2]);
+        assert_eq!(swears_of(&folder).unwrap(), SwearMode::StarBleep);
+        // Going back loses nothing: the words are as they were said.
+        restyle(&folder, &home, &Restyle { swears: Some(SwearMode::Show), ..Default::default() }).unwrap();
+        assert_eq!(clips::load(&file).unwrap().words, made().words);
+        assert_eq!(swears_of(&folder).unwrap(), SwearMode::Show);
     }
 
     #[test]

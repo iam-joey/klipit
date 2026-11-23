@@ -206,7 +206,7 @@ mod tests {
         assert!(reason(|clip| clip.cuts[0].earliest = 99.0).contains("cut 1 lies outside the room"));
         assert!(reason(|clip| clip.words[3].end = 0.0).contains("word 4 ends before it starts"));
         assert!(reason(|clip| clip.words[3].confidence = 1.5).contains("confidence"));
-        assert!(reason(|clip| clip.words[3].fix = Some(Fix::Text { text: " ".into(), starred: false })).contains("a word left out is a removal"));
+        assert!(reason(|clip| clip.words[3].fix = Some(Fix::Text { text: " ".into() })).contains("a word left out is a removal"));
         assert!(reason(|clip| clip.hook.lines = vec![String::new()]).contains("hook title"));
         assert!(reason(|clip| clip.hook.highlight = vec![9]).contains("only 4 words"));
         assert!(reason(|clip| clip.hook.highlight = vec![1, 1]).contains("twice"));

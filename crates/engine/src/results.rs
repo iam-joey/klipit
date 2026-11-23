@@ -10,7 +10,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::adjust::{self, capitalised, Choice};
-use crate::clips::{self, ClipFile, Rect};
+use crate::clips::{self, ClipFile, Rect, SwearMode};
 use crate::export::batch;
 use crate::export::size::{self, Size};
 use crate::export::Mode;
@@ -62,6 +62,8 @@ pub struct Card {
     pub layout: String,
     pub style: String,
     pub sounds_on: bool,
+    /// What the clip does about swear words: "show", "star", "star_mute" or "star_bleep".
+    pub swears: SwearMode,
     pub ticked: bool,
     pub exported: Vec<ExportedFile>,
 }
@@ -194,6 +196,7 @@ fn card(clip: &ClipFile, row: &ClipRow) -> Card {
         layout: layout_of(clip),
         style: clip.captions.style.clone(),
         sounds_on: clip.sounds.on,
+        swears: clip.captions.swears,
         ticked: row.ticked,
         exported: row.exported.iter().filter(|(_, file)| file.is_file()).map(|(size, path)| ExportedFile { size: size.clone(), path: path.clone() }).collect(),
     }

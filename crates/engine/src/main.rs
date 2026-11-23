@@ -168,6 +168,9 @@ enum Commands {
         /// Turn the sounds on for the export (they are off until you do).
         #[arg(long)]
         sounds: bool,
+        /// What to do about swear words: show (as said, the default), star (f*** in the captions), star_mute (starred, and silent in the sound) or star_bleep (starred, and a beep in the sound).
+        #[arg(long)]
+        swears: Option<String>,
         /// Which speech model or cloud service to transcribe with; the one `clipkit models` marks when not given.
         #[arg(long)]
         model: Option<String>,
@@ -320,7 +323,7 @@ fn run(command: Commands) -> Result<()> {
             let on = if on { Some(true) } else if off { Some(false) } else { None };
             make_sounds(&input, &sounds::run::Options { clip: clip.as_deref(), on, volume, add, remove, mix: mix.as_deref().map(|folder| sounds::run::MixTo { folder, plain, wav }) })
         }
-        Commands::Make { input, export, sounds, model, language, content_type, layout, style, instruction, categories, length, count } => {
+        Commands::Make { input, export, sounds, swears, model, language, content_type, layout, style, instruction, categories, length, count } => {
             let pick = picks::Options {
                 instruction,
                 categories: categories.iter().map(|name| Category::parse(name)).collect::<Result<Vec<_>>>()?,
@@ -336,6 +339,7 @@ fn run(command: Commands) -> Result<()> {
                 layout: layout.as_deref(),
                 style: style.as_deref(),
                 sounds_on: sounds.then_some(true),
+                swears: swears.as_deref().map(clips::SwearMode::parse).transpose()?,
                 mode: export::Mode::parse(&export.mode)?,
                 size: export.size.as_deref().map(Size::parse).transpose()?,
                 out: export.out.as_deref(),
@@ -592,9 +596,6 @@ fn make_clips(input: &str) -> Result<()> {
     }
     if made.rules.fillers.is_none() {
         println!("There is no filler list for the language \"{}\", so only pauses were cut.", transcript.language);
-    }
-    if made.rules.swears.is_none() {
-        println!("There is no swear list for the language \"{}\", so no captions were starred.", transcript.language);
     }
     println!("{}", made.folder.display());
     Ok(())

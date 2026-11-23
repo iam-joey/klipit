@@ -5,8 +5,7 @@ import { createMockBridge, type Scenario } from "../bridge/mock";
 import { BridgeProvider } from "../context";
 import { Home } from "./Home";
 
-function home(scenario: Scenario = "home") {
-  const bridge = createMockBridge(scenario, { fast: true, freeze: true });
+function home(scenario: Scenario = "home", bridge = createMockBridge(scenario, { fast: true, freeze: true })) {
   const onOpen = vi.fn();
   render(
     <BridgeProvider bridge={bridge}>
@@ -63,6 +62,28 @@ describe("Home", () => {
     await user.click(screen.getByRole("button", { name: "Find clips" }));
     await waitFor(() => expect(onOpen).toHaveBeenCalled());
     expect(find).toHaveBeenCalledWith(expect.objectContaining({ from: 90, to: 600, instruction: "only the funny parts", length: [15, 60] }));
+  });
+
+  it("shows swear words as said unless the choice is changed, for this video only", async () => {
+    const user = userEvent.setup();
+    const { bridge, onOpen } = home();
+    const find = vi.spyOn(bridge, "findClips");
+    await user.type(screen.getByLabelText("Video link"), "https://youtu.be/abc");
+    await user.click(screen.getByRole("button", { name: "More options" }));
+    expect((screen.getByLabelText("Swear words") as HTMLSelectElement).value).toBe("show");
+    await user.selectOptions(screen.getByLabelText("Swear words"), "star");
+    await user.click(screen.getByRole("button", { name: "Find clips" }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalled());
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ swears: "star" }));
+  });
+
+  it("starts on the swear words choice saved in Settings", async () => {
+    const user = userEvent.setup();
+    const bridge = createMockBridge("home", { fast: true, freeze: true });
+    await bridge.saveSettings({ ...(await bridge.getSettings()), swears: "star_mute" });
+    home("home", bridge);
+    await user.click(screen.getByRole("button", { name: "More options" }));
+    await waitFor(() => expect((screen.getByLabelText("Swear words") as HTMLSelectElement).value).toBe("star_mute"));
   });
 
   it("lists the videos made before, with their clips and exports", async () => {

@@ -20,6 +20,18 @@ function open() {
 
 const choices = (menu: HTMLElement) => within(menu).getAllByRole("option").map((option) => option.textContent);
 
+describe("Settings: swear words", () => {
+  it("shows swear words as said until the person chooses otherwise, and saves the choice", async () => {
+    const user = userEvent.setup();
+    const { save } = open();
+    const menu = (await screen.findByLabelText("Swear words")) as HTMLSelectElement;
+    expect(menu.value).toBe("show");
+    expect(choices(menu)).toEqual(["Show as said", "Star them in captions (f***)", "Star them and mute the word", "Star them and bleep the word"]);
+    await user.selectOptions(menu, "star_bleep");
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].swears).toBe("star_bleep"));
+  });
+});
+
 describe("Settings: the thinking model", () => {
   it("offers Sonnet, Haiku and Opus for Claude Code, with Sonnet chosen to start with", async () => {
     open();

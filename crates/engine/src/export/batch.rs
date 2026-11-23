@@ -19,7 +19,7 @@ use super::size::{self, Size};
 use super::source::{aligned, probe};
 use super::{read_captions, render, Cancel, Inputs, Mode, Progress, Settings};
 use crate::captions::CAPTIONS_FOLDER;
-use crate::clips::{self, ClipFile};
+use crate::clips::{self, Censor, ClipFile};
 use crate::intake::{self, fnv1a, Manifest};
 use crate::layouts::run::{clip_files, select_clips};
 use crate::layouts::scan::part_for;
@@ -165,7 +165,7 @@ struct Run<'a> {
 
 /// Everything the exported file is made from, boiled down to a number: a clip whose number is as it was need not be made again.
 /// The pictures are told apart by their size and time of writing, which is enough since they are only ever written whole.
-fn fingerprint(run: &Run, clip: &ClipFile, (picture, source_start): (&Path, f64), captions: &Path) -> Result<String> {
+fn fingerprint(run: &Run, clip: &ClipFile, censor: &Censor, (picture, source_start): (&Path, f64), captions: &Path) -> Result<String> {
     let sounds = if clip.sounds.on {
         let used: Result<Vec<_>> = clip
             .sounds
@@ -196,6 +196,7 @@ fn fingerprint(run: &Run, clip: &ClipFile, (picture, source_start): (&Path, f64)
         "layout_settings": clip.layout_settings,
         "zooms": clip.zooms,
         "sounds": sounds,
+        "covered": censor.fingerprint(clip),
         "picture": file_stamp(picture),
         "source_start": source_start,
         "audio": file_stamp(&run.audio),
@@ -260,7 +261,8 @@ fn export_one(run: &Run, clip: &ClipFile, record: Option<Record>, target: &Path,
     let (from, (reach_from, reach_to)) = (clip.kept[0].start, reach(clip, run.manifest.info.duration));
     let found = part_for(folder, run.manifest, reach_from, reach_to, run.size.width())?;
     let source_start = from - found.file_from;
-    let print = fingerprint(run, clip, (&found.file, source_start), &captions)?;
+    let censor = Censor::for_clip(run.home, clip)?;
+    let print = fingerprint(run, clip, &censor, (&found.file, source_start), &captions)?;
     let finished = |status, report: Report, mix_took, render_took| Exported { id: clip.id.clone(), file: target.to_path_buf(), status, mix_took, render_took, report };
 
     let record_file = record_path(folder, &clip.id, (options.mode, run.size));
@@ -288,7 +290,7 @@ fn export_one(run: &Run, clip: &ClipFile, record: Option<Record>, target: &Path,
     let (rendered, mix_took) = paths::in_scratch_dir("export-sound", |scratch| {
         let started = Instant::now();
         let sound = scratch.join("sound.wav");
-        mix_for_export(&aligned(clip, &picture), &run.library, &run.audio, &sound)?;
+        mix_for_export(&aligned(clip, &picture), &run.library, &run.audio, &sound, &censor)?;
         let mix_took = started.elapsed();
         let inputs = Inputs { clip, picture: &picture, captions: Some(&captions), sound: &sound, out: target, mode: options.mode, size: run.size };
         Ok((render(run.home, &inputs, run.cancel, &mut |progress| on_event(Event::Rendering(progress)))?, mix_took))

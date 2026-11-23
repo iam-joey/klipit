@@ -4,7 +4,7 @@ import { categoriesOf, formatClock, parseClock, relativeDate, restyleChanges, vi
 
 const card = (id: string, total: number, category: string): Card => ({
   id, title: id, total, category, category_label: category, reason: "", scores: null, seconds: 30, risky: false, doubtful_words: 0, length_note: null,
-  preview: null, preview_version: 0, poster: null, layout: "auto", style: "bold", sounds_on: false, ticked: total >= 7, exported: [],
+  preview: null, preview_version: 0, poster: null, layout: "auto", style: "bold", sounds_on: false, swears: "show", ticked: total >= 7, exported: [],
 });
 
 describe("results helpers", () => {
@@ -33,8 +33,9 @@ describe("results helpers", () => {
   });
 
   it("sends only what changed in a restyle", () => {
-    const was = { soundsOn: false, volume: 1 };
-    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1 }, was)).toEqual({});
-    expect(restyleChanges({ layout: "auto", style: "glow", soundsOn: true, volume: 1 }, was)).toEqual({ layout: "auto", style: "glow", sounds_on: true });
+    const was = { soundsOn: false, volume: 1, swears: "show" as const };
+    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, swears: "show" }, was)).toEqual({});
+    expect(restyleChanges({ layout: "auto", style: "glow", soundsOn: true, volume: 1, swears: "show" }, was)).toEqual({ layout: "auto", style: "glow", sounds_on: true });
+    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, swears: "star_bleep" }, was)).toEqual({ swears: "star_bleep" });
   });
 });

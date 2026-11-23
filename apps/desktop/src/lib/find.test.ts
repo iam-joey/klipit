@@ -8,7 +8,8 @@ describe("the Find clips form", () => {
 
   it("sends plain defaults for an untouched form", () => {
     const built = buildOptions({ ...emptyForm(true, 0.5), input: "  https://youtu.be/a " });
-    expect(built).toEqual({ options: { input: "https://youtu.be/a", content_type: "podcast", count: "auto", length: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: true, sounds_volume: 0.5 } });
+    expect(built).toEqual({ options: { input: "https://youtu.be/a", content_type: "podcast", count: "auto", length: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: true, sounds_volume: 0.5, swears: "show" } });
+    expect(buildOptions({ ...emptyForm(), swears: "star_bleep", input: "x" })).toMatchObject({ options: { swears: "star_bleep" } });
   });
 
   it("refuses a part of the video that ends before it starts, and a longest clip shorter than the shortest", () => {
