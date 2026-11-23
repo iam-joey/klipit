@@ -283,8 +283,8 @@ struct Saved {
 
 /// The camera of the clip that runs from `from` to `to`, searched for now or read from where it was saved. The
 /// faces are those in the clip's `scan`.
-pub fn find_in_clip(folder: &Path, manifest: &Manifest, name: &str, (from, to): (f64, f64), scan: &Scan, settings: &Settings) -> Result<Option<Found>> {
-    let part = part_for(folder, manifest, from, to)?;
+pub fn find_in_clip(folder: &Path, manifest: &Manifest, name: &str, (from, to): (f64, f64), height: u32, scan: &Scan, settings: &Settings) -> Result<Option<Found>> {
+    let part = part_for(folder, manifest, from, to, height)?;
     // The faces are the scan's, which is saved with what it was made from.
     let (faces, print) = (fingerprint(&scan.key), fingerprint(&settings.facecam));
     let saved_at = folder.join(super::scan::SCANS_FOLDER).join(format!("{name}.facecam.json"));

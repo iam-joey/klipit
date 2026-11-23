@@ -89,9 +89,9 @@ pub fn run_files(home: &Path, folder: &Path, files: Vec<PathBuf>, options: &Opti
     let mut done = Vec::new();
     for (file, mut clip) in files.into_iter().zip(clips) {
         let (from, to) = window(&clip);
-        let scan = scan::scan(folder, &manifest, &clip.id, from, to, &settings, &detector)?;
+        let scan = scan::scan(folder, &manifest, &clip.id, (from, to), options.quality, &settings, &detector)?;
         let to_video = f64::from(clip.video.width) / f64::from(scan.width);
-        let camera = if wants_camera(options) { camera_for(folder, &manifest, &clip, &scan, (from, to), to_video, &settings)? } else { None };
+        let camera = if wants_camera(options) { camera_for(folder, &manifest, &clip, &scan, (from, to), options.quality, &settings)? } else { None };
         let made = plan::plan(&clip, &Inputs { scan: &scan, settings: &settings, content_type: options.content_type, camera, layout: options.layout, wants_camera: wants_camera(options) });
         clip.parts = made.parts;
         clip.zooms = made.zooms;
@@ -114,11 +114,12 @@ fn wants_camera(options: &Options) -> bool {
 }
 
 /// The camera of a clip: the one a person confirmed, else the one that is found.
-fn camera_for(folder: &Path, manifest: &intake::Manifest, clip: &ClipFile, scan: &scan::Scan, (from, to): (f64, f64), to_video: f64, settings: &Settings) -> Result<Option<CameraBox>> {
+fn camera_for(folder: &Path, manifest: &intake::Manifest, clip: &ClipFile, scan: &scan::Scan, (from, to): (f64, f64), height: u32, settings: &Settings) -> Result<Option<CameraBox>> {
     if let Some(confirmed) = confirmed_camera(clip) {
         return Ok(Some(CameraBox { rect: confirmed, confirmed: true }));
     }
-    let found = facecam::find_in_clip(folder, manifest, &clip.id, (from, to), scan, settings)?;
+    let found = facecam::find_in_clip(folder, manifest, &clip.id, (from, to), height, scan, settings)?;
+    let to_video = f64::from(clip.video.width) / f64::from(scan.width);
     Ok(found.map(|found| CameraBox { rect: Area::from(found.rect).scaled(to_video).to_rect(f64::from(clip.video.width), f64::from(clip.video.height)), confirmed: false }))
 }
 

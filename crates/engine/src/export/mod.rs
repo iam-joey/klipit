@@ -1,4 +1,4 @@
-//! Export: a clip file turned into the finished 1080 x 1920 video.
+//! Export: a clip file turned into the finished vertical video, at 720p, 1080p or 4K.
 //!
 //! This part stands alone. Its input is the clip file, the picture it is cut from, the caption pictures and the clip's
 //! finished sound track; its output is an MP4 and a check report. Nothing here makes captions or sound: [`batch`] is
@@ -18,6 +18,7 @@ pub mod check;
 mod encode;
 mod plan;
 mod settings;
+pub mod size;
 pub mod source;
 
 use std::path::Path;
@@ -31,6 +32,7 @@ use serde::{Deserialize, Serialize};
 pub use check::{Expected, Report};
 pub use plan::{CaptionList, HEIGHT, WIDTH};
 pub use settings::Settings;
+pub use size::{available as available_sizes, Size};
 pub use source::{aligned, probe, Picture};
 
 use crate::clips::ClipFile;
@@ -121,6 +123,7 @@ pub struct Inputs<'a> {
     pub sound: &'a Path,
     pub out: &'a Path,
     pub mode: Mode,
+    pub size: Size,
 }
 
 /// What a render made.
@@ -152,6 +155,7 @@ pub fn render(home: &Path, inputs: &Inputs, cancel: &Cancel, on_progress: &mut d
             out: &partial,
             listing_path: &listing,
             mode: inputs.mode,
+            size: inputs.size,
             encoders: encode::encoders()?,
         };
         let job = plan::build(&wanted, &settings)?;
@@ -163,7 +167,7 @@ pub fn render(home: &Path, inputs: &Inputs, cancel: &Cancel, on_progress: &mut d
             let seconds = began.elapsed().as_secs_f64().max(0.001);
             on_progress(Progress { frames, of: job.frames, speed: frames as f64 / inputs.picture.fps_value() / seconds });
         })?;
-        check::check(&partial, Expected { fps: inputs.picture.fps_value(), frames: job.frames, seconds: inputs.clip.seconds() }, &settings.checks)
+        check::check(&partial, Expected { size: inputs.size, fps: inputs.picture.fps_value(), frames: job.frames, seconds: inputs.clip.seconds() }, &settings.checks)
     });
     // Whatever went wrong, nothing that looks finished is left behind.
     let report = made.inspect_err(|_| {
@@ -237,12 +241,25 @@ mod tests {
         for mode in [Mode::Preview, Mode::Final] {
             let out = folder.join(format!("{}.mp4", mode.name()));
             let mut last = 0.0;
-            let made = render(&home, &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), sound: &sound, out: &out, mode }, &Cancel::default(), &mut |progress| last = progress.fraction()).unwrap();
+            let made = render(&home, &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), sound: &sound, out: &out, mode, size: Size::P1080 }, &Cancel::default(), &mut |progress| last = progress.fraction()).unwrap();
             let report = &made.report;
             assert!(report.passed(), "{mode:?}: {:?}", report.problems);
             assert_eq!((report.width, report.height, report.frames), (1080, 1920, 88));
             assert!((report.fps - 25.0).abs() < 1e-9 && last > 0.9, "{last}");
             assert!(out.is_file() && !paths::partial(&out).exists(), "only the finished file is left");
+        }
+    }
+
+    #[test]
+    fn every_size_is_rendered_at_its_own_pixels_and_passes_its_own_checks() {
+        let folder = scratch("export-sizes");
+        let Some((clip, video, sound, captions)) = set_up(&folder) else { return };
+        let picture = probe(&video, 9.0).unwrap();
+        for size in size::ALL {
+            let out = folder.join(format!("{}.mp4", size.width()));
+            let made = render(&folder.join("home"), &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), sound: &sound, out: &out, mode: Mode::Preview, size }, &Cancel::default(), &mut |_| {}).unwrap();
+            assert!(made.report.passed(), "{size:?}: {:?}", made.report.problems);
+            assert_eq!((made.report.width, made.report.height, made.report.frames), (size.width(), size.height(), 88));
         }
     }
 
@@ -253,7 +270,7 @@ mod tests {
         let picture = probe(&video, 9.0).unwrap();
         let (cancel, out) = (Cancel::default(), folder.join("stopped.mp4"));
         cancel.cancel();
-        let error = render(&folder.join("home"), &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), sound: &sound, out: &out, mode: Mode::Final }, &cancel, &mut |_| {}).unwrap_err();
+        let error = render(&folder.join("home"), &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), sound: &sound, out: &out, mode: Mode::Final, size: Size::P1080 }, &cancel, &mut |_| {}).unwrap_err();
         assert_eq!(Problem::of(&error).code, Code::Cancelled);
         assert!(!out.exists() && !paths::partial(&out).exists());
     }
@@ -265,7 +282,7 @@ mod tests {
         let picture = probe(&video, 9.0).unwrap();
         let empty = folder.join("none");
         std::fs::create_dir_all(&empty).unwrap();
-        let error = render(&folder.join("home"), &Inputs { clip: &clip, picture: &picture, captions: Some(&empty), sound: &sound, out: &folder.join("x.mp4"), mode: Mode::Preview }, &Cancel::default(), &mut |_| {}).unwrap_err();
+        let error = render(&folder.join("home"), &Inputs { clip: &clip, picture: &picture, captions: Some(&empty), sound: &sound, out: &folder.join("x.mp4"), mode: Mode::Preview, size: Size::P1080 }, &Cancel::default(), &mut |_| {}).unwrap_err();
         assert_eq!(Problem::of(&error).code, Code::NoCaptions);
     }
 

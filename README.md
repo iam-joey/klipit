@@ -30,7 +30,7 @@ cargo build --release
 ./target/release/clipkit layouts <link or file>      # crops, safe zones and zooms in each clip file (after clips)
 ./target/release/clipkit captions <link or file>     # caption pictures and times for each clip (after layouts)
 ./target/release/clipkit sounds <link or file>       # plan each clip's sound effects (after clips); --mix <folder> writes tracks to listen to
-./target/release/clipkit export <link or file>       # the finished 1080 x 1920 MP4 of each clip, best first (after captions); --mode preview|final, --out <folder>
+./target/release/clipkit export <link or file>       # the finished MP4 of each clip, best first (after captions); --mode preview|final, --size 720|1080|2160, --out <folder>
 ./target/release/clipkit make <link or file>         # everything above in order, from a link to finished clips; carries on from where it stopped
 ./target/release/clipkit keys set deepgram           # save your own cloud speech key
 ./target/release/clipkit transcribe <link or file> --model deepgram
@@ -100,7 +100,8 @@ each clip's sound track with its sounds (`--plain` for the voice alone, `--wav` 
 its measured loudness. `--volume` is one volume for all the sounds of a clip. Export is a later phase; it calls
 `sounds::mix_for_export`.
 
-`export` turns each clip file into the finished video: a 1080 x 1920 MP4 at the source's frame rate and colour tags. One
+`export` turns each clip file into the finished video: an MP4 at the source's frame rate and colour tags, 1080 x 1920 unless
+`--size` says otherwise (see "Export sizes" below). One
 ffmpeg run does everything (`crates/engine/src/export`): it cuts the kept parts on whole frames, crops and resizes each
 part for its layout with Lanczos, stacks the panels (facecam above gameplay, the picture on a blurred copy of itself, the
 band on black), applies the zooms, lays the caption pictures over it and adds the sound track that `sounds::mix_for_export`
@@ -126,6 +127,23 @@ video costs no model calls), layouts are planned only for clips that have none, 
 text or layout changed, and the export renders only the clips that changed. Stop it at any point (Ctrl-C) and run it again:
 it carries on from where it was. It takes the options of the phases it runs (`--type`, `--model`, `--instruction`, `--count`,
 `--layout`, `--style`, `--mode`, `--out`, `--sounds` to turn the sounds on, `--clip`, `--force`).
+
+**Export sizes.** `--size 720` (720 x 1280), `--size 1080` (1080 x 1920, the default) or `--size 2160` (2160 x 3840, "4K"), on
+`export` and `make`. A video offers only the sizes its picture can fill, judged by the shorter side of its picture with a
+5% allowance (so a 1920 x 1038 video is 1080p): a 720p video offers 720p only, a 1080p one 720p and 1080p, a 4K one all three, a
+1440p one 720p and 1080p (a 1440p picture would be blown up 1.5 times to fill 4K). The smallest, 720p, is always offered. The
+list is `export::available_sizes(&info)` (what the app's size picker will call); `clipkit fetch` and `clipkit export` print it,
+and `make` prints it after fetching. With no `--size`, a video that cannot do 1080p is exported at the biggest size it can; a
+size it does not offer is refused at once (before any download, model call or render) with the sizes it does offer. Nothing is
+planned again for a size: the layouts, safe zones and caption pictures are made on the 1080 x 1920 frame and scaled when the
+video is rendered (placements by their edges, so pieces that touch still touch; the crops are in pixels of the video, so
+their enlargement is the same at every size and the phase 6 limits still hold; caption pictures with their colours weighted by
+opacity so letters get no dark fringe). The picture is downloaded at up to 1080 high for `layouts` as before; only an export
+that asks for a size the downloaded picture is too small for downloads more, so **4K is downloaded only when 4K is asked
+for**. A smaller size is cut from the downloaded picture. The check after each render uses the chosen size. Files at another
+size than 1080p have it in their name (`Title (720p).mp4`, `Title (4K).mp4`), and each size has its own record in the `exports`
+folder, so exporting at one size leaves the others as they are. Bitrates (the preview mode's and the no-x264 fallback) are for
+1080 x 1920 and scale with the number of pixels.
 
 The captions library's tests: `cd packages/captions && npm install && npm test`.
 

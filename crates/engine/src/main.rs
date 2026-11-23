@@ -5,7 +5,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use clipkit_engine::captions;
 use clipkit_engine::clips;
-use clipkit_engine::export::{self, batch, Cancel};
+use clipkit_engine::export::{self, batch, Cancel, Size};
 use clipkit_engine::intake;
 use clipkit_engine::layouts;
 use clipkit_engine::make;
@@ -196,7 +196,7 @@ enum Commands {
         #[arg(long)]
         count: Option<usize>,
     },
-    /// Make the finished 1080 x 1920 video of each clip, best first, leaving alone any that have not changed (after captions).
+    /// Make the finished vertical video of each clip (1080 x 1920, or 720p or 4K with --size), best first, leaving alone any that have not changed (after captions).
     Export {
         /// A video link, or the path of a video file, with its clips already planned and their captions drawn.
         input: String,
@@ -244,6 +244,10 @@ struct ExportArgs {
     /// preview (the Mac's hardware encoder, for a quick look) or final (x264 at a high quality).
     #[arg(long, default_value = "final")]
     mode: String,
+    /// The size of the videos: 720, 1080 (the usual one) or 2160 (4K). A video offers only the sizes its picture can fill (`clipkit fetch` and
+    /// `clipkit export` say which); 4K is downloaded only when it is asked for.
+    #[arg(long)]
+    size: Option<String>,
     /// The folder for the videos; Movies/Clipkit/<the video's title> when not given.
     #[arg(long)]
     out: Option<PathBuf>,
@@ -333,6 +337,7 @@ fn run(command: Commands) -> Result<()> {
                 style: style.as_deref(),
                 sounds_on: sounds,
                 mode: export::Mode::parse(&export.mode)?,
+                size: export.size.as_deref().map(Size::parse).transpose()?,
                 out: export.out.as_deref(),
                 clip: export.clip.as_deref(),
                 force: export.force,
@@ -432,6 +437,7 @@ fn fetch(input: &str, sections: Option<&str>, quality: u32) -> Result<()> {
         manifest = intake::fetch_sections(&folder, &ranges, quality, &mut show)?;
     }
     eprintln!("Work folder: {}", folder.display());
+    eprintln!("Export sizes: {}", export::size::available_text(&manifest.info));
     println!("{}", serde_json::to_string_pretty(&manifest)?);
     Ok(())
 }
@@ -712,8 +718,10 @@ fn describe_export(done: &batch::Exported) -> String {
 }
 
 fn export_clips(input: &str, args: &ExportArgs) -> Result<()> {
-    let options = batch::Options { mode: export::Mode::parse(&args.mode)?, out: args.out.as_deref(), clip: args.clip.as_deref(), force: args.force };
+    let options = batch::Options { mode: export::Mode::parse(&args.mode)?, size: args.size.as_deref().map(Size::parse).transpose()?, out: args.out.as_deref(), clip: args.clip.as_deref(), force: args.force };
     let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
+    let size = export::size::choose(&manifest.info, options.size)?;
+    eprintln!("Exporting at {}. This video can be exported at {}.", size.label(), export::size::available_text(&manifest.info));
     let mut line = ProgressLine::new();
     let exported = batch::run(&paths::home(), &folder, &manifest, &options, &Cancel::default(), &mut |event| show_export(&mut line, event))?;
     finish_export(&exported)
@@ -722,6 +730,11 @@ fn export_clips(input: &str, args: &ExportArgs) -> Result<()> {
 /// Shows what the export is doing: progress on stderr, each clip listed as it is finished.
 fn show_export(line: &mut ProgressLine, event: batch::Event) {
     match event {
+        batch::Event::Fetching(progress) => {
+            if let Some(((number, of), percent)) = progress.part.zip(progress.percent).filter(|(_, percent)| *percent as u32 % 25 == 0) {
+                eprintln!("    downloading the picture, part {number} of {of}: {percent:.0}%");
+            }
+        }
         batch::Event::Starting { number, of, id, file } => eprintln!("[{number}/{of}] {id} -> {}", file.display()),
         batch::Event::Mixing => eprintln!("    mixing the sound"),
         batch::Event::Rendering(progress) => line.show("rendering", progress),

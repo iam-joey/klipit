@@ -13,7 +13,7 @@ use serde_json::json;
 use crate::captions;
 use crate::clips::{self, ClipFile};
 use crate::export::batch::{self, Exported};
-use crate::export::{Cancel, Mode};
+use crate::export::{self, Cancel, Mode, Size};
 use crate::intake::{self, fnv1a};
 use crate::layouts::{self, run::{clip_files, select_clips}};
 use crate::model;
@@ -41,6 +41,8 @@ pub struct Options<'a> {
     /// Turn the sounds on for the export. They keep whatever they were set to otherwise (off to begin with).
     pub sounds_on: bool,
     pub mode: Mode,
+    /// The size of the videos; see [`batch::Options::size`].
+    pub size: Option<Size>,
     pub out: Option<&'a Path>,
     /// Only the clip whose name starts with this, in the last four phases.
     pub clip: Option<&'a str>,
@@ -91,7 +93,9 @@ pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn F
     // 1. fetch
     on_event(Event::Starting { number: 1 });
     let (folder, manifest) = intake::fetch(input, &mut |progress| download_note(&progress).into_iter().for_each(|note| on_event(Event::Working(note))))?;
-    on_event(Event::Finished { number: 1, reused: true, note: format!("\"{}\", {:.0} s", manifest.info.title, manifest.info.duration) });
+    // A size the video does not offer is refused now, before anything that costs time or model calls.
+    let size = export::size::choose(&manifest.info, options.size)?;
+    on_event(Event::Finished { number: 1, reused: true, note: format!("\"{}\", {:.0} s; videos at {}, which it can do at {}", manifest.info.title, manifest.info.duration, size.label(), export::size::available_text(&manifest.info)) });
     cancel.check()?;
 
     // 2. transcript
@@ -215,7 +219,7 @@ pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn F
 
     // 9. export
     on_event(Event::Starting { number: 9 });
-    let export_options = batch::Options { mode: options.mode, out: options.out, clip: options.clip, force: options.force };
+    let export_options = batch::Options { mode: options.mode, size: options.size, out: options.out, clip: options.clip, force: options.force };
     let exported = batch::run(&home, &folder, &manifest, &export_options, cancel, &mut |event| on_event(Event::Export(event)))?;
     let made = exported.iter().filter(|done| done.status == batch::Status::Rendered).count();
     on_event(Event::Finished { number: 9, reused: made == 0, note: format!("{made} of {} videos made now", exported.len()) });

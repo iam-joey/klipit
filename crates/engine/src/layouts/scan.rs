@@ -109,10 +109,13 @@ pub struct Part {
     source_start: f64,
 }
 
-/// Finds the downloaded part of the video that holds `from` to `to`.
-pub fn part_for(folder: &Path, manifest: &Manifest, from: f64, to: f64) -> Result<Part> {
+/// Finds the downloaded part of the video that holds `from` to `to`: the smallest one that is at least `height` tall
+/// (the work wanted is no better for more pixels, and takes longer), or the tallest there is when none is.
+pub fn part_for(folder: &Path, manifest: &Manifest, from: f64, to: f64, height: u32) -> Result<Part> {
     let holds = |section: &&Section| section.start <= from + 0.001 && section.end >= to - 0.001;
-    let section = manifest.sections.iter().filter(holds).filter(|section| folder.join(&section.file).is_file()).max_by_key(|section| section.max_height);
+    let mut held: Vec<&Section> = manifest.sections.iter().filter(holds).filter(|section| folder.join(&section.file).is_file()).collect();
+    held.sort_by_key(|section| section.max_height);
+    let section = held.iter().find(|section| section.max_height >= height).or(held.last());
     let Some(section) = section else {
         return Err(Problem::new(Code::BadFile, format!("The picture for {from:.1} to {to:.1} seconds of this video has not been downloaded.")).fix("Download the clip parts first.").into());
     };
@@ -120,9 +123,9 @@ pub fn part_for(folder: &Path, manifest: &Manifest, from: f64, to: f64) -> Resul
 }
 
 /// The scan of `from` to `to` of the video, made now or read from where it was saved.
-pub fn scan(folder: &Path, manifest: &Manifest, name: &str, from: f64, to: f64, settings: &Settings, detector: &Detector) -> Result<Scan> {
+pub fn scan(folder: &Path, manifest: &Manifest, name: &str, (from, to): (f64, f64), height: u32, settings: &Settings, detector: &Detector) -> Result<Scan> {
     let (from, to) = ((from - settings.scan.margin).max(0.0), (to + settings.scan.margin).min(manifest.info.duration));
-    let part = part_for(folder, manifest, from, to)?;
+    let part = part_for(folder, manifest, from, to, height)?;
     let key = Key { version: VERSION, file: part.name.clone(), from, to, settings: settings.scan_fingerprint() };
     let saved = folder.join(SCANS_FOLDER).join(format!("{name}.json"));
     if let Some(done) = paths::read_json::<Scan>(&saved).filter(|done| done.key == key) {
@@ -268,8 +271,15 @@ mod tests {
         std::fs::write(folder.join("sections/a.mp4"), "x").unwrap();
         let section = Section { start: 10.0, end: 60.0, max_height: 1080, file: "sections/a.mp4".into(), source_start: 9.9, match_score: 1.0 };
         let manifest = Manifest { info, audio: None, speech: "speech.wav".into(), sections: vec![section] };
-        let part = part_for(&folder, &manifest, 20.0, 50.0).unwrap();
+        let part = part_for(&folder, &manifest, 20.0, 50.0, 1080).unwrap();
         assert!((part.file_from - 10.1).abs() < 1e-9);
-        assert_eq!(Problem::of(&part_for(&folder, &manifest, 20.0, 70.0).err().unwrap()).code, Code::BadFile);
+        assert_eq!(Problem::of(&part_for(&folder, &manifest, 20.0, 70.0, 1080).err().unwrap()).code, Code::BadFile);
+        // With several parts that hold the stretch, the smallest that is tall enough is used; the tallest when none is.
+        std::fs::write(folder.join("sections/b.mp4"), "x").unwrap();
+        std::fs::write(folder.join("sections/c.mp4"), "x").unwrap();
+        let more = |file: &str, max_height| Section { start: 0.0, end: 100.0, max_height, file: file.into(), source_start: 0.0, match_score: 1.0 };
+        let manifest = Manifest { sections: vec![more("sections/c.mp4", 2160), more("sections/a.mp4", 1080), more("sections/b.mp4", 720)], ..manifest };
+        let used = |height| part_for(&folder, &manifest, 20.0, 50.0, height).unwrap().name;
+        assert_eq!((used(720), used(1080), used(2160), used(4000)), ("sections/b.mp4".into(), "sections/a.mp4".into(), "sections/c.mp4".into(), "sections/c.mp4".into()));
     }
 }

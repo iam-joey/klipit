@@ -1,7 +1,8 @@
 //! Exporting every clip of a video: best first, only what changed, named from the hook title.
 //!
 //! This is where the phases meet. For each clip it makes the sound track (phase 8's `mix_for_export`), finds the caption
-//! pictures (phase 7's folder) and the downloaded picture (phase 1), and hands them to [`super::render`]. What was exported
+//! pictures (phase 7's folder) and the downloaded picture (phase 1; for a size the downloads so far are too small for, the
+//! picture is downloaded first: 4K is fetched only when 4K is asked for), and hands them to [`super::render`]. What was exported
 //! is recorded in the video's `exports` folder with a fingerprint of everything the file was made from, so that the next
 //! run leaves alone every clip whose clip file, captions, sounds and picture are as they were.
 
@@ -14,11 +15,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::check::Report;
+use super::size::{self, Size};
 use super::source::{aligned, probe};
 use super::{read_captions, render, Cancel, Inputs, Mode, Progress, Settings};
 use crate::captions::CAPTIONS_FOLDER;
 use crate::clips::{self, ClipFile};
-use crate::intake::{fnv1a, Manifest};
+use crate::intake::{self, fnv1a, Manifest};
 use crate::layouts::run::{clip_files, select_clips};
 use crate::layouts::scan::part_for;
 use crate::paths;
@@ -34,6 +36,9 @@ const REACH: f64 = 0.1;
 
 pub struct Options<'a> {
     pub mode: Mode,
+    /// The size of the videos; 1080p when not given, or the biggest the video offers when it cannot do 1080p. A size the video
+    /// does not offer is refused (see [`size::available`]).
+    pub size: Option<Size>,
     /// The folder the videos go in; `~/Movies/Clipkit/<the video's title>` when not given.
     pub out: Option<&'a Path>,
     /// Only the clip whose name starts with this.
@@ -65,6 +70,8 @@ pub struct Exported {
 
 /// What is happening, for a screen to show.
 pub enum Event<'a> {
+    /// The picture is being downloaded, since what there is is too small for the size.
+    Fetching(intake::Progress),
     Starting { number: usize, of: usize, id: &'a str, file: &'a Path },
     Mixing,
     Rendering(Progress),
@@ -101,17 +108,20 @@ pub fn file_stem(title: &str, fallback: &str) -> String {
     }
 }
 
-/// The name of the file for a clip: its title, with a number after it when another clip has it already.
-fn file_name(dir: &Path, stem: &str, mode: Mode, taken: &HashSet<PathBuf>, own: Option<&Path>) -> PathBuf {
-    let suffix = if mode == Mode::Preview { " (preview)" } else { "" };
+/// The name of the file for a clip: its title, with the size when it is not the usual one, and a number after it when
+/// another clip has it already.
+fn file_name(dir: &Path, stem: &str, (mode, size): (Mode, Size), taken: &HashSet<PathBuf>, own: Option<&Path>) -> PathBuf {
+    let suffix = format!("{}{}", size.name_suffix(), if mode == Mode::Preview { " (preview)" } else { "" });
     (1..)
         .map(|number| dir.join(if number == 1 { format!("{stem}{suffix}.mp4") } else { format!("{stem} {number}{suffix}.mp4") }))
         .find(|path| !taken.contains(path) && (!path.exists() || Some(path.as_path()) == own))
         .expect("a name is free sometime")
 }
 
-fn record_path(folder: &Path, id: &str, mode: Mode) -> PathBuf {
-    folder.join(EXPORTS_FOLDER).join(format!("{id}.{}.json", mode.name()))
+/// Each mode and size of a clip has its own record, so that exporting at one size leaves the others as they are.
+fn record_path(folder: &Path, id: &str, (mode, size): (Mode, Size)) -> PathBuf {
+    let size = if size == Size::default() { String::new() } else { format!(".{}", size.width()) };
+    folder.join(EXPORTS_FOLDER).join(format!("{id}.{}{size}.json", mode.name()))
 }
 
 fn file_stamp(path: &Path) -> String {
@@ -120,11 +130,17 @@ fn file_stamp(path: &Path) -> String {
     format!("{}|{}|{stamp}", path.display(), meta.map_or(0, |meta| meta.len()))
 }
 
+/// The stretch of the video a clip's picture has to hold, with a little slack.
+fn reach(clip: &ClipFile, duration: f64) -> (f64, f64) {
+    ((clip.kept[0].start - REACH).max(0.0), (clip.kept[clip.kept.len() - 1].end + REACH).min(duration))
+}
+
 /// What every clip of one run shares.
 struct Run<'a> {
     home: &'a Path,
     folder: &'a Path,
     manifest: &'a Manifest,
+    size: Size,
     library: Library,
     audio: PathBuf,
     /// The export settings as written, which is what a fingerprint holds of them.
@@ -176,11 +192,16 @@ fn fingerprint(run: &Run, clip: &ClipFile, (picture, source_start): (&Path, f64)
 
 /// Exports the clips of the video in `folder`, best first.
 pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, cancel: &Cancel, on_event: &mut dyn FnMut(Event)) -> Result<Vec<Exported>> {
+    let size = size::choose(&manifest.info, options.size)?;
     let mut clips: Vec<ClipFile> = select_clips(clip_files(folder)?, options.clip)?.iter().map(|file| clips::load(file)).collect::<Result<_>>()?;
+    // What is downloaded already is used; only a picture too small for the size is fetched, for the stretches of the video the clips use.
+    let windows: Vec<(f64, f64)> = clips.iter().map(|clip| reach(clip, manifest.info.duration)).collect();
+    let manifest = &intake::fetch_sections(folder, &windows, size.width(), &mut |progress| on_event(Event::Fetching(progress)))?;
     let run = Run {
         home,
         folder,
         manifest,
+        size,
         library: Library::open(home)?,
         audio: source_audio(folder, manifest),
         settings: Settings::text(home)?,
@@ -193,8 +214,8 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, c
     let mut taken = HashSet::new();
     let mut jobs: Vec<(ClipFile, Option<Record>, PathBuf)> = Vec::new();
     for clip in clips.drain(..) {
-        let record = paths::read_json::<Record>(&record_path(folder, &clip.id, options.mode));
-        let name = file_name(&out, &file_stem(&clip.hook.lines.join(" "), &clip.id), options.mode, &taken, record.as_ref().map(|record| record.file.as_path()));
+        let record = paths::read_json::<Record>(&record_path(folder, &clip.id, (options.mode, size)));
+        let name = file_name(&out, &file_stem(&clip.hook.lines.join(" "), &clip.id), (options.mode, size), &taken, record.as_ref().map(|record| record.file.as_path()));
         taken.insert(name.clone());
         jobs.push((clip, record, name));
     }
@@ -219,13 +240,13 @@ fn export_one(run: &Run, clip: &ClipFile, record: Option<Record>, target: &Path,
     if !captions.join("list.json").is_file() {
         return Err(Problem::new(Code::NoCaptions, format!("The clip {} has no caption pictures yet.", clip.id)).fix("Draw the captions first.").about(clip.id.clone()).into());
     }
-    let (from, to) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
-    let found = part_for(folder, run.manifest, (from - REACH).max(0.0), (to + REACH).min(run.manifest.info.duration))?;
+    let (from, (reach_from, reach_to)) = (clip.kept[0].start, reach(clip, run.manifest.info.duration));
+    let found = part_for(folder, run.manifest, reach_from, reach_to, run.size.width())?;
     let source_start = from - found.file_from;
     let print = fingerprint(run, clip, (&found.file, source_start), &captions)?;
     let finished = |status, report: Report, mix_took, render_took| Exported { id: clip.id.clone(), file: target.to_path_buf(), status, mix_took, render_took, report };
 
-    let record_file = record_path(folder, &clip.id, options.mode);
+    let record_file = record_path(folder, &clip.id, (options.mode, run.size));
     if let Some(record) = record.filter(|record| !options.force && record.fingerprint == print && record.report.passed() && record.file.metadata().is_ok_and(|meta| meta.len() == record.report.bytes)) {
         if record.file == target {
             return Ok(finished(Status::Unchanged, record.report, Duration::ZERO, Duration::ZERO));
@@ -240,12 +261,19 @@ fn export_one(run: &Run, clip: &ClipFile, record: Option<Record>, target: &Path,
 
     on_event(Event::Mixing);
     let picture = probe(&found.file, source_start)?;
+    if !run.size.fits(picture.width, picture.height) {
+        let offered = size::list(&size::fitting(picture.width, picture.height));
+        return Err(Problem::new(Code::BadFile, format!("The downloaded picture of the clip {} is {} x {}, too small for {}.", clip.id, picture.width, picture.height, run.size.label()))
+            .fix(format!("Download it again, or export at a size it fills: {offered}."))
+            .about(clip.id.clone())
+            .into());
+    }
     let (rendered, mix_took) = paths::in_scratch_dir("export-sound", |scratch| {
         let started = Instant::now();
         let sound = scratch.join("sound.wav");
         mix_for_export(&aligned(clip, &picture), &run.library, &run.audio, &sound)?;
         let mix_took = started.elapsed();
-        let inputs = Inputs { clip, picture: &picture, captions: Some(&captions), sound: &sound, out: target, mode: options.mode };
+        let inputs = Inputs { clip, picture: &picture, captions: Some(&captions), sound: &sound, out: target, mode: options.mode, size: run.size };
         Ok((render(run.home, &inputs, run.cancel, &mut |progress| on_event(Event::Rendering(progress)))?, mix_took))
     })?;
     paths::write_atomic(&record_file, &serde_json::to_string_pretty(&Record { fingerprint: print, file: target.to_path_buf(), report: rendered.report.clone() })?)?;
@@ -256,6 +284,8 @@ fn export_one(run: &Run, clip: &ClipFile, record: Option<Record>, target: &Path,
 mod tests {
     use super::*;
     use crate::process::scratch;
+
+    const FINAL: (Mode, Size) = (Mode::Final, Size::P1080);
 
     #[test]
     fn a_title_becomes_a_file_name_a_mac_allows() {
@@ -272,16 +302,18 @@ mod tests {
     fn a_clip_keeps_its_name_and_another_with_the_same_title_gets_a_number() {
         let dir = scratch("export-names");
         let mut taken = HashSet::new();
-        let first = file_name(&dir, "Same", Mode::Final, &taken, None);
+        let first = file_name(&dir, "Same", (Mode::Final, Size::P1080), &taken, None);
         assert_eq!(first, dir.join("Same.mp4"));
         taken.insert(first.clone());
-        let second = file_name(&dir, "Same", Mode::Final, &taken, None);
+        let second = file_name(&dir, "Same", FINAL, &taken, None);
         assert_eq!(second, dir.join("Same 2.mp4"));
         // A file that is there already and is not this clip's own is not overwritten; this clip's own is reused.
         std::fs::write(&second, "x").unwrap();
-        assert_eq!(file_name(&dir, "Same", Mode::Final, &HashSet::new(), Some(&second)), dir.join("Same.mp4"));
+        assert_eq!(file_name(&dir, "Same", FINAL, &HashSet::new(), Some(&second)), dir.join("Same.mp4"));
         std::fs::write(dir.join("Same.mp4"), "x").unwrap();
-        assert_eq!(file_name(&dir, "Same", Mode::Final, &HashSet::new(), Some(&second)), second);
-        assert_eq!(file_name(&dir, "Same", Mode::Preview, &HashSet::new(), None), dir.join("Same (preview).mp4"));
+        assert_eq!(file_name(&dir, "Same", FINAL, &HashSet::new(), Some(&second)), second);
+        assert_eq!(file_name(&dir, "Same", (Mode::Preview, Size::P1080), &HashSet::new(), None), dir.join("Same (preview).mp4"));
+        assert_eq!(file_name(&dir, "Same", (Mode::Preview, Size::P2160), &HashSet::new(), None), dir.join("Same (4K) (preview).mp4"));
+        assert_eq!(file_name(&dir, "Same", (Mode::Final, Size::P720), &HashSet::new(), None), dir.join("Same (720p).mp4"));
     }
 }

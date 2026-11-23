@@ -1,9 +1,11 @@
 //! The render planner: a clip file turned into one ffmpeg job that does everything in a single pass.
 //!
 //! The picture is cut into stretches on whole frames: where a kept part starts or ends, where the layout changes and where
-//! the zoom changes. Each stretch is cropped, resized with a sharp method and placed on a 1080 x 1920 frame by its layout
-//! (the clip file's own crops and placements, which `layouts` wrote), and the stretches are joined. The caption pictures are
-//! laid over the joined picture, and the sound track made for the clip is its sound.
+//! the zoom changes. Each stretch is cropped, resized with a sharp method and placed on the frame by its layout
+//! (the clip file's own crops and placements, which `layouts` wrote on the 1080 x 1920 frame), and the stretches are
+//! joined. The frame is the size asked for: the placements are scaled to it here, and the crops are in pixels of the video,
+//! so one plan fits every size. The caption pictures (drawn at 1080 x 1920) are scaled to it and laid over the joined
+//! picture, and the sound track made for the clip is its sound.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -11,6 +13,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::settings::Settings;
+use super::size::Size;
 use super::source::{frame_spans, total_frames, Colour, FrameSpan, Picture};
 use super::Mode;
 use crate::clips::{ClipFile, Part, Rect, Zoom};
@@ -18,7 +21,7 @@ use crate::layouts::kinds::speaker_focus::zoomed;
 use crate::layouts::slot::Area;
 use crate::problem::{Code, Problem};
 
-/// The frame every clip is made on.
+/// The frame the layouts are planned on and the caption pictures are drawn on.
 pub const WIDTH: u32 = 1080;
 pub const HEIGHT: u32 = 1920;
 
@@ -79,6 +82,8 @@ pub struct Wanted<'a> {
     /// Where the caption list is written, when there are captions.
     pub listing_path: &'a Path,
     pub mode: Mode,
+    /// The size of the finished video.
+    pub size: Size,
     pub encoders: Encoders,
 }
 
@@ -129,11 +134,18 @@ fn pixels(rect: Rect, (sx, sy): (f64, f64), picture: &Picture) -> (u32, u32, u32
     (x, y, w.min(picture.width - x), h.min(picture.height - y))
 }
 
-/// Where a piece goes on the frame, on even numbers.
-fn placement(clip: &ClipFile, layout: &str, piece: &str) -> Result<(u32, u32, u32, u32)> {
+/// Where a piece goes on the frame of `size`, on even numbers. The planned place is on the 1080 frame; its edges are what is
+/// scaled, so that pieces that touch there touch here.
+fn placement(clip: &ClipFile, layout: &str, piece: &str, size: Size) -> Result<(u32, u32, u32, u32)> {
     let area = clip.layout_settings.get(layout).and_then(|settings| settings.get("placement")).and_then(|placement| placement.get(piece)).and_then(|area| serde_json::from_value::<Rect>(area.clone()).ok()).ok_or_else(|| bad_layout(clip, layout))?;
     let even = |value: u32| value & !1;
-    Ok((even(area.x), even(area.y), even(area.width).max(2), even(area.height).max(2)))
+    let (x, y, w, h) = (even(area.x), even(area.y), even(area.width).max(2), even(area.height).max(2));
+    if size == Size::default() {
+        return Ok((x, y, w, h));
+    }
+    let to_size = |edge: u32| (f64::from(edge) * size.scale() / 2.0).round() as u32 * 2;
+    let (left, top) = (to_size(x), to_size(y));
+    Ok((left, top, (to_size(x + w) - left).max(2), (to_size(y + h) - top).max(2)))
 }
 
 fn crop_of(part: &Part, clip: &ClipFile, name: &str) -> Result<Rect> {
@@ -146,12 +158,12 @@ fn crop_filter((x, y, w, h): (u32, u32, u32, u32)) -> String {
 }
 
 /// Scales to the size of a placement and, when that is not the whole frame, puts it on black.
-fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str) -> String {
+fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str, size: Size) -> String {
     let scale = format!("scale={w}:{h}:flags={resize}");
-    if (x, y, w, h) == (0, 0, WIDTH, HEIGHT) {
+    if (x, y, w, h) == (0, 0, size.width(), size.height()) {
         scale
     } else {
-        format!("{scale},pad={WIDTH}:{HEIGHT}:{x}:{y}:color=black")
+        format!("{scale},pad={}:{}:{x}:{y}:color=black", size.width(), size.height())
     }
 }
 
@@ -162,6 +174,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     let resize = settings.resize(wanted.mode);
     let scale = (f64::from(picture.width) / f64::from(clip.video.width), f64::from(picture.height) / f64::from(clip.video.height));
     let layout = part.layout.as_str();
+    let size = wanted.size;
     let mut graph = Vec::new();
     match layout {
         SPEAKER_FOCUS | BAND_ON_BLACK => {
@@ -171,26 +184,28 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
                 let closer = zoomed(&Area::from(crop), &Area::from(crop_of(part, clip, "focus")?), stretch.zoom, size);
                 crop = Rect { x: closer.x as u32, y: closer.y as u32, width: closer.width as u32, height: closer.height as u32 };
             }
-            graph.push(format!("[t{n}]{},{},setsar=1[s{n}]", crop_filter(pixels(crop, scale, picture)), place_filter(placement(clip, layout, "picture")?, resize)));
+            graph.push(format!("[t{n}]{},{},setsar=1[s{n}]", crop_filter(pixels(crop, scale, picture)), place_filter(placement(clip, layout, "picture", size)?, resize, size)));
         }
         FACECAM_ABOVE_GAMEPLAY => {
             let (face, game) = (crop_of(part, clip, "face")?, crop_of(part, clip, "game")?);
-            let (face_at, game_at) = (placement(clip, layout, "face")?, placement(clip, layout, "game")?);
+            let (face_at, game_at) = (placement(clip, layout, "face", size)?, placement(clip, layout, "game", size)?);
             graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
-            graph.push(format!("[a{n}]{},{}[f{n}]", crop_filter(pixels(face, scale, picture)), place_filter(face_at, resize)));
+            graph.push(format!("[a{n}]{},{}[f{n}]", crop_filter(pixels(face, scale, picture)), place_filter(face_at, resize, size)));
             graph.push(format!("[b{n}]{},scale={}:{}:flags={resize}[g{n}]", crop_filter(pixels(game, scale, picture)), game_at.2, game_at.3));
             graph.push(format!("[f{n}][g{n}]overlay={}:{},setsar=1[s{n}]", game_at.0, game_at.1));
         }
         FULL_FRAME_ON_BLUR => {
             let shown = crop_of(part, clip, "picture")?;
-            let (x, y, w, h) = placement(clip, layout, "picture")?;
+            let (x, y, w, h) = placement(clip, layout, "picture", size)?;
             let blur = &settings.blur;
             graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
             graph.push(format!(
-                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,boxblur={}:1,scale={WIDTH}:{HEIGHT}:flags=bicubic[bg{n}]",
+                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,boxblur={}:1,scale={}:{}:flags=bicubic[bg{n}]",
                 WIDTH / blur.shrink.max(1),
                 HEIGHT / blur.shrink.max(1),
-                blur.radius
+                blur.radius,
+                size.width(),
+                size.height()
             ));
             graph.push(format!("[b{n}]{},scale={w}:{h}:flags={resize}[fg{n}]", crop_filter(pixels(shown, scale, picture))));
             graph.push(format!("[bg{n}][fg{n}]overlay={x}:{y},setsar=1[s{n}]"));
@@ -242,8 +257,9 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
             add(&["-c:v", &settings.finished.encoder, "-preset", &settings.finished.preset, "-crf", &settings.finished.crf.to_string(), "-profile:v", "high", "-g", &keyframes.to_string()]);
         }
         mode => {
-            let kbps = if mode == Mode::Final { settings.finished.fallback_video_kbps } else { settings.preview.video_kbps };
-            add(&["-c:v", &settings.preview.encoder, "-b:v", &format!("{kbps}k"), "-profile:v", "high", "-allow_sw", "1"]);
+            // The bitrates are for 1080 x 1920; a size with more or fewer pixels gets more or less.
+            let kbps = f64::from(if mode == Mode::Final { settings.finished.fallback_video_kbps } else { settings.preview.video_kbps }) * wanted.size.scale().powi(2);
+            add(&["-c:v", &settings.preview.encoder, "-b:v", &format!("{}k", kbps.round()), "-profile:v", "high", "-allow_sw", "1"]);
         }
     }
     let audio = settings.audio_kbps(wanted.mode);
@@ -286,7 +302,10 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     graph.push(format!("{joined}{join}fps={},format=yuv420p[{joined_into}]", picture.fps_text()));
     let mut listing = None;
     if let Some((folder, list)) = wanted.captions {
-        graph.push(format!("[1:v]fps={},format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
+        // The pictures are 1080 x 1920. For another size they are scaled with their colours weighted by their opacity, so that the edge of a
+        // letter does not take on the black of the clear pixels around it.
+        let resize = if wanted.size == Size::default() { String::new() } else { format!("format=gbrap,premultiply=inplace=1,scale={}:{}:flags=lanczos,unpremultiply=inplace=1,", wanted.size.width(), wanted.size.height()) };
+        graph.push(format!("[1:v]fps={},{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
         graph.push("[base][cap]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[vout]".into());
         listing = Some(caption_listing(folder, list)?);
     }
@@ -348,7 +367,7 @@ mod tests {
     }
 
     fn wanted<'a>(clip: &'a ClipFile, picture: &'a Picture, mode: Mode) -> Wanted<'a> {
-        Wanted { clip, picture, captions: None, sound: Path::new("/tmp/sound.wav"), out: Path::new("/tmp/out.part"), listing_path: Path::new("/tmp/list.txt"), mode, encoders: Encoders { x264: true } }
+        Wanted { clip, picture, captions: None, sound: Path::new("/tmp/sound.wav"), out: Path::new("/tmp/out.part"), listing_path: Path::new("/tmp/list.txt"), mode, size: Size::default(), encoders: Encoders { x264: true } }
     }
 
     fn settings() -> Settings {
@@ -445,6 +464,57 @@ mod tests {
         let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
         assert!(graph.contains("boxblur=3:1") && graph.contains("[bg0][fg0]overlay=0:656,setsar=1[s0]") && graph.contains("scale=1080:608:flags=lanczos"), "{graph}");
+    }
+
+    #[test]
+    fn a_size_scales_the_places_on_the_frame_and_keeps_touching_pieces_touching() {
+        let mut clip = planned();
+        clip.parts[0].layout = FACECAM_ABOVE_GAMEPLAY.into();
+        clip.parts[0].crop.clear();
+        clip.parts[0].crop.insert("face".into(), rect(0, 470, 390, 220));
+        clip.parts[0].crop.insert("game".into(), rect(390, 0, 1216, 1080));
+        clip.layout_settings.entry(FACECAM_ABOVE_GAMEPLAY.into()).or_default().insert("placement".into(), json!({"face": {"x": 0, "y": 290, "width": 1080, "height": 608}, "game": {"x": 0, "y": 898, "width": 1080, "height": 959}}));
+        clip.kept = vec![Span { start: 10.0, end: 11.0 }];
+        clip.cuts.clear();
+        let at = |piece, size| placement(&clip, FACECAM_ABOVE_GAMEPLAY, piece, size).unwrap();
+        assert_eq!(at("face", Size::P1080), (0, 290, 1080, 608));
+        assert_eq!((at("face", Size::P2160), at("game", Size::P2160)), ((0, 580, 2160, 1216), (0, 1796, 2160, 1916)));
+        // At 720 the face ends where the game starts, however each is rounded.
+        let (face, game) = (at("face", Size::P720), at("game", Size::P720));
+        assert_eq!((face.0, face.2, game.2), (0, 720, 720));
+        assert_eq!(face.1 + face.3, game.1);
+        assert!(game.1 + game.3 <= 1280 && face.1 % 2 == 0 && face.3 % 2 == 0 && game.3 % 2 == 0);
+        let pic = picture();
+        let wanted = Wanted { size: Size::P720, ..wanted(&clip, &pic, Mode::Final) };
+        let plan = build(&wanted, &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(graph.contains(&format!("scale=720:{}:flags=lanczos", face.3)) && graph.contains(&format!("pad=720:1280:0:{}:color=black", face.1)), "{graph}");
+        assert!(graph.contains(&format!("overlay=0:{},setsar=1[s0]", game.1)), "{graph}");
+    }
+
+    #[test]
+    fn a_size_scales_the_whole_frame_the_blur_the_captions_and_the_bitrate() {
+        let mut clip = planned();
+        clip.parts[0].layout = FULL_FRAME_ON_BLUR.into();
+        clip.parts[0].crop.clear();
+        clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
+        clip.layout_settings.entry(FULL_FRAME_ON_BLUR.into()).or_default().insert("placement".into(), json!({"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}}));
+        let list = CaptionList { frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }] };
+        let pic = picture();
+        let mut job = wanted(&clip, &pic, Mode::Preview);
+        job.captions = Some((Path::new("/c"), &list));
+        job.size = Size::P2160;
+        let plan = build(&job, &settings()).unwrap();
+        let graph = graph_of(&plan);
+        // The blur is made small as it always was, then enlarged to the frame; the sharp picture is scaled to its place.
+        assert!(graph.contains("scale=108:192:flags=bilinear,boxblur=3:1,scale=2160:3840:flags=bicubic[bg0]"), "{graph}");
+        assert!(graph.contains("scale=2160:1216:flags=bicubic") && graph.contains("overlay=0:1312,setsar=1[s0]"), "{graph}");
+        // The caption pictures, drawn at 1080 x 1920, are scaled to the frame with their colours weighted by their opacity.
+        assert!(graph.contains("format=gbrap,premultiply=inplace=1,scale=2160:3840:flags=lanczos,unpremultiply=inplace=1,format=rgba"), "{graph}");
+        // Preview's 9000 kbit/s is for 1080 x 1920: four times the pixels, four times the rate.
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-b:v" && pair[1] == "36000k"), "{:?}", plan.args);
+        job.size = Size::P720;
+        assert!(build(&job, &settings()).unwrap().args.windows(2).any(|pair| pair[0] == "-b:v" && pair[1] == "4000k"));
     }
 
     #[test]

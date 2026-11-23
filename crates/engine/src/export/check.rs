@@ -8,8 +8,8 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::plan::{HEIGHT, WIDTH};
 use super::settings::Checks;
+use super::size::Size;
 use super::source::fraction;
 use crate::intake::media::tool;
 use crate::problem::{Code, Problem};
@@ -43,6 +43,7 @@ impl Report {
 /// What the file should be.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Expected {
+    pub size: Size,
     pub fps: f64,
     pub frames: i64,
     /// The clip's length by the clip file.
@@ -79,8 +80,9 @@ pub fn check(file: &Path, expected: Expected, rules: &Checks) -> Result<Report> 
         problems: Vec::new(),
     };
     let mut wrong = |text: String| report.problems.push(text);
-    if (report.width, report.height) != (WIDTH, HEIGHT) {
-        wrong(format!("The picture is {} x {}, not {WIDTH} x {HEIGHT}.", report.width, report.height));
+    let (width, height) = (expected.size.width(), expected.size.height());
+    if (report.width, report.height) != (width, height) {
+        wrong(format!("The picture is {} x {}, not {width} x {height}.", report.width, report.height));
     }
     if (report.fps - expected.fps).abs() > 0.01 {
         wrong(format!("The frame rate is {:.3}, not the source's {:.3}.", report.fps, expected.fps));
@@ -134,10 +136,13 @@ mod tests {
         if !made.is_ok_and(|status| status.success()) {
             return;
         }
-        let report = check(&file, Expected { fps: 30.0, frames: 60, seconds: 2.0 }, &rules()).unwrap();
+        let report = check(&file, Expected { size: Size::P1080, fps: 30.0, frames: 60, seconds: 2.0 }, &rules()).unwrap();
         assert!(!report.passed());
         let all = report.problems.join(" | ");
-        assert!(all.contains("320 x 240") && all.contains("frame rate") && all.contains("50 frames, not 60") && all.contains("LUFS"), "{all}");
+        assert!(all.contains("320 x 240, not 1080 x 1920") && all.contains("frame rate") && all.contains("50 frames, not 60") && all.contains("LUFS"), "{all}");
         assert!(report.has_audio);
+        // The size it is held to is the one that was asked for.
+        let other = check(&file, Expected { size: Size::P720, fps: 25.0, frames: 50, seconds: 2.0 }, &rules()).unwrap();
+        assert!(other.problems.iter().any(|problem| problem.contains("320 x 240, not 720 x 1280")), "{:?}", other.problems);
     }
 }

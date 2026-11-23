@@ -53,7 +53,7 @@ impl Downloader for YtDlp {
     }
 
     fn section(&self, url: &str, start: f64, end: f64, max_height: u32, dest: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<()> {
-        let format = format!("bv*[height<={max_height}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<={max_height}]+ba/b[height<={max_height}]/b");
+        let format = section_format(max_height);
         download(url, on_progress, &|command| {
             command.args(["-f", &format, "--merge-output-format", "mp4"]);
             command.args(["--download-sections", &format!("*{start:.3}-{end:.3}")]);
@@ -84,6 +84,14 @@ impl Downloader for YtDlp {
         }
         Ok(true)
     }
+}
+
+/// What to download for a picture no taller than `max_height`: the common H.264 where there is a choice, which every Mac plays
+/// and decodes fast. Sites have no H.264 above 1080, so for a taller picture asking for it would quietly give 1080: the best
+/// picture within the height is taken in whatever codec it comes.
+fn section_format(max_height: u32) -> String {
+    let h264 = if max_height > 1080 { "" } else { "[vcodec^=avc1]" };
+    format!("bv*[height<={max_height}]{h264}+ba[ext=m4a]/bv*[height<={max_height}]+ba/b[height<={max_height}]/b")
 }
 
 /// Runs one download, reporting progress. `configure` adds what to fetch and
@@ -259,6 +267,12 @@ fn site_name(error: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_taller_than_1080_is_not_asked_for_in_h264() {
+        assert_eq!(section_format(1080), "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b");
+        assert_eq!(section_format(2160), "bv*[height<=2160]+ba[ext=m4a]/bv*[height<=2160]+ba/b[height<=2160]/b");
+    }
     use crate::problem::Code;
     use serde_json::json;
 
