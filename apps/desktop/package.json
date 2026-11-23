@@ -1,6 +1,6 @@
 {
   "name": "@clipkit/desktop",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "The Mac app: a window around the engine.",
   "type": "module",
@@ -12,7 +12,7 @@
     "test": "vitest run",
     "tauri": "node scripts/sync-name.mjs && tauri",
     "tauri:dev": "npm run fetch-tools && npm run tauri -- dev",
-    "tauri:build": "npm run fetch-tools && npm run tauri -- build --bundles app --config src-tauri/tauri.bundle.conf.json && node scripts/finish-app.mjs",
+    "tauri:build": "node scripts/build-app.mjs",
     "fetch-tools": "node scripts/fetch-tools.mjs && node scripts/bundle-captions.mjs",
     "check:bundle": "node scripts/check-bundle.mjs"
   },

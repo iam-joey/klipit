@@ -3,6 +3,7 @@ import type { Problem, Screen } from "./bridge/types";
 import { DownloadsProvider, useBridge, useNavigation } from "./context";
 import { toProblem } from "./lib/problem";
 import { APP_NAME } from "./lib/steps";
+import { UpdateBanner } from "./screens/About";
 import { Home, type ResultsTarget } from "./screens/Home";
 import { Results } from "./screens/Results";
 import { Library } from "./screens/Library";
@@ -122,6 +123,7 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
             ))}
           </nav>
           <main className="main">
+            <UpdateBanner />
             {screen === "home" && !results ? <Home onOpen={setResults} /> : null}
             {screen === "home" && results ? <Results key={results.jobId ?? results.key ?? "new"} target={results} onBack={() => setResults(null)} onRestart={setResults} /> : null}
             {screen === "library" ? <Library onOpenSetup={() => go("setup")} /> : null}

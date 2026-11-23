@@ -113,9 +113,45 @@ export type EngineEvent =
   /** More of the transcript has been written. `text` is new words only; join them to the earlier ones. */
   | { type: "transcript"; video_key: string; text: string }
   /** The facecam picture for a gaming video is ready, or its box changed (ask `openVideo`). */
-  | { type: "camera"; video_key: string };
+  | { type: "camera"; video_key: string }
+  /** The app's own update: looked for, downloading, or ready to install. */
+  | { type: "update"; status: UpdateStatus };
 
 export type Screen = "setup" | "home" | "library" | "settings";
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Phase 13: the installed app: version, licences, stats and updates (apps/desktop/src-tauri/src/{about,updates}.rs).
+// ---------------------------------------------------------------------------------------------------------------------
+
+export interface About {
+  name: string;
+  version: string;
+}
+
+/** One thing inside the app, from THIRD_PARTY_NOTICES.txt (crates/engine/src/notices.rs). */
+export interface Notice {
+  name: string;
+  /** Short: "MIT". */
+  licence: string;
+  /** Where it comes from and where its source and licence text are. */
+  details: string;
+}
+
+export interface Licences {
+  intro: string;
+  notices: Notice[];
+  /** The folder with the full text of each licence; null in a development build that has not fetched the tools. */
+  texts_folder: string | null;
+}
+
+export type UpdateStatus =
+  | { state: "idle" }
+  | { state: "checking" }
+  | { state: "up_to_date" }
+  | { state: "downloading"; version: string; done: number; total: number | null }
+  /** Downloaded and checked: installing it and restarting is one press away. */
+  | { state: "ready"; version: string; notes: string | null }
+  | { state: "failed"; problem: Problem };
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Phase 11: videos, jobs and results. These mirror crates/engine/src/{library,results,runner}.rs field for field.
@@ -377,6 +413,19 @@ export interface Bridge {
   /** The Mac's folder picker. null when the person cancels. */
   chooseFolder(start: string | null): Promise<string | null>;
   onEvent(listener: (event: EngineEvent) => void): Promise<() => void>;
+  about(): Promise<About>;
+  /** What is inside the app and under which licence. */
+  licences(): Promise<Licences>;
+  /** Times and counts of past jobs as plain text, for testers to paste: no video names, links or text. */
+  statsText(): Promise<string>;
+  clearStats(): Promise<void>;
+  /** Puts text on the Mac's clipboard. */
+  copyText(text: string): Promise<void>;
+  updateStatus(): Promise<UpdateStatus>;
+  /** Asks for an update now; returns at once and the answer comes as `update` events. */
+  checkForUpdate(): Promise<UpdateStatus>;
+  /** Installs the downloaded update and starts the app again. */
+  installUpdate(): Promise<void>;
   /** A menu item asked for a screen. */
   onNavigate(listener: (screen: Screen) => void): Promise<() => void>;
 }

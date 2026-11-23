@@ -6,6 +6,7 @@
 // ?freeze=1 stops everything that moves by itself; ?video=<key> opens a video's Results.
 
 import { toProblem } from "../lib/problem";
+import { createAboutMock } from "./mockAbout";
 import { createVideoMock } from "./mockVideos";
 import type {
   AppInfo,
@@ -22,10 +23,10 @@ import type {
   ThinkingState,
 } from "./types";
 
-export type Scenario = "fresh" | "signed_out" | "at_limit" | "none" | "key_saved" | "downloading" | "paused" | "failed" | "ready" | "home" | "waiting" | "waiting_gaming" | "waiting_no_cam" | "cards" | "cards_720" | "blocked";
+export type Scenario = "fresh" | "signed_out" | "at_limit" | "none" | "key_saved" | "downloading" | "paused" | "failed" | "ready" | "home" | "waiting" | "waiting_gaming" | "waiting_no_cam" | "cards" | "cards_720" | "blocked" | "update_ready";
 
 /** The scenarios that start on a Mac that is already set up. */
-const SET_UP: Scenario[] = ["ready", "home", "waiting", "waiting_gaming", "waiting_no_cam", "cards", "cards_720", "blocked"];
+const SET_UP: Scenario[] = ["ready", "home", "waiting", "waiting_gaming", "waiting_no_cam", "cards", "cards_720", "blocked", "update_ready"];
 
 const MODEL_ID = "whisper-turbo-compressed";
 const MODEL_BYTES = 574_000_000;
@@ -192,6 +193,7 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     openUrl: async () => {},
     showInFinder: async () => {},
     ...createVideoMock({ scenario, freeze, say }),
+    ...createAboutMock({ ready: scenario === "update_ready", say, delay }),
     chooseFolder: async () => "/Users/you/Desktop/Clips",
     async onEvent(listener) {
       listeners.add(listener);

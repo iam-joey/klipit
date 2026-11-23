@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Clipkit for Mac</title>
+<meta name="description" content="Turn a long video into short vertical clips on your own Mac.">
+<style>
+  :root {
+    --bg: #f6f5fb; --surface: #ffffff; --text: #1c1b29; --muted: #6a6880; --line: rgba(0, 0, 0, 0.1);
+    --accent: #6246ea; --accent-hover: #5438d6; --soft: rgba(98, 70, 234, 0.08); --on-accent: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14131c; --surface: #1d1c28; --text: #f1f0f8; --muted: #a3a1b8; --line: rgba(255, 255, 255, 0.12); --soft: rgba(130, 110, 255, 0.14); }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 20px 80px; }
+  h1 { font-size: 40px; line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.02em; }
+  h2 { font-size: 24px; margin: 48px 0 12px; letter-spacing: -0.01em; }
+  p { margin: 0 0 14px; }
+  .lead { font-size: 20px; color: var(--muted); }
+  .download { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; margin: 28px 0 6px; }
+  .button { display: inline-block; background: var(--accent); color: var(--on-accent); text-decoration: none; font-weight: 600; padding: 14px 28px; border-radius: 12px; }
+  .button:hover { background: var(--accent-hover); }
+  .small { font-size: 14px; color: var(--muted); }
+  ul.needs { padding-left: 20px; margin: 0 0 14px; }
+  ul.needs li { margin: 4px 0; }
+  ol.steps { list-style: none; counter-reset: step; padding: 0; margin: 0; }
+  ol.steps > li { counter-increment: step; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 6px 64px; margin: 0 0 14px; position: relative; }
+  ol.steps > li::before { content: counter(step); position: absolute; left: 18px; top: 16px; width: 32px; height: 32px; border-radius: 50%; background: var(--soft); color: var(--accent); font-weight: 700; display: grid; place-items: center; }
+  ol.steps h3 { margin: 0 0 6px; font-size: 18px; }
+  .shot { margin: 10px 0 14px; border: 2px dashed var(--line); border-radius: 10px; padding: 26px 16px; text-align: center; color: var(--muted); font-size: 14px; background: var(--soft); }
+  .note { background: var(--soft); border-radius: 12px; padding: 14px 18px; margin: 14px 0; }
+  details { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 18px; margin: 0 0 10px; }
+  summary { cursor: pointer; font-weight: 600; }
+  kbd { font: 14px ui-monospace, "SF Mono", Menlo, monospace; background: var(--soft); border-radius: 5px; padding: 1px 6px; }
+  footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Turn a long video into short clips, on your own Mac.</h1>
+  <p class="lead">Paste a video link or drop a file. <span class="app-name">Clipkit</span> finds the best moments, cuts them into vertical clips, adds captions, and keeps everything on your Mac.</p>
+
+  <div class="download">
+    <!-- The link below is where the installer will be once a release is published (see docs/RELEASING.md). -->
+    <a class="button" id="download" href="https://github.com/iam-joey/klipit/releases/latest/download/Clipkit.dmg">Download for Mac</a>
+    <span class="small">Version <span id="version">0.1.0</span> · about 170 MB · free</span>
+  </div>
+
+  <h2>What you need</h2>
+  <ul class="needs">
+    <li>A Mac with an Apple chip (M1 or newer), running macOS 12 or later. Older Intel Macs are not supported yet.</li>
+    <li><strong>Claude Code</strong> or <strong>Codex</strong>, installed and signed in. That is how <span class="app-name">Clipkit</span> picks the clips, and it uses your own plan. Nothing else is needed: everything else is inside the app.</li>
+    <li>About 1 GB of free space for the speech model, which the app offers to download the first time (or use a Deepgram key instead).</li>
+  </ul>
+
+  <h2>Install it</h2>
+  <ol class="steps">
+    <li>
+      <h3>Open the download and drag the app onto Applications</h3>
+      <p>Open the file you downloaded (<kbd>Clipkit.dmg</kbd>). A window shows the app and an Applications folder. Drag the app onto the folder.</p>
+      <div class="shot">[Picture: the installer window, with the arrow from the app to Applications]</div>
+    </li>
+    <li>
+      <h3>Open it the first time</h3>
+      <p>For now the app is not signed with an Apple developer account, so your Mac asks you to confirm that you trust it. You only do this once. Pick the steps that match your Mac:</p>
+      <details open>
+        <summary>macOS 15 (Sequoia) or newer</summary>
+        <p>Open <span class="app-name">Clipkit</span> from Applications. A message says it could not be verified: click <strong>Done</strong>.</p>
+        <p>Open <strong>System Settings → Privacy &amp; Security</strong>, scroll down to the Security section and click <strong>Open Anyway</strong> next to <span class="app-name">Clipkit</span>. Type your Mac's password (or use Touch ID), then click <strong>Open Anyway</strong> once more.</p>
+        <div class="shot">[Picture: Privacy &amp; Security with the "Open Anyway" button]</div>
+      </details>
+      <details>
+        <summary>macOS 14 (Sonoma) or older</summary>
+        <p>In Applications, hold <kbd>Control</kbd> and click <span class="app-name">Clipkit</span> (or right-click it), choose <strong>Open</strong>, then click <strong>Open</strong> in the message that appears.</p>
+        <div class="shot">[Picture: the right-click menu with "Open"]</div>
+      </details>
+      <div class="note">If it says the app is "damaged" instead, open Terminal and run <kbd>xattr -cr /Applications/Clipkit.app</kbd>, then open it again.</div>
+    </li>
+    <li>
+      <h3>Follow the setup</h3>
+      <p>The first screen checks that Claude Code or Codex is ready, and offers to download the speech model. After that, paste a link and press <strong>Find clips</strong>.</p>
+      <div class="shot">[Picture: the first-launch Setup screen with its ticks]</div>
+    </li>
+  </ol>
+
+  <h2>Good to know</h2>
+  <details>
+    <summary>Does it update itself?</summary>
+    <p>Yes. A few seconds after it opens, and every few hours, the app checks for a newer version, downloads it quietly and shows a bar: <strong>Restart to update</strong>. Anything it was making carries on afterwards.</p>
+  </details>
+  <details>
+    <summary>Where do my videos and clips go?</summary>
+    <p>Everything stays on your Mac. Finished clips are saved in <kbd>Movies/Clipkit</kbd> unless you choose another folder in Settings. The only things sent anywhere are the words of the video (to Claude Code or Codex, to pick the clips) and, if you choose it, the sound (to Deepgram, with your own key).</p>
+  </details>
+  <details>
+    <summary>How do I remove it?</summary>
+    <p>Drag the app from Applications to the Bin. Its files (settings and downloaded speech models) are in <kbd>~/Library/Application Support/Clipkit</kbd>; delete that folder too if you want everything gone.</p>
+  </details>
+  <details>
+    <summary>What is inside the app?</summary>
+    <p>Open <strong>Settings → Licences</strong> in the app for the full list of the programs it ships with and their licences.</p>
+  </details>
+
+  <footer>Apple, Mac and macOS are trademarks of Apple Inc. This page is a draft: the name, pictures and download link are placeholders.</footer>
+</main>
+<script>
+  // The product's name and the download link are set here, once; the page reads fine without this script too.
+  var APP = { name: "Clipkit", version: "0.1.0", download: "https://github.com/iam-joey/klipit/releases/latest/download/Clipkit.dmg" };
+  document.title = "Download " + APP.name + " for Mac";
+  document.querySelectorAll(".app-name").forEach(function (el) { el.textContent = APP.name; });
+  document.getElementById("version").textContent = APP.version;
+  document.getElementById("download").href = APP.download;
+</script>
+</body>
+</html>

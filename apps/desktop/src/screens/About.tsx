@@ -1,0 +1,168 @@
+import { useEffect, useRef, useState } from "react";
+import type { About as AboutData, Licences as LicencesData, Problem, UpdateStatus } from "../bridge/types";
+import { useBridge, useEngineEvents } from "../context";
+import { toProblem } from "../lib/problem";
+import { Button, Card, ErrorNotice, PageHeader, ProgressBar, Setting } from "../ui";
+
+/** Where the app's own update stands: asked once, then kept up to date by the engine's `update` events. */
+export function useUpdate() {
+  const bridge = useBridge();
+  const [status, setStatus] = useState<UpdateStatus>({ state: "idle" });
+  useEffect(() => {
+    void bridge.updateStatus().then(setStatus, () => {});
+  }, [bridge]);
+  useEngineEvents((event) => {
+    if (event.type === "update") setStatus(event.status);
+  });
+  return status;
+}
+
+/** Installs the update that is ready and starts the app again. Shown on every screen once an update is ready. */
+export function UpdateBanner() {
+  const bridge = useBridge();
+  const status = useUpdate();
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (status.state !== "ready") return null;
+  async function install() {
+    setBusy(true);
+    try {
+      await bridge.installUpdate();
+    } catch (thrown) {
+      setProblem(toProblem(thrown));
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="update-banner" role="status">
+      <span>
+        <strong>Version {status.version} is ready.</strong> The app restarts to update; anything being made carries on afterwards.
+      </span>
+      <Button variant="primary" busy={busy} onClick={() => void install()}>
+        Restart to update
+      </Button>
+      {problem ? <ErrorNotice problem={problem} /> : null}
+    </div>
+  );
+}
+
+const percent = (done: number, total: number) => Math.floor((done / total) * 100);
+
+function updateLine(status: UpdateStatus): string {
+  switch (status.state) {
+    case "checking":
+      return "Looking for a new version…";
+    case "up_to_date":
+      return "You have the latest version.";
+    case "downloading":
+      return `Downloading version ${status.version}${status.total ? ` (${percent(status.done, status.total)}%)` : ""}…`;
+    case "ready":
+      return `Version ${status.version} is ready to install.`;
+    default:
+      return "The app looks for updates by itself, a little after it opens and every few hours.";
+  }
+}
+
+/** Settings → About: the version, updates, the licences page and the testers' stats. */
+export function AboutCard({ onOpenLicences }: { onOpenLicences: () => void }) {
+  const bridge = useBridge();
+  const status = useUpdate();
+  const [about, setAbout] = useState<AboutData | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const fail = (thrown: unknown) => setProblem(toProblem(thrown));
+
+  useEffect(() => {
+    void bridge.about().then(setAbout, (thrown) => setProblem(toProblem(thrown)));
+    return () => clearTimeout(copiedTimer.current);
+  }, [bridge]);
+
+  async function copyStats() {
+    try {
+      await bridge.copyText(await bridge.statsText());
+      setProblem(null);
+      setCopied(true);
+      clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(false), 2000);
+    } catch (thrown) {
+      fail(thrown);
+    }
+  }
+
+  const checking = status.state === "checking" || status.state === "downloading";
+  return (
+    <Card>
+      <h3 style={{ marginBottom: 10 }}>About</h3>
+      {problem ? <ErrorNotice problem={problem} /> : null}
+      <Setting title={about ? `${about.name} ${about.version}` : "Version"} help={updateLine(status)}>
+        {status.state === "downloading" && status.total ? <ProgressBar value={percent(status.done, status.total)} label="Downloading the update" /> : null}
+        {status.state === "ready" ? (
+          <Button variant="primary" onClick={() => void bridge.installUpdate().catch(fail)}>
+            Restart to update
+          </Button>
+        ) : (
+          <Button busy={checking} onClick={() => void bridge.checkForUpdate().catch(fail)}>
+            Check for updates
+          </Button>
+        )}
+      </Setting>
+      {status.state === "failed" ? <ErrorNotice problem={status.problem} /> : null}
+      <Setting title="Licences" help="Every program inside the app and the licence it comes under.">
+        <Button onClick={onOpenLicences}>Licences…</Button>
+      </Setting>
+      <Setting title="Copy my stats" help="How long each step took and how many clips there were, for testers to paste in a message. Never a video's name or link, or any of its words.">
+        <Button onClick={() => void copyStats()}>{copied ? "Copied" : "Copy my stats"}</Button>
+      </Setting>
+    </Card>
+  );
+}
+
+/** Settings → About → Licences: every program inside the app, from THIRD_PARTY_NOTICES, and the app's version. */
+export function Licences({ onBack }: { onBack: () => void }) {
+  const bridge = useBridge();
+  const [licences, setLicences] = useState<LicencesData | null>(null);
+  const [about, setAbout] = useState<AboutData | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+
+  useEffect(() => {
+    const fail = (thrown: unknown) => setProblem(toProblem(thrown));
+    void bridge.licences().then(setLicences, fail);
+    void bridge.about().then(setAbout, fail);
+  }, [bridge]);
+
+  return (
+    <div className="page">
+      <div className="row spread">
+        <PageHeader title="Licences">{about ? `${about.name} version ${about.version}` : null}</PageHeader>
+        <Button variant="plain" onClick={onBack}>
+          Back to Settings
+        </Button>
+      </div>
+      {problem ? <ErrorNotice problem={problem} /> : null}
+      {licences ? (
+        <>
+          <Card>
+            <p className="muted">{licences.intro}</p>
+            {licences.texts_folder ? (
+              <div style={{ marginTop: 10 }}>
+                <Button onClick={() => void bridge.showInFinder(licences.texts_folder!).catch((thrown) => setProblem(toProblem(thrown)))}>Show the licence texts in Finder</Button>
+              </div>
+            ) : null}
+          </Card>
+          <Card>
+            <ul className="licences">
+              {licences.notices.map((notice) => (
+                <li key={notice.name}>
+                  <strong>{notice.name}</strong>
+                  <div>{notice.licence ? `Licence: ${notice.licence}` : "Licence: see below"}</div>
+                  {notice.details ? <pre className="muted small selectable">{notice.details}</pre> : null}
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </>
+      ) : null}
+    </div>
+  );
+}

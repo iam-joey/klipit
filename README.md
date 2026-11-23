@@ -168,7 +168,7 @@ Node and npm and the Rust toolchain are needed. Once: `cd apps/desktop && npm in
 ```sh
 cd apps/desktop
 npm run tauri:dev      # the app in a window, reloading as the front end changes
-npm run tauri:build    # fetches the bundled programs, builds, and puts an unsigned Clipkit.app and Clipkit.zip in work/app (double-click it; first time: right-click, Open)
+npm run tauri:build    # fetches and signs the bundled programs, builds, and puts Clipkit.dmg (the installer), Clipkit.app, Clipkit.zip and update/ (for the updater) in work/app; see "Installing and updating"
 npm run fetch-tools    # only the bundled programs (tauri:dev and tauri:build run it first; it does nothing for what is already there)
 npm run check:bundle   # [path to Clipkit.app]: runs each bundled program from a bare environment, and compares the caption pixels
                        # (and `Clipkit.app/Contents/MacOS/clipkit-desktop --self-check` says where the app found each program)
@@ -192,10 +192,39 @@ git: `scripts/fetch-tools.mjs` downloads pinned versions (`scripts/tools.json`: 
 | `THIRD_PARTY_NOTICES.txt`, `licenses/` | the licences (FFmpeg is GPL v3, the rest MIT, Unlicense or SIL OFL) and where to get the source | `src-tauri/notices/` |
 
 To update a program, change its version, link and SHA-256 together in `scripts/tools.json` (and `notices/`), then
-`npm run fetch-tools`. The app is about 345 MB (160 MB zipped), mostly the two copies of ffmpeg and Node. It is unsigned:
-the programs inside are signed ad hoc only so that they run on Apple silicon. Phase 13 signs them with a Developer ID
-(Node needs the `allow-jit` entitlement under the hardened runtime), notarises, and sorts out the App Store build, which
-has its own rules about the GPL ffmpeg, and about the app starting other programs.
+`npm run fetch-tools`. The app is about 345 MB (160 MB zipped, a 170 MB .dmg), mostly the two copies of ffmpeg and Node. The front end,
+the engine (with the YuNet face model and the starter sounds built into it), the caption fonts and these programs are all inside it; the
+speech model is not (downloaded on first use).
+
+**Installing and updating (Phase 13).** Apple silicon only for now. Everything is in `apps/desktop/scripts` and `docs/RELEASING.md`
+(what the founder has to buy and set up, and how to publish a version).
+
+- *The build* (`npm run tauri:build`, `scripts/build-app.mjs`): fetches the programs, signs each one inside out (`sign-tools.mjs`),
+  has Tauri build and sign the app and the update archive, makes the .dmg (`make-dmg.mjs`: the window with the app, an arrow and the
+  Applications shortcut, laid out with dmgbuild because Tauri's own step scripts Finder, which needs a person at the Mac), checks the
+  app from a bare environment and puts everything in `work/app` (`finish-app.mjs`). `--out`, `--version` and `--config` change where it
+  goes, the version and the Tauri config (the updater test uses them).
+- *Signing*: ad hoc (runs on any Apple-silicon Mac, but the first open takes "Open Anyway", see `site/download/index.html`) unless
+  `APPLE_SIGNING_IDENTITY` is set; then every program gets the hardened runtime and Apple's timestamp (Node and yt-dlp get the
+  entitlements in `scripts/entitlements-tools.plist`; without them they do not start), the app and .dmg are notarised and stapled when
+  `APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID` (or an API key) are set too. **The real-certificate path is untested: it needs the founder's
+  Apple account.** `--hardened` tries the hardened runtime with an ad hoc signature.
+- *Automatic updates* (`src-tauri/src/updates.rs`, Tauri's updater plugin): a few seconds after opening and every six hours the app reads
+  the feed (`plugins.updater.endpoints`, GitHub Releases' `latest.json`), downloads a newer version quietly, checks its signature against
+  the public key in `tauri.conf.json`, and shows "Restart to update" (Settings → About has "Check for updates"). The private key is
+  `~/.clipkit-secrets/updater.key` (outside the repo; back it up). Nothing is published by the build. `node scripts/test-update.mjs` proves
+  it on this Mac: builds 0.1.0 and 0.1.1, serves 0.1.1 from a local server (a config overlay, never in the shipped app), and watches 0.1.0
+  update itself and restart.
+- *Licences* (Settings → About → Licences): every bundled program and its licence, read from `THIRD_PARTY_NOTICES.txt` in the app
+  (`notices.rs`).
+- *Stats* (`stats.rs`): one line for each finished job in `stats.jsonl` in the home folder (kind, outcome, video length, each step's time,
+  clip and export counts and size, speech source, thinking model; never a name, link or any text). Settings → About → "Copy my stats"
+  puts a plain-text summary on the clipboard for testers. It watches the runner's events from outside (`Collector::observe`).
+- *The download page*: `site/download/index.html`, static, not deployed anywhere.
+- *Clean-Mac test*: `node scripts/clean-mac-test.mjs` installs from the .dmg into a scratch Applications folder and runs the app with a
+  new home, `env -i`, `CLIPKIT_BUNDLED_ONLY=1`: `--self-check`, first launch, and one podcast from link to a finished clip. A real new macOS
+  user account is the better test (a morning step in `docs/RELEASING.md`).
+- `CLIPKIT_NO_UPDATE_CHECK=1` turns the automatic check off.
 
 **The name.** "Clipkit" is a working name. The display name, the bundle id and the folder name (Application Support and
 Movies) are in `app.json` and nowhere else: the engine reads it at compile time (`brand.rs`), the front end through Vite, and

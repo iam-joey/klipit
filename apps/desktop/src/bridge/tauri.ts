@@ -45,6 +45,14 @@ export const tauriBridge: Bridge = {
   setCamera: (key, box) => ask("set_camera", { key, rect: box }),
   exportClips: (key, ids, size) => ask("export_clips", { key, ids, size }),
   transcriptText: (key) => ask("transcript_text", { key }),
+  about: () => ask("about"),
+  licences: () => ask("licences"),
+  statsText: () => ask("stats_text"),
+  clearStats: () => ask("clear_stats"),
+  copyText: (text) => ask("copy_text", { text }),
+  updateStatus: () => ask("update_status"),
+  checkForUpdate: () => ask("check_for_update"),
+  installUpdate: () => ask("install_update"),
   assetUrl: (path) => convertFileSrc(path),
   async chooseFile() {
     const chosen = await open({ multiple: false, title: "Choose a video", filters: [{ name: "Video", extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mp3", "m4a", "wav"] }] });

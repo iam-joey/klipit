@@ -58,6 +58,11 @@ pub fn bundled(name: &str) -> Option<PathBuf> {
     process::find_binary_in(name, &shipped_dirs(TOOLS))
 }
 
+/// A file or folder called `name` directly inside the app's `Resources` folder (such as the licences).
+pub fn shipped_file(name: &str) -> Option<PathBuf> {
+    shipped_dirs("").into_iter().map(|dir| dir.join(name)).find(|path| path.exists())
+}
+
 /// Points a program that opens https links (yt-dlp, and the ffmpeg it runs) at the certificate authorities that ship
 /// with the app. The static ffmpeg looks for them in a folder of the Mac that built it, which no other Mac has.
 pub fn trust_shipped_certificates(command: &mut Command) {

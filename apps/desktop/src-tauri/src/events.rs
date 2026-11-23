@@ -4,6 +4,8 @@ use clipkit_engine::problem::Problem;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+use crate::updates::Status;
+
 /// The name every progress message is sent under.
 pub const CHANNEL: &str = "engine";
 
@@ -13,6 +15,8 @@ pub enum Event {
     /// A speech model is downloading, or has stopped. `state` is `running`, `done`, `paused` or `failed`; a paused or
     /// failed download carries on from `done` bytes when started again.
     Download { id: String, state: &'static str, done: u64, total: u64, problem: Option<Problem> },
+    /// The app's own update: looked for, downloading, ready to install.
+    Update { status: Status },
 }
 
 pub fn send(app: &AppHandle, event: &impl Serialize) {

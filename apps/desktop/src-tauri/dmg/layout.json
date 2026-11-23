@@ -1,0 +1,13 @@
+{
+  "_": "The installer's window, in pixels: its size, and where the app and the Applications shortcut sit. Read by make-dmg.mjs and make-dmg-background.mjs.",
+  "width": 660,
+  "height": 400,
+  "app": [
+    170,
+    200
+  ],
+  "applications": [
+    490,
+    200
+  ]
+}

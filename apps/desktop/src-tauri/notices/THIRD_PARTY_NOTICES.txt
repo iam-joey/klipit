@@ -38,17 +38,24 @@ yt-dlp 2026.10.26 (yt-dlp)
   one it starts from.
 
 Certificate authorities (tools/cacert.pem)
-  Mozilla's list of trusted certificate authorities, as published by curl
-  (https://curl.se/docs/caextract.html). Licence: MPL-2.0. FFmpeg uses it to open
-  https links.
+  Licence: MPL-2.0. Mozilla's list of trusted certificate authorities, as published
+  by curl (https://curl.se/docs/caextract.html). FFmpeg uses it to open https links.
 
 Caption drawing program (captions/)
-  @napi-rs/canvas and Skia: MIT and BSD-3-Clause. https://github.com/Brooooooklyn/canvas
-  Fonts, all under the SIL Open Font Licence 1.1 (captions/fonts/licences):
-  Inter, Nunito Sans, League Gothic and Gelasio.
+  Licence: MIT and BSD-3-Clause (@napi-rs/canvas and Skia).
+  https://github.com/Brooooooklyn/canvas
+
+Caption fonts (captions/fonts)
+  Licence: SIL Open Font Licence 1.1. Inter, Nunito Sans, League Gothic and Gelasio.
+  The licence of each is in captions/fonts/licences.
 
 YuNet face model (built into the program)
-  MIT, from OpenCV Zoo. https://github.com/opencv/opencv_zoo
+  Licence: MIT. From OpenCV Zoo. https://github.com/opencv/opencv_zoo
 
-Clipkit's own program is built with Tauri (MIT and Apache-2.0) and many Rust
-libraries under the MIT, Apache-2.0 and similar licences.
+Starter sound effects (built into the program)
+  Licence: none needed. The seven sounds are made by code (sounds/make_sfx.py), not
+  recorded or taken from anywhere.
+
+Clipkit's own program and its libraries
+  Licence: MIT and Apache-2.0 (Tauri) and many Rust libraries under the MIT,
+  Apache-2.0 and similar licences.

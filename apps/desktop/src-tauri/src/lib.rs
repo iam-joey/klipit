@@ -4,12 +4,14 @@
 //! everything that takes time, a download or a video, runs on its own thread and reports back with events (`events.rs`).
 //! All of the work is the engine's (`clipkit_engine`), which knows nothing about the window.
 
+mod about;
 mod commands;
 mod events;
 mod jobs;
 mod menu;
 mod notify;
 mod probe;
+mod updates;
 
 use tauri::Manager;
 
@@ -17,7 +19,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(jobs::Jobs::default())
+        .manage(updates::Updates::default())
         .setup(|app| {
             // The folders the app keeps its files in: settings, speech models, each video's work folder.
             clipkit_engine::paths::ensure_folders()?;
@@ -25,16 +29,28 @@ pub fn run() {
             app.asset_protocol_scope().allow_directory(clipkit_engine::paths::videos_dir(), true)?;
             // The runner takes up again whatever was running when the app was last closed.
             let handle = app.handle().clone();
+            let stats = clipkit_engine::stats::Collector::new(&app.package_info().version.to_string());
             app.manage(clipkit_engine::runner::Runner::start(move |event| {
                 events::send(&handle, &event);
                 notify::ready(&handle, &event);
+                // Last: writing the log of a finished job must not hold up telling the window it is done.
+                stats.observe(&event);
             })?);
             menu::install(app.handle())?;
             probe::start(app.handle());
+            updates::start(app.handle());
             Ok(())
         })
         .on_menu_event(menu::on_event)
         .invoke_handler(tauri::generate_handler![
+            about::about,
+            about::licences,
+            about::stats_text,
+            about::copy_text,
+            about::clear_stats,
+            about::update_status,
+            about::check_for_update,
+            about::install_update,
             commands::app_info,
             commands::get_settings,
             commands::save_settings,

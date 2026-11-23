@@ -10,7 +10,7 @@ const HOME: &str = "open-home";
 
 pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let name = brand::name();
-    let about = AboutMetadataBuilder::new().name(Some(name)).version(Some(env!("CARGO_PKG_VERSION"))).build();
+    let about = AboutMetadataBuilder::new().name(Some(name)).version(Some(&app.package_info().version.to_string())).build();
     let settings = MenuItemBuilder::with_id(SETTINGS, "Settings…").accelerator("CmdOrCtrl+,").build(app)?;
     let home = MenuItemBuilder::with_id(HOME, "Home").accelerator("CmdOrCtrl+1").build(app)?;
     let library = MenuItemBuilder::with_id(LIBRARY, "Library").accelerator("CmdOrCtrl+2").build(app)?;

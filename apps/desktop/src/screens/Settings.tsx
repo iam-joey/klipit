@@ -4,6 +4,7 @@ import { useBridge, useSpeechSources } from "../context";
 import { toProblem } from "../lib/problem";
 import { SwearSelect } from "../lib/swears";
 import { Button, Card, ErrorNotice, PageHeader, Setting, Switch } from "../ui";
+import { AboutCard, Licences } from "./About";
 
 /** Keeps the settings, saving each change at once (a slider waits a moment for the person to let go). */
 function useSettings(setProblem: (problem: Problem | null) => void) {
@@ -78,6 +79,7 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
   const { sources } = useSpeechSources();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [thinking, setThinking] = useState<Thinking | null>(null);
+  const [licences, setLicences] = useState(false);
 
   useEffect(() => {
     const fail = (thrown: unknown) => setProblem(toProblem(thrown));
@@ -85,6 +87,7 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
     void bridge.checkThinking(false).then(setThinking, fail);
   }, [bridge]);
 
+  if (licences) return <Licences onBack={() => setLicences(false)} />;
   if (!settings || !info) return <div className="page">{problem ? <ErrorNotice problem={problem} /> : null}</div>;
 
   const exportFolder = settings.export_folder ?? info.default_export_folder;
@@ -185,6 +188,8 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
           <Button onClick={onOpenSetup}>Open setup</Button>
         </Setting>
       </Card>
+
+      <AboutCard onOpenLicences={() => setLicences(true)} />
     </div>
   );
 }
