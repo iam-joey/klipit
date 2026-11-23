@@ -9,3 +9,5 @@ runs/
 *.mp4
 *.wav
 !sounds/sfx/*.wav
+apps/desktop/src-tauri/resources/
+apps/desktop/.tools-cache/

@@ -56,23 +56,6 @@ pub fn find_binary(name: &str) -> Option<PathBuf> {
     find_binary_in(name, &search_dirs())
 }
 
-/// Where programs that ship inside the app are: next to the program that is running, in the app's
-/// `Resources` folder beside it, and in the folder Clipkit keeps the programs it manages itself.
-fn bundled_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(here) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
-        dirs.push(here.join("../Resources"));
-        dirs.push(here);
-    }
-    dirs.push(paths::tools_dir());
-    dirs
-}
-
-/// A program the app ships with when it ships with one (see [`bundled_dirs`]), else the one on this Mac.
-pub fn find_shipped_binary(name: &str) -> Option<PathBuf> {
-    find_binary_in(name, &bundled_dirs()).or_else(|| find_binary(name))
-}
-
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata()

@@ -24,3 +24,4 @@ pub mod settings;
 pub mod setup;
 pub mod sounds;
 pub mod speech;
+pub mod tools;

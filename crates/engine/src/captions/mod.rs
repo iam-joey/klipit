@@ -16,6 +16,7 @@ use serde::Deserialize;
 use crate::clips::{self, ClipFile};
 use crate::problem::{Code, Problem};
 use crate::process;
+use crate::tools;
 
 /// The folder of a video's work folder that holds the caption pictures, one folder for each clip.
 pub const CAPTIONS_FOLDER: &str = "captions";
@@ -50,11 +51,6 @@ pub struct Done {
     pub ms: u64,
 }
 
-/// Where the caption program is: `CLIPKIT_CAPTIONS` when set, otherwise the package next to the engine's sources.
-pub fn program_dir() -> PathBuf {
-    std::env::var_os("CLIPKIT_CAPTIONS").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/captions"))
-}
-
 /// The clip files of `folder` drawn into its captions folder. `on_done` hears of each clip as it is finished.
 pub fn run(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, on_done: &mut dyn FnMut(&Done)) -> Result<Vec<Done>> {
     for file in files {
@@ -64,13 +60,12 @@ pub fn run(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, on_
         }
         replace_placeholder(file, clip, options.content_type)?;
     }
-    let dir = program_dir();
-    if !dir.join("node_modules").is_dir() {
-        return Err(Problem::new(Code::NotInstalled, "The program that draws captions is not set up yet.").fix(format!("Run `npm install` in {}.", dir.display())).about("captions").into());
-    }
-    let node = process::find_binary("node").ok_or_else(|| Problem::not_installed("Node.js", "node"))?;
+    let missing = || Problem::new(Code::NotInstalled, "The program that draws captions is not set up yet.").fix("Reinstall Clipkit. (In development: run `npm install` in packages/captions.)").about("captions");
+    let dir = tools::captions_dir().filter(|dir| dir.join("node_modules").is_dir()).ok_or_else(missing)?;
+    let script = tools::captions_script(&dir).ok_or_else(missing)?;
+    let node = tools::find("node").ok_or_else(|| Problem::not_installed("Node.js", "node"))?;
     let mut command = Command::new(node);
-    command.arg(dir.join("src/cli.ts")).arg("--out").arg(folder.join(CAPTIONS_FOLDER));
+    command.arg(script).arg("--out").arg(folder.join(CAPTIONS_FOLDER));
     if let Some(style) = options.style {
         command.args(["--style", style]);
     }

@@ -19,6 +19,7 @@ use crate::layouts::slot;
 use crate::picks;
 use crate::problem::{Code, Problem};
 use crate::speech;
+use crate::tools;
 
 /// What "Show more clips" adds each time.
 pub const MORE_CLIPS: usize = 5;
@@ -74,7 +75,7 @@ pub fn style_choices(home: &Path) -> Vec<Choice> {
             .filter_map(|entry| entry.path().file_stem().map(|stem| stem.to_string_lossy().into_owned()))
             .collect()
     };
-    let mut all = json_only(captions::program_dir().join("styles"));
+    let mut all = tools::captions_dir().map(|dir| json_only(dir.join("styles"))).unwrap_or_default();
     all.extend(json_only(home.join(captions::STYLES_FOLDER)));
     // The kinds of video's own styles first, then the rest by name.
     all.sort_by_key(|name| (!["speaker_colour", "bold"].contains(&name.as_str()), name.clone()));

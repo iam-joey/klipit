@@ -1,0 +1,146 @@
+//! Where the programs Clipkit runs itself are found: the one place that knows.
+//!
+//! The app is self-contained: Node (which draws captions), ffmpeg, ffprobe, whisper-cli and yt-dlp all ship inside
+//! it, in `Contents/Resources/tools`, and the caption drawing program in `Contents/Resources/captions`. Each is
+//! looked for in this order:
+//!
+//! 1. the app's own `Resources` folder: next to the running program (`../Resources`), or the folder in
+//!    `CLIPKIT_RESOURCES` when that is set. A development build (not a release one) also knows the folder
+//!    `apps/desktop/src-tauri/resources` in this repository, which `npm run fetch-tools` fills;
+//! 2. the `tools` folder in Clipkit's home folder (where the managed copy of yt-dlp lives);
+//! 3. the programs installed on this Mac (the development command line, with `brew install ffmpeg whisper-cpp`),
+//!    unless `CLIPKIT_BUNDLED_ONLY` is set, which turns this step off to prove nothing depends on the Mac.
+//!
+//! Programs that are not Clipkit's own (Claude Code, Codex) are not found here: see [`crate::process::find_binary`].
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use crate::paths;
+use crate::process;
+
+/// The folder inside `Resources` that holds the programs.
+const TOOLS: &str = "tools";
+/// The folder inside `Resources` that holds the caption drawing program, with its fonts and styles.
+const CAPTIONS: &str = "captions";
+
+/// True when the Mac's own programs must not be used: only what ships with the app, and what Clipkit keeps in its
+/// own folders. Set `CLIPKIT_BUNDLED_ONLY=1` to test that the app really is self-contained.
+fn bundled_only() -> bool {
+    std::env::var_os("CLIPKIT_BUNDLED_ONLY").is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+/// The folder `sub` of each of the app's `Resources` folders that exists, best first.
+fn shipped_dirs(sub: &str) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("CLIPKIT_RESOURCES").map(PathBuf::from).into_iter().collect();
+    if let Some(here) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+        dirs.push(here.join("../Resources"));
+    }
+    #[cfg(debug_assertions)]
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/resources"));
+    dirs.into_iter().map(|dir| dir.join(sub)).filter(|dir| dir.is_dir()).collect()
+}
+
+/// The program called `name` (`node`, `ffmpeg`, `ffprobe`, `whisper-cli` or `yt-dlp`), in the order above.
+pub fn find(name: &str) -> Option<PathBuf> {
+    let mut dirs = shipped_dirs(TOOLS);
+    dirs.push(paths::tools_dir());
+    lookup(name, &dirs, !bundled_only())
+}
+
+fn lookup(name: &str, dirs: &[PathBuf], system_too: bool) -> Option<PathBuf> {
+    process::find_binary_in(name, dirs).or_else(|| system_too.then(|| process::find_binary(name)).flatten())
+}
+
+/// The copy of `name` that ships inside the app, if this is the app (or a development build with the tools fetched).
+pub fn bundled(name: &str) -> Option<PathBuf> {
+    process::find_binary_in(name, &shipped_dirs(TOOLS))
+}
+
+/// Points a program that opens https links (yt-dlp, and the ffmpeg it runs) at the certificate authorities that ship
+/// with the app. The static ffmpeg looks for them in a folder of the Mac that built it, which no other Mac has.
+pub fn trust_shipped_certificates(command: &mut Command) {
+    if let Some(file) = shipped_dirs(TOOLS).into_iter().map(|dir| dir.join("cacert.pem")).find(|file| file.is_file()) {
+        command.env("SSL_CERT_FILE", file);
+    }
+}
+
+/// The caption drawing program's folder, with its `src` script, `fonts` and `styles`: `CLIPKIT_CAPTIONS` when set,
+/// else the copy inside the app, else (a development build only) the package in this repository.
+pub fn captions_dir() -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("CLIPKIT_CAPTIONS").map(PathBuf::from).into_iter().collect();
+    if dirs.is_empty() {
+        dirs = shipped_dirs(CAPTIONS);
+        #[cfg(debug_assertions)]
+        dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/captions"));
+    }
+    dirs.into_iter().find(|dir| captions_script(dir).is_some())
+}
+
+/// The script in a caption program's folder: the app ships one bundled file; a development checkout has the TypeScript.
+pub fn captions_script(dir: &Path) -> Option<PathBuf> {
+    ["src/cli.mjs", "src/cli.ts"].map(|name| dir.join(name)).into_iter().find(|path| path.is_file())
+}
+
+/// Prints where each program is found and that it starts, for `clipkit-desktop --self-check`: how a Mac with
+/// nothing installed is shown to work. Returns the exit code, 0 when every program was found and ran.
+pub fn self_check() -> i32 {
+    let mut failed = false;
+    for (name, args) in [("node", "--version"), ("ffmpeg", "-version"), ("ffprobe", "-version"), ("whisper-cli", "--help"), ("yt-dlp", "--version")] {
+        let found = find(name);
+        let is_app = found.is_some() && found == bundled(name);
+        let ran = found.as_ref().and_then(|program| process::run(Command::new(program).arg(args), None, Duration::from_secs(60)).ok()).filter(|out| out.success);
+        let first_line = ran.as_ref().and_then(|out| out.stdout.lines().chain(out.stderr.lines()).next()).unwrap_or_default();
+        let place = match (&found, is_app) {
+            (None, _) => "NOT FOUND",
+            (_, false) => "NOT the app's",
+            _ => "app",
+        };
+        println!("{name:12} {place:14} {} {first_line}", found.map(|path| path.display().to_string()).unwrap_or_default());
+        failed |= ran.is_none() || !is_app;
+    }
+    let captions = captions_dir();
+    println!("{:12} {:14} {}", "captions", if captions.is_some() { "app" } else { "NOT FOUND" }, captions.as_ref().map(|dir| dir.display().to_string()).unwrap_or_default());
+    println!("system programs: {}", if bundled_only() { "switched off (CLIPKIT_BUNDLED_ONLY)" } else { "allowed" });
+    i32::from(failed || captions.is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::process::scratch;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn tool_in(dir: &Path, name: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(name), "#!/bin/sh\n").unwrap();
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn looks_in_the_apps_folders_in_order_and_then_on_the_mac() {
+        let (first, second) = (scratch("tools-first"), scratch("tools-second"));
+        tool_in(&first, "thing");
+        tool_in(&second, "thing");
+        tool_in(&second, "managed");
+        let dirs = [first.clone(), second.clone()];
+        assert_eq!(lookup("thing", &dirs, true), Some(first.join("thing")));
+        assert_eq!(lookup("managed", &dirs, false), Some(second.join("managed")));
+        // `env` is on every Mac, but is not Clipkit's own.
+        assert!(lookup("env", &dirs, true).is_some());
+        assert_eq!(lookup("env", &dirs, false), None);
+    }
+
+    #[test]
+    fn the_caption_program_is_found_by_its_script() {
+        let dir = scratch("tools-captions");
+        assert_eq!(captions_script(&dir), None);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/cli.ts"), "").unwrap();
+        assert_eq!(captions_script(&dir), Some(dir.join("src/cli.ts")));
+        fs::write(dir.join("src/cli.mjs"), "").unwrap();
+        assert_eq!(captions_script(&dir), Some(dir.join("src/cli.mjs")));
+    }
+}

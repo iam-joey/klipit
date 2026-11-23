@@ -1,0 +1,36 @@
+{
+  "_": "The programs that ship inside the app, pinned. `node scripts/fetch-tools.mjs` downloads each, checks its SHA-256 and puts it in src-tauri/resources/tools. To move to a newer one, change the version, the link and the SHA-256 together, and the version in notices/THIRD_PARTY_NOTICES.txt.",
+  "node": {
+    "version": "26.13.1",
+    "url": "https://nodejs.org/dist/v26.13.1/node-v26.13.1-darwin-arm64.tar.gz",
+    "sha256": "aec2514ea1ceb2ba52455e9ec65986f6749a06dd759e5db2a72e6889668c9735"
+  },
+  "ffmpeg": {
+    "version": "9.1",
+    "_": "A static GPL build with libx264 and VideoToolbox, by Martin Riedl (https://ffmpeg.martin-riedl.de). ffprobe is from the same build.",
+    "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+    "sha256": "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+    "ffprobeUrl": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip",
+    "ffprobeSha256": "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd",
+    "licenceUrl": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.1/COPYING.GPLv3",
+    "licenceSha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+  },
+  "whisper": {
+    "version": "1.9.5",
+    "_": "whisper.cpp publishes no Mac program, so it is built from this source (static, with Metal in it). Needs cmake and the Xcode command line tools on the Mac that builds Clipkit.",
+    "url": "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.5.tar.gz",
+    "sha256": "ff1a9053feb509ff9d7729703355541ae9690073a6b1c40eb692c962e0dc1720"
+  },
+  "ytdlp": {
+    "version": "2026.10.26",
+    "_": "The standalone Mac program (no Python). The copy in Clipkit's own tools folder is refreshed daily and wins when it is newer.",
+    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp_macos",
+    "sha256": "0f922c15ccc0b83eefa1c8bc9104e434318c4bf16e408e1ee93b7745a6efe0aa"
+  },
+  "cacert": {
+    "version": "2026-11-05",
+    "_": "Mozilla's list of trusted certificate authorities, as curl publishes it. The static ffmpeg looks for one in a folder of the Mac that built it, so without this it cannot open any https link (yt-dlp has ffmpeg download the parts of a video); the engine points it here with SSL_CERT_FILE.",
+    "url": "https://curl.se/ca/cacert-2026-11-05.pem",
+    "sha256": "427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285"
+  }
+}

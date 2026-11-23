@@ -1,7 +1,7 @@
 //! Downloading from links with yt-dlp.
 //!
-//! Clipkit keeps its own copy of yt-dlp in its tools folder and refreshes it
-//! once a day, because video sites change often and an old copy stops working.
+//! Clipkit keeps its own copy of yt-dlp in its tools folder, starting from the one that ships inside the app,
+//! and refreshes it once a day, because video sites change often and an old copy stops working.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,6 +14,7 @@ use super::{age_restricted, blocked, download_failed, fnv1a, link_key, media, no
 use crate::problem::Problem;
 use crate::{download, paths};
 use crate::process::{run, run_streaming, Output};
+use crate::tools;
 
 const DOWNLOAD_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos";
 const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
@@ -159,26 +160,70 @@ pub fn details_file(url: &str) -> PathBuf {
 fn base_command() -> Result<Command> {
     let mut command = Command::new(binary()?);
     command.arg("--no-playlist");
+    tools::trust_shipped_certificates(&mut command);
     if let Some(folder) = media::tool("ffmpeg")?.parent() {
         command.arg("--ffmpeg-location").arg(folder);
+    }
+    // YouTube hides its video links behind a small program that has to be run. yt-dlp runs it with Node, and
+    // without one some formats are missing. The Node that ships inside the app does it.
+    if let Some(node) = tools::find("node") {
+        command.arg("--js-runtimes").arg(format!("node:{}", node.display()));
     }
     Ok(command)
 }
 
-/// Clipkit's copy of yt-dlp: downloaded on first use, refreshed once a day.
+/// Clipkit's copy of yt-dlp, in its tools folder. It starts as the copy that ships inside the app (downloaded
+/// instead when there is none, as in a development build) and is refreshed once a day, since sites change often
+/// and an old copy stops working. When the app itself is newer than the copy kept here, the app's wins.
 fn binary() -> Result<PathBuf> {
     let folder = paths::tools_dir();
     let path = folder.join("yt-dlp");
     let stamp = folder.join("yt-dlp.checked");
     if !path.is_file() {
-        install(DOWNLOAD_URL, &path).context("could not download yt-dlp")?;
+        match tools::bundled("yt-dlp") {
+            Some(shipped) => place(&shipped, &path).context("could not set up yt-dlp")?,
+            None => install(DOWNLOAD_URL, &path).context("could not download yt-dlp")?,
+        }
         let _ = std::fs::write(&stamp, "");
     } else if age(&stamp).is_none_or(|age| age > REFRESH_EVERY) {
         // A failed refresh is not fatal: the copy already here may still work.
         let _ = run(Command::new(&path).arg("-U"), None, Duration::from_secs(300));
+        if let Some(shipped) = tools::bundled("yt-dlp").filter(|shipped| newer(&version_of(shipped), &version_of(&path))) {
+            place(&shipped, &path).context("could not set up yt-dlp")?;
+        }
         let _ = std::fs::write(&stamp, "");
     }
     Ok(path)
+}
+
+/// The version of a yt-dlp, such as "2026.10.26": what its `.version` file next to it says, else what it says itself.
+fn version_of(program: &Path) -> String {
+    let saved = std::fs::read_to_string(program.with_extension("version")).ok().map(|text| text.trim().to_string());
+    saved.filter(|version| !version.is_empty()).or_else(|| run(Command::new(program).arg("--version"), None, Duration::from_secs(60)).ok().filter(|out| out.success).map(|out| out.stdout.trim().to_string())).unwrap_or_default()
+}
+
+/// Is version `a` later than `b`? Versions are dates ("2026.10.26", sometimes with a build number after).
+fn newer(a: &str, b: &str) -> bool {
+    let parts = |version: &str| version.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    !a.is_empty() && parts(a) > parts(b)
+}
+
+/// Copies the program that ships with the app to `dest`.
+fn place(from: &Path, dest: &Path) -> Result<()> {
+    if let Some(folder) = dest.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let fresh = dest.with_extension("new");
+    std::fs::copy(from, &fresh)?;
+    publish(&fresh, dest)
+}
+
+/// Makes a whole program runnable and gives it its real name.
+fn publish(fresh: &Path, dest: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(fresh, std::fs::Permissions::from_mode(0o755))?;
+    std::fs::rename(fresh, dest)?;
+    Ok(())
 }
 
 fn age(path: &Path) -> Option<Duration> {
@@ -187,15 +232,12 @@ fn age(path: &Path) -> Option<Duration> {
 
 /// Downloads a program to `dest` and makes it runnable.
 fn install(url: &str, dest: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     // It only takes its real name once it is whole and runnable.
     let fresh = dest.with_extension("new");
     // Never carried on from an earlier attempt: the latest release may have changed since.
     let _ = std::fs::remove_file(paths::partial(&fresh));
     download::to_file(url, "GitHub", &fresh, &mut |_, _| {})?;
-    std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755))?;
-    std::fs::rename(&fresh, dest)?;
-    Ok(())
+    publish(&fresh, dest)
 }
 
 /// Turns yt-dlp's description of a video into ours.
@@ -287,6 +329,15 @@ fn site_name(error: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compares_versions_by_date() {
+        assert!(newer("2026.11.01", "2026.10.26"));
+        assert!(newer("2026.10.26.232815", "2026.10.26"));
+        assert!(!newer("2026.10.26", "2026.10.26"));
+        assert!(!newer("2025.12.31", "2026.01.02"));
+        assert!(!newer("", "2026.10.26"));
+    }
 
     #[test]
     fn a_picture_taller_than_1080_is_not_asked_for_in_h264() {

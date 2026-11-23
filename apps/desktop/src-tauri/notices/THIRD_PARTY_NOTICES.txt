@@ -1,0 +1,54 @@
+THIRD-PARTY NOTICES
+===================
+
+Clipkit ships with the programs below inside the app (Contents/Resources/tools and
+Contents/Resources/captions) so that nothing has to be installed on the Mac. Clipkit
+runs each of them as a separate program; it is not linked with any of them. Their
+licence texts are in Contents/Resources/licenses.
+
+FFmpeg 9.1 (ffmpeg and ffprobe)
+  Licence: GNU General Public Licence, version 3 (this is a GPL build, with
+  libx264, libx265 and other GPL parts). Licence text: licenses/ffmpeg-COPYING.GPLv3.txt
+  Build: static macOS arm64 build by Martin Riedl, https://ffmpeg.martin-riedl.de
+  (release 9.1). The full list of what is inside and how it was built is printed by
+  `ffmpeg -version` and `ffmpeg -buildconf`.
+  Source code: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+  x264 source: https://code.videolan.org/videolan/x264
+  The build scripts and the sources of the other libraries are linked from
+  https://ffmpeg.martin-riedl.de. If you cannot get any of the source from those
+  places, write to the address given with Clipkit and a copy will be sent to you.
+  FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
+
+whisper.cpp 1.9.5 and ggml (whisper-cli)
+  Licence: MIT. Copyright (c) 2023-2026 The ggml authors. licenses/whisper.cpp-LICENSE.txt
+  Source: https://github.com/ggml-org/whisper.cpp
+  The speech model is not part of Clipkit: it is downloaded on first use.
+
+Node.js 26.13.1 (node)
+  Licence: MIT, with the licences of the libraries inside it (V8, OpenSSL, ICU and
+  others). licenses/node-LICENSE.txt
+  Source: https://github.com/nodejs/node
+  Used to run the caption drawing program, which is bundled with its fonts.
+
+yt-dlp 2026.10.26 (yt-dlp)
+  Licence: The Unlicense (public domain). The standalone program also contains
+  Python and its libraries (PSF licence and others).
+  Source: https://github.com/yt-dlp/yt-dlp
+  Clipkit keeps its own copy of yt-dlp up to date; the one inside the app is the
+  one it starts from.
+
+Certificate authorities (tools/cacert.pem)
+  Mozilla's list of trusted certificate authorities, as published by curl
+  (https://curl.se/docs/caextract.html). Licence: MPL-2.0. FFmpeg uses it to open
+  https links.
+
+Caption drawing program (captions/)
+  @napi-rs/canvas and Skia: MIT and BSD-3-Clause. https://github.com/Brooooooklyn/canvas
+  Fonts, all under the SIL Open Font Licence 1.1 (captions/fonts/licences):
+  Inter, Nunito Sans, League Gothic and Gelasio.
+
+YuNet face model (built into the program)
+  MIT, from OpenCV Zoo. https://github.com/opencv/opencv_zoo
+
+Clipkit's own program is built with Tauri (MIT and Apache-2.0) and many Rust
+libraries under the MIT, Apache-2.0 and similar licences.

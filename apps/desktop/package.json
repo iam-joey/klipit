@@ -11,8 +11,10 @@
     "check": "tsc --noEmit",
     "test": "vitest run",
     "tauri": "node scripts/sync-name.mjs && tauri",
-    "tauri:dev": "npm run tauri -- dev",
-    "tauri:build": "npm run tauri -- build --bundles app"
+    "tauri:dev": "npm run fetch-tools && npm run tauri -- dev",
+    "tauri:build": "npm run fetch-tools && npm run tauri -- build --bundles app --config src-tauri/tauri.bundle.conf.json && node scripts/finish-app.mjs",
+    "fetch-tools": "node scripts/fetch-tools.mjs && node scripts/bundle-captions.mjs",
+    "check:bundle": "node scripts/check-bundle.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.10.1",
@@ -28,6 +30,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.1.0",
+    "esbuild": "^0.25.12",
     "jsdom": "^27.0.0",
     "typescript": "^5.9.3",
     "vite": "^7.2.0",

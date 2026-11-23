@@ -11,7 +11,8 @@ use super::models::ModelSpec;
 use super::{longest_word, ms, plain, Heard, SpeechModel, Word};
 use crate::paths;
 use crate::problem::{Code, Problem};
-use crate::process::{find_binary, run, run_streaming_stderr};
+use crate::process::{run, run_streaming_stderr};
+use crate::tools;
 
 /// Whisper writes in the style of the text it is shown first. Shown this, it
 /// keeps full stops, commas and capitals; shown nothing, it often drops them.
@@ -60,7 +61,7 @@ impl WhisperCpp {
         if !self.spec.installed() {
             return Err(Problem::not_downloaded(self.spec.label, self.spec.id).into());
         }
-        let program = find_binary(PROGRAM).ok_or_else(|| Problem::not_installed(&format!("The speech program ({PROGRAM})"), PROGRAM))?;
+        let program = tools::find(PROGRAM).ok_or_else(|| Problem::not_installed(&format!("The speech program ({PROGRAM})"), PROGRAM))?;
         let mut command = Command::new(program);
         command.arg("--model").arg(self.spec.path()).arg("--file").arg(audio);
         Ok(command)

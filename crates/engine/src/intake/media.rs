@@ -9,7 +9,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 
 use crate::problem::{Code, Problem};
-use crate::process::{find_shipped_binary, run, run_bytes};
+use crate::process::{run, run_bytes};
+use crate::tools;
 
 /// What ffprobe says about a media file.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,9 +25,9 @@ pub struct Probe {
     pub audio_start: f64,
 }
 
-/// ffmpeg and ffprobe are found here and nowhere else: the copy that ships with the app first, then the one on this Mac.
+/// ffmpeg and ffprobe: the copy that ships with the app first (see [`tools`]).
 pub fn tool(name: &str) -> Result<PathBuf> {
-    find_shipped_binary(name).ok_or_else(|| Problem::not_installed(name, name).into())
+    tools::find(name).ok_or_else(|| Problem::not_installed(name, name).into())
 }
 
 pub fn probe(path: &Path) -> Result<Probe> {

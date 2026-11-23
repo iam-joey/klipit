@@ -38,10 +38,12 @@ cargo build --release
 ./target/release/clipkit transcribe <link or file> --model deepgram
 ```
 
-For now the engine uses programs already on the Mac: `ffmpeg`, and `whisper-cli`
-for speech (`brew install ffmpeg whisper-cpp`). The app will ship its own copies: ffmpeg and ffprobe are looked
-for in one place (`intake::media::tool`), first where the app ships them (next to the program, in the app's
-`Resources` folder, or `tools` in `CLIPKIT_HOME`), then on the Mac.
+The app is self-contained: ffmpeg, ffprobe, whisper-cli, yt-dlp and the Node that draws captions all ship inside it (see
+"The app" below). The engine finds each in one place (`crates/engine/src/tools.rs`): the app's `Resources` folder first
+(next to the running program, or the folder in `CLIPKIT_RESOURCES`), then `tools` in `CLIPKIT_HOME` (where the managed copy
+of yt-dlp lives), then the programs on the Mac, so the plain `clipkit` command in development still works with
+`brew install ffmpeg whisper-cpp` (and a debug build also knows the folder `npm run fetch-tools` fills).
+`CLIPKIT_BUNDLED_ONLY=1` turns that last step off, to prove that nothing depends on what is installed on the Mac.
 Cloud speech (Deepgram) is optional and uses your own key, kept in the Mac's Keychain.
 Set `CLIPKIT_HOME` to keep its files somewhere other than
 `~/Library/Application Support/Clipkit`.
@@ -81,8 +83,8 @@ videos' hand-measured boxes and speakers (needs them in `CLIPKIT_HOME`).
 list of when each is on screen, into the video's `captions/<clip>` folder. `clips` starts a podcast clip in
 `speaker_colour` and a gaming clip in `bold`; `--style` draws every clip in another style. The drawing is
 the TypeScript library in `packages/captions`, which the editor's live preview will use too; run `npm install`
-there once, and the engine runs it with Node (`brew install node`). `CLIPKIT_CAPTIONS` points the engine at
-another copy of it. Your own styles go in `caption-styles` in `CLIPKIT_HOME`, one JSON file each (see
+there once; the app runs it with its own Node, bundled into one script (see "What is bundled"), and a development build
+runs the sources with the Node on the Mac. `CLIPKIT_CAPTIONS` points the engine at another copy of it. Your own styles go in `caption-styles` in `CLIPKIT_HOME`, one JSON file each (see
 `packages/captions/README.md`). Layouts have to be planned first: the title and captions go in the safe zones
 `layouts` wrote.
 
@@ -166,10 +168,34 @@ Node and npm and the Rust toolchain are needed. Once: `cd apps/desktop && npm in
 ```sh
 cd apps/desktop
 npm run tauri:dev      # the app in a window, reloading as the front end changes
-npm run tauri:build    # an unsigned Clipkit.app in target/release/bundle/macos/ (double-click it; first time: right-click, Open)
+npm run tauri:build    # fetches the bundled programs, builds, and puts an unsigned Clipkit.app and Clipkit.zip in work/app (double-click it; first time: right-click, Open)
+npm run fetch-tools    # only the bundled programs (tauri:dev and tauri:build run it first; it does nothing for what is already there)
+npm run check:bundle   # [path to Clipkit.app]: runs each bundled program from a bare environment, and compares the caption pixels
+                       # (and `Clipkit.app/Contents/MacOS/clipkit-desktop --self-check` says where the app found each program)
 npm run dev:web        # just the front end in a browser, on the mock engine: ?scenario=fresh|signed_out|at_limit|none|key_saved|downloading|paused|failed|ready&screen=setup|library|settings
 npm test               # the front end's tests
 ```
+
+**What is bundled.** A fresh Mac with Apple silicon needs nothing installed but Claude Code or Codex. The programs are not in
+git: `scripts/fetch-tools.mjs` downloads pinned versions (`scripts/tools.json`: version, link and SHA-256 of each) into
+`src-tauri/resources` (gitignored), makes them executable and signs them ad hoc (`codesign -s -`), and
+`scripts/bundle-captions.mjs` makes the caption program. `tauri.bundle.conf.json` (used only by `tauri:build`, so
+`cargo test` needs none of it) puts them in the app's `Contents/Resources`:
+
+| Where in `Resources` | What | How |
+|---|---|---|
+| `tools/node` | Node 26.13.1 (arm64), runs the caption program | nodejs.org's own build, local symbols stripped |
+| `captions/` | the caption program: `src/cli.mjs` (the TypeScript, bundled by esbuild into one file), `fonts`, `styles`, and `node_modules/@napi-rs/canvas*` (the drawing library and its `.node` file) | same pixels as development: `check:bundle` compares them |
+| `tools/ffmpeg`, `tools/ffprobe` | FFmpeg 9.1, a static GPL build with libx264 and VideoToolbox | Martin Riedl's build (ffmpeg.martin-riedl.de); VideoToolbox is what the previews use, x264 the finished videos |
+| `tools/whisper-cli` | whisper.cpp 1.9.5, static, Metal shaders inside | built from the pinned source by `fetch-tools` (whisper.cpp publishes no Mac program), so the Mac that builds Clipkit needs `brew install cmake` and the Xcode command line tools. The speech model is not bundled: it is downloaded on first use |
+| `tools/yt-dlp` | yt-dlp 2026.10.26, the standalone Mac program (no Python) | on first use it is copied into `CLIPKIT_HOME/tools` and refreshed daily there; a newer app replaces an older kept copy. It is given the bundled ffmpeg (`--ffmpeg-location`) and the bundled Node (`--js-runtimes`, which YouTube needs for its video links) |
+| `THIRD_PARTY_NOTICES.txt`, `licenses/` | the licences (FFmpeg is GPL v3, the rest MIT, Unlicense or SIL OFL) and where to get the source | `src-tauri/notices/` |
+
+To update a program, change its version, link and SHA-256 together in `scripts/tools.json` (and `notices/`), then
+`npm run fetch-tools`. The app is about 345 MB (160 MB zipped), mostly the two copies of ffmpeg and Node. It is unsigned:
+the programs inside are signed ad hoc only so that they run on Apple silicon. Phase 13 signs them with a Developer ID
+(Node needs the `allow-jit` entitlement under the hardened runtime), notarises, and sorts out the App Store build, which
+has its own rules about the GPL ffmpeg, and about the app starting other programs.
 
 **The name.** "Clipkit" is a working name. The display name, the bundle id and the folder name (Application Support and
 Movies) are in `app.json` and nowhere else: the engine reads it at compile time (`brand.rs`), the front end through Vite, and
