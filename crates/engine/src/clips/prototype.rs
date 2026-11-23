@@ -235,6 +235,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         punchline: String::new(),
         risky: false,
         opening_note: None,
+        length_note: None,
     });
     if clip.score.is_none() && (clip.category.is_some() || clip.reason.is_some()) {
         notes.push(say("it has a category or reason but no score, and a scorecard needs a total, so it has no scorecard".into()));

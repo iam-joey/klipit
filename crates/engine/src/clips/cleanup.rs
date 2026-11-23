@@ -2,7 +2,8 @@
 //!
 //! A clip begins and ends on whole sentences, with a little silence on each
 //! side so that no word is clipped. Inside, a silence longer than the
-//! setting is cut, and so is every filler ("um", "uh"), with the silence
+//! setting is cut (when the kind of video has one: a game's silences are
+//! often the play), and so is every filler ("um", "uh"), with the silence
 //! around it. Everything works from the word times in the transcript.
 
 use super::{Cut, CutReason, Hide, Rules, Span};
@@ -73,7 +74,7 @@ pub fn clean(transcript: &Transcript, first: usize, last: usize, duration: f64, 
     for pair in spoken.windows(2) {
         let (spoken_before, spoken_after) = (&words[pair[0]], &words[pair[1]]);
         let fillers = &words[pair[0] + 1..pair[1]];
-        if fillers.is_empty() && spoken_after.start - spoken_before.end <= longest_pause {
+        if fillers.is_empty() && !longest_pause.is_some_and(|longest| spoken_after.start - spoken_before.end > longest) {
             continue;
         }
         // Take out the silence but leave the margin on both sides, and
@@ -165,6 +166,17 @@ mod tests {
         assert_eq!(clean(&transcript, 1, 1, 100.0, &rules()).kept.len(), 1);
         let transcript = talk(&[&[("So", 0.0, 0.5), ("then", 1.75, 2.0)]]);
         assert_eq!(clean(&transcript, 1, 1, 100.0, &rules()).kept.len(), 2);
+    }
+
+    #[test]
+    fn with_no_longest_pause_silences_stay_but_fillers_are_still_cut() {
+        let mut rules = rules();
+        rules.settings.longest_pause = None;
+        let transcript = talk(&[&[("So", 10.0, 10.2), ("then", 20.0, 20.3)]]);
+        assert_eq!(spans(&clean(&transcript, 1, 1, 100.0, &rules)), [(9.88, 20.42)]);
+        let transcript = talk(&[&[("So", 10.0, 10.2), ("um,", 10.6, 10.9), ("then", 20.0, 20.3)]]);
+        let cleaned = clean(&transcript, 1, 1, 100.0, &rules);
+        assert_eq!(cleaned.cuts.iter().map(|cut| cut.reason).collect::<Vec<_>>(), [CutReason::Filler]);
     }
 
     #[test]

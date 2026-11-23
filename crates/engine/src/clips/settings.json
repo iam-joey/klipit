@@ -1,4 +1,8 @@
 {
-  "longest_pause": 1.2,
-  "margin": 0.12
+  "margin": 0.12,
+  "shortest_clip": 20,
+  "types": {
+    "podcast": { "longest_pause": 1.2 },
+    "gaming": { "longest_pause": null }
+  }
 }

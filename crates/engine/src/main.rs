@@ -402,11 +402,19 @@ fn make_clips(input: &str) -> Result<()> {
     let transcript = speech::saved(&folder)?;
     // No saved picks is a plain problem here: the model is never asked from this command.
     let found = picks::saved(&folder, &transcript)?;
-    let made = clips::make(&paths::home(), &folder, &manifest.info, &transcript, found.best())?;
+    let made = clips::make(&paths::home(), &folder, &manifest.info, &transcript, found.best(), found.content_type())?;
     println!("{} clip files, one for each of the best {} of {} picks:", made.clips.len(), made.clips.len(), found.picks.len());
     for clip in &made.clips {
         let kept = if clip.kept_edits { "  (already edited, left as it is)" } else { "" };
-        println!("{:48} \"{}\"  {:.1} s -> {:.1} s  ({} pauses, {} fillers cut){kept}", clip.id, clip.title, clip.before, clip.after, clip.pauses, clip.fillers);
+        let short = if clip.too_short { format!("  TOO SHORT (under {} s)", made.rules.settings.shortest_clip) } else { String::new() };
+        println!("{:48} \"{}\"  {:.1} s -> {:.1} s  ({} pauses, {} fillers cut){short}{kept}", clip.id, clip.title, clip.before, clip.after, clip.pauses, clip.fillers);
+    }
+    let flagged = made.clips.iter().filter(|clip| clip.too_short).count();
+    if flagged > 0 {
+        println!("{flagged} of {} clips are under {} s after cleanup. They are kept and flagged in their files (length_note on the scorecard).", made.clips.len(), made.rules.settings.shortest_clip);
+    }
+    if made.rules.settings.longest_pause.is_none() {
+        println!("Pauses are left in for {} videos, so only fillers were cut.", found.content_type());
     }
     if made.rules.fillers.is_none() {
         println!("There is no filler list for the language \"{}\", so only pauses were cut.", transcript.language);

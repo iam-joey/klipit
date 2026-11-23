@@ -208,6 +208,9 @@ pub struct Scorecard {
     /// What was wrong with the opening and what was done about it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_note: Option<String>,
+    /// Set when the clip is shorter than the minimum once cleaned up. The clip is kept, but a person should look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_note: Option<String>,
 }
 
 /// The video a clip comes from.
@@ -277,6 +280,11 @@ impl ClipFile {
 
     pub fn edited(&self) -> bool {
         !self.steps.is_empty()
+    }
+
+    /// Flagged when it was made: shorter than the minimum after cleanup.
+    pub fn too_short(&self) -> bool {
+        self.scorecard.as_ref().is_some_and(|card| card.length_note.is_some())
     }
 }
 
@@ -348,6 +356,7 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
     let first_word = sentences[pick.first - 1].first_word;
     let last = &sentences[pick.last - 1];
     let words = clip_words(&transcript.words[first_word..last.first_word + last.word_count], &BTreeMap::new(), rules.swears.as_deref());
+    let seconds = cleaned.kept_seconds();
     let clip = ClipFile {
         version: VERSION,
         id: format!("{rank}-{}", slug(&pick.title)),
@@ -369,6 +378,7 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
             punchline: pick.punchline.clone(),
             risky: pick.risky,
             opening_note: pick.opening_note.clone(),
+            length_note: (seconds < rules.settings.shortest_clip).then(|| format!("Only {seconds:.1} s after cleanup, under the {} s minimum.", rules.settings.shortest_clip)),
         }),
         steps: Vec::new(),
     };
@@ -396,6 +406,8 @@ pub struct Summary {
     pub after: f64,
     pub pauses: usize,
     pub fillers: usize,
+    /// Shorter than the minimum after cleanup: the clip is kept and flagged.
+    pub too_short: bool,
     /// A clip file a person has already edited is left as it is.
     pub kept_edits: bool,
 }
@@ -409,11 +421,12 @@ pub struct Made {
 }
 
 /// Makes a clip file for each of `picks`, best first, for the video in
-/// `folder`, in its clips folder. `home` holds any settings files that replace
+/// `folder`, in its clips folder, cleaned up by the rules of `content_type`
+/// ("podcast" or "gaming"). `home` holds any settings files that replace
 /// the built-in ones. A clip file that a person has edited since it was made
 /// is left alone, so making the clips again never throws an edit away.
-pub fn make(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, picks: &[Pick]) -> Result<Made> {
-    let rules = Rules::load(home, &transcript.language)?;
+pub fn make(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, picks: &[Pick], content_type: &str) -> Result<Made> {
+    let rules = Rules::load(home, &transcript.language, content_type)?;
     let clips_folder = folder.join(CLIPS_FOLDER);
     let mut clips = Vec::new();
     for (index, pick) in picks.iter().enumerate() {
@@ -432,6 +445,7 @@ pub fn make(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcrip
             after: made.clip.seconds(),
             pauses: count(CutReason::Pause),
             fillers: count(CutReason::Filler),
+            too_short: made.clip.too_short(),
             kept_edits,
         });
     }
@@ -492,7 +506,7 @@ mod tests {
 
     /// The built-in rules: there is no settings file where this looks.
     pub(super) fn rules() -> Rules {
-        Rules::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"), "en").unwrap()
+        Rules::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"), "en", "podcast").unwrap()
     }
 
     pub(super) fn made() -> ClipFile {
@@ -538,7 +552,7 @@ mod tests {
     fn making_the_clips_again_leaves_a_clip_a_person_has_edited() {
         let (home, folder) = (scratch("clips-make-home"), scratch("clips-make-folder"));
         let picks = [pick()];
-        let first = make(&home, &folder, &info(), &transcript(), &picks).unwrap();
+        let first = make(&home, &folder, &info(), &transcript(), &picks, "podcast").unwrap();
         let summary = &first.clips[0];
         assert_eq!((summary.id.as_str(), summary.pauses, summary.fillers, summary.kept_edits), ("1-that-was-wild-honestly", 1, 1, false));
         // 6.24 s of sentences and margins before; the filler's 0.46 s and the pause's 2.26 s are cut after.
@@ -546,8 +560,8 @@ mod tests {
         assert!(summary.file.starts_with(folder.join(CLIPS_FOLDER)));
 
         // Untouched, it is made again from the current settings.
-        std::fs::write(home.join("clip-settings.json"), r#"{"longest_pause": 5.0, "margin": 0.12}"#).unwrap();
-        assert_eq!(make(&home, &folder, &info(), &transcript(), &picks).unwrap().clips[0].pauses, 0);
+        std::fs::write(home.join("clip-settings.json"), r#"{"margin": 0.12, "shortest_clip": 20, "types": {"podcast": {"longest_pause": 5.0}}}"#).unwrap();
+        assert_eq!(make(&home, &folder, &info(), &transcript(), &picks, "podcast").unwrap().clips[0].pauses, 0);
         assert_eq!(load(&summary.file).unwrap().cuts.len(), 1);
 
         // Edited, it is left as the person made it.
@@ -555,9 +569,31 @@ mod tests {
         session.edit(vec![("/captions/style".into(), Some(Value::from("bold")))]).unwrap();
         save(&summary.file, &session.clip).unwrap();
         std::fs::remove_file(home.join("clip-settings.json")).unwrap();
-        let again = make(&home, &folder, &info(), &transcript(), &picks).unwrap();
+        let again = make(&home, &folder, &info(), &transcript(), &picks, "podcast").unwrap();
         assert!(again.clips[0].kept_edits);
         assert_eq!(load(&summary.file).unwrap().captions.style, "bold");
+    }
+
+    #[test]
+    fn a_clip_under_the_minimum_is_kept_and_flagged() {
+        let (home, folder) = (scratch("clips-short-home"), scratch("clips-short-folder"));
+        // 3.52 s after cleanup, so the 20 s minimum flags it; with a 3 s minimum it is not flagged.
+        let made = make(&home, &folder, &info(), &transcript(), &[pick()], "podcast").unwrap();
+        assert!(made.clips[0].too_short);
+        let clip = load(&made.clips[0].file).unwrap();
+        assert!(clip.too_short());
+        assert_eq!(clip.scorecard.unwrap().length_note.as_deref(), Some("Only 3.5 s after cleanup, under the 20 s minimum."));
+        std::fs::write(home.join("clip-settings.json"), r#"{"margin": 0.12, "shortest_clip": 3, "types": {"podcast": {"longest_pause": 1.2}}}"#).unwrap();
+        let made = make(&home, &folder, &info(), &transcript(), &[pick()], "podcast").unwrap();
+        assert!(!made.clips[0].too_short && !load(&made.clips[0].file).unwrap().too_short());
+    }
+
+    #[test]
+    fn gaming_clips_keep_their_pauses_and_the_filler_is_still_cut() {
+        let rules = Rules::load(&scratch("clips-gaming-rules"), "en", "gaming").unwrap();
+        let clip = from_pick(1, &pick(), &info(), &transcript(), &rules).unwrap().clip;
+        assert_eq!(clip.cuts.iter().map(|cut| cut.reason).collect::<Vec<_>>(), [CutReason::Filler]);
+        assert_eq!(clip.kept.len(), 2);
     }
 
     #[test]
@@ -570,7 +606,7 @@ mod tests {
     fn a_pick_that_names_missing_sentences_is_a_plain_problem() {
         let mut pick = pick();
         pick.last = 7;
-        let rules = Rules::load(&scratch("clips-bad-pick"), "en").unwrap();
+        let rules = Rules::load(&scratch("clips-bad-pick"), "en", "podcast").unwrap();
         let error = from_pick(1, &pick, &info(), &transcript(), &rules).err().unwrap();
         assert_eq!(Problem::of(&error).code, Code::BadInput);
     }

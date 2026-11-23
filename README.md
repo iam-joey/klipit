@@ -25,6 +25,7 @@ cargo build --release
 ./target/release/clipkit models download whisper-turbo-compressed
 ./target/release/clipkit transcribe <link or file>   # every word, with its time
 ./target/release/clipkit moments <link or file> --type gaming   # the parts worth reading closely (after transcribe)
+./target/release/clipkit clips <link or file>        # a clip file for each best pick (after picking)
 ./target/release/clipkit keys set deepgram           # save your own cloud speech key
 ./target/release/clipkit transcribe <link or file> --model deepgram
 ```
@@ -34,5 +35,12 @@ for speech (`brew install ffmpeg whisper-cpp`). The app will ship its own copies
 Cloud speech (Deepgram) is optional and uses your own key, kept in the Mac's Keychain.
 Set `CLIPKIT_HOME` to keep its files somewhere other than
 `~/Library/Application Support/Clipkit`.
+
+`clips` cleans each pick by the video's content type (the one its picks were made for).
+A podcast has pauses over 1.2 s cut; gaming keeps its pauses, since silence is often the
+play, and only fillers ("um", "uh") are cut. A clip that is under 20 s after cleanup is
+kept, flagged `TOO SHORT` in the output and given a `length_note` on its scorecard. The
+numbers live in `crates/engine/src/clips/settings.json` (per content type), and a file
+named `clip-settings.json` in `CLIPKIT_HOME` replaces it.
 
 The prototype's own tests: `cd prototype && uv run pytest`.
