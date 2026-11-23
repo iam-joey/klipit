@@ -5,6 +5,7 @@ import { createMockBridge, type Scenario } from "../bridge/mock";
 import type { ResultsTarget } from "./Home";
 import { BridgeProvider } from "../context";
 import { Results } from "./Results";
+import { progressText } from "./results/JobPanel";
 
 async function open(scenario: Scenario, target: ResultsTarget = { key: "youtube-startup", jobId: null }, freeze = true) {
   const bridge = createMockBridge(scenario, { fast: true, freeze });
@@ -144,6 +145,9 @@ describe("Results while clips are made", () => {
     expect(items.map((li) => li.getAttribute("data-step"))).toEqual(["download", "transcript", "picking", "rendering"]);
     expect(items.map((li) => li.getAttribute("data-state"))).toEqual(["done", "running", "waiting", "waiting"]);
     expect(within(items[1]).getByText(/minutes? left/)).toBeTruthy();
+    // Each running step says how far it has got, and what it is doing.
+    expect(within(items[1]).getByText(/^\d+% · About/)).toBeTruthy();
+    expect(within(items[1]).getByText("Writing down what is said")).toBeTruthy();
     expect(screen.getByText(/You can leave this running/)).toBeTruthy();
     await waitFor(() => expect(screen.getByLabelText("Transcript").textContent).toContain("write down who the customer is"));
     expect(screen.queryByRole("article")).toBeNull();
@@ -225,5 +229,14 @@ describe("A blocked download", () => {
     await user.click(screen.getByRole("button", { name: "Choose a file…" }));
     await waitFor(() => expect(again).toHaveBeenCalledWith(expect.objectContaining({ input: "/Users/you/Movies/My video.mp4", content_type: "podcast" })));
     await waitFor(() => expect(onRestart).toHaveBeenCalled());
+  });
+});
+
+describe("the percentage of a step", () => {
+  it("reads as a percentage with the time left, never 100% before it is done, and says starting before it knows", () => {
+    expect(progressText({ fraction: 0.97, minutes_left: 2 })).toBe("97% · About 2 minutes left");
+    expect(progressText({ fraction: 1, minutes_left: null })).toBe("99%");
+    expect(progressText({ fraction: null, minutes_left: 3 })).toBe("About 3 minutes left");
+    expect(progressText({ fraction: null, minutes_left: null })).toBe("Starting…");
   });
 });

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -82,15 +82,16 @@ impl Answers {
     }
 }
 
-/// Reads the video, one window at a time, then ranks the clips of all of them together.
-pub fn picks(job: &Job, basis: Basis) -> Result<Picks> {
+/// Reads the video, one window at a time, then ranks the clips of all of them together. `on_progress` is told how many
+/// windows are read of how many, on this thread, as each is answered.
+pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize)) -> Result<Picks> {
     let sentences = &job.transcript.sentences;
     let plan = windows::plan(sentences, job.settled.from, job.settled.to);
     if plan.is_empty() {
         return Err(Problem::new(Code::BadInput, "There is nothing said in the part of the video that was chosen.").fix("Choose a different part of the video.").into());
     }
     let answers = Mutex::new(Answers::load(job.folder, &basis.model));
-    read_windows(job, &basis, &plan, &answers)?;
+    read_windows(job, &basis, &plan, &answers, on_progress)?;
     let mut answers = answers.into_inner().unwrap();
 
     answers.windows.sort_by_key(|answered| answered.index);
@@ -111,7 +112,7 @@ pub fn picks(job: &Job, basis: Basis) -> Result<Picks> {
 /// Asks about every window that has no saved answer, `AT_ONCE` at a time.
 /// When one fails, no new window is started, the ones already running are
 /// finished and saved, and the failure is returned.
-fn read_windows(job: &Job, basis: &Basis, plan: &[Window], answers: &Mutex<Answers>) -> Result<()> {
+fn read_windows(job: &Job, basis: &Basis, plan: &[Window], answers: &Mutex<Answers>, on_progress: &mut dyn FnMut(usize, usize)) -> Result<()> {
     let todo: Vec<usize> = {
         let answers = answers.lock().unwrap();
         (0..plan.len()).filter(|index| !answers.windows.iter().any(|answered| answered.index == *index)).collect()
@@ -120,10 +121,15 @@ fn read_windows(job: &Job, basis: &Basis, plan: &[Window], answers: &Mutex<Answe
     let stop = AtomicBool::new(false);
     let failure: Mutex<Option<anyhow::Error>> = Mutex::new(None);
     let span = plan[plan.len() - 1].until - plan[0].from;
+    let already = plan.len() - todo.len();
+    on_progress(already, plan.len());
 
     std::thread::scope(|scope| {
+        let (answered_tx, answered_rx) = mpsc::channel::<()>();
         for _ in 0..AT_ONCE.min(todo.len()) {
-            scope.spawn(|| {
+            let answered_tx = answered_tx.clone();
+            let (todo, next, stop, failure) = (&todo, &next, &stop, &failure);
+            scope.spawn(move || {
                 while !stop.load(Ordering::SeqCst) {
                     let Some(&index) = todo.get(next.fetch_add(1, Ordering::SeqCst)) else { break };
                     let window = &plan[index];
@@ -134,12 +140,25 @@ fn read_windows(job: &Job, basis: &Basis, plan: &[Window], answers: &Mutex<Answe
                         answers.windows.push(Answered { index, clips });
                         answers.save(job.folder)
                     });
-                    if let Err(error) = done {
-                        stop.store(true, Ordering::SeqCst);
-                        failure.lock().unwrap().get_or_insert(error);
+                    match done {
+                        Ok(()) => {
+                            let _ = answered_tx.send(());
+                        }
+                        Err(error) => {
+                            stop.store(true, Ordering::SeqCst);
+                            failure.lock().unwrap().get_or_insert(error);
+                        }
                     }
                 }
             });
+        }
+        // The window that asked is told here, as each answer arrives; the loop ends when every worker has finished.
+        drop(answered_tx);
+        for read in already + 1..=plan.len() {
+            if answered_rx.recv().is_err() {
+                break;
+            }
+            on_progress(read, plan.len());
         }
     });
 

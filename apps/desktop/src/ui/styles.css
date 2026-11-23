@@ -843,6 +843,16 @@ input[type="range"] {
   gap: 4px 12px;
 }
 
+.job-step .step-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.job-step .step-progress {
+  white-space: nowrap;
+}
+
 .job-step .bar {
   grid-column: 2 / 4;
 }

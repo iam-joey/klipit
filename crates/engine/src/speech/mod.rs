@@ -43,6 +43,9 @@ const LOST_WORDS: usize = 4;
 const REHEAR_MARGIN: f64 = 2.0;
 /// How much of the work the first listen is. The rest is hearing stuck stretches again.
 const FIRST_LISTEN: f64 = 0.9;
+/// How far [`transcribe`]'s progress is when a cloud service has been sent all the sound: after it the service listens,
+/// which does not move until the reply is there.
+pub const CLOUD_UPLOAD_END: f64 = deepgram::SENDING * FIRST_LISTEN;
 /// A model sometimes gives a quickly spoken word almost no time at all, which
 /// would make its caption flash by. Such a word shares the time of the word
 /// before it.

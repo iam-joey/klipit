@@ -1,7 +1,14 @@
-import type { JobView } from "../../bridge/types";
+import type { JobView, StepView } from "../../bridge/types";
 import { minutesLeftText } from "../../lib/format";
 import { isActive } from "../../lib/results";
 import { Button, Card, ProgressBar, Tick } from "../../ui";
+
+/** "97% · About 2 minutes left": the percentage when the engine knows it, the time left when it can tell. */
+export function progressText(step: Pick<StepView, "fraction" | "minutes_left">): string {
+  const percent = step.fraction === null ? null : `${Math.min(99, Math.floor(step.fraction * 100))}%`;
+  const left = step.minutes_left === null ? null : minutesLeftText(step.minutes_left);
+  return [percent, left].filter(Boolean).join(" · ") || "Starting…";
+}
 
 const TITLES = { find: "Finding your clips", restyle: "Changing the look of your clips", more: "Making more clips", camera: "Moving the facecam", export: "Exporting your clips" } as const;
 
@@ -26,8 +33,9 @@ export function JobPanel({ job, onCancel }: { job: JobView; onCancel: () => void
               <Tick state={step.state === "done" ? "done" : step.state === "running" ? "working" : "todo"} />
               <span className="step-label">
                 <strong>{step.label}</strong>
+                {step.state === "running" && step.note ? <span className="muted small step-note">{step.note}</span> : null}
               </span>
-              <span className="muted small">{step.state === "running" ? minutesLeftText(step.minutes_left) : step.state === "done" ? "Done" : ""}</span>
+              <span className="muted small step-progress">{step.state === "done" ? "Done" : step.state === "running" ? progressText(step) : ""}</span>
               {step.state === "running" && step.fraction !== null ? <ProgressBar value={step.fraction * 100} label={step.label} /> : null}
             </li>
           ))}

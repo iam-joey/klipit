@@ -355,9 +355,14 @@ pub fn total_usage(folder: &Path) -> (usize, f64) {
 /// are. If the model stops part-way (its plan's usage limit, say), what it
 /// finished is kept and the next run carries on from there.
 pub fn pick(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider: &dyn ModelProvider, options: &Options) -> Result<Finished> {
+    pick_reporting(folder, info, transcript, provider, options, &mut |_, _| {})
+}
+
+/// Like [`pick`], and `on_progress` is told how many parts of the video are read of how many as each one is answered.
+pub fn pick_reporting(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider: &dyn ModelProvider, options: &Options, on_progress: &mut dyn FnMut(usize, usize)) -> Result<Finished> {
     let started = Instant::now();
     let meter = usage::Meter::default();
-    let result = pick_with(folder, info, transcript, provider, options, &meter);
+    let result = pick_with(folder, info, transcript, provider, options, &meter, on_progress);
     // Every request counts, also those of a run that did not finish.
     let logged = meter.save(folder);
     let (file, picks) = result?;
@@ -366,7 +371,7 @@ pub fn pick(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider: 
     Ok(Finished { file, picks, calls, model_seconds, seconds: started.elapsed().as_secs_f64() })
 }
 
-fn pick_with(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider: &dyn ModelProvider, options: &Options, meter: &usage::Meter) -> Result<(PathBuf, Picks)> {
+fn pick_with(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider: &dyn ModelProvider, options: &Options, meter: &usage::Meter, on_progress: &mut dyn FnMut(usize, usize)) -> Result<(PathBuf, Picks)> {
     if transcript.sentences.is_empty() {
         return Err(Problem::no_speech("There is nothing said in this video to pick from.").into());
     }
@@ -379,7 +384,7 @@ fn pick_with(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider:
     let settled = options.settle(info.duration, content_type)?;
     let (_, found) = moments::find(folder, transcript, Some(content_type))?;
     let job = run::Job { folder, home: &home, info, transcript, moments: &found.moments, settled, provider, meter };
-    make(&job)
+    make(&job, on_progress)
 }
 
 /// The kind of video, asked of the model once and remembered, so that the same
@@ -405,7 +410,7 @@ fn kind_of_video(folder: &Path, info: &VideoInfo, transcript: &Transcript, provi
     Ok(content_type)
 }
 
-fn make(job: &run::Job) -> Result<(PathBuf, Picks)> {
+fn make(job: &run::Job, on_progress: &mut dyn FnMut(usize, usize)) -> Result<(PathBuf, Picks)> {
     let basis = Basis {
         model: ModelBasis {
             method: METHOD,
@@ -423,7 +428,7 @@ fn make(job: &run::Job) -> Result<(PathBuf, Picks)> {
             return Ok((file, saved));
         }
     }
-    let picks = run::picks(job, basis)?;
+    let picks = run::picks(job, basis, on_progress)?;
     paths::write_atomic(&file, &serde_json::to_string(&picks)?)?;
     Ok((file, picks))
 }
@@ -526,8 +531,21 @@ mod tests {
         let (info, transcript) = (info(minutes), talk(minutes));
         let settled = options.settle(info.duration, "gaming")?;
         let job = run::Job { folder, home, info: &info, transcript: &transcript, moments: &[], settled, provider, meter: &meter };
-        let (_, picks) = make(&job)?;
+        let (_, picks) = make(&job, &mut |_, _| {})?;
         Ok((picks, meter.this_run().0))
+    }
+
+    #[test]
+    fn the_windows_read_so_far_are_reported_and_resumed_ones_count() {
+        let (home, folder) = (scratch("picks-home-progress"), scratch("picks-folder-progress"));
+        let (info, transcript, meter) = (info(40), talk(40), usage::Meter::default());
+        let options = Options::default();
+        let settled = options.settle(info.duration, "gaming").unwrap();
+        let model = Fake::default();
+        let job = run::Job { folder: &folder, home: &home, info: &info, transcript: &transcript, moments: &[], settled, provider: &model, meter: &meter };
+        let mut seen = Vec::new();
+        make(&job, &mut |read, of| seen.push((read, of))).unwrap();
+        assert_eq!(seen, [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]);
     }
 
     #[test]
@@ -684,7 +702,7 @@ mod tests {
         let (info, transcript) = (info(40), talk(40));
         let settled = Options::default().settle(info.duration, "gaming").unwrap();
         let job = run::Job { folder: &folder, home: &home, info: &info, transcript: &transcript, moments: &[], settled, provider: &model, meter: &meter };
-        assert!(make(&job).is_err());
+        assert!(make(&job, &mut |_, _| {}).is_err());
         meter.save(&folder).unwrap();
         let (calls, seconds) = total_usage(&folder);
         assert!(calls >= 2 && seconds >= 0.0);

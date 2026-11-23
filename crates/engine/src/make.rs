@@ -178,7 +178,12 @@ pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn F
         _ => {
             let provider = model::default_provider()?;
             on_event(Event::Starting { number: 4 });
-            let done = picks::pick(&folder, &manifest.info, &transcript, provider.as_ref(), &pick_options)?;
+            let done = picks::pick_reporting(&folder, &manifest.info, &transcript, provider.as_ref(), &pick_options, &mut |read, of| {
+                on_event(Event::Progress { number: 4, fraction: read as f64 / of.max(1) as f64 });
+                if read < of {
+                    on_event(Event::Working(format!("reading part {} of {of} of the video", read + 1)));
+                }
+            })?;
             on_event(Event::Finished { number: 3, reused: false, note: "found while picking".into() });
             on_event(Event::Finished { number: 4, reused: done.calls == 0, note: format!("{} clips picked, {} video, {} model calls", done.picks.best().len(), done.picks.content_type(), done.calls) });
             (done.picks, done.calls > 0)

@@ -163,6 +163,8 @@ const STEP_TABLE: [StepId, string, number, number, number][] = [
   ["rendering", "Make the clips", 0.6, 1, 8],
 ];
 
+const STEP_NOTES: Record<StepId, string> = { download: "Getting the video", transcript: "Writing down what is said", picking: "Finding the best moments", rendering: "Making a preview of each clip" };
+
 function stepsAt(kind: JobKind, p: number): StepView[] {
   return STEP_TABLE.map(([id, label, from, to, minutes]) => {
     const rendersOnly = kind !== "find";
@@ -170,8 +172,7 @@ function stepsAt(kind: JobKind, p: number): StepView[] {
     const state = p >= b ? "done" : p > a ? "running" : "waiting";
     const fraction = state === "running" ? (p - a) / (b - a) : state === "done" ? 1 : null;
     const left = state === "running" ? Math.max(1, Math.ceil((1 - (fraction ?? 0)) * (rendersOnly ? 3 : minutes))) : null;
-    // Picking is one request to the model, so it has no bar, only a guess at the time.
-    return { id, label, state, fraction: id === "picking" && state === "running" ? null : fraction, minutes_left: left, note: null };
+    return { id, label, state, fraction, minutes_left: left, note: state === "running" ? STEP_NOTES[id] : null };
   });
 }
 

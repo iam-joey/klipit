@@ -21,7 +21,7 @@ const MODEL: &str = "nova-3";
 /// Deepgram gives up on a recording it cannot finish in ten minutes.
 const LONGEST_WAIT: Duration = Duration::from_secs(11 * 60);
 /// How much of the work sending the audio is. The rest is Deepgram listening.
-const SENDING: f64 = 0.5;
+pub(super) const SENDING: f64 = 0.5;
 /// The most of a reply that is read: far more than a day of speech needs.
 const LARGEST_REPLY: u64 = 200 * 1024 * 1024;
 

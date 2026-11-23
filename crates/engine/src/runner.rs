@@ -692,6 +692,16 @@ impl Tracker {
         }
     }
 
+    /// A cloud service's transcript is the sound going up (a percentage) and then the service listening (no percentage: it
+    /// says nothing until the reply is there).
+    fn cloud_transcript_progress(&mut self, fraction: f64) {
+        let uploading = fraction < speech::CLOUD_UPLOAD_END - 1e-9;
+        if let Some((_, step)) = self.running() {
+            step.fraction = uploading.then(|| (fraction / speech::CLOUD_UPLOAD_END).clamp(0.0, 1.0));
+            step.note = Some(if uploading { "Sending the sound" } else { "The speech service is listening" }.into());
+        }
+    }
+
     fn refresh_eta(&mut self) {
         let elapsed = self.step_began.elapsed();
         let (export_from, export_elapsed) = (self.export_span.0, self.export_began.map(|began| began.elapsed()));
@@ -749,9 +759,13 @@ impl Tracker {
                 }
                 self.send(true);
             }
-            make::Event::Progress { fraction, .. } => {
+            make::Event::Progress { number, fraction } => {
                 if !self.quiet_early {
-                    self.set_fraction(*fraction);
+                    if *number == 2 && self.cloud_speech {
+                        self.cloud_transcript_progress(*fraction);
+                    } else {
+                        self.set_fraction(*fraction);
+                    }
                     self.send(false);
                 }
             }
@@ -941,6 +955,37 @@ mod tests {
             tracker.on_make(&make::Event::Transcribing { cloud: false });
             tracker.send(true);
             assert_eq!(tracker.view.steps[1].minutes_left, Some(3));
+        });
+    }
+
+    #[test]
+    fn a_cloud_transcript_shows_the_upload_as_a_percentage_and_then_that_the_service_is_listening() {
+        with_home("runner-cloud-percent", || {
+            let (_, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            let mut tracker = Tracker::new(runner, JobView::new(4, JobKind::Find, None, JobState::Running, now()), true);
+            tracker.on_make(&make::Event::Starting { number: 2 });
+            tracker.on_make(&make::Event::Transcribing { cloud: true });
+            tracker.on_make(&make::Event::Progress { number: 2, fraction: speech::CLOUD_UPLOAD_END / 4.0 });
+            let step = &tracker.view.steps[1];
+            assert!((step.fraction.unwrap() - 0.25).abs() < 1e-9);
+            assert_eq!(step.note.as_deref(), Some("Sending the sound"));
+            tracker.on_make(&make::Event::Progress { number: 2, fraction: speech::CLOUD_UPLOAD_END });
+            let step = &tracker.view.steps[1];
+            assert_eq!((step.fraction, step.note.as_deref()), (None, Some("The speech service is listening")));
+        });
+    }
+
+    #[test]
+    fn picking_shows_how_many_parts_of_the_video_are_read() {
+        with_home("runner-picking-percent", || {
+            let (_, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            let mut tracker = Tracker::new(runner, JobView::new(5, JobKind::Find, None, JobState::Running, now()), true);
+            tracker.on_make(&make::Event::Starting { number: 4 });
+            tracker.on_make(&make::Event::Progress { number: 4, fraction: 0.75 });
+            let step = &tracker.view.steps[2];
+            assert_eq!((step.state, step.fraction), (StepState::Running, Some(0.75)));
         });
     }
 
