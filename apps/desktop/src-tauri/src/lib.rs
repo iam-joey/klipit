@@ -7,6 +7,7 @@
 mod about;
 mod commands;
 mod events;
+mod guard;
 mod jobs;
 mod menu;
 mod notify;
@@ -20,6 +21,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(guard::keep_to_the_app())
         .manage(jobs::Jobs::default())
         .manage(updates::Updates::default())
         .setup(|app| {

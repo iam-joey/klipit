@@ -23,6 +23,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
 use crate::events::{send, Event};
+use crate::guard;
 use crate::jobs::Jobs;
 
 pub type Reply<T> = Result<T, Problem>;
@@ -165,23 +166,28 @@ pub async fn open_sign_in(id: String) -> Reply<()> {
     blocking(move || setup::open_sign_in(&id).map_err(problem)).await
 }
 
-/// Opens a web page in the person's browser. Only web addresses.
+/// Opens a web page in the person's browser. Only secure web addresses (see `guard`).
 #[tauri::command]
 pub fn open_url(url: String) -> Reply<()> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err(Problem::new(Code::BadInput, "Only web addresses can be opened.").detail(url));
-    }
+    guard::check_web_address(&url)?;
     open_with_mac(&[url.as_ref()])
 }
 
-/// Shows a folder or file in Finder.
+/// Shows a folder or file in Finder. A folder is opened; a file is only revealed, never opened (`open` runs a script and starts an
+/// app), and only the app's own folders are ever made (see `guard::finder_plan`).
 #[tauri::command]
 pub fn show_in_finder(path: PathBuf) -> Reply<()> {
+    let roots = [paths::home(), settings::load().export_folder(), clipkit_engine::export::batch::movies_folder()];
+    let plan = guard::finder_plan(&path, &roots)?;
     // A folder that is not there yet is made first, so that Finder has something to show.
-    if path.extension().is_none() {
+    if plan.create {
         let _ = std::fs::create_dir_all(&path);
     }
-    open_with_mac(&[path.as_os_str()])
+    if plan.reveal {
+        open_with_mac(&["-R".as_ref(), path.as_os_str()])
+    } else {
+        open_with_mac(&[path.as_os_str()])
+    }
 }
 
 /// Hands `args` to the Mac's `open` program.
