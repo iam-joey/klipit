@@ -70,7 +70,7 @@ impl ModelProvider for ApiProvider {
         let mut status = ProviderStatus::missing(self);
         status.installed = true;
         status.signed_in = self.is_local() || self.key().is_some();
-        status.version = Some(self.model.clone());
+        status.version = Some(self.chosen_model().unwrap_or_else(|| self.model.clone()));
         if !status.signed_in {
             status.problem = Some(self.no_key());
         }
@@ -89,7 +89,7 @@ impl ModelProvider for ApiProvider {
         }
         messages.push(json!({"role": "user", "content": user}));
         let body = json!({
-            "model": options.model.as_deref().unwrap_or(&self.model),
+            "model": self.model_for(options).unwrap_or_else(|| self.model.clone()),
             "messages": messages,
             "response_format": {"type": "json_object"},
         });
@@ -157,6 +157,20 @@ mod tests {
         assert!(request.starts_with("POST /v1/chat/completions"), "{request}");
         assert!(request.contains("test-model") && request.contains("Pick lines.") && request.contains("json_object"), "{request}");
         assert!(request.contains("Which line?") && request.contains("integer"), "{request}");
+    }
+
+    #[test]
+    fn the_model_typed_in_settings_replaces_the_one_in_providers_json() {
+        crate::process::with_home("api-model", || {
+            let body = json!({"choices": [{"message": {"content": "{}"}}]}).to_string();
+            for (typed, expected) in [(None, "test-model"), (Some("my-own-model"), "my-own-model")] {
+                let saved = typed.map(|model| [("test-api".to_string(), model.to_string())].into()).unwrap_or_default();
+                crate::settings::save(&crate::settings::Settings { thinking_models: saved, ..Default::default() }).unwrap();
+                let (base_url, server) = serve_once("200 OK", body.clone());
+                provider(base_url).ask_json("hi", &json!({}), &AskOptions::default()).unwrap();
+                assert!(server.join().unwrap().contains(&format!("\"model\":\"{expected}\"")));
+            }
+        });
     }
 
     #[test]

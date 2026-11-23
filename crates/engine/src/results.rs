@@ -94,6 +94,8 @@ pub struct Results {
     pub sizes: Vec<SizeOption>,
     pub facecam: Option<FacecamAsk>,
     pub export_folder: PathBuf,
+    /// The thinking model that picked the clips, by name ("Sonnet"), when it is known.
+    pub picked_with: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -261,6 +263,7 @@ pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
         sizes: sizes_of(&folder),
         facecam,
         export_folder: batch::default_folder(&video.title),
+        picked_with: crate::picks::last_model(&folder),
         video,
         job,
         clips: cards,

@@ -339,6 +339,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
       sizes: SIZES[String(Math.min(2160, video.summary.height))] ?? SIZES["1080"],
       facecam: video.facecam,
       export_folder: `/Users/you/Movies/Clipkit/${video.summary.title}`,
+      picked_with: "Sonnet",
     };
   };
   const start = (kind: JobKind, key: string, extra: Partial<Run> = {}): JobView => {

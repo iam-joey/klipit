@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::{AskOptions, ModelProvider, ProviderStatus};
+use crate::model::{self, AskOptions, ModelProvider, ProviderStatus};
 use crate::paths;
 
 const USAGE_FILE: &str = "pick-usage.json";
@@ -23,6 +23,10 @@ pub struct Call {
     pub at: u64,
     pub seconds: f64,
     pub answered: bool,
+    /// The model it went to, by name ("Sonnet"); not known for a request made before this was recorded, or when the
+    /// program chose its own.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Everything asked of the model for one video, over all the runs it took.
@@ -35,6 +39,11 @@ impl Log {
     pub fn seconds(&self) -> f64 {
         seconds(&self.calls)
     }
+}
+
+/// The model that answered most recently, by name.
+pub fn last_model(folder: &Path) -> Option<String> {
+    saved(folder).calls.iter().rev().find(|call| call.answered).and_then(|call| call.model.clone())
 }
 
 /// How long the model took over `calls`, added up.
@@ -99,9 +108,47 @@ impl ModelProvider for Metered<'_> {
     fn ask_json(&self, prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
         let started = Instant::now();
+        let model = self.inner.model_for(options).filter(|model| !model.is_empty()).map(|model| model::model_label(self.inner.id(), &model));
         let reply = self.inner.ask_json(prompt, schema, options);
-        let call = Call { step: self.step.clone(), at, seconds: (started.elapsed().as_secs_f64() * 10.0).round() / 10.0, answered: reply.is_ok() };
+        let call = Call { step: self.step.clone(), at, seconds: (started.elapsed().as_secs_f64() * 10.0).round() / 10.0, answered: reply.is_ok(), model };
         self.meter.calls.lock().unwrap().push(call);
         reply
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Answers(&'static str);
+
+    impl ModelProvider for Answers {
+        fn id(&self) -> &str {
+            self.0
+        }
+        fn label(&self) -> &str {
+            self.0
+        }
+        fn status(&self) -> ProviderStatus {
+            ProviderStatus::missing(self)
+        }
+        fn ask_json(&self, _: &str, _: &Value, _: &AskOptions) -> Result<Value> {
+            Ok(Value::Null)
+        }
+    }
+
+    #[test]
+    fn the_log_names_the_model_each_request_went_to() {
+        let folder = crate::process::scratch("usage-model");
+        let meter = Meter::default();
+        let asked = |model: Option<&str>| AskOptions { model: model.map(str::to_string), ..AskOptions::default() };
+        meter.step(&Answers("claude"), "ranking").ask_json("x", &Value::Null, &asked(Some("opus"))).unwrap();
+        // A model set up by hand with nothing chosen has no name to show.
+        meter.step(&Answers("somewhere"), "ranking").ask_json("x", &Value::Null, &asked(None)).unwrap();
+        meter.save(&folder).unwrap();
+        let models: Vec<_> = saved(&folder).calls.into_iter().map(|call| call.model).collect();
+        assert_eq!(models, [Some("Opus".to_string()), None]);
+        assert_eq!(last_model(&folder), None, "the last answered request has no name");
+        assert_eq!(serde_json::from_str::<Log>(r#"{"calls":[{"step":"a","at":1,"seconds":1.0,"answered":true}]}"#).unwrap().calls[0].model, None);
     }
 }

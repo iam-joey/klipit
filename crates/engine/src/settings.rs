@@ -3,6 +3,7 @@
 //! A missing or unreadable file is the same as one with nothing chosen, so a damaged file never stops the app from
 //! opening. Anything missing from the file takes its default.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -23,6 +24,9 @@ pub struct Settings {
     pub speech_model: Option<String>,
     /// The thinking model to pick clips with. `None` is "the first one that is ready" (see `model::providers`).
     pub thinking_model: Option<String>,
+    /// The model chosen on each thinking provider, by provider id (see `model::chosen`). Nothing chosen for Claude Code
+    /// is Sonnet; nothing chosen for Codex is Codex's own; a service set up by hand can name its model here too.
+    pub thinking_models: BTreeMap<String, String>,
     /// Where finished videos go. `None` is `~/Movies/<the product's folder name>`.
     pub export_folder: Option<PathBuf>,
     /// Sound effects on the clips: off until the person turns them on.
@@ -33,7 +37,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { setup_done: false, speech_model: None, thinking_model: None, export_folder: None, sounds_on: false, sounds_volume: 1.0 }
+        Self { setup_done: false, speech_model: None, thinking_model: None, thinking_models: BTreeMap::new(), export_folder: None, sounds_on: false, sounds_volume: 1.0 }
     }
 }
 
@@ -47,6 +51,12 @@ impl Settings {
     pub fn check(&self) -> Result<()> {
         if !(0.0..=LOUDEST).contains(&self.sounds_volume) {
             return Err(Problem::new(Code::BadInput, "The sound volume is out of range.").fix(format!("Use a volume from 0 to {LOUDEST}.")).into());
+        }
+        for (provider, model) in &self.thinking_models {
+            let choices = crate::model::model_choices(provider);
+            if !choices.is_empty() && !choices.iter().any(|choice| choice.id == model) {
+                return Err(Problem::new(Code::BadInput, format!("\"{model}\" is not a model {provider} offers.")).fix("Pick one from the list in Settings.").into());
+            }
         }
         if self.export_folder.as_ref().is_some_and(|folder| !folder.is_absolute()) {
             return Err(Problem::new(Code::BadInput, "The export folder must be a full path.").fix("Pick the folder with the Choose button.").into());
@@ -93,6 +103,18 @@ mod tests {
             assert_eq!(load(), Settings { setup_done: true, ..Default::default() });
             std::fs::write(paths::home().join(FILE), "not json at all").unwrap();
             assert_eq!(load(), Settings::default());
+        });
+    }
+
+    #[test]
+    fn a_model_that_the_provider_does_not_offer_is_refused() {
+        in_home("settings-model", || {
+            let with = |provider: &str, model: &str| Settings { thinking_models: [(provider.to_string(), model.to_string())].into(), ..Default::default() };
+            assert_eq!(Problem::of(&save(&with("claude", "gpt-4")).unwrap_err()).code, Code::BadInput);
+            for ok in [with("claude", "opus"), with("codex", ""), with("deepseek", "any-model-the-service-has")] {
+                save(&ok).unwrap();
+                assert_eq!(load(), ok);
+            }
         });
     }
 

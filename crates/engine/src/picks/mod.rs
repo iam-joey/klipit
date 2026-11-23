@@ -339,6 +339,11 @@ pub fn saved(folder: &Path, transcript: &Transcript) -> Result<Picks> {
     Ok(picks)
 }
 
+/// The model that most recently answered a request for the video in `folder`, by name.
+pub fn last_model(folder: &Path) -> Option<String> {
+    usage::last_model(folder)
+}
+
 /// How many requests the video in `folder` has cost over all its runs, and how long the model took.
 pub fn total_usage(folder: &Path) -> (usize, f64) {
     let log = usage::saved(folder);

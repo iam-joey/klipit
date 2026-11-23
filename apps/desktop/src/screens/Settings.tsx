@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppInfo, Problem, Settings as SettingsData, Thinking } from "../bridge/types";
+import type { AppInfo, Problem, Settings as SettingsData, Thinking, ThinkingOption } from "../bridge/types";
 import { useBridge, useSpeechSources } from "../context";
 import { toProblem } from "../lib/problem";
 import { Button, Card, ErrorNotice, PageHeader, Setting, Switch } from "../ui";
@@ -42,6 +42,32 @@ function useSettings(setProblem: (problem: Problem | null) => void) {
   );
 
   return { settings, update, saved };
+}
+
+/** Which model one thinking provider uses. The model is always passed on, so the app never runs the plan's priciest one by surprise. */
+function ModelSetting({ option, saved, onChange }: { option: ThinkingOption; saved: string | undefined; onChange: (model: string) => void }) {
+  const title = `${option.label} model`;
+  // A service set up by hand has no list: its model is typed.
+  if (option.models.length === 0) {
+    return (
+      <Setting title={title} help="The model name the service expects.">
+        <input className="field" aria-label={title} spellCheck={false} value={saved ?? option.model ?? ""} onChange={(event) => onChange(event.target.value)} />
+      </Setting>
+    );
+  }
+  const value = saved ?? option.models[0].id;
+  const note = option.models.find((choice) => choice.id === value)?.note;
+  return (
+    <Setting title={title} help={option.id === "claude" ? "Opus uses your plan fastest." : note}>
+      <select className="field" aria-label={title} value={value} onChange={(event) => onChange(event.target.value)}>
+        {option.models.map((choice) => (
+          <option key={choice.id} value={choice.id} title={choice.note}>
+            {choice.label}
+          </option>
+        ))}
+      </select>
+    </Setting>
+  );
 }
 
 export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
@@ -105,6 +131,9 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
             ))}
           </select>
         </Setting>
+        {thinkingChoices.map((option) => (
+          <ModelSetting key={option.id} option={option} saved={settings.thinking_models[option.id]} onChange={(model) => update({ thinking_models: { ...settings.thinking_models, [option.id]: model } })} />
+        ))}
       </Card>
 
       <Card>

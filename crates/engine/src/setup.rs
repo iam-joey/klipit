@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::model::{self, AskOptions, ModelProvider, ProviderStatus};
+use crate::model::{self, AskOptions, ModelChoice, ModelProvider, ProviderStatus};
 use crate::problem::{Code, Problem};
 use crate::process::{find_binary, run};
 use crate::speech::models::{self as speech_models, ModelSpec};
@@ -43,6 +43,13 @@ pub struct ThinkingOption {
     pub label: String,
     pub state: State,
     pub plan: Option<String>,
+    /// The model it will use, as passed to the program (empty: the program's own). `None` for a service with no model
+    /// to show.
+    pub model: Option<String>,
+    /// The model's name for people, such as "Sonnet".
+    pub model_label: Option<String>,
+    /// What can be picked. Empty for a service set up by hand, whose model is typed.
+    pub models: Vec<ModelChoice>,
     pub problem: Option<Problem>,
     /// The command that signs in to it, shown to the person and typed into Terminal for them.
     pub sign_in: Option<String>,
@@ -102,13 +109,23 @@ fn option_from(provider: &dyn ModelProvider, status: &ProviderStatus, ask: bool)
     } else {
         (State::Ready, None)
     };
-    ThinkingOption { id: status.id.clone(), label: status.label.clone(), state, plan: status.plan.clone(), problem, sign_in: sign_in_command(&status.id, status.path.as_deref()) }
+    let mut option = ThinkingOption { id: status.id.clone(), label: status.label.clone(), state, plan: status.plan.clone(), model: None, model_label: None, models: Vec::new(), problem, sign_in: sign_in_command(&status.id, status.path.as_deref()) };
+    add_model(&mut option, provider);
+    option
+}
+
+/// Fills in the model that will be used, and the ones to pick from.
+fn add_model(option: &mut ThinkingOption, provider: &dyn ModelProvider) {
+    option.models = model::model_choices(&option.id).to_vec();
+    option.model = provider.chosen_model().or_else(|| option.models.first().map(|choice| choice.id.to_string()));
+    option.model_label = option.model.as_deref().filter(|model| !model.is_empty()).map(|model| model::model_label(&option.id, model));
 }
 
 /// One tiny question, to find out whether the model really answers right now.
 fn probe(provider: &dyn ModelProvider) -> std::result::Result<(), Problem> {
     let schema = json!({"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": false});
-    let options = AskOptions { timeout: Duration::from_secs(90), ..Default::default() };
+    // The cheapest model there is: only "ok" is wanted back.
+    let options = AskOptions { model: provider.check_model(), timeout: Duration::from_secs(90), ..Default::default() };
     model::ask_json(provider, "This is a connection test. Reply with ok set to true.", &schema, &options).map(|_| ()).map_err(|error| Problem::of(&error))
 }
 
@@ -121,7 +138,9 @@ fn simulated_option(provider: &dyn ModelProvider, state: State) -> ThinkingOptio
         State::Failed => Some(Problem::bad_reply(label, id)),
         State::Ready => None,
     };
-    ThinkingOption { id: id.into(), label: label.into(), state, plan: None, problem, sign_in: sign_in_command(id, Some(Path::new(id))) }
+    let mut option = ThinkingOption { id: id.into(), label: label.into(), state, plan: None, model: None, model_label: None, models: Vec::new(), problem, sign_in: sign_in_command(id, Some(Path::new(id))) };
+    add_model(&mut option, provider);
+    option
 }
 
 /// The state `CLIPKIT_SIMULATE_<ID>` asks for, if it does (see the module's notes).
@@ -315,6 +334,44 @@ mod tests {
 
     fn states(thinking: &Thinking) -> Vec<(&str, State)> {
         thinking.options.iter().map(|option| (option.id.as_str(), option.state)).collect()
+    }
+
+    /// Remembers the model each question asked for.
+    struct Recording(Mutex<Vec<Option<String>>>);
+
+    impl ModelProvider for Recording {
+        fn id(&self) -> &str {
+            "claude"
+        }
+        fn label(&self) -> &str {
+            "Claude Code"
+        }
+        fn status(&self) -> ProviderStatus {
+            ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+        }
+        fn ask_json(&self, _: &str, _: &Value, options: &AskOptions) -> Result<Value> {
+            self.0.lock().unwrap().push(options.model.clone());
+            Ok(json!({"ok": true}))
+        }
+        fn check_model(&self) -> Option<String> {
+            Some("haiku".into())
+        }
+    }
+
+    #[test]
+    fn the_connection_test_asks_the_cheapest_model_and_the_line_names_the_one_chosen() {
+        with_home("setup-model", || {
+            let recording = Recording(Mutex::new(Vec::new()));
+            let option = option_from(&recording, &recording.status(), true);
+            assert_eq!(recording.0.lock().unwrap().as_slice(), [Some("haiku".to_string())]);
+            // Nothing chosen: Sonnet, whatever the test asked.
+            assert_eq!((option.model.as_deref(), option.model_label.as_deref()), (Some("sonnet"), Some("Sonnet")));
+            assert_eq!(option.models.iter().map(|choice| choice.id).collect::<Vec<_>>(), ["sonnet", "haiku", "opus"]);
+
+            crate::settings::save(&crate::settings::Settings { thinking_models: [("claude".to_string(), "opus".to_string())].into(), ..Default::default() }).unwrap();
+            let option = option_from(&recording, &recording.status(), false);
+            assert_eq!(option.model_label.as_deref(), Some("Opus"));
+        });
     }
 
     #[test]

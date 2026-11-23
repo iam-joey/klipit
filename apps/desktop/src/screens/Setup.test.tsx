@@ -32,6 +32,17 @@ describe("Setup", () => {
     expect(continueButton().hasAttribute("disabled")).toBe(true);
   });
 
+  it("names the model the thinking line will use: Sonnet unless the person chose another", async () => {
+    const { bridge } = setup("fresh");
+    await screen.findByText("Claude Code: ready");
+    expect(screen.getByText("Sonnet")).toBeTruthy();
+    expect(screen.getByText("Opus uses your plan fastest.")).toBeTruthy();
+    await bridge.saveSettings({ ...(await bridge.getSettings()), thinking_models: { claude: "haiku" } });
+    await userEvent.setup().click(screen.getByRole("button", { name: "Check again" }));
+    await screen.findByText("Haiku");
+    expect(screen.queryByText("Sonnet")).toBeNull();
+  });
+
   it("ticks the speech line when the key is accepted, and Continue opens the next screen", async () => {
     const user = userEvent.setup();
     const { onContinue } = setup("fresh");

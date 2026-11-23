@@ -35,6 +35,12 @@ describe("Results with clips", () => {
     expect(screen.getByText("Exported (1080p)")).toBeTruthy();
   });
 
+  it("says which thinking model picked the clips", async () => {
+    await open("cards");
+    await screen.findByText(/Picked with Sonnet/);
+    expect(screen.queryByText("Opus uses your plan fastest.")).toBeNull();
+  });
+
   it("shows the five scores when the score is pressed", async () => {
     const user = userEvent.setup();
     await open("cards");

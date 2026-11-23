@@ -3,13 +3,14 @@
 //! Clipkit never signs anyone in and never reads a credential. It starts the
 //! installed program with tools switched off, hands it text, and reads JSON back.
 
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-use super::{AskOptions, ModelProvider, ProviderStatus};
+use super::{AskOptions, ModelProvider, ProviderStatus, CLAUDE_CHECK_MODEL, CLAUDE_MODELS};
 use crate::problem::{Code, Problem};
 use crate::process::{find_binary, run};
 
@@ -37,7 +38,11 @@ impl ModelProvider for ClaudeCode {
     }
 
     fn ask_json(&self, prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
-        ask_json(prompt, schema, options)
+        ask_json(prompt, schema, options, &self.model_for(options).unwrap_or_else(|| CLAUDE_MODELS[0].id.to_string()))
+    }
+
+    fn check_model(&self) -> Option<String> {
+        Some(CLAUDE_CHECK_MODEL.to_string())
     }
 }
 
@@ -78,15 +83,28 @@ pub fn parse_auth_status(json: &str) -> (bool, Option<String>) {
     (signed_in, plan)
 }
 
-fn ask_json(prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
+fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> Result<Value> {
     let path = find_binary(ID).ok_or_else(not_installed)?;
     let workdir = std::env::temp_dir().join("clipkit-model");
     std::fs::create_dir_all(&workdir)?;
 
+    let mut command = command(&path, &workdir, schema, options.system.as_deref(), model);
+    let out = run(&mut command, Some(prompt), options.timeout).context("Claude Code did not answer")?;
+    // What the program said on its way out explains a failure better than its half-written answer.
+    parse_envelope(&out.stdout).map_err(|error| match out.last_error_line() {
+        "" => error,
+        reason => Problem::of(&error).detail(reason).into(),
+    })
+}
+
+/// The `claude` command for one request. `--model` is always there, so the program never falls back to the person's
+/// own default (which may be the most expensive model they have).
+fn command(path: &Path, workdir: &Path, schema: &Value, system: Option<&str>, model: &str) -> Command {
     let mut command = Command::new(path);
     command
-        .current_dir(&workdir)
+        .current_dir(workdir)
         .args(["-p", "--output-format", "json"])
+        .args(["--model", model])
         .args(["--json-schema", &schema.to_string()])
         // No tools: the model can only answer. A transcript is someone else's
         // words, and nothing in it can make the model act on this computer.
@@ -99,19 +117,10 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value>
         // to be set in the environment.
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("ANTHROPIC_AUTH_TOKEN");
-    if let Some(system) = &options.system {
+    if let Some(system) = system {
         command.args(["--system-prompt", system]);
     }
-    if let Some(model) = &options.model {
-        command.args(["--model", model]);
-    }
-
-    let out = run(&mut command, Some(prompt), options.timeout).context("Claude Code did not answer")?;
-    // What the program said on its way out explains a failure better than its half-written answer.
-    parse_envelope(&out.stdout).map_err(|error| match out.last_error_line() {
-        "" => error,
-        reason => Problem::of(&error).detail(reason).into(),
-    })
+    command
 }
 
 /// Pulls the structured answer out of what `claude -p --output-format json` prints.
@@ -161,6 +170,29 @@ fn preview(text: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn model_passed(model: &str) -> Option<String> {
+        let command = command(Path::new("claude"), Path::new("."), &json!({}), Some("sys"), model);
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        let at = args.iter().position(|arg| arg == "--model")?;
+        args.get(at + 1).cloned()
+    }
+
+    #[test]
+    fn every_choice_reaches_the_command_as_its_alias() {
+        for choice in CLAUDE_MODELS {
+            assert_eq!(model_passed(choice.id).as_deref(), Some(choice.id));
+        }
+        assert_eq!(CLAUDE_MODELS.map(|choice| choice.id), ["sonnet", "haiku", "opus"]);
+    }
+
+    #[test]
+    fn the_connection_test_uses_haiku_and_a_request_that_names_a_model_wins() {
+        let provider = ClaudeCode;
+        assert_eq!(provider.check_model().as_deref(), Some("haiku"));
+        let asked = AskOptions { model: Some("opus".into()), ..AskOptions::default() };
+        assert_eq!(provider.model_for(&asked).as_deref(), Some("opus"));
+    }
 
     #[test]
     fn reads_sign_in_and_plan() {

@@ -76,7 +76,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
 
   const failed: Problem | null = job?.state === "failed" ? (job.problem ?? { code: "unexpected", message: "Something went wrong.", fix: "Try again.", subject: null, detail: null }) : null;
   const title = results?.video.title ?? job?.title ?? "Your video";
-  const meta = results ? `${formatClock(results.video.duration)} · ${results.video.content_type === "gaming" ? "Gaming" : "Podcast"}` : "";
+  const meta = results ? [formatClock(results.video.duration), results.video.content_type === "gaming" ? "Gaming" : "Podcast", results.picked_with ? `Picked with ${results.picked_with}` : null].filter(Boolean).join(" · ") : "";
   const exportedNow = job?.kind === "export" && job.state === "done";
   const sizes: SizeOption[] = results?.sizes ?? [];
 
@@ -88,6 +88,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
       <header className="page-header">
         <h1>{title}</h1>
         {meta ? <p className="muted">{meta}</p> : null}
+        {results?.picked_with === "Opus" ? <p className="muted small">Opus uses your plan fastest.</p> : null}
       </header>
 
       {problem ? <ErrorNotice problem={problem} /> : null}

@@ -13,6 +13,7 @@ import type {
   DownloadState,
   EngineEvent,
   LocalModel,
+  ModelChoice,
   Problem,
   Settings,
   SpeechSource,
@@ -46,9 +47,31 @@ const busy = (label: string, id: string): Problem => ({
 });
 const notInstalled = (label: string, id: string): Problem => ({ code: "not_installed", message: `${label} is not installed.`, fix: `Install ${label} and sign in to it.`, subject: id, detail: null });
 
+const CLAUDE_MODELS: ModelChoice[] = [
+  { id: "sonnet", label: "Sonnet", note: "Good at picking clips and light on your plan. Recommended." },
+  { id: "haiku", label: "Haiku", note: "Fastest and lightest on your plan; picks can be a little rougher." },
+  { id: "opus", label: "Opus", note: "The strongest, but it uses your plan fastest." },
+];
+const CODEX_MODELS: ModelChoice[] = [
+  { id: "", label: "Codex default", note: "Whatever your Codex is set to use." },
+  { id: "gpt-6-luna", label: "GPT-6 Luna", note: "OpenAI's most efficient model: the lightest on your plan." },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", note: "Everyday work; costs more of your plan than Luna." },
+];
+
+/** The thinking options as the engine reports them, with the model each one will use under the saved settings. */
+function withChosen(thinking: Thinking, chosen: Record<string, string>): Thinking {
+  const options = thinking.options.map((o) => {
+    const model = chosen[o.id] || o.model;
+    const picked = o.models.find((m) => m.id === model);
+    return { ...o, model, model_label: picked?.id ? picked.label : null };
+  });
+  return { ...thinking, options };
+}
+
 function option(id: string, label: string, state: ThinkingState): ThinkingOption {
   const problem = { not_installed: notInstalled(label, id), not_signed_in: notSignedIn(label, id), at_limit: busy(label, id), failed: null, ready: null }[state];
-  return { id, label, state, plan: state === "ready" && id === "claude" ? "max" : null, problem, sign_in: id === "claude" ? "/Users/you/.local/bin/claude auth login" : `${id} login` };
+  const models = id === "claude" ? CLAUDE_MODELS : id === "codex" ? CODEX_MODELS : [];
+  return { id, label, state, plan: state === "ready" && id === "claude" ? "max" : null, model: models[0]?.id ?? null, model_label: models[0]?.id ? models[0].label : null, models, problem, sign_in: id === "claude" ? "/Users/you/.local/bin/claude auth login" : `${id} login` };
 }
 
 function thinkingFor(scenario: Scenario, claudeOk: boolean): Thinking {
@@ -62,7 +85,7 @@ function thinkingFor(scenario: Scenario, claudeOk: boolean): Thinking {
 }
 
 export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false } = {}): Bridge {
-  let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, export_folder: null, sounds_on: false, sounds_volume: 1 };
+  let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, sounds_on: false, sounds_volume: 1 };
   let keySaved = scenario === "key_saved" || SET_UP.includes(scenario);
   let installed = false;
   let claudeOk = false;
@@ -108,7 +131,7 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     speechSources: async () => sources(),
     async checkThinking() {
       await delay(900);
-      return thinkingFor(scenario, claudeOk);
+      return withChosen(thinkingFor(scenario, claudeOk), settings.thinking_models);
     },
     async saveSpeechKey(_service, key) {
       await delay(700);

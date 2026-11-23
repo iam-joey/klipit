@@ -74,8 +74,10 @@ function Ready({ used, thinking }: { used: ThinkingOption; thinking: Thinking })
     <div className="stack" style={{ gap: 8 }}>
       <div className="row">
         <strong className="selectable">{used.label}: ready</strong>
+        {used.model_label ? <Badge title="The model it picks clips with. Change it in Settings.">{used.model_label}</Badge> : null}
         {used.plan ? <Badge>{used.plan} plan</Badge> : null}
       </div>
+      {used.id === "claude" ? <p className="muted small">Opus uses your plan fastest.</p> : null}
       {skipped ? <p className="muted small">{skipped.label} is not ready, so {used.label} will be used.</p> : null}
     </div>
   );

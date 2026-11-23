@@ -26,6 +26,8 @@ export interface Settings {
   speech_model: string | null;
   /** null: the first thinking model that is ready. */
   thinking_model: string | null;
+  /** The model chosen on each thinking provider, by provider id. Missing or "": Sonnet for Claude Code, Codex's own for Codex, the service's own for an API key. */
+  thinking_models: Record<string, string>;
   /** null: the app's default export folder. */
   export_folder: string | null;
   sounds_on: boolean;
@@ -46,11 +48,24 @@ export interface SpeechSource {
 
 export type ThinkingState = "ready" | "not_installed" | "not_signed_in" | "at_limit" | "failed";
 
+/** One model a person can pick for a thinking provider. `id` is what the program is given ("" is the program's own). */
+export interface ModelChoice {
+  id: string;
+  label: string;
+  note: string;
+}
+
 export interface ThinkingOption {
   id: string;
   label: string;
   state: ThinkingState;
   plan: string | null;
+  /** The model that will be used (as the program is given it); null when there is nothing to show. */
+  model: string | null;
+  /** Its name for people, such as "Sonnet"; null when the program picks its own. */
+  model_label: string | null;
+  /** What can be picked. Empty for an API service, whose model is typed. */
+  models: ModelChoice[];
   problem: Problem | null;
   sign_in: string | null;
 }
@@ -285,6 +300,8 @@ export interface Results {
   facecam: FacecamAsk | null;
   /** Where "Export selected" puts the files (the Settings folder, plus the video's own folder). */
   export_folder: string;
+  /** The thinking model that picked the clips, by name ("Sonnet"), when it is known. */
+  picked_with: string | null;
 }
 
 /** Changes to every clip of a video, re-rendered without asking the model again. Leave a field out to leave it as it is. */
