@@ -103,22 +103,38 @@ pub fn run_bytes(command: &mut Command, stdin: Option<&str>, timeout: Duration) 
 /// stderr, to `on_line` as it arrives, for programs that report progress
 /// while they work.
 pub fn run_streaming(command: &mut Command, timeout: Duration, on_line: impl FnMut(&str)) -> Result<Output> {
-    stream(command, Stdio::piped(), timeout, None, on_line)
+    stream(command, Stdio::piped(), timeout, None, None, on_line)
+}
+
+/// Like [`run_streaming`], and a program that prints nothing at all for `stall` is stopped too: a download that has stopped
+/// getting data prints no more progress, and would otherwise be waited for until `timeout`. That comes back as
+/// [`Code::Interrupted`] with [`STALLED`] as its detail, which [`is_stall`] knows.
+pub fn run_watched(command: &mut Command, timeout: Duration, stall: Duration, on_line: impl FnMut(&str)) -> Result<Output> {
+    stream(command, Stdio::piped(), timeout, None, Some(stall), on_line)
+}
+
+/// What the detail of the problem of a program that stopped getting anything starts with.
+pub const STALLED: &str = "stalled";
+
+/// Whether `error` is the one [`run_watched`] gives for a program that went quiet.
+pub fn is_stall(error: &anyhow::Error) -> bool {
+    let problem = Problem::of(error);
+    problem.code == Code::Interrupted && problem.detail.as_deref().is_some_and(|detail| detail.starts_with(STALLED))
 }
 
 /// Like [`run_streaming`], but the program is stopped as soon as `cancel` is set, which comes back as
 /// [`Code::Cancelled`].
 pub fn run_cancellable(command: &mut Command, timeout: Duration, cancel: &AtomicBool, on_line: impl FnMut(&str)) -> Result<Output> {
-    stream(command, Stdio::piped(), timeout, Some(cancel), on_line)
+    stream(command, Stdio::piped(), timeout, Some(cancel), None, on_line)
 }
 
 /// Like [`run_streaming`], for a program whose stdout nobody reads: it is
 /// thrown away as it is printed, and only stderr is handed over and kept.
 pub fn run_streaming_stderr(command: &mut Command, timeout: Duration, on_line: impl FnMut(&str)) -> Result<Output> {
-    stream(command, Stdio::null(), timeout, None, on_line)
+    stream(command, Stdio::null(), timeout, None, None, on_line)
 }
 
-fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, cancel: Option<&AtomicBool>, mut on_line: impl FnMut(&str)) -> Result<Output> {
+fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, cancel: Option<&AtomicBool>, stall: Option<Duration>, mut on_line: impl FnMut(&str)) -> Result<Output> {
     command.stdin(Stdio::null()).stdout(stdout).stderr(Stdio::piped());
     let mut child = start(command)?;
     let (sender, receiver) = mpsc::channel::<(Stream, String)>();
@@ -130,10 +146,12 @@ fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, cancel: Optio
     drop(sender);
 
     let deadline = Instant::now() + timeout;
+    let mut last_heard = Instant::now();
     let (mut stdout, mut stderr) = (String::new(), String::new());
     loop {
         match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok((stream, line)) => {
+                last_heard = Instant::now();
                 on_line(&line);
                 let kept = if stream == Stream::Out { &mut stdout } else { &mut stderr };
                 kept.push_str(&line);
@@ -149,6 +167,9 @@ fn stream(command: &mut Command, stdout: Stdio, timeout: Duration, cancel: Optio
         }
         if Instant::now() >= deadline {
             return Err(stop(&mut child, command, timeout));
+        }
+        if stall.is_some_and(|stall| last_heard.elapsed() >= stall) {
+            return Err(stalled(&mut child, command, stall.unwrap_or_default()));
         }
     }
     let status: ExitStatus = child.wait()?;
@@ -246,6 +267,14 @@ fn stop(child: &mut Child, command: &Command, timeout: Duration) -> anyhow::Erro
     let _ = child.wait();
     let program = Path::new(command.get_program()).file_name().unwrap_or(command.get_program()).to_string_lossy().into_owned();
     Problem::new(Code::TookTooLong, format!("{program} timed out after {} seconds and was stopped.", timeout.as_secs())).fix("Try again.").about(program).into()
+}
+
+/// Ends a program that has said nothing for too long.
+fn stalled(child: &mut Child, command: &Command, quiet: Duration) -> anyhow::Error {
+    let _ = child.kill();
+    let _ = child.wait();
+    let program = Path::new(command.get_program()).file_name().unwrap_or(command.get_program()).to_string_lossy().into_owned();
+    Problem::new(Code::Interrupted, format!("{program} stopped getting anything for {} seconds and was stopped.", quiet.as_secs())).fix("Check the internet connection and try again.").about(program).detail(STALLED).into()
 }
 
 /// An empty folder for one test.
@@ -385,5 +414,31 @@ mod tests {
     fn stops_a_program_that_runs_too_long() {
         let err = run(Command::new("/bin/sleep").arg("5"), None, Duration::from_millis(200)).unwrap_err();
         assert!(err.to_string().contains("timed out"));
+    }
+
+    #[test]
+    fn a_program_that_goes_quiet_is_stopped_long_before_its_time_limit_and_one_that_keeps_talking_is_not() {
+        let mut quiet = Command::new("sh");
+        quiet.args(["-c", "echo started; exec sleep 30"]);
+        let began = Instant::now();
+        let mut seen = Vec::new();
+        let error = run_watched(&mut quiet, Duration::from_secs(60), Duration::from_millis(700), |line| seen.push(line.to_string())).unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        assert_eq!(seen, ["started"]);
+        assert!(is_stall(&error), "{error:#}");
+        assert_eq!(Problem::of(&error).code, Code::Interrupted);
+
+        // Printing every so often keeps it going, even for longer than the quiet time in all.
+        let mut talking = Command::new("sh");
+        talking.args(["-c", "for i in 1 2 3 4 5 6; do echo tick $i; sleep 0.25; done"]);
+        let out = run_watched(&mut talking, Duration::from_secs(60), Duration::from_millis(900), |_| {}).unwrap();
+        assert!(out.success);
+        assert_eq!(out.stdout.lines().count(), 6);
+
+        // A program that is slow for another reason is still only a timeout, not a stall.
+        let mut slow = Command::new("sh");
+        slow.args(["-c", "exec sleep 30"]);
+        let error = run_streaming(&mut slow, Duration::from_millis(500), |_| {}).unwrap_err();
+        assert!(!is_stall(&error));
     }
 }

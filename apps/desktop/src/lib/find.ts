@@ -50,6 +50,9 @@ export function buildOptions(form: FindForm): { options: FindOptions } | { probl
 let last: FindOptions | null = null;
 export const rememberFind = (options: FindOptions) => void (last = options);
 
+/** What was last sent with "Find clips", for starting the same find again. */
+export const lastFind = (): FindOptions | null => last;
+
 /** The same choices as last time with another video, or plain ones when there was no last time. */
 export function findAgainWith(input: string): FindOptions {
   const built = buildOptions({ ...emptyForm(), input });

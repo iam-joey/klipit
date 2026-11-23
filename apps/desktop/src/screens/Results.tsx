@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Choices, JobView, Problem, Rect, RestyleOptions, SizeOption } from "../bridge/types";
 import { useBridge } from "../context";
-import { findAgainWith } from "../lib/find";
+import { findAgainWith, lastFind } from "../lib/find";
 import { toProblem } from "../lib/problem";
 import { categoriesOf, formatClock, isActive, plural, visibleCards } from "../lib/results";
 import { Button, Card, ErrorNotice } from "../ui";
@@ -16,6 +16,9 @@ import { Transcript } from "./results/Transcript";
 import { useResults } from "./results/useResults";
 
 const MIN_SCORES = [0, 6, 7, 8, 9];
+
+/** Problems that a second try can get past: the connection or the site, not the video. */
+const WORTH_RETRYING = new Set(["interrupted", "took_too_long", "no_internet", "service_down", "busy"]);
 
 /** The clips of one video: the steps while they are made, then the cards to tick, restyle and export. */
 export function Results({ target, onBack, onRestart }: { target: ResultsTarget; onBack: () => void; onRestart: (target: ResultsTarget) => void }) {
@@ -93,6 +96,13 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
       {failed ? (
         <>
           <ErrorNotice problem={failed} />
+          {failed.code !== "blocked" && WORTH_RETRYING.has(failed.code) && job?.kind === "find" && lastFind() ? (
+            <div>
+              <Button variant="primary" onClick={() => void start(() => bridge.findClips(lastFind()!))}>
+                Try again
+              </Button>
+            </div>
+          ) : null}
           {failed.code === "blocked" ? (
             <Card>
               <div className="stack">

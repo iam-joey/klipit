@@ -23,10 +23,10 @@ import type {
   ThinkingState,
 } from "./types";
 
-export type Scenario = "fresh" | "signed_out" | "at_limit" | "none" | "key_saved" | "downloading" | "paused" | "failed" | "ready" | "home" | "waiting" | "waiting_gaming" | "waiting_no_cam" | "cards" | "cards_720" | "blocked" | "update_ready";
+export type Scenario = "fresh" | "signed_out" | "at_limit" | "none" | "key_saved" | "downloading" | "paused" | "failed" | "ready" | "home" | "waiting" | "waiting_gaming" | "waiting_no_cam" | "cards" | "cards_720" | "blocked" | "stalled" | "update_ready";
 
 /** The scenarios that start on a Mac that is already set up. */
-const SET_UP: Scenario[] = ["ready", "home", "waiting", "waiting_gaming", "waiting_no_cam", "cards", "cards_720", "blocked", "update_ready"];
+const SET_UP: Scenario[] = ["ready", "home", "waiting", "waiting_gaming", "waiting_no_cam", "cards", "cards_720", "blocked", "stalled", "update_ready"];
 
 const MODEL_ID = "whisper-turbo-compressed";
 const MODEL_BYTES = 574_000_000;

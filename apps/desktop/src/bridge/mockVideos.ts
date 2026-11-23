@@ -178,7 +178,11 @@ function stepsAt(kind: JobKind, p: number): StepView[] {
 
 const problemOf = (code: string, message: string, fix: string | null = null, detail: string | null = null): Problem => ({ code, message, fix, subject: null, detail });
 
+const BLOCKED = problemOf("blocked", "YouTube blocked this download.", "Drop the video file here instead, or try again later.", "ERROR: [youtube] Sign in to confirm you're not a bot");
+const STALLED = problemOf("interrupted", "YouTube stopped sending the video, and did not start again.", "Check the internet connection and press Try again. A busy site often carries on a minute later.", "stalled");
+
 export function createVideoMock({ scenario, freeze, say }: { scenario: string; freeze: boolean; say: (event: EngineEvent) => void }): Methods {
+  let stalledOnce = false;
   const make = (key: string, title: string, content: ContentType, height: number, extra: Partial<VideoSummary> = {}, shown = 0): Video => ({
     summary: summary(key, title, content, height, { clips: shown, ...extra }),
     content,
@@ -356,10 +360,13 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     async findClips(options) {
       if (!options.input.trim()) throw toProblem(problemOf("bad_input", "There is no video link yet.", "Paste a video link, or choose a video file."));
       if (runs.some((r) => r.job.state === "running" && r.job.kind === "find")) throw toProblem(problemOf("bad_input", "A video is already being made.", "Wait for it to finish, or cancel it first."));
-      if (scenario === "blocked" && /^https?:/.test(options.input)) {
+      // "stalled" fails the first link only: the second try (the Try again button) goes through.
+      const refused = scenario === "blocked" ? BLOCKED : scenario === "stalled" && !stalledOnce ? STALLED : null;
+      if (refused && /^https?:/.test(options.input)) {
+        stalledOnce = true;
         const run = newRun("find", null, 0.02);
         queueMicrotask(() => {
-          run.job = { ...run.job, state: "failed", finished_at: NOW, problem: problemOf("blocked", "YouTube blocked this download.", "Drop the video file here instead, or try again later.", "ERROR: [youtube] Sign in to confirm you're not a bot") };
+          run.job = { ...run.job, state: "failed", finished_at: NOW, problem: refused };
           say({ type: "job", job: run.job });
         });
         return run.job;

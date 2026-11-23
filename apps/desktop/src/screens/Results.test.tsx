@@ -5,6 +5,7 @@ import { createMockBridge, type Scenario } from "../bridge/mock";
 import type { ResultsTarget } from "./Home";
 import { BridgeProvider } from "../context";
 import { Results } from "./Results";
+import { rememberFind } from "../lib/find";
 import { progressText } from "./results/JobPanel";
 
 async function open(scenario: Scenario, target: ResultsTarget = { key: "youtube-startup", jobId: null }, freeze = true) {
@@ -229,6 +230,27 @@ describe("A blocked download", () => {
     await user.click(screen.getByRole("button", { name: "Choose a file…" }));
     await waitFor(() => expect(again).toHaveBeenCalledWith(expect.objectContaining({ input: "/Users/you/Movies/My video.mp4", content_type: "podcast" })));
     await waitFor(() => expect(onRestart).toHaveBeenCalled());
+  });
+});
+
+describe("A download that stalled", () => {
+  it("says so plainly and a Try again button starts the same find again", async () => {
+    const user = userEvent.setup();
+    const bridge = createMockBridge("stalled", { fast: true, freeze: true });
+    const options = { input: "https://youtu.be/x", content_type: "gaming" as const, count: "auto" as const, length: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
+    rememberFind(options);
+    const job = await bridge.findClips(options);
+    render(
+      <BridgeProvider bridge={bridge}>
+        <Results target={{ key: null, jobId: job.id }} onBack={() => {}} onRestart={() => {}} />
+      </BridgeProvider>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("YouTube stopped sending the video, and did not start again.")).toBeTruthy();
+    const again = vi.spyOn(bridge, "findClips");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(again).toHaveBeenCalledWith(expect.objectContaining({ input: "https://youtu.be/x", content_type: "gaming" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
   });
 });
 

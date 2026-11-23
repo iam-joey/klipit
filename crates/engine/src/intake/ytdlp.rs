@@ -13,7 +13,8 @@ use serde_json::Value;
 use super::{age_restricted, blocked, download_failed, gone, link_key, media, no_internet, not_a_video, private, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo};
 use crate::problem::Problem;
 use crate::{download, paths};
-use crate::process::{run, run_streaming, Output};
+use crate::problem::Code;
+use crate::process::{is_stall, run, run_watched, Output, STALLED};
 use crate::tools;
 
 const DOWNLOAD_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos";
@@ -23,6 +24,17 @@ const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
 const DETAILS_LAST: Duration = Duration::from_secs(3 * 3600);
 /// The most sound-only download that is accepted (a day of speech is about 1.4 GB): a link to something endless must not fill the disk.
 const MOST_AUDIO: &str = "4G";
+/// How long yt-dlp may print nothing before a download is taken to be stuck. Progress lines come every moment while data
+/// arrives; the quietest stretch of a healthy one is joining a long video's picture and sound, which takes far less.
+const STALL_AFTER: Duration = Duration::from_secs(240);
+/// How many times a download that got stuck is started again before the person is told.
+const STALL_TRIES: usize = 3;
+/// How many seconds yt-dlp, and the ffmpeg it runs to cut a part out of a stream, wait for the site to send or take a piece
+/// before giving up: without it a connection that goes quiet is waited for forever. `CLIPKIT_NETWORK_TIMEOUT_SECS` changes
+/// it (the tests use it to wait seconds, not half a minute).
+const NETWORK_TIMEOUT_SECS: u64 = 30;
+/// A part that came out shorter than this much of what was asked for was cut off by a stall.
+const MOST_MISSING: f64 = 0.15;
 const PROGRESS_MARK: &str = "CLIPKIT|";
 const FILE_MARK: &str = "CLIPKIT_FILE|";
 
@@ -48,15 +60,24 @@ impl Downloader for YtDlp {
 
     fn section(&self, url: &str, start: f64, end: f64, max_height: u32, dest: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<()> {
         let format = section_format(max_height);
-        download(url, on_progress, &|command| {
-            command.args(["-f", &format, "--merge-output-format", "mp4"]);
-            command.args(["--download-sections", &format!("*{start:.3}-{end:.3}")]);
-            command.arg("-o").arg(dest.with_extension("%(ext)s"));
-        })?;
-        if !dest.is_file() {
-            return Err(anyhow!("yt-dlp finished without saving that part of the video."));
-        }
-        Ok(())
+        retrying_stalls(STALL_TRIES, url, || {
+            // A try that was cut off leaves its part behind, and it would be taken for the one asked for now.
+            let _ = std::fs::remove_file(dest);
+            download(url, on_progress, &|command| {
+                command.args(["-f", &format, "--merge-output-format", "mp4"]);
+                command.args(["--download-sections", &format!("*{start:.3}-{end:.3}")]);
+                command.arg("-o").arg(dest.with_extension("%(ext)s"));
+            })?;
+            if !dest.is_file() {
+                return Err(anyhow!("yt-dlp finished without saving that part of the video."));
+            }
+            // ffmpeg ends a stream that went quiet cleanly, with what it has: a part much shorter than asked for was cut off.
+            let got = media::probe(dest)?.duration;
+            if got < (end - start) * (1.0 - MOST_MISSING) - 1.0 {
+                return Err(cut_off(got, end - start));
+            }
+            Ok(())
+        })
     }
 
     fn captions(&self, url: &str, language: &str, dest: &Path) -> Result<bool> {
@@ -95,36 +116,73 @@ fn section_format(max_height: u32) -> String {
 /// trip to the site. If they have gone stale the site is asked again.
 fn download(url: &str, on_progress: &mut dyn FnMut(Progress), configure: &dyn Fn(&mut Command)) -> Result<Output> {
     ensure_link(url)?;
-    let mut attempt = |source: &dyn Fn(&mut Command)| -> Result<Output> {
-        let mut command = base_command()?;
-        // `--progress` keeps the progress lines coming when `--print` makes yt-dlp quiet.
-        command.args(["--progress", "--newline", "--progress-template"]);
-        command.arg(format!("download:{PROGRESS_MARK}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"));
-        configure(&mut command);
-        source(&mut command);
-        let out = run_streaming(&mut command, Duration::from_secs(2 * 3600), |line| {
-            if let Some((percent, detail)) = parse_progress(line) {
-                on_progress(Progress { percent: Some(percent), detail, ..Progress::step(Step::Download) });
+    retrying_stalls(STALL_TRIES, url, || {
+        let mut attempt = |source: &dyn Fn(&mut Command)| -> Result<Output> {
+            let mut command = base_command()?;
+            // `--progress` keeps the progress lines coming when `--print` makes yt-dlp quiet.
+            command.args(["--progress", "--newline", "--progress-template"]);
+            command.arg(format!("download:{PROGRESS_MARK}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"));
+            configure(&mut command);
+            source(&mut command);
+            let out = run_watched(&mut command, Duration::from_secs(2 * 3600), STALL_AFTER, |line| {
+                if let Some((percent, detail)) = parse_progress(line) {
+                    on_progress(Progress { percent: Some(percent), detail, ..Progress::step(Step::Download) });
+                }
+            })?;
+            if out.success {
+                Ok(out)
+            } else {
+                Err(classify(&out.stderr).into())
             }
-        })?;
-        if out.success {
-            Ok(out)
-        } else {
-            Err(classify(&out.stderr).into())
+        };
+        let details = details_file(url);
+        if age(&details).is_some_and(|age| age < DETAILS_LAST) {
+            match attempt(&|command| {
+                command.arg("--load-info-json").arg(&details);
+            }) {
+                Ok(out) => return Ok(out),
+                // Starting again from the site's own answer is for details gone stale; a stall is told as it is.
+                Err(error) if is_stall(&error) => return Err(error),
+                Err(_) => {}
+            }
         }
-    };
-    let details = details_file(url);
-    if age(&details).is_some_and(|age| age < DETAILS_LAST) {
-        if let Ok(out) = attempt(&|command| {
-            command.arg("--load-info-json").arg(&details);
-        }) {
-            return Ok(out);
+        attempt(&|command| {
+            // After `--` it is a link and nothing else, whatever it looks like.
+            command.arg("--").arg(url);
+        })
+    })
+}
+
+/// Runs `once` again when it got stuck (said nothing, or came out cut off), up to `tries` times in all, and then says so
+/// plainly. Anything else it fails with is returned as it is.
+fn retrying_stalls<T>(tries: usize, url: &str, mut once: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut stuck = None;
+    for _ in 0..tries {
+        match once() {
+            Err(error) if is_stall(&error) => stuck = Some(error),
+            other => return other,
         }
     }
-    attempt(&|command| {
-        // After `--` it is a link and nothing else, whatever it looks like.
-        command.arg("--").arg(url);
-    })
+    let site = site_of(url);
+    let detail = stuck.map(|error| format!("{error:#}")).unwrap_or_default();
+    Err(Problem::new(Code::Interrupted, format!("{site} stopped sending the video, and did not start again.")).fix("Check the internet connection and press Try again. A busy site often carries on a minute later.").detail(detail).into())
+}
+
+/// The site a link is on, as it is said to a person.
+fn site_of(url: &str) -> String {
+    let host = url.split("//").nth(1).and_then(|rest| rest.split(['/', '?', ':']).next()).unwrap_or_default().to_ascii_lowercase();
+    match host.strip_prefix("www.").unwrap_or(&host) {
+        "youtube.com" | "m.youtube.com" | "youtu.be" => "YouTube".into(),
+        host if host.ends_with("twitch.tv") => "Twitch".into(),
+        "kick.com" => "Kick".into(),
+        _ => "The video site".into(),
+    }
+}
+
+/// The error for a part that came out much shorter than asked for: the site stopped sending it part-way and ffmpeg
+/// (whose own read timeout ended the wait) kept what it had.
+fn cut_off(got: f64, wanted: f64) -> anyhow::Error {
+    Problem::new(Code::Interrupted, "The video site stopped sending a part of the video before it was all there.").fix("Try again.").detail(format!("{STALLED}: got {got:.1} s of {wanted:.1} s")).into()
 }
 
 /// Only a web address goes to yt-dlp as the video to fetch: a "link" that starts with `-` would be one of yt-dlp's own options
@@ -182,11 +240,24 @@ pub fn details_file(url: &str) -> PathBuf {
     paths::home().join("cache/yt-dlp").join(format!("{name}.json"))
 }
 
+/// What keeps a connection that goes quiet from being waited for forever, for yt-dlp's own requests and for the ffmpeg it
+/// starts to cut a part out of a stream (`-rw_timeout`, in microseconds, goes before that ffmpeg's `-i`).
+fn network_flags() -> Vec<String> {
+    let seconds = std::env::var("CLIPKIT_NETWORK_TIMEOUT_SECS").ok().and_then(|text| text.parse::<u64>().ok()).filter(|seconds| *seconds > 0).unwrap_or(NETWORK_TIMEOUT_SECS);
+    network_flags_for(seconds)
+}
+
+fn network_flags_for(seconds: u64) -> Vec<String> {
+    let flags = ["--socket-timeout", &seconds.to_string(), "--retries", "3", "--fragment-retries", "5", "--extractor-retries", "2", "--downloader-args", &format!("ffmpeg_i:-rw_timeout {}", seconds * 1_000_000)];
+    flags.map(String::from).to_vec()
+}
+
 /// yt-dlp with the options every call shares.
 fn base_command() -> Result<Command> {
     let mut command = Command::new(binary()?);
     // Nothing but what Clipkit asks for: not a config file (which can carry `--exec`) or a plugin that this Mac has lying around.
-    command.args(["--ignore-config", "--no-plugin-dirs", "--socket-timeout", "30", "--no-playlist"]);
+    command.args(["--ignore-config", "--no-plugin-dirs", "--no-playlist"]);
+    command.args(network_flags());
     tools::trust_shipped_certificates(&mut command);
     if let Some(folder) = media::tool("ffmpeg")?.parent() {
         command.arg("--ffmpeg-location").arg(folder);
@@ -500,5 +571,103 @@ mod tests {
             let problem = classify(stderr);
             assert_eq!((problem.code, problem.message.as_str()), (code, message), "{stderr}");
         }
+    }
+
+    #[test]
+    fn every_call_has_a_read_timeout_for_yt_dlp_and_for_the_ffmpeg_it_starts() {
+        let flags = network_flags_for(NETWORK_TIMEOUT_SECS);
+        let at = |flag: &str| flags.iter().position(|each| each == flag).map(|at| flags[at + 1].clone());
+        assert_eq!(at("--socket-timeout").as_deref(), Some("30"));
+        assert_eq!(at("--downloader-args").as_deref(), Some("ffmpeg_i:-rw_timeout 30000000"));
+        assert!(at("--retries").is_some());
+    }
+
+    #[test]
+    fn a_stalled_download_is_started_again_and_then_told_plainly_other_errors_are_not_retried() {
+        let mut calls = 0;
+        let error = retrying_stalls::<()>(3, "https://www.twitch.tv/videos/1", || {
+            calls += 1;
+            Err(cut_off(1.0, 10.0))
+        })
+        .unwrap_err();
+        assert_eq!(calls, 3);
+        let problem = Problem::of(&error);
+        assert_eq!((problem.code, problem.message.as_str()), (Code::Interrupted, "Twitch stopped sending the video, and did not start again."));
+        assert!(problem.fix.unwrap().contains("Try again"));
+
+        let mut calls = 0;
+        let ok = retrying_stalls(3, "https://youtu.be/x", || {
+            calls += 1;
+            if calls < 2 { Err(cut_off(1.0, 10.0)) } else { Ok(calls) }
+        });
+        assert_eq!(ok.unwrap(), 2);
+
+        let mut calls = 0;
+        let error = retrying_stalls::<()>(3, "https://youtu.be/x", || {
+            calls += 1;
+            Err(not_a_video().into())
+        })
+        .unwrap_err();
+        assert_eq!((calls, Problem::of(&error).code), (1, Code::NotAVideo));
+    }
+
+    /// A site that sends the first part of a video and then goes silent with the connection open (what a real stall is).
+    fn serve_then_go_silent(file: Vec<u8>, sent: usize) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://127.0.0.1:{}/clip.mp4", listener.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let file = file.clone();
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let (mut head, mut from) = (String::new(), 0);
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).is_ok_and(|count| count > 2) {
+                        if let Some(range) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                            from = range.trim().split('-').next().and_then(|start| start.parse().ok()).unwrap_or(0);
+                        }
+                        head.push_str(&line);
+                        line.clear();
+                    }
+                    let body = &file[from.min(file.len())..];
+                    let partial = if from > 0 { format!("Content-Range: bytes {from}-{}/{}\r\n", file.len() - 1, file.len()) } else { String::new() };
+                    let reply = format!("HTTP/1.1 {} X\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\n{partial}Content-Length: {}\r\n\r\n", if from > 0 { 206 } else { 200 }, body.len());
+                    let mut stream = stream;
+                    if !head.starts_with("HEAD") {
+                        let _ = stream.write_all(reply.as_bytes());
+                        let _ = stream.write_all(&body[..sent.min(body.len())]);
+                        let _ = stream.flush();
+                        std::thread::sleep(Duration::from_secs(120));
+                    } else {
+                        let _ = stream.write_all(reply.as_bytes());
+                    }
+                });
+            }
+        });
+        address
+    }
+
+    /// With the real yt-dlp and ffmpeg: a site that goes silent in the middle of a part ends in a plain problem after a few
+    /// seconds, where it used to be waited for until the two-hour limit.
+    #[test]
+    fn a_site_that_goes_silent_ends_in_a_plain_problem_and_not_a_hang() {
+        let (Some(_), Ok(ffmpeg)) = (tools::bundled("yt-dlp"), media::tool("ffmpeg")) else { return };
+        crate::process::with_home("ytdlp-stall", || {
+            std::env::set_var("CLIPKIT_NETWORK_TIMEOUT_SECS", "2");
+            let dir = crate::process::scratch("ytdlp-stall-files");
+            let sample = dir.join("sample.mp4");
+            let made = run(Command::new(&ffmpeg).args(["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=6:s=320x240:r=25", "-f", "lavfi", "-i", "sine=d=6", "-c:v", "libx264", "-c:a", "aac", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]).arg(&sample), None, Duration::from_secs(60)).unwrap();
+            assert!(made.success, "{}", made.stderr);
+            let file = std::fs::read(&sample).unwrap();
+            let address = serve_then_go_silent(file.clone(), file.len() / 3);
+            let began = std::time::Instant::now();
+            let error = YtDlp.section(&address, 0.0, 5.0, 360, &dir.join("part.mp4"), &mut |_| {}).unwrap_err();
+            std::env::remove_var("CLIPKIT_NETWORK_TIMEOUT_SECS");
+            let problem = Problem::of(&error);
+            assert_eq!(problem.code, Code::Interrupted, "{problem:?}");
+            assert!(problem.message.contains("stopped sending"), "{}", problem.message);
+            assert!(began.elapsed() < Duration::from_secs(100), "{:?}", began.elapsed());
+        });
     }
 }
