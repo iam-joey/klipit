@@ -31,7 +31,7 @@ use crate::intake::VideoInfo;
 use crate::paths;
 use crate::picks::{Category, Pick, Punchline, Scores};
 use crate::problem::{Code, Problem};
-use crate::speech::{plain, Transcript, Word};
+use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::check;
 pub use edit::{Change, Session, Step};
 pub use settings::{star, Cleanup, Rules};
@@ -365,7 +365,10 @@ pub fn load(path: &Path) -> Result<ClipFile> {
     let broken = |reason: String| -> anyhow::Error { check::broken_problem(Some(path), &reason).into() };
     let text = std::fs::read_to_string(path).map_err(|error| Problem::new(Code::BadFile, format!("The clip file {} could not be read.", path.display())).detail(error.to_string()))?;
     let value: Value = serde_json::from_str(&text).map_err(|error| broken(format!("it is not valid JSON ({error})")))?;
-    let clip: ClipFile = serde_json::from_value(upgrade(value)?).map_err(|error| broken(format!("it does not say what a clip file must ({error})")))?;
+    let mut clip: ClipFile = serde_json::from_value(upgrade(value)?).map_err(|error| broken(format!("it does not say what a clip file must ({error})")))?;
+    // A clip made from a transcript whose words were out of order has them out of order too; it is put right, as it was
+    // for the transcript, so that such a clip does not stay unusable.
+    in_order(clip.words.iter_mut().map(|word| (&mut word.start, &mut word.end)));
     match check::broken(&clip) {
         Some(reason) => Err(broken(reason)),
         None => Ok(clip),
@@ -719,5 +722,44 @@ pub(crate) mod tests {
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(Problem::of(&load(&path).unwrap_err()).code, Code::BadFile);
         assert_eq!(Problem::of(&load(&folder.join("missing.json")).unwrap_err()).code, Code::BadFile);
+    }
+
+    /// "wild" is timed before the word it follows, as a speech service writes two people talking over each other.
+    fn talked_over() -> Transcript {
+        let mut transcript = transcript();
+        transcript.words[4] = Word { text: "wild".into(), start: 11.1, end: 11.6, confidence: 0.9 };
+        transcript.words[3].start = 11.3;
+        transcript.words[3].end = 11.7;
+        transcript
+    }
+
+    #[test]
+    fn a_clip_is_made_from_words_a_speech_service_wrote_out_of_order() {
+        let folder = scratch("clips-talked-over");
+        let old = talked_over();
+        assert!(old.words.windows(2).any(|pair| pair[1].start < pair[0].start));
+        // As the first version of Clipkit made it, the clip file is refused.
+        let broken = from_pick(1, &pick(), &info(), &old, &rules(), "podcast").unwrap().clip;
+        assert!(check(&broken).unwrap_err().to_string().contains("comes before the word before it"));
+
+        // Saved that way, the transcript is put right when it is opened, and the clip is made.
+        std::fs::write(folder.join(crate::speech::TRANSCRIPT_FILE), serde_json::to_string(&old).unwrap()).unwrap();
+        let opened = crate::speech::saved(&folder).unwrap();
+        let clip = from_pick(1, &pick(), &info(), &opened, &rules(), "podcast").unwrap().clip;
+        check(&clip).unwrap();
+        assert_eq!(clip.words.len(), 9);
+    }
+
+    #[test]
+    fn a_clip_file_saved_with_words_out_of_order_is_put_right_when_it_is_opened() {
+        let path = scratch("clips-words-out-of-order").join("old.json");
+        let mut clip = made();
+        clip.words[4].start = clip.words[3].start - 0.2;
+        clip.words[4].end = clip.words[4].start + 0.1;
+        std::fs::write(&path, serde_json::to_string(&clip).unwrap()).unwrap();
+        let opened = load(&path).unwrap();
+        assert_eq!(opened.words[4].start, opened.words[3].start);
+        assert!(opened.words[4].end >= opened.words[4].start);
+        assert_eq!(opened.words[4].text, clip.words[4].text);
     }
 }

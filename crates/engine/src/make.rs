@@ -64,6 +64,9 @@ pub enum Event<'a> {
     Starting { number: usize },
     /// Phase `number` is done; `reused` says its result was already there. `note` is what it came to.
     Finished { number: usize, reused: bool, note: String },
+    /// The transcript is being made by this kind of speech source: a cloud service (its time is spent sending the sound and
+    /// waiting for the reply, which no clock can foretell) or a model on this Mac.
+    Transcribing { cloud: bool },
     /// A line about how a long phase is going: a download or a transcription.
     Working(String),
     /// How far a long phase has got, 0 to 1: a download, a transcription.
@@ -138,6 +141,7 @@ pub fn run(input: &str, options: &Options, cancel: &Cancel, on_event: &mut dyn F
                 None => sources::default_source()?,
             };
             let model = speech::open(id)?;
+            on_event(Event::Transcribing { cloud: speech::services::find(id).is_some() });
             let mut shown = None;
             speech::transcribe(&folder, model.as_ref(), options.language, &mut |done| {
                 on_event(Event::Progress { number: 2, fraction: done });

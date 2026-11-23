@@ -623,6 +623,8 @@ struct Tracker {
     export_began: Option<Instant>,
     last_sent: Instant,
     span_minutes: f64,
+    /// The transcript is made by a cloud service: how long it takes is not told by how much has been sent so far.
+    cloud_speech: bool,
     /// Called once the video's folder is known.
     on_video: Option<Box<dyn Fn(&std::path::Path) + Send>>,
 }
@@ -640,6 +642,7 @@ impl Tracker {
             export_began: None,
             last_sent: Instant::now() - SEND_EVERY,
             span_minutes: 0.0,
+            cloud_speech: false,
             on_video: None,
         };
         if !find {
@@ -687,8 +690,12 @@ impl Tracker {
         let elapsed = self.step_began.elapsed();
         let (export_from, export_elapsed) = (self.export_span.0, self.export_began.map(|began| began.elapsed()));
         let estimate_picking = PICKING_FIXED + PICKING_PER_MINUTE * self.span_minutes;
+        let cloud_speech = self.cloud_speech;
         let Some((index, step)) = self.running() else { return };
         step.minutes_left = match (index, step.fraction) {
+            // Sending the sound is the first part of the progress and the service's listening the rest, which does not
+            // move until the reply is there: judged by the clock, it would read minutes for what takes seconds.
+            (1, _) if cloud_speech => None,
             (2, _) if estimate_picking > PICKING_FIXED => {
                 let left = estimate_picking - elapsed.as_secs_f64();
                 (left > 0.0).then(|| (left / 60.0).ceil().max(1.0) as u32)
@@ -763,6 +770,7 @@ impl Tracker {
                 }
                 self.send(true);
             }
+            make::Event::Transcribing { cloud } => self.cloud_speech = *cloud,
             make::Event::Transcript(transcript) => {
                 if let (Some(key), false) = (self.view.video_key.clone(), self.quiet_early) {
                     send_transcript(&self.runner, &key, transcript);
@@ -903,6 +911,27 @@ mod tests {
             let expected = BEFORE_EXPORT + (1.0 - BEFORE_EXPORT) * 1.5 / 4.0;
             assert!((tracker.view.steps[3].fraction.unwrap() - expected).abs() < 1e-9);
             assert_eq!((tracker.view.clips_done, tracker.view.clips_total), (1, Some(4)));
+        });
+    }
+
+    #[test]
+    fn a_cloud_transcript_shows_no_minutes_left_but_a_local_one_does() {
+        with_home("runner-cloud-eta", || {
+            let (_, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            let mut tracker = Tracker::new(runner, JobView::new(3, JobKind::Find, None, JobState::Running, now()), true);
+            tracker.on_make(&make::Event::Starting { number: 2 });
+            // Sending has got to 45% a while after starting, and then waits for the reply: judged by the clock that reads minutes.
+            tracker.step_began = Instant::now() - Duration::from_secs(100);
+            tracker.on_make(&make::Event::Progress { number: 2, fraction: 0.45 });
+            tracker.send(true);
+            assert_eq!(tracker.view.steps[1].minutes_left, Some(3));
+            tracker.on_make(&make::Event::Transcribing { cloud: true });
+            tracker.send(true);
+            assert_eq!(tracker.view.steps[1].minutes_left, None);
+            tracker.on_make(&make::Event::Transcribing { cloud: false });
+            tracker.send(true);
+            assert_eq!(tracker.view.steps[1].minutes_left, Some(3));
         });
     }
 

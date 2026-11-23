@@ -753,7 +753,7 @@ fn make_everything(input: &str, options: &make::Options) -> Result<()> {
         make::Event::Finished { number, reused, note } => println!("[{number}/{}] {}: {} {note}", make::PHASES.len(), make::PHASES[number - 1], if reused { "reused," } else { "done," }),
         make::Event::Working(text) => eprintln!("    {text}"),
         make::Event::Export(event) => show_export(&mut line, event),
-        make::Event::Video { .. } | make::Event::Progress { .. } | make::Event::Transcript(_) | make::Event::Picked { .. } => {}
+        make::Event::Video { .. } | make::Event::Progress { .. } | make::Event::Transcribing { .. } | make::Event::Transcript(_) | make::Event::Picked { .. } => {}
     })?;
     finish_export(&made.exported)
 }

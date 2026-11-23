@@ -137,16 +137,23 @@ pub fn open(id: &str) -> Result<Box<dyn SpeechModel>> {
     }
 }
 
-/// The transcript already saved in `folder`.
+/// The transcript already saved in `folder`. One saved with words out of order (before they were put in order as they were
+/// heard) is put right and saved again.
 pub fn saved(folder: &Path) -> Result<Transcript> {
-    paths::read_json(&folder.join(TRANSCRIPT_FILE)).ok_or_else(|| Problem::new(Code::NoTranscript, "This video has no transcript yet.").fix("Make the transcript first.").into())
+    let file = folder.join(TRANSCRIPT_FILE);
+    let mut transcript: Transcript = paths::read_json(&file).ok_or_else(|| Problem::new(Code::NoTranscript, "This video has no transcript yet.").fix("Make the transcript first."))?;
+    if put_in_order(&mut transcript.words) {
+        transcript.sentences = sentences(&transcript.words);
+        paths::write_atomic(&file, &serde_json::to_string(&transcript)?)?;
+    }
+    Ok(transcript)
 }
 
 /// Transcribes the video in `folder` and saves the result there. A transcript
 /// already made by the same model is returned as it is.
 pub fn transcribe(folder: &Path, model: &dyn SpeechModel, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<(PathBuf, Transcript)> {
     let file = folder.join(TRANSCRIPT_FILE);
-    if let Some(saved) = paths::read_json::<Transcript>(&file) {
+    if let Ok(saved) = saved(folder) {
         if saved.model == model.id() && language.is_none_or(|language| language == saved.language) {
             return Ok((file, saved));
         }
@@ -154,7 +161,8 @@ pub fn transcribe(folder: &Path, model: &dyn SpeechModel, language: Option<&str>
     let audio = intake::speech_file(folder)?;
     // A missing model or a refused key is found out now, not after minutes of work.
     model.ready()?;
-    let Heard { language, words } = model.hear(&audio, language, &mut |done| on_progress(done * FIRST_LISTEN))?;
+    let Heard { language, mut words } = model.hear(&audio, language, &mut |done| on_progress(done * FIRST_LISTEN))?;
+    put_in_order(&mut words);
     // A stretch where the model got stuck is heard again on its own, so that
     // nothing said before it can lead the model astray a second time.
     let mut words = repair(
@@ -165,6 +173,8 @@ pub fn transcribe(folder: &Path, model: &dyn SpeechModel, language: Option<&str>
     if words.is_empty() {
         return Err(Problem::no_speech("No speech was found in this video.").into());
     }
+    // Hearing a stretch again can bring a word that starts before the one the stretch is joined to.
+    put_in_order(&mut words);
     share_time(&mut words);
     on_progress(1.0);
     save(file, language, model.id(), words)
@@ -189,6 +199,27 @@ pub fn from_captions(folder: &Path) -> Result<Option<(PathBuf, Transcript)>> {
         return Ok(None);
     }
     save(folder.join(QUICK_FILE), manifest.info.spoken_language().to_string(), "captions", words).map(Some)
+}
+
+/// Makes every word start no earlier than the word before it, keeping the words as they were written.
+fn put_in_order(words: &mut [Word]) -> bool {
+    in_order(words.iter_mut().map(|word| (&mut word.start, &mut word.end)))
+}
+
+/// Makes the times of a run of words, given as (start, end), never go back: a word that starts before the one before it
+/// starts with it instead, and still ends after it starts. A speech service that hears two people talking over each other
+/// writes the words of one after the other, with the second's times going back; the words are in the order they are to be
+/// read, so it is the times that are wrong. Returns whether anything was changed.
+pub(crate) fn in_order<'a>(times: impl Iterator<Item = (&'a mut f64, &'a mut f64)>) -> bool {
+    let (mut changed, mut floor) = (false, f64::MIN);
+    for (start, end) in times {
+        if *start < floor {
+            (*start, changed) = (floor, true);
+            *end = end.max(floor);
+        }
+        floor = *start;
+    }
+    changed
 }
 
 /// The longest that saying `text` plausibly takes. A word's timing comes from
@@ -679,5 +710,59 @@ mod tests {
         assert_eq!(*model.runs.borrow(), ["words", "redo"]);
         assert_eq!(join(&transcript.words), "hey");
         assert_eq!(progress, [0.9, 1.0, 1.0]);
+    }
+
+    fn at(text: &str, start: f64, end: f64) -> Word {
+        Word { text: text.into(), start, end, confidence: 0.9 }
+    }
+
+    /// What Deepgram wrote for two people talking over each other in the GTA 6 video: "I'm" is timed before "have".
+    fn talked_over() -> Vec<Word> {
+        vec![at("this", 474.685, 474.845), at("bank", 474.845, 475.245), at("have", 475.245, 475.485), at("I'm", 475.085, 476.045), at("only", 476.045, 476.285), at("going.", 476.285, 476.445)]
+    }
+
+    #[test]
+    fn a_word_timed_before_the_one_before_it_starts_with_it_instead() {
+        let mut words = talked_over();
+        put_in_order(&mut words);
+        assert_eq!(join(&words), "this bank have I'm only going.");
+        assert_eq!((words[3].start, words[3].end), (475.245, 476.045));
+        assert!(words.windows(2).all(|pair| pair[0].start <= pair[1].start));
+
+        // A word that is wholly before the one it follows does not end before it starts.
+        let mut doubled = vec![at("gonna", 10.5, 11.1), at("bail.", 11.1, 11.26), at("I'm", 10.7, 10.8), at("just", 10.8, 10.9)];
+        put_in_order(&mut doubled);
+        assert!(doubled.iter().all(|word| word.start <= word.end));
+        assert!(doubled.windows(2).all(|pair| pair[0].start <= pair[1].start));
+
+        // Words already in order are left alone.
+        let mut fine = said("one two three");
+        assert!(!put_in_order(&mut fine));
+        assert_eq!(fine, said("one two three"));
+    }
+
+    #[test]
+    fn a_transcript_comes_out_in_order_even_when_the_model_wrote_it_out_of_order() {
+        let folder = with_sound("transcript-talked-over");
+        let model = Fake { id: "deepgram", words: talked_over(), runs: RefCell::new(Vec::new()) };
+        let (file, transcript) = transcribe(&folder, &model, Some("en"), &mut |_| {}).unwrap();
+        assert_eq!(join(&transcript.words), "this bank have I'm only going.");
+        assert!(transcript.words.windows(2).all(|pair| pair[0].start <= pair[1].start));
+        assert_eq!(paths::read_json::<Transcript>(&file), Some(transcript));
+    }
+
+    #[test]
+    fn a_transcript_saved_out_of_order_is_put_right_when_it_is_opened() {
+        let folder = scratch("transcript-saved-out-of-order");
+        let words = talked_over();
+        let old = Transcript { language: "en".into(), model: "deepgram".into(), sentences: sentences(&words), words };
+        std::fs::write(folder.join(TRANSCRIPT_FILE), serde_json::to_string(&old).unwrap()).unwrap();
+
+        let opened = saved(&folder).unwrap();
+        assert_eq!(join(&opened.words), "this bank have I'm only going.");
+        assert!(opened.words.windows(2).all(|pair| pair[0].start <= pair[1].start));
+        assert_eq!(opened.sentences, sentences(&opened.words));
+        // It is saved that way, so it is not put right again.
+        assert_eq!(paths::read_json::<Transcript>(&folder.join(TRANSCRIPT_FILE)), Some(opened));
     }
 }
