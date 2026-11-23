@@ -17,6 +17,10 @@ pub enum Code {
     /// The video site refused the download, taking it for a robot.
     Blocked,
     Private,
+    /// A video that only the channel's subscribers can watch.
+    SubscribersOnly,
+    /// A live stream, which cannot be clipped yet.
+    LiveStream,
     AgeRestricted,
     NotAVideo,
     NotFound,

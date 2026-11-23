@@ -86,7 +86,7 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
         <div className="stack" style={{ gap: 16 }}>
           <label className="labelled">
             <span>Video link</span>
-            <input className="field" style={{ minHeight: 40, fontSize: 15 }} placeholder="Paste a YouTube link here" value={form.input} onChange={(e) => set({ input: e.target.value })} onKeyDown={(e) => e.key === "Enter" && void find()} aria-label="Video link" />
+            <input className="field" style={{ minHeight: 40, fontSize: 15 }} placeholder="Paste a YouTube or Twitch link" value={form.input} onChange={(e) => set({ input: e.target.value })} onKeyDown={(e) => e.key === "Enter" && void find()} aria-label="Video link" />
           </label>
           <FileDrop onFile={(input) => set({ input })} onProblem={setProblem} />
           <div className="row" style={{ flexWrap: "wrap", gap: 20 }}>

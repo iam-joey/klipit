@@ -45,6 +45,16 @@ of yt-dlp lives), then the programs on the Mac, so the plain `clipkit` command i
 `brew install ffmpeg whisper-cpp` (and a debug build also knows the folder `npm run fetch-tools` fills).
 `CLIPKIT_BUNDLED_ONLY=1` turns that last step off, to prove that nothing depends on what is installed on the Mac.
 Cloud speech (Deepgram) is optional and uses your own key, kept in the Mac's Keychain.
+
+Links work for YouTube and Twitch (anything yt-dlp can open is tried, but these two are the ones that are tested). On Twitch that
+is a past broadcast or highlight (`twitch.tv/videos/<id>`, folder `twitch-<id>`) and a clip (`clips.twitch.tv/<slug>` or
+`twitch.tv/<channel>/clip/<slug>`, folder `twitch-clip-<id>`); see `intake/twitch.rs`. Twitch has no captions of its own, so the
+transcript is always made by the speech model. A Twitch clip says no frame rate, which is read from the first part downloaded.
+A highlight (cut out of an earlier broadcast) can hand back a part a minute off the time asked for: a part is found by its sound
+within 15 s, then 5 minutes, and when it is not where it is needed it is asked for again where it will land right (up to 3 times).
+The Podcast / Gaming guess for Twitch is gaming unless the title or the category (Just Chatting, Talk Shows & Podcasts, IRL, Music...;
+for a broadcast, the category that fills most of it) says people are talking. A video for subscribers only is refused with a plain
+message, and so is a channel link (its live stream: "live streams aren't supported yet"), which is refused without any request.
 Set `CLIPKIT_HOME` to keep its files somewhere other than
 `~/Library/Application Support/Clipkit`.
 

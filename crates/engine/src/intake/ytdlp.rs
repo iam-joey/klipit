@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
-use super::{age_restricted, blocked, download_failed, fnv1a, link_key, media, no_internet, not_a_video, private, Chapter, Downloader, Kind, Progress, Step, VideoInfo};
+use super::{age_restricted, blocked, download_failed, fnv1a, gone, link_key, media, no_internet, not_a_video, private, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo};
 use crate::problem::Problem;
 use crate::{download, paths};
 use crate::process::{run, run_streaming, Output};
@@ -33,7 +33,8 @@ impl Downloader for YtDlp {
 
     fn audio(&self, url: &str, folder: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<PathBuf> {
         let out = download(url, on_progress, &|command| {
-            command.args(["-f", "ba[ext=m4a]/ba", "--print", &format!("after_move:{FILE_MARK}%(filepath)s")]);
+            // A site that has no sound-only stream (a Twitch clip) gives its smallest whole video, and the sound is taken from it.
+            command.args(["-f", "ba[ext=m4a]/ba/w", "--print", &format!("after_move:{FILE_MARK}%(filepath)s")]);
             command.arg("-o").arg(folder.join("audio.%(ext)s"));
         })?;
         out.stdout
@@ -127,6 +128,9 @@ pub fn details(url: &str) -> Result<Value> {
     if let Some(blocked) = simulated_block() {
         return Err(blocked.into());
     }
+    if let Some(refused) = twitch::refuse(url) {
+        return Err(refused.into());
+    }
     // Asked a moment ago (the Home screen's guess, or an earlier run): not asked again.
     let saved = details_file(url);
     if age(&saved).is_some_and(|age| age < DETAILS_LAST) {
@@ -142,6 +146,9 @@ pub fn details(url: &str) -> Result<Value> {
     }
     let json = out.stdout.trim();
     let value: Value = serde_json::from_str(json).context("yt-dlp printed details that are not JSON")?;
+    if value["is_live"].as_bool() == Some(true) {
+        return Err(twitch::live_stream("This is a live stream, and live streams aren't supported yet.").into());
+    }
     // Kept so the downloads that follow do not ask the site for them again.
     let _ = paths::write_atomic(&details_file(url), json);
     Ok(value)
@@ -259,15 +266,22 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
         })
         .unwrap_or_default();
     let has_entries = |name: &str| value[name].as_object().is_some_and(|tracks| !tracks.is_empty());
+    let extractor = text("extractor_key");
+    let height = value["height"].as_u64().unwrap_or(0) as u32;
+    // A Twitch clip gives a height and no width: its picture is the usual 16:9.
+    let width = value["width"].as_u64().map_or_else(|| (f64::from(height) * value["aspect_ratio"].as_f64().unwrap_or(16.0 / 9.0)).round() as u32, |width| width as u32);
     Ok(VideoInfo {
-        key: link_key(text("extractor_key").as_deref().unwrap_or("video"), &id),
+        key: match extractor.as_deref() {
+            Some(name) if name.starts_with("Twitch") => twitch::key(name, &id),
+            other => link_key(other.unwrap_or("video"), &id),
+        },
         kind: Kind::Link,
         origin: url.to_string(),
         title: text("title").unwrap_or_else(|| id.clone()),
         channel: text("channel").or_else(|| text("uploader")),
         duration: value["duration"].as_f64().unwrap_or(0.0),
-        width: value["width"].as_u64().unwrap_or(0) as u32,
-        height: value["height"].as_u64().unwrap_or(0) as u32,
+        width,
+        height,
         fps: value["fps"].as_f64().unwrap_or(0.0),
         chapters,
         has_captions: has_entries("subtitles") || has_entries("automatic_captions"),
@@ -297,7 +311,12 @@ pub fn classify(stderr: &str) -> Problem {
     let error = stderr.lines().rev().find(|line| line.starts_with("ERROR:")).map(|line| line.trim_start_matches("ERROR:").trim());
     let lower = stderr.to_lowercase().replace('’', "'");
     let has = |needle: &str| lower.contains(needle);
-    let named = if has("not a bot") {
+    let twitch_error = error.is_some_and(|line| line.starts_with("[twitch"));
+    let named = if has("subscriber-only") || has("subscribers only") || has("vod_manifest_restricted") || has("unauthorized_entitlements") {
+        subscribers_only()
+    } else if twitch_error && (has("no longer available") || has("does not exist") || has("not found")) {
+        gone("Twitch")
+    } else if has("not a bot") {
         blocked(&site_name(error.unwrap_or_default()))
     } else if has("confirm your age") || has("age-restricted") || has("age restricted") {
         age_restricted()
@@ -365,6 +384,22 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_details_of_a_twitch_broadcast_and_clip() {
+        let broadcast = json!({
+            "id": "v2927770277", "extractor_key": "TwitchVod", "title": "Partner Party", "uploader": "Twitch", "duration": 148, "width": 1920, "height": 1080, "fps": 59.495,
+            "chapters": [{"start_time": 0, "end_time": 148, "title": "Music"}], "subtitles": null, "automatic_captions": null
+        });
+        let info = parse_info(&broadcast, "https://www.twitch.tv/videos/2927770277").unwrap();
+        assert_eq!((info.key.as_str(), info.title.as_str(), info.channel.as_deref()), ("twitch-2927770277", "Partner Party", Some("Twitch")));
+        assert!(!info.has_captions);
+        assert_eq!((info.language, info.chapters.len()), (None, 1));
+        // A clip: a height and no width or frame rate; "channel" is who streamed it and "uploader" who clipped it.
+        let clip = json!({"id": "1134607784", "extractor_key": "TwitchClips", "title": "Someone tell Sebastian?", "channel": "Twitch", "uploader": "Kappastronaut", "duration": 9, "height": 1080, "fps": 0.0, "aspect_ratio": 1.7777777777777777});
+        let info = parse_info(&clip, "https://clips.twitch.tv/StrangeGorgeousCobblerArsonNoSexy").unwrap();
+        assert_eq!((info.key.as_str(), info.channel.as_deref(), info.width, info.height, info.duration), ("twitch-clip-1134607784", Some("Twitch"), 1920, 1080, 9.0));
+    }
+
+    #[test]
     fn a_video_without_captions_or_chapters_is_fine() {
         let info = parse_info(&json!({"id": "abc/1", "uploader": "Me"}), "https://example.com/v").unwrap();
         assert_eq!(info.key, "video-abc_1");
@@ -390,6 +425,10 @@ mod tests {
             ("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate", Code::AgeRestricted, "This video is age-restricted and cannot be downloaded."),
             ("ERROR: Unable to download webpage: <urlopen error [Errno 8] nodename nor servname provided>", Code::NoInternet, "No internet connection."),
             ("ERROR: Unsupported URL: https://example.com/page", Code::NotAVideo, "That link is not a video Clipkit can download."),
+            ("ERROR: [twitch:vod] 123: You must be logged into an account that has access to this subscriber-only content. Use --cookies", Code::SubscribersOnly, "This Twitch video is for subscribers only."),
+            ("ERROR: [twitch:vod] 123: vod_manifest_restricted", Code::SubscribersOnly, "This Twitch video is for subscribers only."),
+            ("ERROR: [twitch:clips] Slug: This clip is no longer available", Code::NotFound, "That Twitch video is not available any more."),
+            ("ERROR: [twitch:vod] 123: Video 123 does not exist", Code::NotFound, "That Twitch video is not available any more."),
             ("WARNING: something\nERROR: [youtube] abc: Video unavailable", Code::Unexpected, "The download failed: [youtube] abc: Video unavailable"),
         ];
         for (stderr, code, message) in cases {

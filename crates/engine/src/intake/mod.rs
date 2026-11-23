@@ -5,6 +5,7 @@
 //! became clips. A local file is read where it is.
 
 pub mod media;
+pub mod twitch;
 pub mod ytdlp;
 
 use std::collections::BTreeMap;
@@ -27,6 +28,13 @@ const MIN_FREE_GB: f64 = 2.0;
 /// A sound match below this is not trusted.
 const MIN_MATCH: f32 = 0.6;
 const MATCH_RATE: u32 = 8000;
+/// How far from where it was asked for a part is looked for in the sound at first, and, when it is not there, how far then.
+/// A site hands back a part that starts near the time asked for; a Twitch highlight (cut out of an earlier broadcast) can hand
+/// back one that starts a minute off.
+const NEAR: f64 = 15.0;
+const FAR: f64 = 300.0;
+/// How many times a part that came back from the wrong place is asked for again, a little differently.
+const RETRIES: usize = 3;
 /// The small mono copy of a video's sound that the speech model reads.
 pub const SPEECH_FILE: &str = "speech.wav";
 /// Captions are kept in YouTube's "json3" format, which has a time for every word.
@@ -43,6 +51,15 @@ pub(crate) fn blocked(site: &str) -> Problem {
 
 pub(crate) fn private() -> Problem {
     Problem::new(Code::Private, "This video is private.").fix("Use a public link, or drop the video file in.")
+}
+
+pub(crate) fn subscribers_only() -> Problem {
+    Problem::new(Code::SubscribersOnly, "This Twitch video is for subscribers only.").fix("Clipkit can only use videos anyone can watch. Drop the video file in instead.")
+}
+
+/// A video that is not there: deleted, expired (Twitch removes old broadcasts) or never was.
+pub(crate) fn gone(site: &str) -> Problem {
+    Problem::new(Code::NotFound, format!("That {site} video is not available any more.")).fix("It may have been deleted or have expired. Check the link, or drop the video file in.")
 }
 
 pub(crate) fn age_restricted() -> Problem {
@@ -314,8 +331,25 @@ pub fn fetch_sections(folder: &Path, ranges: &[(f64, f64)], max_height: u32, on_
         let name = format!("sections/{:08}-{:08}-{max_height}.mp4", (start * 1000.0).round() as u64, (end * 1000.0).round() as u64);
         let dest = folder.join(&name);
         let mut report = |progress: Progress| on_progress(Progress { part: Some((index + 1, planned.len())), ..progress });
-        downloader.section(&manifest.info.origin, start, end, max_height, &dest, &mut report)?;
-        let (source_start, match_score) = align(&dest, &audio, start)?;
+        let (mut ask, mut tries) = ((start, end), 0);
+        let (source_start, match_score) = loop {
+            // A part left by the last try would be taken for the one asked for now.
+            let _ = std::fs::remove_file(&dest);
+            downloader.section(&manifest.info.origin, ask.0, ask.1, max_height, &dest, &mut report)?;
+            let (source_start, score) = align(&dest, &audio, ask.0)?;
+            // A part that cannot be found in the sound cannot be checked either; it is taken as asked for.
+            if score < MIN_MATCH || tries == RETRIES {
+                break (source_start, score);
+            }
+            match ask_again(ask, (start, end), source_start, media::probe(&dest)?.duration, manifest.info.duration) {
+                Some(next) => (ask, tries) = (next, tries + 1),
+                None => break (source_start, score),
+            }
+        };
+        // A site that does not say the video's frame rate (a Twitch clip) is read from the first part that arrives.
+        if manifest.info.fps <= 0.0 {
+            manifest.info.fps = media::probe(&dest)?.fps;
+        }
         manifest.sections.retain(|section| section.file != name);
         manifest.sections.push(Section { start, end, max_height, file: name, source_start, match_score });
         save(folder, &manifest)?;
@@ -363,15 +397,38 @@ pub fn plan_ranges(ranges: &[(f64, f64)], padding: f64, duration: f64) -> Vec<(f
 fn align(section: &Path, audio: &Path, expected_start: f64) -> Result<(f64, f32)> {
     let probe = media::probe(section)?;
     let length = probe.duration.min(30.0);
-    let search_from = (expected_start - 15.0).max(0.0);
     let needle = media::decode_mono(section, 0.0, length, MATCH_RATE)?;
-    let haystack = media::decode_mono(audio, search_from, length + 30.0, MATCH_RATE)?;
-    match media::find_offset(&haystack, &needle, MATCH_RATE as usize) {
-        // The needle's first sample plays at `audio_start` on the part's own clock.
-        Some((offset, score)) if score >= MIN_MATCH => Ok((search_from + offset - probe.audio_start, score)),
+    // The needle's first sample plays at `audio_start` on the part's own clock.
+    let search = |reach: f64| -> Result<Option<(f64, f32)>> {
+        let from = (expected_start - reach).max(0.0);
+        let haystack = media::decode_mono(audio, from, length + 2.0 * reach, MATCH_RATE)?;
+        Ok(media::find_offset(&haystack, &needle, MATCH_RATE as usize).map(|(offset, score)| (from + offset - probe.audio_start, score)))
+    };
+    let near = search(NEAR)?;
+    let found = match near {
+        Some((_, score)) if score >= MIN_MATCH => near,
+        _ => search(FAR)?.filter(|(_, score)| *score >= MIN_MATCH).or(near),
+    };
+    match found {
+        Some((start, score)) if score >= MIN_MATCH => Ok((start, score)),
         Some((_, score)) => Ok((expected_start, score)),
         None => Ok((expected_start, 0.0)),
     }
+}
+
+/// Where to ask for a part again, when the one that came back does not hold what is needed. `ask` is what was asked for,
+/// `want` what the part is for, `landed` where the part really starts in the video and `length` how long it is. A part that
+/// starts a little early, as a part cut at a stream's chunks does, is as asked for; one that is a long way off is asked for
+/// again that much earlier or later. `None` when it will do.
+fn ask_again(ask: (f64, f64), want: (f64, f64), landed: f64, length: f64, duration: f64) -> Option<(f64, f64)> {
+    let slack = SECTION_PADDING + 1.0;
+    if landed <= want.0 + slack && landed + length >= want.1 - slack {
+        return None;
+    }
+    let shift = want.0 - landed;
+    let start = (ask.0 + shift).max(0.0);
+    let end = if duration > 0.0 { (ask.1 + shift).min(duration) } else { ask.1 + shift };
+    (start < end && ((start - ask.0).abs() > 0.5 || (end - ask.1).abs() > 0.5)).then_some((start, end))
 }
 
 /// The saved details of a video that has been fetched into `folder`.
@@ -451,6 +508,24 @@ mod tests {
         let planned = plan_ranges(&[(100.0, 130.0), (5.0, 20.0), (135.0, 160.0), (590.0, 598.0)], 10.0, 600.0);
         assert_eq!(planned, vec![(0.0, 30.0), (90.0, 170.0), (580.0, 600.0)]);
         assert_eq!(plan_ranges(&[(50.0, 40.0)], 10.0, 600.0), vec![]);
+    }
+
+    #[test]
+    fn a_part_that_came_back_from_the_wrong_place_is_asked_for_again_where_it_will_land_right() {
+        let want = (116.0, 207.0);
+        // As asked, or starting up to a chunk early (the usual): it will do.
+        assert_eq!(ask_again(want, want, 116.0, 91.0, 500.0), None);
+        assert_eq!(ask_again(want, want, 106.5, 91.0, 500.0), None);
+        // A minute late: ask a minute earlier, the same length.
+        assert_eq!(ask_again(want, want, 176.0, 91.0, 500.0), Some((56.0, 147.0)));
+        // Asked again, it came back 2 s early: that does.
+        assert_eq!(ask_again((56.0, 147.0), want, 114.0, 91.0, 500.0), None);
+        // Too early: ask later. Never before the start or past the end of the video.
+        assert_eq!(ask_again(want, want, 40.0, 91.0, 500.0), Some((192.0, 283.0)));
+        assert_eq!(ask_again((10.0, 100.0), (10.0, 100.0), 80.0, 90.0, 500.0), Some((0.0, 30.0)));
+        assert_eq!(ask_again((420.0, 500.0), (420.0, 500.0), 300.0, 80.0, 500.0), None);
+        // Asking again at the same place would change nothing.
+        assert_eq!(ask_again(want, want, 116.0, 60.0, 500.0), None);
     }
 
     #[test]

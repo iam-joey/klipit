@@ -32,6 +32,18 @@ describe("Home", () => {
     expect(onOpen.mock.calls[0][0].jobId).toBeGreaterThan(0);
   });
 
+  it("takes a YouTube or a Twitch link", async () => {
+    const user = userEvent.setup();
+    const { bridge, onOpen } = home();
+    const find = vi.spyOn(bridge, "findClips");
+    const field = screen.getByLabelText("Video link");
+    expect(field.getAttribute("placeholder")).toBe("Paste a YouTube or Twitch link");
+    await user.type(field, "https://www.twitch.tv/videos/2927770277");
+    await user.click(screen.getByRole("button", { name: "Find clips" }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalledOnce());
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ input: "https://www.twitch.tv/videos/2927770277" }));
+  });
+
   it("sets Podcast or Gaming from the app's guess until the person chooses", async () => {
     const user = userEvent.setup();
     home();
