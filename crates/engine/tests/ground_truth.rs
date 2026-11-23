@@ -62,10 +62,15 @@ fn podcast_every_crop_holds_the_person_speaking() {
     let done = plan(&folder, &files, "podcast");
     let (mut two_right, mut two_wrong, mut two_blur, mut one_held, mut one_blur, mut one_missed, mut label_right, mut label_total) = (0, 0, 0, 0, 0, 0, 0, 0);
     let mut parts_total = 0;
+    let (mut title_over, mut most_title, mut most_captions) = (0, 0.0_f64, 0.0_f64);
     for (truth, made) in hand.iter().zip(&done) {
         let result = clips::load(&made.file).unwrap();
         let scan = scan_of(&folder, &result.id);
         parts_total += result.parts.len();
+        let (over, title, captions) = title_and_captions_over_the_face(&result);
+        title_over += over;
+        most_title = most_title.max(title);
+        most_captions = most_captions.max(captions);
         let cap = Settings::load(&paths::home()).unwrap().layouts.speaker_focus.max_enlargement;
         let most = most_enlarged(&result);
         eprintln!("   most enlarged {most:.2} times (limit {cap})");
@@ -108,9 +113,30 @@ fn podcast_every_crop_holds_the_person_speaking() {
         eprintln!("   fallbacks: {:?}", made.report.fallbacks);
     }
     eprintln!("PODCAST: {parts_total} parts in 5 clips");
+    eprintln!("  parts where the title sits over the chin: {title_over}; most of a face the title covers {:.0}%, most of a face the captions cover {:.0}%", most_title * 100.0, most_captions * 100.0);
     eprintln!("  one face in the shot: crop holds it {one_held} looks, whole picture on blur {one_blur}, missed {one_missed}");
     eprintln!("  two faces: crop holds the speaker {two_right} looks, on blur {two_blur}, wrong person {two_wrong}; speaker label right {label_right} of {label_total}");
-    assert_eq!((one_missed, two_wrong), (0, 0), "a crop that is not on the person speaking");
+    assert_eq!((one_missed, two_wrong, one_blur), (0, 0, 0), "a crop that is not on the person speaking, or a close-up that fell back to blur");
+}
+
+/// For each speaker-focus part of the clip: how many have the title over the face, and the most of the face
+/// (as a share of its height) the title and the captions cover. The face is taken as it lands on the frame
+/// without the jump-cut zoom, which is let go when the title has no room.
+fn title_and_captions_over_the_face(clip: &ClipFile) -> (usize, f64, f64) {
+    let Some(zones) = clip.layout_settings.get("speaker_focus").and_then(|settings| settings.get("safe_zones")) else { return (0, 0.0, 0.0) };
+    let band = |name: &str| (zones[name]["y"].as_f64().unwrap(), zones[name]["y"].as_f64().unwrap() + zones[name]["height"].as_f64().unwrap());
+    let covered = |(top, bottom): (f64, f64), face: (f64, f64)| ((bottom.min(face.1) - top.max(face.0)).max(0.0)) / (face.1 - face.0);
+    let (mut over, mut most_title, mut most_captions) = (0, 0.0_f64, 0.0_f64);
+    for part in clip.parts.iter().filter(|part| part.layout == "speaker_focus") {
+        let (crop, focus) = (part.crop["picture"], part.crop["focus"]);
+        let scale = 1080.0 / f64::from(crop.width);
+        let face = ((f64::from(focus.y) - f64::from(crop.y)) * scale, (f64::from(focus.y + focus.height) - f64::from(crop.y)) * scale);
+        let (title, captions) = (covered(band("title"), face), covered(band("captions"), face));
+        over += usize::from(title > 0.0);
+        most_title = most_title.max(title);
+        most_captions = most_captions.max(captions);
+    }
+    (over, most_title, most_captions)
 }
 
 /// The most any crop of the clip is blown up, worked out again from what was written in the file: each piece's

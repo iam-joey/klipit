@@ -166,6 +166,12 @@ pub trait Layout: Sync {
     /// Where the title and the captions may sit given every stretch the layout is used for, or
     /// `None` when there is no room without covering a face.
     fn zones(&self, fits: &[&Fit], settings: &settings::Layouts) -> Option<Zones>;
+
+    /// Whether `fit` leaves the title clear of every face. A layout that lets the title sit over a face when
+    /// there is no room says no here, so that the plan can first try a fit that leaves room.
+    fn title_clear(&self, fit: &Fit, settings: &settings::Layouts) -> bool {
+        self.zones(&[fit], settings).is_some()
+    }
 }
 
 /// Every layout the engine has.

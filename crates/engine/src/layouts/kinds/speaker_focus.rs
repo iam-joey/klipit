@@ -51,14 +51,29 @@ impl Layout for SpeakerFocus {
         Ok(Fit { crops: BTreeMap::from([("picture", crop), ("focus", focus)]), placement: BTreeMap::from([("picture", frame)]), enlargement, clear, zoom })
     }
 
+    /// The title and the captions go below the lowest face. When that leaves no room, the close-up is kept: the
+    /// captions go as low as the bottom margin allows and the title sits just above them, over the lower face.
+    /// Only a face that reaches the bottom margin itself leaves the captions touching it.
     fn zones(&self, fits: &[&Fit], settings: &Layouts) -> Option<Zones> {
         let zones = &settings.zones;
-        let (side, wide) = (f64::from(zones.side), CANVAS_WIDTH - 2.0 * f64::from(zones.side));
-        let lowest = fits.iter().flat_map(|fit| fit.clear.iter()).map(Area::bottom).fold(0.0, f64::max);
-        let title = Area::new(side, lowest + f64::from(zones.gap), wide, f64::from(zones.title_height));
-        let captions = Area::new(side, title.bottom() + f64::from(zones.gap), wide, f64::from(zones.captions_height));
-        (captions.bottom() <= CANVAS_HEIGHT - f64::from(zones.bottom)).then_some(Zones { title, captions })
+        let (side, wide, gap) = (f64::from(zones.side), CANVAS_WIDTH - 2.0 * f64::from(zones.side), f64::from(zones.gap));
+        let lowest = lowest_face(fits);
+        let (title_height, captions_height) = (f64::from(zones.title_height), f64::from(zones.captions_height));
+        let captions_floor = CANVAS_HEIGHT - f64::from(zones.bottom) - captions_height;
+        let captions_y = (lowest + gap + title_height + gap).min(captions_floor);
+        let title = Area::new(side, captions_y - gap - title_height, wide, title_height);
+        Some(Zones { title, captions: Area::new(side, captions_y, wide, captions_height) })
     }
+
+    fn title_clear(&self, fit: &Fit, settings: &Layouts) -> bool {
+        let wanted = lowest_face(&[fit]) + f64::from(settings.zones.gap);
+        self.zones(&[fit], settings).is_some_and(|zones| zones.title.y >= wanted - 1e-9)
+    }
+}
+
+/// The lowest edge of any face the fits show, on the frame.
+fn lowest_face(fits: &[&Fit]) -> f64 {
+    fits.iter().flat_map(|fit| fit.clear.iter()).map(Area::bottom).fold(0.0, f64::max)
 }
 
 /// `crop` zoomed in by `zoom`: smaller by that much, with `focus` keeping its place inside it.
@@ -142,14 +157,34 @@ mod tests {
     }
 
     #[test]
-    fn the_title_and_captions_sit_below_the_lowest_face_or_there_is_no_room() {
+    fn the_title_and_captions_sit_below_the_lowest_face() {
         let settings = settings();
         let fit = SpeakerFocus.fit(&view(&settings, 1920.0, 1080.0, Some(Area::new(1200.0, 200.0, 250.0, 330.0)))).unwrap();
         let zones = SpeakerFocus.zones(&[&fit], &settings).unwrap();
         let lowest = fit.clear.iter().map(Area::bottom).fold(0.0, f64::max);
         assert!(zones.title.y > lowest && zones.captions.y >= zones.title.bottom() && zones.captions.bottom() <= 1920.0 - 140.0);
-        // A face so low on the picture that nothing fits under it.
-        let low = SpeakerFocus.fit(&view(&settings, 1920.0, 1080.0, Some(Area::new(1200.0, 560.0, 250.0, 330.0)))).unwrap();
-        assert_eq!(SpeakerFocus.zones(&[&low], &settings), None);
+        assert!(SpeakerFocus.title_clear(&fit, &settings));
+    }
+
+    #[test]
+    fn a_close_up_with_no_room_below_keeps_the_captions_clear_and_lets_the_title_sit_over_the_chin() {
+        let settings = settings();
+        // A face low in the picture: the title does not fit under it, but the captions still do at the bottom margin.
+        let low = SpeakerFocus.fit(&view(&settings, 1920.0, 1080.0, Some(Area::new(1200.0, 450.0, 250.0, 330.0)))).unwrap();
+        assert!(!SpeakerFocus.title_clear(&low, &settings));
+        let zones = SpeakerFocus.zones(&[&low], &settings).unwrap();
+        let lowest = low.clear.iter().map(Area::bottom).fold(0.0, f64::max);
+        assert!(zones.title.y < lowest, "the title is over the face");
+        assert!(zones.captions.y > lowest && zones.captions.bottom() <= 1920.0 - 140.0, "the captions are not");
+        assert_eq!(zones.title.bottom() + 24.0, zones.captions.y);
+    }
+
+    #[test]
+    fn a_face_that_reaches_the_bottom_margin_still_gets_zones_with_the_captions_as_low_as_they_go() {
+        let settings = settings();
+        let fit = Fit { crops: BTreeMap::new(), placement: BTreeMap::new(), enlargement: 1.0, clear: vec![Area::new(100.0, 1000.0, 400.0, 600.0)], zoom: 1.0 };
+        let zones = SpeakerFocus.zones(&[&fit], &settings).unwrap();
+        assert_eq!(zones.captions.bottom(), 1920.0 - 140.0);
+        assert!(!SpeakerFocus.title_clear(&fit, &settings));
     }
 }

@@ -50,8 +50,9 @@ scan is saved in the video's `layout-scans` folder), and writes a plan into the 
 layout, its crops and who is talking, starting on the exact frame of a camera cut), `layout_settings`
 (where each piece goes on the 1080 x 1920 frame and the safe zones for the title and captions) and
 `zooms` that hide the jump cuts. Podcasts get speaker focus, gaming gets facecam above gameplay, and
-anything it cannot show cleanly (no face, nobody clearly talking, a crop that would be blown up too far,
-no room for the title) falls back to full frame on blur, with the reason printed. For gaming the
+anything it cannot show cleanly (no face, nobody clearly talking, a crop that would be blown up too far)
+falls back to full frame on blur, with the reason printed. A podcast close-up with no room under the face stays a
+close-up: the captions go as low as the bottom margin and the title sits just above them, slightly over the chin. For gaming the
 streamer's camera is found per clip; if there is no clean one, the clip is shown on blur and the
 command asks for a box: put it under `layout_settings.facecam_above_gameplay.facecam` with
 `"confirmed": true` and run `layouts` again, and it is used as it is. `--layout <name>` uses one layout

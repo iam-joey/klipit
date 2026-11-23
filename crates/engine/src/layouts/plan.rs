@@ -277,20 +277,21 @@ fn blur_fit(size: (f64, f64), settings: &Settings) -> Fit {
     FullFrameOnBlur.fit(&View { width: size.0, height: size.1, focus: None, camera: None, allow_zoom: false, settings: &settings.layouts }).expect("the fallback never refuses")
 }
 
-/// Makes sure each stretch has room for the title and the captions: without a zoom if it has none with one, and
-/// otherwise it goes to the whole picture on blur. The room a layout leaves is the room its worst stretch leaves,
-/// so each stretch that has some leaves some for all of them.
+/// Makes sure each stretch has room for the title and the captions: without a zoom if the title would not be
+/// clear of the faces with one, and otherwise it goes to the whole picture on blur. A layout that lets the
+/// title sit over a face when there is no room (speaker focus) keeps its stretch; one that cannot place the
+/// captions at all falls back. The room a layout leaves is the room its worst stretch leaves, so each
+/// stretch that has some leaves some for all of them.
 fn settle(stretches: &mut [Stretch], size: (f64, f64), settings: &Settings, report: &mut Report) {
     for stretch in stretches.iter_mut() {
-        let has_room = |stretch: &Stretch| stretch.layout.zones(&[&stretch.fit], &settings.layouts).is_some();
-        if has_room(stretch) {
+        if stretch.layout.title_clear(&stretch.fit, &settings.layouts) {
             continue;
         }
         let view = View { width: size.0, height: size.1, focus: stretch.view.focus, camera: stretch.view.camera, allow_zoom: false, settings: &settings.layouts };
         if let Ok(fit) = stretch.layout.fit(&view) {
             stretch.fit = fit;
         }
-        if !has_room(stretch) {
+        if stretch.layout.zones(&[&stretch.fit], &settings.layouts).is_none() {
             report.fallbacks.push(Fallback { at: stretch.start, wanted: stretch.layout.name().to_string(), reason: Reason::NoRoom.to_string() });
             *stretch = whole(&Atom { start: stretch.start, end: stretch.end, shot: stretch.shot }, size, settings);
         }
@@ -544,6 +545,20 @@ mod tests {
         let forced = plan(&clip(), &Inputs { layout: Some("no_such_layout"), ..inputs(&scan, &settings, "podcast") });
         assert_eq!(forced.parts[0].layout, "full_frame_on_blur");
         assert!(forced.report.fallbacks[0].reason.contains("no layout called"));
+    }
+
+    #[test]
+    fn a_close_up_with_no_room_for_the_title_stays_a_close_up_and_the_title_may_cover_the_chin() {
+        let settings = settings();
+        // A face low in the picture: the title cannot go under it, even without the zoom.
+        let scan = scan(Vec::new(), |_| vec![Face { x: 1100.0, y: 450.0, width: 260.0, height: 330.0, score: 0.9, mouth: Some(0.5) }]);
+        let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+        assert_eq!(plan.parts.iter().map(|part| part.layout.as_str()).collect::<Vec<_>>(), ["speaker_focus"]);
+        assert!(plan.report.fallbacks.is_empty(), "{:?}", plan.report.fallbacks);
+        assert!(plan.zooms.is_empty(), "the zoom is let go to leave as much room as there is");
+        let zones = &plan.layout_settings["speaker_focus"]["safe_zones"];
+        let face_bottom = (450.0 + 330.0) * 1080.0 / 606.0;
+        assert!((zones["title"]["y"].as_f64().unwrap()) < face_bottom && (zones["captions"]["y"].as_f64().unwrap()) > face_bottom, "{zones}");
     }
 
     #[test]
