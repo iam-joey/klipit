@@ -380,6 +380,23 @@ mod tests {
     use crate::process::with_home;
 
     #[test]
+    fn titles_and_keys_full_of_sql_are_only_text() {
+        with_home("library-sql", || {
+            let library = Library::open().unwrap();
+            let evil = "'); DROP TABLE videos; DELETE FROM clips; --";
+            library.upsert_video("youtube-abc", "https://youtu.be/abc", evil, Some("\"; DROP TABLE jobs; --"), (60.0, 1920, 1080)).unwrap();
+            library.upsert_clip("youtube-abc", "1-x", evil, 8.0, Some("funny"), 7.0).unwrap();
+            library.set_ticks("youtube-abc", &[format!("1-x{evil}"), "1-x".into()]).unwrap();
+            let video = library.video("youtube-abc").unwrap().expect("the table is still there");
+            assert_eq!(video.title, evil);
+            assert_eq!(library.clips("youtube-abc").unwrap()[0].title, evil);
+            assert!(library.clips("x' OR '1'='1").unwrap().is_empty());
+            assert!(library.video("' OR 1=1 --").unwrap().is_none());
+            assert_eq!(library.videos().unwrap().len(), 1);
+        });
+    }
+
+    #[test]
     fn a_video_with_its_clips_is_listed_and_its_ticks_and_files_are_kept() {
         with_home("library-videos", || {
             let library = Library::open().unwrap();

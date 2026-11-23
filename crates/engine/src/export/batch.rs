@@ -98,17 +98,29 @@ pub fn default_folder(title: &str) -> PathBuf {
     crate::settings::load().export_folder().join(file_stem(title, "video"))
 }
 
+/// The most bytes of a title that go into a file name. A Mac file name is 255 bytes, and the size, a number, "(preview)" and ".mp4"
+/// come after it; a title in Japanese or full of emoji is 3 or 4 bytes a letter, so its length in letters says nothing.
+const MOST_NAME_BYTES: usize = 180;
+
 /// A name for a file from a title: what a Mac allows, the way it was written, not too long.
 pub fn file_stem(title: &str, fallback: &str) -> String {
-    let clean: String = title.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
+    // Slashes and colons are the Mac's own separators, the control characters include NUL, and the invisible ones that turn text
+    // round (U+202E: "evil\u{202E}4pm.exe") or hide it make a name that is not what it looks like.
+    let hidden = |c: char| matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}');
+    let clean: String = title.chars().map(|c| if c.is_control() || hidden(c) || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
     let mut words = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    if words.chars().count() > 90 {
+    if words.chars().count() > 90 || words.len() > MOST_NAME_BYTES {
         words = words.chars().take(90).collect::<String>();
+        while words.len() > MOST_NAME_BYTES {
+            words.pop();
+        }
         if let Some((kept, _)) = words.rsplit_once(' ') {
             words = kept.to_string();
         }
     }
     let words = words.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_string();
+    // A name that starts with a dash would read as an option to a program given it, and one with a dot is a hidden file.
+    let words = words.trim_start_matches(['-', '.']).trim_start().to_string();
     if words.is_empty() {
         fallback.to_string()
     } else {
@@ -315,6 +327,31 @@ mod tests {
         let long = "word ".repeat(40);
         assert!(name(&long).chars().count() <= 90 && name(&long).ends_with("word"));
         assert_eq!(file_stem("Two lines of a title", "x"), "Two lines of a title");
+    }
+
+    #[test]
+    fn a_hostile_title_cannot_make_a_path_a_hidden_file_a_flag_or_a_name_too_long_for_the_disk() {
+        for (title, expected) in [
+            ("../../../etc/passwd", "etc passwd"),
+            ("..", "clip-3"),
+            ("a\0b", "a b"),
+            ("--exec touch x", "exec touch x"),
+            (".hidden", "hidden"),
+            ("evil\u{202E}gpj.exe", "evil gpj.exe"),
+            ("C:\\Windows\\system32", "C Windows system32"),
+        ] {
+            assert_eq!(file_stem(title, "clip-3"), expected, "{title:?}");
+        }
+        // 90 letters of Japanese or emoji are 270 or 360 bytes: more than a file name can be.
+        for letter in ['日', '🎮', '\u{1D400}'] {
+            let name = file_stem(&letter.to_string().repeat(90), "clip-3");
+            assert!(name.len() <= MOST_NAME_BYTES && !name.is_empty(), "{letter}: {} bytes", name.len());
+            let longest = format!("{name} 12 (4K) (preview).mp4");
+            assert!(longest.len() <= 255, "{letter}: {} bytes", longest.len());
+        }
+        // The file can really be made.
+        let dir = scratch("export-hostile");
+        std::fs::write(dir.join(format!("{}.mp4", file_stem(&"日".repeat(90), "x"))), "x").unwrap();
     }
 
     #[test]

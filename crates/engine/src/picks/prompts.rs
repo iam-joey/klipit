@@ -28,6 +28,11 @@ pub fn asked_for(settled: &Settled, window_seconds: f64, span: f64) -> usize {
     FEWEST_ASKED.max((EXTRA * share).ceil() as usize)
 }
 
+/// The most clips a reply may hold for one part of the video, and for the ranking of all of them: a reply made by a transcript that
+/// talks the model into answering with thousands is refused (and asked for again), not worked through.
+const MOST_CLIPS: u64 = 200;
+const MOST_RANKED: u64 = 5000;
+
 /// The fields of one clip in the model's reply.
 fn clip_schema(categories: &[Category]) -> Value {
     let score = json!({"type": "integer", "minimum": 0, "maximum": 10});
@@ -55,7 +60,7 @@ fn clip_schema(categories: &[Category]) -> Value {
                 "required": ["kind", "words"],
                 "properties": {"kind": {"enum": kinds}, "words": {"type": "string", "minLength": 1, "maxLength": 200}}
             }},
-            "keywords": {"type": "array", "items": {
+            "keywords": {"type": "array", "maxItems": 20, "items": {
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["sentence", "words"],
@@ -68,7 +73,7 @@ fn clip_schema(categories: &[Category]) -> Value {
 }
 
 pub fn window_schema(settled: &Settled) -> Value {
-    json!({"type": "object", "additionalProperties": false, "required": ["clips"], "properties": {"clips": {"type": "array", "items": clip_schema(&settled.categories)}}})
+    json!({"type": "object", "additionalProperties": false, "required": ["clips"], "properties": {"clips": {"type": "array", "maxItems": MOST_CLIPS, "items": clip_schema(&settled.categories)}}})
 }
 
 /// The request for one window.
@@ -125,7 +130,7 @@ pub fn ranking_schema() -> Value {
         "type": "object",
         "additionalProperties": false,
         "required": ["clips"],
-        "properties": {"clips": {"type": "array", "items": {
+        "properties": {"clips": {"type": "array", "maxItems": MOST_RANKED, "items": {
             "type": "object",
             "additionalProperties": false,
             "required": ["id", "hook", "moment", "stands_alone", "energy", "share"],
@@ -218,8 +223,16 @@ mod tests {
         let mut too_high = clip.clone();
         too_high["scores"]["hook"] = json!(11);
         assert!(crate::model::schema::check(&schema, &json!({"clips": [too_high]})).unwrap_err().contains("hook"));
-        let mut a_time = clip;
+        let mut a_time = clip.clone();
         a_time["first"] = json!("0:01:05");
         assert!(crate::model::schema::check(&schema, &json!({"clips": [a_time]})).is_err());
+        // A reply made to be enormous (by a transcript that tells the model to) is refused, as are an enormous title and one more field.
+        assert!(crate::model::schema::check(&schema, &json!({"clips": vec![clip.clone(); 201]})).unwrap_err().contains("too many"));
+        let mut long_title = clip.clone();
+        long_title["title"] = json!("x".repeat(91));
+        assert!(crate::model::schema::check(&schema, &json!({"clips": [long_title]})).unwrap_err().contains("too long"));
+        let mut extra = clip;
+        extra["run"] = json!("touch /tmp/x");
+        assert!(crate::model::schema::check(&schema, &json!({"clips": [extra]})).unwrap_err().contains("not an allowed field"));
     }
 }

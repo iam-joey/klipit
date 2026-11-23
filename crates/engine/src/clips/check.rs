@@ -30,6 +30,9 @@ pub(super) fn broken(clip: &ClipFile) -> Option<String> {
     if clip.id.trim().is_empty() {
         return Some("it has no name".into());
     }
+    if !is_plain_name(&clip.id) {
+        return Some("its name is not a plain name (it has a slash or an odd character in it)".into());
+    }
     let video = &clip.video;
     if video.key.trim().is_empty() {
         return Some("it does not say which video it comes from".into());
@@ -43,6 +46,12 @@ pub(super) fn broken(clip: &ClipFile) -> Option<String> {
         .or_else(|| parts_fault(clip))
         .or_else(|| extras_fault(clip))
         .or_else(|| steps_fault(clip))
+}
+
+/// Is `id` a name that is safe to be a file or folder name inside a video's work folder? The id names the clip's files, and a
+/// caption folder is made from it by the caption program, so it must not hold a path, a control character or be very long.
+pub fn is_plain_name(id: &str) -> bool {
+    !matches!(id, "." | "..") && id.len() <= 200 && !id.chars().any(|c| c.is_control() || c == '/' || c == '\\' || c == ':')
 }
 
 fn kept_fault(clip: &ClipFile) -> Option<String> {
@@ -195,6 +204,10 @@ mod tests {
     fn says_in_plain_words_what_is_wrong() {
         assert!(reason(|clip| clip.version = 7).contains("version 7"));
         assert!(reason(|clip| clip.id = " ".into()).contains("no name"));
+        for id in ["../../x", "a/b", "..", "a\\b", "x\0y", "name:with:colons"] {
+            assert!(reason(|clip| clip.id = id.into()).contains("not a plain name"), "{id:?}");
+        }
+        assert_eq!(broken(&{ let mut clip = made(); clip.id = "3-kai-waited-13-years-für-日本語".into(); clip }), None);
         assert!(reason(|clip| clip.video.duration = 0.0).contains("how long"));
         assert!(reason(|clip| clip.kept.clear()).contains("keeps nothing"));
         assert!(reason(|clip| clip.kept[0].end = 1.0).contains("kept part 1 ends before it starts"));

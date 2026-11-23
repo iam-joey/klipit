@@ -468,7 +468,9 @@ fn slug(title: &str) -> String {
     if words.is_empty() {
         "clip".to_string()
     } else {
-        words.join("-")
+        // The name is made into several file names (`<id>.preview.json`...), and a file name can be 255 bytes at most, which
+        // six long words in another script (3 or 4 bytes a letter) pass.
+        words.join("-").chars().take(40).collect()
     }
 }
 
@@ -689,6 +691,8 @@ pub(crate) mod tests {
     fn a_title_becomes_a_short_file_name() {
         assert_eq!(slug("Kai waited 13 years\nfor this moment — really"), "kai-waited-13-years-for-this");
         assert_eq!(slug("!!!"), "clip");
+        let long = slug(&"\u{1D400}".repeat(90));
+        assert!(long.len() <= 160 && long.chars().count() == 40, "a title of long letters still gives a name that fits a file name");
     }
 
     #[test]

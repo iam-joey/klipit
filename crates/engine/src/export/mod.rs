@@ -180,7 +180,9 @@ pub fn render(home: &Path, inputs: &Inputs, cancel: &Cancel, on_progress: &mut d
 pub(super) fn read_captions(folder: &Path) -> Result<CaptionList> {
     let missing = || Problem::new(Code::NoCaptions, format!("There are no caption pictures in {}.", folder.display())).fix("Draw the captions first.");
     let list: CaptionList = paths::read_json(&folder.join("list.json")).ok_or_else(missing)?;
-    if list.frames.is_empty() || list.frames.iter().any(|frame| !folder.join(&frame.file).is_file()) {
+    // The pictures are plain names inside the folder: a name with a slash would be a way out of it (the list is read with `-safe 0`).
+    let plain = |name: &str| !name.is_empty() && !name.contains(['/', '\\']) && !name.starts_with('.') && !name.chars().any(char::is_control);
+    if list.frames.is_empty() || list.frames.iter().any(|frame| !plain(&frame.file) || !folder.join(&frame.file).is_file()) {
         return Err(missing().into());
     }
     Ok(list)

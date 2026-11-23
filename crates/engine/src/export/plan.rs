@@ -329,13 +329,20 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
 /// An ffconcat list that shows each caption picture for its time.
 fn caption_listing(folder: &Path, list: &CaptionList) -> Result<String> {
     let last = list.frames.last().ok_or_else(|| Problem::new(Code::NoCaptions, "The caption list has no pictures in it.").fix("Draw the captions again."))?;
-    let quoted = |file: &str| format!("file '{}'", folder.join(file).display().to_string().replace('\'', "'\\''"));
+    let quoted = |file: &str| -> Result<String> {
+        let path = folder.join(file).display().to_string();
+        // A line break would end the quoted name and let the rest be a directive of its own (`-safe 0` is on: it can name any file).
+        if path.chars().any(char::is_control) {
+            return Err(Problem::new(Code::NoCaptions, "A caption picture has a name that cannot be used.").fix("Draw the captions again.").into());
+        }
+        Ok(format!("file '{}'", path.replace('\'', "'\\''")))
+    };
     let mut text = String::from("ffconcat version 1.0\n");
     for frame in &list.frames {
-        text.push_str(&format!("{}\nduration {:.6}\n", quoted(&frame.file), (frame.end - frame.start).max(0.001)));
+        text.push_str(&format!("{}\nduration {:.6}\n", quoted(&frame.file)?, (frame.end - frame.start).max(0.001)));
     }
     // The last picture is named again, which is how the concat list says that it has ended.
-    text.push_str(&quoted(&last.file));
+    text.push_str(&quoted(&last.file)?);
     text.push('\n');
     Ok(text)
 }
@@ -440,6 +447,18 @@ mod tests {
         assert!(plan.args.windows(2).any(|pair| pair[0] == "-map" && pair[1] == "2:a"));
         let listing = plan.listing.unwrap();
         assert_eq!(listing, "ffconcat version 1.0\nfile '/c/it'\\''s/blank.png'\nduration 0.500000\nfile '/c/it'\\''s/0000.png'\nduration 0.750000\nfile '/c/it'\\''s/0000.png'\n");
+    }
+
+    #[test]
+    fn a_picture_name_with_a_line_break_cannot_add_a_line_to_the_concat_list() {
+        let (clip, picture) = (planned(), picture());
+        let list = CaptionList { frames: vec![CaptionFrame { start: 0.0, end: 0.5, file: "x.png'\nfile '/etc/passwd".into() }] };
+        let mut job = wanted(&clip, &picture, Mode::Final);
+        job.captions = Some((Path::new("/c"), &list));
+        assert!(build(&job, &settings()).is_err());
+        let fine = CaptionList { frames: vec![CaptionFrame { start: 0.0, end: 0.5, file: "x.png".into() }] };
+        job.captions = Some((Path::new("/c\nfile '/etc/passwd"), &fine));
+        assert!(build(&job, &settings()).is_err());
     }
 
     #[test]

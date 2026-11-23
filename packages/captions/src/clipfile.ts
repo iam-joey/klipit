@@ -50,6 +50,8 @@ export function readClipFile(value: unknown, source = 'This clip file'): ClipFil
   if (!isObject(value)) throw broken('it is not an object');
   const { id, kept, words, hook, parts, layout_settings: settings, captions } = value;
   if (typeof id !== 'string' || !id) throw broken('it has no name');
+  // The id names the clip's caption folder (`<out>/<id>`), so it must not be a path.
+  if (id === '.' || id === '..' || id.length > 200 || /[\u0000-\u001f\u007f/\\:]/.test(id)) throw broken('its name is not a plain name (it has a slash or an odd character in it)');
   if (!Array.isArray(kept) || kept.length === 0) throw broken('it keeps nothing of the video');
   if (!Array.isArray(words)) throw broken('it has no words');
   if (!isObject(hook) || !Array.isArray(hook.lines) || !Array.isArray(hook.highlight)) throw broken('it has no hook title');

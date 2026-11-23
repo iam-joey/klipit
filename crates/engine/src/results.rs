@@ -112,9 +112,10 @@ pub fn choices() -> Choices {
     Choices { layouts: adjust::layout_choices(), styles: adjust::style_choices(&paths::home()), categories }
 }
 
-/// The folder a video's files are kept in.
+/// The folder a video's files are kept in. A key that is not one the engine gives a video (the window sent it, so it could be
+/// `../..`) is a folder that does not exist, so that whatever is asked of it finds nothing and fails.
 pub fn folder_of(key: &str) -> PathBuf {
-    paths::videos_dir().join(key)
+    paths::videos_dir().join(if intake::is_key(key) { key } else { "no-such-video" })
 }
 
 /// Brings the library's list of a video's clips up to date with its clip files and the files that were made for them: a clip
@@ -291,6 +292,17 @@ mod tests {
     use crate::clips::tests::made;
     use crate::clips::ClipWord;
     use crate::process::{scratch, with_home};
+
+    #[test]
+    fn a_key_from_the_window_cannot_point_out_of_the_videos_folder() {
+        with_home("results-key", || {
+            for bad in ["..", "../..", "../../../etc", "/etc", "a/../..", "", "a\0b"] {
+                assert_eq!(folder_of(bad), paths::videos_dir().join("no-such-video"), "{bad:?}");
+            }
+            assert_eq!(folder_of("youtube-abc"), paths::videos_dir().join("youtube-abc"));
+            assert!(transcript_text("../../../../etc").is_err());
+        });
+    }
 
     #[test]
     fn a_card_says_what_a_person_decides_by_and_counts_only_doubtful_words_that_show() {
