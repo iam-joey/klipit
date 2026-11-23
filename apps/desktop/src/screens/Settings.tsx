@@ -61,8 +61,9 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
   if (!settings || !info) return <div className="page">{problem ? <ErrorNotice problem={problem} /> : null}</div>;
 
   const exportFolder = settings.export_folder ?? info.default_export_folder;
-  const speechChoices = sources.filter((source) => source.ready);
-  const thinkingChoices = thinking?.options.filter((option) => option.state === "ready") ?? [];
+  // Every choice is listed; the ones not set up yet show why and can't be picked, so the menu never looks broken.
+  const speechChoices = sources;
+  const thinkingChoices = thinking?.options ?? [];
 
   async function chooseFolder() {
     try {
@@ -88,8 +89,8 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
           <select className="field" aria-label="Speech model" value={settings.speech_model ?? ""} onChange={(event) => update({ speech_model: event.target.value || null })}>
             <option value="">Automatic (first one that is ready)</option>
             {speechChoices.map((source) => (
-              <option key={source.id} value={source.id}>
-                {source.label}
+              <option key={source.id} value={source.id} disabled={!source.ready}>
+                {source.ready ? source.label : `${source.label} (not set up)`}
               </option>
             ))}
           </select>
@@ -98,8 +99,8 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
           <select className="field" aria-label="Thinking model" value={settings.thinking_model ?? ""} onChange={(event) => update({ thinking_model: event.target.value || null })}>
             <option value="">Automatic (Claude Code first, then Codex)</option>
             {thinkingChoices.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
+              <option key={option.id} value={option.id} disabled={option.state !== "ready"}>
+                {option.state === "ready" ? option.label : `${option.label} (not set up)`}
               </option>
             ))}
           </select>
