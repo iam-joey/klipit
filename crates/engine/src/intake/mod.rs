@@ -23,6 +23,9 @@ use crate::process::run;
 /// Seconds added before and after each requested range, so an edit that
 /// lengthens a clip a little does not need another download.
 pub const SECTION_PADDING: f64 = 10.0;
+/// A link to something longer than this (a day) is refused before anything is downloaded: it is a live-stream archive or a
+/// trick, and its sound alone would fill the disk.
+const MOST_HOURS: f64 = 24.0;
 /// A download is refused when less than this is free.
 const MIN_FREE_GB: f64 = 2.0;
 /// A sound match below this is not trusted.
@@ -76,6 +79,10 @@ pub(crate) fn not_a_video() -> Problem {
 
 fn not_found(input: &str) -> Problem {
     Problem::new(Code::NotFound, format!("\"{input}\" is not a link or a file on this Mac."))
+}
+
+fn too_long(hours: f64) -> Problem {
+    Problem::new(Code::NotAVideo, format!("That video is {hours:.0} hours long, which is more than Clipkit takes (a day).")).fix("Use a shorter video, or drop in a part of it.")
 }
 
 fn no_space(free_gb: f64) -> Problem {
@@ -205,7 +212,21 @@ fn downloader_for(_url: &str) -> Box<dyn Downloader> {
 
 /// The work-folder name for a video from `site` with that site's `id`.
 pub fn link_key(site: &str, id: &str) -> String {
-    format!("{}-{id}", site.to_lowercase()).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+    let key: String = format!("{}-{id}", site.to_lowercase()).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    // A folder name can be 255 bytes at most, and files in it have names of their own: a very long id is cut, and told apart by its hash.
+    if key.len() > MOST_KEY {
+        return format!("{}-{:016x}", &key[..MOST_KEY - 17], fnv1a(key.as_bytes()));
+    }
+    key
+}
+
+/// The longest work-folder name made from a link.
+const MOST_KEY: usize = 100;
+
+/// Is `key` a name this engine gives a video's work folder (a letter, digit, `-` or `_`, and not long)? Whatever else a window
+/// or a file says is not one: it could be a path out of the videos folder.
+pub fn is_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= MOST_KEY && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub fn parse_source(input: &str) -> Result<Source> {
@@ -281,7 +302,7 @@ fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(Pat
 
 fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
     // A link seen before goes straight to its folder, with no request to the site.
-    if let Some(folder) = links().get(url).map(|key| paths::videos_dir().join(key)) {
+    if let Some(folder) = links().get(url).filter(|key| is_key(key)).map(|key| paths::videos_dir().join(key)) {
         if let Some(manifest) = load_complete(&folder) {
             return Ok((folder, manifest));
         }
@@ -289,6 +310,9 @@ fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathB
     let downloader = downloader_for(url);
     on_progress(Progress::step(Step::Details));
     let info = downloader.info(url)?;
+    if info.duration > MOST_HOURS * 3600.0 {
+        return Err(too_long(info.duration / 3600.0).into());
+    }
     let folder = paths::videos_dir().join(&info.key);
     std::fs::create_dir_all(&folder)?;
     remember_link(url, &info.key)?;
@@ -491,6 +515,21 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
 mod tests {
     use super::*;
     use crate::process::scratch;
+
+    #[test]
+    fn a_work_folder_name_is_plain_and_never_too_long() {
+        assert_eq!(link_key("YouTube", "abc_D-1"), "youtube-abc_D-1");
+        assert_eq!(link_key("Generic", "../../etc/passwd"), "generic-______etc_passwd");
+        let long = link_key("Generic", &"x".repeat(5000));
+        assert!(long.len() <= MOST_KEY && is_key(&long), "{long}");
+        assert_ne!(long, link_key("Generic", &format!("{}y", "x".repeat(5000))), "two long ids stay two folders");
+        for key in ["youtube-abc", "twitch-clip-1", "file-00ff"] {
+            assert!(is_key(key));
+        }
+        for bad in ["", "..", "../x", "a/b", "a\\b", "a b", "x\0", &"a".repeat(101)] {
+            assert!(!is_key(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn tells_a_link_from_a_file() {

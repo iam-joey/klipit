@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
-use super::{age_restricted, blocked, download_failed, fnv1a, gone, link_key, media, no_internet, not_a_video, private, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo};
+use super::{age_restricted, blocked, download_failed, gone, link_key, media, no_internet, not_a_video, private, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo};
 use crate::problem::Problem;
 use crate::{download, paths};
 use crate::process::{run, run_streaming, Output};
@@ -21,6 +21,8 @@ const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// A site's media links stop working after a few hours, so saved details are
 /// only reused while they are fresh.
 const DETAILS_LAST: Duration = Duration::from_secs(3 * 3600);
+/// The most sound-only download that is accepted (a day of speech is about 1.4 GB): a link to something endless must not fill the disk.
+const MOST_AUDIO: &str = "4G";
 const PROGRESS_MARK: &str = "CLIPKIT|";
 const FILE_MARK: &str = "CLIPKIT_FILE|";
 
@@ -34,7 +36,7 @@ impl Downloader for YtDlp {
     fn audio(&self, url: &str, folder: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<PathBuf> {
         let out = download(url, on_progress, &|command| {
             // A site that has no sound-only stream (a Twitch clip) gives its smallest whole video, and the sound is taken from it.
-            command.args(["-f", "ba[ext=m4a]/ba/w", "--print", &format!("after_move:{FILE_MARK}%(filepath)s")]);
+            command.args(["-f", "ba[ext=m4a]/ba/w", "--max-filesize", MOST_AUDIO, "--print", &format!("after_move:{FILE_MARK}%(filepath)s")]);
             command.arg("-o").arg(folder.join("audio.%(ext)s"));
         })?;
         out.stdout
@@ -92,6 +94,7 @@ fn section_format(max_height: u32) -> String {
 /// The details saved by [`YtDlp::info`] are tried first, which skips a round
 /// trip to the site. If they have gone stale the site is asked again.
 fn download(url: &str, on_progress: &mut dyn FnMut(Progress), configure: &dyn Fn(&mut Command)) -> Result<Output> {
+    ensure_link(url)?;
     let mut attempt = |source: &dyn Fn(&mut Command)| -> Result<Output> {
         let mut command = base_command()?;
         // `--progress` keeps the progress lines coming when `--print` makes yt-dlp quiet.
@@ -119,8 +122,18 @@ fn download(url: &str, on_progress: &mut dyn FnMut(Progress), configure: &dyn Fn
         }
     }
     attempt(&|command| {
-        command.arg(url);
+        // After `--` it is a link and nothing else, whatever it looks like.
+        command.arg("--").arg(url);
     })
+}
+
+/// Only a web address goes to yt-dlp as the video to fetch: a "link" that starts with `-` would be one of yt-dlp's own options
+/// (`--exec` runs any command), and any other scheme or a file path would make it read this Mac.
+pub(crate) fn ensure_link(url: &str) -> Result<()> {
+    if (url.starts_with("https://") || url.starts_with("http://")) && !url.chars().any(char::is_control) {
+        return Ok(());
+    }
+    Err(not_a_video().into())
 }
 
 /// Everything the site says about a video, asked of it now.
@@ -128,6 +141,7 @@ pub fn details(url: &str) -> Result<Value> {
     if let Some(blocked) = simulated_block() {
         return Err(blocked.into());
     }
+    ensure_link(url)?;
     if let Some(refused) = twitch::refuse(url) {
         return Err(refused.into());
     }
@@ -139,7 +153,7 @@ pub fn details(url: &str) -> Result<Value> {
         }
     }
     let mut command = base_command()?;
-    command.args(["--dump-single-json", url]);
+    command.args(["--dump-single-json", "--"]).arg(url);
     let out = run(&mut command, None, Duration::from_secs(180))?;
     if !out.success {
         return Err(classify(&out.stderr).into());
@@ -159,14 +173,20 @@ fn simulated_block() -> Option<Problem> {
     (std::env::var("CLIPKIT_SIMULATE_DOWNLOAD").as_deref() == Ok("blocked")).then(|| classify("ERROR: [youtube] abc: Sign in to confirm you're not a bot"))
 }
 
+/// Where what the site said about `url` is kept. The name is a SHA-256 of the link: with a hash that is easy to make collide
+/// (FNV), a link someone sent could be given the name of another, and the details of the first (where to download from) would
+/// then be used for the second.
 pub fn details_file(url: &str) -> PathBuf {
-    paths::home().join("cache/yt-dlp").join(format!("{:016x}.json", fnv1a(url.as_bytes())))
+    use sha2::{Digest, Sha256};
+    let name: String = Sha256::digest(url.as_bytes()).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
+    paths::home().join("cache/yt-dlp").join(format!("{name}.json"))
 }
 
 /// yt-dlp with the options every call shares.
 fn base_command() -> Result<Command> {
     let mut command = Command::new(binary()?);
-    command.arg("--no-playlist");
+    // Nothing but what Clipkit asks for: not a config file (which can carry `--exec`) or a plugin that this Mac has lying around.
+    command.args(["--ignore-config", "--no-plugin-dirs", "--socket-timeout", "30", "--no-playlist"]);
     tools::trust_shipped_certificates(&mut command);
     if let Some(folder) = media::tool("ffmpeg")?.parent() {
         command.arg("--ffmpeg-location").arg(folder);
@@ -243,13 +263,28 @@ fn install(url: &str, dest: &Path) -> Result<()> {
     let fresh = dest.with_extension("new");
     // Never carried on from an earlier attempt: the latest release may have changed since.
     let _ = std::fs::remove_file(paths::partial(&fresh));
-    download::to_file(url, "GitHub", &fresh, &mut |_, _| {})?;
+    // The release lists the SHA-256 of each of its files; the program must be the file it lists.
+    let sums_url = url.rsplit_once('/').map(|(folder, _)| format!("{folder}/SHA2-256SUMS")).context("no folder in the download address")?;
+    let sums = ureq::AgentBuilder::new().timeout(Duration::from_secs(60)).build().get(&sums_url).call().context("could not get the list of checksums")?.into_string()?;
+    let name = url.rsplit('/').next().unwrap_or_default();
+    let wanted = sum_for(&sums, name).ok_or_else(|| anyhow!("the release's list of checksums does not name {name}"))?;
+    download::to_file(url, "GitHub", &fresh, Some(&wanted), &mut |_, _| {})?;
     publish(&fresh, dest)
+}
+
+/// The SHA-256 a `SHA2-256SUMS` file (lines of `<hex>  <file name>`) gives for `file`.
+fn sum_for(sums: &str, file: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (sum, name) = line.split_once(char::is_whitespace)?;
+        (name.trim().trim_start_matches('*') == file && sum.len() == 64 && sum.chars().all(|c| c.is_ascii_hexdigit())).then(|| sum.to_ascii_lowercase())
+    })
 }
 
 /// Turns yt-dlp's description of a video into ours.
 pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
     let text = |name: &str| value[name].as_str().map(str::to_owned);
+    // What a site says about a video is its own words, of any length: kept to what a title, a name or a language can be.
+    let short = |name: &str, most: usize| text(name).map(|said| said.chars().take(most).collect::<String>());
     let id = text("id").ok_or_else(|| anyhow!("yt-dlp did not say which video this is"))?;
     let chapters = value["chapters"]
         .as_array()
@@ -259,9 +294,10 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
                     Some(Chapter {
                         start: chapter["start_time"].as_f64()?,
                         end: chapter["end_time"].as_f64()?,
-                        title: chapter["title"].as_str().unwrap_or_default().to_string(),
+                        title: chapter["title"].as_str().unwrap_or_default().chars().take(200).collect(),
                     })
                 })
+                .take(1000)
                 .collect()
         })
         .unwrap_or_default();
@@ -277,8 +313,8 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
         },
         kind: Kind::Link,
         origin: url.to_string(),
-        title: text("title").unwrap_or_else(|| id.clone()),
-        channel: text("channel").or_else(|| text("uploader")),
+        title: short("title", 300).unwrap_or_else(|| id.chars().take(300).collect()),
+        channel: short("channel", 200).or_else(|| short("uploader", 200)),
         duration: value["duration"].as_f64().unwrap_or(0.0),
         width,
         height,
@@ -286,7 +322,8 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
         chapters,
         has_captions: has_entries("subtitles") || has_entries("automatic_captions"),
         // "en-US" -> "en": captions and speech models go by the language alone.
-        language: text("language").and_then(|code| code.split('-').next().map(str::to_owned)),
+        // It is also handed to yt-dlp as a pattern and to the speech model, so only what a language code is made of is kept.
+        language: text("language").and_then(|code| code.split('-').next().map(str::to_owned)).filter(|code| (1..=12).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
     })
 }
 
@@ -348,6 +385,34 @@ fn site_name(error: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_links_saved_details_are_named_by_a_hash_that_cannot_be_made_to_collide() {
+        let (a, b) = (details_file("https://youtu.be/abc"), details_file("https://youtu.be/abd"));
+        assert_ne!(a, b);
+        assert_eq!(a, details_file("https://youtu.be/abc"));
+        assert_eq!(a.file_name().unwrap().len(), 32 + ".json".len());
+    }
+
+    #[test]
+    fn nothing_but_a_web_address_ever_reaches_yt_dlp_as_the_video() {
+        for bad in ["--exec touch /tmp/pwned", "-o /etc/cron.d/x", "--config-locations /tmp/x", "file:///etc/passwd", "/etc/passwd", "ftp://example.com/a", "javascript:alert(1)", "https://example.com/a\n--exec id", ""] {
+            assert!(ensure_link(bad).is_err(), "{bad:?}");
+            // Asking for the details (which is what the Home screen does first) stops before any program is started.
+            assert_eq!(Problem::of(&details(bad).unwrap_err()).code, crate::problem::Code::NotAVideo, "{bad:?}");
+        }
+        for good in ["https://www.youtube.com/watch?v=abc", "http://example.com/v.mp4"] {
+            assert!(ensure_link(good).is_ok());
+        }
+    }
+
+    #[test]
+    fn the_program_is_the_file_the_release_lists() {
+        let sums = format!("{} yt-dlp\n{}  yt-dlp_macos\nnot-a-sum  yt-dlp_x86\n", "a".repeat(64), "B".repeat(64));
+        assert_eq!(sum_for(&sums, "yt-dlp_macos"), Some("b".repeat(64)));
+        assert_eq!(sum_for(&sums, "yt-dlp_x86"), None, "a line that is not a sum is not one");
+        assert_eq!(sum_for(&sums, "missing"), None);
+    }
 
     #[test]
     fn compares_versions_by_date() {

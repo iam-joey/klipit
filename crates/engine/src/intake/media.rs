@@ -12,6 +12,13 @@ use crate::problem::{Code, Problem};
 use crate::process::{run, run_bytes};
 use crate::tools;
 
+/// What a media file may make ffmpeg open: files, and nothing on the network. A "video" can really be a playlist (HLS, ffconcat)
+/// that names other things to open, such as `http://169.254.169.254/` or a file on this Mac; without this ffmpeg would follow it.
+const OPEN_ONLY: [&str; 2] = ["-protocol_whitelist", "file,crypto,data,pipe"];
+
+/// Container formats that are not media but lists of other things to open.
+const NOT_MEDIA: [&str; 8] = ["hls", "applehttp", "concat", "dash", "sdp", "rtsp", "rtp", "tee"];
+
 /// What ffprobe says about a media file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Probe {
@@ -32,7 +39,7 @@ pub fn tool(name: &str) -> Result<PathBuf> {
 
 pub fn probe(path: &Path) -> Result<Probe> {
     let mut command = Command::new(tool("ffprobe")?);
-    command.args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(path);
+    command.args(OPEN_ONLY).args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(path);
     let out = run(&mut command, None, Duration::from_secs(60))?;
     if !out.success {
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
@@ -43,6 +50,9 @@ pub fn probe(path: &Path) -> Result<Probe> {
 
 pub fn parse_probe(json: &str) -> Result<Probe> {
     let value: Value = serde_json::from_str(json)?;
+    if value["format"]["format_name"].as_str().is_some_and(|names| names.split(',').any(|name| NOT_MEDIA.contains(&name))) {
+        return Err(Problem::new(Code::BadFile, "This file is a playlist that points at other things, not a video or a sound.").fix("Use the video file itself.").into());
+    }
     // ffprobe writes numbers as text; a missing stream indexes to null.
     let number = |value: &Value| value.as_str().and_then(|text| text.parse::<f64>().ok());
     let stream = |kind: &str| value["streams"].as_array().and_then(|streams| streams.iter().find(|stream| stream["codec_type"] == kind));
@@ -90,7 +100,7 @@ pub fn upload_copy(source: &Path, dest: &Path) -> Result<()> {
 /// A copy of a file's sound as one channel at the rate speech models use.
 fn mono_copy(source: &Path, dest: &Path, format: &[&str]) -> Result<()> {
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(["-y", "-v", "error", "-i"]).arg(source);
+    command.args(OPEN_ONLY).args(["-y", "-v", "error", "-i"]).arg(source);
     command.args(["-vn", "-ac", "1", "-ar", "16000"]).args(format).arg(dest);
     let out = run(&mut command, None, Duration::from_secs(3600))?;
     if !out.success {
@@ -102,7 +112,7 @@ fn mono_copy(source: &Path, dest: &Path, format: &[&str]) -> Result<()> {
 /// Copies `length` seconds of a sound file, starting `start` seconds in, to `dest`.
 pub fn cut(source: &Path, start: f64, length: f64, dest: &Path) -> Result<()> {
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(["-y", "-v", "error", "-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i"]).arg(source);
+    command.args(OPEN_ONLY).args(["-y", "-v", "error", "-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i"]).arg(source);
     command.args(["-c", "copy"]).arg(dest);
     let out = run(&mut command, None, Duration::from_secs(600))?;
     if !out.success {
@@ -114,7 +124,7 @@ pub fn cut(source: &Path, start: f64, length: f64, dest: &Path) -> Result<()> {
 /// Decodes `length` seconds of sound, starting `start` seconds in, as mono samples.
 pub fn decode_mono(path: &Path, start: f64, length: f64, rate: u32) -> Result<Vec<f32>> {
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(["-v", "error", "-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i"]).arg(path);
+    command.args(OPEN_ONLY).args(["-v", "error", "-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i"]).arg(path);
     command.args(["-vn", "-ac", "1", "-ar", &rate.to_string(), "-f", "f32le", "-"]);
     let (success, samples, _) = run_bytes(&mut command, None, Duration::from_secs(600))?;
     if !success {
@@ -230,6 +240,32 @@ mod tests {
         assert!((probe.duration - 367.386).abs() < 0.001);
         assert!(probe.has_video && probe.has_audio);
         assert_eq!(probe.audio_start, 0.023);
+    }
+
+    #[test]
+    fn a_playlist_posing_as_a_video_is_refused() {
+        for format in ["hls,applehttp", "concat", "dash", "sdp"] {
+            let json = format!(r#"{{"streams":[{{"codec_type":"audio"}}],"format":{{"format_name":"{format}","duration":"12.5"}}}}"#);
+            assert_eq!(Problem::of(&parse_probe(&json).unwrap_err()).code, Code::BadFile, "{format}");
+        }
+        assert!(parse_probe(r#"{"streams":[{"codec_type":"audio"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"12.5"}}"#).is_ok());
+    }
+
+    /// A playlist (HLS) that names a web address must not make ffmpeg open it.
+    #[test]
+    fn a_playlist_cannot_make_ffmpeg_reach_the_network() {
+        if tool("ffmpeg").is_err() {
+            return;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let dir = crate::process::scratch("media-playlist");
+        let playlist = dir.join("evil.m3u8");
+        std::fs::write(&playlist, format!("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-VERSION:3\n#EXTINF:10,\n{address}/ssrf.ts\n#EXT-X-ENDLIST\n")).unwrap();
+        assert!(probe(&playlist).is_err());
+        assert!(mono_copy(&playlist, &dir.join("out.wav"), &["-c:a", "pcm_s16le"]).is_err());
+        assert!(listener.accept().is_err(), "ffmpeg followed the playlist to the network");
     }
 
     #[test]

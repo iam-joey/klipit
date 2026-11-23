@@ -31,6 +31,9 @@ async function sha256(path) {
 
 /** The file at `url`, downloaded into the cache unless it is already there, and checked against `sha256`. */
 async function download(url, sha256Wanted) {
+  // Only over https, and only ever the file whose SHA-256 is pinned: anything else is thrown away below, and nothing that was
+  // downloaded is used before that check (it fails closed).
+  if (!url.startsWith("https://") || !/^[0-9a-f]{64}$/.test(sha256Wanted)) throw new Error(`${url}: every download needs an https address and a pinned SHA-256 (see tools.json).`);
   mkdirSync(cache, { recursive: true });
   const file = join(cache, `${sha256Wanted.slice(0, 12)}-${url.split("/").pop()}`);
   if (existsSync(file) && (await sha256(file)) === sha256Wanted) return file;
