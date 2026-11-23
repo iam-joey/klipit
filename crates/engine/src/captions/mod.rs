@@ -69,15 +69,22 @@ pub fn run(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, on_
     let dir = tools::captions_dir().filter(|dir| dir.join("node_modules").is_dir()).ok_or_else(missing)?;
     let script = tools::captions_script(&dir).ok_or_else(missing)?;
     let node = tools::find("node").ok_or_else(|| Problem::not_installed("Node.js", "node"))?;
-    let mut command = Command::new(node);
-    command.arg(script).arg("--out").arg(folder.join(CAPTIONS_FOLDER));
+    let own_styles = home.join(STYLES_FOLDER);
+    let out = folder.join(CAPTIONS_FOLDER);
+    std::fs::create_dir_all(&out)?;
+    let mut command = Command::new(&node);
+    // The program that draws text someone else wrote (a hook title, a transcript's words) may read its own files, the clip files
+    // it is given and the person's own styles, and write only the pictures: it cannot start a program or touch anything else.
+    if tools::bundled("node").as_deref() == Some(node.as_path()) {
+        command.args(sandbox(&[&dir, &out, &own_styles], &out));
+    }
+    command.arg(script).arg("--out").arg(&out);
     if let Some(style) = options.style {
         command.args(["--style", style]);
     }
     if let Some(fps) = options.fps {
         command.args(["--fps", &fps.to_string()]);
     }
-    let own_styles = home.join(STYLES_FOLDER);
     if own_styles.is_dir() {
         command.arg("--styles").arg(own_styles);
     }
@@ -94,6 +101,25 @@ pub fn run(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, on_
         return Err(failure(&output).into());
     }
     Ok(done)
+}
+
+/// Node's own permission switches: the program may read `readable` and write `writable`, and (with no other permission given)
+/// cannot start a program, make a worker or open any other file. The drawing library is a native add-on, which is allowed.
+fn sandbox(readable: &[&Path], writable: &Path) -> Vec<String> {
+    // Node compares the path a file is opened by, not where a link leads (`/var` is `/private/var` on a Mac), so a place is allowed
+    // under both of its names.
+    let names = |path: &Path| -> Vec<String> {
+        let mut names = vec![path.display().to_string()];
+        if let Ok(real) = path.canonicalize() {
+            names.push(real.display().to_string());
+        }
+        names.dedup();
+        names
+    };
+    let mut args = vec!["--permission".to_string(), "--allow-addons".to_string()];
+    args.extend(readable.iter().flat_map(|path| names(path)).map(|name| format!("--allow-fs-read={name}")));
+    args.extend(names(writable).into_iter().map(|name| format!("--allow-fs-write={name}")));
+    args
 }
 
 /// The first layout of the clip that has no safe zones for the title and captions, if there is one.
@@ -147,6 +173,38 @@ mod tests {
         clip.layout_settings.clear();
         assert_eq!(unplanned(&clip), Some("speaker_focus"));
         assert_eq!(unplanned(&made()), Some("auto"));
+    }
+
+    #[test]
+    fn the_caption_program_runs_in_its_sandbox_and_cannot_read_or_write_elsewhere_or_start_a_program() {
+        let (Some(node), Some(dir)) = (tools::bundled("node"), tools::captions_dir().filter(|dir| dir.join("node_modules").is_dir())) else { return };
+        let (home, folder) = (scratch("captions-sandbox-home"), scratch("captions-sandbox"));
+        let (out, elsewhere) = (folder.join("out"), folder.join("elsewhere"));
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("secret.txt"), "secret").unwrap();
+        let attempt = |code: &str| {
+            let mut command = Command::new(&node);
+            command.args(sandbox(&[&dir], &out)).args(["-e", code]);
+            process::run(&mut command, None, Duration::from_secs(30)).unwrap()
+        };
+        let (read_elsewhere, write_elsewhere, start_program) = (
+            attempt(&format!("require('node:fs').readFileSync('{}')", elsewhere.join("secret.txt").display())),
+            attempt(&format!("require('node:fs').writeFileSync('{}', 'x')", elsewhere.join("planted.txt").display())),
+            attempt("require('node:child_process').execFileSync('/usr/bin/touch', ['/dev/null'])"),
+        );
+        assert!(!read_elsewhere.success && read_elsewhere.stderr.contains("ERR_ACCESS_DENIED"), "{}", read_elsewhere.stderr);
+        assert!(!write_elsewhere.success && !elsewhere.join("planted.txt").exists());
+        assert!(!start_program.success && start_program.stderr.contains("ERR_ACCESS_DENIED"), "{}", start_program.stderr);
+        assert!(attempt(&format!("require('node:fs').writeFileSync('{}', 'x')", out.join("ok.txt").display())).success, "what it is allowed to write works");
+        assert!(out.join("ok.txt").exists());
+
+        // And the real thing draws captions in it.
+        let file = folder.join("clip.json");
+        clips::save(&file, &planned()).unwrap();
+        let done = run(&home, &folder, &[file], &Options { content_type: "podcast", style: None, fps: None }, &mut |_| {}).unwrap();
+        assert_eq!(done.len(), 1);
+        assert!(folder.join(CAPTIONS_FOLDER).join(&done[0].id).join("list.json").is_file());
     }
 
     #[test]

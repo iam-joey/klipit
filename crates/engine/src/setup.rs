@@ -200,12 +200,14 @@ fn terminal_script(title: &str, command: &str) -> String {
 /// Opens a Terminal window and runs `command` in it. Terminal opens a `.command` file and runs it, which unlike
 /// scripting Terminal needs no permission from the person.
 pub fn open_in_terminal(title: &str, command: &str) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join(format!("{}-terminal", brand::folder().to_lowercase()));
-    std::fs::create_dir_all(&dir)?;
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    // In a folder only this user can enter (a shared temp folder would let someone else swap the script before Terminal runs it).
+    let dir = paths::private_dir(&paths::home().join("tmp/terminal"))?;
     let file = dir.join(format!("{}.command", title.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>()));
-    std::fs::write(&file, terminal_script(title, command))?;
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
+    // Replaced, never written through a link that was left there.
+    let _ = std::fs::remove_file(&file);
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&file)?.write_all(terminal_script(title, command).as_bytes())?;
     let opened = run(std::process::Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(&file), None, Duration::from_secs(15))?;
     if !opened.success {
         return Err(Problem::new(Code::Unexpected, "Terminal could not be opened.").detail(opened.last_error_line()).into());

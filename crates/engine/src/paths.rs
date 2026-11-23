@@ -42,15 +42,32 @@ pub fn ensure_folders() -> Result<()> {
     for folder in [home(), speech_models_dir(), videos_dir()] {
         std::fs::create_dir_all(&folder).with_context(|| format!("could not make the folder {}", folder.display()))?;
     }
+    // What Clipkit keeps (the library of videos watched, their transcripts, settings) is for this user only, wherever the home is.
+    set_mode(&home(), 0o700)?;
     Ok(())
 }
 
+fn set_mode(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).with_context(|| format!("could not make {} private", path.display()))
+}
+
+/// A folder that only this user can enter, made if it is not there (with its parents). Returns it.
+pub fn private_dir(folder: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).with_context(|| format!("could not make the folder {}", folder.display()))?;
+    set_mode(folder, 0o700)?;
+    Ok(folder.to_path_buf())
+}
+
 /// Does `work` in a new empty folder for its temporary files, and removes the
-/// folder afterwards.
+/// folder afterwards. The folder is made new (an existing name, a link someone left there, is an error, not something to use)
+/// and for this user only.
 pub fn in_scratch_dir<T>(label: &str, work: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+    use std::os::unix::fs::DirBuilderExt;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_nanos()).unwrap_or_default();
     let dir = std::env::temp_dir().join(format!("clipkit-{label}-{}-{stamp}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).with_context(|| format!("could not make the temporary folder {}", dir.display()))?;
     let result = work(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     result
@@ -107,6 +124,25 @@ fn unreadable_setting(file: &Path, reason: String) -> Problem {
 mod tests {
     use super::*;
     use crate::process::with_home;
+
+    #[test]
+    fn scratch_and_private_folders_are_for_this_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        in_scratch_dir("perm", |dir| {
+            assert_eq!(mode(dir), 0o700);
+            Ok(())
+        })
+        .unwrap();
+        with_home("paths-private", || {
+            ensure_folders().unwrap();
+            assert_eq!(mode(&home()), 0o700);
+            let made = private_dir(&home().join("tmp/model")).unwrap();
+            assert_eq!(mode(&made), 0o700);
+            // A second time is fine.
+            private_dir(&made).unwrap();
+        });
+    }
 
     #[test]
     fn the_app_folders_are_made_where_the_home_is() {

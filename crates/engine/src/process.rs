@@ -224,6 +224,7 @@ fn spawn(command: &mut Command, stdin: Stdio) -> Result<Child> {
 }
 
 fn start(command: &mut Command) -> Result<Child> {
+    crate::secrets::scrub(command);
     command.spawn().with_context(|| format!("could not start {:?}", command.get_program()))
 }
 

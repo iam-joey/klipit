@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 
 use super::{AskOptions, ModelProvider, ProviderStatus, CLAUDE_CHECK_MODEL, CLAUDE_MODELS};
+use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::process::{find_binary, run};
 
@@ -85,8 +86,9 @@ pub fn parse_auth_status(json: &str) -> (bool, Option<String>) {
 
 fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> Result<Value> {
     let path = find_binary(ID).ok_or_else(not_installed)?;
-    let workdir = std::env::temp_dir().join("clipkit-model");
-    std::fs::create_dir_all(&workdir)?;
+    // An empty folder of Clipkit's own (private to this user), not one in a shared temp folder that someone else could have put
+    // a CLAUDE.md or settings in beforehand.
+    let workdir = paths::private_dir(&paths::home().join("tmp/model"))?;
 
     let mut command = command(&path, &workdir, schema, options.system.as_deref(), model);
     let out = run(&mut command, Some(prompt), options.timeout).context("Claude Code did not answer")?;
@@ -111,8 +113,11 @@ fn command(path: &Path, workdir: &Path, schema: &Value, system: Option<&str>, mo
         .args(["--tools", ""])
         .args(["--permission-mode", "dontAsk"])
         .arg("--no-session-persistence")
-        // The user's own hooks, plugins and project instructions stay out of it.
+        // The user's own hooks, plugins and project instructions stay out of it, and so do their MCP servers and skills: a
+        // transcript is someone else's words, and nothing the model is talked into asking for may reach a tool.
         .args(["--setting-sources", ""])
+        .arg("--strict-mcp-config")
+        .arg("--disable-slash-commands")
         // The request is to use the signed-in plan, never a key that happens
         // to be set in the environment.
         .env_remove("ANTHROPIC_API_KEY")
@@ -176,6 +181,22 @@ mod tests {
         let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         let at = args.iter().position(|arg| arg == "--model")?;
         args.get(at + 1).cloned()
+    }
+
+    #[test]
+    fn the_model_is_started_with_no_tools_no_prompts_for_permission_and_nothing_of_the_persons_setup() {
+        let command = command(Path::new("claude"), Path::new("."), &json!({}), Some("sys"), "sonnet");
+        let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        let value_of = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|at| args.get(at + 1)).cloned();
+        assert_eq!(value_of("--tools").as_deref(), Some(""), "{args:?}");
+        assert_eq!(value_of("--permission-mode").as_deref(), Some("dontAsk"));
+        assert_eq!(value_of("--setting-sources").as_deref(), Some(""));
+        for flag in ["-p", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands"] {
+            assert!(args.iter().any(|arg| arg == flag), "{flag} is missing: {args:?}");
+        }
+        assert!(!args.iter().any(|arg| arg.contains("bypass") || arg.contains("dangerously") || arg == "--allowedTools" || arg == "--allow-dangerously-skip-permissions"), "{args:?}");
+        // The prompt (a transcript, someone else's words) is never an argument: it is typed to the program.
+        assert!(args.iter().all(|arg| !arg.contains("TRANSCRIPT")));
     }
 
     #[test]

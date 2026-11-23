@@ -39,11 +39,21 @@ pub fn configured() -> Vec<ApiProvider> {
 impl ApiProvider {
     /// A model server on this computer, which needs no key.
     fn is_local(&self) -> bool {
-        ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|prefix| self.base_url.starts_with(prefix))
+        crate::download::is_this_computer(&self.base_url)
     }
 
     fn key(&self) -> Option<String> {
         secrets::find(&self.id, self.key_env.as_deref())
+    }
+
+    /// The key is only ever sent over https, or to a server on this computer: a hand-written `http://` address on the internet
+    /// would put it on the wire for anyone to read.
+    fn is_secure(&self) -> bool {
+        self.base_url.starts_with("https://") || self.is_local()
+    }
+
+    fn not_secure(&self) -> Problem {
+        Problem::new(crate::problem::Code::BadInput, format!("{} is set up with an address that is not secure (https).", self.label)).fix("Change its base_url in providers.json to an https:// address.").about(&self.id)
     }
 
     /// These services are set up by hand, so the fix says where a key goes.
@@ -69,15 +79,20 @@ impl ModelProvider for ApiProvider {
     fn status(&self) -> ProviderStatus {
         let mut status = ProviderStatus::missing(self);
         status.installed = true;
-        status.signed_in = self.is_local() || self.key().is_some();
+        status.signed_in = self.is_secure() && (self.is_local() || self.key().is_some());
         status.version = Some(self.chosen_model().unwrap_or_else(|| self.model.clone()));
-        if !status.signed_in {
+        if !self.is_secure() {
+            status.problem = Some(self.not_secure());
+        } else if !status.signed_in {
             status.problem = Some(self.no_key());
         }
         status
     }
 
     fn ask_json(&self, prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
+        if !self.is_secure() {
+            return Err(self.not_secure().into());
+        }
         // "JSON mode" is the structured-output feature nearly every OpenAI-style
         // service has; the schema itself goes in the prompt and the caller checks it.
         let user = format!(
@@ -181,6 +196,18 @@ mod tests {
             assert_eq!((problem.code, problem.message.as_str()), (code, expected));
             server.join().unwrap();
         }
+    }
+
+    #[test]
+    fn a_key_is_never_sent_to_an_address_that_is_not_https_unless_it_is_on_this_computer() {
+        for base in ["http://api.example.com/v1", "ftp://x/v1", "api.example.com/v1", "http://localhost.evil.com/v1", "http://127.0.0.1.evil.com/v1"] {
+            let provider = ApiProvider { key_env: Some("PATH".into()), ..provider(base.into()) };
+            let problem = Problem::of(&provider.ask_json("hi", &json!({}), &AskOptions::default()).unwrap_err());
+            assert_eq!(problem.code, crate::problem::Code::BadInput, "{base}");
+            assert!(!provider.status().ready(), "{base}");
+        }
+        assert!(provider("https://api.example.com/v1".into()).is_secure());
+        assert!(provider("http://localhost:11434/v1".into()).is_secure());
     }
 
     #[test]
