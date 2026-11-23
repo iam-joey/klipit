@@ -108,6 +108,8 @@ h2,
 h3,
 p {
   margin: 0;
+  /* A long title with no spaces in it (a link, a hash tag) wraps instead of running out of the window. */
+  overflow-wrap: anywhere;
 }
 
 h1 {
@@ -836,7 +838,7 @@ input[type="range"] {
   align-self: flex-start;
 }
 
-.job-step {
+.steps .job-step {
   display: grid;
   grid-template-columns: 26px 1fr auto;
   align-items: center;

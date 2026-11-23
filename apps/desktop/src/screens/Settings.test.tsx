@@ -32,6 +32,26 @@ describe("Settings: swear words", () => {
   });
 });
 
+describe("Settings: the speech and thinking model menus", () => {
+  it("list every model, with the ones that are not set up marked and not pickable (the menus used to look stuck)", async () => {
+    const bridge = createMockBridge("fresh", { fast: true, freeze: true });
+    render(
+      <BridgeProvider bridge={bridge}>
+        <DownloadsProvider>
+          <Settings onOpenSetup={vi.fn()} />
+        </DownloadsProvider>
+      </BridgeProvider>,
+    );
+    const speech = (await screen.findByLabelText("Speech model")) as HTMLSelectElement;
+    await waitFor(() => expect(within(speech).getAllByRole("option").length).toBeGreaterThan(1));
+    const unready = within(speech).getAllByRole("option").filter((option) => option.textContent?.includes("(not set up)"));
+    expect(unready.length).toBeGreaterThan(0);
+    expect(unready.every((option) => (option as HTMLOptionElement).disabled)).toBe(true);
+    const thinking = screen.getByLabelText("Thinking model");
+    expect(within(thinking).getAllByRole("option").length).toBeGreaterThan(1);
+  });
+});
+
 describe("Settings: the thinking model", () => {
   it("offers Sonnet, Haiku and Opus for Claude Code, with Sonnet chosen to start with", async () => {
     open();
