@@ -141,6 +141,7 @@ pub fn run(
                 let mut heard = clip.clone();
                 if to.plain {
                     heard.sounds.cues.clear();
+                    heard.music = None;
                 }
                 let result = mix(
                     &heard,

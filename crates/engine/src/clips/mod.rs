@@ -16,6 +16,7 @@ mod check;
 pub mod cleanup;
 mod edit;
 mod effects;
+mod music;
 pub mod prototype;
 mod settings;
 mod swears;
@@ -37,6 +38,7 @@ use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::check;
 pub use edit::{Change, Session, Step};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
+pub use music::Music;
 pub use settings::{Cleanup, Rules};
 pub use swears::{Censor, Cover, SwearMode};
 pub use timeline::Timeline;
@@ -348,6 +350,9 @@ pub struct ClipFile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
     pub sounds: Sounds,
+    /// A track under the voice: none until someone sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<Music>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scorecard: Option<Scorecard>,
     /// Every change made since the clip was made, oldest first.
@@ -508,6 +513,7 @@ pub fn from_pick(
             auto: true,
             cues: Vec::new(),
         },
+        music: None,
         scorecard: Some(Scorecard {
             category: Some(pick.category),
             scores: Some(pick.scores),

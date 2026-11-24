@@ -1,0 +1,221 @@
+{
+ "about": "Songs the reel study found most on each recipe's reels (SongRec/Shazam from the music stem), for suggesting a track to the person making a clip. Names only: no audio is shipped. typical_bed_vs_voice_db is the median level of the music against the voice in that recipe.",
+ "recipes": [
+  {
+   "recipe": "celebrity_montage",
+   "typical_bed_vs_voice_db": -11.6,
+   "suggested": [
+    {
+     "song": "Raya (Slowed)",
+     "artist": "Zericxxn",
+     "family": "slowed-phonk",
+     "reels": 4
+    },
+    {
+     "song": "CANTO DE LUNA",
+     "artist": "h6itam, DYSMANE & ICEDMANE",
+     "family": "pop-dance",
+     "reels": 3
+    },
+    {
+     "song": "Auditorium (feat. Slick Rick)",
+     "artist": "Mos Def",
+     "family": "hip-hop",
+     "reels": 2
+    }
+   ]
+  },
+  {
+   "recipe": "dark_one_word_selfie",
+   "typical_bed_vs_voice_db": -8.3,
+   "suggested": [
+    {
+     "song": "L'amour Toujours (Penguin Edit)",
+     "artist": "AntonioVivald",
+     "family": "pop-dance",
+     "reels": 2
+    },
+    {
+     "song": "Night , Blooming Jasmine .",
+     "artist": "fakemink",
+     "family": "hip-hop",
+     "reels": 2
+    },
+    {
+     "song": "Night, Blooming Jasmine . (Instrumental Slowed)",
+     "artist": "banaruu",
+     "family": "slowed-phonk",
+     "reels": 2
+    }
+   ]
+  },
+  {
+   "recipe": "head_window",
+   "typical_bed_vs_voice_db": -0.4,
+   "suggested": [
+    {
+     "song": "she will (instrumental slowed)",
+     "artist": "932sounds",
+     "family": "slowed-phonk",
+     "reels": 5
+    },
+    {
+     "song": "3 am walk (Slowed & Reverb Version)",
+     "artist": "daniel.mp3",
+     "family": "slowed-phonk",
+     "reels": 3
+    },
+    {
+     "song": "Bipolar",
+     "artist": ".diedlonely",
+     "family": "pop-dance",
+     "reels": 3
+    }
+   ]
+  },
+  {
+   "recipe": "lifestyle_music_story",
+   "typical_bed_vs_voice_db": 5.7,
+   "suggested": [
+    {
+     "song": "Formula (From \"Euphoria: Season 1\" Soundtrack)",
+     "artist": "Labrinth",
+     "family": "piano-strings",
+     "reels": 2
+    },
+    {
+     "song": "Love Me Not",
+     "artist": "Ravyn Lenae",
+     "family": "pop-dance",
+     "reels": 2
+    },
+    {
+     "song": "Never Break (feat. King Dif)",
+     "artist": "Difrent",
+     "family": "hip-hop",
+     "reels": 2
+    }
+   ]
+  },
+  {
+   "recipe": "podcast_broll",
+   "typical_bed_vs_voice_db": -8.0,
+   "suggested": [
+    {
+     "song": "EL CONTROL (Super Slowed)",
+     "artist": "M4GN",
+     "family": "slowed-phonk",
+     "reels": 5
+    },
+    {
+     "song": "Love Me Not",
+     "artist": "Ravyn Lenae",
+     "family": "pop-dance",
+     "reels": 4
+    },
+    {
+     "song": "CANTO DE LUNA",
+     "artist": "h6itam, DYSMANE & ICEDMANE",
+     "family": "pop-dance",
+     "reels": 3
+    }
+   ]
+  },
+  {
+   "recipe": "podcast_punch",
+   "typical_bed_vs_voice_db": -5.5,
+   "suggested": [
+    {
+     "song": "180db_ [130] [Super Slowed]",
+     "artist": "Akuran",
+     "family": "slowed-phonk",
+     "reels": 29
+    },
+    {
+     "song": "São Paulo",
+     "artist": "The Weeknd & Anitta",
+     "family": "pop-dance",
+     "reels": 16
+    },
+    {
+     "song": "BAILA LENTO (Slowed)",
+     "artist": "sma$her & MC DA$ILVA",
+     "family": "slowed-phonk",
+     "reels": 12
+    }
+   ]
+  },
+  {
+   "recipe": "selfie_quote",
+   "typical_bed_vs_voice_db": -8.1,
+   "suggested": [
+    {
+     "song": "Braincells",
+     "artist": "Tomcbumpz",
+     "family": "pop-dance",
+     "reels": 5
+    },
+    {
+     "song": "UNDER",
+     "artist": "Static Loop",
+     "family": "hip-hop",
+     "reels": 4
+    },
+    {
+     "song": "ALL I WANT IS YOU",
+     "artist": "The Kid LAROI",
+     "family": "pop-dance",
+     "reels": 3
+    }
+   ]
+  },
+  {
+   "recipe": "street_interview_film",
+   "typical_bed_vs_voice_db": -4.4,
+   "suggested": [
+    {
+     "song": "BLOODY BRAZIL (Slowed)",
+     "artist": "TENZOO",
+     "family": "slowed-phonk",
+     "reels": 8
+    },
+    {
+     "song": "GALAXY!",
+     "artist": "IMPXSTR",
+     "family": "pop-dance",
+     "reels": 5
+    },
+    {
+     "song": "Broke In A Minute",
+     "artist": "Tory Lanez",
+     "family": "hip-hop",
+     "reels": 3
+    }
+   ]
+  },
+  {
+   "recipe": "title_bar_podcast",
+   "typical_bed_vs_voice_db": -9.1,
+   "suggested": [
+    {
+     "song": "FUNK TAKA (SLOWED)",
+     "artist": "ICEDMANE & DYSMANE",
+     "family": "slowed-phonk",
+     "reels": 7
+    },
+    {
+     "song": "Experience",
+     "artist": "Ludovico Einaudi, Daniel Hope & I Virtuosi Italiani",
+     "family": "pop-dance",
+     "reels": 6
+    },
+    {
+     "song": "Interstellar - Main Theme",
+     "artist": "Gacabe & Jecabe",
+     "family": "piano-strings",
+     "reels": 4
+    }
+   ]
+  }
+ ]
+}

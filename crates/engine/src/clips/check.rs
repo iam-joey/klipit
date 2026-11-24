@@ -221,6 +221,9 @@ fn extras_fault(clip: &ClipFile) -> Option<String> {
     if !loud(clip.sounds.volume) || clip.sounds.cues.iter().any(|cue| !loud(cue.volume)) {
         return Some("a sound volume is not a number from zero up".into());
     }
+    if let Some(reason) = clip.music.as_ref().and_then(super::Music::fault) {
+        return Some(reason);
+    }
     let card = clip.scorecard.as_ref()?;
     if card.punchlines.iter().any(|punchline| {
         punchline.end < punchline.start || !inside(punchline.start) || !inside(punchline.end)

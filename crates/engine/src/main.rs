@@ -13,6 +13,7 @@ use clipkit_engine::layouts;
 use clipkit_engine::make;
 use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 use clipkit_engine::moments;
+use clipkit_engine::music;
 use clipkit_engine::paths;
 use clipkit_engine::picks::{self, Category};
 use clipkit_engine::problem::{Code, Problem};
@@ -194,6 +195,15 @@ enum Commands {
         #[command(subcommand)]
         action: EffectsAction,
     },
+    /// Put a music bed under a clip (set), take it off (clear), or see the clip's music and the library (list). Music is off until you set it. The bed sits under the voice, is pulled down by it, and ends on the music; the export mixes it.
+    Music {
+        /// The path of the video's work folder, with its clip files already made.
+        input: String,
+        /// The clip, as the start of its name (`all` for every clip, for list and clear).
+        clip: String,
+        #[command(subcommand)]
+        action: MusicAction,
+    },
     /// Everything, from a video link or file to finished clips: fetch, transcript, moments, pick, clips, layouts, captions, sounds, export. A run that was stopped carries on from where it left off.
     Make {
         /// A video link, or the path of a video file.
@@ -316,6 +326,41 @@ enum EffectsAction {
     Undo,
     /// Replace every effect with those in a JSON file (a list of effects as the clip file keeps them, in seconds of the source video).
     Apply { file: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum MusicAction {
+    /// Show the clip's music and the tracks of the library, with their mood, tempo and licence.
+    List,
+    /// Put a track under the clip: the id of a library track, or the path of any sound file (WAV, MP3, M4A).
+    Set {
+        track: String,
+        /// Seconds into the track where the clip starts. 0 when not given.
+        #[arg(long)]
+        offset: Option<f64>,
+        /// How loud the bed is against the voice while the voice speaks, in dB: -6 (the usual) is clearly under it, 0 as loud. From -40 to 6.
+        #[arg(long, allow_hyphen_values = true)]
+        level: Option<f64>,
+        /// How far the voice pulls the bed down from where it rests in a pause, in dB (3 when not given).
+        #[arg(long)]
+        duck: Option<f64>,
+        /// How much more the bed rises when the voice has stopped for over half a second, in dB (2 when not given).
+        #[arg(long)]
+        swell: Option<f64>,
+        /// Fade in at the start, in milliseconds (300 when not given).
+        #[arg(long)]
+        fade_in: Option<u32>,
+        /// Fade out at the end, in milliseconds (1200 when not given).
+        #[arg(long)]
+        fade_out: Option<u32>,
+        /// A track shorter than the clip ends with the track instead of starting over.
+        #[arg(long)]
+        no_loop: bool,
+    },
+    /// Take the music away from the clip.
+    Clear,
+    /// Find the tempo and the beats of a track (a library id or a sound file), and where they fall in the clip when it has music.
+    Beats { track: String },
 }
 
 /// What `export` and `make` both say about the finished videos.
@@ -511,6 +556,11 @@ fn run(command: Commands) -> Result<()> {
             source,
             action,
         } => edit_effects(&input, &clip, source, action),
+        Commands::Music {
+            input,
+            clip,
+            action,
+        } => edit_music(&input, &clip, action),
         Commands::Make {
             input,
             export,
@@ -1172,6 +1222,89 @@ fn video_folder(input: &str) -> Result<(PathBuf, intake::Manifest)> {
     intake::fetch(input, &mut |_| {})
 }
 
+fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
+    let (folder, _) = video_folder(input)?;
+    let action = match &action {
+        MusicAction::List => music::run::Action::List,
+        MusicAction::Set {
+            track,
+            offset,
+            level,
+            duck,
+            swell,
+            fade_in,
+            fade_out,
+            no_loop,
+        } => music::run::Action::Set(music::run::Set {
+            track,
+            offset: *offset,
+            level: *level,
+            duck: *duck,
+            swell: *swell,
+            fade_in_ms: *fade_in,
+            fade_out_ms: *fade_out,
+            no_loop: *no_loop,
+        }),
+        MusicAction::Clear => music::run::Action::Clear,
+        MusicAction::Beats { track } => music::run::Action::Beats(track),
+    };
+    let home = paths::home();
+    music::run::run(
+        &home,
+        &folder,
+        (clip != "all").then_some(clip),
+        &action,
+        &mut |done| {
+            match (&done.music, &done.title) {
+                (None, _) => println!("{:48} no music", done.id),
+                (Some(music), title) => println!(
+                    "{:48} {}{}: bed {:+} dB against the voice (ducks {} dB, swells {} dB), from {:.1} s, fades {}/{} ms{}",
+                    done.id,
+                    music.track,
+                    title.as_ref().map_or(String::new(), |title| format!(" ({title})")),
+                    music.level,
+                    music.duck,
+                    music.swell,
+                    music.offset,
+                    music.fade_in_ms,
+                    music.fade_out_ms,
+                    if music.looped { ", loops" } else { ", plays once" },
+                ),
+            }
+            if let Some(bpm) = done.bpm {
+                println!("    {bpm} BPM, {} beats in the clip", done.beats.len());
+                println!(
+                    "    {}",
+                    done.beats
+                        .iter()
+                        .take(16)
+                        .map(|beat| format!("{beat:.2}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
+            }
+        },
+    )?;
+    if matches!(action, music::run::Action::List) {
+        let library = music::Library::open(&home)?;
+        println!("\nThe music library ({} tracks):", library.tracks.len());
+        for listed in &library.tracks {
+            let track = &listed.track;
+            println!(
+                "  {:22} {:14} {:>5} BPM  {}  [{}]  {}",
+                track.id,
+                track.mood,
+                track.bpm.map_or("?".to_string(), |bpm| format!("{bpm:.0}")),
+                track.title,
+                track.licence,
+                track.source
+            );
+        }
+        println!("Any sound file works too: clipkit music <folder> <clip> set /path/to/song.mp3");
+    }
+    Ok(())
+}
+
 fn edit_effects(input: &str, clip: &str, source_clock: bool, action: EffectsAction) -> Result<()> {
     let (folder, manifest) = video_folder(input)?;
     let params;
@@ -1317,6 +1450,15 @@ fn make_sounds(input: &str, options: &sounds::run::Options) -> Result<()> {
                 mixed.lufs,
                 mixed.peak
             );
+            if let Some(bed) = &mixed.bed {
+                println!(
+                    "       music bed: {:+.1} dB against the voice while it speaks{}",
+                    bed.speech_db,
+                    bed.pause_db.map_or(String::new(), |pause| format!(
+                        ", {pause:+.1} dB more in the pauses"
+                    ))
+                );
+            }
         }
     })?;
     println!(

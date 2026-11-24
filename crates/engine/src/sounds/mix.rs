@@ -23,6 +23,7 @@ use super::place::starts;
 use crate::clips::{Censor, ClipFile, Cover, Span, Timeline};
 use crate::intake::media::{guard_inputs, tool};
 use crate::intake::{Kind as SourceKind, Manifest};
+use crate::music::{self, Bed};
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::process::run;
@@ -54,6 +55,8 @@ pub struct Mixed {
     pub peak: f64,
     /// How far the finishing moved the level to land on -14 LUFS, in dB: below zero is lowered, above is raised.
     pub gain: f64,
+    /// How the music bed sat against the voice, when the clip has one.
+    pub bed: Option<Bed>,
 }
 
 /// The file with the sound of the video in `folder`: the audio that was downloaded, or the video file itself.
@@ -402,10 +405,11 @@ pub fn mix(
         std::fs::create_dir_all(parent)?;
     }
     let seconds = format!("{:.3}", clip.seconds());
-    let gain = paths::in_scratch_dir("sounds", |dir| {
-        let (voice, sounds_wav, summed) = (
+    let (gain, bed) = paths::in_scratch_dir("sounds", |dir| {
+        let (voice, sounds_wav, bed_wav, summed) = (
             dir.join("voice.wav"),
             dir.join("sounds.wav"),
+            dir.join("bed.wav"),
             dir.join("sum.wav"),
         );
         let level = leveller(clip, audio, voice_start, span, &covered)?;
@@ -424,23 +428,46 @@ pub fn mix(
             "pcm_f32le",
             &text(&voice),
         ])?;
-        let input = if sounds == 0 && !bleeping {
+        // What goes on top of the voice: the sounds, and the music bed, which is set against the finished voice.
+        let mut layers = vec![voice.clone()];
+        if sounds > 0 || bleeping {
+            write_wav(&sounds_wav, &track)?;
+            layers.push(sounds_wav);
+        }
+        let bed = match &clip.music {
+            Some(setting) => {
+                let file = music::Library::open(&paths::home())?.file(&setting.track)?;
+                let heard = music::decode(&voice, 0.0, span, 2)?;
+                let (samples, report) = music::make(&file, setting, &heard, clip.seconds())?;
+                write_wav(&bed_wav, &samples)?;
+                layers.push(bed_wav);
+                Some(report)
+            }
+            None => None,
+        };
+        let input = if layers.len() == 1 {
             voice
         } else {
-            write_wav(&sounds_wav, &track)?;
-            ffmpeg(&[
-                "-i",
-                &text(&voice),
-                "-i",
-                &text(&sounds_wav),
-                "-filter_complex",
-                "[0:a][1:a]amix=inputs=2:duration=first:normalize=0[sum]",
-                "-map",
-                "[sum]",
-                "-c:a",
-                "pcm_f32le",
-                &text(&summed),
-            ])?;
+            let mut args: Vec<String> = Vec::new();
+            for layer in &layers {
+                args.extend(["-i".to_string(), text(layer)]);
+            }
+            let inputs: String = (0..layers.len())
+                .map(|index| format!("[{index}:a]"))
+                .collect();
+            args.extend([
+                "-filter_complex".to_string(),
+                format!(
+                    "{inputs}amix=inputs={}:duration=first:normalize=0[sum]",
+                    layers.len()
+                ),
+                "-map".to_string(),
+                "[sum]".to_string(),
+                "-c:a".to_string(),
+                "pcm_f32le".to_string(),
+                text(&summed),
+            ]);
+            ffmpeg(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
             summed
         };
         let (finished, gain) = finish(&input, dir)?;
@@ -453,7 +480,7 @@ pub fn mix(
         args.extend(encoder.iter().map(|argument| argument.to_string()));
         args.push(text(out));
         ffmpeg(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
-        Ok(gain)
+        Ok((gain, bed))
     })?;
     let (lufs, peak) = loudness(out)?;
     Ok(Mixed {
@@ -461,6 +488,7 @@ pub fn mix(
         lufs,
         peak,
         gain,
+        bed,
     })
 }
 
@@ -746,6 +774,83 @@ mod tests {
             std::fs::read(folder.join("export-on.wav")).unwrap(),
             std::fs::read(folder.join("mixed.wav")).unwrap()
         );
+    }
+
+    #[test]
+    fn a_music_bed_is_summed_with_the_voice_and_the_result_is_still_at_minus_14_under_the_ceiling()
+    {
+        let folder = scratch("sounds-music");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        let bed = folder.join("bed.wav");
+        ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=110:duration=6",
+            "-ar",
+            "48000",
+            &text(&bed),
+        ])
+        .unwrap();
+        let (mut clip, library) = (clip(), Library::starter().unwrap());
+        clip.sounds.on = false;
+        clip.parts[0].start = 1.0;
+        let plain = mix_for_export(
+            &clip,
+            &library,
+            &source,
+            &folder.join("plain.wav"),
+            &Censor::none(),
+        )
+        .unwrap();
+        assert_eq!(plain.bed, None);
+        for level in [-6.0, 0.0] {
+            let mut music = crate::clips::Music::new(bed.to_string_lossy());
+            music.level = level;
+            clip.set_music(music).unwrap();
+            let out = folder.join(format!("music{level}.wav"));
+            let mixed = mix_for_export(&clip, &library, &source, &out, &Censor::none()).unwrap();
+            let report = mixed.bed.expect("a bed was made");
+            assert!((report.speech_db - level).abs() < 0.5, "{report:?}");
+            assert!((mixed.lufs - TARGET_LUFS).abs() < 0.5, "{mixed:?}");
+            assert!(mixed.peak <= -0.9, "{mixed:?}");
+            assert_ne!(
+                std::fs::read(&out).unwrap(),
+                std::fs::read(folder.join("plain.wav")).unwrap()
+            );
+            // The track is as long as the picture: the 9 s kept.
+            assert!((samples_of(&out).len() as f64 / 48000.0 - 9.0).abs() < 0.01);
+        }
+        // Without music the sound is the plain voice, byte for byte.
+        clip.clear_music().unwrap();
+        mix_for_export(
+            &clip,
+            &library,
+            &source,
+            &folder.join("after.wav"),
+            &Censor::none(),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(folder.join("after.wav")).unwrap(),
+            std::fs::read(folder.join("plain.wav")).unwrap()
+        );
+        // A track that is not there is a problem the person can read.
+        clip.set_music(crate::clips::Music::new("no-such-track"))
+            .unwrap();
+        let problem = Problem::of(
+            &mix_for_export(
+                &clip,
+                &library,
+                &source,
+                &folder.join("x.wav"),
+                &Censor::none(),
+            )
+            .unwrap_err(),
+        );
+        assert!(problem.message.contains("no-such-track"));
     }
 
     #[test]
