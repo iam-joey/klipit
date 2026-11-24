@@ -72,9 +72,22 @@ pub fn clean(
     let after =
         transcript.sentences[last - 1].first_word + transcript.sentences[last - 1].word_count;
     // A clip that opens or closes on "um" starts at the first real word and ends at the last.
-    let spoken: Vec<usize> = (from..after)
+    let mut spoken: Vec<usize> = (from..after)
         .filter(|&index| !rules.is_filler(&words[index].text))
         .collect();
+    // So does one that opens on "so", "well" or "okay": the thought starts on the word after, as long as
+    // at least two words of the sentence are left.
+    let first_ends =
+        transcript.sentences[first - 1].first_word + transcript.sentences[first - 1].word_count;
+    let opening: Vec<&str> = spoken
+        .iter()
+        .take_while(|&&index| index < first_ends)
+        .map(|&index| words[index].text.as_str())
+        .collect();
+    let lead = crate::picks::skip_lead_in(&rules.lead_in, &opening);
+    if lead > 0 && opening.len() - lead >= 2 {
+        spoken.drain(..lead);
+    }
     let (head, tail) = match (spoken.first(), spoken.last()) {
         (Some(&head), Some(&tail)) => (head, tail),
         _ => (from, after - 1),
@@ -332,5 +345,43 @@ mod tests {
         assert_eq!(nearest_sentences(&transcript, 5.1, 5.2), Some((2, 2)));
         // Nothing is said there: no sentence is made up.
         assert_eq!(nearest_sentences(&transcript, 20.0, 30.0), None);
+    }
+    #[test]
+    fn a_podcast_clip_starts_on_the_word_after_its_lead_in() {
+        let transcript = talk(&[&[
+            ("Well,", 5.0, 5.3),
+            ("so", 5.35, 5.6),
+            ("what", 5.8, 6.0),
+            ("is", 6.05, 6.2),
+            ("this?", 6.25, 6.7),
+        ]]);
+        let cleaned = clean(&transcript, 1, 1, 100.0, &rules());
+        // The cut is tight: half the gap before "what", never into the lead-in's end, and nothing of "well" or "so" is kept.
+        assert_eq!(spans(&cleaned)[0].0, 5.7);
+        // "Before" still counts them, since they are part of the sentence.
+        assert!((cleaned.before.start - 4.88).abs() < 1e-9);
+        // A person who asked for nothing to be cut, or a game, keeps them.
+        let mut kept = rules();
+        kept.lead_in.clear();
+        assert_eq!(spans(&clean(&transcript, 1, 1, 100.0, &kept))[0].0, 4.88);
+        let gaming = super::super::settings::Rules::load(
+            &std::env::temp_dir().join("clipkit-test-no-settings-here"),
+            "en",
+            "gaming",
+        )
+        .unwrap();
+        assert!(gaming.lead_in.is_empty());
+        // When too little would be left, or the next word is a real one, the sentence is left whole.
+        let short = talk(&[
+            &[("Okay,", 5.0, 5.3), ("yes.", 5.4, 5.8)],
+            &[
+                ("Now", 6.0, 6.2),
+                ("is", 6.3, 6.4),
+                ("the", 6.5, 6.6),
+                ("time.", 6.7, 7.0),
+            ],
+        ]);
+        assert_eq!(spans(&clean(&short, 1, 1, 100.0, &rules()))[0].0, 4.88);
+        assert_eq!(spans(&clean(&short, 2, 2, 100.0, &rules()))[0].0, 5.9);
     }
 }

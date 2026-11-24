@@ -29,13 +29,14 @@ use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::speech::Transcript;
 pub use checks::Dropped;
-use settings::{Opening, Weights};
+pub use settings::{lead_in, skip_lead_in};
+use settings::{Lean, Opening, Weights};
 pub use tags::{norm, LineKeywords, Punchline, Tag, TagKind};
 
 pub const PICKS_FILE: &str = "picks.json";
 const KIND_FILE: &str = "pick-type.json";
 /// Raised whenever the way clips are picked changes, so that files made the old way are made again.
-const METHOD: u32 = 4;
+const METHOD: u32 = 5;
 /// The first method whose answers name the words to highlight and the punchlines. Picks made by an earlier one have neither.
 const KEYWORDS_FROM: u32 = 4;
 
@@ -103,6 +104,49 @@ impl Category {
     }
 }
 
+/// What a clip's first sentence is. Openings that quote or ask do best, a story or a bare number slowest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HookType {
+    Question,
+    Quote,
+    Command,
+    BoldClaim,
+    /// Names something and holds it back: "Simple prediction. Look at this one."
+    OpenLoop,
+    /// Starts telling what happened.
+    Story,
+    Number,
+    Other,
+}
+
+impl HookType {
+    pub const ALL: [HookType; 8] = [
+        HookType::Question,
+        HookType::Quote,
+        HookType::Command,
+        HookType::BoldClaim,
+        HookType::OpenLoop,
+        HookType::Story,
+        HookType::Number,
+        HookType::Other,
+    ];
+
+    /// The name used in files and in the model's reply: "bold_claim".
+    pub fn name(self) -> &'static str {
+        match self {
+            HookType::Question => "question",
+            HookType::Quote => "quote",
+            HookType::Command => "command",
+            HookType::BoldClaim => "bold_claim",
+            HookType::OpenLoop => "open_loop",
+            HookType::Story => "story",
+            HookType::Number => "number",
+            HookType::Other => "other",
+        }
+    }
+}
+
 /// The five scores, each a whole number from 0 to 10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scores {
@@ -123,6 +167,12 @@ pub struct Candidate {
     pub scores: Scores,
     pub title: String,
     pub reason: String,
+    /// What the first sentence is. Not in the answers of an earlier method.
+    #[serde(default)]
+    pub hook_type: Option<HookType>,
+    /// Who would send it to whom, and why.
+    #[serde(default)]
+    pub share_reason: String,
     /// Where the laughs and payoffs land, as the model marked them.
     #[serde(default)]
     pub punchlines: Vec<Tag>,
@@ -146,11 +196,27 @@ pub struct Pick {
     pub category: Category,
     /// The five scores, with the hook lowered when the opening is poor.
     pub scores: Scores,
-    /// Out of 10, from the scores and the weights in the data file.
+    /// Out of 10, from the scores and the weights in the data file, and the nudge.
     pub total: f32,
     /// The hook title.
     pub title: String,
     pub reason: String,
+    /// What the first sentence is. `None` for picks made by an earlier method.
+    #[serde(default)]
+    pub hook_type: Option<HookType>,
+    /// Who would send it to whom, and why. Empty for picks made by an earlier method.
+    #[serde(default)]
+    pub share_reason: String,
+    /// Points added to or taken from the total for what the model cannot tell: how alive the sound is in the
+    /// first seconds, where the clip peaks, its opening and its length. Zero for picks made by an earlier method.
+    #[serde(default)]
+    pub nudge: f32,
+    /// How loud and lively the first seconds are, from the moment map (0 when flat, 2 or more for an exclamation).
+    #[serde(default)]
+    pub early_energy: Option<f32>,
+    /// Where the liveliest second falls in the clip, from 0 (the start) to 1 (the end). `None` when no second stands out.
+    #[serde(default)]
+    pub peak_at: Option<f32>,
     /// Where the laughs and payoffs land (up to three), each with its kind and time, for the sound effects.
     #[serde(default)]
     pub punchlines: Vec<Punchline>,
@@ -159,7 +225,7 @@ pub struct Pick {
     pub keywords: Vec<String>,
     /// Kept, but a person should look: a slur or something a platform could take down.
     pub risky: bool,
-    /// What was wrong with the opening and what was done about it.
+    /// What was wrong with the start or the end and what was done about it.
     pub opening_note: Option<String>,
 }
 
@@ -317,6 +383,7 @@ struct ModelBasis {
 struct Basis {
     model: ModelBasis,
     weights: Weights,
+    lean: Lean,
     /// `None` when there are no opening rules for the language, and openings were not tested.
     opening: Option<Opening>,
 }
@@ -473,6 +540,7 @@ fn pick_with(
         info,
         transcript,
         moments: &found.moments,
+        scores: &found.scores,
         settled,
         provider,
         meter,
@@ -543,6 +611,7 @@ fn make(job: &run::Job, on_progress: &mut dyn FnMut(usize, usize)) -> Result<(Pa
             prompt: settings::prompt(job.home, &job.settled.content_type)?,
         },
         weights: settings::weights(job.home, &job.settled.content_type)?,
+        lean: settings::lean(job.home, &job.settled.content_type)?,
         opening: settings::opening(job.home, &job.transcript.language)?,
     };
     let file = job.folder.join(PICKS_FILE);
@@ -625,7 +694,7 @@ mod tests {
                 let clip = json!({
                     "first": first + 1, "last": first + 8, "category": "funny",
                     "scores": {"hook": 5 + first / 120 % 5, "moment": 7, "stands_alone": 7, "energy": 7, "share": 7},
-                    "title": format!("Clip after {first}"), "reason": "It is funny.", "punchlines": [{"kind": "punchline", "words": "thing"}], "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
+                    "title": format!("Clip after {first}"), "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "punchlines": [{"kind": "punchline", "words": "thing"}], "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
                 });
                 (format!("window {first}"), json!({"clips": [clip]}))
             };
@@ -693,6 +762,7 @@ mod tests {
             info: &info,
             transcript: &transcript,
             moments: &[],
+            scores: &[],
             settled,
             provider,
             meter: &meter,
@@ -717,6 +787,7 @@ mod tests {
             info: &info,
             transcript: &transcript,
             moments: &[],
+            scores: &[],
             settled,
             provider: &model,
             meter: &meter,
@@ -759,6 +830,14 @@ mod tests {
             .all(|pair| pair[0].total >= pair[1].total));
         // The ranking's scores, not the windows', are the ones that count.
         assert!(long.picks.iter().all(|pick| pick.scores.energy == 8));
+        // What the model said about the opening and the sharing is kept. The test has no moment map, so the
+        // sound leans on nothing; the gaming kind leans on nothing at all.
+        assert!(long.picks.iter().all(|pick| {
+            pick.hook_type == Some(HookType::Question)
+                && pick.share_reason == "For a friend who laughs."
+                && pick.nudge == 0.0
+                && pick.early_energy.is_none()
+        }));
     }
 
     #[test]
@@ -1000,6 +1079,7 @@ mod tests {
             info: &info,
             transcript: &transcript,
             moments: &[],
+            scores: &[],
             settled,
             provider: &model,
             meter: &meter,
@@ -1024,5 +1104,52 @@ mod tests {
             .unwrap();
         again.save(&folder).unwrap();
         assert_eq!(total_usage(&folder).0, calls + 1);
+    }
+    #[test]
+    fn picks_and_answers_saved_before_the_opening_was_recorded_still_read() {
+        // A pick as an earlier method saved it: no hook type, share reason or nudge.
+        let old = json!({
+            "first": 3, "last": 9, "start": 10.0, "end": 40.0, "category": "funny",
+            "scores": {"hook": 7, "moment": 7, "stands_alone": 7, "energy": 7, "share": 7},
+            "total": 7.0, "title": "T", "reason": "R", "punchlines": [], "keywords": [],
+            "risky": false, "opening_note": null
+        });
+        let pick: Pick = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            (pick.hook_type, pick.share_reason.as_str(), pick.nudge),
+            (None, "", 0.0)
+        );
+        assert_eq!((pick.early_energy, pick.peak_at), (None, None));
+        // The same for what the model said about one window.
+        let candidate: Candidate = serde_json::from_value(json!({
+            "first": 1, "last": 3, "category": "fail",
+            "scores": {"hook": 1, "moment": 2, "stands_alone": 3, "energy": 4, "share": 5},
+            "title": "T", "reason": "R", "sponsor_or_intro": false, "risky": false
+        }))
+        .unwrap();
+        assert_eq!(
+            (candidate.hook_type, candidate.share_reason.as_str()),
+            (None, "")
+        );
+        // And one made now keeps its names as written in the files.
+        let now = serde_json::to_value(Pick {
+            hook_type: Some(HookType::BoldClaim),
+            ..pick
+        })
+        .unwrap();
+        assert_eq!(now["hook_type"], "bold_claim");
+        assert_eq!(
+            serde_json::from_value::<Pick>(now).unwrap().hook_type,
+            Some(HookType::BoldClaim)
+        );
+    }
+
+    #[test]
+    fn every_hook_type_the_model_may_name_has_a_name_that_reads_back() {
+        for hook in HookType::ALL {
+            let said: HookType = serde_json::from_value(json!(hook.name())).unwrap();
+            assert_eq!(said, hook);
+        }
+        assert!(serde_json::from_value::<HookType>(json!("greeting")).is_err());
     }
 }

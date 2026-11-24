@@ -56,6 +56,10 @@ pub struct Card {
     /// Words in the clip the speech model was unsure of.
     pub doubtful_words: usize,
     pub length_note: Option<String>,
+    /// What the clip's first sentence is ("question", "quote"...), when the picks say.
+    pub hook_type: Option<String>,
+    /// Who would send the clip to whom, and why, when the picks say.
+    pub share_reason: Option<String>,
     pub preview: Option<PathBuf>,
     /// Changes whenever the preview is made again, so that a window that has the old one in its cache asks for the new.
     pub preview_version: u64,
@@ -269,6 +273,10 @@ fn card(clip: &ClipFile, row: &ClipRow) -> Card {
         risky: scorecard.is_some_and(|card| card.risky),
         doubtful_words: doubtful_words(clip),
         length_note: scorecard.and_then(|card| card.length_note.clone()),
+        hook_type: scorecard
+            .and_then(|card| card.hook_type)
+            .map(|hook| hook.name().to_string()),
+        share_reason: scorecard.and_then(|card| card.share_reason.clone()),
         preview,
         preview_version,
         poster: row.poster.clone().filter(|file| file.is_file()),

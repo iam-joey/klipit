@@ -1047,6 +1047,16 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
         if let Some(note) = &pick.opening_note {
             println!("    opening: {note}");
         }
+        if let Some(hook) = pick.hook_type {
+            println!(
+                "    opens with: {} · share: {}",
+                hook.name(),
+                pick.share_reason
+            );
+        }
+        if pick.nudge != 0.0 {
+            println!("    total includes {:+.2} for the opening, the energy of the first seconds, where it peaks and its length", pick.nudge);
+        }
     }
     if found.picks.len() > best.len() {
         let more = found.picks.len() - best.len();

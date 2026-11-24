@@ -39,6 +39,9 @@ struct TypeSettings {
     /// A silence between two words longer than this many seconds is cut.
     /// `null` leaves silences alone: in a game they are often the play.
     longest_pause: Option<f64>,
+    /// Cut the words that only lead into a thought ("so", "well", "okay") off the start of a clip.
+    #[serde(default)]
+    trim_lead_in: bool,
 }
 
 /// The settings that apply to one video: the file, read for its kind of video.
@@ -117,12 +120,18 @@ pub struct Rules {
     pub settings: Settings,
     /// Sounds to cut, as plain lower-case words. `None` when there is no list for the language.
     pub fillers: Option<Vec<String>>,
+    /// Words to cut off the very start of a clip, as the opening rules list them. Empty for a kind of video that keeps them.
+    pub lead_in: Vec<String>,
 }
 
 impl Rules {
     pub fn load(home: &Path, language: &str, content_type: &str) -> Result<Self> {
         let file: SettingsFile = paths::setting(home, SETTINGS_FILE, BUILT_IN_SETTINGS)?;
         file.check()?;
+        let trim_lead_in = file
+            .types
+            .get(content_type)
+            .is_some_and(|kind| kind.trim_lead_in);
         let settings = file.of(content_type)?;
         let fillers = list(home, FILLERS_FILE, BUILT_IN_FILLERS, language)?.map(|words| {
             words
@@ -131,7 +140,16 @@ impl Rules {
                 .filter(|word| !word.is_empty())
                 .collect()
         });
-        Ok(Self { settings, fillers })
+        let lead_in = if trim_lead_in {
+            crate::picks::lead_in(home, language)?
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            settings,
+            fillers,
+            lead_in,
+        })
     }
 
     /// The rules with the person's own choice of what to cut laid over them.
@@ -153,6 +171,7 @@ impl Rules {
             Cleanup::Nothing => {
                 self.settings.longest_pause = None;
                 self.fillers = None;
+                self.lead_in.clear();
             }
         }
         Ok(self)

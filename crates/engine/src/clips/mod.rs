@@ -32,7 +32,7 @@ use serde_json::Value;
 
 use crate::intake::VideoInfo;
 use crate::paths;
-use crate::picks::{Category, Pick, Punchline, Scores};
+use crate::picks::{Category, HookType, Pick, Punchline, Scores};
 use crate::problem::{Code, Problem};
 use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::check;
@@ -289,6 +289,12 @@ pub struct Scorecard {
     /// What was wrong with the opening and what was done about it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_note: Option<String>,
+    /// What the first sentence is (a question, a quote...), when the picks say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_type: Option<HookType>,
+    /// Who would send the clip to whom, and why, when the picks say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_reason: Option<String>,
     /// Set when the clip is shorter than the minimum once cleaned up. The clip is kept, but a person should look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_note: Option<String>,
@@ -527,6 +533,8 @@ pub fn from_pick(
             punchlines: pick.punchlines.clone(),
             risky: pick.risky,
             opening_note: pick.opening_note.clone(),
+            hook_type: pick.hook_type,
+            share_reason: Some(pick.share_reason.clone()).filter(|reason| !reason.is_empty()),
             length_note: (seconds < rules.settings.shortest_clip).then(|| {
                 format!(
                     "Only {seconds:.1} s after cleanup, under the {} s minimum.",
@@ -702,7 +710,7 @@ pub(crate) mod tests {
     /// Two sentences with a filler, a swear and a long pause in them.
     pub(super) fn transcript() -> Transcript {
         let said = [
-            ("Well,", 10.0, 10.3),
+            ("Honestly,", 10.0, 10.3),
             ("um", 10.5, 10.8),
             ("that", 11.0, 11.3),
             ("was", 11.3, 11.5),
@@ -723,7 +731,7 @@ pub(crate) mod tests {
             .collect();
         let sentences = vec![
             Sentence {
-                text: "Well, um that was fucking wild.".into(),
+                text: "Honestly, um that was fucking wild.".into(),
                 start: 10.0,
                 end: 12.5,
                 first_word: 0,
@@ -771,6 +779,11 @@ pub(crate) mod tests {
             keywords: vec!["wild".into()],
             risky: true,
             opening_note: None,
+            hook_type: Some(HookType::Quote),
+            share_reason: "For anyone who says it is fine.".into(),
+            nudge: 0.0,
+            early_energy: None,
+            peak_at: None,
         }
     }
 
@@ -818,7 +831,7 @@ pub(crate) mod tests {
         assert_eq!(clip.words.len(), 9);
         assert_eq!(caption(&clip.words[4]), Some("fucking"));
         assert_eq!(clip.captions.swears, SwearMode::Show);
-        assert_eq!(caption(&clip.words[0]), Some("Well,"));
+        assert_eq!(caption(&clip.words[0]), Some("Honestly,"));
         // The defaults later phases will fill in.
         assert_eq!(
             (

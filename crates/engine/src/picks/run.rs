@@ -38,6 +38,8 @@ pub struct Job<'a> {
     pub info: &'a VideoInfo,
     pub transcript: &'a Transcript,
     pub moments: &'a [Moment],
+    /// The moment map's score of every second of the video.
+    pub scores: &'a [f32],
     pub settled: Settled,
     pub provider: &'a dyn ModelProvider,
     pub meter: &'a Meter,
@@ -122,6 +124,7 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
     if plan.len() > 1 && !drafts.is_empty() {
         rank_together(job, &basis, &mut answers, &mut drafts)?;
     }
+    checks::lean(&mut drafts, job.scores, sentences, &basis.lean);
     let picks = checks::rank(drafts, sentences, &basis.weights);
     Ok(Picks {
         windows: plan.len(),
