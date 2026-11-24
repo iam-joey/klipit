@@ -25,7 +25,9 @@ function premultiplied(data: Uint8ClampedArray): Uint8ClampedArray {
 function moments(clipName: string, style: string): [string, number][] {
   const scene = createScene(fixture(clipName), styles, { style });
   const captions = scene.shown.filter((shown) => shown.kind === 'caption');
-  const wide = captions.filter((shown) => shown.start > 6 && shown.words.length >= 3);
+  // A style that holds fewer than three words at a time (one word after another) is looked at with as many as it holds.
+  const most = Math.min(3, scene.style.caption.words);
+  const wide = captions.filter((shown) => shown.start > 6 && shown.words.length >= most);
   const late = wide[Math.floor(wide.length / 2)]!;
   return [
     ['title', 1.5],

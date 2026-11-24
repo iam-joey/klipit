@@ -47,6 +47,11 @@ export interface CaptionStyle extends Text {
   wrap: boolean;
   /** Words appear one by one: not yet said ones are hidden, the one being said starts at `dim` opacity for `seconds`. */
   reveal: { dim: number; seconds: number } | null;
+  /**
+   * `phrase` (the default): a group of words appears and holds until it has been said. `word`: what is on screen moves on with each
+   * spoken word, the word being said and the `words - 1` before it (so `words: 1` is one word at a time), swapped at once.
+   */
+  mode?: 'phrase' | 'word';
 }
 
 export interface TitleStyle extends Text {
@@ -107,13 +112,15 @@ const colours: Rule = (value, path, source) => {
   if (!isObject(value)) return fail(path, 'a list of colours by name', source);
   for (const [key, one] of Object.entries(value)) colour(one, `${path}.${key}`, source);
 };
-const shape = (fields: Record<string, Rule>): Rule => (value, path, source) => {
+/** `optional` are settings a file may leave out (older files do), so that adding one does not break the styles people made. */
+const shape = (fields: Record<string, Rule>, optional: Record<string, Rule> = {}): Rule => (value, path, source) => {
   if (!isObject(value)) return fail(path, 'an object', source);
-  for (const key of Object.keys(value)) if (!(key in fields)) fail(`${path}.${key}`, 'a name this style knows', source);
+  for (const key of Object.keys(value)) if (!(key in fields) && !(key in optional)) fail(`${path}.${key}`, 'a name this style knows', source);
   for (const [key, rule] of Object.entries(fields)) {
     if (!(key in value)) fail(`${path}.${key}`, 'there', source);
     rule(value[key], `${path}.${key}`, source);
   }
+  for (const [key, rule] of Object.entries(optional)) if (key in value) rule(value[key], `${path}.${key}`, source);
 };
 
 const text = {
@@ -132,16 +139,19 @@ const text = {
 const rules = shape({
   name: str,
   aliases: list(str),
-  caption: shape({
-    ...text,
-    speakerColours: orNull(colours),
-    keyword: orNull(shape({ colour, font: orNull(str), size: orNull(num(1)), ownLine: bool })),
-    words: num(1),
-    chars: num(1),
-    pause: num(0),
-    wrap: bool,
-    reveal: orNull(shape({ dim: num(0, 1), seconds: num(0) })),
-  }),
+  caption: shape(
+    {
+      ...text,
+      speakerColours: orNull(colours),
+      keyword: orNull(shape({ colour, font: orNull(str), size: orNull(num(1)), ownLine: bool })),
+      words: num(1),
+      chars: num(1),
+      pause: num(0),
+      wrap: bool,
+      reveal: orNull(shape({ dim: num(0, 1), seconds: num(0) })),
+    },
+    { mode: oneOf('phrase', 'word') },
+  ),
   title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }),
 });
 

@@ -1,0 +1,41 @@
+{
+  "name": "thin_word",
+  "aliases": [],
+  "caption": {
+    "font": "Inter Medium",
+    "size": 64,
+    "case": "none",
+    "colour": "#f4f4f4",
+    "speakerColours": null,
+    "keyword": null,
+    "outline": null,
+    "shadow": { "dx": 0, "dy": 2, "blur": 10, "colour": "rgba(0,0,0,0.55)" },
+    "box": null,
+    "glow": null,
+    "lineGap": -4,
+    "words": 2,
+    "chars": 24,
+    "pause": 0.5,
+    "wrap": true,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "mode": "word"
+  },
+  "title": {
+    "font": "Inter Medium",
+    "size": 52,
+    "case": "none",
+    "colour": "#f4f4f4",
+    "highlight": null,
+    "outline": null,
+    "shadow": { "dx": 0, "dy": 2, "blur": 10, "colour": "rgba(0,0,0,0.55)" },
+    "box": null,
+    "glow": null,
+    "lineGap": 8,
+    "start": 0.12,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

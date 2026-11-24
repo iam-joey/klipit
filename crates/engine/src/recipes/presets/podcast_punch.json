@@ -1,0 +1,13 @@
+{
+  "name": "podcast_punch",
+  "label": "Podcast Punch",
+  "description": "A dark podcast clip on a black canvas, one or two words at a time in the middle of the picture with one accent word, opening with a vertical open, ending on a handle or logo card.",
+  "layout": "band_on_black",
+  "captions": { "style": "one_word", "mode": "word", "words": 2, "position": "middle" },
+  "title": { "mode": "off" },
+  "look": "dark",
+  "opening": "novxy",
+  "ending": { "card": { "seconds": 1.85, "fade_in": 0.333 } },
+  "effects": [],
+  "music": null
+}

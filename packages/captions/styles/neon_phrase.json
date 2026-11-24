@@ -1,0 +1,41 @@
+{
+  "name": "neon_phrase",
+  "aliases": [],
+  "caption": {
+    "font": "Inter Bold",
+    "size": 44,
+    "case": "upper",
+    "colour": "#c6ff3d",
+    "speakerColours": null,
+    "keyword": { "colour": "#ffffff", "font": null, "size": 62, "ownLine": false },
+    "outline": null,
+    "shadow": { "dx": 0, "dy": 3, "blur": 8, "colour": "rgba(0,0,0,0.8)" },
+    "box": null,
+    "glow": { "blur": 10, "words": "all" },
+    "lineGap": 2,
+    "words": 5,
+    "chars": 34,
+    "pause": 0.5,
+    "wrap": true,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "mode": "phrase"
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 40,
+    "case": "upper",
+    "colour": "#ffffff",
+    "highlight": "#e11d2e",
+    "outline": null,
+    "shadow": { "dx": 0, "dy": 2, "blur": 6, "colour": "rgba(0,0,0,0.7)" },
+    "box": null,
+    "glow": null,
+    "lineGap": 4,
+    "start": 0,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

@@ -22,6 +22,7 @@ pub mod paths;
 pub mod picks;
 pub mod problem;
 pub mod process;
+pub mod recipes;
 pub mod results;
 pub mod runner;
 pub mod secrets;

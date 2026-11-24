@@ -1,0 +1,13 @@
+{
+  "name": "title_bar_podcast",
+  "label": "Title-Bar Podcast",
+  "description": "A longer podcast clip with the hook as a bar above the picture for the whole clip (one word in red, an emoji), the clip in the middle over a darkened copy of itself, and five neon words at a time.",
+  "layout": "full_frame_on_dark",
+  "captions": { "style": "neon_phrase", "mode": "phrase", "words": 5, "position": "middle", "offset": 0.1 },
+  "title": { "mode": "bar", "emoji": "skull" },
+  "look": null,
+  "opening": null,
+  "ending": { "card": { "seconds": 1.85, "fade_in": 0.333 } },
+  "effects": [],
+  "music": null
+}

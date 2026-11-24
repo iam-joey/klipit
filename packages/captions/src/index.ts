@@ -3,7 +3,7 @@
 
 export type { Canvas2D } from './canvas.ts';
 export { CANVAS, readClipFile } from './clipfile.ts';
-export type { ClipFile, ClipWord, Effect, Part, Rect, Zones } from './clipfile.ts';
+export type { ClipFile, ClipWord, EndCard, Effect, Part, Recipe, RecipeCaptions, RecipeTitle, Rect, Zones } from './clipfile.ts';
 export { stickerNames } from './effects.ts';
 export type { StickerArt, StickerIndex, Stickers } from './effects.ts';
 export { Problem } from './problem.ts';

@@ -17,6 +17,7 @@ pub mod cleanup;
 mod edit;
 mod effects;
 pub mod prototype;
+mod recipe;
 mod settings;
 mod swears;
 mod timeline;
@@ -37,6 +38,7 @@ use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::check;
 pub use edit::{Change, Session, Step};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
+pub use recipe::{CaptionMode, CaptionPlan, Ease, EndCard, Ending, Opening, OpeningKind, Position, Recipe, Side, Title};
 pub use settings::{Cleanup, Rules};
 pub use swears::{Censor, Cover, SwearMode};
 pub use timeline::Timeline;
@@ -347,6 +349,9 @@ pub struct ClipFile {
     /// What makes the clip look edited (zooms, shakes, flashes, stickers, a colour look): none until someone asks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
+    /// What a style preset put on the clip (`clipkit style`): none until one is applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<Recipe>,
     pub sounds: Sounds,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scorecard: Option<Scorecard>,
@@ -502,6 +507,7 @@ pub fn from_pick(
         },
         zooms: Vec::new(),
         effects: Vec::new(),
+        recipe: None,
         sounds: Sounds {
             on: false,
             volume: 1.0,

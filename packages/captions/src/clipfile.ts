@@ -21,6 +21,8 @@ export interface Part {
   start: number;
   layout: string;
   speaker?: string;
+  /** The pieces of the source picture this part shows ("picture", and "focus", the face it is centred on), in pixels of the video. */
+  crop?: Record<string, Rect>;
 }
 
 /** Something that makes the clip look edited (`crates/engine/src/clips/effects.rs`). Times are seconds of the source video. */
@@ -37,16 +39,49 @@ export interface Zones {
   captions: Rect;
 }
 
+/** How a style preset changes the captions of a clip (`crates/engine/src/clips/recipe.rs`). */
+export interface RecipeCaptions {
+  /** `word`: a few words at a time that move on with each spoken word, `phrase`: a group that holds until it is said. */
+  mode?: 'phrase' | 'word';
+  /** The most words on screen at once. */
+  words?: number;
+  position?: 'middle' | 'top' | 'bottom' | 'beside';
+  /** Which side of the picture `beside` is on. */
+  side?: 'left' | 'right';
+  /** Moves `middle` up (negative) or down (positive) by this share of the picture's height. */
+  offset?: number;
+}
+
+/** The title of the clip: left as the caption style has it, off, or a bar on screen for the whole clip. */
+export type RecipeTitle = { mode: 'off' } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[] };
+
+export interface EndCard {
+  seconds: number;
+  text?: string;
+  image?: string;
+  colour?: string;
+  fade_in?: number;
+}
+
+export interface Recipe {
+  name: string;
+  captions?: RecipeCaptions;
+  title?: RecipeTitle;
+  ending?: { card?: EndCard };
+}
+
 export interface ClipFile {
   id: string;
   kept: { start: number; end: number }[];
   words: ClipWord[];
   hook: { lines: string[]; highlight: number[] };
   parts: Part[];
-  layout_settings: Record<string, { safe_zones?: Zones } | undefined>;
+  layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect> } | undefined>;
   captions: { style: string; keywords: string[] };
   /** Only the emphasis and sticker effects are drawn here; the rest is the video's. */
   effects?: Effect[];
+  /** Set when a style preset was applied: how the captions, the title and the end card differ from the plain ones. */
+  recipe?: Recipe;
 }
 
 /** The frame every layout is planned on. */
@@ -59,7 +94,8 @@ export function readClipFile(value: unknown, source = 'This clip file'): ClipFil
   const broken = (reason: string) =>
     new Problem('bad_file', `${source} is broken: ${reason}.`, { fix: 'Make the clip again, or put back an earlier copy of the file.' });
   if (!isObject(value)) throw broken('it is not an object');
-  const { id, kept, words, hook, parts, layout_settings: settings, captions } = value;
+  const { id, kept, words, hook, parts, layout_settings: settings, captions, recipe } = value;
+  if (recipe !== undefined && !isObject(recipe)) throw broken('its style settings are not an object');
   if (typeof id !== 'string' || !id) throw broken('it has no name');
   // The id names the clip's caption folder (`<out>/<id>`), so it must not be a path.
   if (id === '.' || id === '..' || id.length > 200 || /[\u0000-\u001f\u007f/\\:]/.test(id)) throw broken('its name is not a plain name (it has a slash or an odd character in it)');

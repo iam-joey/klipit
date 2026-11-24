@@ -53,3 +53,32 @@ test('a group appears just before its first word and stays a little after its la
   const [alone] = group([word('solo')]);
   assert.equal(alone!.end, snap(0.3 + 0.2 + 0.4));
 });
+
+test('in word mode each spoken word has its own group, with the words before it, and two groups are never on screen together', () => {
+  const words = (n: number) => {
+    clock = 0;
+    return Array.from({ length: n }, (_, i) => word(`w${i}`));
+  };
+  const run = (n: number, size: number) => groupWords(words(n), { ...style, words: size, mode: 'word' }, bounds, snap);
+  assert.deepEqual(texts(run(4, 1)), ['w0', 'w1', 'w2', 'w3']);
+  assert.deepEqual(texts(run(4, 2)), ['w0', 'w0 w1', 'w1 w2', 'w2 w3']);
+  assert.deepEqual(texts(run(5, 3)), ['w0', 'w0 w1', 'w0 w1 w2', 'w1 w2 w3', 'w2 w3 w4']);
+  const groups = run(12, 3);
+  for (const [index, one] of groups.entries()) {
+    assert.equal(one.at.text, `w${index}`);
+    if (groups[index + 1]) assert.ok(one.end <= groups[index + 1]!.start + 1e-9, `group ${index} ends before the next starts`);
+  }
+});
+
+test('in word mode a sentence is not cut by its length, but still by punctuation, pauses and the picture changing', () => {
+  clock = 0;
+  const groups = groupWords([word('so'), word('long,'), word('then'), word('more')], { words: 2, chars: 4, pause: 0.5, mode: 'word' }, bounds, snap);
+  assert.deepEqual(texts(groups), ['so', 'so long,', 'then', 'then more']);
+});
+
+test('a word that is said very quickly after the last still gets no overlap', () => {
+  clock = 0;
+  const quick = [0, 0.1, 0.15, 0.4].map((start, index) => ({ text: `q${index}`, start, end: start + 0.05, speaker: null, part: 0, span: 0 }));
+  const groups = groupWords(quick, { words: 1, chars: 20, pause: 0.5, mode: 'word' }, bounds, snap);
+  for (const [index, one] of groups.entries()) if (groups[index + 1]) assert.ok(one.end <= groups[index + 1]!.start + 1e-9);
+});
