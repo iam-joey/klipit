@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { About as AboutData, Licences as LicencesData, Problem, UpdateStatus } from "../bridge/types";
 import { useBridge, useEngineEvents } from "../context";
+import { percent } from "../lib/format";
 import { toProblem } from "../lib/problem";
 import { Button, Card, ErrorNotice, PageHeader, ProgressBar, Setting } from "../ui";
 
@@ -45,8 +46,6 @@ export function UpdateBanner() {
     </div>
   );
 }
-
-const percent = (done: number, total: number) => Math.floor((done / total) * 100);
 
 function updateLine(status: UpdateStatus): string {
   switch (status.state) {

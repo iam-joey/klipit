@@ -415,6 +415,7 @@ fn run(command: Commands) -> Result<()> {
                 &input,
                 &sounds::run::Options {
                     clip: clip.as_deref(),
+                    only: &[],
                     on,
                     volume,
                     add,
@@ -938,6 +939,7 @@ fn plan_layouts(
                     eprint!("\rDownloading part {index} of {count}: {percent:.0}%   ");
                 }
             }
+            layouts::run::Event::Waiting => {}
             layouts::run::Event::Planned(clip) => {
                 eprint!("\r{:78}\r", "");
                 let shown: Vec<String> = clip

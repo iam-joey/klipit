@@ -24,6 +24,7 @@ use crate::layouts::{
 use crate::model;
 use crate::paths;
 use crate::picks;
+use crate::problem::{Code, Problem};
 use crate::sounds;
 use crate::speech::{self, sources};
 
@@ -71,6 +72,9 @@ pub struct Options<'a> {
     pub out_in_work_folder: Option<&'a str>,
     /// Only the clip whose name starts with this, in the last four phases.
     pub clip: Option<&'a str>,
+    /// Only these clips, by their ids, when not empty, in the last five phases: "Show more clips" makes the clips it chose and
+    /// leaves the others as they are, so nothing is downloaded, drawn or rendered again for them.
+    pub only: &'a [String],
     /// Export again even what has not changed.
     pub force: bool,
 }
@@ -134,47 +138,84 @@ fn captions_are_current(folder: &Path, clip: &ClipFile, style: Option<&str>, fps
             .is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps))
 }
 
-/// The line to show for a download that has got to a quarter of a part, and nothing for the progress between.
-fn download_note(progress: &intake::Progress) -> Option<String> {
-    let ((number, of), percent) = progress.part.zip(progress.percent)?;
-    (percent as u32 % 25 == 0).then(|| format!("downloading part {number} of {of}: {percent:.0}%"))
-}
-
-/// How far the download has got, over all its parts.
-fn download_fraction(progress: &intake::Progress) -> Option<f64> {
-    let ((number, of), percent) = progress.part.zip(progress.percent)?;
-    Some(((number.saturating_sub(1)) as f64 + f64::from(percent) / 100.0) / of.max(1) as f64)
-}
-
 /// How far phase 6 has got. The parts of the video come down (most of the wait) while the clips are planned as their parts arrive,
 /// so the two are counted together; what is shown never goes back.
-struct LayoutProgress {
+pub(crate) struct LayoutProgress {
     clips: usize,
-    planned: usize,
+    pub(crate) planned: usize,
     /// How far the download has got; none until it says (a video already on disk, or a file, has nothing to download).
     download: Option<f64>,
+    /// How far the clip being planned is judged to have got, by the clock, 0 to 1: scanning a clip takes seconds and says nothing
+    /// until it is done.
+    inflight: f64,
+    /// When the last clip was planned (or the phase began), and how long each took to follow the one before.
+    since: Instant,
+    took: Vec<f64>,
     shown: f64,
 }
 
+/// The share of phase 4 that reading the parts of the video is; the model's ranking of the clips takes the rest.
+const READ_SHARE: f64 = 0.9;
+
 /// The share of phase 6 that the download is.
 const DOWNLOAD_SHARE: f64 = 0.8;
+/// How long a clip is guessed to take to plan, until some have been.
+const GUESS_PLANNING_SECS: f64 = 8.0;
+/// A clip being planned is judged no more than this far on by the clock.
+const MOST_GUESSED: f64 = 0.9;
+/// The least the bar moves for when only the clock moved it.
+const WORTH_TELLING: f64 = 0.002;
 
 impl LayoutProgress {
-    fn new(clips: usize) -> Self {
+    pub(crate) fn new(clips: usize) -> Self {
         Self {
             clips,
             planned: 0,
             download: None,
+            inflight: 0.0,
+            since: Instant::now(),
+            took: Vec::new(),
             shown: 0.0,
         }
     }
 
-    fn downloaded(&mut self, fraction: f64) {
-        self.download = Some(fraction.clamp(0.0, 1.0));
+    pub(crate) fn downloaded(&mut self, fraction: f64) {
+        let reached = fraction.clamp(0.0, 1.0);
+        // The wait for the last part says nothing of how long planning a clip takes: that is counted from the part arriving.
+        if reached >= 1.0 && self.download != Some(1.0) {
+            self.since = Instant::now();
+        }
+        self.download = Some(reached);
     }
 
-    fn fraction(&mut self) -> f64 {
-        let planned = self.planned as f64 / self.clips.max(1) as f64;
+    /// A clip has been planned at `now`.
+    pub(crate) fn planned_one(&mut self, now: Instant) {
+        self.planned += 1;
+        self.took.push(now.duration_since(self.since).as_secs_f64());
+        self.since = now;
+        self.inflight = 0.0;
+    }
+
+    /// Moves the clip being planned on by the clock, and says whether the bar moved enough to tell.
+    pub(crate) fn waiting(&mut self, now: Instant) -> bool {
+        let expected = if self.took.is_empty() {
+            GUESS_PLANNING_SECS
+        } else {
+            self.took.iter().sum::<f64>() / self.took.len() as f64
+        };
+        let elapsed = now.duration_since(self.since).as_secs_f64();
+        self.inflight = MOST_GUESSED * (1.0 - (-elapsed / expected.max(1.0)).exp());
+        let before = self.shown;
+        self.fraction() - before >= WORTH_TELLING
+    }
+
+    pub(crate) fn fraction(&mut self) -> f64 {
+        let ahead = if self.planned < self.clips {
+            self.inflight
+        } else {
+            0.0
+        };
+        let planned = (self.planned as f64 + ahead) / self.clips.max(1) as f64;
         let now = match self.download {
             Some(download) => DOWNLOAD_SHARE * download + (1.0 - DOWNLOAD_SHARE) * planned,
             None => planned,
@@ -239,16 +280,18 @@ fn run_phases(
 
     // 1. fetch
     on_event(Event::Starting { number: 1 });
+    let mut last_note = String::new();
     let (folder, manifest) = intake::fetch(input, &mut |progress| {
-        if let Some(fraction) = download_fraction(&progress) {
+        if let Some(fraction) = progress.fraction() {
             on_event(Event::Progress {
                 number: 1,
                 fraction,
             });
         }
-        download_note(&progress)
-            .into_iter()
-            .for_each(|note| on_event(Event::Working(note)));
+        if let Some(note) = progress.parts_note().filter(|note| *note != last_note) {
+            last_note.clone_from(&note);
+            on_event(Event::Working(note));
+        }
     })?;
     tracing::info!(
         video = manifest.info.key,
@@ -303,7 +346,9 @@ fn run_phases(
                 let percent = (done * 100.0) as u32 / 10 * 10;
                 if shown != Some(percent) {
                     shown = Some(percent);
-                    on_event(Event::Working(format!("transcribing {percent}%")));
+                    on_event(Event::Working(format!(
+                        "Writing down what is said: {percent}%"
+                    )));
                 }
             })?
             .1
@@ -369,16 +414,20 @@ fn run_phases(
                 provider.as_ref(),
                 &pick_options,
                 &mut |read, of| {
+                    // Reading the parts is most of picking; the model then ranks the clips of all of them together, which
+                    // takes a while of its own, so the bar does not say "all done" before that is.
                     on_event(Event::Progress {
                         number: 4,
-                        fraction: read as f64 / of.max(1) as f64,
+                        fraction: READ_SHARE * read as f64 / of.max(1) as f64,
                     });
-                    if read < of {
-                        on_event(Event::Working(format!(
-                            "reading part {} of {of} of the video",
+                    on_event(Event::Working(if read < of {
+                        format!(
+                            "Reading the video to find the best moments: part {} of {of}",
                             read + 1
-                        )));
-                    }
+                        )
+                    } else {
+                        "Choosing the best clips from the moments found".into()
+                    }));
                 },
             )?;
             on_event(Event::Finished {
@@ -426,7 +475,20 @@ fn run_phases(
             adjust::drop_clips_except(&folder, &keep);
         }
     }
-    let files = select_clips(clip_files(&folder)?, options.clip)?;
+    let mut files = select_clips(clip_files(&folder)?, options.clip)?;
+    if !options.only.is_empty() {
+        files.retain(|file| {
+            file.file_stem()
+                .is_some_and(|id| options.only.iter().any(|only| id == only.as_str()))
+        });
+    }
+    if files.is_empty() {
+        return Err(
+            Problem::new(Code::NoPicks, "None of the clips asked for is there.")
+                .fix("Make the clips first.")
+                .into(),
+        );
+    }
     let mut loaded: Vec<(PathBuf, ClipFile)> = files
         .iter()
         .map(|file| Ok((file.clone(), clips::load(file)?)))
@@ -463,14 +525,19 @@ fn run_phases(
         .map(|(file, _)| file.clone())
         .collect();
     let planned_now = unplanned.len();
+    tracing::info!(
+        clips = files.len(),
+        to_plan = planned_now,
+        "layouts: the clips that are not planned yet"
+    );
     if !unplanned.is_empty() {
         let layout_options = layouts::run::Options {
             content_type: &content_type,
             layout: options.layout,
             quality: 1080,
         };
-        let mut laid_out = Vec::new();
         let mut progress = LayoutProgress::new(planned_now);
+        let mut last_note = String::new();
         layouts::run::run_files(
             &home,
             &folder,
@@ -479,31 +546,44 @@ fn run_phases(
             cancel.flag(),
             &mut |event| match event {
                 layouts::run::Event::Download(download) => {
-                    if let Some(fraction) = download_fraction(&download) {
+                    if let Some(fraction) = download.fraction() {
                         progress.downloaded(fraction);
                         on_event(Event::Progress {
                             number: 6,
                             fraction: progress.fraction(),
                         });
                     }
-                    download_note(&download)
-                        .into_iter()
-                        .for_each(|note| on_event(Event::Working(note)));
+                    if let Some(note) = download.parts_note().filter(|note| *note != last_note) {
+                        last_note.clone_from(&note);
+                        on_event(Event::Working(note));
+                    }
+                }
+                layouts::run::Event::Waiting => {
+                    if progress.waiting(Instant::now()) {
+                        on_event(Event::Progress {
+                            number: 6,
+                            fraction: progress.fraction(),
+                        });
+                    }
                 }
                 layouts::run::Event::Planned(clip) => {
-                    progress.planned += 1;
+                    progress.planned_one(Instant::now());
                     on_event(Event::Progress {
                         number: 6,
                         fraction: progress.fraction(),
                     });
-                    laid_out.push(format!("{} laid out, {} parts", clip.id, clip.report.parts));
-                    laid_out.extend(clip.report.asks.iter().map(ToString::to_string));
+                    last_note = format!(
+                        "Planning how the clips fill the screen: {} of {planned_now} done",
+                        progress.planned
+                    );
+                    on_event(Event::Working(last_note.clone()));
+                    tracing::debug!(clip = clip.id, parts = clip.report.parts, "clip laid out");
+                    for ask in &clip.report.asks {
+                        tracing::debug!(clip = clip.id, "layout: {ask}");
+                    }
                 }
             },
         )?;
-        laid_out
-            .into_iter()
-            .for_each(|line| on_event(Event::Working(line)));
         // Planning rewrote the clip files.
         for (file, clip) in &mut loaded {
             *clip = clips::load(file)?;
@@ -533,11 +613,17 @@ fn run_phases(
             style: options.style,
             fps: Some(fps),
         };
+        let mut done = 0;
         captions::run(&home, &folder, &stale, &caption_options, &mut |clip| {
+            done += 1;
+            tracing::debug!(clip = clip.id, pictures = clip.images, "captions drawn");
+            on_event(Event::Progress {
+                number: 7,
+                fraction: f64::from(done) / drawn as f64,
+            });
             on_event(Event::Working(format!(
-                "{} drawn, {} pictures",
-                clip.id, clip.images
-            )))
+                "Adding captions: {done} of {drawn} clips done"
+            )));
         })?;
         for file in &stale {
             let clip = clips::load(file)?;
@@ -561,14 +647,22 @@ fn run_phases(
     on_event(Event::Starting { number: 8 });
     let sound_options = sounds::run::Options {
         clip: options.clip,
+        only: options.only,
         on: options.sounds_on,
         volume: options.sounds_volume,
         ..Default::default()
     };
-    let with_sounds = sounds::run::run(&home, &folder, &manifest, &sound_options, &mut |_| {})?
-        .iter()
-        .filter(|clip| clip.on)
-        .count();
+    let mut planned = 0;
+    let with_sounds = sounds::run::run(&home, &folder, &manifest, &sound_options, &mut |_| {
+        planned += 1;
+        on_event(Event::Progress {
+            number: 8,
+            fraction: f64::from(planned) / files.len().max(1) as f64,
+        });
+    })?
+    .iter()
+    .filter(|clip| clip.on)
+    .count();
     on_event(Event::Finished {
         number: 8,
         reused: false,
@@ -584,7 +678,7 @@ fn run_phases(
         size: options.size,
         out: options.out.or(work_out.as_deref()),
         clip: options.clip,
-        only: &[],
+        only: options.only,
         force: options.force,
     };
     let exported = batch::run(
@@ -656,6 +750,38 @@ mod tests {
         progress.planned = 3;
         assert!((progress.fraction() - 0.95).abs() < 1e-9);
         progress.planned = 4;
+        assert!((progress.fraction() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn planning_a_clip_moves_the_bar_by_the_clock_until_the_clip_is_done_and_never_goes_back() {
+        let began = Instant::now();
+        let at = |secs: f64| began + std::time::Duration::from_secs_f64(secs);
+        let mut progress = LayoutProgress::new(4);
+        progress.since = began;
+        let mut seen = vec![progress.fraction()];
+        // The first clip takes 10 s to plan; the bar moves while it does, and holds back the last of it for the clip arriving.
+        for secs in [1.0, 3.0, 6.0, 10.0, 20.0] {
+            assert!(progress.waiting(at(secs)), "the clock moved it at {secs} s");
+            seen.push(progress.fraction());
+        }
+        assert!(seen.windows(2).all(|pair| pair[1] > pair[0]), "{seen:?}");
+        assert!(
+            *seen.last().unwrap() < 0.25,
+            "a quarter is one clip done: {seen:?}"
+        );
+        progress.planned_one(at(22.0));
+        assert!(progress.fraction() >= 0.25);
+        // What the clock guessed is not taken back, and the next clip is judged by how long the first took (22 s).
+        let after_one = progress.fraction();
+        assert!(
+            !progress.waiting(at(22.1)),
+            "no real move in a tenth of a second"
+        );
+        assert!(progress.fraction() >= after_one);
+        // The last clip's end is the end.
+        progress.planned = 3;
+        progress.planned_one(at(40.0));
         assert!((progress.fraction() - 1.0).abs() < 1e-9);
     }
 

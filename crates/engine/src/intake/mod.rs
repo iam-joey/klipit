@@ -163,6 +163,24 @@ impl Progress {
             detail: String::new(),
         }
     }
+
+    /// How far the download has got, 0 to 1, over all its parts. A download of one thing (the sound) says only its percent.
+    pub fn fraction(&self) -> Option<f64> {
+        let percent = f64::from(self.percent?) / 100.0;
+        match self.part {
+            Some((number, of)) => {
+                Some(((number.saturating_sub(1)) as f64 + percent) / of.max(1) as f64)
+            }
+            None => (self.step == Step::Download).then_some(percent),
+        }
+        .map(|fraction| fraction.clamp(0.0, 1.0))
+    }
+
+    /// The line to show for a download of parts: which part it is at.
+    pub fn parts_note(&self) -> Option<String> {
+        let (number, of) = self.part?;
+        Some(format!("Downloading the video: part {number} of {of}"))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -482,8 +500,8 @@ pub fn fetch_sections_as_they_come(
     on_part: &mut dyn FnMut(&Manifest),
 ) -> Result<Manifest> {
     let mut manifest = open(folder)?;
-    on_part(&manifest);
     if manifest.info.kind == Kind::File {
+        on_part(&manifest);
         return Ok(manifest); // the file itself is the picture
     }
     let audio = folder.join(
@@ -493,13 +511,18 @@ pub fn fetch_sections_as_they_come(
             .ok_or_else(|| anyhow!("the audio is missing"))?,
     );
     let downloader = downloader_for(&manifest.info.origin);
-    let planned = plan_ranges(ranges, SECTION_PADDING, manifest.info.duration);
+    let (stretches, planned) = stretches_to_fetch(&manifest, folder, ranges, max_height);
+    tracing::info!(
+        stretches,
+        to_fetch = planned.len(),
+        max_height,
+        "video parts: what the clips need, and how many parts that leaves to download"
+    );
     std::fs::create_dir_all(folder.join("sections"))?;
     let parts: Vec<Part> = planned
         .iter()
         .copied()
         .enumerate()
-        .filter(|&(_, range)| !manifest.covers(folder, range, max_height))
         .map(|(index, (start, end))| Part {
             number: index + 1,
             start,
@@ -511,6 +534,15 @@ pub fn fetch_sections_as_they_come(
             ),
         })
         .collect();
+    // Said before anything else, so that whoever follows the progress knows there is a download to wait for from the start.
+    if !parts.is_empty() {
+        on_progress(Progress {
+            part: Some((1, planned.len())),
+            percent: Some(0.0),
+            ..Progress::step(Step::Download)
+        });
+    }
+    on_part(&manifest);
     let mut tally = Tally::new(planned.len(), parts.len());
     let total = planned.len();
     let (origin, video_seconds) = (manifest.info.origin.clone(), manifest.info.duration);
@@ -537,6 +569,16 @@ pub fn fetch_sections_as_they_come(
         },
         |update| {
             let detail = match update {
+                Update::Started(job) => {
+                    tally.started(job, parts[job].end - parts[job].start, Instant::now());
+                    return Ok(());
+                }
+                Update::Tick => {
+                    if !tally.tick(Instant::now()) {
+                        return Ok(());
+                    }
+                    String::new()
+                }
                 Update::Progress(job, progress) => {
                     let Some(percent) = progress.percent else {
                         return Ok(());
@@ -545,7 +587,7 @@ pub fn fetch_sections_as_they_come(
                     progress.detail
                 }
                 Update::Done(job, section) => {
-                    tally.reach(job, 1.0);
+                    tally.finished(job, Instant::now());
                     // A site that does not say the video's frame rate (a Twitch clip) is read from the first part that arrives.
                     if manifest.info.fps <= 0.0 {
                         manifest.info.fps = media::probe(&folder.join(&section.file))?.fps;
@@ -599,7 +641,18 @@ struct Tally {
     worth: f64,
     /// How far each part still to fetch has got, 0 to 1.
     share: Vec<f64>,
+    /// When each part that is being fetched began, and how many seconds of video it holds.
+    running: Vec<Option<(Instant, f64)>>,
+    /// How long the parts that arrived took for each second of video in them.
+    pace: Vec<f64>,
 }
+
+/// How long a part has been seen to take to download for each second of video it holds, until parts have been downloaded to tell.
+const GUESS_SECS_PER_VIDEO_SEC: f64 = 0.6;
+/// How far the clock alone takes a part: the last of it is only for the part arriving.
+const MOST_GUESSED: f64 = 0.95;
+/// A change of this much of the whole is the least worth telling when only the clock moved.
+const WORTH_TELLING: f64 = 0.002;
 
 impl Tally {
     fn new(total: usize, to_fetch: usize) -> Self {
@@ -607,6 +660,8 @@ impl Tally {
             total,
             worth: total.saturating_sub(to_fetch) as f64,
             share: vec![0.0; to_fetch],
+            running: vec![None; to_fetch],
+            pace: Vec::new(),
         }
     }
 
@@ -622,6 +677,40 @@ impl Tally {
         let number = ((self.worth + 1e-9).floor() as usize + 1).min(self.total.max(1));
         let percent = (self.worth - (number - 1) as f64) * 100.0;
         (number, percent.clamp(0.0, 100.0) as f32)
+    }
+
+    /// Part `job` began, and holds `video_seconds` of the video.
+    fn started(&mut self, job: usize, video_seconds: f64, now: Instant) {
+        self.running[job] = Some((now, video_seconds.max(1.0)));
+    }
+
+    /// Part `job` has arrived: how long it took says how long the others will.
+    fn finished(&mut self, job: usize, now: Instant) {
+        if let Some((began, video_seconds)) = self.running[job].take() {
+            self.pace
+                .push(now.duration_since(began).as_secs_f64() / video_seconds);
+        }
+        self.reach(job, 1.0);
+    }
+
+    /// Moves every part that is running on by the clock. A download of a stretch cut out of a stream says nothing of how far it
+    /// is until it is done, so without this the bar stands still for as long as the part takes. What a part really says is
+    /// never taken back. Says whether the whole moved enough to be worth telling.
+    fn tick(&mut self, now: Instant) -> bool {
+        let rate = if self.pace.is_empty() {
+            GUESS_SECS_PER_VIDEO_SEC
+        } else {
+            self.pace.iter().sum::<f64>() / self.pace.len() as f64
+        };
+        let before = self.worth;
+        for job in 0..self.running.len() {
+            if let Some((began, video_seconds)) = self.running[job] {
+                let expected = (video_seconds * rate).max(1.0);
+                let elapsed = now.duration_since(began).as_secs_f64();
+                self.reach(job, MOST_GUESSED * (1.0 - (-elapsed / expected).exp()));
+            }
+        }
+        (self.worth - before) / self.total.max(1) as f64 >= WORTH_TELLING
     }
 }
 
@@ -710,9 +799,27 @@ pub fn fetch_captions(folder: &Path, manifest: &Manifest) -> Result<Option<PathB
     Ok(found.then_some(dest))
 }
 
-/// Pads each range, keeps it inside the video, and joins ranges that touch.
-pub fn plan_ranges(ranges: &[(f64, f64)], padding: f64, duration: f64) -> Vec<(f64, f64)> {
-    let mut padded: Vec<(f64, f64)> = ranges
+/// How many stretches of the video the `ranges` need, and the parts to download for the ones no part on disk holds. A stretch that a
+/// part on disk holds is not fetched again even when it lies next to one that is not: parts fetched for other clips on other days
+/// do not make a joined stretch that none of them holds, which would be fetched all over again.
+fn stretches_to_fetch(
+    manifest: &Manifest,
+    folder: &Path,
+    ranges: &[(f64, f64)],
+    max_height: u32,
+) -> (usize, Vec<(f64, f64)>) {
+    let wanted = pad_ranges(ranges, SECTION_PADDING, manifest.info.duration);
+    let count = wanted.len();
+    let missing = wanted
+        .into_iter()
+        .filter(|&range| !manifest.covers(folder, range, max_height))
+        .collect();
+    (count, merge_ranges(missing))
+}
+
+/// Pads each range and keeps it inside the video.
+fn pad_ranges(ranges: &[(f64, f64)], padding: f64, duration: f64) -> Vec<(f64, f64)> {
+    ranges
         .iter()
         .filter(|(start, end)| end > start)
         .map(|(start, end)| {
@@ -725,16 +832,25 @@ pub fn plan_ranges(ranges: &[(f64, f64)], padding: f64, duration: f64) -> Vec<(f
                 },
             )
         })
-        .collect();
-    padded.sort_by(|a, b| a.0.total_cmp(&b.0));
+        .collect()
+}
+
+/// Joins ranges that touch.
+fn merge_ranges(mut ranges: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut merged: Vec<(f64, f64)> = Vec::new();
-    for (start, end) in padded {
+    for (start, end) in ranges {
         match merged.last_mut() {
             Some(last) if start <= last.1 => last.1 = last.1.max(end),
             _ => merged.push((start, end)),
         }
     }
     merged
+}
+
+/// Pads each range, keeps it inside the video, and joins ranges that touch.
+pub fn plan_ranges(ranges: &[(f64, f64)], padding: f64, duration: f64) -> Vec<(f64, f64)> {
+    merge_ranges(pad_ranges(ranges, padding, duration))
 }
 
 /// Finds the source time at a downloaded part's time zero.
@@ -912,8 +1028,129 @@ mod tests {
         manifest.sections.clear();
         assert!(manifest.covers(&folder, (0.0, 9999.0), 1080));
     }
+
+    #[test]
+    fn parts_on_disk_for_neighbouring_clips_are_not_fetched_again_as_one_joined_stretch() {
+        let folder = crate::process::scratch("intake-stretches");
+        std::fs::create_dir_all(folder.join("sections")).unwrap();
+        let mut sections = Vec::new();
+        // Two clips 30 s apart were fetched on different days: a part for each.
+        for (start, end) in [(90.0, 140.0), (170.0, 220.0)] {
+            let file = format!("sections/{start}.mp4");
+            std::fs::write(folder.join(&file), "x").unwrap();
+            sections.push(Section {
+                start,
+                end,
+                max_height: 1080,
+                file,
+                source_start: start,
+                match_score: 1.0,
+            });
+        }
+        let manifest = Manifest {
+            info: VideoInfo {
+                key: "k".into(),
+                kind: Kind::Link,
+                origin: "o".into(),
+                title: "t".into(),
+                channel: None,
+                duration: 1000.0,
+                width: 1920,
+                height: 1080,
+                fps: 30.0,
+                chapters: Vec::new(),
+                has_captions: false,
+                language: None,
+            },
+            audio: None,
+            speech: "speech.wav".into(),
+            sections,
+        };
+        // The clips are 100 to 130 and 180 to 210; padded they are 90 to 140 and 170 to 220, which do not touch, but with a
+        // clip between them (140 to 170) they would join into one stretch that no single part holds.
+        let ranges = [(100.0, 130.0), (180.0, 210.0)];
+        assert_eq!(
+            stretches_to_fetch(&manifest, &folder, &ranges, 1080),
+            (2, vec![])
+        );
+        let joined = [(100.0, 130.0), (140.0, 170.0), (180.0, 210.0)];
+        // Only the clip in between is missing, and only it is fetched (with its padding, which joins the others' edges).
+        let (count, missing) = stretches_to_fetch(&manifest, &folder, &joined, 1080);
+        assert_eq!((count, missing.len()), (3, 1));
+        assert_eq!(missing[0], (130.0, 180.0));
+        // A taller picture than the parts hold is fetched whole.
+        assert_eq!(
+            stretches_to_fetch(&manifest, &folder, &ranges, 2160)
+                .1
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_downloads_progress_is_a_fraction_over_all_its_parts_or_the_sounds_own_percent() {
+        let part = |part, percent| Progress {
+            part,
+            percent: Some(percent),
+            ..Progress::step(Step::Download)
+        };
+        assert_eq!(part(Some((3, 4)), 50.0).fraction(), Some(0.625));
+        // The sound of the video is one download: its percent is all there is.
+        assert_eq!(part(None, 40.0).fraction(), Some(0.4));
+        assert_eq!(Progress::step(Step::Download).fraction(), None);
+        assert_eq!(
+            Progress {
+                percent: Some(10.0),
+                ..Progress::step(Step::Audio)
+            }
+            .fraction(),
+            None
+        );
+        assert_eq!(
+            part(Some((4, 14)), 0.0).parts_note().as_deref(),
+            Some("Downloading the video: part 4 of 14")
+        );
+        assert_eq!(part(None, 10.0).parts_note(), None);
+    }
+
     use super::*;
     use crate::process::scratch;
+
+    #[test]
+    fn a_part_that_says_nothing_of_how_far_it_is_is_moved_on_by_the_clock_and_never_taken_back() {
+        let began = Instant::now();
+        let at = |secs: f64| began + Duration::from_secs_f64(secs);
+        let mut tally = Tally::new(2, 2);
+        tally.started(0, 60.0, at(0.0));
+        tally.started(1, 30.0, at(0.0));
+        // Guessed at 0.6 s for each second of video: the 30 s part in about 18 s, the 60 s one in about 36 s.
+        let mut seen = vec![tally.worth];
+        for secs in [2.0, 6.0, 12.0, 20.0, 30.0, 45.0] {
+            assert!(tally.tick(at(secs)), "the clock moved it at {secs} s");
+            seen.push(tally.worth);
+        }
+        assert!(
+            seen.windows(2).all(|pair| pair[1] > pair[0]),
+            "it stood still: {seen:?}"
+        );
+        // Never all of it: the last of a part is for the part arriving.
+        assert!(tally.worth < 2.0 * MOST_GUESSED + 1e-9, "{}", tally.worth);
+        // What a part really says is kept, and a smaller guess does not take it back.
+        let before = tally.worth;
+        tally.reach(0, 0.99);
+        assert!(tally.worth >= before);
+        let kept = tally.worth;
+        tally.reach(0, 0.5);
+        assert_eq!(tally.worth, kept);
+        // The part that arrived tells how long the next ones take: here 10 s for 30 s of video.
+        tally.finished(1, at(50.0));
+        assert_eq!(tally.share[1], 1.0);
+        assert!((tally.pace[0] - 50.0 / 30.0).abs() < 1e-9);
+        // A part that has arrived is not moved on again, and with nothing running the clock changes nothing.
+        tally.finished(0, at(51.0));
+        assert!(!tally.tick(at(80.0)));
+        assert_eq!(tally.reading(), (2, 100.0));
+    }
 
     #[test]
     fn a_work_folder_name_is_plain_and_never_too_long() {

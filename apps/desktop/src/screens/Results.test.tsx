@@ -147,6 +147,18 @@ describe("Results with clips", () => {
     expect(more).toHaveBeenCalledWith("youtube-startup");
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
+
+  it("hides the Show more button while the clips are made, so a count from before the job is never shown, and keeps the ticks", async () => {
+    const user = userEvent.setup();
+    await open("cards");
+    await screen.findAllByRole("article");
+    const tickedNow = () => screen.getAllByRole("checkbox").filter((box) => (box as HTMLInputElement).checked).length;
+    await waitFor(() => expect(tickedNow()).toBe(6));
+    await user.click(screen.getByRole("button", { name: "Show more clips (2)" }));
+    await screen.findByText("Making more clips");
+    expect(screen.queryByRole("button", { name: /Show more clips/ })).toBeNull();
+    expect(tickedNow()).toBe(6);
+  });
 });
 
 describe("Results while clips are made", () => {

@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
@@ -15,9 +15,16 @@ use crate::problem::Problem;
 
 /// How often a set `cancel` is looked for while the workers are busy.
 const CANCEL_POLL: Duration = Duration::from_millis(100);
+/// How often the caller is given a [`Update::Tick`].
+const TICK_EVERY: Duration = Duration::from_millis(500);
 
 /// What a worker reports, as `on_update` gets it.
 pub(super) enum Update<P, T> {
+    /// Job number `.0` has begun.
+    Started(usize),
+    /// A little time has passed with nothing said: for a caller that judges how far a job has got by the clock, since some downloads
+    /// say nothing until they are done.
+    Tick,
     /// Job number `.0` is part of the way through.
     Progress(usize, P),
     /// Job number `.0` finished with this.
@@ -57,6 +64,7 @@ pub(super) fn run<P: Send, T: Send>(
                     if job >= count {
                         break;
                     }
+                    let _ = sender.send(Message::Update(Update::Started(job)));
                     let mut report = |progress| {
                         let _ = sender.send(Message::Update(Update::Progress(job, progress)));
                     };
@@ -74,6 +82,7 @@ pub(super) fn run<P: Send, T: Send>(
         }
         // The loop below ends when every worker has finished and dropped its sender.
         drop(sender);
+        let mut ticked = Instant::now();
         loop {
             match receiver.recv_timeout(CANCEL_POLL) {
                 Ok(Message::Update(update)) => {
@@ -96,6 +105,13 @@ pub(super) fn run<P: Send, T: Send>(
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
+            }
+            if failure.is_none() && ticked.elapsed() >= TICK_EVERY {
+                ticked = Instant::now();
+                if let Err(error) = on_update(Update::Tick) {
+                    failure = Some(error);
+                    stop.store(true, Ordering::Relaxed);
+                }
             }
             if failure.is_none() && cancel.load(Ordering::Relaxed) {
                 failure = Some(Problem::cancelled().into());
@@ -149,6 +165,7 @@ mod tests {
                 seen.borrow_mut().push(match update {
                     Update::Progress(job, percent) => (job, percent),
                     Update::Done(job, value) => (job, value as u32 + 1000),
+                    Update::Started(_) | Update::Tick => return Ok(()),
                 });
                 Ok(())
             },
@@ -261,5 +278,30 @@ mod tests {
             |_: Update<(), ()>| Ok(()),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_job_that_says_nothing_still_has_its_start_told_and_the_clock_ticked_while_it_runs() {
+        let (started, ticks) = (RefCell::new(Vec::new()), RefCell::new(0));
+        run(
+            1,
+            1,
+            &AtomicBool::new(false),
+            |_, stop, _: &mut dyn FnMut(())| {
+                busy(Duration::from_millis(1300), stop);
+                Ok(())
+            },
+            |update: Update<(), ()>| {
+                match update {
+                    Update::Started(job) => started.borrow_mut().push(job),
+                    Update::Tick => *ticks.borrow_mut() += 1,
+                    _ => {}
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(started.take(), [0]);
+        assert!(*ticks.borrow() >= 2, "{} ticks", ticks.borrow());
     }
 }

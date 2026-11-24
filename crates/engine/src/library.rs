@@ -369,10 +369,11 @@ impl Library {
         Ok(())
     }
 
-    /// Ticks exactly these clips of a video.
+    /// Ticks exactly these clips of a video, among the ones that have a card on screen (a preview). A clip that is still being
+    /// made is not on screen, so what a person ticks there says nothing of it: it keeps its own start.
     pub fn set_ticks(&self, video_key: &str, ids: &[String]) -> Result<()> {
         let ids = serde_json::to_string(ids)?;
-        self.db.execute("UPDATE clips SET ticked = EXISTS (SELECT 1 FROM json_each(?2) WHERE value = clips.id) WHERE video_key = ?1", params![video_key, ids])?;
+        self.db.execute("UPDATE clips SET ticked = EXISTS (SELECT 1 FROM json_each(?2) WHERE value = clips.id) WHERE video_key = ?1 AND preview IS NOT NULL", params![video_key, ids])?;
         Ok(())
     }
 
@@ -541,7 +542,23 @@ mod tests {
                 [("1-a", true), ("3-c", true), ("2-b", false)]
             );
 
-            // A person's own choice survives the clips being listed again, and a file is kept per size.
+            // A person's own choice survives the clips being listed again, and a file is kept per size. Ticking says nothing of a
+            // clip that has no card yet (it is still being made): that one keeps the start it had.
+            for id in ["1-a", "2-b"] {
+                library
+                    .set_preview("youtube-abc", id, std::path::Path::new("/p/x.mp4"), None)
+                    .unwrap();
+            }
+            library
+                .set_ticks("youtube-abc", &["2-b".to_string()])
+                .unwrap();
+            assert!(
+                library.clip("youtube-abc", "3-c").unwrap().unwrap().ticked,
+                "3-c has no preview: ticking the cards on screen leaves it ticked"
+            );
+            library
+                .set_preview("youtube-abc", "3-c", std::path::Path::new("/p/3.mp4"), None)
+                .unwrap();
             library
                 .set_ticks("youtube-abc", &["2-b".to_string()])
                 .unwrap();

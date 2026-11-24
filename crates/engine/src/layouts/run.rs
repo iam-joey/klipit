@@ -22,6 +22,9 @@ use crate::clips::{self, ClipFile, Rect};
 use crate::intake::{self, Progress};
 use crate::problem::{Code, Problem};
 
+/// How often the caller is told it is still planning.
+const WAITING_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
 pub struct Options<'a> {
     /// The kind of video: "podcast" or "gaming".
     pub content_type: &'a str,
@@ -106,6 +109,9 @@ pub enum Event<'a> {
     /// A clip is planned and its file written. Clips are planned as soon as their part of the video has arrived, so these come
     /// while the download goes on.
     Planned(&'a Done),
+    /// Still planning, a clip at a time, with nothing new to tell: about twice a second, for a screen that judges how far the
+    /// planning has got by the clock.
+    Waiting,
 }
 
 /// Plans the layout of every clip of the video in `folder` and writes it into the clip files.
@@ -230,7 +236,13 @@ pub fn run_files(
         drop(jobs);
         let mut heard = heard.into_inner();
         // Ends when the worker has, having handed over its last result.
-        heard.take_in(finished.iter());
+        loop {
+            match finished.recv_timeout(WAITING_EVERY) {
+                Ok(result) => heard.take_in(std::iter::once(result)),
+                Err(mpsc::RecvTimeoutError::Timeout) => (heard.on_event)(Event::Waiting),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
         let _ = worker.join();
         match (heard.failure.take(), fetched) {
             (Some(error), _) => Err(error),

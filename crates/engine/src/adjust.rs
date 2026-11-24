@@ -4,7 +4,7 @@
 //! Each works on the clip files of the video's work folder and leaves the rest to `make::run`, which plans, draws and
 //! renders again only what the change touches. So changing the captions of every clip never asks the model anything.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -13,7 +13,6 @@ use serde_json::json;
 
 use crate::captions;
 use crate::clips::{self, Cleanup, ClipFile, Part, Rect, SwearMode};
-use crate::export::{batch, size::Size, Mode};
 use crate::layouts::plan::FACECAM_LAYOUT;
 use crate::layouts::run::{clip_files, confirmed_camera};
 use crate::layouts::slot;
@@ -318,48 +317,48 @@ fn remove_named(dir: &Path, id: &str, before_removing: impl Fn(&Path)) {
     }
 }
 
-/// How many clips of the video have a finished preview, which is what the Results screen shows a card for. The other clip files
-/// are clips that were started (by a "Show more clips" that was stopped, failed or cut short by the app closing) and not made.
-fn with_preview(folder: &Path) -> usize {
-    clip_files(folder)
-        .unwrap_or_default()
-        .iter()
-        .filter(|file| {
-            file.file_stem().is_some_and(|id| {
-                batch::exported_file(
-                    folder,
-                    &id.to_string_lossy(),
-                    Mode::Preview,
-                    Size::default(),
-                )
-                .is_some()
-            })
-        })
-        .count()
-}
-
-/// How many clips "Show more clips" will show: the picks that are not clips with a preview yet, which are the picks that were
-/// not made into clips and the clips that were started and not finished.
-pub fn more_available(folder: &Path) -> usize {
+/// How many clips "Show more clips" will show: the picks that are not shown as clips (`shown` is how many clip cards the
+/// Results screen has), which are the picks that were not made into clips and the clips that were started and not finished.
+/// Counting from what the screen shows keeps the button's number true to the page.
+pub fn more_available(folder: &Path, shown: usize) -> usize {
     let Ok(transcript) = speech::saved(folder) else {
         return 0;
     };
     let Ok(found) = picks::saved(folder, &transcript) else {
         return 0;
     };
-    found.picks.len().saturating_sub(with_preview(folder))
+    found.picks.len().saturating_sub(shown)
 }
 
-/// Makes clip files for the next [`MORE_CLIPS`] picks, the best of those left, and returns how many clips are to be made. The
-/// clips are laid out, captioned and rendered by the next `make::run`. Clips that were started and not finished come first, and
-/// then no new picks are taken: a clip that was started is never left out of the count or the page.
-pub fn more(home: &Path, folder: &Path, cleanup: Cleanup) -> Result<usize> {
+/// The ids of the clips whose files are there and that are not shown (`shown` holds the ids of the clip cards): they were
+/// started by a "Show more clips" that was stopped, failed or cut short by the app closing, and not finished.
+fn started_ids(folder: &Path, shown: &HashSet<String>) -> Vec<String> {
+    clip_files(folder)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|file| file.file_stem().map(|id| id.to_string_lossy().into_owned()))
+        .filter(|id| !shown.contains(id))
+        .collect()
+}
+
+/// Decides which clips "Show more clips" makes and returns their ids. Clips that were started and not finished come first, and
+/// then no new picks are taken: a clip that was started is never left out of the count or the page. Otherwise it makes clip files
+/// for the next [`MORE_CLIPS`] picks, the best of those left. Either way the clips are laid out, captioned and rendered by the next
+/// `make::run`, which is told to touch these clips only: the clips already shown are not downloaded for, drawn or rendered again.
+pub fn more(
+    home: &Path,
+    folder: &Path,
+    shown: &HashSet<String>,
+    cleanup: Cleanup,
+) -> Result<Vec<String>> {
     let made = clip_files(folder)?.len();
-    let started = made - with_preview(folder);
-    if started > 0 {
+    let started = started_ids(folder, shown);
+    if !started.is_empty() {
         tracing::info!(
-            started,
-            "finishing the clips that were started before adding new ones"
+            started = started.len(),
+            shown = shown.len(),
+            clip_files = made,
+            "show more: finishing the clips that were started, before adding new ones"
         );
         return Ok(started);
     }
@@ -379,7 +378,14 @@ pub fn more(home: &Path, folder: &Path, cleanup: Cleanup) -> Result<usize> {
             "This video's other moments were not good enough to pick.",
         ));
     }
-    clips::make_ranked(
+    tracing::info!(
+        picks = found.picks.len(),
+        shown = shown.len(),
+        clip_files = made,
+        taking = next.len(),
+        "show more: no clip was left unfinished, taking the next picks"
+    );
+    let added = clips::make_ranked(
         home,
         folder,
         &manifest.info,
@@ -389,7 +395,7 @@ pub fn more(home: &Path, folder: &Path, cleanup: Cleanup) -> Result<usize> {
         found.content_type(),
         cleanup,
     )?;
-    Ok(next.len())
+    Ok(added.clips.into_iter().map(|clip| clip.id).collect())
 }
 
 /// What the clips of a video do about swear words: all of them do the same, so the first one says. As said when there are none.
@@ -483,45 +489,35 @@ mod tests {
         assert!(drop_clips_except(&scratch("adjust-drop-nothing"), &[]).is_empty());
     }
 
-    /// Gives the clip a finished preview, as the exports record says it has one.
-    fn finish_preview(folder: &Path, id: &str) {
-        let preview = folder.join(format!("previews/{id}.mp4"));
-        std::fs::create_dir_all(preview.parent().unwrap()).unwrap();
-        std::fs::write(&preview, "preview").unwrap();
-        let record = folder.join(format!("exports/{id}.preview.json"));
-        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
-        let report = json!({"width": 1, "height": 1, "fps": 30.0, "frames": 1, "seconds": 1.0, "has_audio": true,
-            "lufs": 0.0, "peak": 0.0, "bytes": 7, "problems": []});
-        std::fs::write(
-            record,
-            json!({"fingerprint": "f", "file": preview, "report": report}).to_string(),
-        )
-        .unwrap();
-    }
-
     #[test]
     fn clips_started_and_not_finished_are_finished_before_any_new_pick_is_taken() {
         let (folder, first) = folder_with_clip("adjust-more-unfinished");
         let second = folder.join(clips::CLIPS_FOLDER).join("2-started.json");
         std::fs::copy(&first, &second).unwrap();
-        assert_eq!(with_preview(&folder), 0);
-        finish_preview(&folder, "1-kai");
-        assert_eq!(with_preview(&folder), 1);
-        // The video has no transcript or picks here, so taking a new pick would fail: it is the started clip that is finished.
+        let third = folder.join(clips::CLIPS_FOLDER).join("3-started.json");
+        std::fs::copy(&first, &third).unwrap();
+        let home = scratch("adjust-more-home");
+        let shown = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<HashSet<_>>();
+        // Only clip 1 is shown: the other two are the ones started. The video has no transcript or picks here, so taking a new
+        // pick would fail: it is the started clips that are finished, and no clip is added.
         assert_eq!(
-            more(&scratch("adjust-more-home"), &folder, Cleanup::default()).unwrap(),
-            1
+            more(&home, &folder, &shown(&["1-kai"]), Cleanup::default()).unwrap(),
+            ["2-started", "3-started"]
         );
-        assert_eq!(clip_files(&folder).unwrap().len(), 2, "no clip was added");
+        assert_eq!(clip_files(&folder).unwrap().len(), 3, "no clip was added");
         assert_eq!(
-            more_available(&folder),
+            more_available(&folder, 1),
             0,
             "no picks to count without a transcript"
         );
-        // Once it has its preview nothing is left started, so the next one takes new picks (and needs the video).
-        finish_preview(&folder, "2-started");
-        assert_eq!(with_preview(&folder), 2);
-        assert!(more(&scratch("adjust-more-home"), &folder, Cleanup::default()).is_err());
+        // Once they are shown nothing is left started, so the next one takes new picks (and needs the video).
+        assert!(more(
+            &home,
+            &folder,
+            &shown(&["1-kai", "2-started", "3-started"]),
+            Cleanup::default()
+        )
+        .is_err());
     }
 
     #[test]

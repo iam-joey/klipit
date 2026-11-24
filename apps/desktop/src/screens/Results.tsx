@@ -177,8 +177,9 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
               </select>
             </label>
             <span className="muted small grow">{plural(shown.length, "clip")} shown</span>
-            {results && results.more_available > 0 ? (
-              <Button disabled={active} onClick={() => key && void start(() => bridge.showMore(key))}>
+            {/* Not while clips are being made: the count was true when the screen was loaded, before this job started. */}
+            {results && results.more_available > 0 && !active ? (
+              <Button onClick={() => key && void start(() => bridge.showMore(key))}>
                 Show more clips ({results.more_available})
               </Button>
             ) : null}

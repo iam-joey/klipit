@@ -56,6 +56,10 @@ fn before_export(number: usize, fraction: f64) -> f64 {
     BEFORE_EXPORT * (start + (end - start) * fraction.clamp(0.0, 1.0))
 }
 
+/// The part of the export that downloading a bigger picture takes, when the export has to download one first (a preview is
+/// made from the parts the layouts phase downloaded; a finished video at a bigger size may need more).
+const FETCH_SHARE: f64 = 0.3;
+
 /// What the Home screen sends with "Find clips".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FindOptions {
@@ -694,7 +698,7 @@ impl Runner {
                     sounds_volume: change.sounds_volume,
                     ..Look::default()
                 };
-                self.remake(video, &look, cancel, tracker)
+                self.remake(video, &look, &[], cancel, tracker)
             }
             Request::More { video } => {
                 let folder = results::folder_of(video);
@@ -704,8 +708,10 @@ impl Runner {
                     swears: Some(adjust::swears_of(&folder)?),
                     ..remembered.as_ref().map_or_else(Look::default, Look::of)
                 };
-                adjust::more(&home, &folder, look.cleanup)?;
-                self.remake(video, &look, cancel, tracker)
+                let shown = results::shown_ids(video)?;
+                let chosen = adjust::more(&home, &folder, &shown, look.cleanup)?;
+                // Only the clips chosen are made: the ones shown already are left as they are.
+                self.remake(video, &look, &chosen, cancel, tracker)
             }
             Request::Camera { video, rect } => {
                 let layout =
@@ -716,6 +722,7 @@ impl Runner {
                         layout,
                         ..Look::default()
                     },
+                    &[],
                     cancel,
                     tracker,
                 )?;
@@ -771,13 +778,22 @@ impl Runner {
             pick,
             Some(&options.content_type),
             &Look::of(options),
+            &[],
             cancel,
             tracker,
         )
     }
 
-    /// Plans, draws and renders again what a change touches, for a video already found. The model is not asked.
-    fn remake(&self, key: &str, look: &Look, cancel: &Cancel, tracker: &mut Tracker) -> Result<()> {
+    /// Plans, draws and renders again what a change touches, for a video already found. The model is not asked. `only` are the
+    /// clips to make, by their ids; all of them when there are none.
+    fn remake(
+        &self,
+        key: &str,
+        look: &Look,
+        only: &[String],
+        cancel: &Cancel,
+        tracker: &mut Tracker,
+    ) -> Result<()> {
         let video = Library::open()?.video(key)?.ok_or_else(|| {
             bad(
                 "That video is not in the library.",
@@ -790,6 +806,7 @@ impl Runner {
             picks::Options::default(),
             None,
             look,
+            only,
             cancel,
             tracker,
         )
@@ -801,6 +818,7 @@ impl Runner {
         pick: picks::Options,
         content_type: Option<&str>,
         look: &Look,
+        only: &[String],
         cancel: &Cancel,
         tracker: &mut Tracker,
     ) -> Result<()> {
@@ -814,6 +832,7 @@ impl Runner {
             sounds_volume: look.sounds_volume,
             swears: look.swears,
             cleanup: look.cleanup,
+            only,
             mode: Mode::Preview,
             out_in_work_folder: Some(results::PREVIEWS_FOLDER),
             ..Default::default()
@@ -947,6 +966,8 @@ struct Tracker {
     export_span: (f64, f64),
     /// Set for the export of finished files: the size they are made at.
     final_size: Option<Size>,
+    /// Where in the rendering step the download of a bigger picture falls (from, how much), once the export has said it has one.
+    fetch_span: Option<(f64, f64)>,
     step_began: Instant,
     /// When the export of the clips began: the rendering step's time left is judged from it, since the phases before it
     /// (planning and downloading for clips that are new) say nothing of how fast the renders go.
@@ -973,6 +994,7 @@ impl Tracker {
             quiet_early: !find,
             export_span: (BEFORE_EXPORT, 1.0 - BEFORE_EXPORT),
             final_size: None,
+            fetch_span: None,
             step_began: Instant::now(),
             export_began: None,
             clip_began: None,
@@ -1022,9 +1044,24 @@ impl Tracker {
             .find(|(_, step)| step.state == StepState::Running)
     }
 
+    /// Moves the running step's bar on to `fraction`. A bar never goes back, whatever order the parts of the work report in.
     fn set_fraction(&mut self, fraction: f64) {
         if let Some((_, step)) = self.running() {
-            step.fraction = Some(fraction.clamp(0.0, 1.0));
+            step.fraction = Some(fraction.clamp(0.0, 1.0).max(step.fraction.unwrap_or(0.0)));
+        }
+    }
+
+    /// Says where the job stands, in the log: the step, how far along the bar is, and what just happened.
+    fn log_progress(&mut self, what: &str) {
+        let kind = self.view.kind.name();
+        if let Some((_, step)) = self.running() {
+            tracing::info!(
+                kind,
+                step = step.label,
+                percent = (step.fraction.unwrap_or(0.0) * 100.0).round(),
+                note = step.note.as_deref().unwrap_or(""),
+                "job progress: {what}"
+            );
         }
     }
 
@@ -1116,29 +1153,32 @@ impl Tracker {
                         1 => "Getting the video",
                         2 => "Writing down what is said",
                         3 | 4 => "Finding the best moments",
-                        5 => "Cutting the clips",
+                        5 => "Getting the clips ready",
                         6 => "Planning how each clip fills the screen",
-                        7 => "Drawing the captions",
-                        8 => "Planning the sounds",
+                        7 => "Adding captions to the clips",
+                        8 => "Choosing the sounds",
                         _ => "Making a preview of each clip",
                     });
                     if *number >= 5 {
                         self.set_fraction(before_export(*number, 0.0));
                     }
+                    self.log_progress("phase started");
                 }
                 self.send(true);
             }
             make::Event::Progress { number, fraction } => {
-                if !self.quiet_early {
+                // The phases from 5 on are the rendering step, which every job has, so their progress always counts; the
+                // steps before it are only shown by a find (the other jobs start with them done).
+                if *number >= 5 {
+                    self.set_fraction(before_export(*number, *fraction));
+                } else if !self.quiet_early {
                     if *number == 2 && self.cloud_speech {
                         self.cloud_transcript_progress(*fraction);
-                    } else if *number >= 5 {
-                        self.set_fraction(before_export(*number, *fraction));
                     } else {
                         self.set_fraction(*fraction);
                     }
-                    self.send(false);
                 }
+                self.send(false);
             }
             make::Event::Working(note) => {
                 self.note(note.clone());
@@ -1180,6 +1220,11 @@ impl Tracker {
                 }
             }
             make::Event::Finished { number, .. } => {
+                // A phase that had little or nothing to do still leaves the bar at its end.
+                if (5..=8).contains(number) {
+                    self.set_fraction(before_export(*number, 1.0));
+                }
+                self.log_progress(&format!("phase {number} finished"));
                 if let Some(key) = self.view.video_key.clone() {
                     match number {
                         5 => {
@@ -1199,8 +1244,24 @@ impl Tracker {
 
     fn on_export(&mut self, event: &batch::Event) {
         match event {
-            batch::Event::Fetching(_) => {
-                self.note("Downloading a bigger picture");
+            batch::Event::Fetching(progress) => {
+                // The first word of a download carves its share out of the export's part of the bar, so that the bar moves
+                // while the picture comes down and the clips take the rest.
+                if self.fetch_span.is_none() {
+                    let (from, span) = self.export_span;
+                    self.fetch_span = Some((from, span * FETCH_SHARE));
+                    self.export_span = (from + span * FETCH_SHARE, span * (1.0 - FETCH_SHARE));
+                    self.note("Downloading the video at full quality");
+                    self.log_progress("downloading the picture the clips need");
+                }
+                if let (Some((from, share)), Some(fraction)) =
+                    (self.fetch_span, progress.fraction())
+                {
+                    self.set_fraction(from + share * fraction);
+                }
+                if let Some(note) = progress.parts_note() {
+                    self.note(note);
+                }
                 self.send(false);
             }
             batch::Event::Starting { number, of, .. } => {
@@ -1221,6 +1282,7 @@ impl Tracker {
                         "Making the preview"
                     }
                 ));
+                self.log_progress("clip started");
                 self.send(true);
             }
             batch::Event::Mixing => {}
@@ -1804,6 +1866,248 @@ mod tests {
                 finished_at: Some(2),
             };
             assert!(view_of(&row).results_ready);
+        });
+    }
+
+    fn made(id: &str) -> batch::Exported {
+        batch::Exported {
+            id: id.into(),
+            file: "x.mp4".into(),
+            status: batch::Status::Rendered,
+            mix_took: Duration::ZERO,
+            render_took: Duration::ZERO,
+            report: crate::export::check::Report {
+                width: 1080,
+                height: 1920,
+                fps: 25.0,
+                frames: 25,
+                seconds: 1.0,
+                has_audio: true,
+                lufs: -14.0,
+                peak: -1.0,
+                bytes: 1,
+                problems: vec![],
+            },
+        }
+    }
+
+    /// Feeds a job the events of `clips` clips being rendered and returns the bar after each.
+    fn render_clips(tracker: &mut Tracker, clips: usize) -> Vec<f64> {
+        let mut bar = Vec::new();
+        for number in 1..=clips {
+            tracker.on_export(&batch::Event::Starting {
+                number,
+                of: clips,
+                id: "c",
+                file: std::path::Path::new("c.mp4"),
+            });
+            // The next clip starts where the last one's final frame left the bar.
+            if number == 1 {
+                bar.push(tracker.view.steps[3].fraction.unwrap());
+            }
+            tracker.on_export(&batch::Event::Mixing);
+            for frames in [5, 10, 15, 20, 25] {
+                tracker.on_export(&batch::Event::Rendering(crate::export::Progress {
+                    frames,
+                    of: 25,
+                    speed: 2.0,
+                }));
+                bar.push(tracker.view.steps[3].fraction.unwrap());
+            }
+            tracker.on_export(&batch::Event::Finished(&made("c")));
+        }
+        bar
+    }
+
+    /// No stretch of the bar is flat while work is reported, and it never goes back.
+    fn assert_steady(bar: &[f64], what: &str) {
+        assert!(
+            bar.windows(2).all(|pair| pair[1] >= pair[0]),
+            "{what} went back: {bar:?}"
+        );
+        assert!(
+            bar.windows(2).all(|pair| pair[1] > pair[0]),
+            "{what} stood still while work was reported: {bar:?}"
+        );
+    }
+
+    #[test]
+    fn a_show_more_job_moves_the_bar_from_nothing_to_all_through_the_download_the_captions_and_the_renders(
+    ) {
+        with_home("runner-more-bar", || {
+            let (_, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            let mut tracker = Tracker::new(
+                runner,
+                JobView::new(9, JobKind::More, Some("k".into()), JobState::Running, now()),
+                false,
+            );
+            let bar = |tracker: &Tracker| tracker.view.steps[3].fraction.unwrap_or(0.0);
+            let mut all = vec![bar(&tracker)];
+            // The phases before the clips are reused: they say so and the bar stays at its start.
+            for number in 1..=5 {
+                tracker.on_make(&make::Event::Starting { number });
+                tracker.on_make(&make::Event::Finished {
+                    number,
+                    reused: true,
+                    note: String::new(),
+                });
+            }
+            tracker.on_make(&make::Event::Starting { number: 6 });
+            // 14 parts come down three at a time; the clips are planned as their parts arrive.
+            let mut layouts = make::LayoutProgress::new(5);
+            let mut downloading = Vec::new();
+            for part in 0..14 {
+                for percent in [0.0, 0.25, 0.5, 0.75] {
+                    layouts.downloaded((f64::from(part) + percent) / 14.0);
+                    tracker.on_make(&make::Event::Progress {
+                        number: 6,
+                        fraction: layouts.fraction(),
+                    });
+                    downloading.push(bar(&tracker));
+                }
+                if part % 3 == 2 && layouts.planned < 5 {
+                    layouts.planned += 1;
+                    tracker.on_make(&make::Event::Progress {
+                        number: 6,
+                        fraction: layouts.fraction(),
+                    });
+                    downloading.push(bar(&tracker));
+                }
+            }
+            assert_steady(&downloading, "the download");
+            assert!(
+                downloading[0] > 0.0 && *downloading.last().unwrap() < before_export(7, 0.0),
+                "{downloading:?}"
+            );
+            all.extend(downloading);
+            tracker.on_make(&make::Event::Finished {
+                number: 6,
+                reused: false,
+                note: String::new(),
+            });
+            // Captions, one clip at a time.
+            tracker.on_make(&make::Event::Starting { number: 7 });
+            let mut captions = vec![bar(&tracker)];
+            for done in 1..=5 {
+                tracker.on_make(&make::Event::Progress {
+                    number: 7,
+                    fraction: f64::from(done) / 5.0,
+                });
+                captions.push(bar(&tracker));
+            }
+            assert_steady(&captions, "the captions");
+            all.extend(captions);
+            for number in 7..=8 {
+                tracker.on_make(&make::Event::Finished {
+                    number,
+                    reused: false,
+                    note: String::new(),
+                });
+            }
+            tracker.on_make(&make::Event::Starting { number: 9 });
+            let rendering = render_clips(&mut tracker, 5);
+            assert_steady(&rendering, "the renders");
+            all.extend(rendering);
+            assert!(all.windows(2).all(|pair| pair[1] >= pair[0]), "{all:?}");
+            // The last clip's last frame is the end of the bar, and the job's end shows the whole of it.
+            assert!(*all.last().unwrap() > 0.95, "{all:?}");
+            // No single step of the bar is a jump of more than a tenth: it moves as the work does.
+            let widest = all
+                .windows(2)
+                .map(|pair| pair[1] - pair[0])
+                .fold(0.0, f64::max);
+            assert!(widest < 0.1, "a jump of {widest}: {all:?}");
+        });
+    }
+
+    #[test]
+    fn a_job_that_only_renders_counts_the_download_of_its_clips_and_the_phases_after_it_even_though_the_earlier_steps_are_hidden(
+    ) {
+        with_home("runner-restyle-bar", || {
+            let (_, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            let mut tracker = Tracker::new(
+                runner,
+                JobView::new(
+                    5,
+                    JobKind::Restyle,
+                    Some("k".into()),
+                    JobState::Running,
+                    now(),
+                ),
+                false,
+            );
+            tracker.on_make(&make::Event::Starting { number: 6 });
+            let at = tracker.view.steps[3].fraction.unwrap();
+            tracker.on_make(&make::Event::Progress {
+                number: 6,
+                fraction: 0.5,
+            });
+            assert!(tracker.view.steps[3].fraction.unwrap() > at);
+            // Progress of an earlier phase (a reused one) does not move the rendering step.
+            let before = tracker.view.steps[3].fraction;
+            tracker.on_make(&make::Event::Progress {
+                number: 2,
+                fraction: 0.9,
+            });
+            assert_eq!(tracker.view.steps[3].fraction, before);
+            // A phase that did nothing still leaves the bar at its end, and a late report from a smaller part never goes back.
+            tracker.on_make(&make::Event::Finished {
+                number: 7,
+                reused: true,
+                note: String::new(),
+            });
+            let after_captions = tracker.view.steps[3].fraction.unwrap();
+            assert!((after_captions - before_export(7, 1.0)).abs() < 1e-9);
+            tracker.on_make(&make::Event::Progress {
+                number: 6,
+                fraction: 0.6,
+            });
+            assert_eq!(tracker.view.steps[3].fraction, Some(after_captions));
+        });
+    }
+
+    #[test]
+    fn a_picture_downloaded_before_an_export_takes_its_own_part_of_the_bar_and_the_clips_the_rest()
+    {
+        with_home("runner-export-fetch", || {
+            let (_, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            let mut tracker = Tracker::new(
+                runner,
+                JobView::new(
+                    7,
+                    JobKind::Export,
+                    Some("k".into()),
+                    JobState::Running,
+                    now(),
+                ),
+                false,
+            );
+            tracker.export_span = (0.0, 1.0);
+            tracker.final_size = Some(Size::P2160);
+            let mut bar = Vec::new();
+            for part in 1..=3 {
+                for percent in [0.0, 50.0] {
+                    tracker.on_export(&batch::Event::Fetching(intake::Progress {
+                        part: Some((part, 3)),
+                        percent: Some(percent),
+                        ..intake::Progress::step(intake::Step::Download)
+                    }));
+                    bar.push(tracker.view.steps[3].fraction.unwrap());
+                }
+            }
+            assert_steady(&bar, "the download");
+            let downloaded = tracker.view.steps[3].fraction.unwrap();
+            assert!(
+                downloaded > FETCH_SHARE * 0.8 && downloaded <= FETCH_SHARE,
+                "{downloaded}"
+            );
+            let mut rendering = vec![downloaded];
+            rendering.extend(render_clips(&mut tracker, 4));
+            assert_steady(&rendering, "the clips");
+            assert!(*rendering.last().unwrap() > 0.95, "{rendering:?}");
         });
     }
 }

@@ -20,6 +20,8 @@ use crate::problem::{Code, Problem};
 pub struct Options<'a> {
     /// Only the clip whose id starts with this; all of them when not given.
     pub clip: Option<&'a str>,
+    /// Only the clips with these ids, when not empty.
+    pub only: &'a [String],
     /// Turn the sounds on or off for the export.
     pub on: Option<bool>,
     /// The one volume for all sounds.
@@ -99,7 +101,13 @@ pub fn run(
     }
     let (library, rules) = (Library::open(home)?, Rules::load(home)?);
     let audio = source_audio(folder, manifest);
-    let files = layouts::run::select_clips(layouts::run::clip_files(folder)?, options.clip)?;
+    let mut files = layouts::run::select_clips(layouts::run::clip_files(folder)?, options.clip)?;
+    if !options.only.is_empty() {
+        files.retain(|file| {
+            file.file_stem()
+                .is_some_and(|id| options.only.iter().any(|only| id == only.as_str()))
+        });
+    }
     let mut done = Vec::new();
     for file in &files {
         let mut clip = clips::load(file)?;

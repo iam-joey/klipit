@@ -2,6 +2,7 @@
 //! gaming video, and more. Built from the library (which cards are ticked, where the files are) and the clip files (the
 //! scores, the reason, the words), so a past video reopens at once, with no transcript made again.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
@@ -358,14 +359,8 @@ fn facecam_of(folder: &Path, video: &VideoSummary) -> Result<Option<FacecamAsk>>
     }))
 }
 
-/// Everything about a video for the Results screen. `job` is the job running for it, which the runner knows.
-pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
-    let library = Library::open()?;
-    let video = library.video(key)?.ok_or_else(|| {
-        Problem::new(Code::BadInput, "That video is not in the library.")
-            .fix("Go back to Home and find clips again.")
-    })?;
-    let folder = folder_of(key);
+/// The clips of a video that have a card on the Results screen: the ones with a finished preview.
+fn cards_of(library: &Library, key: &str, folder: &Path) -> Result<Vec<Card>> {
     let mut cards = Vec::new();
     for row in library.clips(key)? {
         // A clip with no preview yet has no card.
@@ -381,15 +376,46 @@ pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
         };
         cards.push(card(&clip, &row));
     }
+    Ok(cards)
+}
+
+/// The ids of the clips that have a card, which is what "Show more clips" goes by to know which clips are made and which were
+/// started and not finished.
+pub fn shown_ids(key: &str) -> Result<HashSet<String>> {
+    let library = Library::open()?;
+    Ok(cards_of(&library, key, &folder_of(key))?
+        .into_iter()
+        .map(|card| card.id)
+        .collect())
+}
+
+/// Everything about a video for the Results screen. `job` is the job running for it, which the runner knows.
+pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
+    let library = Library::open()?;
+    let video = library.video(key)?.ok_or_else(|| {
+        Problem::new(Code::BadInput, "That video is not in the library.")
+            .fix("Go back to Home and find clips again.")
+    })?;
+    let folder = folder_of(key);
+    let cards = cards_of(&library, key, &folder)?;
     // A picture that cannot be taken must not hide the clips.
     let facecam = facecam_of(&folder, &video).unwrap_or(None);
+    let making = job.as_ref().is_some_and(|job| !job.state.is_finished());
+    // While clips are being made the ones not made yet are not "more": the count would only be wrong until they are.
+    let more_available = if making {
+        0
+    } else {
+        adjust::more_available(&folder, cards.len())
+    };
+    tracing::debug!(
+        key,
+        cards = cards.len(),
+        more_available,
+        making,
+        "results opened"
+    );
     Ok(Results {
-        // While clips are being made the ones not made yet are not "more": the count would only be wrong until they are.
-        more_available: if job.as_ref().is_some_and(|job| !job.state.is_finished()) {
-            0
-        } else {
-            adjust::more_available(&folder)
-        },
+        more_available,
         sizes: sizes_of(&folder),
         facecam,
         export_folder: batch::default_folder(&video.title),
