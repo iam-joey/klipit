@@ -330,6 +330,8 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         punchlines: Vec::new(),
         risky: false,
         opening_note: None,
+        hook_type: None,
+        share_reason: None,
         length_note: None,
     });
     if clip.score.is_none() && (clip.category.is_some() || clip.reason.is_some()) {

@@ -2,9 +2,9 @@
 //! it can name a sentence that is not there, run a clip too long, start on a
 //! half-thought or pick an advertisement, and none of that reaches a person.
 
-use super::settings::{Opening, Weights};
+use super::settings::{Lean, Opening, Weights};
 use super::tags::{keywords_in, punchlines_in, Punchline};
-use super::{Candidate, Category, Pick, Scores, Settled};
+use super::{Candidate, Category, HookType, Pick, Scores, Settled};
 use crate::speech::{Sentence, Word};
 
 /// How many clips each check threw out, so a person can see what happened to them.
@@ -38,9 +38,15 @@ pub struct Draft {
     pub scores: Scores,
     pub title: String,
     pub reason: String,
+    pub hook_type: Option<HookType>,
+    pub share_reason: String,
     pub punchlines: Vec<Punchline>,
     pub keywords: Vec<String>,
     pub risky: bool,
+    /// Points added to or taken from the total by [`lean`]; zero until it has run.
+    pub nudge: f32,
+    pub early_energy: Option<f32>,
+    pub peak_at: Option<f32>,
     /// How much the hook score loses for a poor opening that could not be fixed.
     pub penalty: u8,
     /// What was wrong with the opening and what was done about it.
@@ -64,8 +70,9 @@ impl Draft {
         sentences[self.last - 1].end
     }
 
+    /// Out of 10: the weighted scores, and the nudge.
     pub fn total(&self, weights: &Weights) -> f32 {
-        weights.total(&self.counted())
+        ((weights.total(&self.counted()) + self.nudge).clamp(0.0, 10.0) * 10.0).round() / 10.0
     }
 }
 
@@ -113,9 +120,14 @@ pub fn refine(
                 scores: clip.scores,
                 title: clip.title.trim().to_string(),
                 reason: clip.reason.trim().to_string(),
+                hook_type: clip.hook_type,
+                share_reason: clip.share_reason.trim().to_string(),
                 punchlines: punchlines_in(&clip.punchlines, said),
                 keywords: keywords_in(&clip.keywords, first, clip.last, sentences),
                 risky: clip.risky,
+                nudge: 0.0,
+                early_energy: None,
+                peak_at: None,
                 penalty,
                 note,
             });
@@ -228,6 +240,92 @@ pub fn merge_overlaps(
     kept
 }
 
+/// How many seconds from the start of a clip count as its opening when looking at how lively it is.
+const EARLY_SECONDS: f64 = 10.0;
+/// The liveliest second must score at least this (an exclamation scores about 2) for a clip to have a peak.
+const PEAK_AT_LEAST: f32 = 0.5;
+/// The seconds averaged around a second when looking for the peak, so one loud word is not a peak.
+const PEAK_SPAN: usize = 3;
+
+/// The moment map's seconds from `start` to `end`.
+fn seconds_between(seconds: &[f32], start: f64, end: f64) -> &[f32] {
+    let from = (start.max(0.0) as usize).min(seconds.len());
+    let to = (end.max(0.0).ceil() as usize).clamp(from, seconds.len());
+    &seconds[from..to]
+}
+
+/// How lively the first seconds of a clip are: the average of its first `EARLY_SECONDS` in the moment map.
+fn early_energy(seconds: &[f32], start: f64, end: f64) -> Option<f32> {
+    let opening = seconds_between(seconds, start, end.min(start + EARLY_SECONDS));
+    (!opening.is_empty()).then(|| opening.iter().sum::<f32>() / opening.len() as f32)
+}
+
+/// Where the liveliest stretch of a clip falls, from 0 (its start) to 1 (its end). `None` when the clip has no stretch that stands out.
+fn peak_at(seconds: &[f32], start: f64, end: f64) -> Option<f32> {
+    let clip = seconds_between(seconds, start, end);
+    let span = PEAK_SPAN.min(clip.len());
+    if span == 0 {
+        return None;
+    }
+    let (at, best) = clip
+        .windows(span)
+        .map(|stretch| stretch.iter().sum::<f32>() / span as f32)
+        .enumerate()
+        .fold(
+            (0, f32::MIN),
+            |best, (at, mean)| if mean > best.1 { (at, mean) } else { best },
+        );
+    (best >= PEAK_AT_LEAST).then(|| ((at as f32 + span as f32 / 2.0) / clip.len() as f32).min(1.0))
+}
+
+/// Where `value` stands among `all`, from 0 (the lowest) to 1 (the highest); ties share the middle of their places.
+/// 0.5 when there is nothing to compare it with.
+fn standing(value: f32, all: &[f32]) -> f32 {
+    if all.len() < 2 {
+        return 0.5;
+    }
+    let below = all.iter().filter(|other| **other < value).count();
+    let same = all.iter().filter(|other| **other == value).count();
+    (below as f32 + (same as f32 - 1.0) / 2.0) / (all.len() - 1) as f32
+}
+
+/// Sets the nudge of every draft: what the study of the most-viewed clips leans on and the model cannot hear.
+/// A clip whose first seconds are flat, next to the others, loses points and a lively one gains; a clip that peaks only at the
+/// very end loses; a first sentence that quotes or asks gains and one that tells a story or opens on a bare number loses;
+/// a clip of the length that did best gains. `seconds` is the moment map's score of each second of the video, which is
+/// empty when there is none, and then the sound counts for nothing.
+pub fn lean(drafts: &mut [Draft], seconds: &[f32], sentences: &[Sentence], rules: &Lean) {
+    for draft in drafts.iter_mut() {
+        let (start, end) = (draft.start(sentences), draft.end(sentences));
+        draft.early_energy = early_energy(seconds, start, end);
+        draft.peak_at = peak_at(seconds, start, end);
+    }
+    let early: Vec<f32> = drafts
+        .iter()
+        .filter_map(|draft| draft.early_energy)
+        .collect();
+    for draft in drafts.iter_mut() {
+        let length = draft.end(sentences) - draft.start(sentences);
+        let mut nudge = 0.0;
+        if let Some(value) = draft.early_energy {
+            nudge += (standing(value, &early) - 0.5) * rules.early_energy;
+        }
+        if draft.peak_at.is_some_and(|at| at >= rules.late_from) {
+            nudge += rules.late_peak;
+        }
+        if let Some(points) = draft
+            .hook_type
+            .and_then(|hook| rules.hook_type.get(hook.name()))
+        {
+            nudge += points;
+        }
+        if (rules.sweet_from..=rules.sweet_to).contains(&length) {
+            nudge += rules.sweet_bonus;
+        }
+        draft.nudge = (nudge * 100.0).round() / 100.0;
+    }
+}
+
 /// The clips ranked best first by their total.
 pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Vec<Pick> {
     let mut picks: Vec<Pick> = drafts
@@ -242,6 +340,11 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             total: draft.total(weights),
             title: draft.title,
             reason: draft.reason,
+            hook_type: draft.hook_type,
+            share_reason: draft.share_reason,
+            nudge: draft.nudge,
+            early_energy: draft.early_energy,
+            peak_at: draft.peak_at,
             punchlines: draft.punchlines,
             keywords: draft.keywords,
             risky: draft.risky,
@@ -327,6 +430,8 @@ mod tests {
             scores: scores(7),
             title: "A title".into(),
             reason: "Because.".into(),
+            hook_type: None,
+            share_reason: String::new(),
             punchlines: Vec::new(),
             keywords: Vec::new(),
             sponsor_or_intro: false,
@@ -405,9 +510,14 @@ mod tests {
             },
             title: String::new(),
             reason: String::new(),
+            hook_type: None,
+            share_reason: String::new(),
             punchlines: Vec::new(),
             keywords: Vec::new(),
             risky: false,
+            nudge: 0.0,
+            early_energy: None,
+            peak_at: None,
             penalty: 3,
             note: None,
         };
@@ -604,5 +714,182 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(3, 10.0, 30.0, 9.0), (1, 0.0, 20.0, 5.0)]
         );
+    }
+    #[test]
+    fn what_the_model_says_about_the_opening_and_the_sharing_comes_through_trimmed() {
+        let sentences = said(&[
+            "Kai ran away.",
+            "Kai kept going.",
+            "Kai got far.",
+            "Kai hid well.",
+        ]);
+        let clip = Candidate {
+            hook_type: Some(HookType::Question),
+            share_reason: "  For anyone who runs.  ".into(),
+            ..clip(1, 4)
+        };
+        let drafts = refine(
+            &[clip],
+            1..=4,
+            &sentences,
+            &[],
+            &settled(5.0, 60.0),
+            None,
+            &mut Dropped::default(),
+        );
+        let picks = rank(drafts, &sentences, &weights());
+        assert_eq!(picks[0].hook_type, Some(HookType::Question));
+        assert_eq!(picks[0].share_reason, "For anyone who runs.");
+        assert_eq!((picks[0].nudge, picks[0].early_energy), (0.0, None));
+    }
+
+    /// A clip that starts at the first of sentences that last a second each, ends at `last`, and opens as given.
+    fn draft_of(hook_type: Option<HookType>, last: usize) -> Draft {
+        Draft {
+            first: 1,
+            last,
+            category: Category::Funny,
+            scores: scores(5),
+            title: String::new(),
+            reason: String::new(),
+            hook_type,
+            share_reason: String::new(),
+            punchlines: Vec::new(),
+            keywords: Vec::new(),
+            risky: false,
+            nudge: 0.0,
+            early_energy: None,
+            peak_at: None,
+            penalty: 0,
+            note: None,
+        }
+    }
+
+    fn lean_rules() -> Lean {
+        Lean {
+            hook_type: [("quote".to_string(), 0.4), ("story".to_string(), -0.3)].into(),
+            early_energy: 0.6,
+            late_peak: -0.3,
+            late_from: 0.85,
+            sweet_from: 30.0,
+            sweet_to: 45.0,
+            sweet_bonus: 0.2,
+        }
+    }
+
+    /// Sentences of one second each.
+    fn per_second(count: usize) -> Vec<Sentence> {
+        (0..count)
+            .map(|at| Sentence {
+                text: "Word.".into(),
+                start: at as f64,
+                end: at as f64 + 1.0,
+                first_word: 0,
+                word_count: 1,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_early_energy_is_the_average_of_the_first_ten_seconds_and_a_flat_start_ranks_below_a_lively_one(
+    ) {
+        let sentences = per_second(60);
+        // Second 0 to 9 of the map are lively for a clip that starts at 0; flat for one that starts at 30.
+        let mut map = vec![0.0; 60];
+        map[..10].iter_mut().for_each(|second| *second = 1.0);
+        assert_eq!(early_energy(&map, 0.0, 40.0), Some(1.0));
+        assert_eq!(early_energy(&map, 30.0, 60.0), Some(0.0));
+        // A clip shorter than ten seconds is averaged over what it has; no map, no number.
+        assert_eq!(early_energy(&map, 5.0, 8.0), Some(1.0));
+        assert_eq!(early_energy(&[], 0.0, 40.0), None);
+        assert_eq!(early_energy(&map, 100.0, 140.0), None);
+
+        let lively = draft_of(None, 40);
+        let mut flat = draft_of(None, 60);
+        flat.first = 31;
+        let mut drafts = [lively.clone(), flat];
+        let rules = Lean {
+            sweet_bonus: 0.0,
+            ..lean_rules()
+        };
+        lean(&mut drafts, &map, &sentences, &rules);
+        assert_eq!((drafts[0].nudge, drafts[1].nudge), (0.3, -0.3));
+        assert!(drafts[0].total(&weights()) > drafts[1].total(&weights()));
+        // With no moment map there is nothing to say about the sound, and a clip with nothing to be compared with stays level.
+        let mut no_map = [lively.clone(), draft_of(None, 60)];
+        lean(&mut no_map, &[], &sentences, &rules);
+        assert_eq!((no_map[0].nudge, no_map[1].nudge), (0.0, 0.0));
+        let mut alone = [lively];
+        lean(&mut alone, &map, &sentences, &rules);
+        assert_eq!(alone[0].nudge, 0.0);
+    }
+
+    #[test]
+    fn a_peak_only_in_the_last_part_of_a_clip_costs_points_and_an_early_one_does_not() {
+        let sentences = per_second(40);
+        let mut early_peak = vec![0.0; 40];
+        early_peak[8] = 2.0;
+        early_peak[9] = 2.0;
+        early_peak[10] = 2.0;
+        let mut late_peak = vec![0.0; 40];
+        late_peak[36] = 2.0;
+        late_peak[37] = 2.0;
+        late_peak[38] = 2.0;
+        assert!(peak_at(&early_peak, 0.0, 40.0).unwrap() < 0.3);
+        assert!(peak_at(&late_peak, 0.0, 40.0).unwrap() > 0.85);
+        // One loud second is not a peak, nor is a flat clip.
+        let mut one = vec![0.0; 40];
+        one[20] = 1.0;
+        assert_eq!(peak_at(&one, 0.0, 40.0), None);
+        assert_eq!(peak_at(&[0.0; 40], 0.0, 40.0), None);
+
+        let rules = Lean {
+            early_energy: 0.0,
+            sweet_bonus: 0.0,
+            ..lean_rules()
+        };
+        let mut drafts = [draft_of(None, 40)];
+        lean(&mut drafts, &early_peak, &sentences, &rules);
+        assert_eq!(drafts[0].nudge, 0.0);
+        lean(&mut drafts, &late_peak, &sentences, &rules);
+        assert_eq!((drafts[0].nudge, drafts[0].total(&weights())), (-0.3, 4.7));
+    }
+
+    #[test]
+    fn the_opening_and_the_length_move_the_total_by_the_amounts_in_the_data_file() {
+        let sentences = per_second(60);
+        let rules = Lean {
+            early_energy: 0.0,
+            late_peak: 0.0,
+            ..lean_rules()
+        };
+        // 40 seconds long is in the sweet spot, 20 is not; a quote gains and a story loses.
+        let mut drafts = [
+            draft_of(Some(HookType::Quote), 40),
+            draft_of(Some(HookType::Story), 40),
+            draft_of(Some(HookType::Question), 20),
+            draft_of(None, 20),
+        ];
+        lean(&mut drafts, &[], &sentences, &rules);
+        let nudges: Vec<f32> = drafts.iter().map(|draft| draft.nudge).collect();
+        assert_eq!(nudges, [0.6, -0.1, 0.0, 0.0]);
+        // A total stays between 0 and 10, and is counted with the nudge.
+        let mut top = draft_of(Some(HookType::Quote), 40);
+        top.scores = scores(10);
+        top.nudge = 0.6;
+        assert_eq!(top.total(&weights()), 10.0);
+        // Nothing in the data file, nothing moves.
+        let mut none = [draft_of(Some(HookType::Quote), 40)];
+        lean(&mut none, &[], &sentences, &Lean::default());
+        assert_eq!(none[0].nudge, 0.0);
+    }
+
+    #[test]
+    fn standing_puts_ties_in_the_middle_of_their_places() {
+        assert_eq!(standing(1.0, &[1.0]), 0.5);
+        assert_eq!(standing(0.0, &[0.0, 0.0, 0.0]), 0.5);
+        assert_eq!(standing(0.0, &[0.0, 1.0]), 0.0);
+        assert_eq!(standing(1.0, &[0.0, 1.0]), 1.0);
+        assert_eq!(standing(0.5, &[0.0, 0.5, 1.0]), 0.5);
     }
 }

@@ -16,8 +16,10 @@ use crate::paths;
 use crate::problem::{Code, Problem};
 
 const WEIGHTS_FILE: &str = "pick-weights.json";
+const LEAN_FILE: &str = "pick-lean.json";
 const OPENING_FILE: &str = "pick-opening.json";
 const BUILT_IN_WEIGHTS: &str = include_str!("weights.json");
+const BUILT_IN_LEAN: &str = include_str!("lean.json");
 const BUILT_IN_OPENING: &str = include_str!("opening.json");
 
 /// The kinds of video there is a prompt for, and the built-in prompt of each.
@@ -102,6 +104,31 @@ pub fn weights(home: &Path, content_type: &str) -> Result<Weights> {
         })
 }
 
+/// What the code leans on after the model has scored, in points of the total (out of 10), from a study of what
+/// the most-viewed short clips have in common. Each part is small: it moves a clip past a close neighbour, not
+/// past a much better one. Anything left out counts for nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Lean {
+    /// Points for how the clip opens, by the name of the hook type.
+    pub hook_type: BTreeMap<String, f32>,
+    /// Points between the candidate whose first seconds are the flattest and the liveliest; each side gets half.
+    pub early_energy: f32,
+    /// Points (negative to take) when the liveliest second falls late in the clip: at or past `late_from`, a share of its length.
+    pub late_peak: f32,
+    pub late_from: f32,
+    /// Points for a clip between `sweet_from` and `sweet_to` seconds long.
+    pub sweet_from: f64,
+    pub sweet_to: f64,
+    pub sweet_bonus: f32,
+}
+
+/// The lean for `content_type`: none at all for a kind the file does not mention.
+pub fn lean(home: &Path, content_type: &str) -> Result<Lean> {
+    let mut all: BTreeMap<String, Lean> = paths::setting(home, LEAN_FILE, BUILT_IN_LEAN)?;
+    Ok(all.remove(content_type).unwrap_or_default())
+}
+
 /// What makes a first sentence a poor start, for one language. Words are lower case.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -141,8 +168,13 @@ mod tests {
         }
         assert_eq!(
             opening(&home, "en").unwrap().unwrap().never_start_with,
-            ["but", "and"]
+            ["but", "and", "um", "uh", "hi", "hello", "welcome"]
         );
+        // The study's leanings are for podcasts; gaming has none.
+        let lean_podcast = lean(&home, "podcast").unwrap();
+        assert!(lean_podcast.hook_type["quote"] > lean_podcast.hook_type["story"]);
+        assert!(lean_podcast.early_energy > 0.0 && lean_podcast.late_peak < 0.0);
+        assert_eq!(lean(&home, "gaming").unwrap(), Lean::default());
         assert_eq!(opening(&home, "hi").unwrap(), None);
     }
 
@@ -213,6 +245,17 @@ mod tests {
             "{}",
             problem.message
         );
+    }
+
+    #[test]
+    fn a_lean_file_in_the_home_folder_replaces_the_built_in_one_and_a_misspelt_part_is_refused() {
+        let home = scratch("pick-settings-lean");
+        std::fs::write(home.join(LEAN_FILE), r#"{"gaming": {"early_energy": 1.0}}"#).unwrap();
+        assert_eq!(lean(&home, "gaming").unwrap().early_energy, 1.0);
+        // A kind the file leaves out leans on nothing, rather than failing.
+        assert_eq!(lean(&home, "podcast").unwrap(), Lean::default());
+        std::fs::write(home.join(LEAN_FILE), r#"{"podcast": {"early_enery": 1.0}}"#).unwrap();
+        assert!(lean(&home, "podcast").is_err());
     }
 
     #[test]

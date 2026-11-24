@@ -368,6 +368,10 @@ export interface Card {
   doubtful_words: number;
   /** Set when the clip is shorter than the minimum after cleanup. */
   length_note: string | null;
+  /** What the first sentence is: "question", "quote", "command", "bold_claim", "open_loop", "story", "number" or "other". Absent for clips made before it was recorded. */
+  hook_type?: string | null;
+  /** Who would send the clip to whom, and why. Absent for clips made before it was recorded. */
+  share_reason?: string | null;
   /** A playable preview file (shown with `assetUrl`), null until it has been rendered. */
   preview: string | null;
   /** Changes whenever the preview is rendered again: add it to the address (`?v=`) so a cached copy is not played. */

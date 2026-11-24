@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::checks::Draft;
 use super::settings;
 use super::windows::Window;
-use super::{Category, Settled, TagKind};
+use super::{Category, HookType, Settled, TagKind};
 use crate::intake::VideoInfo;
 use crate::moments::{self, Moment};
 use crate::speech::Transcript;
@@ -38,10 +38,11 @@ fn clip_schema(categories: &[Category]) -> Value {
     let score = json!({"type": "integer", "minimum": 0, "maximum": 10});
     let names: Vec<&str> = categories.iter().map(|category| category.name()).collect();
     let kinds: Vec<&str> = TagKind::ALL.iter().map(|kind| kind.name()).collect();
+    let hooks: Vec<&str> = HookType::ALL.iter().map(|hook| hook.name()).collect();
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["first", "last", "category", "scores", "title", "reason", "punchlines", "keywords", "sponsor_or_intro", "risky"],
+        "required": ["first", "last", "category", "scores", "title", "reason", "hook_type", "share_reason", "punchlines", "keywords", "sponsor_or_intro", "risky"],
         "properties": {
             "first": {"type": "integer", "minimum": 1},
             "last": {"type": "integer", "minimum": 1},
@@ -54,6 +55,8 @@ fn clip_schema(categories: &[Category]) -> Value {
             },
             "title": {"type": "string", "minLength": 1, "maxLength": 90},
             "reason": {"type": "string", "minLength": 1, "maxLength": 300},
+            "hook_type": {"enum": hooks},
+            "share_reason": {"type": "string", "minLength": 1, "maxLength": 160},
             "punchlines": {"type": "array", "maxItems": 3, "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -141,10 +144,11 @@ pub fn ranking_prompt(transcript: &Transcript, drafts: &[Draft]) -> String {
             .map(|number| transcript.sentences[number - 1].text.as_str())
             .collect();
         text.push_str(&format!(
-            "\nid {}: {} \"{}\" (why: {})\n{}\n",
+            "\nid {}: {} \"{}\" (opening: {}; why: {})\n{}\n",
             index + 1,
             draft.category.label(),
             draft.title,
+            draft.hook_type.map_or("unknown", |hook| hook.name()),
             draft.reason,
             spoken.join(" ")
         ));
@@ -332,7 +336,7 @@ mod tests {
 
     #[test]
     fn replies_are_checked_against_the_schema() {
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "punchlines": [{"kind": "bust", "words": "no way"}], "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "punchlines": [{"kind": "bust", "words": "no way"}], "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
         let schema = window_schema(&settled());
         assert_eq!(
             crate::model::schema::check(&schema, &json!({"clips": [clip.clone()]})),

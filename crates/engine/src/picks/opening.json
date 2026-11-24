@@ -1,6 +1,6 @@
 {
   "en": {
-    "never_start_with": ["but", "and"],
+    "never_start_with": ["but", "and", "um", "uh", "hi", "hello", "welcome"],
     "needs_a_name": ["he", "she", "they", "it"],
     "fewest_words": 2,
     "look_ahead": 4,
