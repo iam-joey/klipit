@@ -1350,12 +1350,12 @@ pub(crate) mod tests {
         let chat = chat("chat-transcript");
         let all = chat.transcript(None, None, None);
         assert!(
-            all.contains("Well,@0.12") && all.contains("ended.@"),
+            all.contains("Honestly,@0.12") && all.contains("ended.@"),
             "{all}"
         );
         let part = chat.transcript(Some(2.3), Some(3.6), None);
         assert!(
-            part.starts_with("Then@") && !part.contains("Well"),
+            part.starts_with("Then@") && !part.contains("Honestly"),
             "{part}"
         );
         assert!(chat
