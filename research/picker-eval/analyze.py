@@ -1,6 +1,6 @@
 import json, re, sys, statistics, os
 S=os.environ['EVAL']
-VIDS=sys.argv[1:] or ['youtube-gbeXe_o-Xf4','youtube-z08stOX8qes','youtube-Ajqs89SzDJ0']
+VIDS=os.environ['EVAL_VIDS'].split(',') if os.environ.get('EVAL_VIDS') else (sys.argv[1:] or ['youtube-gbeXe_o-Xf4','youtube-z08stOX8qes','youtube-Ajqs89SzDJ0'])
 IMPER={'stop','don','become','never','ask','start','try','look','imagine','remember','think','let','take','make','be','do','give','stay','keep','listen','watch','forget','focus','write','say','tell','use','go','find','choose','learn','practice','speak','pause','breathe','get','put','if'}
 FILLER={'so','and','but','well','okay','ok','yeah','um','uh','hi','hello','welcome','alright','right','now','like','because','which','that','then'}
 def load(side,v):
