@@ -382,7 +382,7 @@ fn follow(
 }
 
 /// "left" and "right" for two people, "left", "middle" and "right" for three, otherwise a number.
-fn position_name(index: usize, count: usize) -> String {
+pub fn position_name(index: usize, count: usize) -> String {
     match (count, index) {
         (2, 0) | (3, 0) => "left".into(),
         (2, 1) | (3, 2) => "right".into(),
@@ -657,6 +657,8 @@ mod tests {
             height: 340.0,
             score: 0.9,
             mouth: Some(mouth),
+            look: None,
+            blend: None,
         }
     }
 
@@ -859,6 +861,8 @@ mod tests {
                 height: 83.0,
                 score: 0.9,
                 mouth: None,
+                look: None,
+                blend: None,
             }]
         });
         let camera = CameraBox {
@@ -947,6 +951,8 @@ mod tests {
                 height: 330.0,
                 score: 0.9,
                 mouth: Some(0.5),
+                look: None,
+                blend: None,
             }]
         });
         let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));

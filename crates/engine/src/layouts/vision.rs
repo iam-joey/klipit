@@ -16,10 +16,13 @@ use objc2_core_video::{
     CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
 use objc2_foundation::{NSArray, NSDictionary};
-use objc2_vision::{VNDetectFaceLandmarksRequest, VNImageRequestHandler, VNRequest};
+use objc2_vision::{
+    VNDetectFaceLandmarksRequest, VNFaceLandmarkRegion2D, VNImageRequestHandler, VNRequest,
+};
 
 use super::faces::Detection;
 use super::frames::Rgb;
+use super::look::{Landmarks, Look};
 
 /// Vision's boxes cover the face from brow to chin and are square; the face model's, which the planner was tuned on, cover the head
 /// and are taller. These bring one to the other, so that the planner (which places the title and captions below a face's bottom edge,
@@ -69,17 +72,28 @@ impl Finder {
                     continue;
                 }
                 let at = unsafe { face.boundingBox() };
-                let landmarks = unsafe { face.landmarks() };
-                let lips = landmarks.and_then(|all| unsafe { all.outerLips() });
-                let Some(lips) = lips else { continue };
-                let points = unsafe { lips.pointsInImageOfSize(size) };
-                let points: Vec<(f32, f32)> = (0..unsafe { lips.pointCount() })
-                    .map(|index| {
-                        let point = unsafe { *points.as_ptr().add(index) };
-                        (point.x as f32, picture.height as f32 - point.y as f32)
-                    })
-                    .collect();
-                let Some(mouth) = mouth_corners(&points) else {
+                let Some(landmarks) = (unsafe { face.landmarks() }) else {
+                    continue;
+                };
+                let region = |region: Option<Retained<VNFaceLandmarkRegion2D>>| {
+                    region
+                        .map(|region| points_of(&region, size, picture.height as f32))
+                        .unwrap_or_default()
+                };
+                let outer_lips = region(unsafe { landmarks.outerLips() });
+                if outer_lips.is_empty() {
+                    continue;
+                }
+                let marks = Landmarks {
+                    left_eye: region(unsafe { landmarks.leftEye() }),
+                    right_eye: region(unsafe { landmarks.rightEye() }),
+                    left_brow: region(unsafe { landmarks.leftEyebrow() }),
+                    right_brow: region(unsafe { landmarks.rightEyebrow() }),
+                    inner_lips: region(unsafe { landmarks.innerLips() }),
+                    nose: region(unsafe { landmarks.nose() }),
+                    outer_lips,
+                };
+                let Some(mouth) = mouth_corners(&marks.outer_lips) else {
                     continue;
                 };
                 found.push(face_box(
@@ -91,6 +105,7 @@ impl Finder {
                     ),
                     score,
                     mouth,
+                    Look::of(&marks),
                 ));
             }
             Ok(found)
@@ -153,6 +168,7 @@ fn face_box(
     (x, y, width, height): (f32, f32, f32, f32),
     score: f32,
     mouth: [(f32, f32); 2],
+    look: Option<Look>,
 ) -> Detection {
     let (centre_x, centre_y) = (x + width / 2.0, y + height / 2.0);
     let (width, height) = (width * BOX_WIDTH, height * BOX_HEIGHT);
@@ -163,7 +179,19 @@ fn face_box(
         height,
         score,
         mouth,
+        look,
     }
+}
+
+/// The points of a landmark region in pixels of the picture, y growing downwards.
+fn points_of(region: &VNFaceLandmarkRegion2D, size: CGSize, height: f32) -> Vec<(f32, f32)> {
+    let points = unsafe { region.pointsInImageOfSize(size) };
+    (0..unsafe { region.pointCount() })
+        .map(|index| {
+            let point = unsafe { *points.as_ptr().add(index) };
+            (point.x as f32, height - point.y as f32)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -183,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_box_of_vision_becomes_the_taller_box_the_planner_expects_about_the_same_middle() {
-        let face = face_box((100.0, 100.0, 100.0, 100.0), 0.9, [(0.0, 0.0); 2]);
+        let face = face_box((100.0, 100.0, 100.0, 100.0), 0.9, [(0.0, 0.0); 2], None);
         assert!((face.width - 100.0 * BOX_WIDTH).abs() < 1e-4);
         assert!((face.height - 100.0 * BOX_HEIGHT).abs() < 1e-4);
         assert!((face.x + face.width / 2.0 - 150.0).abs() < 1e-4);

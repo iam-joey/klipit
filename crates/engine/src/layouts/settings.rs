@@ -39,6 +39,11 @@ pub struct Scan {
     pub face_overlap: f32,
     /// A face shorter than this share of the picture's height is not kept.
     pub face_smallest: f32,
+    /// The face expression networks read each face this many times a second (at most as often as faces are looked for); 0
+    /// leaves them out and expressions come from the outline of the face alone.
+    pub blend_fps: f64,
+    /// A face shorter than this share of the picture's height is not read by the expression networks.
+    pub blend_smallest: f32,
     /// Seconds scanned either side of a clip.
     pub margin: f64,
     /// A camera cut changes the picture by at least this much (of 255, averaged over the picture)...

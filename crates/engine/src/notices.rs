@@ -146,6 +146,7 @@ mod tests {
             "Caption fonts",
             "Sticker artwork",
             "YuNet",
+            "MediaPipe",
             "Starter sound",
             "Clipkit's own",
         ] {

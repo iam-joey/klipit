@@ -15,6 +15,7 @@ const licences: Licences = {
     { name: "Caption drawing program (captions/)", licence: "MIT and BSD-3-Clause (@napi-rs/canvas and Skia)", details: "https://github.com/Brooooooklyn/canvas" },
     { name: "Caption fonts (captions/fonts)", licence: "SIL Open Font Licence 1.1", details: "Inter, Nunito Sans, League Gothic and Gelasio." },
     { name: "YuNet face model (built into the program)", licence: "MIT", details: "From OpenCV Zoo. https://github.com/opencv/opencv_zoo" },
+    { name: "MediaPipe Face Landmarker models (built into the program)", licence: "Apache-2.0", details: "Google's face landmark and blendshape models, converted to ONNX. Licence text: licenses/mediapipe-LICENSE.txt. https://github.com/google-ai-edge/mediapipe" },
     { name: "Starter sound effects (built into the program)", licence: "none needed", details: "The seven sounds are made by code, not recorded or taken from anywhere." },
     { name: "Clipkit's own program and its libraries", licence: "MIT and Apache-2.0 (Tauri) and many Rust libraries under the MIT, Apache-2.0 and similar licences", details: "" },
   ],

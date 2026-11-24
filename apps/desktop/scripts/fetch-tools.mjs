@@ -149,3 +149,5 @@ for (const [name, job] of Object.entries(jobs)) {
   console.log(`${name} ${entry.version} is ready`);
 }
 copyFileSync(join(root, "src-tauri/notices/THIRD_PARTY_NOTICES.txt"), join(resources, "THIRD_PARTY_NOTICES.txt"));
+// The face expression models are built into the engine; their licence (Apache-2.0) travels with the app.
+copyFileSync(join(root, "../../models/MEDIAPIPE-LICENSE.txt"), join(licences, "mediapipe-LICENSE.txt"));

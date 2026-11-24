@@ -14,7 +14,7 @@ working names.
 | `packages/captions` | The caption library, in TypeScript: draws captions and hook titles for the editor's preview and for the export. |
 | `prototype` | The Python prototype the engine is being ported from. Reference only. |
 | `examples` | Clip files produced by the prototype on four test videos. |
-| `models` | The YuNet face model (MIT licence, from OpenCV Zoo). |
+| `models` | The YuNet face model (MIT licence, from OpenCV Zoo) and the MediaPipe face landmark and blendshape models, converted to ONNX (Apache-2.0, `MEDIAPIPE-LICENSE.txt`). Both are built into the engine. |
 | `sounds` | The starter sound library: seven sound effects made by code (`make_sfx.py`, no recordings, no licences) and `sfx/labels.json`, which gives each its name, kind and loudness. |
 
 ## Build and test
@@ -74,7 +74,8 @@ named `clip-settings.json` in `CLIPKIT_HOME` replaces it.
 
 `layouts` decides how each clip fills the vertical frame. It downloads the clip parts it needs, scans
 each clip once for camera cuts and faces (Apple's Vision framework, part of macOS, with the YuNet model, built into the
-engine and run in Rust, for the faces Vision misses; the scan is saved in the video's `layout-scans` folder), planning each
+engine and run in Rust, for the faces Vision misses, and the MediaPipe face models, also built in and run in Rust with `tract`, for how each
+face moves (smile, jaw, eyebrows); the scan is saved in the video's `layout-scans` folder), planning each
 clip as soon as its part has arrived while the other parts are still downloading, and writes a plan into the clip file: `parts` (a
 layout, its crops and who is talking, starting on the exact frame of a camera cut), `layout_settings`
 (where each piece goes on the 1080 x 1920 frame and the safe zones for the title and captions) and
@@ -220,7 +221,7 @@ git: `scripts/fetch-tools.mjs` downloads pinned versions (`scripts/tools.json`: 
 
 To update a program, change its version, link and SHA-256 together in `scripts/tools.json` (and `notices/`), then
 `npm run fetch-tools`. The app is about 345 MB (160 MB zipped, a 170 MB .dmg), mostly the two copies of ffmpeg and Node. The front end,
-the engine (with the YuNet face model and the starter sounds built into it), the caption fonts and these programs are all inside it; the
+the engine (with the YuNet and MediaPipe face models and the starter sounds built into it), the caption fonts and these programs are all inside it; the
 speech model is not (downloaded on first use).
 
 **Installing and updating (Phase 13).** Apple silicon only for now. Everything is in `apps/desktop/scripts` and `docs/RELEASING.md`

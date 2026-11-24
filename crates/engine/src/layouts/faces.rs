@@ -11,7 +11,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use tract_onnx::prelude::*;
 
+use super::blend::Blender;
 use super::frames::Rgb;
+use super::look::Look;
 use super::settings::{FaceFinder, Scan};
 use crate::problem::{Code, Problem};
 
@@ -30,6 +32,8 @@ pub struct Detection {
     pub score: f32,
     /// The right and the left corner of the mouth.
     pub mouth: [(f32, f32); 2],
+    /// What the face's outline says about its expression; only Vision's landmarks give it.
+    pub look: Option<Look>,
 }
 
 impl Detection {
@@ -118,6 +122,9 @@ pub struct Faces {
     vision: Option<super::vision::Finder>,
     /// The model: read the first time it is needed, which may be never.
     yunet: OnceCell<Detector>,
+    /// The face expression networks, read the first time they are needed; `None` when they could not start, and then the
+    /// expression is read from the outline of the face alone.
+    blender: OnceCell<Option<Blender>>,
 }
 
 impl Faces {
@@ -136,7 +143,22 @@ impl Faces {
             #[cfg(target_os = "macos")]
             vision,
             yunet: OnceCell::new(),
+            blender: OnceCell::new(),
         }
+    }
+
+    /// The expression networks, when they work (`None` when they could not start, and then the expression is read from the
+    /// outline of the face alone).
+    pub fn blender(&self) -> Option<&Blender> {
+        self.blender
+            .get_or_init(|| {
+                Blender::new()
+                    .map_err(|error| {
+                        tracing::warn!("{error:#}; expressions come from the outline of the face")
+                    })
+                    .ok()
+            })
+            .as_ref()
     }
 
     /// Every face in `picture`. Vision is asked first; the model is asked when Vision finds none and `look_harder` (a face was
@@ -213,6 +235,7 @@ fn decode<H: AsRef<[f32]>>(heads: &[H], least_score: f32) -> Vec<Detection> {
                 height,
                 score,
                 mouth: [point(3), point(4)],
+                look: None,
             });
         }
     }
@@ -280,6 +303,7 @@ mod tests {
             height: 10.0,
             score,
             mouth: [(0.0, 0.0); 2],
+            look: None,
         };
         let kept = suppress(vec![face(1.0, 0.7), face(0.0, 0.9), face(50.0, 0.8)], 0.3);
         assert_eq!(
