@@ -6,6 +6,8 @@
     "face_score": 0.6,
     "face_overlap": 0.3,
     "face_smallest": 0.03,
+    "blend_fps": 5,
+    "blend_smallest": 0.08,
     "margin": 1.0,
     "cut_change": 12,
     "cut_spike": 4,

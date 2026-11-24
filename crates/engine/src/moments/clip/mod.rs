@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::clips::{ClipFile, Rules, Span};
+use crate::layouts::blend::Blend;
 use crate::layouts::look::Look;
 use crate::layouts::plan::{position_name, FACECAM_LAYOUT};
 use crate::layouts::scan::Scan;
@@ -185,9 +186,12 @@ pub fn find(folder: &Path, inputs: &Inputs) -> Result<(PathBuf, ClipMoments)> {
     let spoken = |start: f64, end: f64| spoken_share(&clip.words, start, end);
     let laughs = loudness.laughter(levels, &spoken, &settings.sound.laugh);
     let louds = loudness.loud(levels, &settings.sound.loud);
-    for &(start, end, strength) in &laughs {
-        found.push(plain_moment(Kind::Laugh, start, end, strength, None, None));
-    }
+    // Bursts that are not sure enough alone are kept to be joined to a smiling face.
+    let maybe = loudness.laughter(
+        levels,
+        &spoken,
+        &settings.sound.laugh.with_a_face(&settings.sound.with_face),
+    );
     for &(start, end, strength) in &louds {
         let peak = loudness
             .peak(start, end)
@@ -322,6 +326,24 @@ pub fn find(folder: &Path, inputs: &Inputs) -> Result<(PathBuf, ClipMoments)> {
             )
         });
     }
+    // A face that smiles (or laughs, which has its jaw open) is what bursts of laughter need to be taken for a laugh.
+    let faces: Vec<Moment> = found
+        .iter()
+        .filter(|moment| {
+            moment.kind == Kind::Expression
+                && [Some("smile"), Some(expression::Label::Laughing.name())]
+                    .contains(&moment.label.as_deref())
+        })
+        .cloned()
+        .collect();
+    // A laughing face is not reported by itself: a shouting face looks much like it. It only makes a laugh of bursts.
+    found.retain(|moment| moment.label.as_deref() != Some(expression::Label::Laughing.name()));
+    found.extend(laughs_of(
+        &laughs,
+        &maybe,
+        &faces,
+        &settings.sound.with_face,
+    ));
     let faces_secs = crate::logging::secs(seen.elapsed());
 
     let moments = trimmed(found, &clip.kept);
@@ -386,24 +408,73 @@ fn expressions(
     }
     let mut found = Vec::new();
     for pool in pools {
-        let looks: Vec<Vec<(Point, Look)>> = pool
+        let looks: Vec<Vec<(Point, Look, Option<Blend>)>> = pool
             .iter()
             .map(|&(at, number, _)| {
                 let (from, to) = shots[at].span;
                 shots[at].people[number]
                     .looks
                     .iter()
-                    .filter(|(point, _)| point.t >= from && point.t < to)
+                    .filter(|(point, _, _)| point.t >= from && point.t < to)
                     .copied()
                     .collect()
             })
             .collect();
-        let looks: Vec<&[(Point, Look)]> = looks.iter().map(Vec::as_slice).collect();
+        let looks: Vec<&[(Point, Look, Option<Blend>)]> = looks.iter().map(Vec::as_slice).collect();
         for (&(shot, person, _), list) in pool.iter().zip(expression::find(&looks, rules)) {
             found.extend(list.into_iter().map(|shown| (shot, person, shown)));
         }
     }
     found
+}
+
+/// The laughs: each run of bursts of laughter that is sure enough alone, and each of the runs that are less sure when a laughing
+/// face is there too (then its strength is from the sound and the face together, and the face is the moment's). A strong
+/// laugh with a smiling face is stronger and says so.
+fn laughs_of(
+    sure: &[(f64, f64, f32)],
+    maybe: &[(f64, f64, f32)],
+    faces: &[Moment],
+    rules: &settings::WithFace,
+) -> Vec<Moment> {
+    let face_in = |start: f64, end: f64| {
+        faces
+            .iter()
+            .filter(|face| start < face.end && end > face.start)
+            .max_by(|a, b| a.strength.total_cmp(&b.strength))
+    };
+    let joined = |start: f64, end: f64, strength: f32, face: &Moment| Moment {
+        face: face.face.clone(),
+        ..plain_moment(
+            Kind::Laugh,
+            start,
+            end,
+            (rules.base + rules.sound * strength + rules.face * face.strength).min(1.0),
+            None,
+            Some("bursts of laughter and a smiling face".to_string()),
+        )
+    };
+    let mut laughs: Vec<Moment> = sure
+        .iter()
+        .map(|&(start, end, strength)| match face_in(start, end) {
+            Some(face) => joined(start, end, strength.max(rules.sure_as), face),
+            None => plain_moment(
+                Kind::Laugh,
+                start,
+                end,
+                strength,
+                None,
+                Some("bursts of laughter".to_string()),
+            ),
+        })
+        .collect();
+    for &(start, end, strength) in maybe {
+        let already = sure.iter().any(|&(from, to, _)| start < to && end > from);
+        if let (false, Some(face)) = (already, face_in(start, end)) {
+            laughs.push(joined(start, end, strength, face));
+        }
+    }
+    laughs
 }
 
 /// A moment of no particular face.
@@ -493,6 +564,41 @@ mod tests {
     use super::*;
     use crate::layouts::look::Look;
 
+    fn face_moment(start: f64, end: f64, strength: f32) -> Moment {
+        plain_moment(
+            Kind::Expression,
+            start,
+            end,
+            strength,
+            Some("laughing"),
+            None,
+        )
+    }
+
+    #[test]
+    fn bursts_that_are_not_sure_alone_are_a_laugh_when_a_laughing_face_is_there_too() {
+        let rules = Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"))
+            .unwrap()
+            .sound
+            .with_face;
+        let sure = [(10.0, 12.0, 0.5)];
+        let maybe = [(10.1, 12.1, 0.5), (20.0, 21.0, 0.1), (30.0, 31.0, 0.1)];
+        let faces = [face_moment(20.2, 21.5, 0.9)];
+        let laughs = laughs_of(&sure, &maybe, &faces, &rules);
+        // The sure one stays (once); the one with a face is joined; the one with nothing else is not a laugh.
+        let times: Vec<(f64, f64)> = laughs
+            .iter()
+            .map(|laugh| (laugh.start, laugh.end))
+            .collect();
+        assert_eq!(times, [(10.0, 12.0), (20.0, 21.0)]);
+        assert!(laughs[1].strength > 0.5 && laughs[1].note.as_deref().unwrap().contains("face"));
+        // A sure laugh that has a smiling face is stronger and has the face.
+        let with = laughs_of(&sure, &[], &[face_moment(10.5, 11.0, 1.0)], &rules);
+        assert!(with[0].strength > 0.5 && with[0].note.as_deref().unwrap().contains("face"));
+        let without = laughs_of(&sure, &[], &[], &rules);
+        assert_eq!(without[0].strength, 0.5);
+    }
+
     fn moment(start: f64, end: f64) -> Moment {
         plain_moment(Kind::Loud, start, end, 0.5, None, None)
     }
@@ -578,6 +684,7 @@ mod tests {
                     score: 1.0,
                     mouth: Some(0.4),
                     look: Some(look),
+                    blend: None,
                 };
                 Sample {
                     t,

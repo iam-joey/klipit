@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use super::blend::{Blend, Blender, Prepared};
 use super::cuts::{self, THUMB_HEIGHT, THUMB_LEN, THUMB_WIDTH};
 use super::faces::{Detection, Faces};
 use super::frames::{self, Rgb};
@@ -27,12 +28,14 @@ use crate::process::stream_chunks;
 /// The folder of a video's work folder that holds the saved scans.
 pub const SCANS_FOLDER: &str = "layout-scans";
 /// Goes up when the scan changes in a way that makes saved ones stale.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// How long a scan of one clip may take.
 pub(super) const SCAN_TIME: Duration = Duration::from_secs(1800);
 /// The grid a mouth is compared on.
 const MOUTH_COLUMNS: usize = 24;
 const MOUTH_ROWS: usize = 12;
+/// The expression networks read this many faces at a time, on several threads.
+const EXPRESSION_BATCH: usize = 48;
 
 /// A face seen at one moment, in pixels of the source video.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -48,6 +51,9 @@ pub struct Face {
     /// What the face's outline says about its expression, when Vision found it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<Look>,
+    /// How the face moves, from the expression networks, at the looks they were asked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend: Option<Blend>,
 }
 
 impl Face {
@@ -335,8 +341,16 @@ fn look_for_faces(
         rules.face_fps
     );
     let to_source = f64::from(width) / wide as f64;
+    // The expression networks look at every this many of the looks; never when `blend_fps` is 0.
+    let blend_every = if rules.blend_fps > 0.0 {
+        (rules.face_fps / rules.blend_fps).round().max(1.0) as usize
+    } else {
+        usize::MAX
+    };
     let mut samples: Vec<Sample> = Vec::new();
     let mut before: Vec<Seen> = Vec::new();
+    // The faces the expression networks are to read, until there are enough to read together: the look, the face of it, the crop.
+    let mut asked: Vec<(usize, usize, Prepared)> = Vec::new();
     let out = stream_chunks(
         &mut ffmpeg(part, length, &filter, "rgb24")?,
         wide * high * 3,
@@ -347,6 +361,7 @@ fn look_for_faces(
                 height: high,
                 data: chunk,
             };
+            let look_number = samples.len();
             let mut seen = Vec::new();
             let mut faces = Vec::new();
             // Where a face was a moment ago, or nothing has been seen yet, no face is easy to believe.
@@ -360,6 +375,7 @@ fn look_for_faces(
                     score: found.score,
                     mouth: None,
                     look: found.look,
+                    blend: None,
                 };
                 if f64::from(face.height) < f64::from(rules.face_smallest) * f64::from(height) {
                     continue;
@@ -375,6 +391,17 @@ fn look_for_faces(
                     height: face.height,
                     mouth,
                 });
+                // The expression networks are asked at some of the looks, for faces that are big enough to read.
+                if look_number.is_multiple_of(blend_every)
+                    && found.look.is_some()
+                    && f64::from(face.height) >= f64::from(rules.blend_smallest) * f64::from(height)
+                {
+                    asked.push((
+                        look_number,
+                        faces.len(),
+                        Blender::prepare(&picture, &found, found.look.as_ref()),
+                    ));
+                }
                 faces.push(Face {
                     mouth: moved,
                     ..face
@@ -382,9 +409,13 @@ fn look_for_faces(
             }
             samples.push(Sample { t: 0.0, faces });
             before = seen;
+            if asked.len() >= EXPRESSION_BATCH {
+                read_expressions(&mut samples, &mut asked, faces_of);
+            }
             Ok(())
         },
     )?;
+    read_expressions(&mut samples, &mut asked, faces_of);
     if !out.success {
         return Err(bad_picture(&out));
     }
@@ -397,6 +428,25 @@ fn look_for_faces(
             + part.source_start;
     }
     Ok(samples)
+}
+
+/// Puts the expressions of the `asked` faces (the look and the face of it, with the crop of the face) into the `samples`, reading
+/// them together.
+fn read_expressions(
+    samples: &mut [Sample],
+    asked: &mut Vec<(usize, usize, Prepared)>,
+    faces_of: &Faces,
+) {
+    let (places, crops): (Vec<_>, Vec<_>) = asked
+        .drain(..)
+        .map(|(look, face, crop)| ((look, face), crop))
+        .unzip();
+    let Some(blender) = faces_of.blender().filter(|_| !crops.is_empty()) else {
+        return;
+    };
+    for ((look, face), blend) in places.into_iter().zip(blender.read_all(&crops)) {
+        samples[look].faces[face].blend = blend;
+    }
 }
 
 /// The mouth as a small grid of brightness, found from the two corners of the mouth.

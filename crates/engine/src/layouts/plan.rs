@@ -658,6 +658,7 @@ mod tests {
             score: 0.9,
             mouth: Some(mouth),
             look: None,
+            blend: None,
         }
     }
 
@@ -861,6 +862,7 @@ mod tests {
                 score: 0.9,
                 mouth: None,
                 look: None,
+                blend: None,
             }]
         });
         let camera = CameraBox {
@@ -950,6 +952,7 @@ mod tests {
                 score: 0.9,
                 mouth: Some(0.5),
                 look: None,
+                blend: None,
             }]
         });
         let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));

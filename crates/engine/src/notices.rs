@@ -145,6 +145,7 @@ mod tests {
             "Caption drawing program",
             "Caption fonts",
             "YuNet",
+            "MediaPipe",
             "Starter sound",
             "Clipkit's own",
         ] {

@@ -46,6 +46,8 @@ pub struct Expression {
     pub squint: f32,
     /// How much a mouth more open than usual takes away from a smile, per unit of how much more open it is.
     pub talking: f32,
+    /// How the expression networks' coefficients (0 to 1) turn into how strongly an expression shows.
+    pub blend: BlendLevels,
     pub smile: (f32, f32),
     pub surprise: (f32, f32),
     pub brows: (f32, f32),
@@ -58,6 +60,24 @@ pub struct Expression {
     pub leave: f32,
     pub shortest: f64,
     pub join: f64,
+}
+
+/// What coefficient counts at all and what counts fully, for each expression. The brows count by how far they are above what
+/// is usual for the person (the coefficients of some faces sit high). Surprise is the brows up with the eyes wide or the jaw
+/// open (the lower of the two); a laughing face is a smile with the jaw open.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlendLevels {
+    /// A smile with the jaw open more than `jaw_free` is shouting or talking, not smiling: the jaw coefficient over that takes
+    /// `jaw_penalty` times as much from the smile.
+    pub jaw_free: f32,
+    pub jaw_penalty: f32,
+    /// A laughing face has the jaw open: `jaw_laughs` times the jaw coefficient is held against the smile (the lower counts).
+    pub jaw_laughs: f32,
+    pub smile: (f32, f32),
+    pub laughing: (f32, f32),
+    pub surprise: (f32, f32),
+    pub brows: (f32, f32),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +96,24 @@ pub struct Spread {
 pub struct Sound {
     pub loud: Loud,
     pub laugh: Laugh,
+    pub with_face: WithFace,
+}
+
+/// How bursts of laughter and a laughing face (the expression networks' smile with the jaw open or the cheeks pushed up) are
+/// put together. Bursts that are not sure enough alone count when a face laughs too.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WithFace {
+    /// The fewest bursts, the least they must stand out (dB) and the most words may be under them, for bursts that need a face.
+    pub bursts: usize,
+    pub prominence: f32,
+    pub most_spoken: f32,
+    /// The strength of a laugh that has both is `base` plus `sound` times the sound's strength plus `face` times the face's.
+    pub base: f32,
+    pub sound: f32,
+    pub face: f32,
+    /// A laugh that is sure from the sound alone counts at least this strongly in that sum.
+    pub sure_as: f32,
 }
 
 /// Much louder than the talk usually is.
@@ -117,6 +155,18 @@ pub struct Laugh {
     pub most_spoken: f32,
     /// ...and how much of a laugh's strength the words under it take away.
     pub worded: f32,
+}
+
+impl Laugh {
+    /// The rules for finding bursts that are only a laugh if a face laughs too: less strict than the rest.
+    pub fn with_a_face(&self, looser: &WithFace) -> Laugh {
+        Laugh {
+            bursts: looser.bursts,
+            prominence: looser.prominence,
+            most_spoken: looser.most_spoken,
+            ..self.clone()
+        }
+    }
 }
 
 /// Stressed words.

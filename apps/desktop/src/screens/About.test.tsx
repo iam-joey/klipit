@@ -33,7 +33,7 @@ describe("Settings: About", () => {
     open();
     await user.click(await screen.findByRole("button", { name: "Licences…" }));
     expect(await screen.findByText("Clipkit version 0.1.0")).toBeTruthy();
-    for (const name of ["FFmpeg 9.1", "whisper.cpp", "Node.js", "yt-dlp", "Certificate authorities", "Caption drawing program", "Caption fonts", "YuNet", "Starter sound effects"]) {
+    for (const name of ["FFmpeg 9.1", "whisper.cpp", "Node.js", "yt-dlp", "Certificate authorities", "Caption drawing program", "Caption fonts", "YuNet", "MediaPipe", "Starter sound effects"]) {
       expect(screen.getByText(new RegExp(`^${name}`))).toBeTruthy();
     }
     expect(screen.getByText(/GNU General Public Licence, version 3/)).toBeTruthy();

@@ -4,7 +4,7 @@
 //
 //   node scripts/check-bundle.mjs [<Clipkit.app>]
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +33,7 @@ const encoders = said("ffmpeg", "-hide_banner", "-encoders");
 check("ffmpeg has libx264 and VideoToolbox", encoders.includes("libx264 ") && encoders.includes("h264_videotoolbox"));
 check("ffprobe runs", said("ffprobe", "-version").startsWith("ffprobe version"));
 check("whisper-cli runs", said("whisper-cli", "--help").includes("supported audio formats"));
+check("the licence of the face expression models (built into the engine) is in the app", existsSync(join(resources, "licenses/mediapipe-LICENSE.txt")));
 check("yt-dlp runs", /^\d{4}\.\d\d\.\d\d/.test(said("yt-dlp/yt-dlp", "--version")));
 
 const out = mkdtempSync(join(tmpdir(), "clipkit-bundle-"));

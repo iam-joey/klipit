@@ -73,6 +73,7 @@ fn dominance(people: &[Person], person: usize, (start, end): (f64, f64), count: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layouts::blend::Blend;
     use crate::layouts::look::Look;
     use crate::layouts::settings::Settings;
     use crate::layouts::tracks::Point;
@@ -91,7 +92,7 @@ mod tests {
                 })
                 .collect(),
             mouth: times.iter().map(|&t| (t, moved)).collect(),
-            looks: Vec::<(Point, Look)>::new(),
+            looks: Vec::<(Point, Look, Option<Blend>)>::new(),
             share: 1.0,
         }
     }

@@ -10,6 +10,7 @@
 //! it together, and [`run`] does it for every clip of a video and writes the
 //! result into the clip files.
 
+pub mod blend;
 pub mod cuts;
 pub mod facecam;
 pub mod faces;

@@ -53,6 +53,11 @@ Caption fonts (captions/fonts)
 YuNet face model (built into the program)
   Licence: MIT. From OpenCV Zoo. https://github.com/opencv/opencv_zoo
 
+MediaPipe Face Landmarker models (built into the program)
+  Licence: Apache-2.0. Google's face landmark and blendshape models, converted to ONNX
+  (models/face_landmarks.onnx, models/face_blendshapes.onnx). Licence text:
+  licenses/mediapipe-LICENSE.txt. https://github.com/google-ai-edge/mediapipe
+
 Starter sound effects (built into the program)
   Licence: none needed. The seven sounds are made by code (sounds/make_sfx.py), not
   recorded or taken from anywhere.

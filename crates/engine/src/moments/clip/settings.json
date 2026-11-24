@@ -5,6 +5,7 @@
     "spread": { "open": 0.03, "wide": 0.03, "lift": 0.03, "brow": 0.025, "eyes": 0.03, "head": 0.3 },
     "same_apart": 0.4,
     "same_size": 0.25,
+    "blend": { "jaw_free": 0.12, "jaw_penalty": 2.0, "jaw_laughs": 2.0, "smile": [0.4, 0.7], "laughing": [0.35, 0.65], "surprise": [0.2, 0.5], "brows": [0.3, 0.6] },
     "squint": 0.5,
     "talking": 0.7,
     "smile": [1.0, 2.5],
@@ -32,7 +33,8 @@
       "tail": 0.2,
       "most_spoken": 0.3,
       "worded": 0.7
-    }
+    },
+    "with_face": { "bursts": 3, "prominence": 6.0, "most_spoken": 0.6, "base": 0.35, "sound": 0.35, "face": 0.3, "sure_as": 0.3 }
   },
   "emphasis": {
     "around": 12,

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use tract_onnx::prelude::*;
 
+use super::blend::Blender;
 use super::frames::Rgb;
 use super::look::Look;
 use super::settings::{FaceFinder, Scan};
@@ -121,6 +122,9 @@ pub struct Faces {
     vision: Option<super::vision::Finder>,
     /// The model: read the first time it is needed, which may be never.
     yunet: OnceCell<Detector>,
+    /// The face expression networks, read the first time they are needed; `None` when they could not start, and then the
+    /// expression is read from the outline of the face alone.
+    blender: OnceCell<Option<Blender>>,
 }
 
 impl Faces {
@@ -139,7 +143,22 @@ impl Faces {
             #[cfg(target_os = "macos")]
             vision,
             yunet: OnceCell::new(),
+            blender: OnceCell::new(),
         }
+    }
+
+    /// The expression networks, when they work (`None` when they could not start, and then the expression is read from the
+    /// outline of the face alone).
+    pub fn blender(&self) -> Option<&Blender> {
+        self.blender
+            .get_or_init(|| {
+                Blender::new()
+                    .map_err(|error| {
+                        tracing::warn!("{error:#}; expressions come from the outline of the face")
+                    })
+                    .ok()
+            })
+            .as_ref()
     }
 
     /// Every face in `picture`. Vision is asked first; the model is asked when Vision finds none and `look_harder` (a face was
