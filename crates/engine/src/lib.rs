@@ -18,6 +18,7 @@ pub mod logging;
 pub mod make;
 pub mod model;
 pub mod moments;
+pub mod music;
 pub mod notices;
 pub mod paths;
 pub mod picks;

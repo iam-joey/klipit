@@ -11,3 +11,6 @@ runs/
 !sounds/sfx/*.wav
 apps/desktop/src-tauri/resources/
 apps/desktop/.tools-cache/
+# private test songs (never committed, never bundled)
+music-test/
+*.private.m4a

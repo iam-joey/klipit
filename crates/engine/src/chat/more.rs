@@ -6,7 +6,7 @@
 use super::tools::Tool;
 
 pub fn tools() -> Vec<Tool> {
-    vec![
-        // e.g. super::style::tool(),
-    ]
+    let mut tools = Vec::new();
+    tools.extend(super::music::tools());
+    tools
 }

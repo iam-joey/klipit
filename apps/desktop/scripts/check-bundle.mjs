@@ -36,6 +36,21 @@ check("whisper-cli runs", said("whisper-cli", "--help").includes("supported audi
 check("the licence of the face expression models (built into the engine) is in the app", existsSync(join(resources, "licenses/mediapipe-LICENSE.txt")));
 check("yt-dlp runs", /^\d{4}\.\d\d\.\d\d/.test(said("yt-dlp/yt-dlp", "--version")));
 
+// Nothing from the private music test library may be in the app: no folder of it, and no music list with a "private test only" track.
+const privateMusic = (dir, depth = 0) => {
+  if (depth > 4 || !existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === "music-test" ? [path] : privateMusic(path, depth + 1);
+    return entry.name === "tracks.json" && /private test only/i.test(readFileSync(path, "utf8")) ? [path] : [];
+  });
+};
+const leaked = privateMusic(resources);
+const musicList = join(resources, "music/tracks.json");
+const shipped = existsSync(musicList) ? JSON.parse(readFileSync(musicList, "utf8")).tracks : [];
+check("the music beds are in the app, all CC0 and all there", shipped.length >= 5 && shipped.every((track) => /^CC0/.test(track.licence) && existsSync(join(resources, "music", track.file))));
+check("no private test music is in the app", leaked.length === 0, leaked.join(", "));
+
 const out = mkdtempSync(join(tmpdir(), "clipkit-bundle-"));
 try {
   const clip = join(pack, "test/fixtures/podcast.json");

@@ -928,6 +928,13 @@ pub fn state_text(
             out.push_str(&format!("  {}\n", effect_line(effect)));
         }
     }
+    match &clip.music {
+        Some(music) => out.push_str(&format!(
+            "music: {} at {:+} dB against the voice, from {:.1}s into the track\n",
+            music.track, music.level, music.offset
+        )),
+        None => out.push_str("music: none\n"),
+    }
     out.push_str(&format!(
         "sounds: {}, {} cues\n",
         if clip.sounds.on { "on" } else { "off" },

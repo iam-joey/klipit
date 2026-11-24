@@ -6,14 +6,14 @@
 //! * `title`: the caption style's own title, none, or a bar for the whole clip with one word in colour and perhaps an emoji;
 //! * `opening`: how the picture comes in (the vertical open, a scale-up, a fade up from black);
 //! * `ending`: a fade to black, and an end card (a handle or a logo on black, 1 to 2.4 s).
-//! * `music`: a place kept for the music bed, which the sound side fills in; nothing here reads it.
+//! * `music`: what the preset suggested for the music bed (kept as given); the clip's own `music` is the bed.
 //!
 //! A clip with no recipe is drawn exactly as it always was.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::is_colour;
+use super::{is_colour, ClipFile};
 
 fn plain<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
@@ -181,7 +181,7 @@ pub struct Recipe {
     pub opening: Option<Opening>,
     #[serde(default, skip_serializing_if = "plain_ending")]
     pub ending: Ending,
-    /// A place kept for the music bed. Nothing reads it yet.
+    /// The music bed the preset suggested (a track or family and a level), kept as it was given; the bed itself is the clip's `music`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Value>,
 }
@@ -192,6 +192,13 @@ fn plain_ending(ending: &Ending) -> bool {
 
 /// The picture files an end card may show.
 const PICTURE_TYPES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
+impl ClipFile {
+    /// How long the end card the clip's style gives it runs, in seconds; 0 for a clip with no card.
+    pub fn end_card_seconds(&self) -> f64 {
+        self.recipe.as_ref().and_then(|recipe| recipe.ending.card.as_ref()).map_or(0.0, |card| card.seconds)
+    }
+}
 
 impl EndCard {
     /// Whether the card has anything on it.

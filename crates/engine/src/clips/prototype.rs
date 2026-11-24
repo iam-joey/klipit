@@ -390,6 +390,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
                 cues: Vec::new(),
             },
         },
+        music: None,
         scorecard,
         steps: Vec::new(),
         kept,

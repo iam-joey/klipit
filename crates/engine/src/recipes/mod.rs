@@ -8,7 +8,8 @@
 //! caption style, the recipe the render and the captions read (`clips::Recipe`) and the effects it puts on, which are the rules' own (`auto`).
 //! A clip with no recipe is exactly as it was.
 //!
-//! Music is left to the sound side: a preset has a `music` slot, kept on the clip's recipe, which nothing reads yet.
+//! Music: a preset's `music` slot names a library family (or one track) and a level against the voice (`PresetMusic`). Applying the
+//! preset puts that bed under a clip that has no music of its own (a person's choice is left as it is); the slot is also kept on the recipe.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -141,9 +142,40 @@ pub struct Preset {
     pub ending: PresetEnding,
     #[serde(default)]
     pub effects: Vec<EffectTemplate>,
-    /// Kept on the clip's recipe for the music bed. Nothing reads it yet.
+    /// The music bed that goes with the style; none when not given.
     #[serde(default)]
-    pub music: Option<Value>,
+    pub music: Option<PresetMusic>,
+}
+
+/// The bed a preset suggests: a track of the library, or the first shippable track of a family (`slowed-phonk`, `hip-hop`,
+/// `pop-dance`, `piano-strings`, `cinematic`), at a level against the voice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetMusic {
+    #[serde(default)]
+    pub track: Option<String>,
+    #[serde(default)]
+    pub family: Option<String>,
+    /// dB against the voice while it speaks.
+    pub level: f64,
+}
+
+impl PresetMusic {
+    /// The bed for a clip: the named track, or the first shippable track of the family.
+    pub fn bed(&self, library: &crate::music::Library) -> Result<clips::Music> {
+        let track = match (&self.track, &self.family) {
+            (Some(track), _) => track.clone(),
+            (None, Some(family)) => library
+                .shippable()
+                .find(|listed| listed.track.mood == *family)
+                .map(|listed| listed.track.id.clone())
+                .ok_or_else(|| bad(format!("The music library has no track of the family \"{family}\".")))?,
+            (None, None) => return Err(bad("The music of a style needs a track or a family.")),
+        };
+        let mut music = clips::Music::new(track);
+        music.level = self.level;
+        Ok(music)
+    }
 }
 
 /// What a person gives for the one clip: their own handle or logo, a title of their own.
@@ -235,6 +267,14 @@ impl Preset {
         for effect in &self.effects {
             EffectKind::parse(&effect.kind).map_err(|error| wrong(Problem::of(&error).message))?;
         }
+        if let Some(music) = &self.music {
+            if music.track.is_none() == music.family.is_none() {
+                return Err(wrong("the music names a track or a family, not both and not neither".into()));
+            }
+            if !(-40.0..=6.0).contains(&music.level) {
+                return Err(wrong("the music level must be from -40 to 6 dB".into()));
+            }
+        }
         Ok(())
     }
 }
@@ -292,7 +332,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
             fade_out: preset.ending.fade_out,
             card,
         },
-        music: preset.music.clone(),
+        music: preset.music.as_ref().map(serde_json::to_value).transpose()?,
     })
 }
 
@@ -351,6 +391,11 @@ pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<
         places.push(("/layout_settings".into(), Some(serde_json::to_value(&settings)?)));
     }
     places.push(clip.effects_place(effects_with(clip, effects_of(clip, preset)?))?);
+    // The bed that goes with the style, unless the clip has music of its own.
+    if let (Some(choice), None) = (&preset.music, &clip.music) {
+        let library = crate::music::Library::open(&crate::paths::home())?;
+        places.push(("/music".into(), Some(json!(choice.bed(&library)?))));
+    }
     let now = serde_json::to_value(&*clip)?;
     let same = places.iter().all(|(path, value)| now.pointer(path) == value.as_ref());
     if same {
@@ -509,8 +554,9 @@ mod tests {
         for preset in &all {
             preset.check(&known).unwrap();
             assert!(!preset.label.is_empty() && !preset.description.is_empty());
-            // Every preset says what music goes with it, so that the slot is there for the sound side.
-            assert!(preset.music.is_none());
+            // Every preset says what music goes with it: a family at a level.
+            let music = preset.music.as_ref().unwrap();
+            assert!(music.family.is_some() && (-40.0..=6.0).contains(&music.level));
         }
         // The openings of the study's pages: novxy opens in 1.766 s from a 3% band, ventormen in 0.866 s from 46%, glazemind widens too.
         assert_eq!((known["novxy"].seconds, known["novxy"].start_height), (1.766, 0.033));
@@ -622,6 +668,29 @@ mod tests {
         back.undo().unwrap();
         clips::save(&folder.join(file), &back).unwrap();
         assert_eq!(std::fs::read_to_string(folder.join(file)).unwrap(), text);
+    }
+
+    #[test]
+    fn a_preset_puts_its_music_bed_under_a_clip_with_none_in_the_same_edit_and_leaves_a_persons_own() {
+        let mut clip = made();
+        assert!(podcast_punch(&mut clip));
+        // Podcast Punch: the first shippable slowed/phonk track, at -6 dB; and the slot is kept on the recipe as given.
+        let music = clip.music.clone().unwrap();
+        assert_eq!((music.track.as_str(), music.level), ("slowed-night", -6.0));
+        assert_eq!(clip.recipe.as_ref().unwrap().music, Some(json!({"track": null, "family": "slowed-phonk", "level": -6.0})));
+        let (title_bar, _) = (built_in("title_bar_podcast"), ());
+        assert_eq!(title_bar.music.unwrap().level, -9.0);
+        // A clip that has music already keeps it.
+        let mut own = made();
+        own.set_music(clips::Music::new("/some/song.m4a")).unwrap();
+        podcast_punch(&mut own);
+        assert_eq!(own.music.unwrap().track, "/some/song.m4a");
+        // A family with no track is a plain problem, and a preset that names both or neither is refused.
+        let choice = PresetMusic { track: None, family: Some("polka".into()), level: -6.0 };
+        assert!(choice.bed(&crate::music::Library::default()).is_err());
+        let mut both = built_in("podcast_punch");
+        both.music = Some(PresetMusic { track: Some("a".into()), family: Some("b".into()), level: -6.0 });
+        assert!(both.check(&openings(Path::new("/no/such/home")).unwrap()).is_err());
     }
 
     #[test]

@@ -310,6 +310,12 @@ fn fingerprint(
     if !clip.effects.is_empty() {
         whole["effects"] = json!(clip.effects);
     }
+    // Likewise for music: the settings and the track's file, so that a changed bed or a replaced file is rendered again.
+    if let Some(music) = &clip.music {
+        let file =
+            crate::music::Library::open(run.home).and_then(|library| library.file(&music.track))?;
+        whole["music"] = json!([music, file_stamp(&file)]);
+    }
     // The same for a style preset's recipe (the opening, the end card and what the layout needs of it); a logo is told apart by its size and time.
     if let Some(recipe) = &clip.recipe {
         whole["recipe"] = json!(recipe);

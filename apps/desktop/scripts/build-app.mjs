@@ -59,6 +59,7 @@ if (!canSignUpdates) console.log(`No updater key at ${keyFile}: this build canno
 run("node", ["scripts/sync-name.mjs"]);
 run("node", ["scripts/fetch-tools.mjs"]);
 run("node", ["scripts/bundle-captions.mjs"]);
+run("node", ["scripts/bundle-music.mjs"]);
 signTools({ resources: join(desktop, "src-tauri/resources"), identity, hardened: hardenedAdHoc });
 
 // A build from before yt-dlp became a folder left it in target/release/tools as one file, and Tauri cannot copy the folder over it.

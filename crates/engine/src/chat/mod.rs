@@ -7,6 +7,7 @@ pub mod evals;
 pub mod guard;
 pub mod mcp;
 pub mod more;
+pub mod music;
 pub mod preview;
 pub mod session;
 pub mod spread;

@@ -13,7 +13,7 @@
     "tauri": "node scripts/sync-name.mjs && tauri",
     "tauri:dev": "npm run fetch-tools && npm run tauri -- dev",
     "tauri:build": "node scripts/build-app.mjs",
-    "fetch-tools": "node scripts/fetch-tools.mjs && node scripts/bundle-captions.mjs",
+    "fetch-tools": "node scripts/fetch-tools.mjs && node scripts/bundle-captions.mjs && node scripts/bundle-music.mjs",
     "check:bundle": "node scripts/check-bundle.mjs"
   },
   "dependencies": {

@@ -1,0 +1,67 @@
+{
+  "tracks": [
+    {
+      "id": "slowed-night",
+      "title": "Slowed Night",
+      "mood": "slowed-phonk",
+      "bpm": 66,
+      "licence": "CC0 1.0 (public domain dedication)",
+      "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
+      "file": "slowed-night.m4a"
+    },
+    {
+      "id": "phonk-cowbell",
+      "title": "Cowbell Drift",
+      "mood": "slowed-phonk",
+      "bpm": 130,
+      "licence": "CC0 1.0 (public domain dedication)",
+      "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
+      "file": "phonk-cowbell.m4a"
+    },
+    {
+      "id": "funk-baile",
+      "title": "Baile Beat",
+      "mood": "slowed-phonk",
+      "bpm": 130,
+      "licence": "CC0 1.0 (public domain dedication)",
+      "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
+      "file": "funk-baile.m4a"
+    },
+    {
+      "id": "boom-bap-dust",
+      "title": "Dusty Boom Bap",
+      "mood": "hip-hop",
+      "bpm": 88,
+      "licence": "CC0 1.0 (public domain dedication)",
+      "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
+      "file": "boom-bap-dust.m4a"
+    },
+    {
+      "id": "dance-floor",
+      "title": "Dance Floor",
+      "mood": "pop-dance",
+      "bpm": 124,
+      "licence": "CC0 1.0 (public domain dedication)",
+      "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
+      "file": "dance-floor.m4a"
+    },
+    {
+      "id": "sad-piano",
+      "title": "Sad Piano",
+      "mood": "piano-strings",
+      "bpm": 72,
+      "licence": "CC0 1.0 (public domain dedication)",
+      "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
+      "file": "sad-piano.m4a"
+    },
+    {
+      "id": "strings-rise",
+      "title": "Strings Rise",
+      "mood": "cinematic",
+      "bpm": 60,
+      "licence": "CC0 1.0 (public domain dedication)",
+      "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
+      "file": "strings-rise.m4a"
+    }
+  ]
+}
