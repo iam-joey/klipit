@@ -50,6 +50,12 @@ Caption fonts (captions/fonts)
   Licence: SIL Open Font Licence 1.1. Inter, Nunito Sans, League Gothic and Gelasio.
   The licence of each is in captions/fonts/licences.
 
+Sticker artwork (captions/stickers)
+  Licence: Creative Commons Attribution 4.0 International (CC BY 4.0). Emoji graphics by
+  Twemoji (Twitter, Inc and other contributors; the jdecked/twemoji fork, version 15.1.0),
+  used as they are. https://github.com/jdecked/twemoji  The licence text and the list of
+  pictures are in captions/stickers (LICENSE-CC-BY-4.0.txt, NOTICE).
+
 YuNet face model (built into the program)
   Licence: MIT. From OpenCV Zoo. https://github.com/opencv/opencv_zoo
 

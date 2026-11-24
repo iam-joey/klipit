@@ -31,6 +31,8 @@ use crate::process::run;
 pub const TARGET_LUFS: f64 = -14.0;
 /// The limiter's ceiling: -1 dBFS.
 const CEILING: f64 = 0.891;
+/// Where two parts of the voice meet they are crossfaded over this many seconds.
+const JOIN: f64 = 0.012;
 /// A covered word fades out and back in over this many seconds, so that its edges do not click.
 const FADE: f64 = 0.004;
 /// The beep that takes a swear's place: a tone this high, at this height (-12 dBFS) on the sounds' track.
@@ -127,15 +129,43 @@ fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span]) -> String {
         } else {
             "[0:a]".to_string()
         };
+        // Each part reaches half the crossfade past its cut into the sound that was cut away, so that the two overlap by the
+        // whole crossfade and the track is as long as the picture.
+        let (lead, tail) = (
+            if index > 0 { JOIN / 2.0 } else { 0.0 },
+            if index + 1 < parts { JOIN / 2.0 } else { 0.0 },
+        );
+        // The clip opens and closes with a short fade, so that it does not click against the silence round it.
+        let fades = format!(
+            "{}{}",
+            if index == 0 { ",afade=t=in:d=0.01" } else { "" },
+            if index + 1 == parts {
+                format!(
+                    ",afade=t=out:st={:.3}:d=0.012",
+                    (span.seconds() + lead - 0.012).max(0.0)
+                )
+            } else {
+                String::new()
+            }
+        );
         graph.push(format!(
-            "{source}atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,afade=t=in:d=0.01,afade=t=out:st={:.3}:d=0.012[k{index}]",
-            span.start - origin,
-            span.end - origin,
-            (span.seconds() - 0.012).max(0.0)
+            "{source}atrim=start={:.4}:end={:.4},asetpts=PTS-STARTPTS{fades}[k{index}]",
+            (span.start - origin - lead).max(0.0),
+            span.end - origin + tail
         ));
     }
-    let joined: String = (0..parts).map(|index| format!("[k{index}]")).collect();
-    graph.push(format!("{joined}concat=n={parts}:v=0:a=1,aformat=channel_layouts=stereo,{}{level},aresample={RATE}[voice]", silencer(covered)));
+    // Joined by short crossfades, which make no click where two parts meet (and are too short to hear a dip in).
+    let mut joined = "[k0]".to_string();
+    for index in 1..parts {
+        graph.push(format!(
+            "{joined}[k{index}]acrossfade=d={JOIN}:c1=tri:c2=tri[j{index}]"
+        ));
+        joined = format!("[j{index}]");
+    }
+    graph.push(format!(
+        "{joined}aformat=channel_layouts=stereo,{}{level},aresample={RATE}[voice]",
+        silencer(covered)
+    ));
     graph.join(";")
 }
 
@@ -197,7 +227,9 @@ fn sound_track(clip: &ClipFile, library: &Library) -> Result<(Vec<f32>, usize)> 
     let frames = (clip.seconds() * f64::from(RATE)).ceil() as usize + 1;
     let mut track = vec![0.0f32; frames * 2];
     let mut placed = 0;
-    for cue in &clip.sounds.cues {
+    // The sounds the clip's effects bring (a whoosh with a whip) play even with the sounds turned off: the effect asked for them.
+    for cue in clip.sounds.cues.iter().cloned().chain(clip.effect_cues()) {
+        let cue = &cue;
         let sound = library.get(&cue.name)?;
         let Some(start) = starts(cue, library, &timeline) else {
             continue;
@@ -432,7 +464,8 @@ pub fn mix(
     })
 }
 
-/// The sound of `clip` as the export wants it: with its sounds when the clip has them turned on, otherwise the levelled voice alone.
+/// The sound of `clip` as the export wants it: with its sounds when the clip has them turned on, otherwise the levelled voice alone
+/// (and the sounds its effects ask for, which do not wait for the sounds to be turned on).
 pub fn mix_for_export(
     clip: &ClipFile,
     library: &Library,
@@ -550,6 +583,89 @@ mod tests {
             (&b"RIFF"[..], &b"WAVE"[..], 44 + 16)
         );
         assert_eq!(f32::from_le_bytes(bytes[44..48].try_into().unwrap()), 0.5);
+    }
+
+    /// The samples of a 16-bit mono or stereo WAV file as written by `mix` for a `.wav` (left channel only).
+    fn samples_of(file: &Path) -> Vec<i16> {
+        let bytes = std::fs::read(file).unwrap();
+        let data = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
+        bytes[data..]
+            .chunks_exact(4)
+            .map(|frame| i16::from_le_bytes([frame[0], frame[1]]))
+            .collect()
+    }
+
+    #[test]
+    fn a_cut_through_a_steady_tone_makes_no_click_and_leaves_the_track_as_long_as_the_picture() {
+        let folder = scratch("sounds-cut-click");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        // A pure tone at a steady level, so that anything but the tone is a fault of the join.
+        ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=330:duration=20",
+            "-af",
+            "volume=0.3",
+            "-ar",
+            "48000",
+            &text(&source),
+        ])
+        .unwrap();
+        let (mut clip, library) = (clip(), Library::starter().unwrap());
+        clip.sounds.cues.clear();
+        clip.parts[0].start = 1.0;
+        let out = folder.join("cut.wav");
+        mix(&clip, &library, &source, &out, &Censor::none()).unwrap();
+        let samples = samples_of(&out);
+        // 4 + 5 seconds kept.
+        assert!(
+            (samples.len() as f64 / 48000.0 - 9.0).abs() < 0.01,
+            "{}",
+            samples.len()
+        );
+        // The tone at this level changes by about 330 * 2 pi / 48000 of its height from one sample to the next; the join is at 4 seconds.
+        let height = samples.iter().map(|s| i32::from(*s).abs()).max().unwrap();
+        let steepest = |from: f64, to: f64| {
+            samples[(from * 48000.0) as usize..(to * 48000.0) as usize]
+                .windows(2)
+                .map(|w| (i32::from(w[1]) - i32::from(w[0])).abs())
+                .max()
+                .unwrap()
+        };
+        let (around, elsewhere) = (steepest(3.9, 4.1), steepest(1.0, 3.0));
+        assert!(
+            around as f64 <= elsewhere as f64 * 1.15 + 2.0,
+            "a click at the join: {around} against {elsewhere} (height {height})"
+        );
+    }
+
+    #[test]
+    fn the_sounds_an_effect_brings_play_even_with_the_sounds_off() {
+        let folder = scratch("sounds-effect-cue");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        let (mut clip, library) = (clip(), Library::starter().unwrap());
+        clip.sounds.on = false;
+        clip.sounds.cues.clear();
+        clip.parts[0].start = 1.0;
+        clip.add_effect(
+            crate::clips::Effect::new(crate::clips::EffectKind::Whip, 2.0, 2.4)
+                .with("sfx", serde_json::json!("whoosh")),
+        )
+        .unwrap();
+        let mixed = mix_for_export(
+            &clip,
+            &library,
+            &source,
+            &folder.join("e.wav"),
+            &Censor::none(),
+        )
+        .unwrap();
+        assert_eq!(mixed.sounds, 1);
     }
 
     #[test]

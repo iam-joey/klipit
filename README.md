@@ -32,6 +32,7 @@ cargo build --release
 ./target/release/clipkit layouts <link or file>      # crops, safe zones and zooms in each clip file (after clips)
 ./target/release/clipkit captions <link or file>     # caption pictures and times for each clip (after layouts)
 ./target/release/clipkit sounds <link or file>       # plan each clip's sound effects (after clips); --mix <folder> writes tracks to listen to
+./target/release/clipkit effects <link, file or video folder> <clip> add zoom 12.3 13.1   # effects on a clip (after clips; off until added): zoom push_in shake flash whip emphasis sticker progress_bar look; also cut, list, remove, undo, apply <file.json>
 ./target/release/clipkit export <link or file>       # the finished MP4 of each clip, best first (after captions); --mode preview|final, --size 720|1080|2160, --out <folder>
 ./target/release/clipkit make <link or file>         # everything above in order, from a link to finished clips; carries on from where it stopped
 ./target/release/clipkit keys set deepgram           # save your own cloud speech key
@@ -142,6 +143,21 @@ video costs no model calls), layouts are planned only for clips that have none, 
 text or layout changed, and the export renders only the clips that changed. Stop it at any point (Ctrl-C) and run it again:
 it carries on from where it was. It takes the options of the phases it runs (`--type`, `--model`, `--instruction`, `--count`,
 `--layout`, `--style`, `--mode`, `--out`, `--sounds` to turn the sounds on, `--clip`, `--force`).
+
+**Effects.** A clip file can carry a list of effects (`clips/effects.rs`): `{kind, start, end, strength, params, source}`, with
+times in seconds of the source video like everything else in the file, so cutting something out moves them along with the
+words and sounds. A clip with none is written and rendered exactly as before. They are off until someone adds one:
+`clipkit effects <video> <clip> add zoom 12.3 13.1` (seconds into the clip; `--source` for the source video's seconds),
+`add flash 20`, `add sticker 8 --set emoji=fire --sfx pop`, `add progress_bar`, `look warm|cool|punchy|bw|film`,
+`cut 12.4 12.9`, `list`, `remove 2`, `undo`, `apply effects.json`. Each change is one edit with a step on the clip file
+(`ClipFile::add_effect`, `remove_effect`, `replace_effects`, `replace_effects_from(Auto, ..)`, `set_look`, `cut_range`), so it
+can be undone and a future editor calls the same functions. A cut is not in the list: it changes the kept parts and the
+cuts between them (its reason, `hand` or `pause`, says who made it). Zoom, push-in, shake and whip are `perspective`
+filters, a flash is `eq`, a look is a chain of YUV filters (`lutyuv`, `eq`, `vignette`), the progress bar is an
+overlay, each on only for its own stretch, in the same single ffmpeg pass (`export/effects.rs`; the numbers and the looks are
+in `export/settings.json`). Emphasis (a word pops and takes a colour) and stickers (Twemoji pictures, CC BY 4.0, in
+`packages/captions/stickers`, see its `NOTICE`) are drawn by the captions library from the same list. A sound hook (`sfx`
+setting, a name from the sound library) plays with the effect through the sound mix whether or not the clip's sounds are on.
 
 **Export sizes.** `--size 720` (720 x 1280), `--size 1080` (1080 x 1920, the default) or `--size 2160` (2160 x 3840, "4K"), on
 `export` and `make`. A video offers only the sizes its picture can fill, judged by the shorter side of its picture with a

@@ -201,6 +201,14 @@ fn extras_fault(clip: &ClipFile) -> Option<String> {
     {
         return Some("a zoom is not a positive amount, or is outside the video".into());
     }
+    if let Some(reason) = clip
+        .effects
+        .iter()
+        .find_map(|effect| effect.fault(clip.video.duration))
+        .or_else(|| super::effects::list_fault(&clip.effects))
+    {
+        return Some(format!("an effect is not right: {reason}"));
+    }
     if clip
         .sounds
         .cues

@@ -121,7 +121,12 @@ pub struct Made {
 /// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
 /// are planned after it and change the clip file, which must not make the captions be drawn again.
 fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: u32) -> String {
-    let whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
+    let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
+    // Emphasis and stickers are drawn with the captions; a clip without them is drawn from what it always was.
+    let drawn = clip.caption_effects();
+    if !drawn.is_empty() {
+        whole["effects"] = json!(drawn);
+    }
     format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
 }
 

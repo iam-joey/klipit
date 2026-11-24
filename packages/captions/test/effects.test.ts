@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createScene, Problem, stickerNames } from '../src/index.ts';
+import { peakOf, popScale, stickerLook } from '../src/effects.ts';
+import { loadStickers } from '../src/node.ts';
+import { canvas, changed, fixture, inkBox, styles } from './helpers.ts';
+
+const FRAME = 1 / 30;
+
+/** A podcast clip with an effect added; times are seconds of the source video, as the clip file keeps them. */
+const withEffect = (effect: { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown> }) =>
+  changed(fixture('podcast'), (copy) => {
+    copy.effects = [effect];
+  });
+
+test('a clip with no effects is drawn exactly as before: the same stretches, the same keys', () => {
+  const clip = fixture('podcast');
+  const plain = createScene(clip, styles).changes();
+  const none = createScene(changed(clip, (copy) => { copy.effects = []; }), styles).changes();
+  assert.deepEqual(none, plain);
+  // Effects that are the render's, not the captions', change nothing here.
+  const zoomed = createScene(withEffect({ kind: 'zoom', start: clip.kept[0]!.start + 1, end: clip.kept[0]!.start + 2 }), styles).changes();
+  assert.deepEqual(zoomed, plain);
+});
+
+test('the pop of an emphasised word jumps up fast, eases back and stays a little big', () => {
+  assert.equal(popScale(1.3, -0.1), 1);
+  assert.equal(popScale(1.3, 0), 1);
+  assert.ok(Math.abs(popScale(1.3, 0.07) - 1.3) < 1e-9);
+  assert.ok(popScale(1.3, 0.03) > 1.15 && popScale(1.3, 0.03) < 1.3, 'most of the way up in under half the rise');
+  const late = popScale(1.3, 2);
+  assert.ok(Math.abs(late - 1.12) < 1e-9, `${late}`);
+  for (let t = 0.07; t < 0.22; t += 0.01) assert.ok(popScale(1.3, t + 0.01) <= popScale(1.3, t) + 1e-9, 'it only comes back down');
+  assert.equal(peakOf({ kind: 'emphasis', start: 0, end: 1 }), 1.25);
+  assert.equal(peakOf({ kind: 'emphasis', start: 0, end: 1, params: { scale: 1.5 } }), 1.5);
+});
+
+test('words said inside an emphasis pop in a colour and on the frames of the pop only; other words and groups are untouched', () => {
+  const clip = fixture('podcast');
+  const plain = createScene(clip, styles);
+  const word = clip.words.find((w) => w.start > clip.kept[0]!.start + 1)!;
+  const marked = createScene(withEffect({ kind: 'emphasis', start: word.start - 0.01, end: word.end + 0.01, params: { colour: '#ff0066' } }), styles);
+  const before = marked.changes();
+  const base = plain.changes();
+  assert.ok(before.length > base.length, 'the pop needs a few pictures of its own');
+  assert.ok(before.length < base.length + 12, `only a few: ${before.length - base.length}`);
+  // The words before the pop are as they were.
+  assert.equal(before[0]!.key, base[0]!.key);
+  // At the end of the clip nothing differs.
+  assert.equal(before.at(-1)!.key, base.at(-1)!.key);
+  // Drawn: the pop is bigger than the settled word, and the colour is the effect's.
+  const at = marked.shown.find((s) => s.kind === 'caption' && s.words.some((w) => w.toLowerCase().startsWith(word.text.toLowerCase().replace(/\W/g, '').slice(0, 3))))!;
+  const t0 = (at.start + at.end) / 2;
+  const settled = canvas();
+  marked.draw(settled.ctx, t0 + 0.2);
+  const pop = canvas();
+  const popAt = marked.changes().find((c) => c.key.includes('#ff0066') && c.key !== marked.keyAt(t0 + 0.4))!;
+  marked.draw(pop.ctx, popAt.start);
+  assert.ok(inkBox(pop.ctx)!.x1 > 0 && inkBox(settled.ctx)!.x1 > 0);
+});
+
+test('an emphasis can be given its own size; a bigger one draws a bigger word', () => {
+  const clip = fixture('podcast');
+  const word = clip.words.find((w) => w.start > clip.kept[0]!.start + 1)!;
+  const draw = (scale: number) => {
+    const scene = createScene(withEffect({ kind: 'emphasis', start: word.start - 0.01, end: word.end + 0.01, params: { scale } }), styles);
+    const when = scene.changes().filter((c) => c.key.includes('|') && /\d\.\d+#/.test(c.key));
+    const c = canvas();
+    scene.draw(c.ctx, when[0]!.start + 0.05);
+    return inkBox(c.ctx)!;
+  };
+  const small = draw(1.05);
+  const big = draw(1.6);
+  assert.ok(big.y1 - big.y0 > small.y1 - small.y0, `${JSON.stringify(big)} against ${JSON.stringify(small)}`);
+});
+
+test('a sticker pops up over the captions, wobbles upright, holds, and goes', async () => {
+  const clip = fixture('podcast');
+  // After the hook title has gone, so that only the captions and the sticker are on screen.
+  const start = clip.kept[0]!.start + 4.5;
+  const art = await loadStickers(['fire']);
+  const scene = createScene(withEffect({ kind: 'sticker', start, end: start + 1.4, params: { emoji: 'fire' } }), styles, { stickers: art });
+  const stickers = scene.shown.filter((s) => s.kind === 'sticker');
+  assert.equal(stickers.length, 1);
+  assert.ok(Math.abs(stickers[0]!.start - 4.5) < FRAME && Math.abs(stickers[0]!.end - 5.9) < FRAME);
+  // Nothing before it and nothing after it that was not there already.
+  const bare = createScene(clip, styles);
+  const same = (t: number) => scene.keyAt(t) === bare.keyAt(t);
+  assert.ok(same(4.0) && same(6.1));
+  assert.ok(!same(4.6) && !same(5.4));
+  // Fully grown it is a 260 pixel picture just over the captions zone, in the middle: look at the rows between the title and the captions.
+  const between = (ctx: ReturnType<typeof canvas>['ctx'], from: number, to: number) => {
+    const { data } = ctx.getImageData(0, from, 1080, to - from);
+    let box: { x0: number; x1: number; y0: number; y1: number } | null = null;
+    for (let y = 0; y < to - from; y++) {
+      for (let x = 0; x < 1080; x++) {
+        if (data[(y * 1080 + x) * 4 + 3]! <= 40) continue;
+        box = box ? { x0: Math.min(box.x0, x), x1: Math.max(box.x1, x + 1), y0: Math.min(box.y0, y + from), y1: Math.max(box.y1, y + from + 1) } : { x0: x, x1: x + 1, y0: y + from, y1: y + from + 1 };
+      }
+    }
+    return box;
+  };
+  const captions = stickers[0]!.zone;
+  const drawn = canvas();
+  scene.draw(drawn.ctx, 5.4);
+  const held = between(drawn.ctx, 700, captions.y)!;
+  assert.ok(held.x1 - held.x0 > 200 && held.x1 - held.x0 < 300, JSON.stringify(held));
+  assert.ok(Math.abs((held.x0 + held.x1) / 2 - 540) < 20 && held.y1 <= captions.y, JSON.stringify(held));
+  assert.equal(between(canvas().ctx, 700, captions.y), null);
+  // It can be put where the effect says.
+  const placed = createScene(changed(clip, (copy) => { copy.effects = [{ kind: 'sticker', start, end: start + 1.4, params: { emoji: 'fire', at: [0.25, 0.5], size: 0.1 } }]; }), styles, { stickers: art });
+  const moved = canvas();
+  placed.draw(moved.ctx, 5.4);
+  const small = between(moved.ctx, 700, captions.y)!;
+  assert.ok(Math.abs((small.x0 + small.x1) / 2 - 270) < 15 && Math.abs((small.y0 + small.y1) / 2 - 960) < 15 && small.x1 - small.x0 < 120, JSON.stringify(small));
+  // The pop-up is small at first and overshoots.
+  assert.ok(stickerLook(0.02, 1.4).scale < 0.4);
+  assert.ok(Math.max(...[0.1, 0.15, 0.2].map((t) => stickerLook(t, 1.4).scale)) > 1.02);
+  assert.equal(stickerLook(0.8, 1.4).scale, 1);
+  assert.ok(stickerLook(1.399, 1.4).scale < 0.05);
+});
+
+test('a sticker that does not exist is a plain problem that names the ones that do', async () => {
+  const clip = withEffect({ kind: 'sticker', start: 11, end: 12, params: { emoji: 'dragon' } });
+  assert.deepEqual(stickerNames(clip), ['dragon']);
+  await assert.rejects(loadStickers(['dragon']), (error: unknown) => error instanceof Problem && /dragon/.test(error.message) && /fire/.test(error.fix ?? ''));
+  assert.throws(() => createScene(clip, styles), (error: unknown) => error instanceof Problem && error.code === 'bad_input');
+});

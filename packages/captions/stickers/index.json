@@ -1,0 +1,74 @@
+{
+ "clap": {
+  "file": "clap.svg",
+  "emoji": "1f44f"
+ },
+ "crying": {
+  "file": "crying.svg",
+  "emoji": "1f62d"
+ },
+ "exclamation": {
+  "file": "exclamation.svg",
+  "emoji": "2757"
+ },
+ "eyes": {
+  "file": "eyes.svg",
+  "emoji": "1f440"
+ },
+ "fire": {
+  "file": "fire.svg",
+  "emoji": "1f525"
+ },
+ "heart": {
+  "file": "heart.svg",
+  "emoji": "2764"
+ },
+ "hundred": {
+  "file": "hundred.svg",
+  "emoji": "1f4af"
+ },
+ "laughing": {
+  "file": "laughing.svg",
+  "emoji": "1f602"
+ },
+ "mindblown": {
+  "file": "mindblown.svg",
+  "emoji": "1f92f"
+ },
+ "money": {
+  "file": "money.svg",
+  "emoji": "1f4b0"
+ },
+ "question": {
+  "file": "question.svg",
+  "emoji": "2753"
+ },
+ "raised-hands": {
+  "file": "raised-hands.svg",
+  "emoji": "1f64c"
+ },
+ "rocket": {
+  "file": "rocket.svg",
+  "emoji": "1f680"
+ },
+ "shocked": {
+  "file": "shocked.svg",
+  "emoji": "1f631"
+ },
+ "skull": {
+  "file": "skull.svg",
+  "emoji": "1f480"
+ },
+ "surprised": {
+  "file": "surprised.svg",
+  "emoji": "1f62e"
+ },
+ "thinking": {
+  "file": "thinking.svg",
+  "emoji": "1f914"
+ },
+ "zap": {
+  "file": "zap.svg",
+  "emoji": "26a1"
+ }
+}

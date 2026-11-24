@@ -12,6 +12,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use super::effects;
 use super::settings::Settings;
 use super::size::Size;
 use super::source::{frame_spans, total_frames, Colour, FrameSpan, Picture};
@@ -101,7 +102,7 @@ fn bad_layout(clip: &ClipFile, layout: &str) -> Problem {
 }
 
 /// The part that shows the moment `at` of the source video.
-fn part_at(parts: &[Part], at: f64) -> usize {
+pub(super) fn part_at(parts: &[Part], at: f64) -> usize {
     parts
         .iter()
         .rposition(|part| part.start <= at + 1e-6)
@@ -175,7 +176,7 @@ fn pixels(rect: Rect, (sx, sy): (f64, f64), picture: &Picture) -> (u32, u32, u32
 
 /// Where a piece goes on the frame of `size`, on even numbers. The planned place is on the 1080 frame; its edges are what is
 /// scaled, so that pieces that touch there touch here.
-fn placement(
+pub(super) fn placement(
     clip: &ClipFile,
     layout: &str,
     piece: &str,
@@ -481,18 +482,35 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         graph.extend(draw(n, stretch, wanted, settings)?);
     }
     let joined: String = (0..count).map(|n| format!("[s{n}]")).collect();
+    let fx = effects::build(
+        clip,
+        &effects::Clock::new(&spans, fps),
+        effects::Frame {
+            size: wanted.size,
+            fps,
+        },
+        &settings.effects,
+        matrix(&picture.colour),
+    );
+    // The progress bar goes over the captions, so it comes last.
+    let finished = if fx.bar.is_some() { "plain" } else { "vout" };
     let joined_into = if wanted.captions.is_some() {
         "base"
     } else {
-        "vout"
+        finished
     };
     let join = if count == 1 {
         String::new()
     } else {
         format!("concat=n={count}:v=1:a=0,")
     };
+    let effects_chain = if fx.chain.is_empty() {
+        String::new()
+    } else {
+        format!(",{},format=yuv420p", fx.chain)
+    };
     graph.push(format!(
-        "{joined}{join}fps={},format=yuv420p[{joined_into}]",
+        "{joined}{join}fps={},format=yuv420p{effects_chain}[{joined_into}]",
         picture.fps_text()
     ));
     let mut listing = None;
@@ -505,10 +523,15 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             format!("format=gbrap,premultiply=inplace=1,scale={}:{}:flags=lanczos,unpremultiply=inplace=1,", wanted.size.width(), wanted.size.height())
         };
         graph.push(format!("[1:v]fps={},{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
-        graph.push(
-            "[base][cap]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[vout]".into(),
-        );
+        graph.push(format!(
+            "[base][cap]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[{finished}]"
+        ));
         listing = Some(caption_listing(folder, list)?);
+    }
+    if let Some(bar) = &fx.bar {
+        graph.push(format!("[{finished}]{}[track]", bar.track));
+        graph.push(bar.source.clone());
+        graph.push(format!("[track][bar]{},format=yuv420p[vout]", bar.overlay));
     }
 
     let mut args: Vec<String> = [

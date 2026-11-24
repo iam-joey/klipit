@@ -6,6 +6,7 @@ pub mod captions;
 pub mod clips;
 pub mod costs;
 pub mod download;
+pub mod effects;
 pub mod eta;
 pub mod export;
 pub mod guess;

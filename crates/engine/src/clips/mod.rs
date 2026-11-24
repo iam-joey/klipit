@@ -15,6 +15,7 @@
 mod check;
 pub mod cleanup;
 mod edit;
+mod effects;
 pub mod prototype;
 mod settings;
 mod swears;
@@ -35,6 +36,7 @@ use crate::problem::{Code, Problem};
 use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::check;
 pub use edit::{Change, Session, Step};
+pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
 pub use settings::{Cleanup, Rules};
 pub use swears::{Censor, Cover, SwearMode};
 pub use timeline::Timeline;
@@ -342,6 +344,9 @@ pub struct ClipFile {
     pub layout_settings: BTreeMap<String, BTreeMap<String, Value>>,
     pub captions: Captions,
     pub zooms: Vec<Zoom>,
+    /// What makes the clip look edited (zooms, shakes, flashes, stickers, a colour look): none until someone asks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
     pub sounds: Sounds,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scorecard: Option<Scorecard>,
@@ -496,6 +501,7 @@ pub fn from_pick(
             swears: SwearMode::Show,
         },
         zooms: Vec::new(),
+        effects: Vec::new(),
         sounds: Sounds {
             on: false,
             volume: 1.0,

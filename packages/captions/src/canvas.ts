@@ -24,6 +24,9 @@ export interface Canvas2D {
   restore(): void;
   translate(x: number, y: number): void;
   scale(x: number, y: number): void;
+  rotate(angle: number): void;
+  /** A sticker picture: whatever the canvas takes as an image (a browser's Image, @napi-rs/canvas's Image). */
+  drawImage(image: any, x: number, y: number, width: number, height: number): void; // eslint-disable-line @typescript-eslint/no-explicit-any
   clearRect(x: number, y: number, width: number, height: number): void;
   fillText(text: string, x: number, y: number): void;
   strokeText(text: string, x: number, y: number): void;

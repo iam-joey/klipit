@@ -6,6 +6,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use clipkit_engine::captions;
 use clipkit_engine::clips;
+use clipkit_engine::effects;
 use clipkit_engine::export::{self, batch, Cancel, Size};
 use clipkit_engine::intake;
 use clipkit_engine::layouts;
@@ -164,6 +165,18 @@ enum Commands {
         #[arg(long, requires = "mix")]
         wav: bool,
     },
+    /// Put effects on a clip (zoom, push_in, shake, flash, whip, emphasis, sticker, progress_bar, look), cut a stretch out of it, take effects off or undo (after clips; captions are drawn again when an effect changes them). Effects are off until you add one. Times are seconds into the clip.
+    Effects {
+        /// A video link, the path of a video file, or the path of the video's work folder, with its clip files already made.
+        input: String,
+        /// The clip, as the start of its name (`all` for every clip, for list and clear).
+        clip: String,
+        /// The times are seconds of the source video, as the clip file keeps them, not seconds into the clip.
+        #[arg(long, global = true)]
+        source: bool,
+        #[command(subcommand)]
+        action: EffectsAction,
+    },
     /// Everything, from a video link or file to finished clips: fetch, transcript, moments, pick, clips, layouts, captions, sounds, export. A run that was stopped carries on from where it left off.
     Make {
         /// A video link, or the path of a video file.
@@ -250,6 +263,42 @@ enum Commands {
         #[arg(long, default_value_t = 600)]
         timeout: u64,
     },
+}
+
+#[derive(Subcommand)]
+enum EffectsAction {
+    /// Show the clip's effects, numbered.
+    List,
+    /// Add an effect: `add zoom 12.3 13.1`, `add flash 20`, `add sticker 8 --set emoji=fire`, `add progress_bar`.
+    Add {
+        /// zoom, push_in, shake, flash, whip, emphasis, sticker, progress_bar or look.
+        kind: String,
+        /// When it starts. A look or a progress bar without one is on the whole clip.
+        from: Option<String>,
+        /// When it ends; the kind's usual length after the start when not given.
+        to: Option<String>,
+        /// From 0.05 to 1: how much. 0.5 when not given.
+        #[arg(long)]
+        strength: Option<f64>,
+        /// A setting of the kind, as name=value (focus=[0.5,0.3], emoji=fire, name=warm, direction=right, colour=#ffe23d...). May be given more than once.
+        #[arg(long = "set")]
+        set: Vec<String>,
+        /// A sound from the sound library to play with it, such as whoosh or pop.
+        #[arg(long)]
+        sfx: Option<String>,
+    },
+    /// Take away the effect with this number, as `list` shows it.
+    Remove { number: usize },
+    /// Take away every effect.
+    Clear,
+    /// Give the whole clip a colour look: warm, cool, punchy, bw or film (`none` takes it away).
+    Look { name: String },
+    /// Cut a stretch out of the clip, the dead air for instance: everything after it moves up, with its captions, sounds and effects.
+    Cut { from: String, to: String },
+    /// Take back the last change made to the clip file.
+    Undo,
+    /// Replace every effect with those in a JSON file (a list of effects as the clip file keeps them, in seconds of the source video).
+    Apply { file: PathBuf },
 }
 
 /// What `export` and `make` both say about the finished videos.
@@ -425,6 +474,12 @@ fn run(command: Commands) -> Result<()> {
                 },
             )
         }
+        Commands::Effects {
+            input,
+            clip,
+            source,
+            action,
+        } => edit_effects(&input, &clip, source, action),
         Commands::Make {
             input,
             export,
@@ -1031,6 +1086,111 @@ fn draw_captions(
         done.len(),
         folder.join(captions::CAPTIONS_FOLDER).display()
     );
+    Ok(())
+}
+
+/// The work folder of the video `input` names: a link or file of one that was fetched, or the folder itself.
+fn video_folder(input: &str) -> Result<(PathBuf, intake::Manifest)> {
+    let path = std::path::Path::new(input);
+    if path.join("video.json").is_file() {
+        return Ok((path.to_path_buf(), intake::open(path)?));
+    }
+    intake::fetch(input, &mut |_| {})
+}
+
+fn edit_effects(input: &str, clip: &str, source_clock: bool, action: EffectsAction) -> Result<()> {
+    let (folder, manifest) = video_folder(input)?;
+    let params;
+    let times = |text: &str| parse_time(text);
+    let action = match &action {
+        EffectsAction::List => effects::Action::List,
+        EffectsAction::Add {
+            kind,
+            from,
+            to,
+            strength,
+            set,
+            sfx,
+        } => {
+            params = set
+                .iter()
+                .cloned()
+                .chain(sfx.iter().map(|name| format!("sfx={name}")))
+                .collect::<Vec<_>>();
+            effects::Action::Add(effects::Add {
+                kind,
+                from: from.as_deref().map(times).transpose()?,
+                to: to.as_deref().map(times).transpose()?,
+                strength: *strength,
+                params: &params,
+            })
+        }
+        EffectsAction::Remove { number } => effects::Action::Remove(*number),
+        EffectsAction::Clear => effects::Action::Clear,
+        EffectsAction::Look { name } => {
+            effects::Action::Look((name != "none").then_some(name.as_str()))
+        }
+        EffectsAction::Cut { from, to } => effects::Action::Cut {
+            from: times(from)?,
+            to: times(to)?,
+            reason: clips::CutReason::Hand,
+        },
+        EffectsAction::Undo => effects::Action::Undo,
+        EffectsAction::Apply { file } => effects::Action::Apply(file),
+    };
+    let options = effects::Options {
+        clip: (clip != "all").then_some(clip),
+        source_clock,
+    };
+    effects::run(
+        &paths::home(),
+        &folder,
+        &manifest,
+        &options,
+        &action,
+        &mut |done| {
+            println!(
+                "{:48} {:.1} s, {} effect{}{}",
+                done.id,
+                done.seconds,
+                done.effects.len(),
+                if done.effects.len() == 1 { "" } else { "s" },
+                if done.redrawn {
+                    ", captions drawn again"
+                } else {
+                    ""
+                }
+            );
+            for listed in &done.effects {
+                let effect = &listed.effect;
+                let at = match (listed.from, listed.to) {
+                    (Some(from), Some(to)) => format!("{from:6.2} - {to:6.2} s"),
+                    _ => "cut out".to_string(),
+                };
+                let params: Vec<String> = effect
+                    .params
+                    .iter()
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect();
+                println!(
+                    "    {:>2}. {at:17} {:12} strength {}{}{}",
+                    listed.number,
+                    effect.kind.name(),
+                    effect.strength,
+                    if params.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  {}", params.join(" "))
+                    },
+                    if effect.source == clips::EffectSource::Auto {
+                        "  (auto)"
+                    } else {
+                        ""
+                    }
+                );
+            }
+        },
+    )?;
     Ok(())
 }
 

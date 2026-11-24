@@ -1,0 +1,17 @@
+Sticker artwork
+===============
+
+The emoji pictures in this folder (*.svg) are Twemoji graphics.
+
+  Twemoji, copyright 2019 Twitter, Inc and other contributors,
+  copyright 2022-present Jason Sofonia and Justine De Caires (the "jdecked/twemoji" fork).
+  Graphics: Creative Commons Attribution 4.0 International (CC BY 4.0).
+  https://github.com/jdecked/twemoji  (version 15.1.0)
+  Licence text: LICENSE-CC-BY-4.0.txt in this folder.
+
+The files are used as they are, renamed (see index.json: each name is listed with the Unicode
+code point of the emoji it is). Apple Color Emoji and other system emoji are not used: they cannot be
+redistributed.
+
+CC BY 4.0 asks for credit where the pictures are shared. The app credits them in its Licences page
+(THIRD_PARTY_NOTICES.txt: "Sticker artwork"); an exported video does not carry a credit line.

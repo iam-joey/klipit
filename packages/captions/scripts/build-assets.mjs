@@ -5,6 +5,7 @@ import { join } from 'node:path';
 const root = join(import.meta.dirname, '..');
 mkdirSync(join(root, 'dist'), { recursive: true });
 cpSync(join(root, 'fonts'), join(root, 'dist/fonts'), { recursive: true, filter: (from) => !from.includes('licences') });
+cpSync(join(root, 'stickers'), join(root, 'dist/stickers'), { recursive: true });
 const styles = readdirSync(join(root, 'styles'))
   .filter((file) => file.endsWith('.json'))
   .sort()

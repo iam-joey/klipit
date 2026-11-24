@@ -23,6 +23,15 @@ export interface Part {
   speaker?: string;
 }
 
+/** Something that makes the clip look edited (`crates/engine/src/clips/effects.rs`). Times are seconds of the source video. */
+export interface Effect {
+  kind: string;
+  start: number;
+  end: number;
+  strength?: number;
+  params?: Record<string, unknown>;
+}
+
 export interface Zones {
   title: Rect;
   captions: Rect;
@@ -36,6 +45,8 @@ export interface ClipFile {
   parts: Part[];
   layout_settings: Record<string, { safe_zones?: Zones } | undefined>;
   captions: { style: string; keywords: string[] };
+  /** Only the emphasis and sticker effects are drawn here; the rest is the video's. */
+  effects?: Effect[];
 }
 
 /** The frame every layout is planned on. */
