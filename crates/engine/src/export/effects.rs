@@ -21,7 +21,7 @@ use super::plan::{part_at, placement};
 use super::settings::Effects;
 use super::size::Size;
 use super::source::FrameSpan;
-use crate::clips::{ClipFile, Effect, EffectKind};
+use crate::clips::{ClipFile, Effect, EffectKind, Timeline};
 
 /// The finished video's clock against the source video's: the kept parts as frames, laid end to end.
 pub struct Clock {
@@ -422,15 +422,17 @@ fn progress_bar(placed: &Placed, frame: Frame, fx: &Effects, matrix: &str) -> Ba
 
 /// The filters for the clip's effects. `matrix` is the colour matrix of the picture, for the progress bar's colour.
 pub fn build(clip: &ClipFile, clock: &Clock, frame: Frame, fx: &Effects, matrix: &str) -> Built {
+    let timeline = Timeline::new(clip);
     let placed: Vec<Placed> = clip
         .effects
         .iter()
+        // One that a cut took too much of is gone, as the effects list says; the others are clamped to what is kept by the clock.
+        .filter(|effect| timeline.clip_span(effect.start, effect.end).is_some())
         .map(|effect| Placed {
             effect,
             start: clock.at(effect.start),
             end: clock.at(effect.end),
         })
-        // One that was cut out altogether has nothing left to draw.
         .filter(|placed| placed.seconds() >= 0.5 / frame.fps)
         .collect();
     let mut chain: Vec<String> = Vec::new();
@@ -756,6 +758,22 @@ mod tests {
         // 11.0 is 0.64 in; 13.0 is where 12.62 ends, 0.52 + 0.32 + 0.64 = 1.48 in.
         assert!(
             out.chain.contains("between(t,0.6400,1.4800)"),
+            "{}",
+            out.chain
+        );
+        // One whose end is in a cut ends where the kept picture before the cut ends, when 0.3 seconds or more of it is left (here
+        // 12.0 to 12.64 is 0.64); with less (12.4 to 12.64) there is nothing worth drawing.
+        clip.effects.clear();
+        clip.add_effect(Effect::new(EffectKind::Look, 12.4, 14.0).with("name", json!("cool")))
+            .unwrap();
+        assert_eq!(build(&clip, &clock, frame(), &fx(), "bt709").chain, "");
+        clip.effects.clear();
+        clip.add_effect(Effect::new(EffectKind::Look, 12.0, 14.0).with("name", json!("cool")))
+            .unwrap();
+        let out = build(&clip, &clock, frame(), &fx(), "bt709");
+        // 12.0 is 0.84 in, and the end of that stretch is 0.84 + 0.64 = 1.48.
+        assert!(
+            out.chain.contains("between(t,0.8400,1.4800)"),
             "{}",
             out.chain
         );

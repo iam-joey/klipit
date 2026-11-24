@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::clips::{self, Censor, ClipFile};
+use crate::intake::{fnv1a, VideoInfo};
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::process;
@@ -27,6 +29,8 @@ const DRAWN_FROM_FOLDER: &str = ".clips";
 pub const STYLES_FOLDER: &str = "caption-styles";
 /// The caption style that stood in until the styles were built: it is replaced by the kind of video's own.
 const PLACEHOLDER_STYLE: &str = "house";
+/// Inside a clip's folder: what its pictures were drawn from (see [`drawn_from`]).
+const DRAWN_FROM_FILE: &str = ".drawn-from";
 /// Drawing a long clip takes seconds; this is only for a program that hangs.
 const LIMIT: Duration = Duration::from_secs(600);
 
@@ -37,6 +41,32 @@ pub struct Options<'a> {
     pub style: Option<&'a str>,
     /// Frames per second of the picture the text goes over; the program's own when `None`.
     pub fps: Option<u32>,
+}
+
+/// The frame rate the captions of a video are drawn at: that of its picture.
+pub fn fps_of(info: &VideoInfo) -> u32 {
+    info.fps.round().max(1.0) as u32
+}
+
+/// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
+/// are planned after it and change the clip file, which must not make the captions be drawn again.
+fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> String {
+    let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
+    // Emphasis and stickers are drawn with the captions; a clip without them is drawn from what it always was.
+    let drawn = clip.caption_effects();
+    if !drawn.is_empty() {
+        whole["effects"] = json!(drawn);
+    }
+    format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
+}
+
+/// Whether the clip's caption pictures are there and were drawn from the clip as it is now (in `style`, at `fps`). Every drawing
+/// leaves its fingerprint, so a clip that changed since, in any way and by whatever made the change, is found out here.
+pub fn current(folder: &Path, clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> bool {
+    let at = folder.join(CAPTIONS_FOLDER).join(&clip.id);
+    at.join("list.json").is_file()
+        && std::fs::read_to_string(at.join(DRAWN_FROM_FILE))
+            .is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps))
 }
 
 /// What was drawn for one clip.
@@ -63,6 +93,7 @@ pub fn run(
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
     let mut inputs = Vec::new();
+    let mut prints = Vec::new();
     for file in files {
         let mut clip = clips::load(file)?;
         if let Some(layout) = unplanned(&clip) {
@@ -70,6 +101,10 @@ pub fn run(
         }
         replace_placeholder(file, &mut clip, options.content_type)?;
         inputs.push(write_view(home, folder, file, &clip)?);
+        prints.push((
+            clip.id.clone(),
+            drawn_from(&clip, options.style, options.fps),
+        ));
     }
     let missing = || {
         Problem::new(
@@ -123,6 +158,9 @@ pub fn run(
     if !output.success {
         // The program's own lines about where it failed are in the log already, under "program failed".
         return Err(failure(&output).into());
+    }
+    for (id, print) in prints {
+        paths::write_atomic(&out.join(id).join(DRAWN_FROM_FILE), &print)?;
     }
     tracing::info!(
         clips = done.len(),
@@ -207,14 +245,13 @@ fn failure(output: &process::Output) -> Problem {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::clips::tests::made;
     use crate::clips::SwearMode;
     use crate::process::scratch;
-    use serde_json::json;
 
-    fn planned() -> ClipFile {
+    pub(crate) fn planned() -> ClipFile {
         let mut clip = made();
         clip.parts[0].layout = "speaker_focus".into();
         let zone = json!({"x": 60, "y": 1400, "width": 960, "height": 300});
@@ -414,5 +451,52 @@ mod tests {
             stderr: "boom\n".into(),
         };
         assert_eq!(failure(&odd).code, Code::Unexpected);
+    }
+
+    #[test]
+    fn captions_are_drawn_again_only_when_what_they_are_drawn_from_changes() {
+        let mut clip = made();
+        let before = drawn_from(&clip, None, Some(25));
+        // Sounds are planned after the captions and rewrite the clip file; the captions do not care.
+        clip.sounds.on = true;
+        clip.scorecard = None;
+        assert_eq!(drawn_from(&clip, None, Some(25)), before);
+        assert_ne!(drawn_from(&clip, Some("glow"), Some(25)), before);
+        assert_ne!(drawn_from(&clip, None, Some(30)), before);
+        clip.hook.lines = vec!["Another title".into()];
+        assert_ne!(drawn_from(&clip, None, Some(25)), before);
+        // Emphasis and stickers are drawn with the captions, and only those: taking them off is a change too, back to what it was.
+        let mut effects = made();
+        effects
+            .add_effect(
+                clips::Effect::new(clips::EffectKind::Sticker, 11.0, 12.0)
+                    .with("emoji", json!("fire")),
+            )
+            .unwrap();
+        let stickered = drawn_from(&effects, None, Some(25));
+        assert_ne!(stickered, before);
+        effects
+            .add_effect(clips::Effect::new(clips::EffectKind::Zoom, 11.0, 12.0))
+            .unwrap();
+        assert_eq!(drawn_from(&effects, None, Some(25)), stickered);
+        effects.replace_effects(Vec::new()).unwrap();
+        assert_eq!(drawn_from(&effects, None, Some(25)), before);
+        // Starring the swears changes the pictures; the sound choices among the star modes do not.
+        let mut starred = made();
+        starred.captions.swears = SwearMode::Star;
+        assert_ne!(drawn_from(&starred, None, Some(25)), before);
+        starred.captions.swears = SwearMode::StarBleep;
+        assert_eq!(
+            drawn_from(&starred, None, Some(25)),
+            drawn_from(
+                &{
+                    let mut mute = made();
+                    mute.captions.swears = SwearMode::StarMute;
+                    mute
+                },
+                None,
+                Some(25)
+            )
+        );
     }
 }

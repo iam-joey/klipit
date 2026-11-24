@@ -16,6 +16,23 @@ test('the clip runs on its own clock: the kept parts end to end', () => {
   assert.equal(time.spanAt(17), -1);
 });
 
+test('a stretch that a cut runs into is clamped to what is kept, unless too little is left', () => {
+  const time = timeline([{ start: 10, end: 14 }, { start: 20, end: 26 }]);
+  const kept = (start: number, end: number, expected: [number, number] | null) => {
+    const span = time.keptSpan(start, end);
+    if (expected === null) return assert.equal(span, null, `${start} to ${end}`);
+    assert.ok(span && Math.abs(span.start - expected[0]) < 1e-9 && Math.abs(span.end - expected[1]) < 1e-9, `${start} to ${end}: ${JSON.stringify(span)}`);
+  };
+  kept(11, 13, [1, 3]);
+  kept(12, 22, [2, 6]); // across a cut it runs through
+  kept(12, 18, [2, 4]); // an end inside the cut ends where the picture before it ends
+  kept(16, 23, [4, 7]); // a start inside the cut starts where the picture after it starts
+  kept(13.8, 18, null); // 0.2 seconds are left: cut out
+  kept(15, 18, null); // cut out altogether
+  kept(11, 11.2, [1, 1.2]); // a short one that no cut touched stays
+  kept(25.8, 26.02, [9.8, 10]); // a hair past the end is not a cut
+});
+
 test('only the words inside the kept parts are captioned, with their fixes', () => {
   const clip = changed(fixture('podcast'), (copy) => {
     copy.kept = [{ start: 121.13, end: 130 }, { start: 135, end: 140 }];

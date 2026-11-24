@@ -435,10 +435,9 @@ fn export_one(
         .about(clip.id.clone())
         .into());
     }
-    let (from, (reach_from, reach_to)) =
-        (clip.kept[0].start, reach(clip, run.manifest.info.duration));
+    let (reach_from, reach_to) = reach(clip, run.manifest.info.duration);
     let found = part_for(folder, run.manifest, reach_from, reach_to, run.size.width())?;
-    let source_start = from - found.file_from;
+    let source_start = found.source_start;
     let censor = Censor::for_clip(run.home, clip)?;
     let print = fingerprint(run, clip, &censor, (&found.file, source_start), &captions)?;
     let finished = |status, report: Report, warning, mix_took, render_took| Exported {
@@ -550,6 +549,7 @@ fn export_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::export::Cancel;
     use crate::process::scratch;
 
     const FINAL: (Mode, Size) = (Mode::Final, Size::P1080);
@@ -679,5 +679,198 @@ mod tests {
             ),
             dir.join("Same (720p).mp4")
         );
+    }
+
+    fn ffmpeg_ok(args: &[&str]) -> bool {
+        crate::intake::media::tool("ffmpeg").is_ok_and(|ffmpeg| {
+            std::process::Command::new(ffmpeg)
+                .args(["-v", "error", "-y"])
+                .args(args)
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+    }
+
+    /// The average brightness (16 black to 235 white) of each frame of a video.
+    fn brightness(video: &Path) -> Vec<f64> {
+        let out = std::process::Command::new(crate::intake::media::tool("ffmpeg").unwrap())
+            .args(["-v", "error", "-i"])
+            .arg(video)
+            .args([
+                "-vf",
+                "scale=16:16:flags=area,format=gray",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        out.stdout
+            .chunks(256)
+            .map(|frame| frame.iter().map(|&p| f64::from(p)).sum::<f64>() / frame.len() as f64)
+            .collect()
+    }
+
+    /// A picture where a layout switch lands on a camera cut.
+    /// Before the cut the left half is lit and the first layout shows it, after it the right half is lit and the second layout shows
+    /// that: a frame in the wrong layout shows the dark half, so every frame of the clip must be bright.
+    #[test]
+    fn no_frame_is_blank_where_the_layout_switches_with_the_camera_cut() {
+        use crate::clips::{Part, Rect, Span};
+        use crate::intake::{Kind, Section, VideoInfo};
+        let (home, folder) = (scratch("export-switch-home"), scratch("export-switch"));
+        let (clips_folder, captions, sections) = (
+            folder.join(clips::CLIPS_FOLDER),
+            folder
+                .join(CAPTIONS_FOLDER)
+                .join("3-that-was-wild-honestly"),
+            folder.join("sections"),
+        );
+        for dir in [&clips_folder, &captions, &sections] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let path = |dir: &Path, name: &str| dir.join(name).to_str().unwrap().to_string();
+        // The camera cuts 13 seconds in.
+        let made_all = ffmpeg_ok(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=1920x1080:r=25:d=30,drawbox=x=0:y=0:w=960:h=1080:color=white:t=fill:enable='lt(t,13)',drawbox=x=960:y=0:w=960:h=1080:color=white:t=fill:enable='gte(t,13)'",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            &path(&sections, "s.mp4"),
+        ]) && ffmpeg_ok(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:duration=30",
+            "-c:a",
+            "aac",
+            &path(&folder, "audio.m4a"),
+        ]) && ffmpeg_ok(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black@0.0:s=1080x1920,format=rgba",
+            "-frames:v",
+            "1",
+            &path(&captions, "blank.png"),
+        ]);
+        if !made_all {
+            return;
+        }
+        std::fs::write(
+            captions.join("list.json"),
+            json!({"frames": [{"start": 0.0, "end": 6.0, "file": "blank.png"}]}).to_string(),
+        )
+        .unwrap();
+
+        let mut clip = crate::clips::tests::made();
+        clip.video.width = 1920;
+        clip.video.height = 1080;
+        // The clip starts between two frames, as a clip does.
+        clip.kept = vec![Span {
+            start: 10.003,
+            end: 16.003,
+        }];
+        clip.cuts.clear();
+        clip.words.clear();
+        let part = |start, x| Part {
+            start,
+            layout: "speaker_focus".into(),
+            crop: [
+                (
+                    "picture".to_string(),
+                    Rect {
+                        x,
+                        y: 0,
+                        width: 606,
+                        height: 1080,
+                    },
+                ),
+                (
+                    "focus".to_string(),
+                    Rect {
+                        x: x + 200,
+                        y: 200,
+                        width: 200,
+                        height: 300,
+                    },
+                ),
+            ]
+            .into(),
+            speaker: None,
+            picked: false,
+        };
+        clip.parts = vec![part(10.003, 100), part(13.0, 1100)];
+        let zone = json!({"x": 60, "y": 1400, "width": 960, "height": 300});
+        clip.layout_settings.insert(
+            "speaker_focus".into(),
+            serde_json::from_value(json!({
+                "placement": {"picture": {"x": 0, "y": 0, "width": 1080, "height": 1920}},
+                "safe_zones": {"title": zone, "captions": zone},
+            }))
+            .unwrap(),
+        );
+        clips::save(&clips_folder.join("3-that-was-wild-honestly.json"), &clip).unwrap();
+
+        let manifest = Manifest {
+            info: VideoInfo {
+                width: 1920,
+                height: 1080,
+                fps: 25.0,
+                duration: 30.0,
+                kind: Kind::Link,
+                ..crate::clips::tests::info()
+            },
+            audio: Some("audio.m4a".into()),
+            speech: "speech.wav".into(),
+            sections: vec![Section {
+                start: 0.0,
+                end: 30.0,
+                max_height: 1080,
+                min_height: 0,
+                file: "sections/s.mp4".into(),
+                source_start: 0.0,
+                match_score: 1.0,
+            }],
+        };
+        std::fs::write(
+            folder.join("video.json"),
+            serde_json::to_string(&manifest).unwrap(),
+        )
+        .unwrap();
+        let out = folder.join("out");
+        for mode in [Mode::Preview, Mode::Final] {
+            let done = run(
+                &home,
+                &folder,
+                &manifest,
+                &Options {
+                    mode,
+                    size: Some(Size::P720),
+                    out: Some(&out),
+                    clip: None,
+                    only: &[],
+                    force: true,
+                },
+                &Cancel::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert!(done[0].report.passed(), "{:?}", done[0].report.problems);
+            let lit = brightness(&done[0].file);
+            assert_eq!(lit.len(), 150);
+            // Frame 75 is the first of the second layout. Every frame shows a lit half, the ones at the switch above all.
+            let dim: Vec<(usize, f64)> = lit
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(_, light)| light < 200.0)
+                .collect();
+            assert!(dim.is_empty(), "{mode:?}: dark frames {dim:?}");
+        }
     }
 }

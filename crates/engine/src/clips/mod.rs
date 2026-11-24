@@ -676,7 +676,7 @@ pub(crate) mod tests {
     use crate::process::scratch;
     use crate::speech::Sentence;
 
-    pub(super) fn info() -> VideoInfo {
+    pub(crate) fn info() -> VideoInfo {
         VideoInfo {
             key: "youtube-test".into(),
             kind: Kind::Link,

@@ -66,7 +66,7 @@ pub struct Listed {
     /// Counted from 1, as `remove` takes it.
     pub number: usize,
     pub effect: Effect,
-    /// Where it is on the clip's clock; `None` when its stretch was cut out.
+    /// Where it is on the clip's clock, clamped to what is kept; `None` when its stretch was cut out (or too little of it is left).
     pub from: Option<f64>,
     pub to: Option<f64>,
 }
@@ -115,11 +115,14 @@ fn listing(clip: &ClipFile) -> Vec<Listed> {
     clip.effects
         .iter()
         .enumerate()
-        .map(|(index, effect)| Listed {
-            number: index + 1,
-            effect: effect.clone(),
-            from: timeline.clip_time(effect.start),
-            to: timeline.clip_time(effect.end),
+        .map(|(index, effect)| {
+            let span = timeline.clip_span(effect.start, effect.end);
+            Listed {
+                number: index + 1,
+                effect: effect.clone(),
+                from: span.map(|(from, _)| from),
+                to: span.map(|(_, to)| to),
+            }
         })
         .collect()
 }
@@ -201,6 +204,7 @@ pub fn run(
         Action::Apply(file) => Some(read_effects(file)?),
         _ => None,
     };
+    let fps = captions::fps_of(&manifest.info);
     let (mut done, mut stale) = (Vec::new(), Vec::new());
     for file in &files {
         let mut clip = clips::load(file)?;
@@ -246,13 +250,17 @@ pub fn run(
             );
         }
         // The pictures over the video come from the captions program, which draws emphasis and stickers and times every word by
-        // the kept parts. Drawn again only when they were drawn before: otherwise the pipeline draws them when it gets there.
+        // the kept parts. They are drawn again when they were drawn from a clip that is not this one, whatever made the difference
+        // (this edit, an undo, a clip file changed by hand): otherwise a later render would show what is no longer there. A clip
+        // whose captions were not drawn yet needs nothing: the pipeline draws them when it gets there.
         let drawn = folder
             .join(captions::CAPTIONS_FOLDER)
             .join(&clip.id)
             .join("list.json")
             .is_file();
-        if drawn && (clip.caption_effects() != before.caption_effects() || clip.kept != before.kept)
+        if drawn
+            && !matches!(action, Action::List)
+            && !captions::current(folder, &clip, None, Some(fps))
         {
             stale.push(file.clone());
         }
@@ -287,7 +295,7 @@ fn redraw(home: &Path, folder: &Path, manifest: &Manifest, files: &[PathBuf]) ->
     let options = captions::Options {
         content_type: &content_type,
         style: None,
-        fps: Some(manifest.info.fps.round().max(1.0) as u32),
+        fps: Some(captions::fps_of(&manifest.info)),
     };
     captions::run(home, folder, files, &options, &mut |_| {})?;
     Ok(true)
@@ -470,5 +478,157 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(Problem::of(&error).code, Code::BadInput);
+    }
+
+    const MARK: u64 = 999;
+
+    /// Puts a mark in the clip's caption list, so that a later drawing shows itself by taking it away.
+    fn mark(folder: &Path, clip: &ClipFile) {
+        let list = folder
+            .join(captions::CAPTIONS_FOLDER)
+            .join(&clip.id)
+            .join("list.json");
+        let mut value: Value = paths::read_json(&list).unwrap();
+        value["images"] = MARK.into();
+        std::fs::write(list, value.to_string()).unwrap();
+    }
+
+    /// Whether the clip's caption list still has the mark, and whether the pictures are current for the clip.
+    fn marked(folder: &Path, clip: &ClipFile) -> (bool, bool) {
+        let list: Value = paths::read_json(
+            &folder
+                .join(captions::CAPTIONS_FOLDER)
+                .join(&clip.id)
+                .join("list.json"),
+        )
+        .unwrap();
+        (
+            list["images"].as_u64() == Some(MARK),
+            captions::current(folder, clip, None, Some(25)),
+        )
+    }
+
+    #[test]
+    fn taking_emphasis_and_stickers_off_draws_the_captions_again_whatever_took_them_off() {
+        if crate::tools::find("node").is_none()
+            || !crate::tools::captions_dir().is_some_and(|dir| dir.join("node_modules").is_dir())
+        {
+            return;
+        }
+        let folder = crate::process::scratch("effects-redraw");
+        let home = folder.join("home");
+        std::fs::create_dir_all(folder.join(clips::CLIPS_FOLDER)).unwrap();
+        let file = folder.join(clips::CLIPS_FOLDER).join("1-test.json");
+        let plain = captions::tests::planned();
+        let mut with = plain.clone();
+        with.add_effect(Effect::new(EffectKind::Sticker, 11.0, 12.0).with("emoji", json!("fire")))
+            .unwrap();
+        let draw = |clip: &ClipFile| {
+            clips::save(&file, clip).unwrap();
+            captions::run(
+                &home,
+                &folder,
+                &[file.clone()],
+                &captions::Options {
+                    content_type: "podcast",
+                    style: None,
+                    fps: Some(25),
+                },
+                &mut |_| {},
+            )
+            .unwrap();
+            mark(&folder, clip);
+        };
+        let step = |action: Action| {
+            let done = run(
+                &home,
+                &folder,
+                &manifest(),
+                &Options {
+                    clip: Some("1-"),
+                    source_clock: true,
+                },
+                &action,
+                &mut |_| {},
+            )
+            .unwrap();
+            done[0].redrawn
+        };
+
+        // Every drawing says what it was drawn from.
+        draw(&plain);
+        assert_eq!(marked(&folder, &plain), (true, true));
+        assert!(!marked(&folder, &with).1);
+
+        // A sticker added: drawn again (the mark is gone, and the pictures are those of the clip with the sticker). Undone: again.
+        let sticker = ["emoji=fire".to_string()];
+        let add = Action::Add(Add {
+            kind: "sticker",
+            from: Some(11.0),
+            to: Some(12.0),
+            strength: None,
+            params: &sticker,
+        });
+        assert!(step(add));
+        let added = clips::load(&file).unwrap();
+        assert_eq!(added.effects, with.effects);
+        assert_eq!(marked(&folder, &added), (false, true));
+        mark(&folder, &added);
+        assert!(step(Action::Undo));
+        assert_eq!(marked(&folder, &plain), (false, true));
+
+        // Pictures of a clip with a sticker, and a clip file that has none any more (put back by hand, or by another program): clearing
+        // the effects, though there are none to clear, finds that the pictures are not the clip's and draws them again.
+        draw(&with);
+        clips::save(&file, &plain).unwrap();
+        assert_eq!(marked(&folder, &plain), (true, false));
+        assert!(step(Action::Clear));
+        assert_eq!(marked(&folder, &plain), (false, true));
+
+        // Looking at the effects changes nothing, and pictures that are current are left alone.
+        mark(&folder, &plain);
+        assert!(!step(Action::List) && !step(Action::Clear));
+        assert_eq!(marked(&folder, &plain), (true, true));
+    }
+
+    #[test]
+    fn an_effect_a_cut_ran_into_is_listed_clamped_to_what_is_kept_and_cut_out_when_too_little_is_left(
+    ) {
+        let folder = crate::process::scratch("effects-clamp");
+        std::fs::create_dir_all(folder.join(clips::CLIPS_FOLDER)).unwrap();
+        let file = folder.join(clips::CLIPS_FOLDER).join("1-test.json");
+        let mut clip = made();
+        // Kept 9.88-10.42, 10.88-12.62 and 14.88-16.12.
+        for (kind, start, end) in [
+            (EffectKind::Zoom, 11.0, 13.5),
+            (EffectKind::Look, 12.5, 14.0),
+            (EffectKind::Flash, 13.0, 14.5),
+            (EffectKind::Shake, 11.0, 11.4),
+        ] {
+            let effect = Effect::new(kind, start, end);
+            clip.add_effect(if kind == EffectKind::Look {
+                effect.with("name", json!("warm"))
+            } else {
+                effect
+            })
+            .unwrap();
+        }
+        clips::save(&file, &clip).unwrap();
+        let listed = listing(&clips::load(&file).unwrap());
+        let at = |kind: EffectKind| {
+            let found = listed.iter().find(|one| one.effect.kind == kind).unwrap();
+            (found.from, found.to)
+        };
+        let (from, to) = at(EffectKind::Zoom);
+        // The zoom ends where the picture before the cut ends (12.62 is 2.28 seconds into the clip), and is not "cut out".
+        assert!(
+            (from.unwrap() - 0.66).abs() < 1e-9 && (to.unwrap() - 2.28).abs() < 1e-9,
+            "{from:?} {to:?}"
+        );
+        // 0.12 seconds of the look is left, and nothing of the flash.
+        assert_eq!(at(EffectKind::Look), (None, None));
+        assert_eq!(at(EffectKind::Flash), (None, None));
+        // A short one that no cut touched stays.
+        assert!(at(EffectKind::Shake).0.is_some());
     }
 }

@@ -11,8 +11,8 @@ export interface Run {
   colour: string;
   /** Whether the glow of the block applies to this word. */
   glows: boolean;
-  /** Room to leave round the word, as a multiple of its width, for a word that grows (an emphasised one) so that it does not run into its neighbours. */
-  reserve?: number;
+  /** The most times its size the word is drawn at (an emphasised one grows to this and eases back): the room it needs is kept round it, from the first picture, so that it does not run into its neighbours. */
+  peak?: number;
 }
 
 /** How the whole block is dressed. */
@@ -53,6 +53,9 @@ export const reachOf = (look: Look): number => (look.outline?.width ?? 0) + (loo
 
 export const fontOf = (run: Pick<Run, 'font' | 'size'>): string => `${run.size}px "${run.font}"`;
 
+/** The room a word that grows to its `peak` needs beyond its own width: it grows about its middle, outline and all, so each side needs half of this. */
+const growth = (run: Run, width: number, look: Look): number => ((run.peak ?? 1) - 1) * (width + 2 * (look.outline?.width ?? 0));
+
 const spaces = new WeakMap<Canvas2D, Map<string, number>>();
 
 /** The width of a space in a run's font. */
@@ -70,13 +73,14 @@ function space(ctx: Canvas2D, run: Run): number {
 }
 
 /** The lines of a paragraph, broken at spaces so that none is wider than `maxWidth`. */
-function wrap(ctx: Canvas2D, line: Run[], maxWidth: number): Run[][] {
+function wrap(ctx: Canvas2D, line: Run[], look: Look, maxWidth: number): Run[][] {
   const lines: Run[][] = [];
   let current: Run[] = [];
   let width = 0;
   for (const run of line) {
     ctx.font = fontOf(run);
-    const advance = ctx.measureText(run.text).width * (run.reserve ?? 1);
+    const own = ctx.measureText(run.text).width;
+    const advance = own + growth(run, own, look);
     const gap = current.length ? space(ctx, current[current.length - 1]!) : 0;
     if (current.length && width + gap + advance > maxWidth) {
       lines.push(current);
@@ -100,7 +104,7 @@ export function layout(ctx: Canvas2D, paragraphs: Run[][], look: Look, maxWidth:
   const lines: Line[] = [];
   let index = 0;
   for (const paragraph of paragraphs) {
-    for (const runs of maxWidth === null ? [paragraph] : wrap(ctx, paragraph, maxWidth - 2 * padX)) {
+    for (const runs of maxWidth === null ? [paragraph] : wrap(ctx, paragraph, look, maxWidth - 2 * padX)) {
       let x = 0;
       let ascent = 0;
       let descent = 0;
@@ -109,7 +113,7 @@ export function layout(ctx: Canvas2D, paragraphs: Run[][], look: Look, maxWidth:
         ctx.font = fontOf(run);
         const measured = ctx.measureText(run.text);
         const advance = measured.width + (position < runs.length - 1 ? space(ctx, run) : 0);
-        const extra = ((run.reserve ?? 1) - 1) * measured.width;
+        const extra = growth(run, measured.width, look);
         placed.push({ run, x: x + extra / 2, index: index++, advance: advance + extra });
         x += advance + extra;
         ascent = Math.max(ascent, measured.fontBoundingBoxAscent);

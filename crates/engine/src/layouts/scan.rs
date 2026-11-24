@@ -127,7 +127,8 @@ pub struct Part {
     /// The time in the file that is `from` in the source video.
     pub file_from: f64,
     pub name: String,
-    source_start: f64,
+    /// The moment of the source video that plays at the file's time zero.
+    pub source_start: f64,
 }
 
 /// Finds the downloaded part of the video that holds `from` to `to`: the smallest one that is tall enough for a frame

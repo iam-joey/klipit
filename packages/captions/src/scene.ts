@@ -143,7 +143,7 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
         colour: special && style.keyword ? style.keyword.colour : (group.speaker && style.speakerColours?.[group.speaker]) || style.colour,
         glows: style.glow !== null && (style.glow.words === 'all' || special),
         // Room for the pop, so that the word jumps over its own space and not over the words round it.
-        reserve: stressed[index] ? 1 + (stressed[index]!.peak - 1) * 0.5 : undefined,
+        peak: stressed[index]?.peak,
       };
     });
     // A keyword on a line of its own splits the group into lines: its own, and those of the words around it.
@@ -225,9 +225,11 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
     const name = String(effect.params?.emoji ?? '');
     const art = stickers?.get(name);
     if (art === undefined) throw missingSticker(name, stickers?.keys() ?? []);
-    const start = snap(time.outTime(effect.start));
-    const end = snap(time.outTime(effect.end));
-    // One that was cut out of the clip altogether has nothing to show.
+    // One that was cut out of the clip has nothing to show; one a cut ran into is shown for what is kept.
+    const kept = time.keptSpan(effect.start, effect.end);
+    if (!kept) return [];
+    const start = snap(kept.start);
+    const end = snap(kept.end);
     if (end - start <= EPS) return [];
     const part = partAt(clip, effect.start);
     const zone = zonesOf(clip, part).captions;

@@ -120,9 +120,68 @@ test('a sticker pops up over the captions, wobbles upright, holds, and goes', as
   assert.ok(stickerLook(1.399, 1.4).scale < 0.05);
 });
 
+test('a sticker whose end is inside a cut is shown for the kept time that is left, and dropped when too little is', async () => {
+  const art = await loadStickers(['fire']);
+  const sticker = (start: number, end: number) =>
+    createScene(
+      changed(fixture('podcast'), (copy) => {
+        copy.kept = [{ start: 121.13, end: 130 }, { start: 135, end: 140 }];
+        copy.effects = [{ kind: 'sticker', start, end, params: { emoji: 'fire' } }];
+      }),
+      styles,
+      { stickers: art },
+    ).shown.filter((s) => s.kind === 'sticker');
+  // 128 to 133: the cut starts at 130, which is 8.87 seconds into the clip.
+  const clamped = sticker(128, 133);
+  assert.equal(clamped.length, 1);
+  assert.ok(Math.abs(clamped[0]!.start - 6.87) < FRAME && Math.abs(clamped[0]!.end - 8.87) < FRAME, JSON.stringify(clamped[0]));
+  // 129.8 to 133: 0.2 seconds are kept, which is not worth a sticker.
+  assert.equal(sticker(129.8, 133).length, 0);
+  assert.equal(sticker(131, 134).length, 0);
+});
+
 test('a sticker that does not exist is a plain problem that names the ones that do', async () => {
   const clip = withEffect({ kind: 'sticker', start: 11, end: 12, params: { emoji: 'dragon' } });
   assert.deepEqual(stickerNames(clip), ['dragon']);
   await assert.rejects(loadStickers(['dragon']), (error: unknown) => error instanceof Problem && /dragon/.test(error.message) && /fire/.test(error.fix ?? ''));
   assert.throws(() => createScene(clip, styles), (error: unknown) => error instanceof Problem && error.code === 'bad_input');
+});
+
+/** The columns of the picture that hold the pop's colour (#ff0066), and those that hold the light fill of the other words (white, in this style). */
+function columns(ctx: ReturnType<typeof canvas>['ctx'], rows: [number, number]) {
+  const { data } = ctx.getImageData(0, rows[0], 1080, rows[1] - rows[0]);
+  const pop = new Set<number>();
+  const other = new Set<number>();
+  for (let i = 0; i < data.length; i += 4) {
+    const [r, g, b, a] = [data[i]!, data[i + 1]!, data[i + 2]!, data[i + 3]!];
+    if (a < 250) continue;
+    const x = (i / 4) % 1080;
+    if (r > 235 && g < 40 && b > 80 && b < 125) pop.add(x);
+    else if (g > 150) other.add(x);
+  }
+  return { pop, other };
+}
+
+test('an emphasised word keeps its room on both sides through the whole pop: it never runs into the words round it', () => {
+  const clip = fixture('podcast');
+  const word = clip.words.find((w) => w.text === 'going')!;
+  const scene = createScene(withEffect({ kind: 'emphasis', start: word.start - 0.01, end: word.end + 0.01, params: { scale: 1.6, colour: '#ff0066' } }), styles);
+  const group = scene.shown.find((s) => s.kind === 'caption' && s.words.join(' ') === "I'm going to teach")!;
+  const rows: [number, number] = [group.zone.y, group.zone.y + group.zone.height];
+  let popped = 0;
+  for (let t = group.start; t < group.end; t += FRAME / 2) {
+    const drawn = canvas();
+    scene.draw(drawn.ctx, t);
+    const { pop, other } = columns(drawn.ctx, rows);
+    if (pop.size === 0) continue;
+    popped++;
+    const [left, right] = [Math.min(...pop), Math.max(...pop)];
+    // Not one pixel of another word's fill between the ends of the pop, and a clear gap either side of it.
+    const inside = [...other].filter((x) => x >= left && x <= right);
+    assert.equal(inside.length, 0, `t=${t.toFixed(3)}: ${inside.length} columns of other words inside the pop`);
+    const before = Math.max(-Infinity, ...[...other].filter((x) => x < left));
+    const after = Math.min(Infinity, ...[...other].filter((x) => x > right));
+    assert.ok(left - before >= 6 && after - right >= 6, `t=${t.toFixed(3)}: gaps ${left - before} and ${after - right}`);
+  }
+  assert.ok(popped > 10, 'the word was on screen coloured');
 });

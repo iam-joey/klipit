@@ -9,14 +9,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::Result;
-use serde_json::json;
 
 use crate::adjust;
 use crate::captions;
 use crate::clips::{self, Cleanup, ClipFile, SwearMode};
 use crate::export::batch::{self, Exported};
 use crate::export::{self, Cancel, Mode, Size};
-use crate::intake::{self, fnv1a};
+use crate::intake;
 use crate::layouts::{
     self,
     run::{clip_files, select_clips},
@@ -120,27 +119,6 @@ pub enum Event<'a> {
 pub struct Made {
     pub folder: PathBuf,
     pub exported: Vec<Exported>,
-}
-
-/// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
-/// are planned after it and change the clip file, which must not make the captions be drawn again.
-fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: u32) -> String {
-    let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
-    // Emphasis and stickers are drawn with the captions; a clip without them is drawn from what it always was.
-    let drawn = clip.caption_effects();
-    if !drawn.is_empty() {
-        whole["effects"] = json!(drawn);
-    }
-    format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
-}
-
-const DRAWN_FROM_FILE: &str = ".drawn-from";
-
-fn captions_are_current(folder: &Path, clip: &ClipFile, style: Option<&str>, fps: u32) -> bool {
-    let at = folder.join(captions::CAPTIONS_FOLDER).join(&clip.id);
-    at.join("list.json").is_file()
-        && std::fs::read_to_string(at.join(DRAWN_FROM_FILE))
-            .is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps))
 }
 
 /// How far phase 6 has got. The parts of the video come down (most of the wait) while the clips are planned as their parts arrive,
@@ -605,10 +583,10 @@ fn run_phases(
 
     // 7. captions: only the clips whose captions are missing or were drawn from something else.
     on_event(Event::Starting { number: 7 });
-    let fps = manifest.info.fps.round().max(1.0) as u32;
+    let fps = captions::fps_of(&manifest.info);
     let stale: Vec<PathBuf> = loaded
         .iter()
-        .filter(|(_, clip)| !captions_are_current(&folder, clip, options.style, fps))
+        .filter(|(_, clip)| !captions::current(&folder, clip, options.style, Some(fps)))
         .map(|(file, _)| file.clone())
         .collect();
     let drawn = stale.len();
@@ -630,16 +608,6 @@ fn run_phases(
                 "Adding captions: {done} of {drawn} clips done"
             )));
         })?;
-        for file in &stale {
-            let clip = clips::load(file)?;
-            paths::write_atomic(
-                &folder
-                    .join(captions::CAPTIONS_FOLDER)
-                    .join(&clip.id)
-                    .join(DRAWN_FROM_FILE),
-                &drawn_from(&clip, options.style, fps),
-            )?;
-        }
     }
     on_event(Event::Finished {
         number: 7,
@@ -709,38 +677,6 @@ fn run_phases(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clips::tests::made;
-
-    #[test]
-    fn captions_are_drawn_again_only_when_what_they_are_drawn_from_changes() {
-        let mut clip = made();
-        let before = drawn_from(&clip, None, 25);
-        // Sounds are planned after the captions and rewrite the clip file; the captions do not care.
-        clip.sounds.on = true;
-        clip.scorecard = None;
-        assert_eq!(drawn_from(&clip, None, 25), before);
-        assert_ne!(drawn_from(&clip, Some("glow"), 25), before);
-        assert_ne!(drawn_from(&clip, None, 30), before);
-        clip.hook.lines = vec!["Another title".into()];
-        assert_ne!(drawn_from(&clip, None, 25), before);
-        // Starring the swears changes the pictures; the sound choices among the star modes do not.
-        let mut starred = made();
-        starred.captions.swears = SwearMode::Star;
-        assert_ne!(drawn_from(&starred, None, 25), before);
-        starred.captions.swears = SwearMode::StarBleep;
-        assert_eq!(
-            drawn_from(&starred, None, 25),
-            drawn_from(
-                &{
-                    let mut mute = made();
-                    mute.captions.swears = SwearMode::StarMute;
-                    mute
-                },
-                None,
-                25
-            )
-        );
-    }
 
     #[test]
     fn the_layouts_phase_counts_the_download_and_the_planning_together_and_never_goes_back() {
