@@ -384,7 +384,12 @@ pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
     // A picture that cannot be taken must not hide the clips.
     let facecam = facecam_of(&folder, &video).unwrap_or(None);
     Ok(Results {
-        more_available: adjust::more_available(&folder),
+        // While clips are being made the ones not made yet are not "more": the count would only be wrong until they are.
+        more_available: if job.as_ref().is_some_and(|job| !job.state.is_finished()) {
+            0
+        } else {
+            adjust::more_available(&folder)
+        },
         sizes: sizes_of(&folder),
         facecam,
         export_folder: batch::default_folder(&video.title),
