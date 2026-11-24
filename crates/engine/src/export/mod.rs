@@ -397,6 +397,48 @@ mod tests {
     }
 
     #[test]
+    fn a_stretch_of_one_frame_keeps_its_frame_and_the_clip_keeps_every_frame_after_it() {
+        let folder = scratch("export-one-frame");
+        let Some((mut clip, video, sound, captions)) = set_up(&folder) else {
+            return;
+        };
+        let picture = probe(&video, 9.0).unwrap();
+        let zoom = |at, zoom| crate::clips::Zoom { at, zoom };
+        // A zoom that is on for a single frame, at the start of the second kept part (10.88 s, frame 47 of the picture), as a
+        // zoom that hides a cut is: `concat` counts a one-frame stretch as no time, so a frame was lost after it. And one
+        // for the last frame of the clip, which has no frame after it.
+        for (n, zooms) in [
+            vec![zoom(10.88, 1.12), zoom(10.915, 1.0)],
+            vec![zoom(16.085, 1.12)],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            clip.zooms = zooms;
+            let shown = plan::stretches(&clip, &source::frame_spans(&clip, &picture), 25.0);
+            assert!(shown.iter().any(|stretch| stretch.frames == 1), "{shown:?}");
+            let out = folder.join(format!("one-{n}.mp4"));
+            let made = render(
+                &folder.join("home"),
+                &Inputs {
+                    clip: &clip,
+                    picture: &picture,
+                    captions: Some(&captions),
+                    sound: &sound,
+                    out: &out,
+                    mode: Mode::Final,
+                    size: Size::P1080,
+                },
+                &Cancel::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert!(made.report.passed(), "{n}: {:?}", made.report.problems);
+            assert_eq!(made.report.frames, 88, "{n}");
+        }
+    }
+
+    #[test]
     fn every_effect_is_drawn_in_the_one_pass_and_the_render_still_passes_its_checks() {
         use crate::clips::{Effect, EffectKind::*};
         let folder = scratch("export-effects");

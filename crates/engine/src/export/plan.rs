@@ -471,16 +471,40 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             (0..count).map(|n| format!("[v{n}]")).collect::<String>()
         ));
     }
+    // The frames of the finished clip before the stretch being drawn, and where the stand-ins for one-frame stretches fall.
+    let mut before = 0;
+    let mut stand_ins: Vec<i64> = Vec::new();
     for (n, stretch) in shown.iter().enumerate() {
-        let (from, to) = (
-            reading.edge(stretch.first, fps),
-            reading.edge(stretch.first + stretch.frames, fps),
-        );
+        let from = reading.edge(stretch.first, fps);
+        // `concat` takes how long a stretch is from the spacing of its frames, so a stretch of one frame would have no length and the
+        // next would start on top of it, and `fps` would drop one of the two. Such a stretch is cut with the frame after it, which
+        // is half a frame later, and the pair is as long as one frame to `concat`; the stand-in is taken out again below.
+        let (to, set) = if stretch.frames == 1 {
+            stand_ins.push(before);
+            (reading.edge(stretch.first + 2, fps), "(PTS-STARTPTS)/2")
+        } else {
+            (
+                reading.edge(stretch.first + stretch.frames, fps),
+                "PTS-STARTPTS",
+            )
+        };
         graph.push(format!(
-            "[v{n}]trim=start={from:.6}:end={to:.6},setpts=PTS-STARTPTS[t{n}]"
+            "[v{n}]trim=start={from:.6}:end={to:.6},setpts={set}[t{n}]"
         ));
         graph.extend(draw(n, stretch, wanted, settings)?);
+        before += stretch.frames;
     }
+    // A stand-in is half a frame after its frame, a quarter of a frame from any frame that stays.
+    let stand_ins: String = stand_ins
+        .iter()
+        .map(|at| {
+            format!(
+                "select='not(between(t,{:.6},{:.6}))',",
+                (*at as f64 + 0.25) / fps,
+                (*at as f64 + 0.75) / fps
+            )
+        })
+        .collect();
     let joined: String = (0..count).map(|n| format!("[s{n}]")).collect();
     let fx = effects::build(
         clip,
@@ -510,7 +534,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         format!(",{},format=yuv420p", fx.chain)
     };
     graph.push(format!(
-        "{joined}{join}fps={},format=yuv420p{effects_chain}[{joined_into}]",
+        "{joined}{join}{stand_ins}fps={},format=yuv420p{effects_chain}[{joined_into}]",
         picture.fps_text()
     ));
     let mut listing = None;
@@ -742,6 +766,48 @@ mod tests {
             shown.iter().map(|stretch| stretch.frames).sum::<i64>(),
             total_frames(&spans)
         );
+    }
+
+    #[test]
+    fn a_stretch_of_one_frame_is_cut_with_the_frame_after_it_and_that_one_is_taken_out_again() {
+        let mut clip = planned();
+        // The second kept part starts at 10.88 s, which is frame 47 of the picture; the zoom is on for that frame only.
+        clip.zooms = vec![
+            Zoom {
+                at: 10.88,
+                zoom: 1.12,
+            },
+            Zoom {
+                at: 10.915,
+                zoom: 1.0,
+            },
+        ];
+        let (picture, spans) = (picture(), frame_spans(&clip, &picture()));
+        let shown = stretches(&clip, &spans, 25.0);
+        assert_eq!(
+            shown
+                .iter()
+                .map(|stretch| (stretch.first, stretch.frames))
+                .collect::<Vec<_>>(),
+            [(22, 13), (47, 1), (48, 43), (147, 31)]
+        );
+        let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&plan);
+        // The one frame and the next (40 ms), put half a frame apart; the 13 frames before it are 0.52 s and the stand-in is
+        // at 0.54 s, which is what the select takes out.
+        assert!(
+            graph.contains("trim=start=1.000000:end=1.080000,setpts=(PTS-STARTPTS)/2"),
+            "{graph}"
+        );
+        assert!(
+            graph
+                .contains("concat=n=4:v=1:a=0,select='not(between(t,0.530000,0.550000))',fps=25/1"),
+            "{graph}"
+        );
+        assert_eq!(plan.frames, 13 + 1 + 43 + 31);
+        // Without one, nothing is taken out.
+        let plain = build(&wanted(&planned(), &picture, Mode::Final), &settings()).unwrap();
+        assert!(!graph_of(&plain).contains("select="));
     }
 
     #[test]
