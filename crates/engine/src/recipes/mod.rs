@@ -521,6 +521,9 @@ mod tests {
             crop: BTreeMap::from([("picture".to_string(), clips::Rect { x: 0, y: 0, width: 1920, height: 1080 })]),
             speaker: None,
             picked: true,
+            faces: Vec::new(),
+            backdrop: None,
+            burned: Vec::new(),
         };
         let settings = BTreeMap::from([(
             layout.to_string(),

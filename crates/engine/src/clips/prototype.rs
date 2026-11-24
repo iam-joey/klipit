@@ -463,6 +463,9 @@ fn parts(
                 crop,
                 speaker,
                 picked: false,
+                faces: Vec::new(),
+                backdrop: None,
+                burned: Vec::new(),
             }
         })
         .collect()

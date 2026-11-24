@@ -20,11 +20,14 @@ pub struct Dropped {
     pub category: usize,
     /// Overlapping a better clip by more than half.
     pub overlap: usize,
+    /// Starting in the show's own cold open (a teaser at the start, said again later).
+    #[serde(default)]
+    pub cold_open: usize,
 }
 
 impl Dropped {
     pub fn total(&self) -> usize {
-        self.invalid + self.sponsor + self.length + self.category + self.overlap
+        self.invalid + self.sponsor + self.length + self.category + self.overlap + self.cold_open
     }
 }
 
@@ -851,7 +854,8 @@ mod tests {
                 sponsor: 1,
                 length: 1,
                 category: 1,
-                overlap: 0
+                overlap: 0,
+                cold_open: 0
             }
         );
     }

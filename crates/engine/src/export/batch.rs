@@ -819,6 +819,9 @@ mod tests {
             .into(),
             speaker: None,
             picked: false,
+            faces: Vec::new(),
+            backdrop: None,
+            burned: Vec::new(),
         };
         clip.parts = vec![part(10.003, 100), part(13.0, 1100)];
         let zone = json!({"x": 60, "y": 1400, "width": 960, "height": 300});

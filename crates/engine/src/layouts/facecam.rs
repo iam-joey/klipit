@@ -544,6 +544,8 @@ mod tests {
                 Sample {
                     t: index as f64,
                     faces: faces.into_iter().collect(),
+                    tone: String::new(),
+                    texts: None,
                 }
             })
             .collect()

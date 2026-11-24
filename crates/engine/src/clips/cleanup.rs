@@ -11,6 +11,10 @@ use crate::speech::{ms, Sentence, Transcript};
 
 /// A cut shorter than this many seconds is not worth making.
 const SHORTEST_CUT: f64 = 0.05;
+/// A lead-in ("so", "well") is dropped from the start only when this many seconds of silence separate it from the next word.
+/// Said straight into the next word, the two run together in the sound: a cut between them clips the start of the word or leaves
+/// the tail of the lead-in, and the clip opens on a fragment ("head to head against...") that the sentence start would have carried.
+const LEAD_IN_GAP: f64 = 0.15;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cleaned {
@@ -85,7 +89,10 @@ pub fn clean(
         .map(|&index| words[index].text.as_str())
         .collect();
     let lead = crate::picks::skip_lead_in(&rules.lead_in, &opening);
-    if lead > 0 && opening.len() - lead >= 2 {
+    if lead > 0
+        && opening.len() - lead >= 2
+        && words[spoken[lead]].start - words[spoken[lead - 1]].end >= LEAD_IN_GAP
+    {
         spoken.drain(..lead);
     }
     let (head, tail) = match (spoken.first(), spoken.last()) {
@@ -383,5 +390,31 @@ mod tests {
         ]);
         assert_eq!(spans(&clean(&short, 1, 1, 100.0, &rules()))[0].0, 4.88);
         assert_eq!(spans(&clean(&short, 2, 2, 100.0, &rules()))[0].0, 5.9);
+    }
+
+    #[test]
+    fn a_lead_in_said_straight_into_the_next_word_is_kept_so_that_no_word_is_clipped() {
+        // "So head to head...": "so" ends where "head" starts, so there is no silence to cut in.
+        let run_together = talk(&[
+            &[("Walking.", 1.0, 2.0)],
+            &[
+                ("So", 2.4, 2.7),
+                ("head", 2.7, 3.0),
+                ("to", 3.0, 3.2),
+                ("head", 3.2, 3.5),
+            ],
+        ]);
+        let cleaned = clean(&run_together, 2, 2, 100.0, &rules());
+        // The clip starts where the sentence does, with the margin (or half the gap to the sentence before).
+        assert!(spans(&cleaned)[0].0 <= 2.4 - 0.06);
+        // With a pause after "so" the lead-in goes, and the cut keeps clear of the word.
+        let paused = talk(&[&[
+            ("So", 2.4, 2.7),
+            ("head", 3.0, 3.3),
+            ("to", 3.3, 3.5),
+            ("head", 3.5, 3.8),
+        ]]);
+        let start = spans(&clean(&paused, 1, 1, 100.0, &rules()))[0].0;
+        assert!(start >= 2.7 && start <= 3.0 - 0.1, "{start}");
     }
 }

@@ -699,6 +699,8 @@ mod tests {
                 Sample {
                     t,
                     faces: vec![face],
+                    tone: String::new(),
+                    texts: None,
                 }
             })
             .collect();

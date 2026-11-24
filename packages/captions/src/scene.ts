@@ -5,6 +5,7 @@ import type { Canvas2D } from './canvas.ts';
 import { CANVAS, type ClipFile, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
+import { backdropBehind, guard } from './contrast.ts';
 import { captionZone } from './position.ts';
 import { Problem } from './problem.ts';
 import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
@@ -49,6 +50,8 @@ export interface Scene {
 
 /** Floating point noise in times that sit on the frame grid. */
 const EPS = 1e-6;
+/** The height of the strip of the picture a line of captions is read over, round the middle of its zone. */
+const LINE = 120;
 
 /** How a thing looks at one moment: its scale (the pop) and, for each word, 0 hidden, 1 coming in, 2 there. */
 interface View {
@@ -126,13 +129,29 @@ interface Mark {
   colour: string;
 }
 
+/**
+ * The look of a group's text: the style's, with a dark outline added when a colour of the text is close in lightness to the picture
+ * behind it (a style with a box of its own is left, the box is the contrast).
+ */
+function readable(clip: ClipFile, group: Group, zone: Rect, style: CaptionStyle, runs: block.Run[]): block.Look {
+  const look = lookOf(style);
+  if (style.box || group.words.length === 0) return look;
+  const middle = zone.y + zone.height / 2;
+  const behind = backdropBehind(clip, group.part, group.words[0]!.start, group.words[group.words.length - 1]!.end, middle - LINE / 2, middle + LINE / 2);
+  const outline = guard([...new Set(runs.map((run) => run.colour))], style.size, behind);
+  if (!outline) return look;
+  return { ...look, outline, shadow: look.shadow ?? { dx: 0, dy: 3, blur: 10, colour: 'rgba(0,0,0,0.85)' } };
+}
+
 function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[]): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
   const recipe = clip.recipe?.captions;
   const bar = clip.recipe?.title?.mode === 'bar';
-  return groups.map((group) => {
+  return groups.map((group): Item | null => {
     const zones = zonesOf(clip, group.part);
     const zone = captionZone(clip, group.part, zones.captions, bar ? zones.title : null, recipe);
+    // Nowhere to put them: the picture has captions of its own where these would go.
+    if (zone === null) return null;
     const keyword = style.keyword && group.words.findIndex((word) => keywords.has(norm(word.text)));
     // A word is emphasised when the middle of it is said inside one of the stretches.
     const stressed = group.words.map((word) => marks.find((mark) => (word.start + word.end) / 2 >= mark.from - EPS && (word.start + word.end) / 2 <= mark.to + EPS) ?? null);
@@ -160,7 +179,7 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
       else paragraphs.push([run]);
     }
     const reveal = group.words.map((word, index) => (index === 0 ? 0 : snap(word.start) - group.start));
-    const text = placed(zone, style.anchor, style.wrap, paragraphs, lookOf(style));
+    const text = placed(zone, style.anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs));
     const id = `c${group.at.start.toFixed(3)}`;
     return {
       shown: { kind: 'caption', start: group.start, end: group.end, text: texts.join(' '), words: texts, zone, part: group.part },
@@ -182,7 +201,7 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
       },
       paint: (ctx, view) => text.paint(ctx, view.scale, (index) => [0, style.reveal?.dim ?? 1, 1][view.steps[index] ?? 2]!, view.marks ? (index) => view.marks![index] ?? null : undefined),
     };
-  });
+  }).filter((item): item is Item => item !== null);
 }
 
 /** The index of the longest word, for a title bar whose clip has no word marked: one word in the bar's colour is what makes it a bar. */

@@ -1118,13 +1118,14 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
     }
     let dropped = &found.dropped;
     println!(
-        "\nChecks threw out {} clips from the model: {} naming sentences that are not there, {} sponsor or intro, {} the wrong length, {} the wrong category, {} overlapping a better clip.",
+        "\nChecks threw out {} clips from the model: {} naming sentences that are not there, {} sponsor or intro, {} the wrong length, {} the wrong category, {} overlapping a better clip, {} from the show's own cold open.",
         dropped.total(),
         dropped.invalid,
         dropped.sponsor,
         dropped.length,
         dropped.category,
-        dropped.overlap
+        dropped.overlap,
+        dropped.cold_open
     );
     if !found.opening_tested() {
         println!(
@@ -1151,11 +1152,17 @@ fn make_clips(input: &str) -> Result<()> {
         found.best(),
         found.content_type(),
     )?;
+    let edited = made.edited();
     println!(
-        "{} clip files, one for each of the best {} of {} picks:",
+        "{} clip files, one for each of the best {} of {} picks{}:",
         made.clips.len(),
         made.clips.len(),
-        found.picks.len()
+        found.picks.len(),
+        match edited {
+            0 => String::new(),
+            1 => " (1 already edited, left as it is)".to_string(),
+            edited => format!(" ({edited} already edited, left as they are)"),
+        }
     );
     for clip in &made.clips {
         let kept = if clip.kept_edits {

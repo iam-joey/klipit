@@ -365,6 +365,9 @@ pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &Cl
         crop: std::collections::BTreeMap::new(),
         speaker: None,
         picked: true,
+        faces: Vec::new(),
+        backdrop: None,
+        burned: Vec::new(),
     }];
     let mut faces = Faces::new(settings.scan.face_finder);
     let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;

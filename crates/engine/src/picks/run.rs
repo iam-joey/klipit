@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::checks::{self, Draft, Dropped};
+use super::cold_open;
 use super::usage::Meter;
 use super::windows::{self, Window};
 use super::{prompts, Basis, Candidate, ModelBasis, Picks, Scores, Settled};
@@ -118,6 +119,12 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
             basis.opening.as_ref(),
             &mut dropped,
         ));
+    }
+    // The show's own teaser at the start has captions and music of its own, and the moment is later in the video.
+    if let Some(teaser) = cold_open::last_sentence(sentences) {
+        let before = drafts.len();
+        drafts.retain(|draft| draft.first > teaser);
+        dropped.cold_open = before - drafts.len();
     }
     let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Scores from different windows cannot be compared, so one more request scores them together.

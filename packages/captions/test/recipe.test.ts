@@ -85,6 +85,53 @@ test('captions in the middle of a letterboxed picture are centred on that pictur
   assert.ok(Math.abs(zone.y + zone.height / 2 - (200 + 607 / 2)) < 1);
 });
 
+test('captions in the middle keep off the faces of the part: just under the chin, or over the head when there is no room below', () => {
+  const band = (faces: { x: number; y: number; width: number; height: number }[]) =>
+    changed(withRecipe({ name: 'x', captions: { position: 'middle' } }), (copy) => {
+      copy.parts = [{ start: copy.parts[0]!.start, layout: 'band_on_black', faces }];
+      copy.layout_settings.band_on_black = { placement: { picture: { x: 0, y: 656, width: 1080, height: 608 } }, safe_zones: copy.layout_settings.speaker_focus!.safe_zones };
+    });
+  const middleOf = (clip: ClipFile) => {
+    const zone = captions(clip)[0]!.zone;
+    return zone.y + zone.height / 2;
+  };
+  // Without faces: the middle of the band (960). With a head and shoulders across it: under the chin (the face ends at 947).
+  assert.ok(Math.abs(middleOf(band([])) - 960) < 1);
+  const face = { x: 380, y: 768, width: 150, height: 179 };
+  const under = middleOf(band([face]));
+  assert.ok(under - 85 >= face.y + face.height, `a line from ${under - 85} runs into the face that ends at ${face.y + face.height}`);
+  assert.ok(under < 656 + 608, 'still inside the band');
+  // Two people, the second lower: the line clears both.
+  const second = { x: 700, y: 840, width: 150, height: 190 };
+  const both = middleOf(band([face, second]));
+  assert.ok(both - 85 >= second.y + second.height);
+  // A face so low that there is no room under it: over the head instead, as near as it can.
+  const low = { x: 380, y: 1100, width: 150, height: 600 };
+  const above = middleOf(band([low]));
+  assert.ok(above + 85 <= low.y, `${above}`);
+  // A face off to the side of where the captions run is not in their way.
+  assert.ok(Math.abs(middleOf(band([{ x: 0, y: 700, width: 150, height: 500 }])) - 960) < 1);
+  // Faces that fill the frame leave no place: the line stays where it was.
+  assert.ok(Math.abs(middleOf(band([{ x: 0, y: 200, width: 1080, height: 1500 }])) - 960) < 1);
+});
+
+test('captions in the middle keep clear of text that is part of the picture, and are left out when there is no room beside it', () => {
+  const band = (burned: { x: number; y: number; width: number; height: number }[]) =>
+    changed(withRecipe({ name: 'x', captions: { position: 'middle' } }), (copy) => {
+      copy.parts = [{ start: copy.parts[0]!.start, layout: 'band_on_black', burned }];
+      copy.layout_settings.band_on_black = { placement: { picture: { x: 0, y: 656, width: 1080, height: 608 } }, safe_zones: copy.layout_settings.speaker_focus!.safe_zones };
+    });
+  // The show's own captions across the lower third of the band (1100 to 1180).
+  const own = { x: 200, y: 1100, width: 700, height: 80 };
+  const groups = captions(band([own]));
+  assert.ok(groups.length > 5);
+  for (const one of groups) assert.ok(one.zone.y + one.zone.height / 2 + 85 <= own.y || one.zone.y + one.zone.height / 2 - 85 >= own.y + own.height, `a line at ${one.zone.y + one.zone.height / 2} meets the text at 1100`);
+  // Text everywhere from the top to the bottom of the frame leaves no room: our captions are left out.
+  assert.equal(captions(band([{ x: 0, y: 200, width: 1080, height: 1500 }])).length, 0);
+  // A logo in the corner is not in the way: all of the captions are still there.
+  assert.equal(captions(band([{ x: 1018, y: 900, width: 58, height: 23 }])).length, captions(band([])).length);
+});
+
 test('what is drawn in each position stays in its zone and never meets the title bar', () => {
   const { ctx } = canvas();
   for (const position of ['middle', 'top', 'beside'] as const) {

@@ -45,6 +45,14 @@ const TOLERANCE: f64 = 0.2;
 /// How many times the level is corrected after the first try. A limiter that takes loudness back needs one or two.
 const CORRECTIONS: usize = 3;
 
+/// The last this many seconds of the clip's sound are watched for an ending that is much louder than the rest (the source's music swelling).
+const TAIL: f64 = 2.0;
+/// An ending this many LU louder than the clip before it is put down to this many LU above it.
+const TAIL_LOUDER: f64 = 3.0;
+const TAIL_LEFT: f64 = 1.5;
+/// The ending is brought down over this many seconds.
+const TAIL_EASE: f64 = 0.5;
+
 /// What was written: how many sounds are in the track and how loud it came out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mixed {
@@ -170,6 +178,53 @@ fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span]) -> String {
         silencer(covered)
     ));
     graph.join(";")
+}
+
+/// Puts down an ending that is much louder than the rest of the clip, in place, and returns how many dB it was put down by (0 when it
+/// was fine). A clip taken where the source's music swells, or an audience cheers, would otherwise end at twice the level it was heard
+/// at. `seconds` is where the clip ends in `sound`.
+fn tame_end(sound: &Path, seconds: f64, dir: &Path) -> Result<f64> {
+    let from = (seconds - TAIL).max(0.0);
+    if seconds - from < 1.0 {
+        return Ok(0.0);
+    }
+    let tail = dir.join("tail.wav");
+    ffmpeg(&[
+        "-ss",
+        &format!("{from:.3}"),
+        "-t",
+        &format!("{:.3}", seconds - from),
+        "-i",
+        &text(sound),
+        "-c:a",
+        "pcm_f32le",
+        &text(&tail),
+    ])?;
+    // Against the clip up to the ending: the ending's own loudness would otherwise pull the whole up with it.
+    let head = dir.join("head.wav");
+    ffmpeg(&["-t", &format!("{from:.3}"), "-i", &text(sound), "-c:a", "pcm_f32le", &text(&head)])?;
+    let (whole, _) = loudness(&head)?;
+    let (end, _) = loudness(&tail)?;
+    // Silence measures as -70 or less, and that is nothing to put down.
+    if end <= -60.0 || end - whole < TAIL_LOUDER {
+        return Ok(0.0);
+    }
+    let down = end - whole - TAIL_LEFT;
+    let gain = 10f64.powf(-down / 20.0);
+    let eased = dir.join("eased.wav");
+    ffmpeg(&[
+        "-i",
+        &text(sound),
+        "-af",
+        &format!(
+            "volume='if(lt(t,{from:.3}),1,if(lt(t,{seconds:.3}),1-(1-{gain:.5})*min(1,(t-{from:.3})/{TAIL_EASE}),{gain:.5}+(1-{gain:.5})*min(1,(t-{seconds:.3})/{TAIL_EASE})))':eval=frame",
+        ),
+        "-c:a",
+        "pcm_f32le",
+        &text(&eased),
+    ])?;
+    std::fs::rename(&eased, sound)?;
+    Ok(down)
 }
 
 /// Listens to the clip's voice once, as it is before levelling, and returns the loudnorm filter that levels it exactly
@@ -497,6 +552,12 @@ pub fn mix(
             ffmpeg(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
             summed
         };
+        // An ending that is far louder than the rest of the clip (the source's music coming up, the bed swelling as the voice stops) is
+        // put down before the whole is levelled. The end card, which is past the clip, is the music's and is left as it is.
+        let eased = tame_end(&input, clip.seconds(), dir)?;
+        if eased > 0.0 {
+            tracing::info!(clip = %clip.id, down_db = eased, "the ending was louder than the rest of the clip and was put down");
+        }
         let (finished, gain) = finish(&input, dir)?;
         let mut args = vec![
             "-i".to_string(),
@@ -625,6 +686,30 @@ mod tests {
             .iter()
             .zip(&track)
             .all(|(half, full)| (half * 2.0 - full).abs() < 1e-6));
+    }
+
+    #[test]
+    fn an_ending_far_louder_than_the_rest_is_put_down_and_an_even_one_is_left() {
+        if tool("ffmpeg").is_err() {
+            return;
+        }
+        let folder = scratch("sounds-tame-end");
+        let swell = folder.join("swell.wav");
+        // Eight quiet seconds, then two loud ones: the source's music coming up at the end.
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=220:duration=8", "-f", "lavfi", "-i", "sine=frequency=330:duration=2", "-filter_complex", "[0:a]volume=0.05[a];[1:a]volume=0.6[b];[a][b]concat=n=2:v=0:a=1", "-ar", "48000", &text(&swell)]).unwrap();
+        let (whole_before, _) = loudness(&swell).unwrap();
+        let down = tame_end(&swell, 10.0, &folder).unwrap();
+        assert!(down > 5.0, "put down by {down} dB");
+        // The ending now sits a couple of LU above the clip, not twenty.
+        let tail = folder.join("check.wav");
+        ffmpeg(&["-ss", "8", "-t", "2", "-i", &text(&swell), &text(&tail)]).unwrap();
+        let (end, _) = loudness(&tail).unwrap();
+        let (whole, _) = loudness(&swell).unwrap();
+        assert!(end - whole < 6.0, "ending {end}, whole {whole} (was {whole_before})");
+        // An even clip is not touched.
+        let even = folder.join("even.wav");
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=220:duration=10", "-af", "volume=0.1", "-ar", "48000", &text(&even)]).unwrap();
+        assert_eq!(tame_end(&even, 10.0, &folder).unwrap(), 0.0);
     }
 
     #[test]

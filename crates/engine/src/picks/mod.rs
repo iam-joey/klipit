@@ -9,6 +9,7 @@
 //! as a hint: it never decides what the model gets to see.
 
 mod checks;
+mod cold_open;
 mod prompts;
 mod run;
 mod settings;
