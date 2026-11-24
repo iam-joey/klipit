@@ -1,0 +1,13 @@
+{
+  "name": "dark_one_word",
+  "label": "Dark One-Word Selfie",
+  "description": "Someone talking to camera in a dark room on a black canvas, two thin white words at a time beside the face, and a hard cut to black at the end.",
+  "layout": "band_on_black",
+  "captions": { "style": "thin_word", "mode": "word", "words": 2, "position": "beside", "side": "left" },
+  "title": { "mode": "off" },
+  "look": "dark",
+  "opening": null,
+  "ending": { "card": { "seconds": 0.4, "fade_in": 0, "needs_content": false } },
+  "effects": [],
+  "music": null
+}

@@ -7,8 +7,8 @@ import { Problem, parseStyle } from '../src/index.ts';
 import { loadStyles, STYLES_DIR } from '../src/node.ts';
 import { root, styles } from './helpers.ts';
 
-test('the five styles ship, and the old prototype names are aliases', () => {
-  assert.deepEqual(styles.names().sort(), ['bold', 'glow', 'minimal', 'plain', 'speaker_colour']);
+test('the styles ship, and the old prototype names are aliases', () => {
+  assert.deepEqual(styles.names().sort(), ['bold', 'glow', 'minimal', 'neon_phrase', 'one_word', 'plain', 'speaker_colour', 'thin_word']);
   assert.equal(styles.get('band_plain').name, 'plain');
   assert.equal(styles.get('bold_keyword').name, 'bold');
   assert.equal(styles.get('gaming_bold').name, 'bold');
@@ -40,7 +40,7 @@ test('a style file with a mistake says where, and a new file is a new style', ()
   writeFileSync(join(dir, 'quiet.json'), JSON.stringify({ ...style, name: 'quiet' }));
   const set = loadStyles(STYLES_DIR, dir, join(dir, 'there-is-no-such-folder'));
   assert.equal(set.get('quiet').caption.font, 'Inter Medium');
-  assert.equal(set.names().length, 6);
+  assert.equal(set.names().length, 9);
 
   writeFileSync(join(dir, 'minimal.json'), JSON.stringify({ ...style, caption: { ...style.caption, size: 30 } }));
   assert.equal(loadStyles(STYLES_DIR, dir).get('minimal').caption.size, 30, 'a file of the same name replaces the built-in one');

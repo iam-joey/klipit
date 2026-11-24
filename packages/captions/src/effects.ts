@@ -19,7 +19,12 @@ export const effectsOf = (clip: ClipFile, kind: string): Effect[] => (clip.effec
 const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
 /** The names of the stickers a clip uses. */
-export const stickerNames = (clip: ClipFile): string[] => [...new Set(effectsOf(clip, 'sticker').map((effect) => String(effect.params?.emoji ?? '')))];
+export const stickerNames = (clip: ClipFile): string[] => {
+  const names = effectsOf(clip, 'sticker').map((effect) => String(effect.params?.emoji ?? ''));
+  // The emoji at the end of a title bar is a sticker's picture too.
+  if (clip.recipe?.title?.mode === 'bar' && clip.recipe.title.emoji) names.push(clip.recipe.title.emoji);
+  return [...new Set(names)];
+};
 
 /** How long a word takes to jump up to its biggest, and then to settle, in seconds. */
 const RISE = 0.07;

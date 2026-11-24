@@ -57,6 +57,11 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> String 
     if !drawn.is_empty() {
         whole["effects"] = json!(drawn);
     }
+    // A style preset changes how they are drawn (words, place, title bar, the text of an end card); a clip without one is drawn from what it always was.
+    if let Some(recipe) = &clip.recipe {
+        let card = recipe.ending.card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
+        whole["recipe"] = json!({"captions": recipe.captions, "title": recipe.title, "card": card});
+    }
     format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
 }
 

@@ -369,6 +369,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
             .map(|&(at, zoom)| Zoom { at, zoom })
             .collect(),
         effects: Vec::new(),
+        recipe: None,
         sounds: match &clip.sfx {
             Some(sfx) => Sounds {
                 on: false,

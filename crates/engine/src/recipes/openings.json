@@ -1,0 +1,7 @@
+{
+  "novxy": { "kind": "vertical_open", "seconds": 1.766, "start_height": 0.033, "start_width": 1.0, "lead": 0.033 },
+  "ventormen": { "kind": "vertical_open", "seconds": 0.866, "start_height": 0.46, "start_width": 1.0, "lead": 0.033 },
+  "glazemind": { "kind": "vertical_open", "seconds": 1.849, "start_height": 0.04, "start_width": 0.45, "lead": 0.033 },
+  "scale_up": { "kind": "scale_up", "seconds": 0.6, "start_height": 0.3, "start_width": 0.3, "lead": 0.033, "ease": "out" },
+  "fade_up": { "kind": "fade_up", "seconds": 0.8, "lead": 0.0 }
+}

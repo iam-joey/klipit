@@ -16,6 +16,7 @@ use clipkit_engine::moments;
 use clipkit_engine::paths;
 use clipkit_engine::picks::{self, Category};
 use clipkit_engine::problem::{Code, Problem};
+use clipkit_engine::recipes;
 use clipkit_engine::sounds;
 use clipkit_engine::speech::sources::{self, Kind};
 use clipkit_engine::speech::{self, models, services};
@@ -126,7 +127,7 @@ enum Commands {
     Layouts {
         /// A video link, or the path of a video file, with its clip files already made.
         input: String,
-        /// Use this layout for every clip, instead of choosing one: speaker_focus, band_on_black, facecam_above_gameplay or full_frame_on_blur.
+        /// Use this layout for every clip, instead of choosing one: speaker_focus, band_on_black, facecam_above_gameplay, full_frame_on_blur or full_frame_on_dark.
         #[arg(long)]
         layout: Option<String>,
         /// The kind of video: podcast or gaming; the one its picks were made for when not given.
@@ -194,6 +195,15 @@ enum Commands {
         #[command(subcommand)]
         action: EffectsAction,
     },
+    /// Apply a style preset to a clip in one go (podcast_punch, title_bar_podcast, dark_one_word): its layout, caption mode and place, title bar, look, opening, end card and effects. It is one edit of the clip file, so `clipkit effects ... undo` takes it back (after clips and layouts; captions are drawn again).
+    Style {
+        /// A video link, the path of a video file, or the path of the video's work folder, with its clip files already made.
+        input: String,
+        /// The clip, as the start of its name (`all` for every clip).
+        clip: String,
+        #[command(subcommand)]
+        action: StyleAction,
+    },
     /// Everything, from a video link or file to finished clips: fetch, transcript, moments, pick, clips, layouts, captions, sounds, export. A run that was stopped carries on from where it left off.
     Make {
         /// A video link, or the path of a video file.
@@ -215,7 +225,7 @@ enum Commands {
         /// The kind of video: podcast or gaming; worked out from the video when not given.
         #[arg(long = "type")]
         content_type: Option<String>,
-        /// Use this layout for every clip: speaker_focus, band_on_black, facecam_above_gameplay or full_frame_on_blur.
+        /// Use this layout for every clip: speaker_focus, band_on_black, facecam_above_gameplay, full_frame_on_blur or full_frame_on_dark.
         #[arg(long)]
         layout: Option<String>,
         /// Draw every clip's captions in this style.
@@ -357,6 +367,29 @@ enum EffectsAction {
     Undo,
     /// Replace every effect with those in a JSON file (a list of effects as the clip file keeps them, in seconds of the source video).
     Apply { file: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum StyleAction {
+    /// List the presets, and say which one each clip has.
+    List,
+    /// Put a preset on the clip.
+    Apply {
+        /// The name of a preset, as `list` shows it.
+        preset: String,
+        /// Your handle for the end card, such as @yourname.
+        #[arg(long)]
+        handle: Option<String>,
+        /// The full path of your logo (PNG, JPEG or WebP) for the end card.
+        #[arg(long)]
+        logo: Option<PathBuf>,
+        /// The text of the title bar, when the clip's own hook is not what you want there.
+        #[arg(long)]
+        title: Option<String>,
+        /// The emoji at the end of the title bar, by the name of its sticker (skull, fire, eyes...).
+        #[arg(long)]
+        emoji: Option<String>,
+    },
 }
 
 /// What `export` and `make` both say about the finished videos.
@@ -552,6 +585,7 @@ fn run(command: Commands) -> Result<()> {
             source,
             action,
         } => edit_effects(&input, &clip, source, action),
+        Commands::Style { input, clip, action } => apply_style(&input, &clip, action),
         Commands::Make {
             input,
             export,
@@ -1489,6 +1523,48 @@ fn edit_effects(input: &str, clip: &str, source_clock: bool, action: EffectsActi
                     }
                 );
             }
+        },
+    )?;
+    Ok(())
+}
+
+fn apply_style(input: &str, clip: &str, action: StyleAction) -> Result<()> {
+    let (folder, manifest) = video_folder(input)?;
+    let home = paths::home();
+    let custom;
+    let action = match &action {
+        StyleAction::List => {
+            let openings = recipes::openings(&home)?;
+            for preset in recipes::presets(&home)? {
+                preset.check(&openings)?;
+                println!("{:20} {}", preset.name, preset.description);
+            }
+            recipes::Action::List
+        }
+        StyleAction::Apply { preset, handle, logo, title, emoji } => {
+            custom = recipes::Customise {
+                handle: handle.clone(),
+                logo: logo.as_ref().map(|path| path.canonicalize().unwrap_or_else(|_| path.clone())),
+                title: title.clone(),
+                emoji: emoji.clone(),
+            };
+            recipes::Action::Apply { preset, custom: &custom }
+        }
+    };
+    recipes::run(
+        &home,
+        &folder,
+        &manifest,
+        &recipes::Options { clip: (clip != "all").then_some(clip) },
+        &action,
+        &mut |done| {
+            println!(
+                "{:48} {}{}{}",
+                done.id,
+                done.preset.as_deref().unwrap_or("no style"),
+                if done.changed { ", applied" } else { "" },
+                if done.redrawn { ", captions drawn again" } else { "" }
+            );
         },
     )?;
     Ok(())

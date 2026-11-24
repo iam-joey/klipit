@@ -11,6 +11,8 @@ export interface Run {
   colour: string;
   /** Whether the glow of the block applies to this word. */
   glows: boolean;
+  /** A picture (an emoji) instead of text: it is `size` tall and a little wider, in line with the text round it. */
+  image?: unknown;
   /** The most times its size the word is drawn at (an emphasised one grows to this and eases back): the room it needs is kept round it, from the first picture, so that it does not run into its neighbours. */
   peak?: number;
 }
@@ -53,6 +55,18 @@ export const reachOf = (look: Look): number => (look.outline?.width ?? 0) + (loo
 
 export const fontOf = (run: Pick<Run, 'font' | 'size'>): string => `${run.size}px "${run.font}"`;
 
+/** How much wider than tall a picture in the text is. */
+const IMAGE_WIDTH = 1.1;
+
+/** The text a run is measured by: a picture is measured by a letter of its font, for the height of the line. */
+const measured = (run: Run): string => (run.image ? 'x' : run.text);
+
+/** The width of a run on its line. */
+function widthOf(ctx: Canvas2D, run: Run): number {
+  ctx.font = fontOf(run);
+  return run.image ? run.size * IMAGE_WIDTH : ctx.measureText(run.text).width;
+}
+
 /** The room a word that grows to its `peak` needs beyond its own width: it grows about its middle, outline and all, so each side needs half of this. */
 const growth = (run: Run, width: number, look: Look): number => ((run.peak ?? 1) - 1) * (width + 2 * (look.outline?.width ?? 0));
 
@@ -78,8 +92,7 @@ function wrap(ctx: Canvas2D, line: Run[], look: Look, maxWidth: number): Run[][]
   let current: Run[] = [];
   let width = 0;
   for (const run of line) {
-    ctx.font = fontOf(run);
-    const own = ctx.measureText(run.text).width;
+    const own = widthOf(ctx, run);
     const advance = own + growth(run, own, look);
     const gap = current.length ? space(ctx, current[current.length - 1]!) : 0;
     if (current.length && width + gap + advance > maxWidth) {
@@ -110,14 +123,14 @@ export function layout(ctx: Canvas2D, paragraphs: Run[][], look: Look, maxWidth:
       let descent = 0;
       const placed: Placed[] = [];
       for (const [position, run] of runs.entries()) {
-        ctx.font = fontOf(run);
-        const measured = ctx.measureText(run.text);
-        const advance = measured.width + (position < runs.length - 1 ? space(ctx, run) : 0);
-        const extra = growth(run, measured.width, look);
+        const own = widthOf(ctx, run);
+        const font = ctx.measureText(measured(run));
+        const advance = own + (position < runs.length - 1 ? space(ctx, run) : 0);
+        const extra = growth(run, own, look);
         placed.push({ run, x: x + extra / 2, index: index++, advance: advance + extra });
         x += advance + extra;
-        ascent = Math.max(ascent, measured.fontBoundingBoxAscent);
-        descent = Math.max(descent, measured.fontBoundingBoxDescent);
+        ascent = Math.max(ascent, font.fontBoundingBoxAscent);
+        descent = Math.max(descent, font.fontBoundingBoxDescent);
       }
       lines.push({ placed, width: x, ascent, descent });
     }
@@ -178,7 +191,7 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
         const stand = emphasis?.(placed.index);
         if (stand && stand.scale !== 1) {
           // The word grows about its own middle.
-          const mx = x + ctx.measureText(placed.run.text).width / 2;
+          const mx = x + widthOf(ctx, placed.run) / 2;
           const my = baselines[row]! - placed.run.size * 0.3;
           ctx.save();
           ctx.translate(mx, my);
@@ -193,7 +206,7 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
     }
   };
   const stroked = (placed: Placed, x: number, y: number) => {
-    if (!look.outline) return;
+    if (!look.outline || placed.run.image) return;
     ctx.lineWidth = 2 * look.outline.width;
     ctx.strokeStyle = look.outline.colour;
     ctx.strokeText(placed.run.text, x, y);
@@ -203,6 +216,7 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
   if (look.shadow && !look.box) {
     const { dx, dy, blur, colour } = look.shadow;
     eachWord((placed, x, y, alpha) => {
+      if (placed.run.image) return;
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.shadowColor = colour;
@@ -233,6 +247,10 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
   }
   eachWord((placed, x, y, alpha) => {
     ctx.globalAlpha = alpha;
+    if (placed.run.image) {
+      ctx.drawImage(placed.run.image, x, y - placed.run.size * 0.82, placed.run.size * IMAGE_WIDTH, placed.run.size * 0.98);
+      return;
+    }
     stroked(placed, x, y);
     ctx.fillStyle = emphasis?.(placed.index)?.colour ?? placed.run.colour;
     ctx.fillText(placed.run.text, x, y);
