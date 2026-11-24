@@ -74,13 +74,13 @@ for a, b in ((0, 30), (30, 90), (90, 180), (180, 365), (365, 9999)):
 print("\nAge (a reel that is older has had more time to collect views; this is the control):\n\n" + md(["age", "reels", "median vs page median"], rows))
 
 if any(r.get("h_guest_fame") for r in R):
-    print("\n### Guest fame (judged for the 250 hook-library reels only)\n")
+    print("\n### Guest fame (judged for the 567 hook-library reels, all with 100k+ views)\n")
     rows = []
     for k in ("famous", "semi", "unknown", "none"):
         g = [r["rel"] for r in R if r.get("h_guest_fame") == k]
         if g: rows.append([k, len(g), conf(len(g)), round(float(np.median(g)), 2), boot(g), int(np.median([r["views"] for r in R if r.get("h_guest_fame") == k]))])
     print(md(["who is in it", "reels", "confidence", "median vs page median", "80% range", "median views"], rows))
-    print("\nNote: this set is the 1M+ reels plus the top 5 per page, so every group is already a high-view group; compare groups with each other, not with the whole study.")
+    print("\nNote: this set is every reel with 100k+ views, so every group is already a reasonably high-view group; compare groups with each other, not with the whole study.")
 print("\n### Engagement\n")
 print(f"Median likes/views {np.median([r['like_rate'] for r in R if r.get('like_rate')])*100:.1f}%, median comments/views {np.median([r['comment_rate'] for r in R if r.get('comment_rate')])*100:.3f}%. Sampled comments per reel: median {int(np.median([r['cm_n'] for r in R if r.get('cm_n')]))}.")
 tot = defaultdict(int); n = 0
