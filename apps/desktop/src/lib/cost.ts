@@ -40,9 +40,11 @@ export function modelLine(choice: ModelChoice, models: ModelChoice[]): string {
   return `${choice.label}: ${priceText(choice.price)}${marks.length ? ` (${marks.join(", ")})` : ""}`;
 }
 
-function tokenWords(cost: { input_tokens: number; output_tokens: number; cache_read_tokens: number }): string {
-  const cached = cost.cache_read_tokens > 0 ? `, ${tokens(cost.cache_read_tokens)} cached` : "";
-  return `${tokens(cost.input_tokens)} tokens in, ${tokens(cost.output_tokens)} out${cached}`;
+/** "71k in (41k cached), 37k out": everything sent to the model (what was new, what was saved to the cache and what was read back from it), and how much of that came from the cache. */
+function tokenWords(cost: { input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number }): string {
+  const sent = cost.input_tokens + cost.cache_write_tokens + cost.cache_read_tokens;
+  const cached = cost.cache_read_tokens > 0 ? ` (${tokens(cost.cache_read_tokens)} cached)` : "";
+  return `${tokens(sent)} in${cached}, ${tokens(cost.output_tokens)} out`;
 }
 
 /** The line for the top of a video's results; null when the model was not asked anything. `clips` is how many it made. */
@@ -68,7 +70,7 @@ export function listCost(cost: AiCost | null): string | null {
   return `${cost.unpriced_calls > 0 ? "at least " : ""}${money(cost.usd)} AI${cost.included_in_plan ? " (in your plan)" : ""}`;
 }
 
-/** One row of the Usage section: "$3.10 · 1.5M tokens in, 20k out, 12k cached". */
+/** One row of the Usage section: "$3.10 · 1.5M in (12k cached), 20k out". */
 export function usageLine(period: UsagePeriod | ModelUsage): string {
   const usd = period.usd === null ? "price not known" : money(period.usd);
   return `${usd} · ${tokenWords(period)}`;

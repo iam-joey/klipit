@@ -32,7 +32,8 @@ Node.js 26.13.1 (node)
 
 yt-dlp 2026.10.26 (yt-dlp)
   Licence: The Unlicense (public domain). The standalone program also contains
-  Python and its libraries (PSF licence and others).
+  Python and its libraries (PSF licence and others; their licences are in
+  tools/yt-dlp/_internal/THIRD_PARTY_LICENSES.txt).
   Source: https://github.com/yt-dlp/yt-dlp
   Clipkit keeps its own copy of yt-dlp up to date; the one inside the app is the
   one it starts from.

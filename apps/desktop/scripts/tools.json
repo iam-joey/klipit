@@ -23,9 +23,9 @@
   },
   "ytdlp": {
     "version": "2026.10.26",
-    "_": "The standalone Mac program (no Python). The copy in Clipkit's own tools folder is refreshed daily and wins when it is newer.",
-    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp_macos",
-    "sha256": "0f922c15ccc0b83eefa1c8bc9104e434318c4bf16e408e1ee93b7745a6efe0aa"
+    "_": "The standalone Mac program (no Python), in its \"onedir\" form: a folder with the program and the libraries it loads. The one-file build (yt-dlp_macos, no .zip) unpacks itself on every start, which took ten seconds each time; this one starts in a fraction of a second. The copy in Clipkit's own tools folder is refreshed daily and wins when it is newer.",
+    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp_macos.zip",
+    "sha256": "20d98fa608998eff87d1d35a6e9fb65e4b874639a6cc89addc19da3becde3ef1"
   },
   "cacert": {
     "version": "2026-11-05",

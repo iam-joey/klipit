@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, Context, Result};
@@ -19,7 +21,13 @@ use crate::process::{is_stall, run, run_watched, stall, Output};
 use crate::tools;
 use crate::{download, paths};
 
-const DOWNLOAD_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos";
+const RELEASES: &str = "https://github.com/yt-dlp/yt-dlp/releases";
+/// yt-dlp is a folder, `tools/yt-dlp`, holding the program (also called `yt-dlp`) and the libraries it loads. It is the "onedir"
+/// build: the one-file build unpacks itself into a temporary folder on every start, which took ten seconds each time.
+const PROGRAM: &str = "yt-dlp";
+/// The release's download of that build, and the name its program has inside.
+const ARCHIVE: &str = "yt-dlp_macos.zip";
+const ARCHIVE_PROGRAM: &str = "yt-dlp_macos";
 const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// A site's media links stop working after a few hours, so saved details are
 /// only reused while they are fresh.
@@ -42,6 +50,9 @@ const FILE_MARK: &str = "CLIPKIT_FILE|";
 
 pub struct YtDlp;
 
+/// A flag that is never set, for the downloads that cannot be stopped.
+static NEVER: AtomicBool = AtomicBool::new(false);
+
 impl Downloader for YtDlp {
     fn info(&self, url: &str) -> Result<VideoInfo> {
         parse_info(&details(url)?, url)
@@ -53,7 +64,7 @@ impl Downloader for YtDlp {
         folder: &Path,
         on_progress: &mut dyn FnMut(Progress),
     ) -> Result<PathBuf> {
-        let out = download(url, on_progress, &|command| {
+        let out = download(url, &NEVER, on_progress, &|command| {
             // A site that has no sound-only stream (a Twitch clip) gives its smallest whole video, and the sound is taken from it.
             command.args([
                 "-f",
@@ -75,17 +86,17 @@ impl Downloader for YtDlp {
     fn section(
         &self,
         url: &str,
-        start: f64,
-        end: f64,
+        (start, end): (f64, f64),
         max_height: u32,
         dest: &Path,
+        cancel: &AtomicBool,
         on_progress: &mut dyn FnMut(Progress),
     ) -> Result<()> {
         let format = section_format(max_height);
         retrying_stalls(STALL_TRIES, url, || {
             // A try that was cut off leaves its part behind, and it would be taken for the one asked for now.
             let _ = std::fs::remove_file(dest);
-            download(url, on_progress, &|command| {
+            download(url, cancel, on_progress, &|command| {
                 command.args(["-f", &format, "--merge-output-format", "mp4"]);
                 command.args(["--download-sections", &format!("*{start:.3}-{end:.3}")]);
                 command.arg("-o").arg(dest.with_extension("%(ext)s"));
@@ -108,7 +119,7 @@ impl Downloader for YtDlp {
         // The "-orig" track is the speech as spoken; the plain one can be a translation.
         let tracks = [format!("{language}-orig"), language.to_string()];
         let base = dest.with_extension("");
-        download(url, &mut |_| {}, &|command| {
+        download(url, &NEVER, &mut |_| {}, &|command| {
             command.args([
                 "--skip-download",
                 "--write-auto-subs",
@@ -151,6 +162,7 @@ fn section_format(max_height: u32) -> String {
 /// trip to the site. If they have gone stale the site is asked again.
 fn download(
     url: &str,
+    cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(Progress),
     configure: &dyn Fn(&mut Command),
 ) -> Result<Output> {
@@ -167,6 +179,7 @@ fn download(
                 &mut command,
                 Duration::from_secs(2 * 3600),
                 STALL_AFTER,
+                cancel,
                 |line| {
                     if let Some((percent, detail)) = parse_progress(line) {
                         on_progress(Progress {
@@ -189,8 +202,10 @@ fn download(
                 command.arg("--load-info-json").arg(&details);
             }) {
                 Ok(out) => return Ok(out),
-                // Starting again from the site's own answer is for details gone stale; a stall is told as it is.
-                Err(error) if is_stall(&error) => return Err(error),
+                // Starting again from the site's own answer is for details gone stale; a stall, or a stop asked for, is told as it is.
+                Err(error) if is_stall(&error) || Problem::is_cancelled(&error) => {
+                    return Err(error)
+                }
                 Err(_) => {}
             }
         }
@@ -372,30 +387,118 @@ fn base_command() -> Result<Command> {
 /// instead when there is none, as in a development build) and is refreshed once a day, since sites change often
 /// and an old copy stops working. When the app itself is newer than the copy kept here, the app's wins.
 fn binary() -> Result<PathBuf> {
-    let folder = paths::tools_dir();
-    let path = folder.join("yt-dlp");
-    let stamp = folder.join("yt-dlp.checked");
+    // Parts are downloaded several at a time, and each starts here: only one at a time may set the copy up or refresh it.
+    static SETTING_UP: Mutex<()> = Mutex::new(());
+    let _only_one = SETTING_UP.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = paths::tools_dir().join(PROGRAM);
+    let path = folder.join(PROGRAM);
+    let stamp = paths::tools_dir().join("yt-dlp.checked");
     if !path.is_file() {
-        match tools::bundled("yt-dlp") {
-            Some(shipped) => place(&shipped, &path).context("could not set up yt-dlp")?,
-            None => install(DOWNLOAD_URL, &path).context("could not download yt-dlp")?,
+        // (A Clipkit before this kept yt-dlp as one file of the same name as this folder; it is replaced.)
+        match tools::bundled(PROGRAM) {
+            Some(shipped) => place(&shipped, &folder).context("could not set up yt-dlp")?,
+            None => install_latest(&folder).context("could not download yt-dlp")?,
         }
         let _ = std::fs::write(&stamp, "");
     } else if age(&stamp).is_none_or(|age| age > REFRESH_EVERY) {
         // A failed refresh is not fatal: the copy already here may still work.
-        let _ = run(
-            Command::new(&path).arg("-U"),
-            None,
-            Duration::from_secs(300),
-        );
-        if let Some(shipped) = tools::bundled("yt-dlp")
+        if let Err(error) = refresh(&folder, &path) {
+            tracing::warn!("could not refresh yt-dlp: {error:#}");
+        }
+        if let Some(shipped) = tools::bundled(PROGRAM)
             .filter(|shipped| newer(&version_of(shipped), &version_of(&path)))
         {
-            place(&shipped, &path).context("could not set up yt-dlp")?;
+            place(&shipped, &folder).context("could not set up yt-dlp")?;
         }
         let _ = std::fs::write(&stamp, "");
     }
     Ok(path)
+}
+
+/// Downloads the newest release into `folder` when it is newer than the copy there. (The program cannot update itself: the
+/// onedir build is not allowed to.)
+fn refresh(folder: &Path, program: &Path) -> Result<()> {
+    let latest = latest_version()?;
+    if newer(&latest, &version_of(program)) {
+        install_release(&latest, folder)?;
+        tracing::info!(version = latest, "yt-dlp refreshed");
+    }
+    Ok(())
+}
+
+/// The newest release's version ("2026.11.23"): where GitHub sends a visit to `releases/latest` (not followed).
+fn latest_version() -> Result<String> {
+    let response = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(60))
+        .build()
+        .get(&format!("{RELEASES}/latest"))
+        .call()
+        .context("could not ask which yt-dlp is the newest")?;
+    response
+        .header("location")
+        .and_then(|address| address.rsplit('/').next())
+        .filter(|version| is_version(version))
+        .map(String::from)
+        .ok_or_else(|| anyhow!("GitHub did not say which yt-dlp is the newest"))
+}
+
+/// A release's name as yt-dlp writes it: dates with an optional build number ("2026.11.23", "2026.11.23.123456").
+fn is_version(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() < 20
+        && text.split('.').all(|part| {
+            !part.is_empty() && part.len() < 10 && part.chars().all(|c| c.is_ascii_digit())
+        })
+}
+
+/// Downloads the newest release (development builds, which have none shipped with them).
+fn install_latest(folder: &Path) -> Result<()> {
+    install_release(&latest_version()?, folder)
+}
+
+/// Downloads yt-dlp `version` and makes it the copy in `folder`.
+fn install_release(version: &str, folder: &Path) -> Result<()> {
+    let base = format!("{RELEASES}/download/{version}");
+    // The release lists the SHA-256 of each of its files; the download must be the file it lists.
+    let sums = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .get(&format!("{base}/SHA2-256SUMS"))
+        .call()
+        .context("could not get the list of checksums")?
+        .into_string()?;
+    let wanted = sum_for(&sums, ARCHIVE)
+        .ok_or_else(|| anyhow!("the release's list of checksums does not name {ARCHIVE}"))?;
+    let archive = folder.with_extension("zip");
+    // Never carried on from an earlier attempt: the latest release may have changed since.
+    let _ = std::fs::remove_file(paths::partial(&archive));
+    download::to_file(
+        &format!("{base}/{ARCHIVE}"),
+        "GitHub",
+        &archive,
+        Some(&wanted),
+        &mut |_, _| {},
+    )?;
+    let fresh = folder.with_extension("new");
+    remove_any(&fresh);
+    let unpacked = unpack(&archive, &fresh, version);
+    let _ = std::fs::remove_file(&archive);
+    unpacked?;
+    publish(&fresh, folder)
+}
+
+/// Unpacks the release's archive into `into`, and makes its program runnable under the name `yt-dlp`.
+fn unpack(archive: &Path, into: &Path, version: &str) -> Result<()> {
+    // Paths are kept inside `into`, and links only point inside it.
+    zip::ZipArchive::new(std::fs::File::open(archive)?)?.extract(into)?;
+    std::fs::rename(into.join(ARCHIVE_PROGRAM), into.join(PROGRAM))
+        .context("the archive holds no yt-dlp program")?;
+    std::fs::write(
+        into.join(format!("{PROGRAM}.version")),
+        format!("{version}\n"),
+    )?;
+    make_runnable(&into.join(PROGRAM))
 }
 
 /// The version of a yt-dlp, such as "2026.10.26": what its `.version` file next to it says, else what it says itself.
@@ -429,53 +532,68 @@ fn newer(a: &str, b: &str) -> bool {
     !a.is_empty() && parts(a) > parts(b)
 }
 
-/// Copies the program that ships with the app to `dest`.
-fn place(from: &Path, dest: &Path) -> Result<()> {
-    if let Some(folder) = dest.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
+/// Copies the yt-dlp that ships with the app (the folder `shipped`, the program, is in) to `dest`.
+fn place(shipped: &Path, dest: &Path) -> Result<()> {
+    let from = shipped
+        .parent()
+        .filter(|folder| folder.file_name().is_some_and(|name| name == PROGRAM))
+        .ok_or_else(|| anyhow!("the yt-dlp in the app is not in a folder of its own"))?;
     let fresh = dest.with_extension("new");
-    std::fs::copy(from, &fresh)?;
+    remove_any(&fresh);
+    copy_folder(from, &fresh)?;
     publish(&fresh, dest)
 }
 
-/// Makes a whole program runnable and gives it its real name.
-fn publish(fresh: &Path, dest: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(fresh, std::fs::Permissions::from_mode(0o755))?;
-    std::fs::rename(fresh, dest)?;
+/// Copies a folder and everything in it, keeping what may be run runnable and links as links.
+fn copy_folder(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, target)?;
+        } else if kind.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
     Ok(())
+}
+
+/// Makes a whole yt-dlp the one at `dest`, which is not touched until then. What was there is thrown away.
+fn publish(fresh: &Path, dest: &Path) -> Result<()> {
+    make_runnable(&fresh.join(PROGRAM))?;
+    let old = dest.with_extension("old");
+    remove_any(&old);
+    if dest.symlink_metadata().is_ok() {
+        std::fs::rename(dest, &old)?;
+    }
+    std::fs::rename(fresh, dest)?;
+    remove_any(&old);
+    Ok(())
+}
+
+fn make_runnable(program: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755))?;
+    Ok(())
+}
+
+/// Removes a file or a folder, if there is one.
+fn remove_any(path: &Path) {
+    if path.is_dir() {
+        let _ = std::fs::remove_dir_all(path);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 fn age(path: &Path) -> Option<Duration> {
     SystemTime::now()
         .duration_since(path.metadata().ok()?.modified().ok()?)
         .ok()
-}
-
-/// Downloads a program to `dest` and makes it runnable.
-fn install(url: &str, dest: &Path) -> Result<()> {
-    // It only takes its real name once it is whole and runnable.
-    let fresh = dest.with_extension("new");
-    // Never carried on from an earlier attempt: the latest release may have changed since.
-    let _ = std::fs::remove_file(paths::partial(&fresh));
-    // The release lists the SHA-256 of each of its files; the program must be the file it lists.
-    let sums_url = url
-        .rsplit_once('/')
-        .map(|(folder, _)| format!("{folder}/SHA2-256SUMS"))
-        .context("no folder in the download address")?;
-    let sums = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .get(&sums_url)
-        .call()
-        .context("could not get the list of checksums")?
-        .into_string()?;
-    let name = url.rsplit('/').next().unwrap_or_default();
-    let wanted = sum_for(&sums, name)
-        .ok_or_else(|| anyhow!("the release's list of checksums does not name {name}"))?;
-    download::to_file(url, "GitHub", &fresh, Some(&wanted), &mut |_, _| {})?;
-    publish(&fresh, dest)
 }
 
 /// The SHA-256 a `SHA2-256SUMS` file (lines of `<hex>  <file name>`) gives for `file`.
@@ -642,6 +760,115 @@ fn site_label(tag: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::process::scratch;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A zip laid out like the release's `yt-dlp_macos.zip`: the program and an `_internal` folder of libraries.
+    fn release_zip(at: &Path) {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(at).unwrap());
+        let runnable = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+        let plain = zip::write::SimpleFileOptions::default().unix_permissions(0o644);
+        zip.start_file("yt-dlp_macos", runnable).unwrap();
+        zip.write_all(b"#!/bin/sh\necho 2026.11.23\n").unwrap();
+        zip.add_directory("_internal/", runnable).unwrap();
+        zip.add_directory("_internal/sub/", runnable).unwrap();
+        zip.start_file("_internal/Python", runnable).unwrap();
+        zip.write_all(b"library").unwrap();
+        zip.start_file("_internal/sub/data.txt", plain).unwrap();
+        zip.write_all(b"data").unwrap();
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn a_release_archive_becomes_a_runnable_folder_with_its_libraries_and_version() {
+        let dir = scratch("ytdlp-unpack");
+        let (archive, into) = (dir.join("yt-dlp_macos.zip"), dir.join("fresh"));
+        release_zip(&archive);
+        unpack(&archive, &into, "2026.11.23").unwrap();
+        let program = into.join("yt-dlp");
+        assert!(program.is_file() && !into.join("yt-dlp_macos").exists());
+        assert_eq!(
+            program.metadata().unwrap().permissions().mode() & 0o111,
+            0o111
+        );
+        assert_eq!(
+            std::fs::read(into.join("_internal/sub/data.txt")).unwrap(),
+            b"data"
+        );
+        assert_eq!(version_of(&program), "2026.11.23");
+        assert!(
+            run(&mut Command::new(&program), None, Duration::from_secs(10))
+                .unwrap()
+                .stdout
+                .contains("2026.11.23")
+        );
+        // An archive without the program is refused.
+        let empty = dir.join("empty.zip");
+        zip::ZipWriter::new(std::fs::File::create(&empty).unwrap())
+            .finish()
+            .unwrap();
+        assert!(unpack(&empty, &dir.join("none"), "1").is_err());
+    }
+
+    #[test]
+    fn an_archive_cannot_write_outside_its_folder() {
+        let dir = scratch("ytdlp-slip");
+        let archive = dir.join("evil.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+        zip.start_file("../escaped.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"x").unwrap();
+        zip.finish().unwrap();
+        let _ = unpack(&archive, &dir.join("inside"), "1");
+        assert!(!dir.join("escaped.txt").exists());
+    }
+
+    #[test]
+    fn the_apps_yt_dlp_is_copied_whole_replacing_an_older_kept_one_and_a_one_file_one() {
+        let dir = scratch("ytdlp-place");
+        let (archive, shipped_folder) = (dir.join("r.zip"), dir.join("app/yt-dlp"));
+        release_zip(&archive);
+        unpack(&archive, &shipped_folder, "2026.11.23").unwrap();
+        std::os::unix::fs::symlink("Python", shipped_folder.join("_internal/link")).unwrap();
+        let kept = dir.join("home/yt-dlp");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        // What an earlier Clipkit kept: yt-dlp as one file.
+        std::fs::write(&kept, "old one-file program").unwrap();
+        place(&shipped_folder.join("yt-dlp"), &kept).unwrap();
+        assert!(kept.join("yt-dlp").is_file() && kept.join("_internal/Python").is_file());
+        assert_eq!(
+            std::fs::read_link(kept.join("_internal/link")).unwrap(),
+            Path::new("Python")
+        );
+        assert_eq!(version_of(&kept.join("yt-dlp")), "2026.11.23");
+        assert!(!kept.with_extension("new").exists() && !kept.with_extension("old").exists());
+        // Again, over a folder.
+        place(&shipped_folder.join("yt-dlp"), &kept).unwrap();
+        assert!(kept.join("yt-dlp").is_file());
+        // A program that is not in a folder of its own is never copied (that would copy a whole tools folder).
+        let loose = dir.join("tools/yt-dlp");
+        std::fs::create_dir_all(loose.parent().unwrap()).unwrap();
+        std::fs::write(&loose, "").unwrap();
+        assert!(place(&loose, &dir.join("home/other")).is_err());
+    }
+
+    #[test]
+    fn only_a_release_named_like_a_date_is_taken_for_a_version() {
+        for good in ["2026.11.23", "2026.11.23.123456"] {
+            assert!(is_version(good), "{good}");
+        }
+        for bad in [
+            "",
+            "latest",
+            "../2026",
+            "2026..11",
+            "v2026.11.23",
+            "2026.11.23/x",
+        ] {
+            assert!(!is_version(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn a_links_saved_details_are_named_by_a_hash_that_cannot_be_made_to_collide() {
@@ -991,7 +1218,14 @@ mod tests {
             let address = serve_then_go_silent(file.clone(), file.len() / 3);
             let began = std::time::Instant::now();
             let error = YtDlp
-                .section(&address, 0.0, 5.0, 360, &dir.join("part.mp4"), &mut |_| {})
+                .section(
+                    &address,
+                    (0.0, 5.0),
+                    360,
+                    &dir.join("part.mp4"),
+                    &AtomicBool::new(false),
+                    &mut |_| {},
+                )
                 .unwrap_err();
             std::env::remove_var("CLIPKIT_NETWORK_TIMEOUT_SECS");
             let problem = Problem::of(&error);

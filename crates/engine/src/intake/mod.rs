@@ -5,13 +5,15 @@
 //! became clips. A local file is read where it is.
 
 pub mod media;
+mod pool;
 pub mod twitch;
 pub mod ytdlp;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
@@ -19,10 +21,13 @@ use serde::{Deserialize, Serialize};
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::process::run;
+use pool::Update;
 
 /// Seconds added before and after each requested range, so an edit that
 /// lengthens a clip a little does not need another download.
 pub const SECTION_PADDING: f64 = 10.0;
+/// How many parts of a video are downloaded at the same time.
+pub const SECTION_DOWNLOADS: usize = 3;
 /// A link to something longer than this (a day) is refused before anything is downloaded: it is a live-stream archive or a
 /// trick, and its sound alone would fill the disk.
 const MOST_HOURS: f64 = 24.0;
@@ -228,7 +233,7 @@ pub struct Manifest {
 }
 
 /// A way to download from links. yt-dlp is the first; others slot in here.
-pub trait Downloader {
+pub trait Downloader: Sync {
     fn info(&self, url: &str) -> Result<VideoInfo>;
     /// Saves only the sound into `folder` and returns the file.
     fn audio(
@@ -237,14 +242,15 @@ pub trait Downloader {
         folder: &Path,
         on_progress: &mut dyn FnMut(Progress),
     ) -> Result<PathBuf>;
-    /// Saves one stretch of picture and sound to `dest`, no taller than `max_height`.
+    /// Saves the stretch `range` (start and end, in seconds) of picture and sound to `dest`, no taller than `max_height`. Several run at once, and setting `cancel`
+    /// stops the download.
     fn section(
         &self,
         url: &str,
-        start: f64,
-        end: f64,
+        range: (f64, f64),
         max_height: u32,
         dest: &Path,
+        cancel: &AtomicBool,
         on_progress: &mut dyn FnMut(Progress),
     ) -> Result<()>;
     /// Saves the captions the site made itself, in `language`, to `dest`, in
@@ -436,11 +442,16 @@ fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathB
 }
 
 /// Makes sure the picture for `ranges` (source seconds) is on disk, fetching
-/// only what is missing. Returns the updated manifest.
+/// only what is missing, [`SECTION_DOWNLOADS`] parts at a time. Returns the updated manifest.
+///
+/// Progress is reported over all the parts together, in the shape of "part N of M, P%": `N - 1 + P/100` is how many parts' worth
+/// has arrived, the finished ones plus the share of each that is on its way. `cancel` stops every download that is running.
+/// The manifest is saved as each part arrives, so a stop or a failure keeps the parts that did.
 pub fn fetch_sections(
     folder: &Path,
     ranges: &[(f64, f64)],
     max_height: u32,
+    cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Manifest> {
     let mut manifest = open(folder)?;
@@ -456,81 +467,207 @@ pub fn fetch_sections(
     let downloader = downloader_for(&manifest.info.origin);
     let planned = plan_ranges(ranges, SECTION_PADDING, manifest.info.duration);
     std::fs::create_dir_all(folder.join("sections"))?;
-    for (index, (start, end)) in planned.iter().copied().enumerate() {
-        let covered = manifest.sections.iter().any(|section| {
-            section.max_height >= max_height
-                && section.start <= start + 0.001
-                && section.end >= end - 0.001
-                && folder.join(&section.file).is_file()
-        });
-        if covered {
-            continue;
-        }
-        require_space(folder)?;
-        let name = format!(
-            "sections/{:08}-{:08}-{max_height}.mp4",
-            (start * 1000.0).round() as u64,
-            (end * 1000.0).round() as u64
-        );
-        let dest = folder.join(&name);
-        tracing::info!(
-            part = index + 1,
-            of = planned.len(),
-            start,
-            end,
-            max_height,
-            "downloading a part of the video"
-        );
-        let mut report = |progress: Progress| {
-            on_progress(Progress {
-                part: Some((index + 1, planned.len())),
-                ..progress
+    let parts: Vec<Part> = planned
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|&(_, (start, end))| {
+            !manifest.sections.iter().any(|section| {
+                section.max_height >= max_height
+                    && section.start <= start + 0.001
+                    && section.end >= end - 0.001
+                    && folder.join(&section.file).is_file()
             })
-        };
-        let (mut ask, mut tries) = ((start, end), 0);
-        let (source_start, match_score) = loop {
-            // A part left by the last try would be taken for the one asked for now.
-            let _ = std::fs::remove_file(&dest);
-            downloader.section(
-                &manifest.info.origin,
-                ask.0,
-                ask.1,
-                max_height,
-                &dest,
-                &mut report,
-            )?;
-            let (source_start, score) = align(&dest, &audio, ask.0)?;
-            // A part that cannot be found in the sound cannot be checked either; it is taken as asked for.
-            if score < MIN_MATCH || tries == RETRIES {
-                break (source_start, score);
-            }
-            match ask_again(
-                ask,
-                (start, end),
-                source_start,
-                media::probe(&dest)?.duration,
-                manifest.info.duration,
-            ) {
-                Some(next) => (ask, tries) = (next, tries + 1),
-                None => break (source_start, score),
-            }
-        };
-        // A site that does not say the video's frame rate (a Twitch clip) is read from the first part that arrives.
-        if manifest.info.fps <= 0.0 {
-            manifest.info.fps = media::probe(&dest)?.fps;
-        }
-        manifest.sections.retain(|section| section.file != name);
-        manifest.sections.push(Section {
+        })
+        .map(|(index, (start, end))| Part {
+            number: index + 1,
             start,
             end,
-            max_height,
-            file: name,
-            source_start,
-            match_score,
-        });
-        save(folder, &manifest)?;
-    }
+            name: format!(
+                "sections/{:08}-{:08}-{max_height}.mp4",
+                (start * 1000.0).round() as u64,
+                (end * 1000.0).round() as u64
+            ),
+        })
+        .collect();
+    let mut tally = Tally::new(planned.len(), parts.len());
+    let total = planned.len();
+    let (origin, video_seconds) = (manifest.info.origin.clone(), manifest.info.duration);
+    pool::run(
+        parts.len(),
+        SECTION_DOWNLOADS,
+        cancel,
+        |job, stop, report| {
+            require_space(folder)?;
+            fetch_one(
+                &*downloader,
+                &parts[job],
+                &Fetch {
+                    origin: &origin,
+                    folder,
+                    audio: &audio,
+                    max_height,
+                    video_seconds,
+                    total,
+                },
+                stop,
+                report,
+            )
+        },
+        |update| {
+            let detail = match update {
+                Update::Progress(job, progress) => {
+                    let Some(percent) = progress.percent else {
+                        return Ok(());
+                    };
+                    tally.reach(job, f64::from(percent) / 100.0);
+                    progress.detail
+                }
+                Update::Done(job, section) => {
+                    tally.reach(job, 1.0);
+                    // A site that does not say the video's frame rate (a Twitch clip) is read from the first part that arrives.
+                    if manifest.info.fps <= 0.0 {
+                        manifest.info.fps = media::probe(&folder.join(&section.file))?.fps;
+                    }
+                    manifest.sections.retain(|kept| kept.file != section.file);
+                    manifest.sections.push(section);
+                    save(folder, &manifest)?;
+                    String::new()
+                }
+            };
+            let (number, percent) = tally.reading();
+            on_progress(Progress {
+                part: Some((number, total)),
+                percent: Some(percent),
+                detail,
+                ..Progress::step(Step::Download)
+            });
+            Ok(())
+        },
+    )?;
     Ok(manifest)
+}
+
+/// One part of the video still to be fetched.
+struct Part {
+    /// Which part this is of all those planned, counting from 1.
+    number: usize,
+    start: f64,
+    end: f64,
+    /// Where it is saved, relative to the work folder.
+    name: String,
+}
+
+/// What every part's fetch shares.
+struct Fetch<'a> {
+    origin: &'a str,
+    folder: &'a Path,
+    audio: &'a Path,
+    max_height: u32,
+    video_seconds: f64,
+    /// How many parts the video is fetched in, for the log.
+    total: usize,
+}
+
+/// How far the download of all the parts has got. Parts already on disk count as done and each part on its way counts by its
+/// share; a part never goes back when a try of it starts again.
+struct Tally {
+    total: usize,
+    /// How many parts' worth has arrived.
+    worth: f64,
+    /// How far each part still to fetch has got, 0 to 1.
+    share: Vec<f64>,
+}
+
+impl Tally {
+    fn new(total: usize, to_fetch: usize) -> Self {
+        Self {
+            total,
+            worth: total.saturating_sub(to_fetch) as f64,
+            share: vec![0.0; to_fetch],
+        }
+    }
+
+    /// Part `job` of those still to fetch has got `share` of the way.
+    fn reach(&mut self, job: usize, share: f64) {
+        let share = share.clamp(0.0, 1.0).max(self.share[job]);
+        self.worth += share - self.share[job];
+        self.share[job] = share;
+    }
+
+    /// The reading in the shape the front ends show, "part N of M, P%", where `N - 1 + P/100` is the parts' worth done.
+    fn reading(&self) -> (usize, f32) {
+        let number = ((self.worth + 1e-9).floor() as usize + 1).min(self.total.max(1));
+        let percent = (self.worth - (number - 1) as f64) * 100.0;
+        (number, percent.clamp(0.0, 100.0) as f32)
+    }
+}
+
+/// Downloads one part of the video and finds where in the video it really starts, asking again, a little differently, when it
+/// came back from the wrong place.
+fn fetch_one(
+    downloader: &dyn Downloader,
+    part: &Part,
+    fetch: &Fetch,
+    stop: &AtomicBool,
+    report: &mut dyn FnMut(Progress),
+) -> Result<Section> {
+    let Part {
+        number,
+        start,
+        end,
+        name,
+    } = part;
+    let (start, end) = (*start, *end);
+    let dest = fetch.folder.join(name);
+    tracing::info!(
+        part = number,
+        of = fetch.total,
+        start,
+        end,
+        max_height = fetch.max_height,
+        "downloading a part of the video"
+    );
+    let began = Instant::now();
+    let (mut ask, mut tries) = ((start, end), 0);
+    let (source_start, match_score) = loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Problem::cancelled().into());
+        }
+        // A part left by the last try would be taken for the one asked for now.
+        let _ = std::fs::remove_file(&dest);
+        downloader.section(fetch.origin, ask, fetch.max_height, &dest, stop, report)?;
+        let (source_start, score) = align(&dest, fetch.audio, ask.0)?;
+        // A part that cannot be found in the sound cannot be checked either; it is taken as asked for.
+        if score < MIN_MATCH || tries == RETRIES {
+            break (source_start, score);
+        }
+        match ask_again(
+            ask,
+            (start, end),
+            source_start,
+            media::probe(&dest)?.duration,
+            fetch.video_seconds,
+        ) {
+            Some(next) => (ask, tries) = (next, tries + 1),
+            None => break (source_start, score),
+        }
+    };
+    tracing::info!(
+        part = number,
+        of = fetch.total,
+        secs = crate::logging::secs(began.elapsed()),
+        asked_again = tries,
+        "part of the video downloaded"
+    );
+    Ok(Section {
+        start,
+        end,
+        max_height: fetch.max_height,
+        file: name.clone(),
+        source_start,
+        match_score,
+    })
 }
 
 /// The site's own captions for a fetched video, downloaded once. `None` when
@@ -797,6 +934,37 @@ mod tests {
         );
         // Asking again at the same place would change nothing.
         assert_eq!(ask_again(want, want, 116.0, 60.0, 500.0), None);
+    }
+
+    #[test]
+    fn the_download_of_several_parts_at_once_reads_as_one_progress_that_never_goes_back() {
+        // Ten parts, four already on disk, three on their way at half.
+        let mut tally = Tally::new(10, 6);
+        assert_eq!(tally.reading(), (5, 0.0));
+        for job in 0..3 {
+            tally.reach(job, 0.5);
+        }
+        // 4 + 1.5 parts' worth: in the sixth part, halfway.
+        assert_eq!(tally.reading(), (6, 50.0));
+        // A try that starts again from 0 does not take it back.
+        tally.reach(1, 0.1);
+        assert_eq!(tally.reading(), (6, 50.0));
+        tally.reach(0, 1.0);
+        tally.reach(1, 1.0);
+        tally.reach(2, 1.0);
+        assert_eq!(tally.reading(), (8, 0.0));
+        for job in 3..6 {
+            tally.reach(job, 1.0);
+        }
+        assert_eq!(tally.reading(), (10, 100.0));
+        // The overall fraction a front end works out from it is parts' worth over parts.
+        let mut tally = Tally::new(25, 25);
+        tally.reach(0, 1.0);
+        tally.reach(1, 0.25);
+        tally.reach(2, 0.5);
+        let (number, percent) = tally.reading();
+        let fraction = ((number - 1) as f64 + f64::from(percent) / 100.0) / 25.0;
+        assert!((fraction - 1.75 / 25.0).abs() < 1e-6, "{fraction}");
     }
 
     #[test]

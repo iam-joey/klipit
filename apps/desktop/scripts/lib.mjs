@@ -1,6 +1,6 @@
 // Small things the build and test scripts share.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,3 +25,22 @@ export const plistVersion = (app) => execFileSync("/usr/libexec/PlistBuddy", ["-
 
 /** `env -i NAME=value ...`: the arguments that start a program with exactly this environment and no other. */
 export const bareEnv = (env) => ["-i", ...Object.entries(env).map(([name, value]) => `${name}=${value}`)];
+
+const MACH_O_MAGIC = new Set([0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe, 0xbebafeca]);
+
+/** Every Mach-O file (a program or a library, whatever it is called) under a folder; links are not followed. */
+export function machOFiles(folder) {
+  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) return machOFiles(path);
+    if (!entry.isFile()) return [];
+    const head = Buffer.alloc(4);
+    const fd = openSync(path, "r");
+    try {
+      readSync(fd, head, 0, 4, 0);
+    } finally {
+      closeSync(fd);
+    }
+    return MACH_O_MAGIC.has(head.readUInt32BE(0)) ? [path] : [];
+  });
+}

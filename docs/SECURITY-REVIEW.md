@@ -157,7 +157,7 @@ never trusted for paths, only sanitised**.
    person set.
 3. **Codex** runs with `-s read-only`, which still lets a prompt-injected model *read* files on the Mac; its output is limited
    to the schema and never leaves the Mac except in the app's own (local) results. Claude has no tools at all.
-4. **yt-dlp** updates itself (`-U`, GitHub over https with yt-dlp's own checksum check) into a copy in Clipkit's home. A
+4. **yt-dlp** is replaced by the newest release (Clipkit downloads the release's `yt-dlp_macos.zip` from GitHub over https and checks it against the release's `SHA2-256SUMS`; the onedir build cannot update itself) in a copy in Clipkit's home. A
    compromise of the upstream project or of GitHub reaches the app; a process of the same user can replace that copy.
    (The development fallback download now verifies the release's `SHA2-256SUMS`.) Pinning the managed copy to the bundled
    one is a trade against sites breaking daily.

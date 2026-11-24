@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::adjust::{self, Restyle};
 use crate::clips::{Cleanup, Rect, SwearMode};
+use crate::eta::{Eta, Pace};
 use crate::export::batch;
 use crate::export::size::Size;
 use crate::export::{Cancel, Mode};
@@ -938,6 +939,11 @@ struct Tracker {
     /// When the export of the clips began: the rendering step's time left is judged from it, since the phases before it
     /// (planning and downloading for clips that are new) say nothing of how fast the renders go.
     export_began: Option<Instant>,
+    /// When the clip being made began, and how long a clip usually takes to make (judged from the ones made so far).
+    clip_began: Option<Instant>,
+    clip_pace: Pace,
+    /// The time left that is shown: it holds still against the wobble of the estimate.
+    eta: Eta,
     last_sent: Instant,
     span_minutes: f64,
     /// The transcript is made by a cloud service: how long it takes is not told by how much has been sent so far.
@@ -957,6 +963,9 @@ impl Tracker {
             final_size: None,
             step_began: Instant::now(),
             export_began: None,
+            clip_began: None,
+            clip_pace: Pace::default(),
+            eta: Eta::default(),
             last_sent: Instant::now() - SEND_EVERY,
             span_minutes: 0.0,
             cloud_speech: false,
@@ -1026,45 +1035,51 @@ impl Tracker {
     }
 
     fn refresh_eta(&mut self) {
-        let elapsed = self.step_began.elapsed();
-        let (export_from, export_elapsed) = (
-            self.export_span.0,
-            self.export_began.map(|began| began.elapsed()),
-        );
+        let elapsed = self.step_began.elapsed().as_secs_f64();
+        let (export_from, export_span) = self.export_span;
+        let export_elapsed = self.export_began.map(|began| began.elapsed().as_secs_f64());
+        let clip_seconds = self.clip_pace.seconds();
         let estimate_picking = PICKING_FIXED + PICKING_PER_MINUTE * self.span_minutes;
         let cloud_speech = self.cloud_speech;
-        let Some((index, step)) = self.running() else {
+        let clips_total = self.view.clips_total;
+        let Some((index, fraction)) = self.running().map(|(index, step)| (index, step.fraction))
+        else {
             return;
         };
-        step.minutes_left = match (index, step.fraction) {
+        let left = match (index, fraction) {
             // Sending the sound is the first part of the progress and the service's listening the rest, which does not
             // move until the reply is there: judged by the clock, it would read minutes for what takes seconds.
             (1, _) if cloud_speech => None,
             (2, _) if estimate_picking > PICKING_FIXED => {
-                let left = estimate_picking - elapsed.as_secs_f64();
-                (left > 0.0).then(|| (left / 60.0).ceil().max(1.0) as u32)
+                Some(estimate_picking - elapsed).filter(|left| *left > 0.0)
             }
             (3, Some(fraction)) => {
                 let done = fraction - export_from;
                 export_elapsed
-                    .filter(|elapsed| done >= ETA_FROM && *elapsed >= ETA_AFTER && fraction < 1.0)
-                    .map(|elapsed| {
-                        (elapsed.as_secs_f64() * (1.0 - fraction) / done / 60.0)
-                            .ceil()
-                            .max(1.0) as u32
+                    .filter(|elapsed| {
+                        done >= ETA_FROM && *elapsed >= ETA_AFTER.as_secs_f64() && fraction < 1.0
+                    })
+                    .map(|elapsed| match (clip_seconds, clips_total) {
+                        // What clips have taken so far, for the clips (and part of a clip) to go: steadier than the time
+                        // since the start scaled up, which moves with every clip that is longer or shorter than the last.
+                        (Some(per_clip), Some(clips)) => {
+                            let clips_left = (1.0 - done / export_span).max(0.0) * clips as f64;
+                            per_clip * clips_left
+                        }
+                        _ => elapsed * (1.0 - fraction) / done,
                     })
             }
             (_, Some(fraction))
-                if fraction >= ETA_FROM && elapsed >= ETA_AFTER && fraction < 1.0 =>
+                if fraction >= ETA_FROM && elapsed >= ETA_AFTER.as_secs_f64() && fraction < 1.0 =>
             {
-                Some(
-                    (elapsed.as_secs_f64() * (1.0 - fraction) / fraction / 60.0)
-                        .ceil()
-                        .max(1.0) as u32,
-                )
+                Some(elapsed * (1.0 - fraction) / fraction)
             }
             _ => None,
         };
+        let shown = left.map(|seconds| self.eta.show(index, seconds, Instant::now()));
+        if let Some((_, step)) = self.running() {
+            step.minutes_left = shown;
+        }
     }
 
     fn note(&mut self, note: impl Into<String>) {
@@ -1178,6 +1193,7 @@ impl Tracker {
             }
             batch::Event::Starting { number, of, .. } => {
                 self.export_began.get_or_insert_with(Instant::now);
+                self.clip_began = Some(Instant::now());
                 if self.view.steps[3].state != StepState::Running {
                     self.begin_step(3);
                 }
@@ -1207,6 +1223,12 @@ impl Tracker {
             }
             batch::Event::Finished(done) => {
                 self.view.clips_done += 1;
+                // Only a clip that was really made says how long one takes: one found as it was is done in no time.
+                if let (batch::Status::Rendered, Some(began)) =
+                    (done.status, self.clip_began.take())
+                {
+                    self.clip_pace.add(began.elapsed().as_secs_f64());
+                }
                 if let (Some(key), Ok(library)) = (self.view.video_key.clone(), Library::open()) {
                     match self.final_size {
                         Some(size) => {
@@ -1369,6 +1391,71 @@ mod tests {
     }
 
     #[test]
+    fn the_time_left_while_making_28_clips_only_counts_down_however_unevenly_the_clips_go() {
+        with_home("runner-export-eta", || {
+            let (_, sink) = collect();
+            let runner = Runner::start(sink).unwrap();
+            let mut tracker = Tracker::new(
+                runner,
+                JobView::new(8, JobKind::Export, None, JobState::Running, now()),
+                false,
+            );
+            tracker.export_began = Some(Instant::now() - Duration::from_secs(10));
+            let made = |id: &str| batch::Exported {
+                id: id.into(),
+                file: "x.mp4".into(),
+                status: batch::Status::Rendered,
+                mix_took: Duration::ZERO,
+                render_took: Duration::ZERO,
+                report: crate::export::check::Report {
+                    width: 1080,
+                    height: 1920,
+                    fps: 25.0,
+                    frames: 25,
+                    seconds: 1.0,
+                    has_audio: true,
+                    lufs: -14.0,
+                    peak: -1.0,
+                    bytes: 1,
+                    problems: vec![],
+                },
+            };
+            // Clips that take 5 to 13 s, short and long ones in turn.
+            let took = [7.0, 5.0, 12.0, 6.0, 13.0, 5.5, 9.0, 11.0, 6.5, 12.5];
+            let mut shown = Vec::new();
+            for number in 1..=28 {
+                tracker.on_export(&batch::Event::Starting {
+                    number,
+                    of: 28,
+                    id: "c",
+                    file: std::path::Path::new("c.mp4"),
+                });
+                tracker.on_export(&batch::Event::Rendering(crate::export::Progress {
+                    frames: 12,
+                    of: 25,
+                    speed: 7.0,
+                }));
+                tracker.send(true);
+                shown.push(tracker.view.steps[3].minutes_left);
+                tracker.clip_began =
+                    Some(Instant::now() - Duration::from_secs_f64(took[(number - 1) % took.len()]));
+                tracker.on_export(&batch::Event::Finished(&made("c")));
+                tracker.send(true);
+                shown.push(tracker.view.steps[3].minutes_left);
+            }
+            let minutes: Vec<u32> = shown.iter().flatten().copied().collect();
+            assert!(minutes.len() > 40, "{shown:?}");
+            // About 8 s a clip and 24 left at the start of the fifth: a few minutes, and never more later.
+            assert!(minutes[0] <= 5, "{minutes:?}");
+            assert!(
+                minutes.windows(2).all(|pair| pair[1] <= pair[0]),
+                "the number went up: {minutes:?}"
+            );
+            assert_eq!(*minutes.last().unwrap(), 0, "{minutes:?}");
+        });
+    }
+
+    #[test]
     fn the_full_quality_download_moves_the_rendering_percentage() {
         with_home("runner-render-download", || {
             let (_, sink) = collect();
@@ -1416,13 +1503,13 @@ mod tests {
                 fraction: 0.45,
             });
             tracker.send(true);
-            assert_eq!(tracker.view.steps[1].minutes_left, Some(3));
+            assert_eq!(tracker.view.steps[1].minutes_left, Some(2));
             tracker.on_make(&make::Event::Transcribing { cloud: true });
             tracker.send(true);
             assert_eq!(tracker.view.steps[1].minutes_left, None);
             tracker.on_make(&make::Event::Transcribing { cloud: false });
             tracker.send(true);
-            assert_eq!(tracker.view.steps[1].minutes_left, Some(3));
+            assert_eq!(tracker.view.steps[1].minutes_left, Some(2));
         });
     }
 

@@ -61,7 +61,11 @@ captions run under it, and Node and yt-dlp do not run without the entitlements i
 (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-validation`; the app's own are in
 `src-tauri/entitlements.plist`). If Apple's notary rejects something, `xcrun notarytool log <id> --keychain-profile ...`
 names the file; the likely cause is a program inside the app that is not signed, and `signables()` in
-`scripts/sign-tools.mjs` is the list to add it to.
+`scripts/sign-tools.mjs` is the list to add it to. yt-dlp is a folder (`tools/yt-dlp`: the program and about a hundred libraries
+in `_internal`); `signables()` finds every Mach-O file in it by its first bytes (not by its name), signs the libraries before the
+program, and `fetch-tools` has already taken out what is not needed (an unused copy of Python in a framework folder, and the Intel
+half of every file). The **hardened-runtime run of the whole folder was tried with an ad hoc signature** (`node scripts/sign-tools.mjs
+--hardened`): the program starts and downloads. The real-certificate path is as untested as for the other programs.
 
 Check the result: `spctl -a -vvv -t install work/app/Clipkit.dmg` should say *accepted, source=Notarized Developer ID*, and
 `xcrun stapler validate work/app/Clipkit.dmg` *The validate action worked!*

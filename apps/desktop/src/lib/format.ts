@@ -34,9 +34,10 @@ export function minutesLeft(samples: Sample[], done: number, total: number): num
   return Math.max(1, Math.ceil((total - done) / (bytes / seconds) / 60));
 }
 
-/** "about 12 minutes left", "about 1 minute left". */
+/** "About 12 minutes left", "About 1 minute left", "Less than a minute left" (0). */
 export function minutesLeftText(minutes: number | null): string {
   if (minutes === null) return "Working out the time left…";
+  if (minutes <= 0) return "Less than a minute left";
   return `About ${minutes} ${minutes === 1 ? "minute" : "minutes"} left`;
 }
 

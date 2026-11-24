@@ -33,7 +33,7 @@ const encoders = said("ffmpeg", "-hide_banner", "-encoders");
 check("ffmpeg has libx264 and VideoToolbox", encoders.includes("libx264 ") && encoders.includes("h264_videotoolbox"));
 check("ffprobe runs", said("ffprobe", "-version").startsWith("ffprobe version"));
 check("whisper-cli runs", said("whisper-cli", "--help").includes("supported audio formats"));
-check("yt-dlp runs", /^\d{4}\.\d\d\.\d\d/.test(said("yt-dlp", "--version")));
+check("yt-dlp runs", /^\d{4}\.\d\d\.\d\d/.test(said("yt-dlp/yt-dlp", "--version")));
 
 const out = mkdtempSync(join(tmpdir(), "clipkit-bundle-"));
 try {

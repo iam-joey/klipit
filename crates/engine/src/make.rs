@@ -437,6 +437,7 @@ fn run_phases(
             &folder,
             unplanned,
             &layout_options,
+            cancel.flag(),
             &mut |progress| {
                 if let Some(fraction) = download_fraction(&progress) {
                     on_event(Event::Progress {

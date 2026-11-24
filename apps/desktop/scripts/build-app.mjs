@@ -17,12 +17,12 @@
 // Tauri config file over the build's (the updater test points the feed at a local server with it); --out is where the
 // finished files go (default work/app).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { finishApp } from "./finish-app.mjs";
-import { take } from "./lib.mjs";
+import { repo, take } from "./lib.mjs";
 import { signTools } from "./sign-tools.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -60,6 +60,13 @@ run("node", ["scripts/sync-name.mjs"]);
 run("node", ["scripts/fetch-tools.mjs"]);
 run("node", ["scripts/bundle-captions.mjs"]);
 signTools({ resources: join(desktop, "src-tauri/resources"), identity, hardened: hardenedAdHoc });
+
+// A build from before yt-dlp became a folder left it in target/release/tools as one file, and Tauri cannot copy the folder over it.
+const oldYtdlp = join(repo, "target/release/tools/yt-dlp");
+if (existsSync(oldYtdlp) && statSync(oldYtdlp).isFile()) {
+  rmSync(oldYtdlp);
+  rmSync(join(repo, "target/release/tools/yt-dlp.version"), { force: true });
+}
 
 // The build's own settings, over the app's: what to bundle, who signs, and anything this run was asked to change.
 const merge = (base, over) => {

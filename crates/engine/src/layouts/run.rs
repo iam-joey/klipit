@@ -4,6 +4,7 @@
 //! comes of it is written into the clip file.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use anyhow::Result;
 
@@ -100,6 +101,7 @@ pub fn run(
     home: &Path,
     folder: &Path,
     options: &Options,
+    cancel: &AtomicBool,
     on_download: &mut dyn FnMut(Progress),
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
@@ -109,6 +111,7 @@ pub fn run(
         folder,
         clip_files(folder)?,
         options,
+        cancel,
         on_download,
         on_done,
     )
@@ -133,6 +136,7 @@ pub fn run_files(
     folder: &Path,
     files: Vec<PathBuf>,
     options: &Options,
+    cancel: &AtomicBool,
     on_download: &mut dyn FnMut(Progress),
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
@@ -147,7 +151,7 @@ pub fn run_files(
         .map(window)
         .map(|(from, to)| (from - settings.scan.margin, to + settings.scan.margin))
         .collect();
-    let manifest = intake::fetch_sections(folder, &windows, options.quality, on_download)?;
+    let manifest = intake::fetch_sections(folder, &windows, options.quality, cancel, on_download)?;
     let detector = Detector::new()?;
     let mut done = Vec::new();
     for (file, mut clip) in files.into_iter().zip(clips) {
@@ -320,9 +324,16 @@ mod tests {
             layout: Some("nope"),
             quality: 1080,
         };
-        let error = run(&home, &folder, &options, &mut |_| {}, &mut |_| {})
-            .err()
-            .unwrap();
+        let error = run(
+            &home,
+            &folder,
+            &options,
+            &AtomicBool::new(false),
+            &mut |_| {},
+            &mut |_| {},
+        )
+        .err()
+        .unwrap();
         let problem = Problem::of(&error);
         assert_eq!(problem.code, Code::BadInput);
         assert!(problem.fix.unwrap().contains("speaker_focus"));

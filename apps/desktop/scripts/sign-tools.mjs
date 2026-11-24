@@ -8,14 +8,16 @@
 // runtime stops a program doing what a normal one may (making memory it can run code from, loading libraries signed by
 // someone else), so the programs that need to are given those rights in entitlements-tools.plist:
 //   node      V8 makes code as it runs; it loads the caption drawing library (a native add-on)
-//   yt-dlp    a Python program in one file, which unpacks its own libraries and runs them
+//   yt-dlp    a Python program that loads its own libraries and runs them. It is a folder (tools/yt-dlp): the program and
+//             about a hundred libraries under _internal, every one of which is signed first, since Apple's notarisation refuses
+//             any program or library that is not
 //   ffmpeg, ffprobe, whisper-cli, the add-on itself: none.
 // `--hardened` asks for the hardened runtime on an ad hoc signature too, to try everything under it without a certificate.
 import { execFileSync } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { take } from "./lib.mjs";
+import { machOFiles, take } from "./lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ENTITLEMENTS = join(here, "entitlements-tools.plist");
@@ -30,10 +32,12 @@ function addons(folder) {
   });
 }
 
-/** What gets signed in a Resources folder, as [path, whether it gets the entitlements]. */
+/** What gets signed in a Resources folder, as [path, whether it gets the entitlements]: libraries before the programs that load them. */
 export function signables(resources) {
-  const tools = ["node", "ffmpeg", "ffprobe", "whisper-cli", "yt-dlp"].map((name) => [join(resources, "tools", name), NEEDS_ENTITLEMENTS.has(name)]);
-  return [...tools, ...addons(join(resources, "captions")).map((path) => [path, false])];
+  const tools = ["node", "ffmpeg", "ffprobe", "whisper-cli"].map((name) => [join(resources, "tools", name), NEEDS_ENTITLEMENTS.has(name)]);
+  const ytdlp = join(resources, "tools/yt-dlp");
+  const libraries = machOFiles(ytdlp).filter((path) => path !== join(ytdlp, "yt-dlp"));
+  return [...libraries.map((path) => [path, false]), [join(ytdlp, "yt-dlp"), true], ...tools, ...addons(join(resources, "captions")).map((path) => [path, false])];
 }
 
 export function signTools({ resources, identity = "-", hardened = false }) {

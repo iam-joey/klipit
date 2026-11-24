@@ -1,14 +1,15 @@
 // Puts the programs that ship inside the app into src-tauri/resources/tools (gitignored; nothing big is in git):
-// Node (draws the captions), ffmpeg and ffprobe, whisper-cli and yt-dlp. Each is a pinned version, downloaded
+// Node (draws the captions), ffmpeg and ffprobe, whisper-cli and yt-dlp (a folder). Each is a pinned version, downloaded
 // once into .tools-cache and checked against its SHA-256 (scripts/tools.json), then made executable and
 // ad-hoc signed (`codesign -s -`; Phase 13 signs for real). Run again, it does nothing for what is already there.
 //
 //   node scripts/fetch-tools.mjs [--force]
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { machOFiles } from "./lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -109,15 +110,32 @@ const jobs = {
   },
 
   async ytdlp({ url, sha256: sum, version }) {
-    copyFileSync(await download(url, sum), join(tools, "yt-dlp"));
-    writeFileSync(join(tools, "yt-dlp.version"), `${version}\n`);
-    ready(join(tools, "yt-dlp"));
+    // A folder: the program (renamed yt-dlp) and `_internal`, the libraries it loads.
+    const dir = scratch("yt-dlp");
+    run("unzip", ["-oq", await download(url, sum), "-d", dir]);
+    const target = join(tools, "yt-dlp");
+    rmSync(target, { recursive: true, force: true }); // (an older Clipkit build had yt-dlp as one file)
+    rmSync(join(tools, "yt-dlp.version"), { force: true });
+    cpSync(dir, target, { recursive: true, verbatimSymlinks: true });
+    renameSync(join(target, "yt-dlp_macos"), join(target, "yt-dlp"));
+    // The release holds three copies of Python in a framework folder the program never opens: left out.
+    rmSync(join(target, "_internal/Python.framework"), { recursive: true, force: true });
+    // Every file is for both kinds of Mac; this app is for Apple silicon, so the Intel half goes (a third of the size). A file
+    // that is cut loses its signature, so every one is signed again (the build signs them for real later, sign-tools.mjs).
+    for (const file of machOFiles(target)) {
+      if (execFileSync("lipo", ["-archs", file], { encoding: "utf8" }).trim().split(/\s+/).length > 1) {
+        run("lipo", [file, "-thin", "arm64", "-output", `${file}.thin`]);
+        renameSync(`${file}.thin`, file);
+      }
+      ready(file);
+    }
+    writeFileSync(join(target, "yt-dlp.version"), `${version}\n`);
   },
 };
 
 /** Changes when how a program is made ready changes, so what was fetched before is made again. */
 const RECIPE = 2;
-const files = { node: ["node"], ffmpeg: ["ffmpeg", "ffprobe"], whisper: ["whisper-cli"], ytdlp: ["yt-dlp"], cacert: ["cacert.pem"] };
+const files = { node: ["node"], ffmpeg: ["ffmpeg", "ffprobe"], whisper: ["whisper-cli"], ytdlp: ["yt-dlp/yt-dlp"], cacert: ["cacert.pem"] };
 
 mkdirSync(tools, { recursive: true });
 mkdirSync(licences, { recursive: true });

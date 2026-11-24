@@ -1,7 +1,7 @@
 //! Where the programs Clipkit runs itself are found: the one place that knows.
 //!
-//! The app is self-contained: Node (which draws captions), ffmpeg, ffprobe, whisper-cli and yt-dlp all ship inside
-//! it, in `Contents/Resources/tools`, and the caption drawing program in `Contents/Resources/captions`. Each is
+//! The app is self-contained: Node (which draws captions), ffmpeg, ffprobe, whisper-cli and yt-dlp (a folder, with the
+//! libraries it loads) all ship inside it, in `Contents/Resources/tools`, and the caption drawing program in `Contents/Resources/captions`. Each is
 //! looked for in this order:
 //!
 //! 1. the app's own `Resources` folder: next to the running program (`../Resources`), or the folder in
@@ -59,13 +59,19 @@ pub fn find(name: &str) -> Option<PathBuf> {
 }
 
 fn lookup(name: &str, dirs: &[PathBuf], system_too: bool) -> Option<PathBuf> {
-    process::find_binary_in(name, dirs)
-        .or_else(|| system_too.then(|| process::find_binary(name)).flatten())
+    in_dirs(name, dirs).or_else(|| system_too.then(|| process::find_binary(name)).flatten())
+}
+
+/// The first of `dirs` that holds the program `name`: a file of that name, or a folder of that name with the program inside it
+/// (yt-dlp is a folder, because it comes with the libraries it loads).
+fn in_dirs(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter()
+        .find_map(|dir| process::find_binary_in(name, &[dir.clone(), dir.join(name)]))
 }
 
 /// The copy of `name` that ships inside the app, if this is the app (or a development build with the tools fetched).
 pub fn bundled(name: &str) -> Option<PathBuf> {
-    process::find_binary_in(name, &shipped_dirs(TOOLS))
+    in_dirs(name, &shipped_dirs(TOOLS))
 }
 
 /// A file or folder called `name` directly inside the app's `Resources` folder (such as the licences).
@@ -277,6 +283,29 @@ mod tests {
         // `env` is on every Mac, but is not Clipkit's own.
         assert!(lookup("env", &dirs, true).is_some());
         assert_eq!(lookup("env", &dirs, false), None);
+    }
+
+    #[test]
+    fn a_program_that_comes_as_a_folder_is_found_in_its_folder() {
+        let (shipped, managed) = (scratch("tools-shipped"), scratch("tools-managed"));
+        // yt-dlp: tools/yt-dlp/yt-dlp, next to the libraries it loads.
+        tool_in(&shipped.join("yt-dlp"), "yt-dlp");
+        fs::create_dir_all(shipped.join("yt-dlp/_internal")).unwrap();
+        let dirs = [shipped.clone(), managed.clone()];
+        let inside = shipped.join("yt-dlp/yt-dlp");
+        assert_eq!(lookup("yt-dlp", &dirs, false), Some(inside.clone()));
+        // The folder itself is not the program, and a plain file of the name still is.
+        assert_eq!(
+            lookup("yt-dlp", std::slice::from_ref(&managed), false),
+            None
+        );
+        tool_in(&managed, "yt-dlp");
+        assert_eq!(
+            lookup("yt-dlp", std::slice::from_ref(&managed), false),
+            Some(managed.join("yt-dlp"))
+        );
+        // The app's own wins over the one kept in Clipkit's home folder.
+        assert_eq!(lookup("yt-dlp", &dirs, false), Some(inside));
     }
 
     #[test]

@@ -73,6 +73,7 @@ fn plan(folder: &Path, files: &[PathBuf], content_type: &str) -> Vec<run::Done> 
         folder,
         files.to_vec(),
         &options,
+        &std::sync::atomic::AtomicBool::new(false),
         &mut |_| {},
         &mut |done| eprintln!("  planned {}", done.id),
     )

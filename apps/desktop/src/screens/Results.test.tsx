@@ -45,7 +45,7 @@ describe("Results with clips", () => {
 
   it("shows what the AI cost for the video near the top: included in the plan, with the amount at API prices, and speech apart", async () => {
     await open("cards");
-    expect(await screen.findByText("Included in your Claude plan. At API prices this would be $0.42 (Sonnet 5.5, 38k tokens in, 6k out) · about $0.05 per clip")).toBeTruthy();
+    expect(await screen.findByText("Included in your Claude plan. At API prices this would be $0.42 (Sonnet 5.5, 38k in, 6k out) · about $0.05 per clip")).toBeTruthy();
     expect(screen.getByText("Speech (Deepgram, estimate): about $0.21 for 48 minutes of sound")).toBeTruthy();
   });
 

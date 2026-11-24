@@ -41,7 +41,7 @@ cargo build --release
 The app is self-contained: ffmpeg, ffprobe, whisper-cli, yt-dlp and the Node that draws captions all ship inside it (see
 "The app" below). The engine finds each in one place (`crates/engine/src/tools.rs`): the app's `Resources` folder first
 (next to the running program, or the folder in `CLIPKIT_RESOURCES`), then `tools` in `CLIPKIT_HOME` (where the managed copy
-of yt-dlp lives), then the programs on the Mac, so the plain `clipkit` command in development still works with
+of yt-dlp lives; yt-dlp is a folder, `tools/yt-dlp/yt-dlp`), then the programs on the Mac, so the plain `clipkit` command in development still works with
 `brew install ffmpeg whisper-cpp` (and a debug build also knows the folder `npm run fetch-tools` fills).
 `CLIPKIT_BUNDLED_ONLY=1` turns that last step off, to prove that nothing depends on what is installed on the Mac.
 Cloud speech (Deepgram) is optional and uses your own key, kept in the Mac's Keychain.
@@ -198,7 +198,7 @@ git: `scripts/fetch-tools.mjs` downloads pinned versions (`scripts/tools.json`: 
 | `captions/` | the caption program: `src/cli.mjs` (the TypeScript, bundled by esbuild into one file), `fonts`, `styles`, and `node_modules/@napi-rs/canvas*` (the drawing library and its `.node` file) | same pixels as development: `check:bundle` compares them |
 | `tools/ffmpeg`, `tools/ffprobe` | FFmpeg 9.1, a static GPL build with libx264 and VideoToolbox | Martin Riedl's build (ffmpeg.martin-riedl.de); VideoToolbox is what the previews use, x264 the finished videos |
 | `tools/whisper-cli` | whisper.cpp 1.9.5, static, Metal shaders inside | built from the pinned source by `fetch-tools` (whisper.cpp publishes no Mac program), so the Mac that builds Clipkit needs `brew install cmake` and the Xcode command line tools. The speech model is not bundled: it is downloaded on first use |
-| `tools/yt-dlp` | yt-dlp 2026.10.26, the standalone Mac program (no Python) | on first use it is copied into `CLIPKIT_HOME/tools` and refreshed daily there; a newer app replaces an older kept copy. It is given the bundled ffmpeg (`--ffmpeg-location`) and the bundled Node (`--js-runtimes`, which YouTube needs for its video links) |
+| `tools/yt-dlp/` | yt-dlp 2026.10.26, the standalone Mac program (no Python), the "onedir" build: a folder with the program and its libraries, arm64 only, about 44 MB. (The one-file build unpacks itself on every start, which took ten seconds per call; this one starts in 0.2 s.) | on first use the folder is copied into `CLIPKIT_HOME/tools` and, once a day, replaced by the newest release when that is newer (downloaded and checked against the release's `SHA2-256SUMS`; the onedir build cannot update itself with `-U`); a newer app replaces an older kept copy. Parts of a video are downloaded three at a time. It is given the bundled ffmpeg (`--ffmpeg-location`) and the bundled Node (`--js-runtimes`, which YouTube needs for its video links) |
 | `THIRD_PARTY_NOTICES.txt`, `licenses/` | the licences (FFmpeg is GPL v3, the rest MIT, Unlicense or SIL OFL) and where to get the source | `src-tauri/notices/` |
 
 To update a program, change its version, link and SHA-256 together in `scripts/tools.json` (and `notices/`), then

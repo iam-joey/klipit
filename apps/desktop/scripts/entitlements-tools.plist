@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
   <!-- For the programs inside the app that need it under the hardened runtime: Node (V8 compiles code as it runs, and
-       loads the caption drawing library, a native add-on signed separately) and yt-dlp (a Python program in one file
-       that unpacks its own libraries). ffmpeg, ffprobe and whisper-cli need none. -->
+       loads the caption drawing library, a native add-on signed separately) and yt-dlp (a Python program
+       that loads its own libraries from the folder it is in). ffmpeg, ffprobe and whisper-cli need none. -->
   <key>com.apple.security.cs.allow-jit</key>
   <true/>
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key>

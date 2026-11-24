@@ -43,6 +43,7 @@ describe("minutes left", () => {
   it("is said in words", () => {
     expect(minutesLeftText(12)).toBe("About 12 minutes left");
     expect(minutesLeftText(1)).toBe("About 1 minute left");
+    expect(minutesLeftText(0)).toBe("Less than a minute left");
     expect(minutesLeftText(null)).toBe("Working out the time left…");
   });
 

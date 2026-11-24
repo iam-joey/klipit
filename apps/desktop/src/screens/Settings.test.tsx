@@ -101,7 +101,7 @@ describe("Settings: usage", () => {
     open();
     expect(await screen.findByText(/Your Claude plan covers this when you use Claude Code; this is what it would cost at API prices\./)).toBeTruthy();
     for (const title of ["Last 24 hours", "Last 7 days", "All time"]) expect(await screen.findByText(title)).toBeTruthy();
-    expect(screen.getByText("$0.42 · 38k tokens in, 6k out, 120k cached")).toBeTruthy();
+    expect(screen.getByText("$0.42 · 158k in (120k cached), 6k out")).toBeTruthy();
     expect(screen.getAllByText("Sonnet 5.5").length).toBe(3);
   });
 });

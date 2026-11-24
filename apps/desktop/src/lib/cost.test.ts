@@ -33,16 +33,20 @@ describe("cost words", () => {
 
 describe("the cost line of a video", () => {
   it("says what it cost, with the model, the tokens and the cost of a clip", () => {
-    expect(aiLine(cost(), 8)).toBe("AI cost for this video: $0.42 (Sonnet 5.5, 38k tokens in, 6k out) · about $0.05 per clip");
-    expect(aiLine(cost({ cache_read_tokens: 120_000 }), 0)).toBe("AI cost for this video: $0.42 (Sonnet 5.5, 38k tokens in, 6k out, 120k cached)");
+    expect(aiLine(cost(), 8)).toBe("AI cost for this video: $0.42 (Sonnet 5.5, 38k in, 6k out) · about $0.05 per clip");
+    expect(aiLine(cost({ cache_read_tokens: 120_000 }), 0)).toBe("AI cost for this video: $0.42 (Sonnet 5.5, 158k in (120k cached), 6k out)");
+  });
+
+  it("counts everything sent to the model as input: new, saved to the cache and read from it", () => {
+    expect(aiLine(cost({ input_tokens: 30, cache_write_tokens: 30_000, cache_read_tokens: 41_000, output_tokens: 37_000 }), 0)).toBe("AI cost for this video: $0.42 (Sonnet 5.5, 71k in (41k cached), 37k out)");
   });
 
   it("says a Claude plan includes it, and what it would have cost", () => {
-    expect(aiLine(cost({ included_in_plan: true }), 8)).toBe("Included in your Claude plan. At API prices this would be $0.42 (Sonnet 5.5, 38k tokens in, 6k out) · about $0.05 per clip");
+    expect(aiLine(cost({ included_in_plan: true }), 8)).toBe("Included in your Claude plan. At API prices this would be $0.42 (Sonnet 5.5, 38k in, 6k out) · about $0.05 per clip");
   });
 
   it("says when the cost is not known or only partly known, and says nothing when the model was never asked", () => {
-    expect(aiLine(cost({ usd: null, models: ["gpt-4o"] }), 3)).toMatch(/^AI cost for this video: not known, no price for this model \(gpt-4o, 38k tokens in/);
+    expect(aiLine(cost({ usd: null, models: ["gpt-4o"] }), 3)).toMatch(/^AI cost for this video: not known, no price for this model \(gpt-4o, 38k in/);
     expect(aiLine(cost({ unpriced_calls: 2 }), 0)).toMatch(/: at least \$0\.42 \(/);
     expect(aiLine(null, 3)).toBeNull();
   });
@@ -62,7 +66,7 @@ describe("the cost line of a video", () => {
   });
 
   it("is one row of tokens and money in the usage section", () => {
-    expect(usageLine({ usd: 3.1, input_tokens: 1_500_000, output_tokens: 20_000, cache_read_tokens: 12_000 } as never)).toBe("$3.10 · 1.5M tokens in, 20k out, 12k cached");
-    expect(usageLine({ usd: null, input_tokens: 5, output_tokens: 1, cache_read_tokens: 0 } as never)).toBe("price not known · 5 tokens in, 1 out");
+    expect(usageLine({ usd: 3.1, input_tokens: 1_500_000, output_tokens: 20_000, cache_read_tokens: 12_000, cache_write_tokens: 3_000 } as never)).toBe("$3.10 · 1.5M in (12k cached), 20k out");
+    expect(usageLine({ usd: null, input_tokens: 5, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 } as never)).toBe("price not known · 5 in, 1 out");
   });
 });

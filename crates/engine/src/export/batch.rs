@@ -326,9 +326,13 @@ pub fn run(
         .iter()
         .map(|clip| reach(clip, manifest.info.duration))
         .collect();
-    let manifest = &intake::fetch_sections(folder, &windows, size.width(), &mut |progress| {
-        on_event(Event::Fetching(progress))
-    })?;
+    let manifest = &intake::fetch_sections(
+        folder,
+        &windows,
+        size.width(),
+        cancel.flag(),
+        &mut |progress| on_event(Event::Fetching(progress)),
+    )?;
     let run = Run {
         home,
         folder,

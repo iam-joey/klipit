@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -629,7 +630,13 @@ fn fetch(input: &str, sections: Option<&str>, quality: u32) -> Result<()> {
     let (folder, mut manifest) = intake::fetch(input, &mut show)?;
     if let Some(text) = sections {
         let ranges = parse_ranges(text)?;
-        manifest = intake::fetch_sections(&folder, &ranges, quality, &mut show)?;
+        manifest = intake::fetch_sections(
+            &folder,
+            &ranges,
+            quality,
+            &AtomicBool::new(false),
+            &mut show,
+        )?;
     }
     eprintln!("Work folder: {}", folder.display());
     eprintln!(
@@ -924,6 +931,7 @@ fn plan_layouts(
         &paths::home(),
         &folder,
         &options,
+        &AtomicBool::new(false),
         &mut |progress| {
             if let (Some((index, count)), Some(percent)) = (progress.part, progress.percent) {
                 eprint!("\rDownloading part {index} of {count}: {percent:.0}%   ");

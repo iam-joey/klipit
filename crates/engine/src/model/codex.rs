@@ -125,10 +125,12 @@ pub fn parse_usage(output: &str) -> Option<Usage> {
         let used = event.get("usage").or_else(|| event.pointer("/msg/usage"))?;
         let count = |name: &str| used.get(name).and_then(Value::as_u64).unwrap_or(0);
         let (input, output) = (count("input_tokens"), count("output_tokens"));
+        let cached = count("cached_input_tokens");
         (input > 0 || output > 0).then(|| Usage {
-            input_tokens: input,
+            // Codex counts the cached tokens in its input; ours are the new ones, with the cached ones counted apart.
+            input_tokens: input.saturating_sub(cached),
             output_tokens: output,
-            cache_read_tokens: count("cached_input_tokens"),
+            cache_read_tokens: cached,
             ..Usage::default()
         })
     })
@@ -190,7 +192,7 @@ mod tests {
                 usage.cache_read_tokens,
                 usage.output_tokens
             ),
-            (900, 300, 120)
+            (600, 300, 120)
         );
         assert_eq!(usage.cost_usd, None);
         assert_eq!(parse_usage("tokens used\n1,234\nnothing in json"), None);

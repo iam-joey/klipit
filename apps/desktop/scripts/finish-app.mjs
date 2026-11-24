@@ -27,7 +27,7 @@ export function finishApp({ outDir, notarised = false, signedUpdates = false } =
   const built = join(bundle, "macos", `${brand.name}.app`);
   if (!existsSync(built)) throw new Error(`${built} is not there: run \`npm run tauri:build\`.`);
   const resources = join(built, "Contents/Resources");
-  for (const file of ["tools/node", "tools/ffmpeg", "tools/ffprobe", "tools/whisper-cli", "tools/yt-dlp", "captions/src/cli.mjs", "captions/fonts/fonts.json", "THIRD_PARTY_NOTICES.txt", "licenses/ffmpeg-COPYING.GPLv3.txt"]) {
+  for (const file of ["tools/node", "tools/ffmpeg", "tools/ffprobe", "tools/whisper-cli", "tools/yt-dlp/yt-dlp", "tools/yt-dlp/_internal/Python", "captions/src/cli.mjs", "captions/fonts/fonts.json", "THIRD_PARTY_NOTICES.txt", "licenses/ffmpeg-COPYING.GPLv3.txt"]) {
     if (!existsSync(join(resources, file))) throw new Error(`The app is missing ${file}.`);
   }
   run("codesign", ["--verify", "--deep", "--strict", built]);

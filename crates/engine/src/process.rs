@@ -118,7 +118,7 @@ pub fn run_bytes(
             break status;
         }
         if Instant::now() >= deadline {
-            return Err(ran.ended_by(stop(&mut child, command, timeout)));
+            return Err(ran.ended_by(stop(&mut child, command, timeout, false)));
         }
         thread::sleep(Duration::from_millis(40));
     };
@@ -138,19 +138,29 @@ pub fn run_streaming(
     timeout: Duration,
     on_line: impl FnMut(&str),
 ) -> Result<Output> {
-    stream(command, Stdio::piped(), timeout, None, None, on_line)
+    stream(command, Stdio::piped(), timeout, None, None, false, on_line)
 }
 
 /// Like [`run_streaming`], and a program that prints nothing at all for `stall` is stopped too: a download that has stopped
 /// getting data prints no more progress, and would otherwise be waited for until `timeout`. That comes back as
-/// [`Code::Interrupted`] marked [`Stalled`], which [`is_stall`] knows.
+/// [`Code::Interrupted`] marked [`Stalled`], which [`is_stall`] knows. The program is stopped as soon as `cancel` is set, which
+/// comes back as [`Code::Cancelled`].
 pub fn run_watched(
     command: &mut Command,
     timeout: Duration,
     stall: Duration,
+    cancel: &AtomicBool,
     on_line: impl FnMut(&str),
 ) -> Result<Output> {
-    stream(command, Stdio::piped(), timeout, None, Some(stall), on_line)
+    stream(
+        command,
+        Stdio::piped(),
+        timeout,
+        Some(cancel),
+        Some(stall),
+        true,
+        on_line,
+    )
 }
 
 /// Marks an error as a stall: something that stopped getting data and is worth starting again.
@@ -189,6 +199,7 @@ pub fn run_cancellable(
         timeout,
         Some(cancel),
         None,
+        false,
         on_line,
     )
 }
@@ -200,7 +211,7 @@ pub fn run_streaming_stderr(
     timeout: Duration,
     on_line: impl FnMut(&str),
 ) -> Result<Output> {
-    stream(command, Stdio::null(), timeout, None, None, on_line)
+    stream(command, Stdio::null(), timeout, None, None, false, on_line)
 }
 
 fn stream(
@@ -209,8 +220,14 @@ fn stream(
     timeout: Duration,
     cancel: Option<&AtomicBool>,
     stall: Option<Duration>,
+    group: bool,
     mut on_line: impl FnMut(&str),
 ) -> Result<Output> {
+    if group {
+        // Its own process group, so that stopping it can stop what it started too (yt-dlp starts ffmpeg to download).
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     command
         .stdin(Stdio::null())
         .stdout(stdout)
@@ -249,15 +266,14 @@ fn stream(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill(&mut child, command, group);
             return Err(ran.ended_by(Problem::cancelled().into()));
         }
         if Instant::now() >= deadline {
-            return Err(ran.ended_by(stop(&mut child, command, timeout)));
+            return Err(ran.ended_by(stop(&mut child, command, timeout, group)));
         }
         if let Some(stall) = stall.filter(|stall| last_heard.elapsed() >= *stall) {
-            return Err(ran.ended_by(stalled(&mut child, command, stall)));
+            return Err(ran.ended_by(stalled(&mut child, command, stall, group)));
         }
     }
     let status: ExitStatus = child.wait()?;
@@ -308,7 +324,7 @@ pub fn stream_chunks(
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if Instant::now() >= deadline {
-            return Err(ran.ended_by(stop(&mut child, command, timeout)));
+            return Err(ran.ended_by(stop(&mut child, command, timeout, false)));
         }
     }
     let status = child.wait()?;
@@ -470,8 +486,13 @@ fn text(reader: JoinHandle<Vec<u8>>) -> String {
     String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned()
 }
 
-/// Kills `child` and returns the name of its program.
-fn kill(child: &mut Child, command: &Command) -> String {
+/// Kills `child` (and, when it leads a process group of its own, everything in the group) and returns the name of its program.
+fn kill(child: &mut Child, command: &Command, group: bool) -> String {
+    if group {
+        let _ = Command::new("/bin/kill")
+            .args(["-KILL", "--", &format!("-{}", child.id())])
+            .output();
+    }
     let _ = child.kill();
     let _ = child.wait();
     Path::new(command.get_program())
@@ -482,8 +503,8 @@ fn kill(child: &mut Child, command: &Command) -> String {
 }
 
 /// Ends a program that ran past its time limit and says so.
-fn stop(child: &mut Child, command: &Command, timeout: Duration) -> anyhow::Error {
-    let program = kill(child, command);
+fn stop(child: &mut Child, command: &Command, timeout: Duration, group: bool) -> anyhow::Error {
+    let program = kill(child, command, group);
     Problem::new(
         Code::TookTooLong,
         format!(
@@ -497,8 +518,8 @@ fn stop(child: &mut Child, command: &Command, timeout: Duration) -> anyhow::Erro
 }
 
 /// Ends a program that has said nothing for too long.
-fn stalled(child: &mut Child, command: &Command, quiet: Duration) -> anyhow::Error {
-    let program = kill(child, command);
+fn stalled(child: &mut Child, command: &Command, quiet: Duration, group: bool) -> anyhow::Error {
+    let program = kill(child, command, group);
     stall(
         Problem::new(
             Code::Interrupted,
@@ -696,6 +717,7 @@ mod tests {
             &mut quiet,
             Duration::from_secs(60),
             Duration::from_millis(700),
+            &AtomicBool::new(false),
             |line| seen.push(line.to_string()),
         )
         .unwrap_err();
@@ -718,6 +740,7 @@ mod tests {
             &mut talking,
             Duration::from_secs(60),
             Duration::from_millis(900),
+            &AtomicBool::new(false),
             |_| {},
         )
         .unwrap();
@@ -729,6 +752,63 @@ mod tests {
         slow.args(["-c", "exec sleep 30"]);
         let error = run_streaming(&mut slow, Duration::from_millis(500), |_| {}).unwrap_err();
         assert!(!is_stall(&error));
+    }
+
+    #[test]
+    fn a_watched_program_is_stopped_at_once_when_cancel_is_set_and_it_says_so() {
+        let cancel = AtomicBool::new(false);
+        let began = Instant::now();
+        let error = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(300));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            let mut talking = Command::new("sh");
+            talking.args(["-c", "while true; do echo tick; sleep 0.1; done"]);
+            run_watched(
+                &mut talking,
+                Duration::from_secs(60),
+                Duration::from_secs(30),
+                &cancel,
+                |_| {},
+            )
+        })
+        .unwrap_err();
+        assert!(Problem::is_cancelled(&error), "{error:#}");
+        assert!(!is_stall(&error));
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn cancelling_a_watched_program_stops_the_programs_it_started_too() {
+        let cancel = AtomicBool::new(false);
+        let mut grandchild = None;
+        let mut parent = Command::new("sh");
+        parent.args(["-c", "sleep 30 & echo $!; wait"]);
+        let error = run_watched(
+            &mut parent,
+            Duration::from_secs(60),
+            Duration::from_secs(30),
+            &cancel,
+            |line| {
+                grandchild = line.trim().parse::<u32>().ok();
+                cancel.store(true, Ordering::Relaxed);
+            },
+        )
+        .unwrap_err();
+        assert!(Problem::is_cancelled(&error), "{error:#}");
+        let pid = grandchild.expect("the shell said which program it started");
+        let alive = |pid: u32| {
+            Command::new("/bin/kill")
+                .args(["-0", &pid.to_string()])
+                .output()
+                .is_ok_and(|out| out.status.success())
+        };
+        let began = Instant::now();
+        while alive(pid) && began.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!alive(pid), "the program it started is still running");
     }
 
     #[test]
