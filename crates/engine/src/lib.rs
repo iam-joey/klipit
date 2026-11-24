@@ -3,6 +3,7 @@
 pub mod adjust;
 pub mod brand;
 pub mod captions;
+pub mod chat;
 pub mod clips;
 pub mod costs;
 pub mod download;

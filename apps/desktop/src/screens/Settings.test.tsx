@@ -32,6 +32,18 @@ describe("Settings: swear words", () => {
   });
 });
 
+describe("Settings: the chat editing model", () => {
+  it("is Sonnet until the person picks Haiku, and the choice is saved", async () => {
+    const user = userEvent.setup();
+    const { save } = open();
+    const menu = (await screen.findByLabelText("Chat editing model")) as HTMLSelectElement;
+    await waitFor(() => expect(choices(menu)).toEqual(["Sonnet", "Haiku"]));
+    expect(menu.value).toBe("claude-sonnet-5-5");
+    await user.selectOptions(menu, "claude-haiku-5-5");
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].chat_model).toBe("claude-haiku-5-5"));
+  });
+});
+
 describe("Settings: the speech and thinking model menus", () => {
   it("list every model, with the ones that are not set up marked and not pickable (the menus used to look stuck)", async () => {
     const bridge = createMockBridge("fresh", { fast: true, freeze: true });

@@ -260,6 +260,47 @@ enum Commands {
         #[command(subcommand)]
         action: KeyAction,
     },
+    /// Talk to your own Claude Code about one clip and watch it edit: say "zoom in when he laughs", "cut the pause", "undo". A spike: no app yet.
+    Chat {
+        /// The video's work folder (the one with video.json in it).
+        folder: PathBuf,
+        /// The clip, as the start of its name.
+        clip: String,
+        /// The model Claude Code uses, by the full id.
+        #[arg(long, default_value = clipkit_engine::chat::driver::DEFAULT_MODEL)]
+        model: String,
+        /// How to carry on a chat that was left: auto (the program's own session when it still has it, else the saved history),
+        /// session (only the program's session) or summary (always from the saved history).
+        #[arg(long, default_value = "auto")]
+        resume: String,
+        /// Check only: give the program the wrong secret for the tool server, so that its calls must be refused.
+        #[arg(long, hide = true)]
+        wrong_secret: bool,
+        /// The most the chat may spend, at API prices, as a stop against a runaway.
+        #[arg(long, default_value_t = 1.0)]
+        budget: f64,
+    },
+    /// Run the chat editor's evals against your real Claude Code: what people say, and whether the right tool is called or the
+    /// request is turned away. Spends a little of your plan; not part of the tests.
+    ChatEval {
+        /// The video's work folder (use a copy: the evals edit the clip and take each change back).
+        folder: PathBuf,
+        /// The clip, as the start of its name.
+        clip: String,
+        /// The model Claude Code uses, by the full id.
+        #[arg(long, default_value = clipkit_engine::chat::driver::DEFAULT_MODEL)]
+        model: String,
+        /// Only the cases whose id contains this.
+        #[arg(long)]
+        only: Option<String>,
+    },
+    /// Serve the chat editor's tools for one clip on standard input and output (the Model Context Protocol), for a program that starts it.
+    Mcp {
+        /// The video's work folder.
+        folder: PathBuf,
+        /// The clip, as the start of its name.
+        clip: String,
+    },
     /// Send one prompt to the model and print its JSON reply.
     Ask {
         /// File holding the JSON schema the reply must match.
@@ -569,6 +610,29 @@ fn run(command: Commands) -> Result<()> {
             content_type,
             quality,
         } => plan_layouts(&input, layout.as_deref(), content_type.as_deref(), quality),
+        Commands::Chat {
+            folder,
+            clip,
+            model,
+            resume,
+            wrong_secret,
+            budget,
+        } => chat(&folder, &clip, model, &resume, wrong_secret, budget),
+        Commands::ChatEval {
+            folder,
+            clip,
+            model,
+            only,
+        } => chat_eval(&folder, &clip, model, only.as_deref()),
+        Commands::Mcp { folder, clip } => {
+            let chat =
+                clipkit_engine::chat::session::ClipChat::open(&paths::home(), &folder, &clip)?;
+            let server = clipkit_engine::chat::mcp::McpServer::new(
+                std::sync::Arc::new(std::sync::Mutex::new(chat)),
+                None,
+            );
+            clipkit_engine::chat::mcp::serve_stdio(&server)
+        }
         Commands::Models { action: None, json } => list_sources(json),
         Commands::Keys {
             action: KeyAction::Set { service },
@@ -1163,7 +1227,169 @@ fn draw_captions(
     Ok(())
 }
 
+/// `clipkit chat-eval`: the chat editor's evals, against the real Claude Code.
+fn chat_eval(
+    folder: &std::path::Path,
+    clip: &str,
+    model: String,
+    only: Option<&str>,
+) -> Result<()> {
+    use clipkit_engine::chat::driver::{Driver, Options};
+    use clipkit_engine::chat::evals;
+    let mut driver = Driver::open(
+        &paths::home(),
+        folder,
+        clip,
+        Options {
+            previews: false,
+            ..Options::new(model.clone())
+        },
+    )?;
+    println!(
+        "Chat evals on {model} ({} cases in the set)\n",
+        evals::CASES.len()
+    );
+    let outcomes = evals::run(&mut driver, only, &mut |outcome| {
+        println!(
+            "{} {:<16} {:>5.1}s ${:.4}  {}  | {}",
+            if outcome.passed { "PASS" } else { "FAIL" },
+            outcome.id,
+            outcome.seconds,
+            outcome.cost_usd,
+            outcome.note,
+            outcome
+                .reply
+                .replace('\n', " ")
+                .chars()
+                .take(110)
+                .collect::<String>()
+        );
+    })?;
+    driver.close();
+    let passed = outcomes.iter().filter(|outcome| outcome.passed).count();
+    let blocked = outcomes.iter().filter(|outcome| outcome.blocked).count();
+    println!(
+        "\n{passed} of {} passed ({blocked} turned away by the cheap check, no model call), about ${:.4} at API prices, {:.0}s",
+        outcomes.len(),
+        outcomes.iter().map(|outcome| outcome.cost_usd).sum::<f64>(),
+        outcomes.iter().map(|outcome| outcome.seconds).sum::<f64>()
+    );
+    if passed < outcomes.len() {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
 /// The work folder of the video `input` names: a link or file of one that was fetched, or the folder itself.
+/// `clipkit chat`: a conversation with the person's own Claude Code about one clip. The turns are typed in the terminal (or
+/// piped in, one a line); `/undo`, `/redo`, `/state`, `/stats` and `/quit` are commands.
+fn chat(
+    folder: &std::path::Path,
+    clip: &str,
+    model: String,
+    resume: &str,
+    wrong_secret: bool,
+    budget: f64,
+) -> Result<()> {
+    use clipkit_engine::chat::driver::{Driver, Event, Options, ResumeMode};
+    use std::io::{BufRead, IsTerminal, Write};
+    let mut driver = Driver::open(
+        &paths::home(),
+        folder,
+        clip,
+        Options {
+            resume: ResumeMode::parse(resume)?,
+            wrong_secret,
+            budget,
+            ..Options::new(model)
+        },
+    )?;
+    let id = driver
+        .chat()
+        .lock()
+        .map_or_else(|_| String::new(), |chat| chat.clip().id.clone());
+    let interactive = std::io::stdin().is_terminal();
+    println!(
+        "Chat about {id} ({} earlier turns). Say what to change. /undo /redo /state /stats /quit",
+        driver.history.turns.len()
+    );
+    let mut show = |event: Event| {
+        match event {
+        Event::Text { delta } => {
+            print!("{delta}");
+            let _ = std::io::stdout().flush();
+        }
+        Event::Activity { text } => println!("\n  ... {text}"),
+        Event::Chip { chip } => println!("  {} {}", chip.icon, chip.text),
+        Event::Note { text } => println!("  [{text}]"),
+        Event::Preview { file, took_ms, .. } => println!(
+            "  preview made in {:.1}s: {file}",
+            took_ms as f64 / 1000.0
+        ),
+        Event::ExportAsked => println!(
+            "  [It asked to export this clip. In the app this is a button; here, nothing is exported.]"
+        ),
+    }
+    };
+    let stdin = std::io::stdin();
+    let mut lines = stdin.lock().lines();
+    loop {
+        if interactive {
+            print!("you> ");
+            let _ = std::io::stdout().flush();
+        }
+        let Some(Ok(line)) = lines.next() else { break };
+        let line = line.trim();
+        match line {
+            "" => continue,
+            "/quit" | "/exit" => break,
+            "/stats" => print!("{}", driver.stats()),
+            "/state" => {
+                let state = driver.chat().lock().map(|chat| chat.state()).unwrap_or_default();
+                println!("{state}\n({} characters)", state.len());
+            }
+            "/undo" | "/redo" => {
+                driver.direct(line, &mut show)?;
+            }
+            "/export" => println!("  [An export is not started from the spike: the app asks, and starts it when you say yes.]"),
+            _ => {
+                if !interactive {
+                    println!("you> {line}");
+                }
+                println!();
+                match driver.turn(line, &mut show) {
+                    Ok(turn) => {
+                        println!(
+                            "\n  ({:.1}s, {} tokens read, {} written, {} tool calls{})",
+                            turn.latency_ms as f64 / 1000.0,
+                            turn.usage.read(),
+                            turn.usage.output,
+                            turn.tools.len(),
+                            turn.error.as_ref().map_or(String::new(), |error| format!(", FAILED: {error}"))
+                        );
+                    }
+                    Err(error) => println!("  [{}]", Problem::of(&error)),
+                }
+            }
+        }
+    }
+    if let Some(init) = &driver.init {
+        println!(
+            "session {} on {} ({}); tools: {}",
+            init.session,
+            init.model,
+            init.api_key_source,
+            init.tools.join(", ")
+        );
+    }
+    println!(
+        "(the tool server turned away {} requests that had no secret)",
+        driver.refused()
+    );
+    driver.close();
+    Ok(())
+}
+
 fn video_folder(input: &str) -> Result<(PathBuf, intake::Manifest)> {
     let path = std::path::Path::new(input);
     if path.join("video.json").is_file() {
