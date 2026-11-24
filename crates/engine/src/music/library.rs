@@ -119,7 +119,7 @@ impl Library {
         #[cfg(debug_assertions)]
         let test = std::env::var_os(TEST_ENV).map(PathBuf::from);
         #[cfg(not(debug_assertions))]
-        let test = None;
+        let test: Option<PathBuf> = None;
         Self::open_with(home, test.as_deref())
     }
 
