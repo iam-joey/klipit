@@ -67,13 +67,35 @@ pub struct Done {
 
 fn listing(clip: &ClipFile, library: &Library) -> Vec<Listed> {
     let timeline = Timeline::new(clip);
-    clip.sounds.cues.iter().enumerate().map(|(index, cue)| Listed { number: index + 1, name: cue.name.clone(), by: cue.by, volume: cue.volume, start: starts(cue, library, &timeline) }).collect()
+    clip.sounds
+        .cues
+        .iter()
+        .enumerate()
+        .map(|(index, cue)| Listed {
+            number: index + 1,
+            name: cue.name.clone(),
+            by: cue.by,
+            volume: cue.volume,
+            start: starts(cue, library, &timeline),
+        })
+        .collect()
 }
 
 /// Does what `options` say to the clip files of the video in `folder`. `on_done` hears of each clip as it is finished.
-pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, on_done: &mut dyn FnMut(&Done)) -> Result<Vec<Done>> {
+pub fn run(
+    home: &Path,
+    folder: &Path,
+    manifest: &Manifest,
+    options: &Options,
+    on_done: &mut dyn FnMut(&Done),
+) -> Result<Vec<Done>> {
     if (options.add.is_some() || options.remove.is_some()) && options.clip.is_none() {
-        return Err(Problem::new(Code::BadInput, "Adding or taking away a sound needs to know which clip.").fix("Say which with --clip, giving the start of its name.").into());
+        return Err(Problem::new(
+            Code::BadInput,
+            "Adding or taking away a sound needs to know which clip.",
+        )
+        .fix("Say which with --clip, giving the start of its name.")
+        .into());
     }
     let (library, rules) = (Library::open(home)?, Rules::load(home)?);
     let audio = source_audio(folder, manifest);
@@ -102,17 +124,35 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, o
         }
         let mixed = match options.mix {
             Some(to) => {
-                let file = to.folder.join(format!("{}{}.{}", clip.id, if to.plain { ".voice" } else { "" }, if to.wav { "wav" } else { "m4a" }));
+                let file = to.folder.join(format!(
+                    "{}{}.{}",
+                    clip.id,
+                    if to.plain { ".voice" } else { "" },
+                    if to.wav { "wav" } else { "m4a" }
+                ));
                 let mut heard = clip.clone();
                 if to.plain {
                     heard.sounds.cues.clear();
                 }
-                let result = mix(&heard, &library, &audio, &file, &Censor::for_clip(home, &clip)?)?;
+                let result = mix(
+                    &heard,
+                    &library,
+                    &audio,
+                    &file,
+                    &Censor::for_clip(home, &clip)?,
+                )?;
                 Some((file, result))
             }
             None => None,
         };
-        let finished = Done { id: clip.id.clone(), on: clip.sounds.on, volume: clip.sounds.volume, cues: listing(&clip, &library), seconds: clip.seconds(), mixed };
+        let finished = Done {
+            id: clip.id.clone(),
+            on: clip.sounds.on,
+            volume: clip.sounds.volume,
+            cues: listing(&clip, &library),
+            seconds: clip.seconds(),
+            mixed,
+        };
         on_done(&finished);
         done.push(finished);
     }

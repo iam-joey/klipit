@@ -7,18 +7,18 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use clipkit_engine::problem::{Code, Problem};
-use clipkit_engine::settings::{self, Settings};
-use clipkit_engine::setup::{self, ApiPreset, LocalModel, Thinking};
-use clipkit_engine::speech::sources::{self, Source};
-use clipkit_engine::speech::models;
 use clipkit_engine::adjust::Restyle;
 use clipkit_engine::clips::Rect;
 use clipkit_engine::guess;
 use clipkit_engine::library::{Library, VideoSummary};
 use clipkit_engine::paths;
+use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::results::{self, Results};
 use clipkit_engine::runner::{FindOptions, JobView, Request, Runner};
+use clipkit_engine::settings::{self, Settings};
+use clipkit_engine::setup::{self, ApiPreset, LocalModel, Thinking};
+use clipkit_engine::speech::models;
+use clipkit_engine::speech::sources::{self, Source};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
@@ -39,7 +39,12 @@ fn download_job(id: &str) -> String {
 
 /// Runs slow work off the window's thread.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Reply<T> + Send + 'static) -> Reply<T> {
-    tauri::async_runtime::spawn_blocking(work).await.map_err(|error| Problem::new(Code::Unexpected, "Something went wrong inside the app.").detail(error.to_string()))?
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| {
+            Problem::new(Code::Unexpected, "Something went wrong inside the app.")
+                .detail(error.to_string())
+        })?
 }
 
 #[derive(Serialize)]
@@ -104,7 +109,8 @@ pub fn api_presets() -> Vec<&'static ApiPreset> {
 
 #[tauri::command]
 pub async fn add_api_provider(preset: String, model: Option<String>, key: String) -> Reply<()> {
-    blocking(move || setup::add_api_provider(&preset, model.as_deref(), &key).map_err(problem)).await
+    blocking(move || setup::add_api_provider(&preset, model.as_deref(), &key).map_err(problem))
+        .await
 }
 
 #[tauri::command]
@@ -116,11 +122,29 @@ pub fn library() -> Vec<LocalModel> {
 /// `download` events.
 #[tauri::command]
 pub fn download_model(app: AppHandle, jobs: State<Jobs>, id: String) -> Reply<()> {
-    let spec = models::find(&id).ok_or_else(|| Problem::new(Code::BadInput, "That speech model is not one the app knows."))?;
+    let spec = models::find(&id).ok_or_else(|| {
+        Problem::new(
+            Code::BadInput,
+            "That speech model is not one the app knows.",
+        )
+    })?;
     let name = download_job(&id);
-    let Some(cancel) = jobs.start(&name) else { return Ok(()) };
+    let Some(cancel) = jobs.start(&name) else {
+        return Ok(());
+    };
     std::thread::spawn(move || {
-        let download = |state, done, total, problem| send(&app, &Event::Download { id: spec.id.to_string(), state, done, total, problem });
+        let download = |state, done, total, problem| {
+            send(
+                &app,
+                &Event::Download {
+                    id: spec.id.to_string(),
+                    state,
+                    done,
+                    total,
+                    problem,
+                },
+            )
+        };
         // The size the server gave once it has, the catalogue's rough one until then.
         let mut size = u64::from(spec.approx_mb) * 1_000_000;
         download("running", spec.partial_bytes(), size, None);
@@ -155,7 +179,12 @@ pub fn pause_download(jobs: State<Jobs>, id: String) -> bool {
 /// Deletes a speech model and any unfinished download of it.
 #[tauri::command]
 pub fn remove_model(jobs: State<Jobs>, id: String) -> Reply<bool> {
-    let spec = models::find(&id).ok_or_else(|| Problem::new(Code::BadInput, "That speech model is not one the app knows."))?;
+    let spec = models::find(&id).ok_or_else(|| {
+        Problem::new(
+            Code::BadInput,
+            "That speech model is not one the app knows.",
+        )
+    })?;
     jobs.cancel(&download_job(&id));
     spec.remove().map_err(problem)
 }
@@ -177,7 +206,11 @@ pub fn open_url(url: String) -> Reply<()> {
 /// app), and only the app's own folders are ever made (see `guard::finder_plan`).
 #[tauri::command]
 pub fn show_in_finder(path: PathBuf) -> Reply<()> {
-    let roots = [paths::home(), settings::load().export_folder(), clipkit_engine::export::batch::movies_folder()];
+    let roots = [
+        paths::home(),
+        settings::load().export_folder(),
+        clipkit_engine::export::batch::movies_folder(),
+    ];
     let plan = guard::finder_plan(&path, &roots)?;
     // A folder that is not there yet is made first, so that Finder has something to show.
     if plan.create {
@@ -192,11 +225,17 @@ pub fn show_in_finder(path: PathBuf) -> Reply<()> {
 
 /// Hands `args` to the Mac's `open` program.
 fn open_with_mac(args: &[&OsStr]) -> Reply<()> {
-    let output = std::process::Command::new("/usr/bin/open").args(args).output().map_err(|error| Problem::new(Code::Unexpected, "Could not open that.").detail(error.to_string()))?;
+    let output = std::process::Command::new("/usr/bin/open")
+        .args(args)
+        .output()
+        .map_err(|error| {
+            Problem::new(Code::Unexpected, "Could not open that.").detail(error.to_string())
+        })?;
     if output.status.success() {
         Ok(())
     } else {
-        Err(Problem::new(Code::Unexpected, "Could not open that.").detail(String::from_utf8_lossy(&output.stderr).trim().to_string()))
+        Err(Problem::new(Code::Unexpected, "Could not open that.")
+            .detail(String::from_utf8_lossy(&output.stderr).trim().to_string()))
     }
 }
 
@@ -223,7 +262,12 @@ pub fn find_clips(runner: State<Runner>, options: FindOptions) -> Reply<JobView>
 
 #[tauri::command]
 pub async fn list_videos() -> Reply<Vec<VideoSummary>> {
-    blocking(|| Library::open().and_then(|library| library.videos()).map_err(problem)).await
+    blocking(|| {
+        Library::open()
+            .and_then(|library| library.videos())
+            .map_err(problem)
+    })
+    .await
 }
 
 /// A past (or running) video with its clips, from the library, with no new transcript.
@@ -251,12 +295,22 @@ pub fn cancel_job(runner: State<Runner>, id: i64) -> bool {
 
 #[tauri::command]
 pub async fn set_ticks(key: String, ids: Vec<String>) -> Reply<()> {
-    blocking(move || Library::open().and_then(|library| library.set_ticks(&key, &ids)).map_err(problem)).await
+    blocking(move || {
+        Library::open()
+            .and_then(|library| library.set_ticks(&key, &ids))
+            .map_err(problem)
+    })
+    .await
 }
 
 #[tauri::command]
 pub fn restyle(runner: State<Runner>, key: String, options: Restyle) -> Reply<JobView> {
-    runner.submit(Request::Restyle { video: key, change: options }).map_err(problem)
+    runner
+        .submit(Request::Restyle {
+            video: key,
+            change: options,
+        })
+        .map_err(problem)
 }
 
 #[tauri::command]
@@ -267,12 +321,25 @@ pub fn show_more(runner: State<Runner>, key: String) -> Reply<JobView> {
 /// The facecam box (pixels of the video), or none for "use the full frame on blur".
 #[tauri::command]
 pub fn set_camera(runner: State<Runner>, key: String, rect: Option<Rect>) -> Reply<JobView> {
-    runner.submit(Request::Camera { video: key, rect }).map_err(problem)
+    runner
+        .submit(Request::Camera { video: key, rect })
+        .map_err(problem)
 }
 
 #[tauri::command]
-pub fn export_clips(runner: State<Runner>, key: String, ids: Vec<String>, size: String) -> Reply<JobView> {
-    runner.submit(Request::Export { video: key, ids, size }).map_err(problem)
+pub fn export_clips(
+    runner: State<Runner>,
+    key: String,
+    ids: Vec<String>,
+    size: String,
+) -> Reply<JobView> {
+    runner
+        .submit(Request::Export {
+            video: key,
+            ids,
+            size,
+        })
+        .map_err(problem)
 }
 
 #[tauri::command]

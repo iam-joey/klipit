@@ -59,7 +59,14 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 6] = [Category::Funny, Category::Freakout, Category::Fail, Category::Discovery, Category::FirstReaction, Category::HotTake];
+    pub const ALL: [Category; 6] = [
+        Category::Funny,
+        Category::Freakout,
+        Category::Fail,
+        Category::Discovery,
+        Category::FirstReaction,
+        Category::HotTake,
+    ];
 
     /// The name used in files and in the model's reply: "first_reaction".
     pub fn name(self) -> &'static str {
@@ -81,10 +88,18 @@ impl Category {
     /// A category as a person writes it: "Hot take", "hot-take" and "hot_take" all work.
     pub fn parse(text: &str) -> Result<Self> {
         let wanted = text.trim().to_lowercase().replace([' ', '-'], "_");
-        Self::ALL.into_iter().find(|category| category.name() == wanted).ok_or_else(|| {
-            let names: Vec<&str> = Self::ALL.iter().map(|category| category.name()).collect();
-            Problem::new(Code::BadInput, format!("There is no category called \"{}\".", text.trim())).fix(format!("Use one of: {}.", names.join(", "))).into()
-        })
+        Self::ALL
+            .into_iter()
+            .find(|category| category.name() == wanted)
+            .ok_or_else(|| {
+                let names: Vec<&str> = Self::ALL.iter().map(|category| category.name()).collect();
+                Problem::new(
+                    Code::BadInput,
+                    format!("There is no category called \"{}\".", text.trim()),
+                )
+                .fix(format!("Use one of: {}.", names.join(", ")))
+                .into()
+            })
     }
 }
 
@@ -191,17 +206,28 @@ impl Options {
     /// The length range and the part of the video, once they are known to make sense.
     /// Checked before anything is asked of the model, so a typo does not cost a request.
     fn check(&self, duration: f64) -> Result<((f64, f64), (f64, f64))> {
-        let bad = |message: &str, fix: &str| -> anyhow::Error { Problem::new(Code::BadInput, message).fix(fix).into() };
+        let bad = |message: &str, fix: &str| -> anyhow::Error {
+            Problem::new(Code::BadInput, message).fix(fix).into()
+        };
         let (shortest, longest) = self.length.unwrap_or(DEFAULT_LENGTH);
         if shortest <= 0.0 || longest < shortest {
-            return Err(bad("The clip length is not a range that makes sense.", "Give the shortest and longest length in seconds, such as 20 to 60."));
+            return Err(bad(
+                "The clip length is not a range that makes sense.",
+                "Give the shortest and longest length in seconds, such as 20 to 60.",
+            ));
         }
-        let (from, to) = (self.from.unwrap_or(0.0), self.to.unwrap_or(duration).min(duration));
+        let (from, to) = (
+            self.from.unwrap_or(0.0),
+            self.to.unwrap_or(duration).min(duration),
+        );
         if from < 0.0 || to <= from {
             return Err(bad("The part of the video to look at must end after it starts, and lie inside the video.", "Give a start before the end."));
         }
         if self.count == Some(0) {
-            return Err(bad("The number of clips must be at least 1.", "Ask for one clip or more."));
+            return Err(bad(
+                "The number of clips must be at least 1.",
+                "Ask for one clip or more.",
+            ));
         }
         Ok(((shortest, longest), (from, to)))
     }
@@ -209,9 +235,16 @@ impl Options {
     fn settle(&self, duration: f64, content_type: &str) -> Result<Settled> {
         let ((shortest, longest), (from, to)) = self.check(duration)?;
         // All of them when none were named; always in the same order, and once each.
-        let categories: Vec<Category> = Category::ALL.into_iter().filter(|category| self.categories.is_empty() || self.categories.contains(category)).collect();
+        let categories: Vec<Category> = Category::ALL
+            .into_iter()
+            .filter(|category| self.categories.is_empty() || self.categories.contains(category))
+            .collect();
         Ok(Settled {
-            instruction: self.instruction.as_ref().map(|text| text.trim().to_string()).filter(|text| !text.is_empty()),
+            instruction: self
+                .instruction
+                .as_ref()
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty()),
             categories,
             shortest,
             longest,
@@ -241,8 +274,17 @@ struct Identity {
 impl Identity {
     /// Whether `transcript` is the one this was made from.
     fn is_of(&self, transcript: &Transcript) -> bool {
-        (self.transcript_model.as_str(), self.transcript_words, self.transcript_sentences, self.language.as_str())
-            == (transcript.model.as_str(), transcript.words.len(), transcript.sentences.len(), transcript.language.as_str())
+        (
+            self.transcript_model.as_str(),
+            self.transcript_words,
+            self.transcript_sentences,
+            self.language.as_str(),
+        ) == (
+            transcript.model.as_str(),
+            transcript.words.len(),
+            transcript.sentences.len(),
+            transcript.language.as_str(),
+        )
     }
 
     fn new(info: &VideoInfo, transcript: &Transcript) -> Self {
@@ -332,9 +374,16 @@ pub struct Finished {
 /// The picks saved for the video in `folder`, once they are known to be of
 /// `transcript`: the sentence numbers in them mean nothing against another one.
 pub fn saved(folder: &Path, transcript: &Transcript) -> Result<Picks> {
-    let picks: Picks = paths::read_json(&folder.join(PICKS_FILE)).ok_or_else(|| Problem::new(Code::NoPicks, "This video has no picks yet.").fix("Pick the clips first."))?;
+    let picks: Picks = paths::read_json(&folder.join(PICKS_FILE)).ok_or_else(|| {
+        Problem::new(Code::NoPicks, "This video has no picks yet.").fix("Pick the clips first.")
+    })?;
     if !picks.made_from.model.video.is_of(transcript) {
-        return Err(Problem::new(Code::NoPicks, "The saved picks were made from a different transcript than this video has now.").fix("Pick the clips again.").into());
+        return Err(Problem::new(
+            Code::NoPicks,
+            "The saved picks were made from a different transcript than this video has now.",
+        )
+        .fix("Pick the clips again.")
+        .into());
     }
     Ok(picks)
 }
@@ -354,24 +403,59 @@ pub fn total_usage(folder: &Path) -> (usize, f64) {
 /// from the same transcript, moments, options and prompt are returned as they
 /// are. If the model stops part-way (its plan's usage limit, say), what it
 /// finished is kept and the next run carries on from there.
-pub fn pick(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider: &dyn ModelProvider, options: &Options) -> Result<Finished> {
+pub fn pick(
+    folder: &Path,
+    info: &VideoInfo,
+    transcript: &Transcript,
+    provider: &dyn ModelProvider,
+    options: &Options,
+) -> Result<Finished> {
     pick_reporting(folder, info, transcript, provider, options, &mut |_, _| {})
 }
 
 /// Like [`pick`], and `on_progress` is told how many parts of the video are read of how many as each one is answered.
-pub fn pick_reporting(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider: &dyn ModelProvider, options: &Options, on_progress: &mut dyn FnMut(usize, usize)) -> Result<Finished> {
+pub fn pick_reporting(
+    folder: &Path,
+    info: &VideoInfo,
+    transcript: &Transcript,
+    provider: &dyn ModelProvider,
+    options: &Options,
+    on_progress: &mut dyn FnMut(usize, usize),
+) -> Result<Finished> {
     let started = Instant::now();
     let meter = usage::Meter::default();
-    let result = pick_with(folder, info, transcript, provider, options, &meter, on_progress);
+    let result = pick_with(
+        folder,
+        info,
+        transcript,
+        provider,
+        options,
+        &meter,
+        on_progress,
+    );
     // Every request counts, also those of a run that did not finish.
     let logged = meter.save(folder);
     let (file, picks) = result?;
     logged?;
     let (calls, model_seconds) = meter.this_run();
-    Ok(Finished { file, picks, calls, model_seconds, seconds: started.elapsed().as_secs_f64() })
+    Ok(Finished {
+        file,
+        picks,
+        calls,
+        model_seconds,
+        seconds: started.elapsed().as_secs_f64(),
+    })
 }
 
-fn pick_with(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider: &dyn ModelProvider, options: &Options, meter: &usage::Meter, on_progress: &mut dyn FnMut(usize, usize)) -> Result<(PathBuf, Picks)> {
+fn pick_with(
+    folder: &Path,
+    info: &VideoInfo,
+    transcript: &Transcript,
+    provider: &dyn ModelProvider,
+    options: &Options,
+    meter: &usage::Meter,
+    on_progress: &mut dyn FnMut(usize, usize),
+) -> Result<(PathBuf, Picks)> {
     if transcript.sentences.is_empty() {
         return Err(Problem::no_speech("There is nothing said in this video to pick from.").into());
     }
@@ -383,13 +467,28 @@ fn pick_with(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider:
     };
     let settled = options.settle(info.duration, content_type)?;
     let (_, found) = moments::find(folder, transcript, Some(content_type))?;
-    let job = run::Job { folder, home: &home, info, transcript, moments: &found.moments, settled, provider, meter };
+    let job = run::Job {
+        folder,
+        home: &home,
+        info,
+        transcript,
+        moments: &found.moments,
+        settled,
+        provider,
+        meter,
+    };
     make(&job, on_progress)
 }
 
 /// The kind of video, asked of the model once and remembered, so that the same
 /// video is not asked about again (and its saved picks stay valid).
-fn kind_of_video(folder: &Path, info: &VideoInfo, transcript: &Transcript, provider: &dyn ModelProvider, meter: &usage::Meter) -> Result<&'static str> {
+fn kind_of_video(
+    folder: &Path,
+    info: &VideoInfo,
+    transcript: &Transcript,
+    provider: &dyn ModelProvider,
+    meter: &usage::Meter,
+) -> Result<&'static str> {
     #[derive(Serialize, Deserialize)]
     struct Guess {
         made_from: Identity,
@@ -403,10 +502,30 @@ fn kind_of_video(folder: &Path, info: &VideoInfo, transcript: &Transcript, provi
             }
         }
     }
-    let reply = model::ask_json(&meter.step(provider, "kind of video"), &prompts::kind_prompt(info, transcript), &prompts::kind_schema(), &AskOptions { timeout: run::KIND_TIMEOUT, ..AskOptions::default() })?;
-    let said = reply.get("content_type").and_then(|value| value.as_str()).unwrap_or_default();
-    let content_type = settings::content_type(said).map_err(|_| Problem::bad_reply(provider.label(), provider.id()).detail(format!("it called the video \"{said}\"")))?;
-    paths::write_atomic(&folder.join(KIND_FILE), &serde_json::to_string(&Guess { made_from, content_type: content_type.to_string() })?)?;
+    let reply = model::ask_json(
+        &meter.step(provider, "kind of video"),
+        &prompts::kind_prompt(info, transcript),
+        &prompts::kind_schema(),
+        &AskOptions {
+            timeout: run::KIND_TIMEOUT,
+            ..AskOptions::default()
+        },
+    )?;
+    let said = reply
+        .get("content_type")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let content_type = settings::content_type(said).map_err(|_| {
+        Problem::bad_reply(provider.label(), provider.id())
+            .detail(format!("it called the video \"{said}\""))
+    })?;
+    paths::write_atomic(
+        &folder.join(KIND_FILE),
+        &serde_json::to_string(&Guess {
+            made_from,
+            content_type: content_type.to_string(),
+        })?,
+    )?;
     Ok(content_type)
 }
 
@@ -415,7 +534,11 @@ fn make(job: &run::Job, on_progress: &mut dyn FnMut(usize, usize)) -> Result<(Pa
         model: ModelBasis {
             method: METHOD,
             video: Identity::new(job.info, job.transcript),
-            moments: job.moments.iter().map(|moment: &Moment| (moment.start, moment.end)).collect(),
+            moments: job
+                .moments
+                .iter()
+                .map(|moment: &Moment| (moment.start, moment.end))
+                .collect(),
             settled: job.settled.clone(),
             prompt: settings::prompt(job.home, &job.settled.content_type)?,
         },
@@ -457,11 +580,20 @@ mod tests {
 
     impl Fake {
         fn failing_on(call: usize) -> Self {
-            Self { fail_on: Some(call), ..Self::default() }
+            Self {
+                fail_on: Some(call),
+                ..Self::default()
+            }
         }
 
         fn answered(&self, what: &str) -> Vec<String> {
-            self.asked.lock().unwrap().iter().filter(|(asked, ok)| *ok && asked.starts_with(what)).map(|(asked, _)| asked.clone()).collect()
+            self.asked
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(asked, ok)| *ok && asked.starts_with(what))
+                .map(|(asked, _)| asked.clone())
+                .collect()
         }
     }
 
@@ -473,7 +605,11 @@ mod tests {
             "The fake model"
         }
         fn status(&self) -> ProviderStatus {
-            ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+            ProviderStatus {
+                installed: true,
+                signed_in: true,
+                ..ProviderStatus::missing(self)
+            }
         }
         fn ask_json(&self, prompt: &str, _schema: &Value, _options: &AskOptions) -> Result<Value> {
             let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
@@ -495,7 +631,9 @@ mod tests {
             };
             if Some(call) == self.fail_on {
                 self.asked.lock().unwrap().push((what, false));
-                return Err(Problem::busy("The fake model", "fake").detail("usage limit reached").into());
+                return Err(Problem::busy("The fake model", "fake")
+                    .detail("usage limit reached")
+                    .into());
             }
             self.asked.lock().unwrap().push((what, true));
             Ok(reply)
@@ -504,8 +642,21 @@ mod tests {
 
     /// A sentence every five seconds, each as long.
     fn talk(minutes: usize) -> Transcript {
-        let sentences = (0..minutes * 12).map(|at| Sentence { text: format!("Kai did thing {}.", at + 1), start: at as f64 * 5.0, end: at as f64 * 5.0 + 5.0, first_word: 0, word_count: 1 }).collect();
-        Transcript { language: "en".into(), model: "test".into(), words: Vec::new(), sentences }
+        let sentences = (0..minutes * 12)
+            .map(|at| Sentence {
+                text: format!("Kai did thing {}.", at + 1),
+                start: at as f64 * 5.0,
+                end: at as f64 * 5.0 + 5.0,
+                first_word: 0,
+                word_count: 1,
+            })
+            .collect();
+        Transcript {
+            language: "en".into(),
+            model: "test".into(),
+            words: Vec::new(),
+            sentences,
+        }
     }
 
     fn info(minutes: usize) -> VideoInfo {
@@ -526,23 +677,50 @@ mod tests {
     }
 
     /// Picks for a transcript of `minutes`, in `folder`, with `home` holding any settings files.
-    fn picked(folder: &Path, home: &Path, minutes: usize, provider: &Fake, options: &Options) -> Result<(Picks, usize)> {
+    fn picked(
+        folder: &Path,
+        home: &Path,
+        minutes: usize,
+        provider: &Fake,
+        options: &Options,
+    ) -> Result<(Picks, usize)> {
         let meter = usage::Meter::default();
         let (info, transcript) = (info(minutes), talk(minutes));
         let settled = options.settle(info.duration, "gaming")?;
-        let job = run::Job { folder, home, info: &info, transcript: &transcript, moments: &[], settled, provider, meter: &meter };
+        let job = run::Job {
+            folder,
+            home,
+            info: &info,
+            transcript: &transcript,
+            moments: &[],
+            settled,
+            provider,
+            meter: &meter,
+        };
         let (_, picks) = make(&job, &mut |_, _| {})?;
         Ok((picks, meter.this_run().0))
     }
 
     #[test]
     fn the_windows_read_so_far_are_reported_and_resumed_ones_count() {
-        let (home, folder) = (scratch("picks-home-progress"), scratch("picks-folder-progress"));
+        let (home, folder) = (
+            scratch("picks-home-progress"),
+            scratch("picks-folder-progress"),
+        );
         let (info, transcript, meter) = (info(40), talk(40), usage::Meter::default());
         let options = Options::default();
         let settled = options.settle(info.duration, "gaming").unwrap();
         let model = Fake::default();
-        let job = run::Job { folder: &folder, home: &home, info: &info, transcript: &transcript, moments: &[], settled, provider: &model, meter: &meter };
+        let job = run::Job {
+            folder: &folder,
+            home: &home,
+            info: &info,
+            transcript: &transcript,
+            moments: &[],
+            settled,
+            provider: &model,
+            meter: &meter,
+        };
         let mut seen = Vec::new();
         make(&job, &mut |read, of| seen.push((read, of))).unwrap();
         assert_eq!(seen, [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]);
@@ -570,8 +748,15 @@ mod tests {
         assert_eq!((pick.last, pick.start, pick.end), (129, 605.0, 645.0));
         // What the model marked comes through the checks with the pick, and only what is really said in it.
         assert_eq!(pick.keywords, ["thing"]);
-        assert_eq!(pick.punchlines.len(), 0, "the test transcript has no words, so no punchline can be found in them");
-        assert!(long.picks.windows(2).all(|pair| pair[0].total >= pair[1].total));
+        assert_eq!(
+            pick.punchlines.len(),
+            0,
+            "the test transcript has no words, so no punchline can be found in them"
+        );
+        assert!(long
+            .picks
+            .windows(2)
+            .all(|pair| pair[0].total >= pair[1].total));
         // The ranking's scores, not the windows', are the ones that count.
         assert!(long.picks.iter().all(|pick| pick.scores.energy == 8));
     }
@@ -579,7 +764,17 @@ mod tests {
     #[test]
     fn the_count_decides_how_many_are_the_best_and_the_rest_stay_as_candidates() {
         let (home, folder) = (scratch("picks-home-count"), scratch("picks-folder-count"));
-        let (picks, _) = picked(&folder, &home, 40, &Fake::default(), &Options { count: Some(2), ..Options::default() }).unwrap();
+        let (picks, _) = picked(
+            &folder,
+            &home,
+            40,
+            &Fake::default(),
+            &Options {
+                count: Some(2),
+                ..Options::default()
+            },
+        )
+        .unwrap();
         assert_eq!((picks.picks.len(), picks.best().len()), (4, 2));
         assert_eq!(picks.best(), &picks.picks[..2]);
     }
@@ -589,9 +784,17 @@ mod tests {
         let home = scratch("picks-home-resume");
         let folder = scratch("picks-folder-resume");
         let model = Fake::failing_on(3);
-        let problem = Problem::of(&picked(&folder, &home, 40, &model, &Options::default()).unwrap_err());
-        assert_eq!((problem.code, problem.subject.as_deref()), (Code::Busy, Some("fake")));
-        assert!(problem.message.contains("of 4 parts"), "{}", problem.message);
+        let problem =
+            Problem::of(&picked(&folder, &home, 40, &model, &Options::default()).unwrap_err());
+        assert_eq!(
+            (problem.code, problem.subject.as_deref()),
+            (Code::Busy, Some("fake"))
+        );
+        assert!(
+            problem.message.contains("of 4 parts"),
+            "{}",
+            problem.message
+        );
         assert!(problem.fix.unwrap().contains("will not be read again"));
         let finished = model.answered("window");
         assert!(!finished.is_empty() && finished.len() < 4, "{finished:?}");
@@ -601,12 +804,22 @@ mod tests {
         let again = Fake::default();
         let (resumed, calls) = picked(&folder, &home, 40, &again, &Options::default()).unwrap();
         let redone = again.answered("window");
-        assert!(redone.iter().all(|window| !finished.contains(window)), "asked again: {redone:?} after {finished:?}");
+        assert!(
+            redone.iter().all(|window| !finished.contains(window)),
+            "asked again: {redone:?} after {finished:?}"
+        );
         assert_eq!(finished.len() + redone.len(), 4);
         assert_eq!(calls, redone.len() + 1);
 
         // And the result is what a run that was never stopped gives.
-        let (whole, _) = picked(&scratch("picks-folder-whole"), &home, 40, &Fake::default(), &Options::default()).unwrap();
+        let (whole, _) = picked(
+            &scratch("picks-folder-whole"),
+            &home,
+            40,
+            &Fake::default(),
+            &Options::default(),
+        )
+        .unwrap();
         assert_eq!(resumed.picks, whole.picks);
     }
 
@@ -614,12 +827,19 @@ mod tests {
     fn a_limit_hit_while_ranking_keeps_all_the_windows() {
         let (home, folder) = (scratch("picks-home-rank"), scratch("picks-folder-rank"));
         let model = Fake::failing_on(5);
-        let problem = Problem::of(&picked(&folder, &home, 40, &model, &Options::default()).unwrap_err());
+        let problem =
+            Problem::of(&picked(&folder, &home, 40, &model, &Options::default()).unwrap_err());
         assert_eq!(problem.code, Code::Busy);
         assert_eq!(model.answered("window").len(), 4);
         let again = Fake::default();
         picked(&folder, &home, 40, &again, &Options::default()).unwrap();
-        assert_eq!((again.answered("window").len(), again.answered("ranking").len()), (0, 1));
+        assert_eq!(
+            (
+                again.answered("window").len(),
+                again.answered("ranking").len()
+            ),
+            (0, 1)
+        );
     }
 
     #[test]
@@ -631,15 +851,30 @@ mod tests {
         assert_eq!((calls, &second), (0, &first));
 
         // New weights change the order and the totals without a new request.
-        std::fs::write(home.join("pick-weights.json"), r#"{"gaming": {"hook": 1, "moment": 0, "stands_alone": 0, "energy": 0, "share": 0}}"#).unwrap();
+        std::fs::write(
+            home.join("pick-weights.json"),
+            r#"{"gaming": {"hook": 1, "moment": 0, "stands_alone": 0, "energy": 0, "share": 0}}"#,
+        )
+        .unwrap();
         let (reweighed, calls) = picked(&folder, &home, 6, &model, &Options::default()).unwrap();
-        assert_eq!((calls, reweighed.picks[0].total), (0, f32::from(first.picks[0].scores.hook)));
+        assert_eq!(
+            (calls, reweighed.picks[0].total),
+            (0, f32::from(first.picks[0].scores.hook))
+        );
         std::fs::remove_file(home.join("pick-weights.json")).unwrap();
 
         // A new prompt file, or other options, do.
         std::fs::write(home.join("pick-prompt-gaming.md"), "Pick the funniest.").unwrap();
-        assert_eq!(picked(&folder, &home, 6, &model, &Options::default()).unwrap().1, 1);
-        let options = Options { instruction: Some("only the funny parts".into()), ..Options::default() };
+        assert_eq!(
+            picked(&folder, &home, 6, &model, &Options::default())
+                .unwrap()
+                .1,
+            1
+        );
+        let options = Options {
+            instruction: Some("only the funny parts".into()),
+            ..Options::default()
+        };
         assert_eq!(picked(&folder, &home, 6, &model, &options).unwrap().1, 1);
         assert_eq!(picked(&folder, &home, 6, &model, &options).unwrap().1, 0);
     }
@@ -647,36 +882,87 @@ mod tests {
     #[test]
     fn saved_picks_are_only_handed_out_for_the_transcript_they_were_made_from() {
         let (home, folder) = (scratch("picks-home-saved"), scratch("picks-folder-saved"));
-        assert_eq!(Problem::of(&saved(&folder, &talk(6)).unwrap_err()).code, Code::NoPicks);
+        assert_eq!(
+            Problem::of(&saved(&folder, &talk(6)).unwrap_err()).code,
+            Code::NoPicks
+        );
         let (picks, _) = picked(&folder, &home, 6, &Fake::default(), &Options::default()).unwrap();
         assert_eq!(saved(&folder, &talk(6)).unwrap(), picks);
         let problem = Problem::of(&saved(&folder, &talk(7)).unwrap_err());
         assert_eq!(problem.code, Code::NoPicks);
-        assert!(problem.message.contains("different transcript"), "{}", problem.message);
+        assert!(
+            problem.message.contains("different transcript"),
+            "{}",
+            problem.message
+        );
     }
 
     #[test]
     fn the_options_are_filled_in_and_checked() {
         let settled = Options::default().settle(7545.0, "gaming").unwrap();
         // One clip for every five minutes, from 20 to 60 seconds, over the whole video.
-        assert_eq!((settled.count, settled.shortest, settled.longest, settled.from, settled.to), (26, 20.0, 60.0, 0.0, 7545.0));
+        assert_eq!(
+            (
+                settled.count,
+                settled.shortest,
+                settled.longest,
+                settled.from,
+                settled.to
+            ),
+            (26, 20.0, 60.0, 0.0, 7545.0)
+        );
         assert_eq!(settled.categories.len(), 6);
-        assert_eq!(Options::default().settle(360.0, "podcast").unwrap().count, 5);
-        let part = Options { from: Some(600.0), to: Some(1200.0), categories: vec![Category::Fail, Category::Funny, Category::Fail], ..Options::default() };
+        assert_eq!(
+            Options::default().settle(360.0, "podcast").unwrap().count,
+            5
+        );
+        let part = Options {
+            from: Some(600.0),
+            to: Some(1200.0),
+            categories: vec![Category::Fail, Category::Funny, Category::Fail],
+            ..Options::default()
+        };
         let settled = part.settle(7545.0, "gaming").unwrap();
-        assert_eq!((settled.count, settled.categories), (5, vec![Category::Funny, Category::Fail]));
-        for bad in [Options { length: Some((60.0, 20.0)), ..Options::default() }, Options { count: Some(0), ..Options::default() }, Options { from: Some(500.0), to: Some(100.0), ..Options::default() }] {
-            assert_eq!(Problem::of(&bad.settle(1000.0, "gaming").unwrap_err()).code, Code::BadInput);
+        assert_eq!(
+            (settled.count, settled.categories),
+            (5, vec![Category::Funny, Category::Fail])
+        );
+        for bad in [
+            Options {
+                length: Some((60.0, 20.0)),
+                ..Options::default()
+            },
+            Options {
+                count: Some(0),
+                ..Options::default()
+            },
+            Options {
+                from: Some(500.0),
+                to: Some(100.0),
+                ..Options::default()
+            },
+        ] {
+            assert_eq!(
+                Problem::of(&bad.settle(1000.0, "gaming").unwrap_err()).code,
+                Code::BadInput
+            );
         }
         assert_eq!(Category::parse("Hot take").unwrap(), Category::HotTake);
-        assert_eq!(Problem::of(&Category::parse("sad").unwrap_err()).code, Code::BadInput);
+        assert_eq!(
+            Problem::of(&Category::parse("sad").unwrap_err()).code,
+            Code::BadInput
+        );
     }
 
     #[test]
     fn a_bad_option_is_found_before_the_model_is_asked_anything() {
         let (folder, model) = (scratch("picks-bad-option"), Fake::default());
-        let options = Options { count: Some(0), ..Options::default() };
-        let problem = Problem::of(&pick(&folder, &info(6), &talk(6), &model, &options).unwrap_err());
+        let options = Options {
+            count: Some(0),
+            ..Options::default()
+        };
+        let problem =
+            Problem::of(&pick(&folder, &info(6), &talk(6), &model, &options).unwrap_err());
         assert_eq!(problem.code, Code::BadInput);
         assert_eq!(model.calls.load(Ordering::SeqCst), 0);
     }
@@ -684,9 +970,16 @@ mod tests {
     #[test]
     fn the_kind_of_video_is_asked_once_and_remembered() {
         let folder = scratch("picks-kind");
-        let (info, transcript, model, meter) = (info(6), talk(6), Fake::default(), usage::Meter::default());
-        assert_eq!(kind_of_video(&folder, &info, &transcript, &model, &meter).unwrap(), "gaming");
-        assert_eq!(kind_of_video(&folder, &info, &transcript, &model, &meter).unwrap(), "gaming");
+        let (info, transcript, model, meter) =
+            (info(6), talk(6), Fake::default(), usage::Meter::default());
+        assert_eq!(
+            kind_of_video(&folder, &info, &transcript, &model, &meter).unwrap(),
+            "gaming"
+        );
+        assert_eq!(
+            kind_of_video(&folder, &info, &transcript, &model, &meter).unwrap(),
+            "gaming"
+        );
         assert_eq!(meter.this_run().0, 1);
         // Another video in the same folder (a new transcript) is asked about again.
         let longer = talk(7);
@@ -701,15 +994,34 @@ mod tests {
         let meter = usage::Meter::default();
         let (info, transcript) = (info(40), talk(40));
         let settled = Options::default().settle(info.duration, "gaming").unwrap();
-        let job = run::Job { folder: &folder, home: &home, info: &info, transcript: &transcript, moments: &[], settled, provider: &model, meter: &meter };
+        let job = run::Job {
+            folder: &folder,
+            home: &home,
+            info: &info,
+            transcript: &transcript,
+            moments: &[],
+            settled,
+            provider: &model,
+            meter: &meter,
+        };
         assert!(make(&job, &mut |_, _| {}).is_err());
         meter.save(&folder).unwrap();
         let (calls, seconds) = total_usage(&folder);
         assert!(calls >= 2 && seconds >= 0.0);
-        assert_eq!(usage::saved(&folder).calls.iter().filter(|call| !call.answered).count(), 1);
+        assert_eq!(
+            usage::saved(&folder)
+                .calls
+                .iter()
+                .filter(|call| !call.answered)
+                .count(),
+            1
+        );
         // A later run adds to the log.
         let again = usage::Meter::default();
-        again.step(&Fake::default(), "ranking").ask_json("What kind of video", &json!({}), &AskOptions::default()).unwrap();
+        again
+            .step(&Fake::default(), "ranking")
+            .ask_json("What kind of video", &json!({}), &AskOptions::default())
+            .unwrap();
         again.save(&folder).unwrap();
         assert_eq!(total_usage(&folder).0, calls + 1);
     }

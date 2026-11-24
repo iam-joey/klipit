@@ -59,8 +59,10 @@ mod tests {
         assert!((timeline.clip_time(11.0).unwrap() - 0.66).abs() < 1e-9);
         assert_eq!(timeline.clip_time(13.5), None);
         assert!((timeline.clip_time(15.0).unwrap() - 2.40).abs() < 1e-9);
-        assert!((timeline.source_time(0.66) - 11.0).abs() < 1e-9 && (timeline.source_time(2.40) - 15.0).abs() < 1e-9);
+        assert!(
+            (timeline.source_time(0.66) - 11.0).abs() < 1e-9
+                && (timeline.source_time(2.40) - 15.0).abs() < 1e-9
+        );
         assert_eq!(timeline.source_time(99.0), 16.12);
     }
-
 }

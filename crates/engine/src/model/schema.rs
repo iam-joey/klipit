@@ -43,19 +43,35 @@ fn check_at(schema: &Value, value: &Value, path: &str) -> Result<(), String> {
     }
     if let Some(text) = value.as_str() {
         let length = text.chars().count() as u64;
-        if schema.get("minLength").and_then(Value::as_u64).is_some_and(|min| length < min) {
+        if schema
+            .get("minLength")
+            .and_then(Value::as_u64)
+            .is_some_and(|min| length < min)
+        {
             return Err(format!("{path} is too short"));
         }
-        if schema.get("maxLength").and_then(Value::as_u64).is_some_and(|max| length > max) {
+        if schema
+            .get("maxLength")
+            .and_then(Value::as_u64)
+            .is_some_and(|max| length > max)
+        {
             return Err(format!("{path} is too long"));
         }
     }
     if let Some(items) = value.as_array() {
         let count = items.len() as u64;
-        if schema.get("minItems").and_then(Value::as_u64).is_some_and(|min| count < min) {
+        if schema
+            .get("minItems")
+            .and_then(Value::as_u64)
+            .is_some_and(|min| count < min)
+        {
             return Err(format!("{path} has too few items"));
         }
-        if schema.get("maxItems").and_then(Value::as_u64).is_some_and(|max| count > max) {
+        if schema
+            .get("maxItems")
+            .and_then(Value::as_u64)
+            .is_some_and(|max| count > max)
+        {
             return Err(format!("{path} has too many items"));
         }
         if let Some(item_schema) = schema.get("items") {
@@ -66,14 +82,22 @@ fn check_at(schema: &Value, value: &Value, path: &str) -> Result<(), String> {
     }
     if let Some(object) = value.as_object() {
         let properties = schema.get("properties").and_then(Value::as_object);
-        for name in schema.get("required").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+        for name in schema
+            .get("required")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
             if !object.contains_key(name) {
                 return Err(format!("{path}.{name} is missing"));
             }
         }
         for (name, item) in object {
             match properties.and_then(|properties| properties.get(name)) {
-                Some(property_schema) => check_at(property_schema, item, &format!("{path}.{name}"))?,
+                Some(property_schema) => {
+                    check_at(property_schema, item, &format!("{path}.{name}"))?
+                }
                 None if schema.get("additionalProperties") == Some(&Value::Bool(false)) => {
                     return Err(format!("{path}.{name} is not an allowed field"));
                 }
@@ -138,12 +162,30 @@ mod tests {
     fn names_the_field_that_is_wrong() {
         let cases = [
             (json!({"clips": []}), "reply.clips has too few items"),
-            (json!({"clips": [{"first": 3, "last": 9, "score": 8}]}), "reply.clips[0].category is missing"),
-            (json!({"clips": [{"first": 3.5, "last": 9, "score": 8, "category": "fail"}]}), "reply.clips[0].first must be integer"),
-            (json!({"clips": [{"first": 3, "last": 9, "score": 11, "category": "fail"}]}), "reply.clips[0].score must be at most 10"),
-            (json!({"clips": [{"first": 3, "last": 9, "score": 8, "category": "sad"}]}), "reply.clips[0].category must be one of \"funny\", \"fail\""),
-            (json!({"clips": [{"first": 1, "last": 2, "score": 1, "category": "fail", "title": "A title that is far too long"}]}), "reply.clips[0].title is too long"),
-            (json!({"clips": [{"first": 1, "last": 2, "score": 1, "category": "fail"}], "note": "hi"}), "reply.note is not an allowed field"),
+            (
+                json!({"clips": [{"first": 3, "last": 9, "score": 8}]}),
+                "reply.clips[0].category is missing",
+            ),
+            (
+                json!({"clips": [{"first": 3.5, "last": 9, "score": 8, "category": "fail"}]}),
+                "reply.clips[0].first must be integer",
+            ),
+            (
+                json!({"clips": [{"first": 3, "last": 9, "score": 11, "category": "fail"}]}),
+                "reply.clips[0].score must be at most 10",
+            ),
+            (
+                json!({"clips": [{"first": 3, "last": 9, "score": 8, "category": "sad"}]}),
+                "reply.clips[0].category must be one of \"funny\", \"fail\"",
+            ),
+            (
+                json!({"clips": [{"first": 1, "last": 2, "score": 1, "category": "fail", "title": "A title that is far too long"}]}),
+                "reply.clips[0].title is too long",
+            ),
+            (
+                json!({"clips": [{"first": 1, "last": 2, "score": 1, "category": "fail"}], "note": "hi"}),
+                "reply.note is not an allowed field",
+            ),
             (json!("clips"), "reply must be object"),
         ];
         for (reply, expected) in cases {

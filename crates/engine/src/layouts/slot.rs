@@ -27,7 +27,12 @@ pub struct Area {
 
 impl Area {
     pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
-        Self { x, y, width, height }
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     pub fn right(&self) -> f64 {
@@ -55,13 +60,26 @@ impl Area {
     /// Where a piece of the source that sits in `from`, shown `from` -> `to`, lands.
     pub fn mapped(&self, from: &Area, to: &Area) -> Area {
         let (sx, sy) = (to.width / from.width, to.height / from.height);
-        Area::new(to.x + (self.x - from.x) * sx, to.y + (self.y - from.y) * sy, self.width * sx, self.height * sy)
+        Area::new(
+            to.x + (self.x - from.x) * sx,
+            to.y + (self.y - from.y) * sy,
+            self.width * sx,
+            self.height * sy,
+        )
     }
 
     /// The nearest whole pixels that still lie inside a picture of `width` x `height`.
     pub fn to_rect(&self, width: f64, height: f64) -> Rect {
-        let (x, y) = (self.x.floor().clamp(0.0, width - 1.0), self.y.floor().clamp(0.0, height - 1.0));
-        Rect { x: x as u32, y: y as u32, width: (self.right().ceil().min(width) - x).max(1.0) as u32, height: (self.bottom().ceil().min(height) - y).max(1.0) as u32 }
+        let (x, y) = (
+            self.x.floor().clamp(0.0, width - 1.0),
+            self.y.floor().clamp(0.0, height - 1.0),
+        );
+        Rect {
+            x: x as u32,
+            y: y as u32,
+            width: (self.right().ceil().min(width) - x).max(1.0) as u32,
+            height: (self.bottom().ceil().min(height) - y).max(1.0) as u32,
+        }
     }
 
     /// The area scaled about the origin, to go from pixels of one picture to pixels of another.
@@ -72,7 +90,12 @@ impl Area {
 
 impl From<Rect> for Area {
     fn from(rect: Rect) -> Self {
-        Area::new(f64::from(rect.x), f64::from(rect.y), f64::from(rect.width), f64::from(rect.height))
+        Area::new(
+            f64::from(rect.x),
+            f64::from(rect.y),
+            f64::from(rect.width),
+            f64::from(rect.height),
+        )
     }
 }
 
@@ -105,7 +128,10 @@ pub enum Reason {
     /// The face does not fit in the crop.
     FaceCut,
     /// Showing it would blow a crop up past the limit.
-    TooBig { needed: f64, most: f64 },
+    TooBig {
+        needed: f64,
+        most: f64,
+    },
     /// There is no room on the frame for the title and the captions without covering a face.
     NoRoom,
     /// The picture is too small to lay out.
@@ -120,8 +146,14 @@ impl std::fmt::Display for Reason {
             Reason::NoFace => write!(f, "no face to show"),
             Reason::NoCamera => write!(f, "no streamer camera"),
             Reason::FaceCut => write!(f, "the face does not fit in the crop"),
-            Reason::TooBig { needed, most } => write!(f, "the crop would be enlarged {needed:.2} times, more than the {most:.2} allowed"),
-            Reason::NoRoom => write!(f, "no room for the title and captions without covering a face"),
+            Reason::TooBig { needed, most } => write!(
+                f,
+                "the crop would be enlarged {needed:.2} times, more than the {most:.2} allowed"
+            ),
+            Reason::NoRoom => write!(
+                f,
+                "no room for the title and captions without covering a face"
+            ),
             Reason::TooSmall => write!(f, "the picture is too small"),
             Reason::Unsure => write!(f, "it could not be told who is talking"),
         }
@@ -176,8 +208,16 @@ pub trait Layout: Sync {
 
 /// Every layout the engine has.
 pub fn all() -> [&'static dyn Layout; 4] {
-    use super::kinds::{band_on_black::BandOnBlack, facecam_above_gameplay::FacecamAboveGameplay, full_frame_on_blur::FullFrameOnBlur, speaker_focus::SpeakerFocus};
-    [&SpeakerFocus, &BandOnBlack, &FacecamAboveGameplay, &FullFrameOnBlur]
+    use super::kinds::{
+        band_on_black::BandOnBlack, facecam_above_gameplay::FacecamAboveGameplay,
+        full_frame_on_blur::FullFrameOnBlur, speaker_focus::SpeakerFocus,
+    };
+    [
+        &SpeakerFocus,
+        &BandOnBlack,
+        &FacecamAboveGameplay,
+        &FullFrameOnBlur,
+    ]
 }
 
 pub fn find(name: &str) -> Option<&'static dyn Layout> {
@@ -192,28 +232,57 @@ pub fn whole_picture(view: &View) -> (Area, Area, f64) {
     let scale = (CANVAS_WIDTH / view.width).min(CANVAS_HEIGHT / view.height);
     let (width, height) = (view.width * scale, view.height * scale);
     let picture = Area::new(0.0, 0.0, view.width, view.height);
-    (picture, Area::new((CANVAS_WIDTH - width) / 2.0, (CANVAS_HEIGHT - height) / 2.0, width, height), scale)
+    (
+        picture,
+        Area::new(
+            (CANVAS_WIDTH - width) / 2.0,
+            (CANVAS_HEIGHT - height) / 2.0,
+            width,
+            height,
+        ),
+        scale,
+    )
 }
 
 /// How the whole picture is shown, in the middle of the frame: what the band and the blur layouts both do.
 pub fn whole_picture_fit(view: &View) -> Fit {
     let (picture, shown, scale) = whole_picture(view);
-    Fit { crops: BTreeMap::from([("picture", picture)]), placement: BTreeMap::from([("picture", shown)]), enlargement: scale, clear: Vec::new(), zoom: 1.0 }
+    Fit {
+        crops: BTreeMap::from([("picture", picture)]),
+        placement: BTreeMap::from([("picture", shown)]),
+        enlargement: scale,
+        clear: Vec::new(),
+        zoom: 1.0,
+    }
 }
 
 /// The zones of a layout that shows the whole picture: the title above it and the captions below.
 pub fn whole_picture_zones(fits: &[&Fit], settings: &settings::Layouts) -> Option<Zones> {
-    Some(above_and_below(&fits.first()?.placement["picture"], &settings.zones))
+    Some(above_and_below(
+        &fits.first()?.placement["picture"],
+        &settings.zones,
+    ))
 }
 
 /// The title above a picture shown at `shown` and the captions below it. When the picture leaves no room
 /// they go to the top and bottom margins anyway, over the picture.
 pub fn above_and_below(shown: &Area, zones: &settings::Zones) -> Zones {
-    let (side, wide) = (f64::from(zones.side), CANVAS_WIDTH - 2.0 * f64::from(zones.side));
-    let (title_height, captions_height, gap) = (f64::from(zones.title_height), f64::from(zones.captions_height), f64::from(zones.gap));
+    let (side, wide) = (
+        f64::from(zones.side),
+        CANVAS_WIDTH - 2.0 * f64::from(zones.side),
+    );
+    let (title_height, captions_height, gap) = (
+        f64::from(zones.title_height),
+        f64::from(zones.captions_height),
+        f64::from(zones.gap),
+    );
     let title_y = (shown.y - gap - title_height).max(f64::from(zones.top));
-    let captions_y = (shown.bottom() + gap).min(CANVAS_HEIGHT - f64::from(zones.bottom) - captions_height);
-    Zones { title: Area::new(side, title_y, wide, title_height), captions: Area::new(side, captions_y, wide, captions_height) }
+    let captions_y =
+        (shown.bottom() + gap).min(CANVAS_HEIGHT - f64::from(zones.bottom) - captions_height);
+    Zones {
+        title: Area::new(side, title_y, wide, title_height),
+        captions: Area::new(side, captions_y, wide, captions_height),
+    }
 }
 
 #[cfg(test)]
@@ -228,19 +297,33 @@ mod tests {
         assert_eq!(crop.holds(&Area::new(900.0, 100.0, 100.0, 100.0)), 0.0);
         // Shown at 1080 wide, the crop's 600 pixels grow by 1.8.
         let frame = Area::new(0.0, 0.0, 1080.0, 1800.0);
-        assert_eq!(Area::new(200.0, 100.0, 100.0, 100.0).mapped(&crop, &frame), Area::new(180.0, 180.0, 180.0, 180.0));
+        assert_eq!(
+            Area::new(200.0, 100.0, 100.0, 100.0).mapped(&crop, &frame),
+            Area::new(180.0, 180.0, 180.0, 180.0)
+        );
     }
 
     #[test]
     fn an_area_becomes_whole_pixels_inside_the_picture() {
         let rect = Area::new(1900.4, 10.6, 50.0, 20.2).to_rect(1920.0, 1080.0);
-        assert_eq!((rect.x, rect.y, rect.width, rect.height), (1900, 10, 20, 21));
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (1900, 10, 20, 21)
+        );
     }
 
     #[test]
     fn layouts_are_found_by_the_name_written_in_clip_files() {
         let names: Vec<&str> = all().iter().map(|layout| layout.name()).collect();
-        assert_eq!(names, ["speaker_focus", "band_on_black", "facecam_above_gameplay", "full_frame_on_blur"]);
+        assert_eq!(
+            names,
+            [
+                "speaker_focus",
+                "band_on_black",
+                "facecam_above_gameplay",
+                "full_frame_on_blur"
+            ]
+        );
         assert!(find(FALLBACK).is_some() && find("nothing").is_none());
     }
 }

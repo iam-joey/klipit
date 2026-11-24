@@ -11,7 +11,10 @@ pub struct Jobs(Mutex<HashMap<String, Cancel>>);
 impl Jobs {
     /// Registers a job. `None` when one with this name is already running, so a button pressed twice starts it once.
     pub fn start(&self, name: &str) -> Option<Cancel> {
-        let mut running = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut running = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if running.contains_key(name) {
             return None;
         }
@@ -22,12 +25,18 @@ impl Jobs {
 
     /// Stops a job. Says whether there was one.
     pub fn cancel(&self, name: &str) -> bool {
-        let running = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let running = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         running.get(name).map(Cancel::cancel).is_some()
     }
 
     pub fn finish(&self, name: &str) {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(name);
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(name);
     }
 }
 

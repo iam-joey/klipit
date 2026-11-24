@@ -77,14 +77,33 @@ pub fn window_schema(settled: &Settled) -> Value {
 }
 
 /// The request for one window.
-pub fn window_prompt(info: &VideoInfo, transcript: &Transcript, marked: &[Moment], settled: &Settled, window: &Window, wanted: usize) -> String {
-    let who = info.channel.as_ref().map(|channel| format!(" by {channel}")).unwrap_or_default();
+pub fn window_prompt(
+    info: &VideoInfo,
+    transcript: &Transcript,
+    marked: &[Moment],
+    settled: &Settled,
+    window: &Window,
+    wanted: usize,
+) -> String {
+    let who = info
+        .channel
+        .as_ref()
+        .map(|channel| format!(" by {channel}"))
+        .unwrap_or_default();
     let wish = match &settled.instruction {
         Some(instruction) => format!("The person who asked for these clips wants this: \"{instruction}\". Pick only what fits it."),
         None => "Pick the best moments of any kind.".to_string(),
     };
     let only = if settled.categories.len() < Category::ALL.len() {
-        format!("Use only these categories: {}.\n", settled.categories.iter().map(|category| category.name()).collect::<Vec<_>>().join(", "))
+        format!(
+            "Use only these categories: {}.\n",
+            settled
+                .categories
+                .iter()
+                .map(|category| category.name())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
     } else {
         String::new()
     };
@@ -118,8 +137,17 @@ pub fn ranking_prompt(transcript: &Transcript, drafts: &[Draft]) -> String {
         drafts.len()
     );
     for (index, draft) in drafts.iter().enumerate() {
-        let spoken: Vec<&str> = (draft.first..=draft.last).map(|number| transcript.sentences[number - 1].text.as_str()).collect();
-        text.push_str(&format!("\nid {}: {} \"{}\" (why: {})\n{}\n", index + 1, draft.category.label(), draft.title, draft.reason, spoken.join(" ")));
+        let spoken: Vec<&str> = (draft.first..=draft.last)
+            .map(|number| transcript.sentences[number - 1].text.as_str())
+            .collect();
+        text.push_str(&format!(
+            "\nid {}: {} \"{}\" (why: {})\n{}\n",
+            index + 1,
+            draft.category.label(),
+            draft.title,
+            draft.reason,
+            spoken.join(" ")
+        ));
     }
     text
 }
@@ -145,7 +173,13 @@ const SAMPLE_SENTENCES: usize = 40;
 /// The request that tells which kind of video this is.
 pub fn kind_prompt(info: &VideoInfo, transcript: &Transcript) -> String {
     let step = (transcript.sentences.len() / SAMPLE_SENTENCES).max(1);
-    let sample: Vec<String> = transcript.sentences.iter().step_by(step).take(SAMPLE_SENTENCES).map(|sentence| sentence.text.chars().take(160).collect()).collect();
+    let sample: Vec<String> = transcript
+        .sentences
+        .iter()
+        .step_by(step)
+        .take(SAMPLE_SENTENCES)
+        .map(|sentence| sentence.text.chars().take(160).collect())
+        .collect();
     format!(
         "What kind of video is this? \"gaming\" is someone playing a video game, usually a live stream. \"podcast\" is people talking: a conversation, an interview or a show.\n\n\
          Title: \"{}\"\nChannel: {}\n\nSome sentences from it, in order:\n{}\n",
@@ -166,30 +200,86 @@ mod tests {
     use crate::speech::Sentence;
 
     fn info() -> VideoInfo {
-        VideoInfo { key: "k".into(), kind: Kind::Link, origin: String::new(), title: "Kai plays".into(), channel: Some("Kai Live".into()), duration: 100.0, width: 1, height: 1, fps: 30.0, chapters: Vec::new(), has_captions: false, language: None }
+        VideoInfo {
+            key: "k".into(),
+            kind: Kind::Link,
+            origin: String::new(),
+            title: "Kai plays".into(),
+            channel: Some("Kai Live".into()),
+            duration: 100.0,
+            width: 1,
+            height: 1,
+            fps: 30.0,
+            chapters: Vec::new(),
+            has_captions: false,
+            language: None,
+        }
     }
 
     fn transcript() -> Transcript {
-        let sentences = [("Hello everyone.", 3.0, 5.0), ("No way!", 3725.0, 3727.5), ("Okay.", 3740.0, 3741.0)]
-            .iter()
-            .map(|(text, start, end)| Sentence { text: text.to_string(), start: *start, end: *end, first_word: 0, word_count: 1 })
-            .collect();
-        Transcript { language: "en".into(), model: "test".into(), words: Vec::new(), sentences }
+        let sentences = [
+            ("Hello everyone.", 3.0, 5.0),
+            ("No way!", 3725.0, 3727.5),
+            ("Okay.", 3740.0, 3741.0),
+        ]
+        .iter()
+        .map(|(text, start, end)| Sentence {
+            text: text.to_string(),
+            start: *start,
+            end: *end,
+            first_word: 0,
+            word_count: 1,
+        })
+        .collect();
+        Transcript {
+            language: "en".into(),
+            model: "test".into(),
+            words: Vec::new(),
+            sentences,
+        }
     }
 
     fn settled() -> Settled {
-        Settled { instruction: None, categories: Category::ALL.to_vec(), shortest: 20.0, longest: 60.0, count: 5, from: 0.0, to: 100.0, content_type: "gaming".into() }
+        Settled {
+            instruction: None,
+            categories: Category::ALL.to_vec(),
+            shortest: 20.0,
+            longest: 60.0,
+            count: 5,
+            from: 0.0,
+            to: 100.0,
+            content_type: "gaming".into(),
+        }
     }
 
     #[test]
     fn a_window_request_numbers_the_sentences_marks_moments_and_asks_for_numbers_not_times() {
-        let window = Window { numbers: 2..=3, from: 3725.0, until: 3741.0 };
-        let moment = Moment { start: 3720.0, end: 3728.0, score: 1.0, reasons: Vec::new() };
+        let window = Window {
+            numbers: 2..=3,
+            from: 3725.0,
+            until: 3741.0,
+        };
+        let moment = Moment {
+            start: 3720.0,
+            end: 3728.0,
+            score: 1.0,
+            reasons: Vec::new(),
+        };
         let prompt = window_prompt(&info(), &transcript(), &[moment], &settled(), &window, 4);
-        assert!(prompt.contains("Transcript:\n2 [1:02:05] >> No way!\n3 [1:02:20]    Okay.\n"), "{prompt}");
+        assert!(
+            prompt.contains("Transcript:\n2 [1:02:05] >> No way!\n3 [1:02:20]    Okay.\n"),
+            "{prompt}"
+        );
         assert!(!prompt.contains("Hello everyone"));
-        assert!(prompt.contains("up to 4 clips") && prompt.contains("between 20 and 60 seconds") && prompt.contains("Never write a time"));
-        assert!(prompt.contains("Pick the best moments of any kind.") && !prompt.contains("Use only these categories"));
+        assert!(
+            prompt.contains("up to 4 clips")
+                && prompt.contains("between 20 and 60 seconds")
+                && prompt.contains("Never write a time")
+        );
+        assert!(
+            prompt.contains("Pick the best moments of any kind.")
+                && !prompt.contains("Use only these categories")
+        );
         assert!(prompt.contains("from 1:02:05 to 1:02:21"));
     }
 
@@ -198,11 +288,26 @@ mod tests {
         let mut settled = settled();
         settled.instruction = Some("only the funny parts".into());
         settled.categories = vec![Category::Funny, Category::FirstReaction];
-        let prompt = window_prompt(&info(), &transcript(), &[], &settled, &Window { numbers: 1..=3, from: 0.0, until: 10.0 }, 3);
+        let prompt = window_prompt(
+            &info(),
+            &transcript(),
+            &[],
+            &settled,
+            &Window {
+                numbers: 1..=3,
+                from: 0.0,
+                until: 10.0,
+            },
+            3,
+        );
         assert!(prompt.contains("\"only the funny parts\""));
         assert!(prompt.contains("Use only these categories: funny, first_reaction."));
         // The reply may only use those categories.
-        assert_eq!(window_schema(&settled)["properties"]["clips"]["items"]["properties"]["category"]["enum"], json!(["funny", "first_reaction"]));
+        assert_eq!(
+            window_schema(&settled)["properties"]["clips"]["items"]["properties"]["category"]
+                ["enum"],
+            json!(["funny", "first_reaction"])
+        );
     }
 
     #[test]
@@ -211,7 +316,17 @@ mod tests {
         // One window over the whole part: three times the count.
         assert_eq!(asked_for(&settled, 360.0, 360.0), 15);
         // A twelve-minute window of a two-hour video needs few, but never fewer than three.
-        assert_eq!(asked_for(&Settled { count: 26, ..settled.clone() }, 720.0, 7545.0), 8);
+        assert_eq!(
+            asked_for(
+                &Settled {
+                    count: 26,
+                    ..settled.clone()
+                },
+                720.0,
+                7545.0
+            ),
+            8
+        );
         assert_eq!(asked_for(&settled, 720.0, 7545.0), 3);
     }
 
@@ -219,20 +334,39 @@ mod tests {
     fn replies_are_checked_against_the_schema() {
         let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "punchlines": [{"kind": "bust", "words": "no way"}], "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
         let schema = window_schema(&settled());
-        assert_eq!(crate::model::schema::check(&schema, &json!({"clips": [clip.clone()]})), Ok(()));
+        assert_eq!(
+            crate::model::schema::check(&schema, &json!({"clips": [clip.clone()]})),
+            Ok(())
+        );
         let mut too_high = clip.clone();
         too_high["scores"]["hook"] = json!(11);
-        assert!(crate::model::schema::check(&schema, &json!({"clips": [too_high]})).unwrap_err().contains("hook"));
+        assert!(
+            crate::model::schema::check(&schema, &json!({"clips": [too_high]}))
+                .unwrap_err()
+                .contains("hook")
+        );
         let mut a_time = clip.clone();
         a_time["first"] = json!("0:01:05");
         assert!(crate::model::schema::check(&schema, &json!({"clips": [a_time]})).is_err());
         // A reply made to be enormous (by a transcript that tells the model to) is refused, as are an enormous title and one more field.
-        assert!(crate::model::schema::check(&schema, &json!({"clips": vec![clip.clone(); 201]})).unwrap_err().contains("too many"));
+        assert!(
+            crate::model::schema::check(&schema, &json!({"clips": vec![clip.clone(); 201]}))
+                .unwrap_err()
+                .contains("too many")
+        );
         let mut long_title = clip.clone();
         long_title["title"] = json!("x".repeat(91));
-        assert!(crate::model::schema::check(&schema, &json!({"clips": [long_title]})).unwrap_err().contains("too long"));
+        assert!(
+            crate::model::schema::check(&schema, &json!({"clips": [long_title]}))
+                .unwrap_err()
+                .contains("too long")
+        );
         let mut extra = clip;
         extra["run"] = json!("touch /tmp/x");
-        assert!(crate::model::schema::check(&schema, &json!({"clips": [extra]})).unwrap_err().contains("not an allowed field"));
+        assert!(
+            crate::model::schema::check(&schema, &json!({"clips": [extra]}))
+                .unwrap_err()
+                .contains("not an allowed field")
+        );
     }
 }

@@ -23,9 +23,18 @@ pub fn find(thumbs: &[u8], times: &[f64], rules: &settings::Scan) -> Vec<f64> {
         return Vec::new();
     }
     let frame = |index: usize| &thumbs[index * THUMB_LEN..(index + 1) * THUMB_LEN];
-    let apart = |a: usize, b: usize| frame(a).iter().zip(frame(b)).map(|(p, q)| f64::from(p.abs_diff(*q))).sum::<f64>() / THUMB_LEN as f64;
+    let apart = |a: usize, b: usize| {
+        frame(a)
+            .iter()
+            .zip(frame(b))
+            .map(|(p, q)| f64::from(p.abs_diff(*q)))
+            .sum::<f64>()
+            / THUMB_LEN as f64
+    };
     // change[i] is how much the picture changes from frame i to frame i + 1.
-    let change: Vec<f64> = (0..count - 1).map(|index| apart(index, index + 1)).collect();
+    let change: Vec<f64> = (0..count - 1)
+        .map(|index| apart(index, index + 1))
+        .collect();
     let spans = (times[count - 1] - times[0]) / (count - 1) as f64;
     // About half a second of frames either side say how much the picture moves anyway.
     let reach = (0.5 / spans.max(1e-3)).round().max(2.0) as usize;
@@ -34,14 +43,21 @@ pub fn find(thumbs: &[u8], times: &[f64], rules: &settings::Scan) -> Vec<f64> {
         if change[index] < rules.cut_change {
             continue;
         }
-        let (from, to) = (index.saturating_sub(reach), (index + reach + 1).min(change.len()));
-        let mut around: Vec<f64> = (from..to).filter(|&other| other != index).map(|other| change[other]).collect();
+        let (from, to) = (
+            index.saturating_sub(reach),
+            (index + reach + 1).min(change.len()),
+        );
+        let mut around: Vec<f64> = (from..to)
+            .filter(|&other| other != index)
+            .map(|other| change[other])
+            .collect();
         let usual = median(&mut around);
         if change[index] < rules.cut_spike * (usual + 1.0) {
             continue;
         }
         // A flash goes as it came: the picture two frames away on one side is much like the one on the other.
-        let came_back = index + 2 < count && apart(index, index + 2) < rules.cut_flash * change[index];
+        let came_back =
+            index + 2 < count && apart(index, index + 2) < rules.cut_flash * change[index];
         let came_from = index >= 1 && apart(index - 1, index + 1) < rules.cut_flash * change[index];
         if came_back || came_from {
             continue;
@@ -65,13 +81,23 @@ mod tests {
     use crate::layouts::settings::Settings;
 
     fn rules() -> settings::Scan {
-        Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here")).unwrap().scan
+        Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"))
+            .unwrap()
+            .scan
     }
 
     /// Frames of one flat grey level each.
     fn clip(levels: &[u8]) -> (Vec<u8>, Vec<f64>) {
-        let thumbs = levels.iter().flat_map(|&level| vec![level; THUMB_LEN]).collect();
-        (thumbs, (0..levels.len()).map(|index| 10.0 + index as f64 / 25.0).collect())
+        let thumbs = levels
+            .iter()
+            .flat_map(|&level| vec![level; THUMB_LEN])
+            .collect();
+        (
+            thumbs,
+            (0..levels.len())
+                .map(|index| 10.0 + index as f64 / 25.0)
+                .collect(),
+        )
     }
 
     #[test]

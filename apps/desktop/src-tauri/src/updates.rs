@@ -31,10 +31,19 @@ pub enum Status {
     Idle,
     Checking,
     UpToDate,
-    Downloading { version: String, done: u64, total: Option<u64> },
+    Downloading {
+        version: String,
+        done: u64,
+        total: Option<u64>,
+    },
     /// Downloaded and checked: installing it and restarting is one press away.
-    Ready { version: String, notes: Option<String> },
-    Failed { problem: Problem },
+    Ready {
+        version: String,
+        notes: Option<String>,
+    },
+    Failed {
+        problem: Problem,
+    },
 }
 
 #[derive(Default)]
@@ -51,7 +60,9 @@ pub struct Updates(Mutex<Inner>);
 
 impl Updates {
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn status(&self) -> Status {
@@ -65,8 +76,14 @@ impl Updates {
 }
 
 fn failed(what: &str, error: tauri_plugin_updater::Error) -> Problem {
-    let code = if matches!(error, tauri_plugin_updater::Error::Reqwest(_)) { Code::NoInternet } else { Code::Unexpected };
-    Problem::new(code, what).fix("Try again in a little while.").detail(error.to_string())
+    let code = if matches!(error, tauri_plugin_updater::Error::Reqwest(_)) {
+        Code::NoInternet
+    } else {
+        Code::Unexpected
+    };
+    Problem::new(code, what)
+        .fix("Try again in a little while.")
+        .detail(error.to_string())
 }
 
 /// Asks the feed; downloads and checks the update when there is one. `quiet`: a failure is not shown.
@@ -86,7 +103,10 @@ pub async fn check(app: AppHandle, quiet: bool) {
     updates.lock().busy = false;
     match result {
         Ok(Some((update, bytes))) => {
-            let status = Status::Ready { version: update.version.clone(), notes: update.body.clone() };
+            let status = Status::Ready {
+                version: update.version.clone(),
+                notes: update.body.clone(),
+            };
             updates.lock().ready = Some((update, bytes));
             updates.set(&app, status);
         }
@@ -98,11 +118,26 @@ pub async fn check(app: AppHandle, quiet: bool) {
 
 async fn look(app: &AppHandle) -> Result<Option<(Update, Vec<u8>)>, Problem> {
     let look_failed = |error| failed("The app could not look for updates.", error);
-    let Some(update) = app.updater().map_err(look_failed)?.check().await.map_err(look_failed)? else { return Ok(None) };
+    let Some(update) = app
+        .updater()
+        .map_err(look_failed)?
+        .check()
+        .await
+        .map_err(look_failed)?
+    else {
+        return Ok(None);
+    };
     let updates = app.state::<Updates>();
     let version = update.version.clone();
     let (mut done, mut shown) = (0u64, 0u64);
-    updates.set(app, Status::Downloading { version: version.clone(), done, total: None });
+    updates.set(
+        app,
+        Status::Downloading {
+            version: version.clone(),
+            done,
+            total: None,
+        },
+    );
     let bytes = update
         .download(
             |chunk, total| {
@@ -110,7 +145,14 @@ async fn look(app: &AppHandle) -> Result<Option<(Update, Vec<u8>)>, Problem> {
                 // A few messages a second at most, not one for every chunk.
                 if done - shown >= 500_000 || Some(done) == total {
                     shown = done;
-                    updates.set(app, Status::Downloading { version: version.clone(), done, total });
+                    updates.set(
+                        app,
+                        Status::Downloading {
+                            version: version.clone(),
+                            done,
+                            total,
+                        },
+                    );
                 }
             },
             || {},
@@ -122,7 +164,10 @@ async fn look(app: &AppHandle) -> Result<Option<(Update, Vec<u8>)>, Problem> {
 
 /// Installs the downloaded update and starts the app again.
 pub fn install_and_restart(app: &AppHandle) -> Result<(), Problem> {
-    let (update, bytes) = app.state::<Updates>().lock().ready.take().ok_or_else(|| Problem::new(Code::Unexpected, "There is no update ready to install."))?;
+    let (update, bytes) =
+        app.state::<Updates>().lock().ready.take().ok_or_else(|| {
+            Problem::new(Code::Unexpected, "There is no update ready to install.")
+        })?;
     if let Err(error) = update.install(bytes) {
         return Err(Problem::new(Code::Unexpected, "The new version could not be installed.")
             .fix("Drag the app into your Applications folder, open it from there, and try again.")
@@ -134,7 +179,10 @@ pub fn install_and_restart(app: &AppHandle) -> Result<(), Problem> {
 /// Looks for an update soon after the app opens and every few hours after that. Not in a development build, and not
 /// when `CLIPKIT_NO_UPDATE_CHECK` is set.
 pub fn start(app: &AppHandle) {
-    if cfg!(debug_assertions) || std::env::var_os("CLIPKIT_NO_UPDATE_CHECK").is_some_and(|value| !value.is_empty() && value != "0") {
+    if cfg!(debug_assertions)
+        || std::env::var_os("CLIPKIT_NO_UPDATE_CHECK")
+            .is_some_and(|value| !value.is_empty() && value != "0")
+    {
         return;
     }
     let app = app.clone();

@@ -20,7 +20,10 @@ pub struct Brand {
 
 pub fn get() -> &'static Brand {
     static BRAND: OnceLock<Brand> = OnceLock::new();
-    BRAND.get_or_init(|| serde_json::from_str(include_str!("../../../app.json")).expect("app.json is checked by a test"))
+    BRAND.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../app.json"))
+            .expect("app.json is checked by a test")
+    })
 }
 
 /// The name people see.
@@ -41,7 +44,11 @@ mod tests {
     fn the_one_config_file_is_readable_and_complete() {
         let brand = get();
         assert!(!brand.name.is_empty() && !brand.folder.is_empty());
-        assert!(brand.identifier.contains('.') && !brand.identifier.contains(' '), "{}", brand.identifier);
+        assert!(
+            brand.identifier.contains('.') && !brand.identifier.contains(' '),
+            "{}",
+            brand.identifier
+        );
         assert!(!brand.folder.contains('/'));
     }
 }

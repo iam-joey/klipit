@@ -33,13 +33,22 @@ fn bundled_only() -> bool {
 
 /// The folder `sub` of each of the app's `Resources` folders that exists, best first.
 fn shipped_dirs(sub: &str) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("CLIPKIT_RESOURCES").map(PathBuf::from).into_iter().collect();
-    if let Some(here) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("CLIPKIT_RESOURCES")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    if let Some(here) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    {
         dirs.push(here.join("../Resources"));
     }
     #[cfg(debug_assertions)]
     dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/resources"));
-    dirs.into_iter().map(|dir| dir.join(sub)).filter(|dir| dir.is_dir()).collect()
+    dirs.into_iter()
+        .map(|dir| dir.join(sub))
+        .filter(|dir| dir.is_dir())
+        .collect()
 }
 
 /// The program called `name` (`node`, `ffmpeg`, `ffprobe`, `whisper-cli` or `yt-dlp`), in the order above.
@@ -50,7 +59,8 @@ pub fn find(name: &str) -> Option<PathBuf> {
 }
 
 fn lookup(name: &str, dirs: &[PathBuf], system_too: bool) -> Option<PathBuf> {
-    process::find_binary_in(name, dirs).or_else(|| system_too.then(|| process::find_binary(name)).flatten())
+    process::find_binary_in(name, dirs)
+        .or_else(|| system_too.then(|| process::find_binary(name)).flatten())
 }
 
 /// The copy of `name` that ships inside the app, if this is the app (or a development build with the tools fetched).
@@ -60,13 +70,20 @@ pub fn bundled(name: &str) -> Option<PathBuf> {
 
 /// A file or folder called `name` directly inside the app's `Resources` folder (such as the licences).
 pub fn shipped_file(name: &str) -> Option<PathBuf> {
-    shipped_dirs("").into_iter().map(|dir| dir.join(name)).find(|path| path.exists())
+    shipped_dirs("")
+        .into_iter()
+        .map(|dir| dir.join(name))
+        .find(|path| path.exists())
 }
 
 /// Points a program that opens https links (yt-dlp, and the ffmpeg it runs) at the certificate authorities that ship
 /// with the app. The static ffmpeg looks for them in a folder of the Mac that built it, which no other Mac has.
 pub fn trust_shipped_certificates(command: &mut Command) {
-    if let Some(file) = shipped_dirs(TOOLS).into_iter().map(|dir| dir.join("cacert.pem")).find(|file| file.is_file()) {
+    if let Some(file) = shipped_dirs(TOOLS)
+        .into_iter()
+        .map(|dir| dir.join("cacert.pem"))
+        .find(|file| file.is_file())
+    {
         command.env("SSL_CERT_FILE", file);
     }
 }
@@ -74,7 +91,10 @@ pub fn trust_shipped_certificates(command: &mut Command) {
 /// The caption drawing program's folder, with its `src` script, `fonts` and `styles`: `CLIPKIT_CAPTIONS` when set,
 /// else the copy inside the app, else (a development build only) the package in this repository.
 pub fn captions_dir() -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("CLIPKIT_CAPTIONS").map(PathBuf::from).into_iter().collect();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("CLIPKIT_CAPTIONS")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
     if dirs.is_empty() {
         dirs = shipped_dirs(CAPTIONS);
         #[cfg(debug_assertions)]
@@ -85,29 +105,75 @@ pub fn captions_dir() -> Option<PathBuf> {
 
 /// The script in a caption program's folder: the app ships one bundled file; a development checkout has the TypeScript.
 pub fn captions_script(dir: &Path) -> Option<PathBuf> {
-    ["src/cli.mjs", "src/cli.ts"].map(|name| dir.join(name)).into_iter().find(|path| path.is_file())
+    ["src/cli.mjs", "src/cli.ts"]
+        .map(|name| dir.join(name))
+        .into_iter()
+        .find(|path| path.is_file())
 }
 
 /// Prints where each program is found and that it starts, for `clipkit-desktop --self-check`: how a Mac with
 /// nothing installed is shown to work. Returns the exit code, 0 when every program was found and ran.
 pub fn self_check() -> i32 {
     let mut failed = false;
-    for (name, args) in [("node", "--version"), ("ffmpeg", "-version"), ("ffprobe", "-version"), ("whisper-cli", "--help"), ("yt-dlp", "--version")] {
+    for (name, args) in [
+        ("node", "--version"),
+        ("ffmpeg", "-version"),
+        ("ffprobe", "-version"),
+        ("whisper-cli", "--help"),
+        ("yt-dlp", "--version"),
+    ] {
         let found = find(name);
         let is_app = found.is_some() && found == bundled(name);
-        let ran = found.as_ref().and_then(|program| process::run(Command::new(program).arg(args), None, Duration::from_secs(60)).ok()).filter(|out| out.success);
-        let first_line = ran.as_ref().and_then(|out| out.stdout.lines().chain(out.stderr.lines()).next()).unwrap_or_default();
+        let ran = found
+            .as_ref()
+            .and_then(|program| {
+                process::run(
+                    Command::new(program).arg(args),
+                    None,
+                    Duration::from_secs(60),
+                )
+                .ok()
+            })
+            .filter(|out| out.success);
+        let first_line = ran
+            .as_ref()
+            .and_then(|out| out.stdout.lines().chain(out.stderr.lines()).next())
+            .unwrap_or_default();
         let place = match (&found, is_app) {
             (None, _) => "NOT FOUND",
             (_, false) => "NOT the app's",
             _ => "app",
         };
-        println!("{name:12} {place:14} {} {first_line}", found.map(|path| path.display().to_string()).unwrap_or_default());
+        println!(
+            "{name:12} {place:14} {} {first_line}",
+            found
+                .map(|path| path.display().to_string())
+                .unwrap_or_default()
+        );
         failed |= ran.is_none() || !is_app;
     }
     let captions = captions_dir();
-    println!("{:12} {:14} {}", "captions", if captions.is_some() { "app" } else { "NOT FOUND" }, captions.as_ref().map(|dir| dir.display().to_string()).unwrap_or_default());
-    println!("system programs: {}", if bundled_only() { "switched off (CLIPKIT_BUNDLED_ONLY)" } else { "allowed" });
+    println!(
+        "{:12} {:14} {}",
+        "captions",
+        if captions.is_some() {
+            "app"
+        } else {
+            "NOT FOUND"
+        },
+        captions
+            .as_ref()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default()
+    );
+    println!(
+        "system programs: {}",
+        if bundled_only() {
+            "switched off (CLIPKIT_BUNDLED_ONLY)"
+        } else {
+            "allowed"
+        }
+    );
     i32::from(failed || captions.is_none())
 }
 
@@ -132,7 +198,10 @@ mod tests {
         tool_in(&second, "managed");
         let dirs = [first.clone(), second.clone()];
         assert_eq!(lookup("thing", &dirs, true), Some(first.join("thing")));
-        assert_eq!(lookup("managed", &dirs, false), Some(second.join("managed")));
+        assert_eq!(
+            lookup("managed", &dirs, false),
+            Some(second.join("managed"))
+        );
         // `env` is on every Mac, but is not Clipkit's own.
         assert!(lookup("env", &dirs, true).is_some());
         assert_eq!(lookup("env", &dirs, false), None);

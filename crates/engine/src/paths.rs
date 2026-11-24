@@ -10,14 +10,18 @@ use crate::problem::{Code, Problem};
 
 /// The user's home folder.
 pub fn user_home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
 }
 
 /// `CLIPKIT_HOME` when set, otherwise `~/Library/Application Support/<the product's folder name>` (see [`crate::brand`]).
 pub fn home() -> PathBuf {
     match std::env::var_os("CLIPKIT_HOME") {
         Some(dir) => PathBuf::from(dir),
-        None => user_home().join("Library/Application Support").join(crate::brand::folder()),
+        None => user_home()
+            .join("Library/Application Support")
+            .join(crate::brand::folder()),
     }
 }
 
@@ -40,7 +44,8 @@ pub fn speech_models_dir() -> PathBuf {
 /// they are not there yet.
 pub fn ensure_folders() -> Result<()> {
     for folder in [home(), speech_models_dir(), videos_dir()] {
-        std::fs::create_dir_all(&folder).with_context(|| format!("could not make the folder {}", folder.display()))?;
+        std::fs::create_dir_all(&folder)
+            .with_context(|| format!("could not make the folder {}", folder.display()))?;
     }
     // What Clipkit keeps (the library of videos watched, their transcripts, settings) is for this user only, wherever the home is.
     set_mode(&home(), 0o700)?;
@@ -49,13 +54,18 @@ pub fn ensure_folders() -> Result<()> {
 
 fn set_mode(path: &Path, mode: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).with_context(|| format!("could not make {} private", path.display()))
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .with_context(|| format!("could not make {} private", path.display()))
 }
 
 /// A folder that only this user can enter, made if it is not there (with its parents). Returns it.
 pub fn private_dir(folder: &Path) -> Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).with_context(|| format!("could not make the folder {}", folder.display()))?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)
+        .with_context(|| format!("could not make the folder {}", folder.display()))?;
     set_mode(folder, 0o700)?;
     Ok(folder.to_path_buf())
 }
@@ -65,9 +75,15 @@ pub fn private_dir(folder: &Path) -> Result<PathBuf> {
 /// and for this user only.
 pub fn in_scratch_dir<T>(label: &str, work: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
     use std::os::unix::fs::DirBuilderExt;
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_nanos()).unwrap_or_default();
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_nanos())
+        .unwrap_or_default();
     let dir = std::env::temp_dir().join(format!("clipkit-{label}-{}-{stamp}", std::process::id()));
-    std::fs::DirBuilder::new().mode(0o700).create(&dir).with_context(|| format!("could not make the temporary folder {}", dir.display()))?;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .with_context(|| format!("could not make the temporary folder {}", dir.display()))?;
     let result = work(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     result
@@ -85,7 +101,8 @@ pub fn partial(path: &Path) -> PathBuf {
 
 /// Gives a finished partial file its real name.
 pub fn finish(path: &Path) -> Result<()> {
-    std::fs::rename(partial(path), path).with_context(|| format!("could not save {}", path.display()))
+    std::fs::rename(partial(path), path)
+        .with_context(|| format!("could not save {}", path.display()))
 }
 
 /// Writes a file so that a crash part-way leaves the old version in place.
@@ -105,7 +122,8 @@ pub fn setting_text(home: &Path, name: &str, built_in: &str) -> Result<String> {
     if !file.is_file() {
         return Ok(built_in.to_string());
     }
-    std::fs::read_to_string(&file).map_err(|error| unreadable_setting(&file, error.to_string()).into())
+    std::fs::read_to_string(&file)
+        .map_err(|error| unreadable_setting(&file, error.to_string()).into())
 }
 
 /// Like [`setting_text`], for a file that holds JSON.
@@ -117,7 +135,12 @@ pub fn setting<T: DeserializeOwned>(home: &Path, name: &str, built_in: &str) -> 
 }
 
 fn unreadable_setting(file: &Path, reason: String) -> Problem {
-    Problem::new(Code::BadInput, format!("The file {} could not be read.", file.display())).fix("Fix it, or delete it to use the built-in settings.").detail(reason)
+    Problem::new(
+        Code::BadInput,
+        format!("The file {} could not be read.", file.display()),
+    )
+    .fix("Fix it, or delete it to use the built-in settings.")
+    .detail(reason)
 }
 
 #[cfg(test)]

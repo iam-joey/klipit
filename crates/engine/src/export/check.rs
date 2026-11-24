@@ -57,22 +57,49 @@ fn number(value: &Value) -> Option<f64> {
 /// Measures the file at `file` and says what is wrong with it against `expected`.
 pub fn check(file: &Path, expected: Expected, rules: &Checks) -> Result<Report> {
     let mut command = Command::new(tool("ffprobe")?);
-    command.args(OPEN_ONLY).args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"]).arg(file);
+    command
+        .args(OPEN_ONLY)
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_streams",
+            "-show_format",
+        ])
+        .arg(file);
     let out = run(&mut command, None, Duration::from_secs(60))?;
-    let unreadable = |detail: &str| Problem::new(Code::BadFile, "The exported file cannot be read back.").detail(detail);
+    let unreadable = |detail: &str| {
+        Problem::new(Code::BadFile, "The exported file cannot be read back.").detail(detail)
+    };
     if !out.success {
         return Err(unreadable(out.last_error_line()).into());
     }
-    let json: Value = serde_json::from_str(&out.stdout).map_err(|error| unreadable(&error.to_string()))?;
-    let stream = |kind: &str| json["streams"].as_array().into_iter().flatten().find(|stream| stream["codec_type"] == kind);
+    let json: Value =
+        serde_json::from_str(&out.stdout).map_err(|error| unreadable(&error.to_string()))?;
+    let stream = |kind: &str| {
+        json["streams"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|stream| stream["codec_type"] == kind)
+    };
     let video = stream("video").ok_or_else(|| unreadable("it has no picture"))?;
-    let rate = video["avg_frame_rate"].as_str().and_then(fraction).map_or(0.0, |(top, bottom)| f64::from(top) / f64::from(bottom));
+    let rate = video["avg_frame_rate"]
+        .as_str()
+        .and_then(fraction)
+        .map_or(0.0, |(top, bottom)| f64::from(top) / f64::from(bottom));
     let mut report = Report {
         width: video["width"].as_u64().unwrap_or(0) as u32,
         height: video["height"].as_u64().unwrap_or(0) as u32,
         fps: rate,
-        frames: video["nb_frames"].as_str().and_then(|text| text.parse().ok()).unwrap_or(0),
-        seconds: number(&video["duration"]).or_else(|| number(&json["format"]["duration"])).unwrap_or(0.0),
+        frames: video["nb_frames"]
+            .as_str()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(0),
+        seconds: number(&video["duration"])
+            .or_else(|| number(&json["format"]["duration"]))
+            .unwrap_or(0.0),
         has_audio: stream("audio").is_some(),
         lufs: 0.0,
         peak: 0.0,
@@ -82,32 +109,53 @@ pub fn check(file: &Path, expected: Expected, rules: &Checks) -> Result<Report> 
     let mut wrong = |text: String| report.problems.push(text);
     let (width, height) = (expected.size.width(), expected.size.height());
     if (report.width, report.height) != (width, height) {
-        wrong(format!("The picture is {} x {}, not {width} x {height}.", report.width, report.height));
+        wrong(format!(
+            "The picture is {} x {}, not {width} x {height}.",
+            report.width, report.height
+        ));
     }
     if (report.fps - expected.fps).abs() > 0.01 {
-        wrong(format!("The frame rate is {:.3}, not the source's {:.3}.", report.fps, expected.fps));
+        wrong(format!(
+            "The frame rate is {:.3}, not the source's {:.3}.",
+            report.fps, expected.fps
+        ));
     }
     let frame = 1.0 / expected.fps;
     if (report.seconds - expected.seconds).abs() > rules.length_frames * frame + 1e-6 {
-        wrong(format!("The video runs {:.3} s, not the clip's {:.3} s.", report.seconds, expected.seconds));
+        wrong(format!(
+            "The video runs {:.3} s, not the clip's {:.3} s.",
+            report.seconds, expected.seconds
+        ));
     }
     if report.frames != expected.frames {
-        wrong(format!("The video has {} frames, not {}.", report.frames, expected.frames));
+        wrong(format!(
+            "The video has {} frames, not {}.",
+            report.frames, expected.frames
+        ));
     }
     if let Some(sound) = stream("audio") {
         if let Some(seconds) = number(&sound["duration"]) {
             if (seconds - report.seconds).abs() > 0.1 {
-                wrong(format!("The sound runs {seconds:.2} s and the picture {:.2} s.", report.seconds));
+                wrong(format!(
+                    "The sound runs {seconds:.2} s and the picture {:.2} s.",
+                    report.seconds
+                ));
             }
         }
         match loudness(file) {
             Ok((lufs, peak)) => {
                 if (lufs - rules.loudness_target).abs() > rules.loudness_within {
-                    wrong(format!("The sound is at {lufs:.1} LUFS, not within {} LU of {}.", rules.loudness_within, rules.loudness_target));
+                    wrong(format!(
+                        "The sound is at {lufs:.1} LUFS, not within {} LU of {}.",
+                        rules.loudness_within, rules.loudness_target
+                    ));
                 }
                 (report.lufs, report.peak) = (lufs, peak);
             }
-            Err(error) => wrong(format!("The loudness could not be measured: {}.", Problem::of(&error).message)),
+            Err(error) => wrong(format!(
+                "The loudness could not be measured: {}.",
+                Problem::of(&error).message
+            )),
         }
     } else {
         wrong("There is no sound.".into());
@@ -121,7 +169,11 @@ mod tests {
     use crate::process::scratch;
 
     fn rules() -> Checks {
-        Checks { loudness_target: -14.0, loudness_within: 1.0, length_frames: 1.0 }
+        Checks {
+            loudness_target: -14.0,
+            loudness_within: 1.0,
+            length_frames: 1.0,
+        }
     }
 
     #[test]
@@ -130,19 +182,68 @@ mod tests {
         let file = folder.join("x.mp4");
         // Two seconds of 320 x 240 picture and a tone, which is wrong in nearly every way.
         let made = Command::new(tool("ffmpeg").unwrap())
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:v", "libx264", "-c:a", "aac"])
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=320x240:rate=25:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "aac",
+            ])
             .arg(&file)
             .status();
         if !made.is_ok_and(|status| status.success()) {
             return;
         }
-        let report = check(&file, Expected { size: Size::P1080, fps: 30.0, frames: 60, seconds: 2.0 }, &rules()).unwrap();
+        let report = check(
+            &file,
+            Expected {
+                size: Size::P1080,
+                fps: 30.0,
+                frames: 60,
+                seconds: 2.0,
+            },
+            &rules(),
+        )
+        .unwrap();
         assert!(!report.passed());
         let all = report.problems.join(" | ");
-        assert!(all.contains("320 x 240, not 1080 x 1920") && all.contains("frame rate") && all.contains("50 frames, not 60") && all.contains("LUFS"), "{all}");
+        assert!(
+            all.contains("320 x 240, not 1080 x 1920")
+                && all.contains("frame rate")
+                && all.contains("50 frames, not 60")
+                && all.contains("LUFS"),
+            "{all}"
+        );
         assert!(report.has_audio);
         // The size it is held to is the one that was asked for.
-        let other = check(&file, Expected { size: Size::P720, fps: 25.0, frames: 50, seconds: 2.0 }, &rules()).unwrap();
-        assert!(other.problems.iter().any(|problem| problem.contains("320 x 240, not 720 x 1280")), "{:?}", other.problems);
+        let other = check(
+            &file,
+            Expected {
+                size: Size::P720,
+                fps: 25.0,
+                frames: 50,
+                seconds: 2.0,
+            },
+            &rules(),
+        )
+        .unwrap();
+        assert!(
+            other
+                .problems
+                .iter()
+                .any(|problem| problem.contains("320 x 240, not 720 x 1280")),
+            "{:?}",
+            other.problems
+        );
     }
 }

@@ -54,7 +54,20 @@ impl SwearMode {
     }
 
     pub fn parse(text: &str) -> Result<Self> {
-        Self::ALL.into_iter().find(|mode| mode.name() == text).ok_or_else(|| Problem::new(Code::BadInput, format!("\"{text}\" is not a way to treat swear words.")).fix(format!("Use one of: {}.", Self::ALL.map(Self::name).join(", "))).into())
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.name() == text)
+            .ok_or_else(|| {
+                Problem::new(
+                    Code::BadInput,
+                    format!("\"{text}\" is not a way to treat swear words."),
+                )
+                .fix(format!(
+                    "Use one of: {}.",
+                    Self::ALL.map(Self::name).join(", ")
+                ))
+                .into()
+            })
     }
 
     /// Captions star the swear words.
@@ -74,7 +87,15 @@ impl SwearMode {
 
 /// The start of each swear in `language`, in lower case. `None` when there is no list for the language.
 pub fn stems(home: &Path, language: &str) -> Result<Option<Vec<String>>> {
-    Ok(settings::list(home, FILE, BUILT_IN, language)?.map(|words| words.iter().map(|word| word.to_lowercase()).filter(|word| !word.is_empty()).collect()))
+    Ok(
+        settings::list(home, FILE, BUILT_IN, language)?.map(|words| {
+            words
+                .iter()
+                .map(|word| word.to_lowercase())
+                .filter(|word| !word.is_empty())
+                .collect()
+        }),
+    )
 }
 
 fn is_swear(stems: &[String], text: &str) -> bool {
@@ -94,7 +115,11 @@ fn star(stems: &[String], text: &str) -> Option<String> {
     for stem in stems {
         let stem: Vec<char> = stem.chars().collect();
         // Lower-casing letter by letter keeps both lists the same length.
-        while let Some(at) = shown.windows(stem.len()).position(|part| part.iter().zip(&stem).all(|(letter, wanted)| letter.to_lowercase().next() == Some(*wanted))) {
+        while let Some(at) = shown.windows(stem.len()).position(|part| {
+            part.iter()
+                .zip(&stem)
+                .all(|(letter, wanted)| letter.to_lowercase().next() == Some(*wanted))
+        }) {
             shown[at + 1..at + stem.len()].fill('*');
             changed = true;
         }
@@ -123,7 +148,11 @@ impl Censor {
     pub fn for_clip(home: &Path, clip: &ClipFile) -> Result<Self> {
         let mode = clip.captions.swears;
         // Showing swears as said never needs the list.
-        let stems = if mode.stars() { stems(home, &clip.video.language)?.unwrap_or_default() } else { Vec::new() };
+        let stems = if mode.stars() {
+            stems(home, &clip.video.language)?.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Ok(Self::new(mode, stems))
     }
 
@@ -164,7 +193,10 @@ impl Censor {
             .iter()
             .filter(|word| is_swear(&self.stems, &word.text))
             .filter_map(|word| {
-                let (start, end) = (timeline.clip_time(word.start)?, timeline.clip_time(word.end)?);
+                let (start, end) = (
+                    timeline.clip_time(word.start)?,
+                    timeline.clip_time(word.end)?,
+                );
                 (end > start).then_some(Span { start, end })
             })
             .collect()
@@ -199,10 +231,26 @@ mod tests {
 
     #[test]
     fn the_modes_are_named_and_read_back() {
-        assert_eq!(SwearMode::ALL.map(|mode| SwearMode::parse(mode.name()).unwrap()), SwearMode::ALL);
-        assert_eq!(Problem::of(&SwearMode::parse("hide").unwrap_err()).code, Code::BadInput);
-        assert_eq!(serde_json::to_string(&SwearMode::StarBleep).unwrap(), "\"star_bleep\"");
-        assert_eq!((SwearMode::Star.cover(), SwearMode::StarMute.cover(), SwearMode::StarBleep.cover()), (None, Some(Cover::Silence), Some(Cover::Bleep)));
+        assert_eq!(
+            SwearMode::ALL.map(|mode| SwearMode::parse(mode.name()).unwrap()),
+            SwearMode::ALL
+        );
+        assert_eq!(
+            Problem::of(&SwearMode::parse("hide").unwrap_err()).code,
+            Code::BadInput
+        );
+        assert_eq!(
+            serde_json::to_string(&SwearMode::StarBleep).unwrap(),
+            "\"star_bleep\""
+        );
+        assert_eq!(
+            (
+                SwearMode::Star.cover(),
+                SwearMode::StarMute.cover(),
+                SwearMode::StarBleep.cover()
+            ),
+            (None, Some(Cover::Silence), Some(Cover::Bleep))
+        );
     }
 
     #[test]
@@ -210,13 +258,17 @@ mod tests {
         let stems = english(&scratch("swears-stars"));
         assert_eq!(star(&stems, "fucking").as_deref(), Some("f***ing"));
         assert_eq!(star(&stems, "Shit,").as_deref(), Some("S***,"));
-        assert_eq!(star(&stems, "motherfucker").as_deref(), Some("m*********er"));
+        assert_eq!(
+            star(&stems, "motherfucker").as_deref(),
+            Some("m*********er")
+        );
         assert_eq!(star(&stems, "bullshit!").as_deref(), Some("bulls***!"));
         assert_eq!(star(&stems, "hello"), None);
     }
 
     #[test]
-    fn a_language_with_no_list_has_no_swears_and_a_file_in_the_home_folder_replaces_the_built_in_list() {
+    fn a_language_with_no_list_has_no_swears_and_a_file_in_the_home_folder_replaces_the_built_in_list(
+    ) {
         let home = scratch("swears-list");
         assert_eq!(stems(&home, "hi").unwrap(), None);
         std::fs::write(home.join(FILE), r#"{"en": ["Darn"]}"#).unwrap();
@@ -229,7 +281,10 @@ mod tests {
         clip.words[4].text = "fucking".into();
         clip.captions.swears = mode;
         // The built-in list: there is no list file where this looks.
-        let censor = Censor::new(mode, english(&std::env::temp_dir().join("clipkit-test-no-settings-here")));
+        let censor = Censor::new(
+            mode,
+            english(&std::env::temp_dir().join("clipkit-test-no-settings-here")),
+        );
         (clip, censor)
     }
 
@@ -240,7 +295,10 @@ mod tests {
     #[test]
     fn as_said_leaves_the_captions_and_the_sound_alone() {
         let (clip, censor) = swearing(SwearMode::Show);
-        assert_eq!(shown(&censor.caption_view(&clip), 4).as_deref(), Some("fucking"));
+        assert_eq!(
+            shown(&censor.caption_view(&clip), 4).as_deref(),
+            Some("fucking")
+        );
         assert!(censor.covered(&clip).is_empty());
     }
 
@@ -250,25 +308,42 @@ mod tests {
         let view = censor.caption_view(&clip);
         assert_eq!(shown(&view, 4).as_deref(), Some("f***ing"));
         assert_eq!(shown(&view, 3), shown(&clip, 3));
-        assert_eq!(clip.words[4].text, "fucking", "the clip file keeps the word as it was said");
+        assert_eq!(
+            clip.words[4].text, "fucking",
+            "the clip file keeps the word as it was said"
+        );
         assert!(censor.covered(&clip).is_empty());
         // A title with a swear in it is starred too, and a caption a person wrote.
         let mut written = clip.clone();
         written.hook.lines = vec!["What the fuck".into()];
-        written.words[4].fix = Some(Fix::Text { text: "Fucking".into() });
+        written.words[4].fix = Some(Fix::Text {
+            text: "Fucking".into(),
+        });
         let view = censor.caption_view(&written);
-        assert_eq!((view.hook.lines[0].as_str(), shown(&view, 4).as_deref()), ("What the f***", Some("F***ing")));
+        assert_eq!(
+            (view.hook.lines[0].as_str(), shown(&view, 4).as_deref()),
+            ("What the f***", Some("F***ing"))
+        );
     }
 
     #[test]
     fn muting_and_bleeping_star_the_captions_and_cover_exactly_the_words_time() {
         for mode in [SwearMode::StarMute, SwearMode::StarBleep] {
             let (clip, censor) = swearing(mode);
-            assert_eq!(shown(&censor.caption_view(&clip), 4).as_deref(), Some("f***ing"));
+            assert_eq!(
+                shown(&censor.caption_view(&clip), 4).as_deref(),
+                Some("f***ing")
+            );
             let word = &clip.words[4];
             let timeline = Timeline::new(&clip);
             let covered = censor.covered(&clip);
-            assert_eq!(covered, [Span { start: timeline.clip_time(word.start).unwrap(), end: timeline.clip_time(word.end).unwrap() }]);
+            assert_eq!(
+                covered,
+                [Span {
+                    start: timeline.clip_time(word.start).unwrap(),
+                    end: timeline.clip_time(word.end).unwrap()
+                }]
+            );
             assert_eq!(censor.cover(), mode.cover());
         }
         // A swear that was cut out of the clip is not in its sound.
@@ -283,7 +358,11 @@ mod tests {
         let (clip, show) = swearing(SwearMode::Show);
         let (_, mute) = swearing(SwearMode::StarMute);
         let (_, bleep) = swearing(SwearMode::StarBleep);
-        let prints = [show.fingerprint(&clip), mute.fingerprint(&clip), bleep.fingerprint(&clip)];
+        let prints = [
+            show.fingerprint(&clip),
+            mute.fingerprint(&clip),
+            bleep.fingerprint(&clip),
+        ];
         assert!(prints[0] != prints[1] && prints[1] != prints[2] && prints[0] != prints[2]);
     }
 
@@ -295,9 +374,15 @@ mod tests {
         std::fs::write(home.join(FILE), "not json").unwrap();
         assert!(Censor::for_clip(&home, &clip).unwrap().stems.is_empty());
         clip.captions.swears = SwearMode::Star;
-        assert_eq!(Problem::of(&Censor::for_clip(&home, &clip).err().unwrap()).code, Code::BadInput);
+        assert_eq!(
+            Problem::of(&Censor::for_clip(&home, &clip).err().unwrap()).code,
+            Code::BadInput
+        );
         std::fs::remove_file(home.join(FILE)).unwrap();
         let censor = Censor::for_clip(&home, &clip).unwrap();
-        assert_eq!(shown(&censor.caption_view(&clip), 4).as_deref(), Some("f***ing"));
+        assert_eq!(
+            shown(&censor.caption_view(&clip), 4).as_deref(),
+            Some("f***ing")
+        );
     }
 }

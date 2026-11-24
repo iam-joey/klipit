@@ -28,14 +28,23 @@ pub struct Point {
 impl Point {
     /// The face as a box, in source pixels.
     pub fn bounds(&self) -> (f64, f64, f64, f64) {
-        (self.x - self.width / 2.0, self.y - self.height / 2.0, self.width, self.height)
+        (
+            self.x - self.width / 2.0,
+            self.y - self.height / 2.0,
+            self.width,
+            self.height,
+        )
     }
 }
 
 impl Person {
     /// The face at its usual place over `from` to `to`: the middle of where it was. `None` if never seen there.
     pub fn usual(&self, from: f64, to: f64) -> Option<Point> {
-        let inside: Vec<&Point> = self.track.iter().filter(|point| point.t >= from && point.t < to).collect();
+        let inside: Vec<&Point> = self
+            .track
+            .iter()
+            .filter(|point| point.t >= from && point.t < to)
+            .collect();
         if inside.is_empty() {
             return None;
         }
@@ -44,7 +53,12 @@ impl Person {
 
     /// The mouth movement around `from` to `to`, averaged over the looks in it; `None` when there were none.
     pub fn mouth_between(&self, from: f64, to: f64) -> Option<f64> {
-        let seen: Vec<f64> = self.mouth.iter().filter(|(t, _)| *t >= from && *t <= to).map(|(_, moved)| f64::from(*moved)).collect();
+        let seen: Vec<f64> = self
+            .mouth
+            .iter()
+            .filter(|(t, _)| *t >= from && *t <= to)
+            .map(|(_, moved)| f64::from(*moved))
+            .collect();
         (!seen.is_empty()).then(|| seen.iter().sum::<f64>() / seen.len() as f64)
     }
 }
@@ -53,18 +67,31 @@ impl Person {
 pub fn people(scan: &Scan, from: f64, to: f64, rules: &settings::People) -> Vec<Person> {
     // The looks right at a cut can show the picture before or after it.
     let edge = if to - from > 0.6 { 0.1 } else { 0.0 };
-    let looks: Vec<(f64, &[Face])> = scan.samples_between(from + edge, to - edge).map(|sample| (sample.t, sample.faces.as_slice())).collect();
+    let looks: Vec<(f64, &[Face])> = scan
+        .samples_between(from + edge, to - edge)
+        .map(|sample| (sample.t, sample.faces.as_slice()))
+        .collect();
     if looks.is_empty() {
         return Vec::new();
     }
     let smallest = rules.smallest * f64::from(scan.height);
     let mut groups: Vec<Vec<(usize, Face)>> = Vec::new();
-    let mut every: Vec<(usize, Face)> = looks.iter().enumerate().flat_map(|(index, (_, faces))| faces.iter().filter(|face| f64::from(face.height) >= smallest).map(move |face| (index, *face))).collect();
+    let mut every: Vec<(usize, Face)> = looks
+        .iter()
+        .enumerate()
+        .flat_map(|(index, (_, faces))| {
+            faces
+                .iter()
+                .filter(|face| f64::from(face.height) >= smallest)
+                .map(move |face| (index, *face))
+        })
+        .collect();
     every.sort_by(|a, b| a.1.centre().0.total_cmp(&b.1.centre().0));
     for (index, face) in every {
         let near = |group: &Vec<(usize, Face)>| {
             let mut xs: Vec<f64> = group.iter().map(|(_, other)| other.centre().0).collect();
-            (median(&mut xs) - face.centre().0).abs() < rules.reach * f64::from(face.height) + rules.reach_floor
+            (median(&mut xs) - face.centre().0).abs()
+                < rules.reach * f64::from(face.height) + rules.reach_floor
         };
         match groups.iter_mut().find(|group| near(group)) {
             Some(group) => group.push((index, face)),
@@ -88,9 +115,19 @@ pub fn people(scan: &Scan, from: f64, to: f64, rules: &settings::People) -> Vec<
             }
             let share = once.len() as f64 / looks.len() as f64;
             (share >= rules.share).then(|| {
-                let raw: Vec<Point> = once.iter().map(|(index, face)| point(looks[*index].0, face)).collect();
-                let mouth = once.iter().filter_map(|(index, face)| face.mouth.map(|moved| (looks[*index].0, moved))).collect();
-                Person { track: smooth(&raw, rules.smooth), mouth, share }
+                let raw: Vec<Point> = once
+                    .iter()
+                    .map(|(index, face)| point(looks[*index].0, face))
+                    .collect();
+                let mouth = once
+                    .iter()
+                    .filter_map(|(index, face)| face.mouth.map(|moved| (looks[*index].0, moved)))
+                    .collect();
+                Person {
+                    track: smooth(&raw, rules.smooth),
+                    mouth,
+                    share,
+                }
             })
         })
         .collect();
@@ -100,13 +137,32 @@ pub fn people(scan: &Scan, from: f64, to: f64, rules: &settings::People) -> Vec<
 
 /// The point at `t` that is the middle of each of `points`' position and size.
 fn middle(t: f64, points: &[&Point]) -> Point {
-    let of = |value: fn(&Point) -> f64| median(&mut points.iter().map(|point| value(point)).collect::<Vec<f64>>());
-    Point { t, x: of(|p| p.x), y: of(|p| p.y), width: of(|p| p.width), height: of(|p| p.height) }
+    let of = |value: fn(&Point) -> f64| {
+        median(
+            &mut points
+                .iter()
+                .map(|point| value(point))
+                .collect::<Vec<f64>>(),
+        )
+    };
+    Point {
+        t,
+        x: of(|p| p.x),
+        y: of(|p| p.y),
+        width: of(|p| p.width),
+        height: of(|p| p.height),
+    }
 }
 
 fn point(t: f64, face: &Face) -> Point {
     let (x, y) = face.centre();
-    Point { t, x, y, width: f64::from(face.width), height: f64::from(face.height) }
+    Point {
+        t,
+        x,
+        y,
+        width: f64::from(face.width),
+        height: f64::from(face.height),
+    }
 }
 
 /// Each point replaced by the middle of the points within `seconds` around it, so that a face the finder
@@ -114,7 +170,10 @@ fn point(t: f64, face: &Face) -> Point {
 fn smooth(raw: &[Point], seconds: f64) -> Vec<Point> {
     raw.iter()
         .map(|here| {
-            let near: Vec<&Point> = raw.iter().filter(|other| (other.t - here.t).abs() <= seconds / 2.0).collect();
+            let near: Vec<&Point> = raw
+                .iter()
+                .filter(|other| (other.t - here.t).abs() <= seconds / 2.0)
+                .collect();
             middle(here.t, &near)
         })
         .collect()
@@ -127,46 +186,101 @@ mod tests {
     use crate::layouts::settings::Settings;
 
     fn rules() -> settings::People {
-        Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here")).unwrap().people
+        Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"))
+            .unwrap()
+            .people
     }
 
     fn face(x: f32, y: f32, mouth: Option<f32>) -> Face {
-        Face { x, y, width: 200.0, height: 250.0, score: 0.9, mouth }
+        Face {
+            x,
+            y,
+            width: 200.0,
+            height: 250.0,
+            score: 0.9,
+            mouth,
+        }
     }
 
     fn scan(samples: Vec<Sample>) -> Scan {
-        Scan { key: Key { version: 1, file: String::new(), from: 0.0, to: 0.0, settings: 0 }, from: 0.0, to: 10.0, width: 1920, height: 1080, cuts: Vec::new(), samples }
+        Scan {
+            key: Key {
+                version: 1,
+                file: String::new(),
+                from: 0.0,
+                to: 0.0,
+                settings: 0,
+            },
+            from: 0.0,
+            to: 10.0,
+            width: 1920,
+            height: 1080,
+            cuts: Vec::new(),
+            samples,
+        }
     }
 
     #[test]
     fn faces_become_people_left_to_right_and_a_passer_by_is_left_out() {
         let samples = (0..20)
             .map(|index| {
-                let mut faces = vec![face(1300.0, 200.0, Some(0.8)), face(400.0, 210.0, Some(0.1))];
+                let mut faces = vec![
+                    face(1300.0, 200.0, Some(0.8)),
+                    face(400.0, 210.0, Some(0.1)),
+                ];
                 if index == 3 {
                     faces.push(face(900.0, 500.0, None)); // seen once in twenty looks
                 }
-                Sample { t: 1.0 + index as f64 * 0.2, faces }
+                Sample {
+                    t: 1.0 + index as f64 * 0.2,
+                    faces,
+                }
             })
             .collect();
         let found = people(&scan(samples), 1.0, 5.0, &rules());
         assert_eq!(found.len(), 2);
         assert!(found[0].track[0].x < found[1].track[0].x);
-        assert_eq!(found[1].mouth_between(1.0, 5.0).map(|moved| (moved * 10.0).round()), Some(8.0));
+        assert_eq!(
+            found[1]
+                .mouth_between(1.0, 5.0)
+                .map(|moved| (moved * 10.0).round()),
+            Some(8.0)
+        );
         assert!(found.iter().all(|person| person.share > 0.95));
     }
 
     #[test]
     fn a_face_that_jumps_for_one_look_does_not_move_the_track() {
-        let samples = (0..15).map(|index| Sample { t: index as f64 * 0.2, faces: vec![face(if index == 7 { 1000.0 } else { 700.0 }, 200.0, None)] }).collect();
+        let samples = (0..15)
+            .map(|index| Sample {
+                t: index as f64 * 0.2,
+                faces: vec![face(if index == 7 { 1000.0 } else { 700.0 }, 200.0, None)],
+            })
+            .collect();
         let found = people(&scan(samples), 0.0, 3.0, &rules());
-        assert_eq!(found.len(), 1, "the jump is a separate face seen once, which is ignored");
-        assert!(found[0].track.iter().all(|point| (point.x - 800.0).abs() < 1.0), "{:?}", found[0].track);
+        assert_eq!(
+            found.len(),
+            1,
+            "the jump is a separate face seen once, which is ignored"
+        );
+        assert!(
+            found[0]
+                .track
+                .iter()
+                .all(|point| (point.x - 800.0).abs() < 1.0),
+            "{:?}",
+            found[0].track
+        );
     }
 
     #[test]
     fn the_usual_place_is_the_middle_of_where_the_face_was() {
-        let samples = (0..10).map(|index| Sample { t: index as f64 * 0.2, faces: vec![face(600.0 + index as f32 * 2.0, 200.0, None)] }).collect();
+        let samples = (0..10)
+            .map(|index| Sample {
+                t: index as f64 * 0.2,
+                faces: vec![face(600.0 + index as f32 * 2.0, 200.0, None)],
+            })
+            .collect();
         let found = people(&scan(samples), 0.0, 2.0, &rules());
         let usual = found[0].usual(0.0, 2.0).unwrap();
         assert!((usual.x - 710.0).abs() < 15.0 && (usual.height - 250.0).abs() < 1e-9);

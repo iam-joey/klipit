@@ -33,23 +33,44 @@ fn cues_match_the_prototypes() {
         let expected: Expected = serde_json::from_str(line).unwrap();
         let clip = clips::load(&folder.join(format!("{}.json", expected.clip))).unwrap();
         let timeline = Timeline::new(&clip);
-        let ours: Vec<(f64, String)> = plan(&clip, &library, &rules).iter().filter_map(|cue| starts(cue, &library, &timeline).map(|start| (start, cue.name.clone()))).collect();
+        let ours: Vec<(f64, String)> = plan(&clip, &library, &rules)
+            .iter()
+            .filter_map(|cue| {
+                starts(cue, &library, &timeline).map(|start| (start, cue.name.clone()))
+            })
+            .collect();
         let mut unused: Vec<&(f64, String)> = ours.iter().collect();
         let mut report = Vec::new();
         for (time, name) in &expected.cues {
             total += 1;
-            let found = unused.iter().position(|(start, ours)| ours == name && (start - time).abs() <= SAME);
+            let found = unused
+                .iter()
+                .position(|(start, ours)| ours == name && (start - time).abs() <= SAME);
             match found {
                 Some(index) => {
                     matched += 1;
-                    report.push(format!("{name}@{time:.2} = {:+.2}", unused.remove(index).0 - time));
+                    report.push(format!(
+                        "{name}@{time:.2} = {:+.2}",
+                        unused.remove(index).0 - time
+                    ));
                 }
                 None => report.push(format!("{name}@{time:.2} MISSING")),
             }
         }
         extra += unused.len();
-        println!("{:42} {}  | not in the prototype: {:?}", expected.clip, report.join(", "), unused.iter().map(|(t, n)| format!("{n}@{t:.2}")).collect::<Vec<_>>());
+        println!(
+            "{:42} {}  | not in the prototype: {:?}",
+            expected.clip,
+            report.join(", "),
+            unused
+                .iter()
+                .map(|(t, n)| format!("{n}@{t:.2}"))
+                .collect::<Vec<_>>()
+        );
     }
     println!("{matched} of the prototype's {total} cues are here within {SAME} s, with {extra} more of ours");
-    assert!(matched * 10 >= total * 9, "fewer than nine in ten of the prototype's cues are matched");
+    assert!(
+        matched * 10 >= total * 9,
+        "fewer than nine in ten of the prototype's cues are matched"
+    );
 }

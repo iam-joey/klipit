@@ -36,7 +36,12 @@ impl ModelProvider for Codex {
     }
 
     fn ask_json(&self, prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
-        ask_json(prompt, schema, options, self.model_for(options).filter(|model| !model.is_empty()))
+        ask_json(
+            prompt,
+            schema,
+            options,
+            self.model_for(options).filter(|model| !model.is_empty()),
+        )
     }
 }
 
@@ -51,20 +56,39 @@ fn status(provider: &Codex) -> ProviderStatus {
         .ok()
         .map(|out| out.stdout.trim().to_string())
         .filter(|text| !text.is_empty());
-    match run(Command::new(&path).args(["login", "status"]), None, STATUS_TIMEOUT) {
+    match run(
+        Command::new(&path).args(["login", "status"]),
+        None,
+        STATUS_TIMEOUT,
+    ) {
         Ok(out) => {
             status.signed_in = out.success;
             if !out.success {
-                status.problem = Some(Problem::new(Code::NotSignedIn, "Codex is installed but not signed in.").fix("Run `codex login` in a terminal.").about(ID));
+                status.problem = Some(
+                    Problem::new(Code::NotSignedIn, "Codex is installed but not signed in.")
+                        .fix("Run `codex login` in a terminal.")
+                        .about(ID),
+                );
             }
         }
-        Err(err) => status.problem = Some(Problem::new(Code::Unexpected, "Could not check the Codex sign-in.").about(ID).detail(err.to_string())),
+        Err(err) => {
+            status.problem = Some(
+                Problem::new(Code::Unexpected, "Could not check the Codex sign-in.")
+                    .about(ID)
+                    .detail(err.to_string()),
+            )
+        }
     }
     status.path = Some(path);
     status
 }
 
-fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: Option<String>) -> Result<Value> {
+fn ask_json(
+    prompt: &str,
+    schema: &Value,
+    options: &AskOptions,
+    model: Option<String>,
+) -> Result<Value> {
     let path = find_binary(ID).ok_or_else(not_installed)?;
     paths::in_scratch_dir("codex", |workdir| {
         let schema_path = workdir.join("schema.json");
@@ -77,16 +101,25 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: Option<St
         };
         let mut command = command(&path, workdir, &schema_path, &answer_path, model.as_deref());
 
-        let out = run(&mut command, Some(&prompt), options.timeout).context("Codex did not answer")?;
+        let out =
+            run(&mut command, Some(&prompt), options.timeout).context("Codex did not answer")?;
         let Ok(answer) = std::fs::read_to_string(&answer_path) else {
-            return Err(Problem::bad_reply("Codex", ID).detail(out.last_error_line()).into());
+            return Err(Problem::bad_reply("Codex", ID)
+                .detail(out.last_error_line())
+                .into());
         };
         serde_json::from_str(answer.trim()).map_err(|_| Problem::bad_reply("Codex", ID).into())
     })
 }
 
 /// The `codex` command for one request. With no model, Codex uses its own.
-fn command(path: &Path, workdir: &Path, schema_path: &Path, answer_path: &Path, model: Option<&str>) -> Command {
+fn command(
+    path: &Path,
+    workdir: &Path,
+    schema_path: &Path,
+    answer_path: &Path,
+    model: Option<&str>,
+) -> Command {
     let mut command = Command::new(path);
     command
         .current_dir(workdir)
@@ -113,18 +146,33 @@ mod tests {
     use crate::model::CODEX_MODELS;
 
     fn args(model: Option<&str>) -> Vec<String> {
-        command(Path::new("codex"), Path::new("."), Path::new("s.json"), Path::new("a.json"), model).get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
+        command(
+            Path::new("codex"),
+            Path::new("."),
+            Path::new("s.json"),
+            Path::new("a.json"),
+            model,
+        )
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
     }
 
     #[test]
     fn a_chosen_model_reaches_the_command_and_the_default_passes_none() {
         for choice in CODEX_MODELS.iter().filter(|choice| !choice.id.is_empty()) {
             let args = args(Some(choice.id));
-            let at = args.iter().position(|arg| arg == "--model").expect("--model");
+            let at = args
+                .iter()
+                .position(|arg| arg == "--model")
+                .expect("--model");
             assert_eq!(args[at + 1], choice.id);
             assert_eq!(args.last().map(String::as_str), Some("-"));
         }
         assert!(!args(None).iter().any(|arg| arg == "--model"));
-        assert_eq!(CODEX_MODELS[0].id, "", "the first choice is Codex's own default");
+        assert_eq!(
+            CODEX_MODELS[0].id, "",
+            "the first choice is Codex's own default"
+        );
     }
 }

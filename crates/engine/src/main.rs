@@ -19,7 +19,11 @@ use clipkit_engine::speech::sources::{self, Kind};
 use clipkit_engine::speech::{self, models, services};
 
 #[derive(Parser)]
-#[command(name = "clipkit", version, about = "Turns a long video into scored, captioned vertical clips.")]
+#[command(
+    name = "clipkit",
+    version,
+    about = "Turns a long video into scored, captioned vertical clips."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -304,7 +308,9 @@ fn main() {
 fn hint(problem: &Problem) -> Option<String> {
     let subject = problem.subject.as_deref()?;
     match problem.code {
-        Code::NoKey | Code::KeyRefused if services::find(subject).is_some() => Some(format!("Run `clipkit keys set {subject}`.")),
+        Code::NoKey | Code::KeyRefused if services::find(subject).is_some() => {
+            Some(format!("Run `clipkit keys set {subject}`."))
+        }
         Code::NotDownloaded => Some(format!("Run `clipkit models download {subject}`.")),
         _ => None,
     }
@@ -313,27 +319,122 @@ fn hint(problem: &Problem) -> Option<String> {
 fn run(command: Commands) -> Result<()> {
     match command {
         Commands::Doctor { json } => doctor(json),
-        Commands::Fetch { input, sections, quality } => fetch(&input, sections.as_deref(), quality),
-        Commands::Transcribe { input, model, language, quick } => transcribe(&input, model, language.as_deref(), quick),
-        Commands::Moments { input, content_type } => find_moments(&input, content_type.as_deref()),
-        Commands::Pick { input, instruction, categories, length, count, from, to, content_type } => {
+        Commands::Fetch {
+            input,
+            sections,
+            quality,
+        } => fetch(&input, sections.as_deref(), quality),
+        Commands::Transcribe {
+            input,
+            model,
+            language,
+            quick,
+        } => transcribe(&input, model, language.as_deref(), quick),
+        Commands::Moments {
+            input,
+            content_type,
+        } => find_moments(&input, content_type.as_deref()),
+        Commands::Pick {
+            input,
+            instruction,
+            categories,
+            length,
+            count,
+            from,
+            to,
+            content_type,
+        } => {
             let length = length.as_deref().map(parse_length).transpose()?;
-            let categories = categories.iter().map(|name| Category::parse(name)).collect::<Result<Vec<_>>>()?;
-            let (from, to) = (from.as_deref().map(parse_time).transpose()?, to.as_deref().map(parse_time).transpose()?);
-            pick(&input, &picks::Options { instruction, categories, length, count, from, to, content_type, ..Default::default() })
+            let categories = categories
+                .iter()
+                .map(|name| Category::parse(name))
+                .collect::<Result<Vec<_>>>()?;
+            let (from, to) = (
+                from.as_deref().map(parse_time).transpose()?,
+                to.as_deref().map(parse_time).transpose()?,
+            );
+            pick(
+                &input,
+                &picks::Options {
+                    instruction,
+                    categories,
+                    length,
+                    count,
+                    from,
+                    to,
+                    content_type,
+                    ..Default::default()
+                },
+            )
         }
         Commands::Clips { input } => make_clips(&input),
-        Commands::Captions { input, style, content_type, fps } => draw_captions(&input, style.as_deref(), content_type.as_deref(), fps),
-        Commands::Sounds { input, clip, on, off, volume, add, remove, mix, plain, wav } => {
+        Commands::Captions {
+            input,
+            style,
+            content_type,
+            fps,
+        } => draw_captions(&input, style.as_deref(), content_type.as_deref(), fps),
+        Commands::Sounds {
+            input,
+            clip,
+            on,
+            off,
+            volume,
+            add,
+            remove,
+            mix,
+            plain,
+            wav,
+        } => {
             let add = add.as_deref().map(parse_sound_cue).transpose()?;
-            let on = if on { Some(true) } else if off { Some(false) } else { None };
-            make_sounds(&input, &sounds::run::Options { clip: clip.as_deref(), on, volume, add, remove, mix: mix.as_deref().map(|folder| sounds::run::MixTo { folder, plain, wav }) })
+            let on = if on {
+                Some(true)
+            } else if off {
+                Some(false)
+            } else {
+                None
+            };
+            make_sounds(
+                &input,
+                &sounds::run::Options {
+                    clip: clip.as_deref(),
+                    on,
+                    volume,
+                    add,
+                    remove,
+                    mix: mix
+                        .as_deref()
+                        .map(|folder| sounds::run::MixTo { folder, plain, wav }),
+                },
+            )
         }
-        Commands::Make { input, export, sounds, swears, model, language, content_type, layout, style, instruction, categories, length, count, from, to } => {
-            let (from, to) = (from.as_deref().map(parse_time).transpose()?, to.as_deref().map(parse_time).transpose()?);
+        Commands::Make {
+            input,
+            export,
+            sounds,
+            swears,
+            model,
+            language,
+            content_type,
+            layout,
+            style,
+            instruction,
+            categories,
+            length,
+            count,
+            from,
+            to,
+        } => {
+            let (from, to) = (
+                from.as_deref().map(parse_time).transpose()?,
+                to.as_deref().map(parse_time).transpose()?,
+            );
             let pick = picks::Options {
                 instruction,
-                categories: categories.iter().map(|name| Category::parse(name)).collect::<Result<Vec<_>>>()?,
+                categories: categories
+                    .iter()
+                    .map(|name| Category::parse(name))
+                    .collect::<Result<Vec<_>>>()?,
                 length: length.as_deref().map(parse_length).transpose()?,
                 count,
                 from,
@@ -359,9 +460,16 @@ fn run(command: Commands) -> Result<()> {
             make_everything(&input, &options)
         }
         Commands::Export { input, export } => export_clips(&input, &export),
-        Commands::Layouts { input, layout, content_type, quality } => plan_layouts(&input, layout.as_deref(), content_type.as_deref(), quality),
+        Commands::Layouts {
+            input,
+            layout,
+            content_type,
+            quality,
+        } => plan_layouts(&input, layout.as_deref(), content_type.as_deref(), quality),
         Commands::Models { action: None, json } => list_sources(json),
-        Commands::Keys { action: KeyAction::Set { service } } => {
+        Commands::Keys {
+            action: KeyAction::Set { service },
+        } => {
             let spec = speech_service(&service)?;
             eprintln!("Paste the {} key and press Return:", spec.label);
             let mut key = String::new();
@@ -370,42 +478,80 @@ fn run(command: Commands) -> Result<()> {
             println!("Saved. {} accepts the key.", spec.label);
             Ok(())
         }
-        Commands::Keys { action: KeyAction::Check { service } } => {
+        Commands::Keys {
+            action: KeyAction::Check { service },
+        } => {
             let spec = speech_service(&service)?;
             spec.open().ready()?;
             println!("{} accepts the key.", spec.label);
             Ok(())
         }
-        Commands::Keys { action: KeyAction::Remove { service } } => {
+        Commands::Keys {
+            action: KeyAction::Remove { service },
+        } => {
             let spec = speech_service(&service)?;
-            println!("{}", if spec.remove_key()? { format!("Removed the {} key.", spec.label) } else { format!("No {} key was saved.", spec.label) });
+            println!(
+                "{}",
+                if spec.remove_key()? {
+                    format!("Removed the {} key.", spec.label)
+                } else {
+                    format!("No {} key was saved.", spec.label)
+                }
+            );
             Ok(())
         }
-        Commands::Models { action: Some(ModelAction::Download { id }), .. } => {
+        Commands::Models {
+            action: Some(ModelAction::Download { id }),
+            ..
+        } => {
             let spec = speech_model(&id)?;
             let mut shown = None;
             let path = spec.download(&mut |done, total| {
                 let percent = (done * 100).checked_div(total).unwrap_or(0);
                 if shown != Some(percent) {
-                    eprintln!("Downloading {} {percent}% ({} of {} MB)", spec.label, done / 1_000_000, total / 1_000_000);
+                    eprintln!(
+                        "Downloading {} {percent}% ({} of {} MB)",
+                        spec.label,
+                        done / 1_000_000,
+                        total / 1_000_000
+                    );
                     shown = Some(percent);
                 }
             })?;
             println!("{}", path.display());
             Ok(())
         }
-        Commands::Models { action: Some(ModelAction::Remove { id }), .. } => {
+        Commands::Models {
+            action: Some(ModelAction::Remove { id }),
+            ..
+        } => {
             let spec = speech_model(&id)?;
-            println!("{}", if spec.remove()? { format!("Removed {}.", spec.label) } else { format!("{} was not downloaded.", spec.label) });
+            println!(
+                "{}",
+                if spec.remove()? {
+                    format!("Removed {}.", spec.label)
+                } else {
+                    format!("{} was not downloaded.", spec.label)
+                }
+            );
             Ok(())
         }
-        Commands::Ask { schema, prompt, provider, model, system, timeout } => {
+        Commands::Ask {
+            schema,
+            prompt,
+            provider,
+            model,
+            system,
+            timeout,
+        } => {
             let schema: serde_json::Value = serde_json::from_str(
-                &std::fs::read_to_string(&schema).with_context(|| format!("could not read {}", schema.display()))?,
+                &std::fs::read_to_string(&schema)
+                    .with_context(|| format!("could not read {}", schema.display()))?,
             )
             .context("the schema file is not valid JSON")?;
             let prompt = match prompt {
-                Some(path) => std::fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?,
+                Some(path) => std::fs::read_to_string(&path)
+                    .with_context(|| format!("could not read {}", path.display()))?,
                 None => std::io::read_to_string(std::io::stdin())?,
             };
             if prompt.trim().is_empty() {
@@ -415,17 +561,26 @@ fn run(command: Commands) -> Result<()> {
             let id = match provider {
                 Some(id) => id,
                 None => {
-                    let statuses: Vec<ProviderStatus> = providers.iter().map(|provider| provider.status()).collect();
+                    let statuses: Vec<ProviderStatus> =
+                        providers.iter().map(|provider| provider.status()).collect();
                     model::first_ready(&statuses)
-                        .ok_or_else(|| anyhow!("no model is ready; run `clipkit doctor` to see why"))?
+                        .ok_or_else(|| {
+                            anyhow!("no model is ready; run `clipkit doctor` to see why")
+                        })?
                         .to_string()
                 }
             };
             let provider = providers
                 .iter()
                 .find(|provider| provider.id() == id)
-                .ok_or_else(|| anyhow!("there is no model called \"{id}\"; run `clipkit doctor` to list them"))?;
-            let options = AskOptions { system, model, timeout: Duration::from_secs(timeout) };
+                .ok_or_else(|| {
+                    anyhow!("there is no model called \"{id}\"; run `clipkit doctor` to list them")
+                })?;
+            let options = AskOptions {
+                system,
+                model,
+                timeout: Duration::from_secs(timeout),
+            };
             let reply = model::ask_json(provider.as_ref(), &prompt, &schema, &options)?;
             println!("{}", serde_json::to_string_pretty(&reply)?);
             Ok(())
@@ -437,10 +592,20 @@ fn fetch(input: &str, sections: Option<&str>, quality: u32) -> Result<()> {
     let mut last = None;
     let mut show = |progress: intake::Progress| {
         // One line per step, part and whole percent, so a long download does not flood the terminal.
-        let point = (progress.step, progress.part, progress.percent.map(|percent| percent as u32));
+        let point = (
+            progress.step,
+            progress.part,
+            progress.percent.map(|percent| percent as u32),
+        );
         if last != Some(point) {
-            let part = progress.part.map(|(number, of)| format!(" part {number} of {of}")).unwrap_or_default();
-            let percent = point.2.map(|percent| format!(" {percent}%")).unwrap_or_default();
+            let part = progress
+                .part
+                .map(|(number, of)| format!(" part {number} of {of}"))
+                .unwrap_or_default();
+            let percent = point
+                .2
+                .map(|percent| format!(" {percent}%"))
+                .unwrap_or_default();
             eprintln!("{:?}{part}{percent} {}", progress.step, progress.detail);
             last = Some(point);
         }
@@ -451,7 +616,10 @@ fn fetch(input: &str, sections: Option<&str>, quality: u32) -> Result<()> {
         manifest = intake::fetch_sections(&folder, &ranges, quality, &mut show)?;
     }
     eprintln!("Work folder: {}", folder.display());
-    eprintln!("Export sizes: {}", export::size::available_text(&manifest.info));
+    eprintln!(
+        "Export sizes: {}",
+        export::size::available_text(&manifest.info)
+    );
     println!("{}", serde_json::to_string_pretty(&manifest)?);
     Ok(())
 }
@@ -460,14 +628,33 @@ fn fetch(input: &str, sections: Option<&str>, quality: u32) -> Result<()> {
 const LISTED: &str = "Run `clipkit models` to list them.";
 
 fn speech_model(id: &str) -> Result<&'static models::ModelSpec> {
-    models::find(id).ok_or_else(|| Problem::new(Code::BadInput, format!("There is no speech model called \"{id}\".")).fix(LISTED).into())
+    models::find(id).ok_or_else(|| {
+        Problem::new(
+            Code::BadInput,
+            format!("There is no speech model called \"{id}\"."),
+        )
+        .fix(LISTED)
+        .into()
+    })
 }
 
 fn speech_service(id: &str) -> Result<&'static services::ServiceSpec> {
-    services::find(id).ok_or_else(|| Problem::new(Code::BadInput, format!("There is no cloud speech service called \"{id}\".")).fix(LISTED).into())
+    services::find(id).ok_or_else(|| {
+        Problem::new(
+            Code::BadInput,
+            format!("There is no cloud speech service called \"{id}\"."),
+        )
+        .fix(LISTED)
+        .into()
+    })
 }
 
-fn transcribe(input: &str, model: Option<String>, language: Option<&str>, quick: bool) -> Result<()> {
+fn transcribe(
+    input: &str,
+    model: Option<String>,
+    language: Option<&str>,
+    quick: bool,
+) -> Result<()> {
     // With no model given, finding that nothing is set up happens before the video is fetched, not after.
     let model = if quick {
         None
@@ -481,7 +668,9 @@ fn transcribe(input: &str, model: Option<String>, language: Option<&str>, quick:
     let (folder, _) = intake::fetch(input, &mut |_| {})?;
     let started = Instant::now();
     let (file, transcript) = match &model {
-        None => speech::from_captions(&folder)?.ok_or_else(|| anyhow!("this video has no captions with word timings; run it again without --quick"))?,
+        None => speech::from_captions(&folder)?.ok_or_else(|| {
+            anyhow!("this video has no captions with word timings; run it again without --quick")
+        })?,
         Some(model) => {
             let mut shown = None;
             speech::transcribe(&folder, model.as_ref(), language, &mut |done| {
@@ -493,7 +682,11 @@ fn transcribe(input: &str, model: Option<String>, language: Option<&str>, quick:
             })?
         }
     };
-    let doubtful = transcript.words.iter().filter(|word| word.doubtful()).count();
+    let doubtful = transcript
+        .words
+        .iter()
+        .filter(|word| word.doubtful())
+        .count();
     eprintln!(
         "{} words in {} sentences, language {}, {doubtful} doubtful, by {} in {:.0} seconds",
         transcript.words.len(),
@@ -514,15 +707,31 @@ fn find_moments(input: &str, content_type: Option<&str>) -> Result<()> {
     let transcript = speech::saved(&folder)?;
     let started = Instant::now();
     let (file, found) = moments::find(&folder, &transcript, content_type)?;
-    println!("{} moments in {} seconds of video, found in {:.1} seconds.", found.moments.len(), found.seconds(), started.elapsed().as_secs_f64());
+    println!(
+        "{} moments in {} seconds of video, found in {:.1} seconds.",
+        found.moments.len(),
+        found.seconds(),
+        started.elapsed().as_secs_f64()
+    );
     if !found.used_words() {
-        println!("There is no word list for the language \"{}\", so only the sound was used.", transcript.language);
+        println!(
+            "There is no word list for the language \"{}\", so only the sound was used.",
+            transcript.language
+        );
     }
     for moment in found.moments.iter().take(SUMMARY_MOMENTS) {
-        println!("{}  score {:.2}  {}", moments::clock(moment.start), moment.score, moment.reasons.join("; "));
+        println!(
+            "{}  score {:.2}  {}",
+            moments::clock(moment.start),
+            moment.score,
+            moment.reasons.join("; ")
+        );
     }
     if found.moments.len() > SUMMARY_MOMENTS {
-        println!("... and {} more, best first, in the file.", found.moments.len() - SUMMARY_MOMENTS);
+        println!(
+            "... and {} more, best first, in the file.",
+            found.moments.len() - SUMMARY_MOMENTS
+        );
     }
     println!("{}", file.display());
     Ok(())
@@ -532,23 +741,55 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
     let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
     let transcript = speech::saved(&folder)?;
     let provider = model::default_provider()?;
-    let done = picks::pick(&folder, &manifest.info, &transcript, provider.as_ref(), options)?;
+    let done = picks::pick(
+        &folder,
+        &manifest.info,
+        &transcript,
+        provider.as_ref(),
+        options,
+    )?;
     let found = &done.picks;
     let read = match found.windows {
         1 => "in one request".to_string(),
         windows => format!("in {windows} windows, ranked together"),
     };
     let best = found.best();
-    println!("{} candidate clips from this {} video, read {read}. The best {} are listed.", found.picks.len(), found.content_type(), best.len());
+    println!(
+        "{} candidate clips from this {} video, read {read}. The best {} are listed.",
+        found.picks.len(),
+        found.content_type(),
+        best.len()
+    );
     for (rank, pick) in best.iter().enumerate() {
-        let risky = if pick.risky { "  RISKY: check before posting" } else { "" };
-        println!("\n{:>2}. {:.1}  {}  {}-{} ({:.0} s, sentences {}-{}){risky}", rank + 1, pick.total, pick.category.label(), moments::clock(pick.start), moments::clock(pick.end), pick.seconds(), pick.first, pick.last);
+        let risky = if pick.risky {
+            "  RISKY: check before posting"
+        } else {
+            ""
+        };
+        println!(
+            "\n{:>2}. {:.1}  {}  {}-{} ({:.0} s, sentences {}-{}){risky}",
+            rank + 1,
+            pick.total,
+            pick.category.label(),
+            moments::clock(pick.start),
+            moments::clock(pick.end),
+            pick.seconds(),
+            pick.first,
+            pick.last
+        );
         println!("    {}", pick.title);
         println!("    why: {}", pick.reason);
         let scores = &pick.scores;
-        println!("    hook {} · moment {} · stands alone {} · energy {} · share {}", scores.hook, scores.moment, scores.stands_alone, scores.energy, scores.share);
+        println!(
+            "    hook {} · moment {} · stands alone {} · energy {} · share {}",
+            scores.hook, scores.moment, scores.stands_alone, scores.energy, scores.share
+        );
         if !pick.punchlines.is_empty() {
-            let marked: Vec<String> = pick.punchlines.iter().map(|tag| format!("{} \"{}\"", tag.kind.name(), tag.words)).collect();
+            let marked: Vec<String> = pick
+                .punchlines
+                .iter()
+                .map(|tag| format!("{} \"{}\"", tag.kind.name(), tag.words))
+                .collect();
             println!("    punchlines: {}", marked.join(", "));
         }
         if !pick.keywords.is_empty() {
@@ -560,7 +801,11 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
     }
     if found.picks.len() > best.len() {
         let more = found.picks.len() - best.len();
-        println!("\n{more} more candidate{}, still ranked, {} in the file.", if more == 1 { "" } else { "s" }, if more == 1 { "is" } else { "are" });
+        println!(
+            "\n{more} more candidate{}, still ranked, {} in the file.",
+            if more == 1 { "" } else { "s" },
+            if more == 1 { "is" } else { "are" }
+        );
     }
     let dropped = &found.dropped;
     println!(
@@ -573,7 +818,10 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
         dropped.overlap
     );
     if !found.opening_tested() {
-        println!("There are no opening rules for the language \"{}\", so the openings were not tested.", transcript.language);
+        println!(
+            "There are no opening rules for the language \"{}\", so the openings were not tested.",
+            transcript.language
+        );
     }
     let (calls, model_seconds) = picks::total_usage(&folder);
     println!("This run: {} model calls ({:.0} s of model time), {:.0} s in all. This video so far: {calls} calls, {model_seconds:.0} s.", done.calls, done.model_seconds, done.seconds);
@@ -586,12 +834,38 @@ fn make_clips(input: &str) -> Result<()> {
     let transcript = speech::saved(&folder)?;
     // No saved picks is a plain problem here: the model is never asked from this command.
     let found = picks::saved(&folder, &transcript)?;
-    let made = clips::make(&paths::home(), &folder, &manifest.info, &transcript, found.best(), found.content_type())?;
-    println!("{} clip files, one for each of the best {} of {} picks:", made.clips.len(), made.clips.len(), found.picks.len());
+    let made = clips::make(
+        &paths::home(),
+        &folder,
+        &manifest.info,
+        &transcript,
+        found.best(),
+        found.content_type(),
+    )?;
+    println!(
+        "{} clip files, one for each of the best {} of {} picks:",
+        made.clips.len(),
+        made.clips.len(),
+        found.picks.len()
+    );
     for clip in &made.clips {
-        let kept = if clip.kept_edits { "  (already edited, left as it is)" } else { "" };
-        let short = if clip.too_short { format!("  TOO SHORT (under {} s)", made.rules.settings.shortest_clip) } else { String::new() };
-        println!("{:48} \"{}\"  {:.1} s -> {:.1} s  ({} pauses, {} fillers cut){short}{kept}", clip.id, clip.title, clip.before, clip.after, clip.pauses, clip.fillers);
+        let kept = if clip.kept_edits {
+            "  (already edited, left as it is)"
+        } else {
+            ""
+        };
+        let short = if clip.too_short {
+            format!(
+                "  TOO SHORT (under {} s)",
+                made.rules.settings.shortest_clip
+            )
+        } else {
+            String::new()
+        };
+        println!(
+            "{:48} \"{}\"  {:.1} s -> {:.1} s  ({} pauses, {} fillers cut){short}{kept}",
+            clip.id, clip.title, clip.before, clip.after, clip.pauses, clip.fillers
+        );
     }
     if !found.marks_known() {
         println!("These picks were made before the model named highlighted words and punchlines, so the captions have no keywords and the clips no punchlines. Run `clipkit pick` again to get them (it asks the model again).");
@@ -601,19 +875,34 @@ fn make_clips(input: &str) -> Result<()> {
         println!("{flagged} of {} clips are under {} s after cleanup. They are kept and flagged in their files (length_note on the scorecard).", made.clips.len(), made.rules.settings.shortest_clip);
     }
     if made.rules.settings.longest_pause.is_none() {
-        println!("Pauses are left in for {} videos, so only fillers were cut.", found.content_type());
+        println!(
+            "Pauses are left in for {} videos, so only fillers were cut.",
+            found.content_type()
+        );
     }
     if made.rules.fillers.is_none() {
-        println!("There is no filler list for the language \"{}\", so only pauses were cut.", transcript.language);
+        println!(
+            "There is no filler list for the language \"{}\", so only pauses were cut.",
+            transcript.language
+        );
     }
     println!("{}", made.folder.display());
     Ok(())
 }
 
-fn plan_layouts(input: &str, layout: Option<&str>, content_type: Option<&str>, quality: u32) -> Result<()> {
+fn plan_layouts(
+    input: &str,
+    layout: Option<&str>,
+    content_type: Option<&str>,
+    quality: u32,
+) -> Result<()> {
     let (folder, _) = intake::fetch(input, &mut |_| {})?;
     let content_type = content_type_of(&folder, content_type)?;
-    let options = layouts::run::Options { content_type: &content_type, layout, quality };
+    let options = layouts::run::Options {
+        content_type: &content_type,
+        layout,
+        quality,
+    };
     let mut asked = 0;
     let done = layouts::run::run(
         &paths::home(),
@@ -626,11 +915,38 @@ fn plan_layouts(input: &str, layout: Option<&str>, content_type: Option<&str>, q
         },
         &mut |clip| {
             eprint!("\r{:78}\r", "");
-            let shown: Vec<String> = clip.report.seconds.iter().map(|(name, seconds)| format!("{name} {seconds:.1} s")).collect();
-            let camera = clip.camera.map_or(String::new(), |camera| format!("  camera {}x{} at ({}, {}){}", camera.rect.width, camera.rect.height, camera.rect.x, camera.rect.y, if camera.confirmed { " (confirmed)" } else { " (to confirm)" }));
-            println!("{:48} {}  {} parts, most enlarged {:.2}x{camera}", clip.id, shown.join(", "), clip.report.parts, clip.report.most_enlarged);
+            let shown: Vec<String> = clip
+                .report
+                .seconds
+                .iter()
+                .map(|(name, seconds)| format!("{name} {seconds:.1} s"))
+                .collect();
+            let camera = clip.camera.map_or(String::new(), |camera| {
+                format!(
+                    "  camera {}x{} at ({}, {}){}",
+                    camera.rect.width,
+                    camera.rect.height,
+                    camera.rect.x,
+                    camera.rect.y,
+                    if camera.confirmed {
+                        " (confirmed)"
+                    } else {
+                        " (to confirm)"
+                    }
+                )
+            });
+            println!(
+                "{:48} {}  {} parts, most enlarged {:.2}x{camera}",
+                clip.id,
+                shown.join(", "),
+                clip.report.parts,
+                clip.report.most_enlarged
+            );
             for fallback in &clip.report.fallbacks {
-                println!("    {} at {:.1} s fell back to full_frame_on_blur: {}.", fallback.wanted, fallback.at, fallback.reason);
+                println!(
+                    "    {} at {:.1} s fell back to full_frame_on_blur: {}.",
+                    fallback.wanted, fallback.at, fallback.reason
+                );
             }
             for ask in &clip.report.asks {
                 println!("    {ask}");
@@ -638,7 +954,11 @@ fn plan_layouts(input: &str, layout: Option<&str>, content_type: Option<&str>, q
             }
         },
     )?;
-    println!("{} clips planned. {}", done.len(), folder.join(clips::CLIPS_FOLDER).display());
+    println!(
+        "{} clips planned. {}",
+        done.len(),
+        folder.join(clips::CLIPS_FOLDER).display()
+    );
     if asked > 0 {
         println!("{asked} need a person: set \"facecam\" and \"confirmed\": true under \"facecam_above_gameplay\" in the clip's layout_settings, and run this again.");
     }
@@ -649,36 +969,101 @@ fn plan_layouts(input: &str, layout: Option<&str>, content_type: Option<&str>, q
 fn content_type_of(folder: &std::path::Path, asked: Option<&str>) -> Result<String> {
     Ok(match asked {
         Some(content_type) => content_type.to_string(),
-        None => picks::saved(folder, &speech::saved(folder)?)?.content_type().to_string(),
+        None => picks::saved(folder, &speech::saved(folder)?)?
+            .content_type()
+            .to_string(),
     })
 }
 
-fn draw_captions(input: &str, style: Option<&str>, content_type: Option<&str>, fps: Option<u32>) -> Result<()> {
+fn draw_captions(
+    input: &str,
+    style: Option<&str>,
+    content_type: Option<&str>,
+    fps: Option<u32>,
+) -> Result<()> {
     let (folder, _) = intake::fetch(input, &mut |_| {})?;
     let content_type = content_type_of(&folder, content_type)?;
     let files = layouts::run::clip_files(&folder)?;
-    let options = captions::Options { content_type: &content_type, style, fps };
+    let options = captions::Options {
+        content_type: &content_type,
+        style,
+        fps,
+    };
     let done = captions::run(&paths::home(), &folder, &files, &options, &mut |clip| {
-        println!("{:48} {}  {} pictures, {} changes over {:.1} s, drawn in {:.1} s", clip.id, clip.style, clip.images, clip.changes, clip.seconds, clip.ms as f64 / 1000.0);
+        println!(
+            "{:48} {}  {} pictures, {} changes over {:.1} s, drawn in {:.1} s",
+            clip.id,
+            clip.style,
+            clip.images,
+            clip.changes,
+            clip.seconds,
+            clip.ms as f64 / 1000.0
+        );
     })?;
-    println!("{} clips drawn. {}", done.len(), folder.join(captions::CAPTIONS_FOLDER).display());
+    println!(
+        "{} clips drawn. {}",
+        done.len(),
+        folder.join(captions::CAPTIONS_FOLDER).display()
+    );
     Ok(())
 }
 
 fn make_sounds(input: &str, options: &sounds::run::Options) -> Result<()> {
     let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
     let done = sounds::run::run(&paths::home(), &folder, &manifest, options, &mut |clip| {
-        println!("{:48} sounds {}, volume {}, {} sound{}", clip.id, if clip.on { "on" } else { "off" }, clip.volume, clip.cues.len(), if clip.cues.len() == 1 { "" } else { "s" });
+        println!(
+            "{:48} sounds {}, volume {}, {} sound{}",
+            clip.id,
+            if clip.on { "on" } else { "off" },
+            clip.volume,
+            clip.cues.len(),
+            if clip.cues.len() == 1 { "" } else { "s" }
+        );
         for cue in &clip.cues {
-            let at = cue.start.map_or("cut out".to_string(), |start| format!("{start:.2} s"));
-            println!("    {:>2}. {at:>9}  {:8} {}{}", cue.number, cue.name, cue.by.name(), if cue.volume == 1.0 { String::new() } else { format!("  volume {}", cue.volume) });
+            let at = cue
+                .start
+                .map_or("cut out".to_string(), |start| format!("{start:.2} s"));
+            println!(
+                "    {:>2}. {at:>9}  {:8} {}{}",
+                cue.number,
+                cue.name,
+                cue.by.name(),
+                if cue.volume == 1.0 {
+                    String::new()
+                } else {
+                    format!("  volume {}", cue.volume)
+                }
+            );
         }
         if let Some((file, mixed)) = &clip.mixed {
-            let moved = if mixed.gain.abs() > 0.05 { format!(", {} {:.1} dB to land on -14", if mixed.gain < 0.0 { "lowered" } else { "raised" }, mixed.gain.abs()) } else { String::new() };
-            println!("    -> {}  {:.1} s, {} sounds, {:.1} LUFS, peak {:.1} dBFS{moved}", file.display(), clip.seconds, mixed.sounds, mixed.lufs, mixed.peak);
+            let moved = if mixed.gain.abs() > 0.05 {
+                format!(
+                    ", {} {:.1} dB to land on -14",
+                    if mixed.gain < 0.0 {
+                        "lowered"
+                    } else {
+                        "raised"
+                    },
+                    mixed.gain.abs()
+                )
+            } else {
+                String::new()
+            };
+            println!(
+                "    -> {}  {:.1} s, {} sounds, {:.1} LUFS, peak {:.1} dBFS{moved}",
+                file.display(),
+                clip.seconds,
+                mixed.sounds,
+                mixed.lufs,
+                mixed.peak
+            );
         }
     })?;
-    println!("{} clips. {}", done.len(), folder.join(clips::CLIPS_FOLDER).display());
+    println!(
+        "{} clips. {}",
+        done.len(),
+        folder.join(clips::CLIPS_FOLDER).display()
+    );
     if options.on.is_none() && done.iter().all(|clip| !clip.on) {
         println!("The sounds are off until you turn them on with --on (the export leaves them out). Listen first with --mix <folder>.");
     }
@@ -693,14 +1078,20 @@ struct ProgressLine {
 
 impl ProgressLine {
     fn new() -> Self {
-        Self { shown: None, terminal: std::io::IsTerminal::is_terminal(&std::io::stderr()) }
+        Self {
+            shown: None,
+            terminal: std::io::IsTerminal::is_terminal(&std::io::stderr()),
+        }
     }
 
     fn show(&mut self, label: &str, progress: export::Progress) {
         let percent = (progress.fraction() * 100.0) as u32;
         if self.terminal {
             eprint!("\r    {label} {percent:>3}%  {:.1}x   ", progress.speed);
-        } else if self.shown.is_none_or(|shown| percent >= shown + 25 || percent == 100 && shown != 100) {
+        } else if self
+            .shown
+            .is_none_or(|shown| percent >= shown + 25 || percent == 100 && shown != 100)
+        {
             eprintln!("    {label} {percent}% ({:.1}x)", progress.speed);
         } else {
             return;
@@ -720,21 +1111,55 @@ impl ProgressLine {
 fn describe_export(done: &batch::Exported) -> String {
     let report = &done.report;
     let what = match done.status {
-        batch::Status::Rendered => format!("mixed in {:.1} s, rendered in {:.1} s", done.mix_took.as_secs_f64(), done.render_took.as_secs_f64()),
+        batch::Status::Rendered => format!(
+            "mixed in {:.1} s, rendered in {:.1} s",
+            done.mix_took.as_secs_f64(),
+            done.render_took.as_secs_f64()
+        ),
         batch::Status::Unchanged => "unchanged, left as it is".to_string(),
         batch::Status::Renamed => "unchanged, given its new name".to_string(),
     };
-    let checks = if report.passed() { "checks passed".to_string() } else { format!("CHECKS FAILED: {}", report.problems.join(" ")) };
-    format!("{} x {}, {:.2} fps, {:.2} s, {:.1} MB, {:.1} LUFS; {what}; {checks}", report.width, report.height, report.fps, report.seconds, report.bytes as f64 / 1e6, report.lufs)
+    let checks = if report.passed() {
+        "checks passed".to_string()
+    } else {
+        format!("CHECKS FAILED: {}", report.problems.join(" "))
+    };
+    format!(
+        "{} x {}, {:.2} fps, {:.2} s, {:.1} MB, {:.1} LUFS; {what}; {checks}",
+        report.width,
+        report.height,
+        report.fps,
+        report.seconds,
+        report.bytes as f64 / 1e6,
+        report.lufs
+    )
 }
 
 fn export_clips(input: &str, args: &ExportArgs) -> Result<()> {
-    let options = batch::Options { mode: export::Mode::parse(&args.mode)?, size: args.size.as_deref().map(Size::parse).transpose()?, out: args.out.as_deref(), clip: args.clip.as_deref(), only: &[], force: args.force };
+    let options = batch::Options {
+        mode: export::Mode::parse(&args.mode)?,
+        size: args.size.as_deref().map(Size::parse).transpose()?,
+        out: args.out.as_deref(),
+        clip: args.clip.as_deref(),
+        only: &[],
+        force: args.force,
+    };
     let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
     let size = export::size::choose(&manifest.info, options.size)?;
-    eprintln!("Exporting at {}. This video can be exported at {}.", size.label(), export::size::available_text(&manifest.info));
+    eprintln!(
+        "Exporting at {}. This video can be exported at {}.",
+        size.label(),
+        export::size::available_text(&manifest.info)
+    );
     let mut line = ProgressLine::new();
-    let exported = batch::run(&paths::home(), &folder, &manifest, &options, &Cancel::default(), &mut |event| show_export(&mut line, event))?;
+    let exported = batch::run(
+        &paths::home(),
+        &folder,
+        &manifest,
+        &options,
+        &Cancel::default(),
+        &mut |event| show_export(&mut line, event),
+    )?;
     finish_export(&exported)
 }
 
@@ -742,11 +1167,20 @@ fn export_clips(input: &str, args: &ExportArgs) -> Result<()> {
 fn show_export(line: &mut ProgressLine, event: batch::Event) {
     match event {
         batch::Event::Fetching(progress) => {
-            if let Some(((number, of), percent)) = progress.part.zip(progress.percent).filter(|(_, percent)| *percent as u32 % 25 == 0) {
+            if let Some(((number, of), percent)) = progress
+                .part
+                .zip(progress.percent)
+                .filter(|(_, percent)| *percent as u32 % 25 == 0)
+            {
                 eprintln!("    downloading the picture, part {number} of {of}: {percent:.0}%");
             }
         }
-        batch::Event::Starting { number, of, id, file } => eprintln!("[{number}/{of}] {id} -> {}", file.display()),
+        batch::Event::Starting {
+            number,
+            of,
+            id,
+            file,
+        } => eprintln!("[{number}/{of}] {id} -> {}", file.display()),
         batch::Event::Mixing => eprintln!("    mixing the sound"),
         batch::Event::Rendering(progress) => line.show("rendering", progress),
         batch::Event::Finished(done) => {
@@ -758,38 +1192,96 @@ fn show_export(line: &mut ProgressLine, event: batch::Event) {
 
 fn make_everything(input: &str, options: &make::Options) -> Result<()> {
     let mut line = ProgressLine::new();
-    let made = make::run(input, options, &Cancel::default(), &mut |event| match event {
-        make::Event::Starting { number } => eprintln!("[{number}/{}] {} ...", make::PHASES.len(), make::PHASES[number - 1]),
-        make::Event::Finished { number, reused, note } => println!("[{number}/{}] {}: {} {note}", make::PHASES.len(), make::PHASES[number - 1], if reused { "reused," } else { "done," }),
-        make::Event::Working(text) => eprintln!("    {text}"),
-        make::Event::Export(event) => show_export(&mut line, event),
-        make::Event::Video { .. } | make::Event::Progress { .. } | make::Event::Transcribing { .. } | make::Event::Transcript(_) | make::Event::Picked { .. } => {}
-    })?;
+    let made = make::run(
+        input,
+        options,
+        &Cancel::default(),
+        &mut |event| match event {
+            make::Event::Starting { number } => eprintln!(
+                "[{number}/{}] {} ...",
+                make::PHASES.len(),
+                make::PHASES[number - 1]
+            ),
+            make::Event::Finished {
+                number,
+                reused,
+                note,
+            } => println!(
+                "[{number}/{}] {}: {} {note}",
+                make::PHASES.len(),
+                make::PHASES[number - 1],
+                if reused { "reused," } else { "done," }
+            ),
+            make::Event::Working(text) => eprintln!("    {text}"),
+            make::Event::Export(event) => show_export(&mut line, event),
+            make::Event::Video { .. }
+            | make::Event::Progress { .. }
+            | make::Event::Transcribing { .. }
+            | make::Event::Transcript(_)
+            | make::Event::Picked { .. } => {}
+        },
+    )?;
     finish_export(&made.exported)
 }
 
 /// Summarises an export and fails when a file did not pass its checks.
 fn finish_export(exported: &[batch::Exported]) -> Result<()> {
-    let made = exported.iter().filter(|done| done.status == batch::Status::Rendered).count();
-    let failed: Vec<&str> = exported.iter().filter(|done| !done.report.passed()).map(|done| done.id.as_str()).collect();
-    let folder = exported.first().and_then(|done| done.file.parent()).map(|folder| folder.display().to_string()).unwrap_or_default();
-    println!("{} videos: {made} made, {} left as they were. {folder}", exported.len(), exported.len() - made);
+    let made = exported
+        .iter()
+        .filter(|done| done.status == batch::Status::Rendered)
+        .count();
+    let failed: Vec<&str> = exported
+        .iter()
+        .filter(|done| !done.report.passed())
+        .map(|done| done.id.as_str())
+        .collect();
+    let folder = exported
+        .first()
+        .and_then(|done| done.file.parent())
+        .map(|folder| folder.display().to_string())
+        .unwrap_or_default();
+    println!(
+        "{} videos: {made} made, {} left as they were. {folder}",
+        exported.len(),
+        exported.len() - made
+    );
     if !failed.is_empty() {
-        return Err(Problem::new(Code::Unexpected, format!("{} of the files did not pass their checks: {}.", failed.len(), failed.join(", "))).into());
+        return Err(Problem::new(
+            Code::Unexpected,
+            format!(
+                "{} of the files did not pass their checks: {}.",
+                failed.len(),
+                failed.join(", ")
+            ),
+        )
+        .into());
     }
     Ok(())
 }
 
 /// "boom@12.5" -> ("boom", 12.5)
 fn parse_sound_cue(text: &str) -> Result<(String, f64)> {
-    let bad = || Problem::new(Code::BadInput, format!("\"{text}\" is not a sound and a time such as boom@12.5 or boom@1:02."));
+    let bad = || {
+        Problem::new(
+            Code::BadInput,
+            format!("\"{text}\" is not a sound and a time such as boom@12.5 or boom@1:02."),
+        )
+    };
     let (name, seconds) = text.split_once('@').ok_or_else(bad)?;
-    Ok((name.trim().to_string(), parse_time(seconds).map_err(|_| bad())?))
+    Ok((
+        name.trim().to_string(),
+        parse_time(seconds).map_err(|_| bad())?,
+    ))
 }
 
 /// "90", "1:30" or "1:02:05" -> seconds
 fn parse_time(text: &str) -> Result<f64> {
-    let not_a_time = || Problem::new(Code::BadInput, format!("\"{text}\" is not a time such as 90, 1:30 or 1:02:05."));
+    let not_a_time = || {
+        Problem::new(
+            Code::BadInput,
+            format!("\"{text}\" is not a time such as 90, 1:30 or 1:02:05."),
+        )
+    };
     let mut seconds = 0.0;
     for part in text.trim().split(':') {
         seconds = seconds * 60.0 + part.trim().parse::<f64>().map_err(|_| not_a_time())?;
@@ -801,7 +1293,11 @@ fn parse_time(text: &str) -> Result<f64> {
 fn parse_length(text: &str) -> Result<(f64, f64)> {
     match parse_ranges(text) {
         Ok(ranges) if ranges.len() == 1 => Ok(ranges[0]),
-        _ => Err(Problem::new(Code::BadInput, format!("\"{text}\" is not a clip length such as 20-60.")).into()),
+        _ => Err(Problem::new(
+            Code::BadInput,
+            format!("\"{text}\" is not a clip length such as 20-60."),
+        )
+        .into()),
     }
 }
 
@@ -812,7 +1308,9 @@ fn list_sources(json: bool) -> Result<()> {
         return Ok(());
     }
     for source in &sources {
-        let size = source.approx_mb.map_or("cloud".to_string(), |mb| format!("{mb} MB"));
+        let size = source
+            .approx_mb
+            .map_or("cloud".to_string(), |mb| format!("{mb} MB"));
         let state = match (source.kind, source.ready) {
             (Kind::Cloud, true) => "key saved",
             (Kind::Cloud, false) => "no key",
@@ -820,7 +1318,10 @@ fn list_sources(json: bool) -> Result<()> {
             (Kind::Local, false) => "not downloaded",
         };
         let mark = if source.is_default { '*' } else { ' ' };
-        println!("{mark} {:26} {size:>8}  {state:14}  {}. {}", source.id, source.label, source.good_for);
+        println!(
+            "{mark} {:26} {size:>8}  {state:14}  {}. {}",
+            source.id, source.label, source.good_for
+        );
     }
     match sources.iter().find(|source| source.is_default) {
         Some(source) => println!("Clipkit will use {} (*).", source.id),
@@ -833,7 +1334,10 @@ fn list_sources(json: bool) -> Result<()> {
 fn parse_ranges(text: &str) -> Result<Vec<(f64, f64)>> {
     text.split(',')
         .map(|range| {
-            let (start, end) = range.trim().split_once('-').ok_or_else(|| anyhow!("\"{range}\" is not a range like 61.4-90.2"))?;
+            let (start, end) = range
+                .trim()
+                .split_once('-')
+                .ok_or_else(|| anyhow!("\"{range}\" is not a range like 61.4-90.2"))?;
             let (start, end): (f64, f64) = (start.trim().parse()?, end.trim().parse()?);
             if end <= start {
                 bail!("the range {range} ends before it starts");
@@ -844,7 +1348,10 @@ fn parse_ranges(text: &str) -> Result<Vec<(f64, f64)>> {
 }
 
 fn doctor(json: bool) -> Result<()> {
-    let statuses: Vec<ProviderStatus> = model::providers().iter().map(|provider| provider.status()).collect();
+    let statuses: Vec<ProviderStatus> = model::providers()
+        .iter()
+        .map(|provider| provider.status())
+        .collect();
     if json {
         println!("{}", serde_json::to_string_pretty(&statuses)?);
         return Ok(());
@@ -852,10 +1359,20 @@ fn doctor(json: bool) -> Result<()> {
     for status in &statuses {
         let name = format!("{} ({})", status.label, status.id);
         if status.ready() {
-            let plan = status.plan.as_deref().map(|plan| format!(", {plan} plan")).unwrap_or_default();
+            let plan = status
+                .plan
+                .as_deref()
+                .map(|plan| format!(", {plan} plan"))
+                .unwrap_or_default();
             println!("{name}: ready{plan}");
         } else {
-            println!("{name}: {}", status.problem.as_ref().map_or("not ready".to_string(), Problem::to_string));
+            println!(
+                "{name}: {}",
+                status
+                    .problem
+                    .as_ref()
+                    .map_or("not ready".to_string(), Problem::to_string)
+            );
         }
     }
     match model::first_ready(&statuses) {
@@ -871,12 +1388,37 @@ mod tests {
 
     #[test]
     fn make_takes_a_part_of_the_video_like_the_app_does() {
-        let cli = Cli::try_parse_from(["clipkit", "make", "https://youtu.be/x", "--from", "1:30", "--to", "1:02:05"]).unwrap();
-        let Commands::Make { from, to, .. } = cli.command else { panic!("not make") };
-        assert_eq!((from.as_deref().map(parse_time).transpose().unwrap(), to.as_deref().map(parse_time).transpose().unwrap()), (Some(90.0), Some(3725.0)));
+        let cli = Cli::try_parse_from([
+            "clipkit",
+            "make",
+            "https://youtu.be/x",
+            "--from",
+            "1:30",
+            "--to",
+            "1:02:05",
+        ])
+        .unwrap();
+        let Commands::Make { from, to, .. } = cli.command else {
+            panic!("not make")
+        };
+        assert_eq!(
+            (
+                from.as_deref().map(parse_time).transpose().unwrap(),
+                to.as_deref().map(parse_time).transpose().unwrap()
+            ),
+            (Some(90.0), Some(3725.0))
+        );
         // Both are optional: the whole video when they are not given.
-        let Commands::Make { from, to, .. } = Cli::try_parse_from(["clipkit", "make", "x.mp4"]).unwrap().command else { panic!("not make") };
+        let Commands::Make { from, to, .. } = Cli::try_parse_from(["clipkit", "make", "x.mp4"])
+            .unwrap()
+            .command
+        else {
+            panic!("not make")
+        };
         assert_eq!((from, to), (None, None));
-        assert_eq!(Problem::of(&parse_time("soon").unwrap_err()).code, Code::BadInput);
+        assert_eq!(
+            Problem::of(&parse_time("soon").unwrap_err()).code,
+            Code::BadInput
+        );
     }
 }

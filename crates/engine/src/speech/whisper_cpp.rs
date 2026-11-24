@@ -16,7 +16,8 @@ use crate::tools;
 
 /// Whisper writes in the style of the text it is shown first. Shown this, it
 /// keeps full stops, commas and capitals; shown nothing, it often drops them.
-const ENGLISH_STYLE: &str = "Hello. This is a conversation, written with full punctuation and capital letters.";
+const ENGLISH_STYLE: &str =
+    "Hello. This is a conversation, written with full punctuation and capital letters.";
 /// This many words in a row in the hint's own order are an echo of it. Three
 /// could be someone really saying "this is a".
 const ECHO_WORDS: usize = 4;
@@ -36,12 +37,19 @@ impl SpeechModel for WhisperCpp {
         self.command(Path::new("")).map(|_| ())
     }
 
-    fn hear(&self, audio: &Path, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<Heard> {
+    fn hear(
+        &self,
+        audio: &Path,
+        language: Option<&str>,
+        on_progress: &mut dyn FnMut(f64),
+    ) -> Result<Heard> {
         let language = match language {
             Some(language) => language.to_string(),
             None => self.language(audio)?,
         };
-        let words = paths::in_scratch_dir("speech", |workdir| self.words_in(audio, &language, workdir, on_progress))?;
+        let words = paths::in_scratch_dir("speech", |workdir| {
+            self.words_in(audio, &language, workdir, on_progress)
+        })?;
         Ok(Heard { language, words })
     }
 }
@@ -53,7 +61,13 @@ impl WhisperCpp {
         command.args(["--language", "auto", "--detect-language"]);
         let out = run(&mut command, None, Duration::from_secs(300))?;
         parse_detected(&out.stderr).ok_or_else(|| {
-            Problem::new(Code::Unexpected, "Whisper could not tell which language is spoken.").fix("Choose the language yourself and try again.").detail(out.last_error_line()).into()
+            Problem::new(
+                Code::Unexpected,
+                "Whisper could not tell which language is spoken.",
+            )
+            .fix("Choose the language yourself and try again.")
+            .detail(out.last_error_line())
+            .into()
         })
     }
 
@@ -61,18 +75,38 @@ impl WhisperCpp {
         if !self.spec.installed() {
             return Err(Problem::not_downloaded(self.spec.label, self.spec.id).into());
         }
-        let program = tools::find(PROGRAM).ok_or_else(|| Problem::not_installed(&format!("The speech program ({PROGRAM})"), PROGRAM))?;
+        let program = tools::find(PROGRAM).ok_or_else(|| {
+            Problem::not_installed(&format!("The speech program ({PROGRAM})"), PROGRAM)
+        })?;
         let mut command = Command::new(program);
-        command.arg("--model").arg(self.spec.path()).arg("--file").arg(audio);
+        command
+            .arg("--model")
+            .arg(self.spec.path())
+            .arg("--file")
+            .arg(audio);
         Ok(command)
     }
 
-    fn words_in(&self, audio: &Path, language: &str, workdir: &Path, on_progress: &mut dyn FnMut(f64)) -> Result<Vec<Word>> {
+    fn words_in(
+        &self,
+        audio: &Path,
+        language: &str,
+        workdir: &Path,
+        on_progress: &mut dyn FnMut(f64),
+    ) -> Result<Vec<Word>> {
         let output = workdir.join("words");
         let mut command = self.command(audio)?;
         command.args(["--language", language]);
         // One word per line of output, with everything known about it.
-        command.args(["--max-len", "1", "--split-on-word", "--output-json-full", "--output-file"]).arg(&output);
+        command
+            .args([
+                "--max-len",
+                "1",
+                "--split-on-word",
+                "--output-json-full",
+                "--output-file",
+            ])
+            .arg(&output);
         // Exact word timings. They only work with this faster mode switched off.
         command.args(["--dtw", self.spec.timing_preset, "--no-flash-attn"]);
         if language == "en" {
@@ -91,9 +125,14 @@ impl WhisperCpp {
         if !out.success {
             return Err(stopped().detail(out.last_error_line()).into());
         }
-        let json = std::fs::read_to_string(output.with_extension("json")).map_err(|_| stopped().detail("it finished without writing the words"))?;
+        let json = std::fs::read_to_string(output.with_extension("json"))
+            .map_err(|_| stopped().detail("it finished without writing the words"))?;
         let words = parse_words(&json)?;
-        Ok(if language == "en" { without_echo(words, ENGLISH_STYLE) } else { words })
+        Ok(if language == "en" {
+            without_echo(words, ENGLISH_STYLE)
+        } else {
+            words
+        })
     }
 }
 
@@ -106,18 +145,33 @@ fn without_echo(words: Vec<Word>, hint: &str) -> Vec<Word> {
     let mut at = 0;
     while at < said.len() {
         // The longest run from here that follows the hint's own order, from anywhere in it.
-        let run = (0..hint.len()).map(|from| said[at..].iter().zip(&hint[from..]).take_while(|(said, hinted)| said == hinted).count()).max().unwrap_or(0);
+        let run = (0..hint.len())
+            .map(|from| {
+                said[at..]
+                    .iter()
+                    .zip(&hint[from..])
+                    .take_while(|(said, hinted)| said == hinted)
+                    .count()
+            })
+            .max()
+            .unwrap_or(0);
         if run >= ECHO_WORDS {
             echoed[at..at + run].fill(true);
         }
         at += run.max(1);
     }
-    words.into_iter().zip(echoed).filter(|(_, echoed)| !echoed).map(|(word, _)| word).collect()
+    words
+        .into_iter()
+        .zip(echoed)
+        .filter(|(_, echoed)| !echoed)
+        .map(|(word, _)| word)
+        .collect()
 }
 
 /// Whisper ran and did not produce a transcript.
 fn stopped() -> Problem {
-    Problem::new(Code::Unexpected, "Whisper stopped before it finished.").fix("Try again. If it keeps happening, remove the speech model and download it again.")
+    Problem::new(Code::Unexpected, "Whisper stopped before it finished.")
+        .fix("Try again. If it keeps happening, remove the speech model and download it again.")
 }
 
 #[derive(Deserialize)]
@@ -163,7 +217,8 @@ fn unknown() -> i64 {
 /// piece of them the same time. Those are passed on as they are; the caller
 /// knows them by it.
 pub fn parse_words(json: &str) -> Result<Vec<Word>> {
-    let output: Output = serde_json::from_str(json).map_err(|error| stopped().detail(format!("its words could not be read: {error}")))?;
+    let output: Output = serde_json::from_str(json)
+        .map_err(|error| stopped().detail(format!("its words could not be read: {error}")))?;
     let mut words: Vec<Word> = Vec::new();
     let mut free_from = 0.0;
     for segment in &output.transcription {
@@ -172,9 +227,23 @@ pub fn parse_words(json: &str) -> Result<Vec<Word>> {
         if text.is_empty() || (text.starts_with('[') && text.ends_with(']')) {
             continue;
         }
-        let tokens: Vec<&Token> = segment.tokens.iter().filter(|token| !token.text.starts_with("[_")).collect();
-        let spoken: Vec<&Token> = tokens.iter().copied().filter(|token| token.text.chars().any(char::is_alphanumeric)).collect();
-        let ends = |token: &Token| if token.t_dtw >= 0 { token.t_dtw as f64 / 100.0 } else { segment.offsets.to as f64 / 1000.0 };
+        let tokens: Vec<&Token> = segment
+            .tokens
+            .iter()
+            .filter(|token| !token.text.starts_with("[_"))
+            .collect();
+        let spoken: Vec<&Token> = tokens
+            .iter()
+            .copied()
+            .filter(|token| token.text.chars().any(char::is_alphanumeric))
+            .collect();
+        let ends = |token: &Token| {
+            if token.t_dtw >= 0 {
+                token.t_dtw as f64 / 100.0
+            } else {
+                segment.offsets.to as f64 / 1000.0
+            }
+        };
         let (Some(last), Some(last_spoken)) = (tokens.last(), spoken.last()) else {
             // Punctuation on its own belongs to the word before it.
             if let Some(previous) = words.last_mut() {
@@ -203,7 +272,10 @@ fn parse_progress(line: &str) -> Option<f64> {
 /// "whisper_full_with_state: auto-detected language: en (p = 0.999883)" -> "en"
 fn parse_detected(stderr: &str) -> Option<String> {
     let (_, rest) = stderr.split_once("auto-detected language: ")?;
-    let code: String = rest.chars().take_while(|letter| letter.is_ascii_alphabetic()).collect();
+    let code: String = rest
+        .chars()
+        .take_while(|letter| letter.is_ascii_alphabetic())
+        .collect();
     (!code.is_empty()).then_some(code)
 }
 
@@ -213,12 +285,21 @@ mod tests {
 
     /// One segment the way whisper-cli writes it: (piece, chance, end in hundredths).
     fn segment(text: &str, to: i64, tokens: &[(&str, f32, i64)]) -> String {
-        let tokens: Vec<String> = tokens.iter().map(|(text, p, t_dtw)| format!(r#"{{"text":"{text}","p":{p},"t_dtw":{t_dtw}}}"#)).collect();
-        format!(r#"{{"text":"{text}","offsets":{{"from":0,"to":{to}}},"tokens":[{}]}}"#, tokens.join(","))
+        let tokens: Vec<String> = tokens
+            .iter()
+            .map(|(text, p, t_dtw)| format!(r#"{{"text":"{text}","p":{p},"t_dtw":{t_dtw}}}"#))
+            .collect();
+        format!(
+            r#"{{"text":"{text}","offsets":{{"from":0,"to":{to}}},"tokens":[{}]}}"#,
+            tokens.join(",")
+        )
     }
 
     fn output(segments: &[String]) -> String {
-        format!(r#"{{"result":{{"language":"en"}},"transcription":[{}]}}"#, segments.join(","))
+        format!(
+            r#"{{"result":{{"language":"en"}},"transcription":[{}]}}"#,
+            segments.join(",")
+        )
     }
 
     #[test]
@@ -231,11 +312,25 @@ mod tests {
             segment(" in", 9000, &[(" in", 0.97, 420), ("[_TT_420]", 0.1, -1)]),
         ]);
         let words = parse_words(&json).unwrap();
-        let read: Vec<(&str, f64, f64)> = words.iter().map(|word| (word.text.as_str(), word.start, word.end)).collect();
+        let read: Vec<(&str, f64, f64)> = words
+            .iter()
+            .map(|word| (word.text.as_str(), word.start, word.end))
+            .collect();
         // "You've" follows a silence, so it gets the longest a five-letter word can take.
-        assert_eq!(read, [("You've", 2.66, 3.26), ("said", 3.26, 3.54), ("work,", 3.54, 3.84), ("in", 4.08, 4.2)]);
+        assert_eq!(
+            read,
+            [
+                ("You've", 2.66, 3.26),
+                ("said", 3.26, 3.54),
+                ("work,", 3.54, 3.84),
+                ("in", 4.08, 4.2)
+            ]
+        );
         // The comma's own doubt does not make "work," doubtful; the weakest spoken piece counts.
-        assert_eq!(words.iter().map(|word| word.confidence).collect::<Vec<_>>(), [0.5, 0.99, 0.99, 0.97]);
+        assert_eq!(
+            words.iter().map(|word| word.confidence).collect::<Vec<_>>(),
+            [0.5, 0.99, 0.99, 0.97]
+        );
     }
 
     #[test]
@@ -243,7 +338,16 @@ mod tests {
         let json = output(&[
             segment(" Wait", 500, &[(" Wait", 0.9, 50)]),
             segment(" ...", 900, &[(" ...", 0.9, 90)]),
-            segment(" [BLANK_AUDIO]", 3000, &[(" [", 0.9, 100), ("BLANK", 0.9, 200), ("_AUDIO", 0.9, 250), ("]", 0.9, 300)]),
+            segment(
+                " [BLANK_AUDIO]",
+                3000,
+                &[
+                    (" [", 0.9, 100),
+                    ("BLANK", 0.9, 200),
+                    ("_AUDIO", 0.9, 250),
+                    ("]", 0.9, 300),
+                ],
+            ),
         ]);
         let words = parse_words(&json).unwrap();
         assert_eq!(words.len(), 1);
@@ -262,24 +366,60 @@ mod tests {
 
     #[test]
     fn the_style_hint_written_back_as_speech_is_removed() {
-        let said = |text: &str| -> Vec<Word> { text.split_whitespace().map(|word| Word { text: word.into(), start: 0.0, end: 0.0, confidence: 0.9 }).collect() };
-        let kept = |text: &str| without_echo(said(text), ENGLISH_STYLE).iter().map(|word| word.text.clone()).collect::<Vec<_>>().join(" ");
-        assert_eq!(kept("This is a conversation, written with full punctuation and capital letters."), "");
-        assert_eq!(kept("Thank you. This is a conversation, and this is a conversation. Okay so"), "Thank you. and Okay so");
+        let said = |text: &str| -> Vec<Word> {
+            text.split_whitespace()
+                .map(|word| Word {
+                    text: word.into(),
+                    start: 0.0,
+                    end: 0.0,
+                    confidence: 0.9,
+                })
+                .collect()
+        };
+        let kept = |text: &str| {
+            without_echo(said(text), ENGLISH_STYLE)
+                .iter()
+                .map(|word| word.text.clone())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            kept("This is a conversation, written with full punctuation and capital letters."),
+            ""
+        );
+        assert_eq!(
+            kept("Thank you. This is a conversation, and this is a conversation. Okay so"),
+            "Thank you. and Okay so"
+        );
         // Someone really saying the first few words of it is left alone.
-        assert_eq!(kept("Look, this is a big deal, with full support."), "Look, this is a big deal, with full support.");
+        assert_eq!(
+            kept("Look, this is a big deal, with full support."),
+            "Look, this is a big deal, with full support."
+        );
     }
 
     #[test]
     fn reads_how_far_whisper_has_got() {
-        assert_eq!(parse_progress("whisper_print_progress_callback: progress =  22%"), Some(0.22));
-        assert_eq!(parse_progress("whisper_print_progress_callback: progress = 100%"), Some(1.0));
-        assert_eq!(parse_progress("[00:01:21.170 --> 00:01:21.400]   don't"), None);
+        assert_eq!(
+            parse_progress("whisper_print_progress_callback: progress =  22%"),
+            Some(0.22)
+        );
+        assert_eq!(
+            parse_progress("whisper_print_progress_callback: progress = 100%"),
+            Some(1.0)
+        );
+        assert_eq!(
+            parse_progress("[00:01:21.170 --> 00:01:21.400]   don't"),
+            None
+        );
     }
 
     #[test]
     fn reads_the_detected_language() {
-        assert_eq!(parse_detected("x\nwhisper_full_with_state: auto-detected language: hi (p = 0.91)\n"), Some("hi".into()));
+        assert_eq!(
+            parse_detected("x\nwhisper_full_with_state: auto-detected language: hi (p = 0.91)\n"),
+            Some("hi".into())
+        );
         assert_eq!(parse_detected("error: failed to open audio"), None);
     }
 }

@@ -17,8 +17,8 @@ use crate::layouts::plan::FACECAM_LAYOUT;
 use crate::layouts::run::{clip_files, confirmed_camera};
 use crate::layouts::slot;
 use crate::picks;
-use crate::results;
 use crate::problem::{Code, Problem};
+use crate::results;
 use crate::speech;
 use crate::tools;
 
@@ -54,32 +54,62 @@ pub struct Choice {
 /// The text with its first letter in capitals: "first reaction" -> "First reaction".
 pub fn capitalised(text: &str) -> String {
     let mut letters = text.chars();
-    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
 }
 
 fn choice(id: &str) -> Choice {
-    Choice { id: id.to_string(), label: capitalised(&id.replace(['_', '-'], " ")) }
+    Choice {
+        id: id.to_string(),
+        label: capitalised(&id.replace(['_', '-'], " ")),
+    }
 }
 
 /// The layouts a person can pick, "Automatic" first.
 pub fn layout_choices() -> Vec<Choice> {
-    std::iter::once(Choice { id: AUTO.into(), label: "Automatic".into() }).chain(slot::all().iter().map(|layout| choice(layout.name()))).collect()
+    std::iter::once(Choice {
+        id: AUTO.into(),
+        label: "Automatic".into(),
+    })
+    .chain(slot::all().iter().map(|layout| choice(layout.name())))
+    .collect()
 }
 
 /// The caption styles there are: the ones that come with the caption library, and the person's own.
 pub fn style_choices(home: &Path) -> Vec<Choice> {
     let json_only = |folder: PathBuf| -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(&folder) else { return Vec::new() };
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            return Vec::new();
+        };
         entries
             .filter_map(|entry| entry.ok())
-            .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "json"))
-            .filter_map(|entry| entry.path().file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+            .filter(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .filter_map(|entry| {
+                entry
+                    .path()
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+            })
             .collect()
     };
-    let mut all = tools::captions_dir().map(|dir| json_only(dir.join("styles"))).unwrap_or_default();
+    let mut all = tools::captions_dir()
+        .map(|dir| json_only(dir.join("styles")))
+        .unwrap_or_default();
     all.extend(json_only(home.join(captions::STYLES_FOLDER)));
     // The kinds of video's own styles first, then the rest by name.
-    all.sort_by_key(|name| (!["speaker_colour", "bold"].contains(&name.as_str()), name.clone()));
+    all.sort_by_key(|name| {
+        (
+            !["speaker_colour", "bold"].contains(&name.as_str()),
+            name.clone(),
+        )
+    });
     all.dedup();
     all.iter().map(|name| choice(name)).collect()
 }
@@ -102,12 +132,18 @@ pub struct Restyle {
 pub fn restyle(folder: &Path, home: &Path, change: &Restyle) -> Result<Option<String>> {
     if let Some(style) = &change.style {
         if !style_choices(home).iter().any(|known| &known.id == style) {
-            return Err(bad(format!("\"{style}\" is not a caption style."), "Pick one from the list."));
+            return Err(bad(
+                format!("\"{style}\" is not a caption style."),
+                "Pick one from the list.",
+            ));
         }
     }
     let layout = change.layout.as_deref().filter(|layout| *layout != AUTO);
     if let Some(name) = layout.filter(|name| slot::find(name).is_none()) {
-        return Err(bad(format!("\"{name}\" is not a layout."), "Pick one from the list."));
+        return Err(bad(
+            format!("\"{name}\" is not a layout."),
+            "Pick one from the list.",
+        ));
     }
     for file in clip_files(folder)? {
         let mut clip = clips::load(&file)?;
@@ -131,8 +167,17 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle) -> Result<Option<St
 /// Puts a clip back to "not planned yet", so that planning chooses its layout again. A layout a person picked is not touched
 /// by this: only what the planner chose goes.
 fn forget_layout(clip: &mut ClipFile) {
-    let start = clip.parts.first().map_or(clip.kept[0].start, |part| part.start);
-    clip.parts = vec![Part { start, layout: "auto".into(), crop: BTreeMap::new(), speaker: None, picked: false }];
+    let start = clip
+        .parts
+        .first()
+        .map_or(clip.kept[0].start, |part| part.start);
+    clip.parts = vec![Part {
+        start,
+        layout: "auto".into(),
+        crop: BTreeMap::new(),
+        speaker: None,
+        picked: false,
+    }];
 }
 
 /// Where the camera of a gaming video is, as the person said, or that there is none worth showing. Every clip is put back to
@@ -141,17 +186,31 @@ pub fn set_camera(folder: &Path, camera: Option<Rect>) -> Result<Option<&'static
     for file in clip_files(folder)? {
         let mut clip = clips::load(&file)?;
         if let Some(rect) = camera {
-            if rect.width == 0 || rect.height == 0 || rect.x + rect.width > clip.video.width || rect.y + rect.height > clip.video.height {
-                return Err(bad("That box is not inside the picture.", "Draw it again on the picture."));
+            if rect.width == 0
+                || rect.height == 0
+                || rect.x + rect.width > clip.video.width
+                || rect.y + rect.height > clip.video.height
+            {
+                return Err(bad(
+                    "That box is not inside the picture.",
+                    "Draw it again on the picture.",
+                ));
             }
-            let settings = clip.layout_settings.entry(FACECAM_LAYOUT.into()).or_default();
+            let settings = clip
+                .layout_settings
+                .entry(FACECAM_LAYOUT.into())
+                .or_default();
             settings.insert("facecam".into(), json!(rect));
             settings.insert("confirmed".into(), json!(true));
             forget_layout(&mut clip);
         }
         clips::save(&file, &clip)?;
     }
-    let choice = if camera.is_some() { CameraChoice::Box } else { CameraChoice::Blur };
+    let choice = if camera.is_some() {
+        CameraChoice::Box
+    } else {
+        CameraChoice::Blur
+    };
     crate::paths::write_atomic(&folder.join(CAMERA_FILE), &serde_json::to_string(&choice)?)?;
     // With no camera, every clip is planned as full frame on blur.
     Ok(camera.is_none().then_some(slot::FALLBACK))
@@ -170,7 +229,11 @@ pub fn camera_of(folder: &Path) -> Result<Option<(Rect, bool)>> {
         if let Some(rect) = confirmed_camera(&clip) {
             return Ok(Some((rect, true)));
         }
-        let found = clip.layout_settings.get(FACECAM_LAYOUT).and_then(|settings| settings.get("facecam")).and_then(|value| serde_json::from_value(value.clone()).ok());
+        let found = clip
+            .layout_settings
+            .get(FACECAM_LAYOUT)
+            .and_then(|settings| settings.get("facecam"))
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
         if let Some(rect) = found {
             return Ok(Some((rect, false)));
         }
@@ -194,9 +257,18 @@ pub fn remembered_find<T: serde::de::DeserializeOwned>(folder: &Path) -> Option<
 /// them: five picks would turn into ten clips. Only the work folder is touched; a finished video in the export folder is the
 /// person's and stays, even though the work folder holds its record.
 pub fn drop_clips_except(folder: &Path, keep: &[String]) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(folder.join(clips::CLIPS_FOLDER)) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(folder.join(clips::CLIPS_FOLDER)) else {
+        return Vec::new();
+    };
     let stale: Vec<String> = entries
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.strip_suffix(".json").map(str::to_string))
+        .filter_map(|entry| {
+            entry
+                .ok()?
+                .file_name()
+                .to_str()?
+                .strip_suffix(".json")
+                .map(str::to_string)
+        })
         .filter(|id| !keep.contains(id))
         .collect();
     let captions = folder.join(captions::CAPTIONS_FOLDER);
@@ -204,17 +276,26 @@ pub fn drop_clips_except(folder: &Path, keep: &[String]) -> Vec<String> {
         let _ = std::fs::remove_file(folder.join(clips::CLIPS_FOLDER).join(format!("{id}.json")));
         let _ = std::fs::remove_dir_all(captions.join(id));
         let _ = std::fs::remove_file(captions.join(".clips").join(format!("{id}.json")));
-        let _ = std::fs::remove_file(folder.join(results::POSTERS_FOLDER).join(format!("{id}.jpg")));
+        let _ = std::fs::remove_file(
+            folder
+                .join(results::POSTERS_FOLDER)
+                .join(format!("{id}.jpg")),
+        );
         // Each scan, and the facecam found in it, is named for its clip.
         remove_named(&folder.join(crate::layouts::scan::SCANS_FOLDER), id, |_| {});
         // A record says which file was made for the clip. A preview is in the work folder and goes with it; a finished video
         // is somewhere else, and only the record of it goes.
-        remove_named(&folder.join(crate::export::batch::EXPORTS_FOLDER), id, |record| {
-            let made = crate::paths::read_json::<serde_json::Value>(record).and_then(|value| value["file"].as_str().map(PathBuf::from));
-            if let Some(file) = made.filter(|file| file.starts_with(folder)) {
-                let _ = std::fs::remove_file(file);
-            }
-        });
+        remove_named(
+            &folder.join(crate::export::batch::EXPORTS_FOLDER),
+            id,
+            |record| {
+                let made = crate::paths::read_json::<serde_json::Value>(record)
+                    .and_then(|value| value["file"].as_str().map(PathBuf::from));
+                if let Some(file) = made.filter(|file| file.starts_with(folder)) {
+                    let _ = std::fs::remove_file(file);
+                }
+            },
+        );
     }
     stale
 }
@@ -222,9 +303,14 @@ pub fn drop_clips_except(folder: &Path, keep: &[String]) -> Vec<String> {
 /// Removes the files in `dir` named `<id>.<something>`, after `before_removing` has seen each.
 fn remove_named(dir: &Path, id: &str, before_removing: impl Fn(&Path)) {
     let prefix = format!("{id}.");
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
-        if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(&prefix)) {
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(&prefix))
+        {
             before_removing(&path);
             let _ = std::fs::remove_file(path);
         }
@@ -233,8 +319,12 @@ fn remove_named(dir: &Path, id: &str, before_removing: impl Fn(&Path)) {
 
 /// How many picks the video has that are not clips yet.
 pub fn more_available(folder: &Path) -> usize {
-    let Ok(transcript) = speech::saved(folder) else { return 0 };
-    let Ok(found) = picks::saved(folder, &transcript) else { return 0 };
+    let Ok(transcript) = speech::saved(folder) else {
+        return 0;
+    };
+    let Ok(found) = picks::saved(folder, &transcript) else {
+        return 0;
+    };
     let made = clip_files(folder).map_or(0, |files| files.len());
     found.picks.len().saturating_sub(made)
 }
@@ -246,17 +336,39 @@ pub fn more(home: &Path, folder: &Path, cleanup: Cleanup) -> Result<usize> {
     let transcript = speech::saved(folder)?;
     let found = picks::saved(folder, &transcript)?;
     let made = clip_files(folder)?.len();
-    let next: Vec<picks::Pick> = found.picks.iter().skip(made).take(MORE_CLIPS).cloned().collect();
+    let next: Vec<picks::Pick> = found
+        .picks
+        .iter()
+        .skip(made)
+        .take(MORE_CLIPS)
+        .cloned()
+        .collect();
     if next.is_empty() {
-        return Err(bad("There are no more clips to show.", "This video's other moments were not good enough to pick."));
+        return Err(bad(
+            "There are no more clips to show.",
+            "This video's other moments were not good enough to pick.",
+        ));
     }
-    clips::make_ranked(home, folder, &manifest.info, &transcript, &next, made + 1, found.content_type(), cleanup)?;
+    clips::make_ranked(
+        home,
+        folder,
+        &manifest.info,
+        &transcript,
+        &next,
+        made + 1,
+        found.content_type(),
+        cleanup,
+    )?;
     Ok(next.len())
 }
 
 /// What the clips of a video do about swear words: all of them do the same, so the first one says. As said when there are none.
 pub fn swears_of(folder: &Path) -> Result<SwearMode> {
-    clip_files(folder)?.first().map_or(Ok(SwearMode::Show), |file| Ok(clips::load(file)?.captions.swears))
+    clip_files(folder)?
+        .first()
+        .map_or(Ok(SwearMode::Show), |file| {
+            Ok(clips::load(file)?.captions.swears)
+        })
 }
 
 #[cfg(test)]
@@ -288,8 +400,14 @@ mod tests {
             std::fs::write(path, text).unwrap();
         };
         write(preview.clone(), "preview");
-        write(folder.join("exports/1-kai.preview.json"), &json!({"fingerprint": "f", "file": preview}).to_string());
-        write(folder.join("exports/1-kai.final.json"), &json!({"fingerprint": "f", "file": finished}).to_string());
+        write(
+            folder.join("exports/1-kai.preview.json"),
+            &json!({"fingerprint": "f", "file": preview}).to_string(),
+        );
+        write(
+            folder.join("exports/1-kai.final.json"),
+            &json!({"fingerprint": "f", "file": finished}).to_string(),
+        );
         write(folder.join("exports/2-kept.final.json"), "{}");
         write(folder.join("captions/1-kai/0001.png"), "x");
         write(folder.join("captions/.clips/1-kai.json"), "{}");
@@ -299,14 +417,36 @@ mod tests {
         write(folder.join("layout-scans/1-kai.facecam.json"), "{}");
         write(folder.join("layout-scans/2-kept.json"), "{}");
 
-        assert_eq!(drop_clips_except(&folder, &["2-kept".to_string()]), vec!["1-kai".to_string()]);
-        for gone in ["clips/1-kai.json", "previews/Old clip (preview).mp4", "exports/1-kai.preview.json", "exports/1-kai.final.json", "captions/1-kai", "captions/.clips/1-kai.json", "posters/1-kai.jpg", "layout-scans/1-kai.json", "layout-scans/1-kai.facecam.json"] {
+        assert_eq!(
+            drop_clips_except(&folder, &["2-kept".to_string()]),
+            vec!["1-kai".to_string()]
+        );
+        for gone in [
+            "clips/1-kai.json",
+            "previews/Old clip (preview).mp4",
+            "exports/1-kai.preview.json",
+            "exports/1-kai.final.json",
+            "captions/1-kai",
+            "captions/.clips/1-kai.json",
+            "posters/1-kai.jpg",
+            "layout-scans/1-kai.json",
+            "layout-scans/1-kai.facecam.json",
+        ] {
             assert!(!folder.join(gone).exists(), "{gone} should be gone");
         }
-        for stays in ["clips/2-kept.json", "exports/2-kept.final.json", "captions/2-kept/0001.png", "layout-scans/2-kept.json"] {
+        for stays in [
+            "clips/2-kept.json",
+            "exports/2-kept.final.json",
+            "captions/2-kept/0001.png",
+            "layout-scans/2-kept.json",
+        ] {
             assert!(folder.join(stays).exists(), "{stays} should stay");
         }
-        assert_eq!(std::fs::read_to_string(&finished).unwrap(), "the person's video", "a finished video in the export folder is never touched");
+        assert_eq!(
+            std::fs::read_to_string(&finished).unwrap(),
+            "the person's video",
+            "a finished video in the export folder is never touched"
+        );
         // Nothing to drop the second time; and asking to keep none drops the rest.
         assert!(drop_clips_except(&folder, &["2-kept".to_string()]).is_empty());
         assert_eq!(drop_clips_except(&folder, &[]), vec!["2-kept".to_string()]);
@@ -317,18 +457,61 @@ mod tests {
     fn a_new_style_is_written_into_every_clip_and_automatic_forgets_the_layout() {
         let (folder, file) = folder_with_clip("adjust-restyle");
         let home = scratch("adjust-home");
-        let named = restyle(&folder, &home, &Restyle { style: Some("glow".into()), layout: Some("band_on_black".into()), ..Default::default() });
+        let named = restyle(
+            &folder,
+            &home,
+            &Restyle {
+                style: Some("glow".into()),
+                layout: Some("band_on_black".into()),
+                ..Default::default()
+            },
+        );
         // The caption library may not be installed where the tests run; the checks that do not need it still hold.
         if let Ok(layout) = named {
             assert_eq!(layout.as_deref(), Some("band_on_black"));
             assert_eq!(clips::load(&file).unwrap().captions.style, "glow");
-            assert_eq!(clips::load(&file).unwrap().parts[0].layout, "speaker_focus", "a named layout is planned by the next run, not written here");
+            assert_eq!(
+                clips::load(&file).unwrap().parts[0].layout,
+                "speaker_focus",
+                "a named layout is planned by the next run, not written here"
+            );
         }
-        assert_eq!(restyle(&folder, &home, &Restyle { layout: Some(AUTO.into()), ..Default::default() }).unwrap(), None);
+        assert_eq!(
+            restyle(
+                &folder,
+                &home,
+                &Restyle {
+                    layout: Some(AUTO.into()),
+                    ..Default::default()
+                }
+            )
+            .unwrap(),
+            None
+        );
         assert_eq!(clips::load(&file).unwrap().parts[0].layout, "auto");
-        let problem = Problem::of(&restyle(&folder, &home, &Restyle { layout: Some("nope".into()), ..Default::default() }).unwrap_err());
+        let problem = Problem::of(
+            &restyle(
+                &folder,
+                &home,
+                &Restyle {
+                    layout: Some("nope".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err(),
+        );
         assert_eq!(problem.code, Code::BadInput);
-        let problem = Problem::of(&restyle(&folder, &home, &Restyle { style: Some("nope".into()), ..Default::default() }).unwrap_err());
+        let problem = Problem::of(
+            &restyle(
+                &folder,
+                &home,
+                &Restyle {
+                    style: Some("nope".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err(),
+        );
         assert_eq!(problem.code, Code::BadInput);
     }
 
@@ -341,11 +524,30 @@ mod tests {
         clips::save(&other, &second).unwrap();
         let home = scratch("adjust-swears-home");
         assert_eq!(swears_of(&folder).unwrap(), SwearMode::Show);
-        restyle(&folder, &home, &Restyle { swears: Some(SwearMode::StarBleep), ..Default::default() }).unwrap();
-        assert_eq!([&file, &other].map(|file| clips::load(file).unwrap().captions.swears), [SwearMode::StarBleep; 2]);
+        restyle(
+            &folder,
+            &home,
+            &Restyle {
+                swears: Some(SwearMode::StarBleep),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            [&file, &other].map(|file| clips::load(file).unwrap().captions.swears),
+            [SwearMode::StarBleep; 2]
+        );
         assert_eq!(swears_of(&folder).unwrap(), SwearMode::StarBleep);
         // Going back loses nothing: the words are as they were said.
-        restyle(&folder, &home, &Restyle { swears: Some(SwearMode::Show), ..Default::default() }).unwrap();
+        restyle(
+            &folder,
+            &home,
+            &Restyle {
+                swears: Some(SwearMode::Show),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(clips::load(&file).unwrap().words, made().words);
         assert_eq!(swears_of(&folder).unwrap(), SwearMode::Show);
     }
@@ -354,21 +556,43 @@ mod tests {
     fn a_camera_box_is_kept_in_the_clips_and_a_box_outside_the_picture_is_refused() {
         let (folder, file) = folder_with_clip("adjust-camera");
         assert_eq!(camera_of(&folder).unwrap(), None);
-        let rect = Rect { x: 10, y: 20, width: 300, height: 200 };
+        let rect = Rect {
+            x: 10,
+            y: 20,
+            width: 300,
+            height: 200,
+        };
         assert_eq!(set_camera(&folder, Some(rect)).unwrap(), None);
         assert_eq!(camera_choice(&folder), Some(CameraChoice::Box));
         assert_eq!(camera_of(&folder).unwrap(), Some((rect, true)));
         assert_eq!(clips::load(&file).unwrap().parts[0].layout, "auto");
-        let outside = Rect { x: 0, y: 0, width: 99_999, height: 10 };
-        assert_eq!(Problem::of(&set_camera(&folder, Some(outside)).unwrap_err()).code, Code::BadInput);
-        assert_eq!(set_camera(&folder, None).unwrap(), Some("full_frame_on_blur"));
+        let outside = Rect {
+            x: 0,
+            y: 0,
+            width: 99_999,
+            height: 10,
+        };
+        assert_eq!(
+            Problem::of(&set_camera(&folder, Some(outside)).unwrap_err()).code,
+            Code::BadInput
+        );
+        assert_eq!(
+            set_camera(&folder, None).unwrap(),
+            Some("full_frame_on_blur")
+        );
         assert_eq!(camera_choice(&folder), Some(CameraChoice::Blur));
     }
 
     #[test]
     fn the_layout_menu_starts_with_automatic() {
         let choices = layout_choices();
-        assert_eq!((choices[0].id.as_str(), choices[0].label.as_str()), ("auto", "Automatic"));
-        assert!(choices.iter().any(|choice| choice.id == "facecam_above_gameplay" && choice.label == "Facecam above gameplay"));
+        assert_eq!(
+            (choices[0].id.as_str(), choices[0].label.as_str()),
+            ("auto", "Automatic")
+        );
+        assert!(choices
+            .iter()
+            .any(|choice| choice.id == "facecam_above_gameplay"
+                && choice.label == "Facecam above gameplay"));
     }
 }

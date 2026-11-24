@@ -11,8 +11,25 @@ pub fn ready(app: &AppHandle, event: &Event) {
     if job.kind != JobKind::Find || job.state != JobState::Done {
         return;
     }
-    let clips = job.video_key.as_deref().and_then(|key| Library::open().ok()?.video(key).ok().flatten()).map_or(0, |video| video.clips);
+    let clips = job
+        .video_key
+        .as_deref()
+        .and_then(|key| Library::open().ok()?.video(key).ok().flatten())
+        .map_or(0, |video| video.clips);
     let title = job.title.clone().unwrap_or_default();
-    let body = format!("{clips} {} ready to look at{}", if clips == 1 { "clip is" } else { "clips are" }, if title.is_empty() { String::new() } else { format!(" from {title}") });
-    let _ = app.notification().builder().title(clipkit_engine::brand::name()).body(body).show();
+    let body = format!(
+        "{clips} {} ready to look at{}",
+        if clips == 1 { "clip is" } else { "clips are" },
+        if title.is_empty() {
+            String::new()
+        } else {
+            format!(" from {title}")
+        }
+    );
+    let _ = app
+        .notification()
+        .builder()
+        .title(clipkit_engine::brand::name())
+        .body(body)
+        .show();
 }

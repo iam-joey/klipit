@@ -45,10 +45,18 @@ fn cannot(message: impl Into<String>) -> anyhow::Error {
 /// Puts `value` at `path` in `document` (removing the place when it is `None`)
 /// and returns what was there.
 fn put(document: &mut Value, path: &str, value: Option<Value>) -> Result<Option<Value>> {
-    if OFF_LIMITS.iter().any(|place| path.strip_prefix(place).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))) {
-        return Err(cannot(format!("The place {path} in a clip file cannot be edited.")));
+    if OFF_LIMITS.iter().any(|place| {
+        path.strip_prefix(place)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }) {
+        return Err(cannot(format!(
+            "The place {path} in a clip file cannot be edited."
+        )));
     }
-    let (parent, last) = path.rsplit_once('/').filter(|_| path.starts_with('/')).ok_or_else(|| cannot(format!("\"{path}\" does not name a place in a clip file.")))?;
+    let (parent, last) = path
+        .rsplit_once('/')
+        .filter(|_| path.starts_with('/'))
+        .ok_or_else(|| cannot(format!("\"{path}\" does not name a place in a clip file.")))?;
     let last = last.replace("~1", "/").replace("~0", "~");
     let missing = || cannot(format!("There is nothing at {path} to change."));
     match document.pointer_mut(parent).ok_or_else(missing)? {
@@ -57,9 +65,17 @@ fn put(document: &mut Value, path: &str, value: Option<Value>) -> Result<Option<
             None => fields.remove(&last),
         }),
         Value::Array(items) => {
-            let slot = last.parse::<usize>().ok().and_then(|index| items.get_mut(index)).ok_or_else(missing)?;
+            let slot = last
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| items.get_mut(index))
+                .ok_or_else(missing)?;
             // An item of a list is replaced, never added or taken out; the whole list is set for that.
-            let value = value.ok_or_else(|| cannot(format!("An item of a list cannot be removed on its own: {path}.")))?;
+            let value = value.ok_or_else(|| {
+                cannot(format!(
+                    "An item of a list cannot be removed on its own: {path}."
+                ))
+            })?;
             Ok(Some(std::mem::replace(slot, value)))
         }
         _ => Err(missing()),
@@ -69,16 +85,33 @@ fn put(document: &mut Value, path: &str, value: Option<Value>) -> Result<Option<
 impl ClipFile {
     /// The file with `changes` made, in order, to the places they name; the
     /// file itself when they leave it broken is not touched.
-    fn with(&self, changes: impl Iterator<Item = (String, Option<Value>)>) -> Result<(Self, Vec<Change>)> {
+    fn with(
+        &self,
+        changes: impl Iterator<Item = (String, Option<Value>)>,
+    ) -> Result<(Self, Vec<Change>)> {
         let mut document = serde_json::to_value(self)?;
         let mut made = Vec::new();
         for (path, after) in changes {
             let before = put(&mut document, &path, after.clone())?;
-            made.push(Change { path, before, after });
+            made.push(Change {
+                path,
+                before,
+                after,
+            });
         }
-        let edited: Self = serde_json::from_value(document).map_err(|error| Problem::new(Code::BadInput, "That change does not fit what a clip file holds.").detail(error.to_string()))?;
+        let edited: Self = serde_json::from_value(document).map_err(|error| {
+            Problem::new(
+                Code::BadInput,
+                "That change does not fit what a clip file holds.",
+            )
+            .detail(error.to_string())
+        })?;
         if let Some(reason) = check::broken(&edited) {
-            return Err(Problem::new(Code::BadInput, format!("That change would break the clip: {reason}.")).into());
+            return Err(Problem::new(
+                Code::BadInput,
+                format!("That change would break the clip: {reason}."),
+            )
+            .into());
         }
         Ok((edited, made))
     }
@@ -94,8 +127,15 @@ impl ClipFile {
 
     /// Takes back the last step, giving back exactly what the file said before it.
     pub fn undo(&mut self) -> Result<Option<Step>> {
-        let Some(step) = self.steps.last().cloned() else { return Ok(None) };
-        let (mut edited, _) = self.with(step.changes.iter().rev().map(|change| (change.path.clone(), change.before.clone())))?;
+        let Some(step) = self.steps.last().cloned() else {
+            return Ok(None);
+        };
+        let (mut edited, _) = self.with(
+            step.changes
+                .iter()
+                .rev()
+                .map(|change| (change.path.clone(), change.before.clone())),
+        )?;
         edited.steps.pop();
         *self = edited;
         Ok(Some(step))
@@ -103,7 +143,11 @@ impl ClipFile {
 
     /// Makes a step that was undone again.
     fn redo(&mut self, step: Step) -> Result<()> {
-        let (mut edited, _) = self.with(step.changes.iter().map(|change| (change.path.clone(), change.after.clone())))?;
+        let (mut edited, _) = self.with(
+            step.changes
+                .iter()
+                .map(|change| (change.path.clone(), change.after.clone())),
+        )?;
         edited.steps.push(step);
         *self = edited;
         Ok(())
@@ -120,7 +164,10 @@ pub struct Session {
 
 impl Session {
     pub fn new(clip: ClipFile) -> Self {
-        Self { clip, undone: Vec::new() }
+        Self {
+            clip,
+            undone: Vec::new(),
+        }
     }
 
     /// A new change: it can no longer be followed by what was undone before it.
@@ -140,7 +187,9 @@ impl Session {
 
     /// Says whether there was anything to redo.
     pub fn redo(&mut self) -> Result<bool> {
-        let Some(step) = self.undone.last().cloned() else { return Ok(false) };
+        let Some(step) = self.undone.last().cloned() else {
+            return Ok(false);
+        };
         self.clip.redo(step)?;
         self.undone.pop();
         Ok(true)
@@ -162,10 +211,17 @@ mod tests {
     #[test]
     fn a_change_is_recorded_as_a_step_and_changes_the_clip() {
         let mut clip = made();
-        clip.edit(set("/words/0/fix", json!({"change": "text", "text": "We"}))).unwrap();
+        clip.edit(set("/words/0/fix", json!({"change": "text", "text": "We"})))
+            .unwrap();
         assert_eq!(caption(&clip.words[0]), Some("We"));
         let step = &clip.steps[0];
-        assert_eq!((step.changes[0].before.clone(), step.changes[0].after.clone()), (None, Some(json!({"change": "text", "text": "We"}))));
+        assert_eq!(
+            (
+                step.changes[0].before.clone(),
+                step.changes[0].after.clone()
+            ),
+            (None, Some(json!({"change": "text", "text": "We"})))
+        );
         // A place can be emptied again.
         clip.edit(vec![("/words/0/fix".into(), None)]).unwrap();
         assert_eq!(clip.words[0].fix, None);
@@ -213,7 +269,9 @@ mod tests {
         assert!(!session.redo().unwrap());
 
         session.undo().unwrap();
-        session.edit(set("/captions/keywords", json!(["wild"]))).unwrap();
+        session
+            .edit(set("/captions/keywords", json!(["wild"])))
+            .unwrap();
         assert!(!session.redo().unwrap());
     }
 
@@ -228,16 +286,31 @@ mod tests {
         let mut cuts = serde_json::to_value(&clip.cuts).unwrap();
         cuts.as_array_mut().unwrap().remove(0);
         let original = clip.clone();
-        clip.edit(vec![("/kept".into(), Some(kept)), ("/cuts".into(), Some(cuts))]).unwrap();
-        assert_eq!((clip.kept.len(), clip.cuts.len(), clip.steps.len()), (2, 1, 1));
+        clip.edit(vec![
+            ("/kept".into(), Some(kept)),
+            ("/cuts".into(), Some(cuts)),
+        ])
+        .unwrap();
+        assert_eq!(
+            (clip.kept.len(), clip.cuts.len(), clip.steps.len()),
+            (2, 1, 1)
+        );
         clip.undo().unwrap();
         assert_eq!(clip, original);
 
         // Changing only one of them leaves the clip broken, so it is refused whole.
-        let error = clip.edit(vec![("/cuts".into(), Some(json!([])))]).unwrap_err();
+        let error = clip
+            .edit(vec![("/cuts".into(), Some(json!([])))])
+            .unwrap_err();
         let problem = Problem::of(&error);
         assert_eq!(problem.code, Code::BadInput);
-        assert!(problem.message.contains("needs 2 cuts between them, but has 0"), "{}", problem.message);
+        assert!(
+            problem
+                .message
+                .contains("needs 2 cuts between them, but has 0"),
+            "{}",
+            problem.message
+        );
         assert_eq!(clip, original);
     }
 
@@ -273,15 +346,22 @@ mod tests {
     #[test]
     #[ignore = "needs a real clip file"]
     fn undo_on_a_real_clip_file_gives_back_the_same_bytes() {
-        let path = std::path::PathBuf::from(std::env::var("CLIPKIT_REAL_CLIP").expect("CLIPKIT_REAL_CLIP"));
+        let path = std::path::PathBuf::from(
+            std::env::var("CLIPKIT_REAL_CLIP").expect("CLIPKIT_REAL_CLIP"),
+        );
         let before = std::fs::read(&path).unwrap();
         let copy = scratch("clips-real-undo").join("clip.json");
         std::fs::write(&copy, &before).unwrap();
         let mut session = Session::new(load(&copy).unwrap());
-        session.edit(set("/words/1/fix", json!({"change": "removed"}))).unwrap();
+        session
+            .edit(set("/words/1/fix", json!({"change": "removed"})))
+            .unwrap();
         session.edit(set("/hook/highlight", json!([0]))).unwrap();
         session.edit(set("/captions/style", json!("bold"))).unwrap();
-        assert_ne!(serde_json::to_string(&session.clip).unwrap(), String::from_utf8_lossy(&before));
+        assert_ne!(
+            serde_json::to_string(&session.clip).unwrap(),
+            String::from_utf8_lossy(&before)
+        );
         while session.undo().unwrap() {}
         save(&copy, &session.clip).unwrap();
         assert_eq!(std::fs::read(&copy).unwrap(), before);

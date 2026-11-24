@@ -55,21 +55,40 @@ pub fn weights(home: &Path) -> Result<Weights> {
 /// The exclamations to look for in `language` for a content type: those every
 /// type shares, and those of `content_type` when one is given. `None` when
 /// there is no list for the language at all.
-pub fn phrases(home: &Path, language: &str, content_type: Option<&str>) -> Result<Option<Vec<String>>> {
+pub fn phrases(
+    home: &Path,
+    language: &str,
+    content_type: Option<&str>,
+) -> Result<Option<Vec<String>>> {
     let lists: WordLists = paths::setting(home, WORDS_FILE, BUILT_IN_WORDS)?;
     if let Some(wanted) = content_type {
         // A content type nobody has a list for is a typo, not a reason to quietly score without it.
-        let known: BTreeSet<&str> = lists.values().flat_map(|types| types.keys().map(String::as_str)).filter(|name| *name != SHARED).collect();
+        let known: BTreeSet<&str> = lists
+            .values()
+            .flat_map(|types| types.keys().map(String::as_str))
+            .filter(|name| *name != SHARED)
+            .collect();
         if !known.contains(wanted) {
             let names: Vec<&str> = known.into_iter().collect();
-            return Err(Problem::new(Code::BadInput, format!("There is no word list for the content type \"{wanted}\".")).fix(format!("Use one of: {}.", names.join(", "))).into());
+            return Err(Problem::new(
+                Code::BadInput,
+                format!("There is no word list for the content type \"{wanted}\"."),
+            )
+            .fix(format!("Use one of: {}.", names.join(", ")))
+            .into());
         }
     }
     let Some(types) = lists.get(language) else {
         return Ok(None);
     };
     let wanted = content_type.into_iter().chain([SHARED]);
-    Ok(Some(wanted.filter_map(|name| types.get(name)).flatten().cloned().collect()))
+    Ok(Some(
+        wanted
+            .filter_map(|name| types.get(name))
+            .flatten()
+            .cloned()
+            .collect(),
+    ))
 }
 
 #[cfg(test)]
@@ -83,16 +102,28 @@ mod tests {
         assert!(weights(&home).unwrap().jump > 0.0);
         let podcast = phrases(&home, "en", Some("podcast")).unwrap().unwrap();
         let gaming = phrases(&home, "en", Some("gaming")).unwrap().unwrap();
-        assert!(podcast.contains(&"oh my god".to_string()) && podcast.contains(&"that's crazy".to_string()));
-        assert!(gaming.contains(&"oh my god".to_string()) && gaming.contains(&"let's go".to_string()));
+        assert!(
+            podcast.contains(&"oh my god".to_string())
+                && podcast.contains(&"that's crazy".to_string())
+        );
+        assert!(
+            gaming.contains(&"oh my god".to_string()) && gaming.contains(&"let's go".to_string())
+        );
         assert!(!podcast.contains(&"let's go".to_string()));
     }
 
     #[test]
     fn a_file_in_the_home_folder_replaces_the_built_in_one() {
         let home = scratch("settings-override");
-        std::fs::write(home.join(WORDS_FILE), r#"{"en": {"all": ["yikes"], "gaming": ["pog"]}}"#).unwrap();
-        assert_eq!(phrases(&home, "en", Some("gaming")).unwrap().unwrap(), ["pog", "yikes"]);
+        std::fs::write(
+            home.join(WORDS_FILE),
+            r#"{"en": {"all": ["yikes"], "gaming": ["pog"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            phrases(&home, "en", Some("gaming")).unwrap().unwrap(),
+            ["pog", "yikes"]
+        );
         assert_eq!(phrases(&home, "en", None).unwrap().unwrap(), ["yikes"]);
     }
 
@@ -111,7 +142,11 @@ mod tests {
         std::fs::write(home.join(WEIGHTS_FILE), r#"{"jump": 1.0, "volume": 3}"#).unwrap();
         let problem = Problem::of(&weights(&home).unwrap_err());
         assert_eq!(problem.code, Code::BadInput);
-        assert!(problem.message.contains(WEIGHTS_FILE), "{}", problem.message);
+        assert!(
+            problem.message.contains(WEIGHTS_FILE),
+            "{}",
+            problem.message
+        );
         assert!(problem.detail.is_some());
     }
 }

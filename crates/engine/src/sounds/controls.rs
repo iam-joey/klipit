@@ -24,7 +24,9 @@ pub fn set_on(clip: &mut ClipFile, on: bool) -> Result<()> {
 /// Sets the one volume for all the clip's sounds: 1 is as the library labels them.
 pub fn set_volume(clip: &mut ClipFile, volume: f64) -> Result<()> {
     if !(0.0..=LOUDEST).contains(&volume) {
-        return Err(bad(format!("The sound volume must be from 0 to {LOUDEST}, where 1 is as the library labels it.")));
+        return Err(bad(format!(
+            "The sound volume must be from 0 to {LOUDEST}, where 1 is as the library labels it."
+        )));
     }
     clip.edit(vec![("/sounds/volume".into(), Some(json!(volume)))])
 }
@@ -34,13 +36,20 @@ pub fn set_volume(clip: &mut ClipFile, volume: f64) -> Result<()> {
 pub fn add(clip: &mut ClipFile, library: &Library, name: &str, seconds: f64) -> Result<SoundCue> {
     library.get(name)?;
     if !(0.0..=clip.seconds()).contains(&seconds) {
-        return Err(bad(format!("A sound can go from 0 to {:.1} seconds into this clip, not at {seconds}.", clip.seconds())));
+        return Err(bad(format!(
+            "A sound can go from 0 to {:.1} seconds into this clip, not at {seconds}.",
+            clip.seconds()
+        )));
     }
     let timeline = Timeline::new(clip);
     let cue = SoundCue::new(timeline.source_time(seconds), name, CueSource::Manual);
     let mut cues = clip.sounds.cues.clone();
     cues.push(cue.clone());
-    cues.sort_by(|a, b| starts(a, library, &timeline).unwrap_or(a.at).total_cmp(&starts(b, library, &timeline).unwrap_or(b.at)));
+    cues.sort_by(|a, b| {
+        starts(a, library, &timeline)
+            .unwrap_or(a.at)
+            .total_cmp(&starts(b, library, &timeline).unwrap_or(b.at))
+    });
     clip.edit(vec![("/sounds/cues".into(), Some(json!(cues)))])?;
     Ok(cue)
 }
@@ -49,7 +58,10 @@ pub fn add(clip: &mut ClipFile, library: &Library, name: &str, seconds: f64) -> 
 pub fn remove(clip: &mut ClipFile, number: usize) -> Result<SoundCue> {
     let count = clip.sounds.cues.len();
     if number == 0 || number > count {
-        return Err(bad(format!("This clip has {count} sound{}, so there is no sound number {number}.", if count == 1 { "" } else { "s" })));
+        return Err(bad(format!(
+            "This clip has {count} sound{}, so there is no sound number {number}.",
+            if count == 1 { "" } else { "s" }
+        )));
     }
     let mut cues = clip.sounds.cues.clone();
     let gone = cues.remove(number - 1);
@@ -82,11 +94,24 @@ mod tests {
         // 0.66 s into the clip is 11.0 s of the source video: the kept parts are 9.88-10.42 and 10.88-12.62.
         add(&mut clip, &library, "ding", 0.66).unwrap();
         add(&mut clip, &library, "pop", 0.1).unwrap();
-        assert_eq!(clip.sounds.cues.iter().map(|cue| cue.name.as_str()).collect::<Vec<_>>(), ["pop", "ding"]);
-        assert!((clip.sounds.cues[1].at - 11.0).abs() < 1e-9 && clip.sounds.cues[1].by == CueSource::Manual);
+        assert_eq!(
+            clip.sounds
+                .cues
+                .iter()
+                .map(|cue| cue.name.as_str())
+                .collect::<Vec<_>>(),
+            ["pop", "ding"]
+        );
+        assert!(
+            (clip.sounds.cues[1].at - 11.0).abs() < 1e-9
+                && clip.sounds.cues[1].by == CueSource::Manual
+        );
         assert_eq!(remove(&mut clip, 1).unwrap().name, "pop");
         assert_eq!(clip.sounds.cues.len(), 1);
         assert!(remove(&mut clip, 2).is_err() && remove(&mut clip, 0).is_err());
-        assert!(add(&mut clip, &library, "kaboom", 1.0).is_err() && add(&mut clip, &library, "pop", 99.0).is_err());
+        assert!(
+            add(&mut clip, &library, "kaboom", 1.0).is_err()
+                && add(&mut clip, &library, "pop", 99.0).is_err()
+        );
     }
 }

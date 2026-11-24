@@ -18,7 +18,13 @@ const MOST_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 /// earlier attempt is continued, not restarted, when the server allows it.
 /// `host` is the name people know the server by, for when it says no. `sha256` (as hex), when given, is what the whole
 /// file must hash to: a file that does not is thrown away and never gets its real name.
-pub fn to_file(url: &str, host: &str, dest: &Path, sha256: Option<&str>, on_progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+pub fn to_file(
+    url: &str,
+    host: &str,
+    dest: &Path,
+    sha256: Option<&str>,
+    on_progress: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
     to_file_until(url, host, dest, sha256, &Cancel::default(), on_progress)
 }
 
@@ -27,12 +33,22 @@ fn check_address(url: &str) -> Result<()> {
     if url.starts_with("https://") || is_this_computer(url) {
         return Ok(());
     }
-    Err(Problem::new(Code::BadInput, "Files are only downloaded over a secure (https) connection.").detail(url.to_string()).into())
+    Err(Problem::new(
+        Code::BadInput,
+        "Files are only downloaded over a secure (https) connection.",
+    )
+    .detail(url.to_string())
+    .into())
 }
 
 /// Is `url` a plain-http address of a server on this Mac? The whole host counts: "http://localhost.evil.com" is not this computer.
 pub(crate) fn is_this_computer(url: &str) -> bool {
-    ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|prefix| url.strip_prefix(prefix).is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/'])))
+    ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .any(|prefix| {
+            url.strip_prefix(prefix)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+        })
 }
 
 /// The SHA-256 of a file, as lowercase hex.
@@ -47,7 +63,11 @@ pub fn sha256_of(path: &Path) -> Result<String> {
         }
         hash.update(&buffer[..count]);
     }
-    Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
 /// Gives the finished `.part` file its real name, after checking it is the file that was pinned.
@@ -64,14 +84,24 @@ fn finish_checked(dest: &Path, sha256: Option<&str>) -> Result<()> {
 
 /// Like [`to_file`], and `cancel` stops it. What has arrived is kept, so downloading again carries on from there; the
 /// error is [`Code::Cancelled`].
-pub fn to_file_until(url: &str, host: &str, dest: &Path, sha256: Option<&str>, cancel: &Cancel, on_progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+pub fn to_file_until(
+    url: &str,
+    host: &str,
+    dest: &Path,
+    sha256: Option<&str>,
+    cancel: &Cancel,
+    on_progress: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
     check_address(url)?;
     if let Some(folder) = dest.parent() {
         std::fs::create_dir_all(folder)?;
     }
     let part = partial(dest);
     let have = part.metadata().map(|meta| meta.len()).unwrap_or(0);
-    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(30)).timeout_read(Duration::from_secs(120)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(30))
+        .timeout_read(Duration::from_secs(120))
+        .build();
     let mut request = agent.get(url);
     if have > 0 {
         request = request.set("Range", &format!("bytes={have}-"));
@@ -82,14 +112,31 @@ pub fn to_file_until(url: &str, host: &str, dest: &Path, sha256: Option<&str>, c
         Err(ureq::Error::Status(416, _)) if have > 0 => return finish_checked(dest, sha256),
         Err(error) => return Err(Problem::from_request(host, host, error, |_| None).into()),
     };
-    let length: u64 = response.header("Content-Length").and_then(|text| text.parse().ok()).unwrap_or(0);
+    let length: u64 = response
+        .header("Content-Length")
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(0);
     // 206 means the server is sending only the missing rest; anything else is the whole file.
     let resumed = response.status() == 206;
-    let (mut done, total) = if resumed { (have, have + length) } else { (0, length) };
+    let (mut done, total) = if resumed {
+        (have, have + length)
+    } else {
+        (0, length)
+    };
     if total > MOST_BYTES {
-        return Err(Problem::new(Code::BadInput, "That download is far bigger than anything Clipkit expects, so it was not started.").detail(format!("{total} bytes")).into());
+        return Err(Problem::new(
+            Code::BadInput,
+            "That download is far bigger than anything Clipkit expects, so it was not started.",
+        )
+        .detail(format!("{total} bytes"))
+        .into());
     }
-    let mut file = std::fs::OpenOptions::new().create(true).write(true).append(resumed).truncate(!resumed).open(&part)?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(&part)?;
     let mut reader = response.into_reader();
     let mut buffer = vec![0u8; 256 * 1024];
     let mut dropped = false;
@@ -106,7 +153,11 @@ pub fn to_file_until(url: &str, host: &str, dest: &Path, sha256: Option<&str>, c
                 if done > MOST_BYTES {
                     drop(file);
                     let _ = std::fs::remove_file(&part);
-                    return Err(Problem::new(Code::BadInput, "The download kept going past any size Clipkit expects, so it was stopped.").into());
+                    return Err(Problem::new(
+                        Code::BadInput,
+                        "The download kept going past any size Clipkit expects, so it was stopped.",
+                    )
+                    .into());
                 }
                 on_progress(done, total);
             }
@@ -119,8 +170,11 @@ pub fn to_file_until(url: &str, host: &str, dest: &Path, sha256: Option<&str>, c
     }
     file.flush()?;
     if dropped || (total > 0 && done != total) {
-        let stopped = Problem::new(Code::Interrupted, "The download stopped part-way.").fix("Start it again and it carries on from where it stopped.");
-        return Err(stopped.detail(format!("{done} of {total} bytes arrived")).into());
+        let stopped = Problem::new(Code::Interrupted, "The download stopped part-way.")
+            .fix("Start it again and it carries on from where it stopped.");
+        return Err(stopped
+            .detail(format!("{done} of {total} bytes arrived"))
+            .into());
     }
     finish_checked(dest, sha256)
 }
@@ -136,7 +190,12 @@ mod tests {
     /// The byte a request asks to carry on from, if it asks.
     fn resumes_from(request: &str) -> Option<usize> {
         let request = request.to_ascii_lowercase();
-        request.lines().find_map(|line| line.strip_prefix("range: bytes=")?.trim_end_matches('-').parse().ok())
+        request.lines().find_map(|line| {
+            line.strip_prefix("range: bytes=")?
+                .trim_end_matches('-')
+                .parse()
+                .ok()
+        })
     }
 
     /// Serves `BODY` once, from where the request asks when `ranges` is true,
@@ -145,9 +204,21 @@ mod tests {
         let (address, server) = crate::process::serve_once(move |request| {
             let from = resumes_from(request).filter(|_| ranges).unwrap_or(0);
             let rest = &BODY[from..];
-            let status = if from > 0 { "206 Partial Content" } else { "200 OK" };
-            let mut reply = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", rest.len()).into_bytes();
-            reply.extend_from_slice(if cut_short { &rest[..rest.len() / 2] } else { rest });
+            let status = if from > 0 {
+                "206 Partial Content"
+            } else {
+                "200 OK"
+            };
+            let mut reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                rest.len()
+            )
+            .into_bytes();
+            reply.extend_from_slice(if cut_short {
+                &rest[..rest.len() / 2]
+            } else {
+                rest
+            });
             reply
         });
         (format!("{address}/model.bin"), server)
@@ -158,7 +229,17 @@ mod tests {
         let dest = scratch("model-cancel").join("model.bin");
         let (url, server) = serve_once(true, false);
         let cancel = Cancel::default();
-        let stopped = Problem::of(&to_file_until(&url, "the test server", &dest, None, &cancel, &mut |_, _| cancel.cancel()).unwrap_err());
+        let stopped = Problem::of(
+            &to_file_until(
+                &url,
+                "the test server",
+                &dest,
+                None,
+                &cancel,
+                &mut |_, _| cancel.cancel(),
+            )
+            .unwrap_err(),
+        );
         server.join().unwrap();
         assert_eq!(stopped.code, Code::Cancelled);
         assert!(!dest.exists());
@@ -176,7 +257,10 @@ mod tests {
         let dest = scratch("model-whole").join("model.bin");
         let (url, server) = serve_once(true, false);
         let mut last = (0, 0);
-        to_file(&url, "the test server", &dest, None, &mut |done, total| last = (done, total)).unwrap();
+        to_file(&url, "the test server", &dest, None, &mut |done, total| {
+            last = (done, total)
+        })
+        .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), BODY);
         assert_eq!(last, (BODY.len() as u64, BODY.len() as u64));
         assert_eq!(resumes_from(&server.join().unwrap()), None);
@@ -212,11 +296,16 @@ mod tests {
     fn a_dropped_connection_keeps_the_partial_file() {
         let dest = scratch("model-dropped").join("model.bin");
         let (url, server) = serve_once(true, true);
-        let problem = Problem::of(&to_file(&url, "the test server", &dest, None, &mut |_, _| {}).unwrap_err());
+        let problem = Problem::of(
+            &to_file(&url, "the test server", &dest, None, &mut |_, _| {}).unwrap_err(),
+        );
         server.join().unwrap();
         assert_eq!(problem.code, Code::Interrupted);
         assert!(!dest.exists());
-        assert_eq!(std::fs::read(partial(&dest)).unwrap(), &BODY[..BODY.len() / 2]);
+        assert_eq!(
+            std::fs::read(partial(&dest)).unwrap(),
+            &BODY[..BODY.len() / 2]
+        );
     }
 
     #[test]
@@ -228,13 +317,32 @@ mod tests {
         };
         let dest = scratch("model-pin").join("model.bin");
         let (url, server) = serve_once(true, false);
-        let problem = Problem::of(&to_file(&url, "the test server", &dest, Some(&"0".repeat(64)), &mut |_, _| {}).unwrap_err());
+        let problem = Problem::of(
+            &to_file(
+                &url,
+                "the test server",
+                &dest,
+                Some(&"0".repeat(64)),
+                &mut |_, _| {},
+            )
+            .unwrap_err(),
+        );
         server.join().unwrap();
         assert_eq!(problem.code, Code::BadFile);
-        assert!(!dest.exists() && !partial(&dest).exists(), "a tampered file must leave nothing behind");
+        assert!(
+            !dest.exists() && !partial(&dest).exists(),
+            "a tampered file must leave nothing behind"
+        );
 
         let (url, server) = serve_once(true, false);
-        to_file(&url, "the test server", &dest, Some(&right.to_uppercase()), &mut |_, _| {}).unwrap();
+        to_file(
+            &url,
+            "the test server",
+            &dest,
+            Some(&right.to_uppercase()),
+            &mut |_, _| {},
+        )
+        .unwrap();
         server.join().unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), BODY);
     }
@@ -242,7 +350,13 @@ mod tests {
     #[test]
     fn only_https_or_this_mac_is_ever_asked_for_a_file() {
         let dest = scratch("model-http").join("model.bin");
-        for url in ["http://example.com/model.bin", "ftp://example.com/m", "file:///etc/passwd", "http://127.0.0.1.evil.com/m", "http://localhost.evil.com/m"] {
+        for url in [
+            "http://example.com/model.bin",
+            "ftp://example.com/m",
+            "file:///etc/passwd",
+            "http://127.0.0.1.evil.com/m",
+            "http://localhost.evil.com/m",
+        ] {
             let problem = Problem::of(&to_file(url, "x", &dest, None, &mut |_, _| {}).unwrap_err());
             assert_eq!(problem.code, Code::BadInput, "{url}");
         }

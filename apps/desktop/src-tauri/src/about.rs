@@ -21,7 +21,10 @@ pub struct About {
 
 #[tauri::command]
 pub fn about(app: AppHandle) -> About {
-    About { name: clipkit_engine::brand::name(), version: version(&app) }
+    About {
+        name: clipkit_engine::brand::name(),
+        version: version(&app),
+    }
 }
 
 /// What is inside the app and under which licence.
@@ -42,15 +45,23 @@ fn version(app: &AppHandle) -> String {
 #[tauri::command]
 pub async fn stats_text(app: AppHandle) -> Result<String, Problem> {
     let version = version(&app);
-    tauri::async_runtime::spawn_blocking(move || stats::report(&version)).await.map_err(|error| unexpected("Could not read the stats.", error))
+    tauri::async_runtime::spawn_blocking(move || stats::report(&version))
+        .await
+        .map_err(|error| unexpected("Could not read the stats.", error))
 }
 
 /// Puts text on the Mac's clipboard (the window's own clipboard needs permissions that a button press should not).
 #[tauri::command]
 pub async fn copy_text(text: String) -> Result<(), Problem> {
     tauri::async_runtime::spawn_blocking(move || {
-        let copied = process::run(&mut Command::new("/usr/bin/pbcopy"), Some(&text), Duration::from_secs(5));
-        copied.map(drop).map_err(|error| unexpected("Could not copy that.", error))
+        let copied = process::run(
+            &mut Command::new("/usr/bin/pbcopy"),
+            Some(&text),
+            Duration::from_secs(5),
+        );
+        copied
+            .map(drop)
+            .map_err(|error| unexpected("Could not copy that.", error))
     })
     .await
     .map_err(|error| unexpected("Could not copy that.", error))?
@@ -76,5 +87,7 @@ pub fn check_for_update(app: AppHandle) -> Status {
 /// Installs the downloaded update and starts the app again.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), Problem> {
-    tauri::async_runtime::spawn_blocking(move || updates::install_and_restart(&app)).await.map_err(|error| unexpected("Could not install the update.", error))?
+    tauri::async_runtime::spawn_blocking(move || updates::install_and_restart(&app))
+        .await
+        .map_err(|error| unexpected("Could not install the update.", error))?
 }

@@ -28,10 +28,12 @@ pub fn run() {
             // The folders the app keeps its files in: settings, speech models, each video's work folder.
             clipkit_engine::paths::ensure_folders()?;
             // The window may show a preview or a picture from any video's work folder, and nothing else of the disk.
-            app.asset_protocol_scope().allow_directory(clipkit_engine::paths::videos_dir(), true)?;
+            app.asset_protocol_scope()
+                .allow_directory(clipkit_engine::paths::videos_dir(), true)?;
             // The runner takes up again whatever was running when the app was last closed.
             let handle = app.handle().clone();
-            let stats = clipkit_engine::stats::Collector::new(&app.package_info().version.to_string());
+            let stats =
+                clipkit_engine::stats::Collector::new(&app.package_info().version.to_string());
             app.manage(clipkit_engine::runner::Runner::start(move |event| {
                 events::send(&handle, &event);
                 notify::ready(&handle, &event);

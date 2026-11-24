@@ -30,7 +30,12 @@ pub struct Colour {
 impl Colour {
     /// What an untagged high-definition picture is taken to be.
     fn standard() -> Self {
-        Self { space: "bt709".into(), primaries: "bt709".into(), transfer: "bt709".into(), range: "tv".into() }
+        Self {
+            space: "bt709".into(),
+            primaries: "bt709".into(),
+            transfer: "bt709".into(),
+            range: "tv".into(),
+        }
     }
 }
 
@@ -61,8 +66,15 @@ impl Picture {
 }
 
 fn unreadable(file: &Path, detail: &str) -> Problem {
-    let name = file.file_name().unwrap_or(file.as_os_str()).to_string_lossy();
-    Problem::new(Code::BadFile, format!("\"{name}\" is not a video Clipkit can read.")).detail(detail)
+    let name = file
+        .file_name()
+        .unwrap_or(file.as_os_str())
+        .to_string_lossy();
+    Problem::new(
+        Code::BadFile,
+        format!("\"{name}\" is not a video Clipkit can read."),
+    )
+    .detail(detail)
 }
 
 /// "30000/1001" -> (30000, 1001)
@@ -75,16 +87,39 @@ pub(super) fn fraction(text: &str) -> Option<(u32, u32)> {
 /// Reads the details of the picture in `file`.
 pub fn probe(file: &Path, source_start: f64) -> Result<Picture> {
     let mut command = Command::new(tool("ffprobe")?);
-    command.args(OPEN_ONLY).args(["-v", "error", "-select_streams", "v:0", "-print_format", "json", "-show_streams"]).arg(file);
+    command
+        .args(OPEN_ONLY)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-print_format",
+            "json",
+            "-show_streams",
+        ])
+        .arg(file);
     let out = run(&mut command, None, Duration::from_secs(60))?;
     if !out.success {
         return Err(unreadable(file, out.last_error_line()).into());
     }
-    let json: Value = serde_json::from_str(&out.stdout).map_err(|error| unreadable(file, &error.to_string()))?;
-    let stream = json["streams"].get(0).ok_or_else(|| unreadable(file, "it has no picture"))?;
-    let text = |name: &str| stream[name].as_str().filter(|text| *text != "unknown").map(str::to_string);
+    let json: Value =
+        serde_json::from_str(&out.stdout).map_err(|error| unreadable(file, &error.to_string()))?;
+    let stream = json["streams"]
+        .get(0)
+        .ok_or_else(|| unreadable(file, "it has no picture"))?;
+    let text = |name: &str| {
+        stream[name]
+            .as_str()
+            .filter(|text| *text != "unknown")
+            .map(str::to_string)
+    };
     let number = |name: &str| text(name).and_then(|text| text.parse::<f64>().ok());
-    let fps = text("avg_frame_rate").as_deref().and_then(fraction).or_else(|| text("r_frame_rate").as_deref().and_then(fraction)).ok_or_else(|| unreadable(file, "its frame rate is not known"))?;
+    let fps = text("avg_frame_rate")
+        .as_deref()
+        .and_then(fraction)
+        .or_else(|| text("r_frame_rate").as_deref().and_then(fraction))
+        .ok_or_else(|| unreadable(file, "its frame rate is not known"))?;
     let standard = Colour::standard();
     Ok(Picture {
         file: file.to_path_buf(),
@@ -123,7 +158,12 @@ pub fn frame_spans(clip: &ClipFile, picture: &Picture) -> Vec<FrameSpan> {
         let count = up_to - frames_so_far;
         frames_so_far = up_to;
         if count > 0 {
-            spans.push(FrameSpan { first: ((span.start - picture.source_start - picture.first_frame_at) * fps).round() as i64, count, from: span.start });
+            spans.push(FrameSpan {
+                first: ((span.start - picture.source_start - picture.first_frame_at) * fps).round()
+                    as i64,
+                count,
+                from: span.start,
+            });
         }
     }
     spans
@@ -137,7 +177,10 @@ pub fn aligned(clip: &ClipFile, picture: &Picture) -> ClipFile {
         .iter()
         .map(|span| {
             let start = picture.source_start + picture.first_frame_at + span.first as f64 / fps;
-            Span { start, end: start + span.count as f64 / fps }
+            Span {
+                start,
+                end: start + span.count as f64 / fps,
+            }
         })
         .collect();
     moved
@@ -154,7 +197,15 @@ mod tests {
     use crate::clips::tests::made;
 
     fn picture(fps: (u32, u32), source_start: f64) -> Picture {
-        Picture { file: "x.mp4".into(), source_start, width: 1920, height: 1080, fps, first_frame_at: 0.0, colour: Colour::standard() }
+        Picture {
+            file: "x.mp4".into(),
+            source_start,
+            width: 1920,
+            height: 1080,
+            fps,
+            first_frame_at: 0.0,
+            colour: Colour::standard(),
+        }
     }
 
     #[test]
@@ -170,9 +221,15 @@ mod tests {
         let picture = picture((25, 1), 9.0);
         let spans = frame_spans(&clip, &picture);
         // Kept: 9.88-10.42, 10.88-12.62, 14.88-16.12 = 0.54, 1.74, 1.24 seconds; 40 ms a frame.
-        assert_eq!(spans.iter().map(|span| span.first).collect::<Vec<_>>(), [22, 47, 147]);
+        assert_eq!(
+            spans.iter().map(|span| span.first).collect::<Vec<_>>(),
+            [22, 47, 147]
+        );
         let total = total_frames(&spans);
-        assert!((total as f64 / 25.0 - clip.seconds()).abs() <= 0.02 + 1e-9, "{total}");
+        assert!(
+            (total as f64 / 25.0 - clip.seconds()).abs() <= 0.02 + 1e-9,
+            "{total}"
+        );
         let moved = aligned(&clip, &picture);
         assert_eq!(moved.kept.len(), 3);
         for (before, after) in clip.kept.iter().zip(&moved.kept) {
@@ -188,6 +245,9 @@ mod tests {
         }
         let (listener, playlist) = crate::intake::media::hostile_playlist("source-playlist");
         assert!(probe(&playlist, 0.0).is_err());
-        assert!(listener.accept().is_err(), "ffprobe followed the playlist to the network");
+        assert!(
+            listener.accept().is_err(),
+            "ffprobe followed the playlist to the network"
+        );
     }
 }

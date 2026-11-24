@@ -27,7 +27,9 @@ pub fn start(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(500));
-        let Some(window) = app.get_webview_window("main") else { continue };
+        let Some(window) = app.get_webview_window("main") else {
+            continue;
+        };
         let script = folder.join("do.js");
         if let Ok(code) = std::fs::read_to_string(&script) {
             let _ = std::fs::remove_file(&script);

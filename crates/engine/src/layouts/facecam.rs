@@ -69,10 +69,14 @@ impl Stills {
         for look in looks.grey.chunks_exact(w * h) {
             for y in 1..h - 1 {
                 for x in 1..w - 1 {
-                    if (i32::from(look[y * w + x + 1]) - i32::from(look[y * w + x - 1])).abs() > edge {
+                    if (i32::from(look[y * w + x + 1]) - i32::from(look[y * w + x - 1])).abs()
+                        > edge
+                    {
                         vertical[y * w + x] += 1.0;
                     }
-                    if (i32::from(look[(y + 1) * w + x]) - i32::from(look[(y - 1) * w + x])).abs() > edge {
+                    if (i32::from(look[(y + 1) * w + x]) - i32::from(look[(y - 1) * w + x])).abs()
+                        > edge
+                    {
                         horizontal[y * w + x] += 1.0;
                     }
                 }
@@ -91,16 +95,24 @@ impl Stills {
                 along[y * (w + 1) + x + 1] = along[y * (w + 1) + x] + horizontal[y * w + x];
             }
         }
-        Self { width: w, down, along, vertical, horizontal }
+        Self {
+            width: w,
+            down,
+            along,
+            vertical,
+            horizontal,
+        }
     }
 
     /// The average share of a vertical edge on column `x` from row `y0` to `y1`.
     fn column(&self, x: usize, y0: usize, y1: usize) -> f64 {
-        f64::from(self.down[y1 * self.width + x] - self.down[y0 * self.width + x]) / (y1 - y0) as f64
+        f64::from(self.down[y1 * self.width + x] - self.down[y0 * self.width + x])
+            / (y1 - y0) as f64
     }
 
     fn row(&self, y: usize, x0: usize, x1: usize) -> f64 {
-        f64::from(self.along[y * (self.width + 1) + x1] - self.along[y * (self.width + 1) + x0]) / (x1 - x0) as f64
+        f64::from(self.along[y * (self.width + 1) + x1] - self.along[y * (self.width + 1) + x0])
+            / (x1 - x0) as f64
     }
 }
 
@@ -110,7 +122,11 @@ fn spread(values: &[f32], width: usize, height: usize, sideways: bool) -> Vec<f3
     for y in 0..height {
         for x in 0..width {
             let at = y * width + x;
-            let (before, after) = if sideways { (x > 0, x + 1 < width) } else { (y > 0, y + 1 < height) };
+            let (before, after) = if sideways {
+                (x > 0, x + 1 < width)
+            } else {
+                (y > 0, y + 1 < height)
+            };
             let step = if sideways { 1 } else { width };
             if before {
                 out[at] = out[at].max(values[at - step]);
@@ -132,7 +148,12 @@ struct Person {
     share: f64,
 }
 
-fn people(samples: &[&Sample], scale: f64, source_height: f64, rules: &settings::Facecam) -> Vec<Person> {
+fn people(
+    samples: &[&Sample],
+    scale: f64,
+    source_height: f64,
+    rules: &settings::Facecam,
+) -> Vec<Person> {
     let mut groups: Vec<Vec<(usize, [f64; 4])>> = Vec::new();
     for (index, sample) in samples.iter().enumerate() {
         for face in &sample.faces {
@@ -140,7 +161,15 @@ fn people(samples: &[&Sample], scale: f64, source_height: f64, rules: &settings:
                 continue;
             }
             let (cx, cy) = face.centre();
-            let seen = (index, [cx * scale, cy * scale, f64::from(face.width) * scale, f64::from(face.height) * scale]);
+            let seen = (
+                index,
+                [
+                    cx * scale,
+                    cy * scale,
+                    f64::from(face.width) * scale,
+                    f64::from(face.height) * scale,
+                ],
+            );
             match groups.iter_mut().find(|group| {
                 let m = middle(group);
                 (m[0] - seen.1[0]).abs() < 0.8 * m[3] && (m[1] - seen.1[1]).abs() < 0.8 * m[3]
@@ -156,7 +185,13 @@ fn people(samples: &[&Sample], scale: f64, source_height: f64, rules: &settings:
             let m = middle(group);
             let mut looks: Vec<usize> = group.iter().map(|(index, _)| *index).collect();
             looks.dedup();
-            Person { x: m[0], y: m[1], width: m[2], height: m[3], share: looks.len() as f64 / samples.len().max(1) as f64 }
+            Person {
+                x: m[0],
+                y: m[1],
+                width: m[2],
+                height: m[3],
+                share: looks.len() as f64 / samples.len().max(1) as f64,
+            }
         })
         .filter(|person| person.share >= rules.least_face_share)
         .collect();
@@ -166,17 +201,33 @@ fn people(samples: &[&Sample], scale: f64, source_height: f64, rules: &settings:
 
 /// The middle (median) of each of centre x, centre y, width, height over a group of faces.
 fn middle(group: &[(usize, [f64; 4])]) -> [f64; 4] {
-    std::array::from_fn(|slot| median(&mut group.iter().map(|(_, face)| face[slot]).collect::<Vec<f64>>()))
+    std::array::from_fn(|slot| {
+        median(
+            &mut group
+                .iter()
+                .map(|(_, face)| face[slot])
+                .collect::<Vec<f64>>(),
+        )
+    })
 }
 
 /// The best of the averages of `at` over a few stretches around `centre`: each is `shift` face sizes off it and
 /// `half` face sizes to each side.
-fn shifted(at: impl Fn(usize) -> f64, centre: f64, size: f64, limit: usize, shifts: &[(f64, f64)]) -> f64 {
+fn shifted(
+    at: impl Fn(usize) -> f64,
+    centre: f64,
+    size: f64,
+    limit: usize,
+    shifts: &[(f64, f64)],
+) -> f64 {
     shifts
         .iter()
         .filter_map(|&(shift, half)| {
             let middle = centre + shift * size;
-            let (from, to) = ((middle - size * half).max(0.0) as usize, ((middle + size * half) as usize).min(limit));
+            let (from, to) = (
+                (middle - size * half).max(0.0) as usize,
+                ((middle + size * half) as usize).min(limit),
+            );
             (to > from).then(|| (from..to).map(&at).sum::<f64>() / (to - from) as f64)
         })
         .fold(0.0, f64::max)
@@ -202,7 +253,13 @@ fn peaks(line: &[f64], from: usize, to: usize, least: f64) -> Vec<usize> {
 
 /// The camera in `looks`, or `None` when there is no rectangle that fits. `samples` are the faces seen
 /// through the clip, in pixels of a source `source_width` x `source_height`.
-pub fn find(looks: &Looks, samples: &[&Sample], source_width: u32, source_height: u32, rules: &settings::Facecam) -> Option<Found> {
+pub fn find(
+    looks: &Looks,
+    samples: &[&Sample],
+    source_width: u32,
+    source_height: u32,
+    rules: &settings::Facecam,
+) -> Option<Found> {
     if looks.count() < 3 || looks.width < 16 || looks.height < 16 {
         return None;
     }
@@ -215,13 +272,40 @@ pub fn find(looks: &Looks, samples: &[&Sample], source_width: u32, source_height
         // Lines are looked for where they run past the face, and also past where the face is not: a camera is
         // wider than a face, and what is under it at one spot may not make an edge.
         let near = |shifts: &[(f64, f64)]| -> (Vec<f64>, Vec<f64>) {
-            let across = (0..w).map(|x| shifted(|y| f64::from(stills.vertical[y * w + x]), person.y, person.height, h, shifts)).collect();
-            let down = (0..h).map(|y| shifted(|x| f64::from(stills.horizontal[y * w + x]), person.x, person.width, w, shifts)).collect();
+            let across = (0..w)
+                .map(|x| {
+                    shifted(
+                        |y| f64::from(stills.vertical[y * w + x]),
+                        person.y,
+                        person.height,
+                        h,
+                        shifts,
+                    )
+                })
+                .collect();
+            let down = (0..h)
+                .map(|y| {
+                    shifted(
+                        |x| f64::from(stills.horizontal[y * w + x]),
+                        person.x,
+                        person.width,
+                        w,
+                        shifts,
+                    )
+                })
+                .collect();
             (across, down)
         };
-        let (narrow, wide, broad) = (near(&[(0.0, 0.35)]), near(&[(-1.2, 0.35), (-0.6, 0.35), (0.6, 0.35), (1.2, 0.35)]), near(&[(0.0, 3.0)]));
+        let (narrow, wide, broad) = (
+            near(&[(0.0, 0.35)]),
+            near(&[(-1.2, 0.35), (-0.6, 0.35), (0.6, 0.35), (1.2, 0.35)]),
+            near(&[(0.0, 3.0)]),
+        );
         let lines = |profiles: [&[f64]; 3], from: usize, to: usize| -> Vec<usize> {
-            let mut both: Vec<usize> = profiles.iter().flat_map(|profile| peaks(profile, from, to, rules.line)).collect();
+            let mut both: Vec<usize> = profiles
+                .iter()
+                .flat_map(|profile| peaks(profile, from, to, rules.line))
+                .collect();
             both.sort_unstable();
             both.dedup();
             both
@@ -230,10 +314,38 @@ pub fn find(looks: &Looks, samples: &[&Sample], source_width: u32, source_height
             lines.push(edge);
             lines
         };
-        let lefts = with_edge(lines([&narrow.0, &wide.0, &broad.0], 0, (person.x - half_w).max(0.0) as usize), 0);
-        let rights = with_edge(lines([&narrow.0, &wide.0, &broad.0], (person.x + half_w) as usize + 1, w), w - 1);
-        let tops = with_edge(lines([&narrow.1, &wide.1, &broad.1], 0, (person.y - half_h).max(0.0) as usize), 0);
-        let bottoms = with_edge(lines([&narrow.1, &wide.1, &broad.1], (person.y + half_h) as usize + 1, h), h - 1);
+        let lefts = with_edge(
+            lines(
+                [&narrow.0, &wide.0, &broad.0],
+                0,
+                (person.x - half_w).max(0.0) as usize,
+            ),
+            0,
+        );
+        let rights = with_edge(
+            lines(
+                [&narrow.0, &wide.0, &broad.0],
+                (person.x + half_w) as usize + 1,
+                w,
+            ),
+            w - 1,
+        );
+        let tops = with_edge(
+            lines(
+                [&narrow.1, &wide.1, &broad.1],
+                0,
+                (person.y - half_h).max(0.0) as usize,
+            ),
+            0,
+        );
+        let bottoms = with_edge(
+            lines(
+                [&narrow.1, &wide.1, &broad.1],
+                (person.y + half_h) as usize + 1,
+                h,
+            ),
+            h - 1,
+        );
         for &x0 in &lefts {
             for &x1 in &rights {
                 for &y0 in &tops {
@@ -244,10 +356,15 @@ pub fn find(looks: &Looks, samples: &[&Sample], source_width: u32, source_height
                         let (box_w, box_h) = ((x1 - x0) as f64, (y1 - y0) as f64);
                         let area = box_w * box_h / (w * h) as f64;
                         let shape = box_w / box_h;
-                        if area < rules.smallest || area > rules.largest || shape < rules.narrowest || shape > rules.widest {
+                        if area < rules.smallest
+                            || area > rules.largest
+                            || shape < rules.narrowest
+                            || shape > rules.widest
+                        {
                             continue;
                         }
-                        let side = |on_edge: bool, support: f64| if on_edge { 1.0 } else { support };
+                        let side =
+                            |on_edge: bool, support: f64| if on_edge { 1.0 } else { support };
                         let weakest = side(x0 <= 1, stills.column(x0, y0, y1))
                             .min(side(x1 >= w - 2, stills.column(x1, y0, y1)))
                             .min(side(y0 <= 1, stills.row(y0, x0, x1)))
@@ -258,8 +375,20 @@ pub fn find(looks: &Looks, samples: &[&Sample], source_width: u32, source_height
                         let score = weakest * person.share;
                         if best.as_ref().map_or(true, |(top, _)| score > *top) {
                             let back = 1.0 / scale;
-                            let rect = Rect { x: (x0 as f64 * back).round() as u32, y: (y0 as f64 * back).round() as u32, width: (box_w * back).round() as u32, height: (box_h * back).round() as u32 };
-                            best = Some((score, Found { rect, support: weakest, face_share: person.share }));
+                            let rect = Rect {
+                                x: (x0 as f64 * back).round() as u32,
+                                y: (y0 as f64 * back).round() as u32,
+                                width: (box_w * back).round() as u32,
+                                height: (box_h * back).round() as u32,
+                            };
+                            best = Some((
+                                score,
+                                Found {
+                                    rect,
+                                    support: weakest,
+                                    face_share: person.share,
+                                },
+                            ));
                         }
                     }
                 }
@@ -283,18 +412,46 @@ struct Saved {
 
 /// The camera of the clip that runs from `from` to `to`, searched for now or read from where it was saved. The
 /// faces are those in the clip's `scan`.
-pub fn find_in_clip(folder: &Path, manifest: &Manifest, name: &str, (from, to): (f64, f64), height: u32, scan: &Scan, settings: &Settings) -> Result<Option<Found>> {
+pub fn find_in_clip(
+    folder: &Path,
+    manifest: &Manifest,
+    name: &str,
+    (from, to): (f64, f64),
+    height: u32,
+    scan: &Scan,
+    settings: &Settings,
+) -> Result<Option<Found>> {
     let part = part_for(folder, manifest, from, to, height)?;
     // The faces are the scan's, which is saved with what it was made from.
     let (faces, print) = (fingerprint(&scan.key), fingerprint(&settings.facecam));
-    let saved_at = folder.join(super::scan::SCANS_FOLDER).join(format!("{name}.facecam.json"));
-    let now = Saved { version: VERSION, file: part.name.clone(), from, to, settings: print, faces, found: None };
-    if let Some(saved) = paths::read_json::<Saved>(&saved_at).filter(|saved| Saved { found: None, ..saved.clone() } == now) {
+    let saved_at = folder
+        .join(super::scan::SCANS_FOLDER)
+        .join(format!("{name}.facecam.json"));
+    let now = Saved {
+        version: VERSION,
+        file: part.name.clone(),
+        from,
+        to,
+        settings: print,
+        faces,
+        found: None,
+    };
+    if let Some(saved) = paths::read_json::<Saved>(&saved_at).filter(|saved| {
+        Saved {
+            found: None,
+            ..saved.clone()
+        } == now
+    }) {
         return Ok(saved.found);
     }
     let rules = &settings.facecam;
     let (width, height) = even_grid(rules.width, scan.width, scan.height);
-    let mut command = ffmpeg(&part, to - from, &format!("fps={},scale={width}:{height}:flags=area", rules.sample_fps), "gray")?;
+    let mut command = ffmpeg(
+        &part,
+        to - from,
+        &format!("fps={},scale={width}:{height}:flags=area", rules.sample_fps),
+        "gray",
+    )?;
     let mut grey = Vec::new();
     let out = stream_chunks(&mut command, width * height, SCAN_TIME, |chunk| {
         grey.extend_from_slice(chunk);
@@ -304,7 +461,17 @@ pub fn find_in_clip(folder: &Path, manifest: &Manifest, name: &str, (from, to): 
         return Err(bad_picture(&out));
     }
     let samples: Vec<&Sample> = scan.samples_between(from, to).collect();
-    let found = find(&Looks { width, height, grey }, &samples, scan.width, scan.height, rules);
+    let found = find(
+        &Looks {
+            width,
+            height,
+            grey,
+        },
+        &samples,
+        scan.width,
+        scan.height,
+        rules,
+    );
     paths::write_atomic(&saved_at, &serde_json::to_string(&Saved { found, ..now })?)?;
     Ok(found)
 }
@@ -331,29 +498,51 @@ mod tests {
             let levels: Vec<u8> = (0..16 * 16).map(|_| (next() % 256) as u8).collect();
             for y in 0..H {
                 for x in 0..W {
-                    let mut value = levels[((y + shift_y) / 16 % 16) * 16 + (x + shift_x) / 16 % 16];
+                    let mut value =
+                        levels[((y + shift_y) / 16 % 16) * 16 + (x + shift_x) / 16 % 16];
                     if let Some((cx, cy, cw, ch)) = camera {
                         if x >= cx && x < cx + cw && y >= cy && y < cy + ch {
-                            value = if (x - cx).abs_diff(cw / 2) < 6 && (y - cy).abs_diff(ch / 2) < 8 { 200 } else { 120 };
+                            value =
+                                if (x - cx).abs_diff(cw / 2) < 6 && (y - cy).abs_diff(ch / 2) < 8 {
+                                    200
+                                } else {
+                                    120
+                                };
                         }
                     }
                     grey.push(value);
                 }
             }
         }
-        Looks { width: W, height: H, grey }
+        Looks {
+            width: W,
+            height: H,
+            grey,
+        }
     }
 
     fn rules() -> settings::Facecam {
-        Settings::load(&crate::process::scratch("facecam-rules")).unwrap().facecam
+        Settings::load(&crate::process::scratch("facecam-rules"))
+            .unwrap()
+            .facecam
     }
 
     /// Faces seen in the middle of (x, y, w, h), in a source ten times the size of the looks.
     fn faces(of: Option<(usize, usize, usize, usize)>, count: usize) -> Vec<Sample> {
         (0..count)
             .map(|index| {
-                let faces = of.map(|(x, y, w, h)| Face { x: ((x + w / 2 - 6) * 10) as f32, y: ((y + h / 2 - 8) * 10) as f32, width: 120.0, height: 160.0, score: 0.9, mouth: None });
-                Sample { t: index as f64, faces: faces.into_iter().collect() }
+                let faces = of.map(|(x, y, w, h)| Face {
+                    x: ((x + w / 2 - 6) * 10) as f32,
+                    y: ((y + h / 2 - 8) * 10) as f32,
+                    width: 120.0,
+                    height: 160.0,
+                    score: 0.9,
+                    mouth: None,
+                });
+                Sample {
+                    t: index as f64,
+                    faces: faces.into_iter().collect(),
+                }
             })
             .collect()
     }
@@ -364,7 +553,12 @@ mod tests {
         let samples = faces(Some(camera), 30);
         let refs: Vec<&Sample> = samples.iter().collect();
         let found = find(&looks(30, Some(camera)), &refs, 1920, 1080, &rules()).expect("a camera");
-        let (x, y, w, h) = (found.rect.x as i64, found.rect.y as i64, found.rect.width as i64, found.rect.height as i64);
+        let (x, y, w, h) = (
+            found.rect.x as i64,
+            found.rect.y as i64,
+            found.rect.width as i64,
+            found.rect.height as i64,
+        );
         for (got, want) in [(x, 0), (y, 400), (w, 560), (h, 320)] {
             assert!((got - want).abs() <= 30, "{found:?}");
         }
@@ -384,13 +578,19 @@ mod tests {
         let camera = (0, 40, 56, 32);
         let none = faces(None, 30);
         let refs: Vec<&Sample> = none.iter().collect();
-        assert_eq!(find(&looks(30, Some(camera)), &refs, 1920, 1080, &rules()), None);
+        assert_eq!(
+            find(&looks(30, Some(camera)), &refs, 1920, 1080, &rules()),
+            None
+        );
         let mut sometimes = faces(Some(camera), 30);
         for sample in sometimes.iter_mut().skip(8) {
             sample.faces.clear();
         }
         let refs: Vec<&Sample> = sometimes.iter().collect();
-        assert_eq!(find(&looks(30, Some(camera)), &refs, 1920, 1080, &rules()), None);
+        assert_eq!(
+            find(&looks(30, Some(camera)), &refs, 1920, 1080, &rules()),
+            None
+        );
     }
 
     #[test]

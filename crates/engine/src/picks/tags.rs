@@ -69,7 +69,10 @@ const MOST_PUNCHLINES: usize = 3;
 /// A word as the captions compare it: lower case letters, digits and `%`, nothing else.
 /// The caption library matches keywords with the same rule.
 pub fn norm(text: &str) -> String {
-    text.chars().filter(|letter| letter.is_alphanumeric() || *letter == '%').flat_map(char::to_lowercase).collect()
+    text.chars()
+        .filter(|letter| letter.is_alphanumeric() || *letter == '%')
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// The words of `text` as [`norm`] writes them; a piece with no letter or digit in it is left out.
@@ -82,22 +85,51 @@ fn find_run(words: &[String], wanted: &[String]) -> Option<usize> {
     if wanted.is_empty() {
         return None;
     }
-    words.windows(wanted.len()).position(|window| window == wanted)
+    words
+        .windows(wanted.len())
+        .position(|window| window == wanted)
 }
 
 /// The words of the clip made of sentences `first` to `last` (numbered from 1) to highlight, each as
 /// it is said in its sentence, lower case, once. Only words that are in the sentence they were named for count.
-pub fn keywords_in(lines: &[LineKeywords], first: usize, last: usize, sentences: &[Sentence]) -> Vec<String> {
+pub fn keywords_in(
+    lines: &[LineKeywords],
+    first: usize,
+    last: usize,
+    sentences: &[Sentence],
+) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for line in lines.iter().filter(|line| (first..=last).contains(&line.sentence)) {
-        let Some(sentence) = sentences.get(line.sentence - 1) else { continue };
-        let said: Vec<(String, &str)> = sentence.text.split_whitespace().map(|piece| (norm(piece), piece)).collect();
+    for line in lines
+        .iter()
+        .filter(|line| (first..=last).contains(&line.sentence))
+    {
+        let Some(sentence) = sentences.get(line.sentence - 1) else {
+            continue;
+        };
+        let said: Vec<(String, &str)> = sentence
+            .text
+            .split_whitespace()
+            .map(|piece| (norm(piece), piece))
+            .collect();
         // A phrase is taken as the words it is made of.
-        for wanted in tokens(line.words.iter().flat_map(|phrase| phrase.split_whitespace())).into_iter().take(KEYWORDS_PER_SENTENCE) {
-            let Some((_, piece)) = said.iter().find(|(piece, _)| *piece == wanted) else { continue };
+        for wanted in tokens(
+            line.words
+                .iter()
+                .flat_map(|phrase| phrase.split_whitespace()),
+        )
+        .into_iter()
+        .take(KEYWORDS_PER_SENTENCE)
+        {
+            let Some((_, piece)) = said.iter().find(|(piece, _)| *piece == wanted) else {
+                continue;
+            };
             if seen.insert(wanted) {
-                found.push(piece.trim_matches(|letter: char| !letter.is_alphanumeric() && letter != '%').to_lowercase());
+                found.push(
+                    piece
+                        .trim_matches(|letter: char| !letter.is_alphanumeric() && letter != '%')
+                        .to_lowercase(),
+                );
             }
         }
     }
@@ -107,12 +139,25 @@ pub fn keywords_in(lines: &[LineKeywords], first: usize, last: usize, sentences:
 /// The punchlines among `tags` whose words really are said, one after another, in `words` (the words
 /// of the clip), with the time they are said, at most three.
 pub fn punchlines_in(tags: &[Tag], words: &[Word]) -> Vec<Punchline> {
-    let (spoken, indexes): (Vec<String>, Vec<usize>) = words.iter().enumerate().map(|(index, word)| (norm(&word.text), index)).filter(|(piece, _)| !piece.is_empty()).unzip();
+    let (spoken, indexes): (Vec<String>, Vec<usize>) = words
+        .iter()
+        .enumerate()
+        .map(|(index, word)| (norm(&word.text), index))
+        .filter(|(piece, _)| !piece.is_empty())
+        .unzip();
     let found = tags.iter().filter_map(|tag| {
         let wanted = tokens(tag.words.split_whitespace());
         let start = find_run(&spoken, &wanted)?;
-        let (first, last) = (&words[indexes[start]], &words[indexes[start + wanted.len() - 1]]);
-        Some(Punchline { kind: tag.kind, words: tag.words.trim().to_string(), start: first.start, end: last.end })
+        let (first, last) = (
+            &words[indexes[start]],
+            &words[indexes[start + wanted.len() - 1]],
+        );
+        Some(Punchline {
+            kind: tag.kind,
+            words: tag.words.trim().to_string(),
+            start: first.start,
+            end: last.end,
+        })
     });
     found.take(MOST_PUNCHLINES).collect()
 }
@@ -122,11 +167,22 @@ mod tests {
     use super::*;
 
     fn sentence(text: &str) -> Sentence {
-        Sentence { text: text.into(), start: 0.0, end: 1.0, first_word: 0, word_count: 1 }
+        Sentence {
+            text: text.into(),
+            start: 0.0,
+            end: 1.0,
+            first_word: 0,
+            word_count: 1,
+        }
     }
 
     fn word(text: &str, start: f64) -> Word {
-        Word { text: text.into(), start, end: start + 0.4, confidence: 0.9 }
+        Word {
+            text: text.into(),
+            start,
+            end: start + 0.4,
+            confidence: 0.9,
+        }
     }
 
     #[test]
@@ -139,36 +195,112 @@ mod tests {
 
     #[test]
     fn keywords_must_be_said_in_the_sentence_they_were_named_for_and_inside_the_clip() {
-        let sentences = [sentence("A tiger!"), sentence("It cost $600,000, honestly."), sentence("The stick-up was wild."), sentence("Then it ended.")];
+        let sentences = [
+            sentence("A tiger!"),
+            sentence("It cost $600,000, honestly."),
+            sentence("The stick-up was wild."),
+            sentence("Then it ended."),
+        ];
         let lines = [
-            LineKeywords { sentence: 1, words: vec!["tiger".into()] },
-            LineKeywords { sentence: 2, words: vec!["$600,000".into(), "Honestly".into(), "extra".into()] },
-            LineKeywords { sentence: 3, words: vec!["Stick-up wild".into(), "Tiger".into()] },
-            LineKeywords { sentence: 4, words: vec!["ended".into()] },
+            LineKeywords {
+                sentence: 1,
+                words: vec!["tiger".into()],
+            },
+            LineKeywords {
+                sentence: 2,
+                words: vec!["$600,000".into(), "Honestly".into(), "extra".into()],
+            },
+            LineKeywords {
+                sentence: 3,
+                words: vec!["Stick-up wild".into(), "Tiger".into()],
+            },
+            LineKeywords {
+                sentence: 4,
+                words: vec!["ended".into()],
+            },
         ];
         // Sentence 1 is before the clip and sentence 4 after it. Two words at most for each sentence (a phrase counts as its words).
-        assert_eq!(keywords_in(&lines, 2, 3, &sentences), ["600,000", "honestly", "stick-up", "wild"]);
+        assert_eq!(
+            keywords_in(&lines, 2, 3, &sentences),
+            ["600,000", "honestly", "stick-up", "wild"]
+        );
         // A word named for a sentence that does not hold it is not a keyword.
-        assert_eq!(keywords_in(&[LineKeywords { sentence: 2, words: vec!["tiger".into()] }], 1, 4, &sentences), Vec::<String>::new());
-        assert!(keywords_in(&[LineKeywords { sentence: 9, words: vec!["x".into()] }], 1, 4, &sentences).is_empty());
+        assert_eq!(
+            keywords_in(
+                &[LineKeywords {
+                    sentence: 2,
+                    words: vec!["tiger".into()]
+                }],
+                1,
+                4,
+                &sentences
+            ),
+            Vec::<String>::new()
+        );
+        assert!(keywords_in(
+            &[LineKeywords {
+                sentence: 9,
+                words: vec!["x".into()]
+            }],
+            1,
+            4,
+            &sentences
+        )
+        .is_empty());
     }
 
     #[test]
     fn a_punchline_stays_only_when_its_words_run_on_in_the_clip_and_is_given_its_time() {
-        let words = [word("Then", 1.0), word("he", 1.5), word("said,", 1.9), word("no", 2.4), word("—", 2.6), word("way!", 2.9), word("Wow", 3.5), word("It", 4.0), word("was", 4.2), word("over.", 4.4)];
+        let words = [
+            word("Then", 1.0),
+            word("he", 1.5),
+            word("said,", 1.9),
+            word("no", 2.4),
+            word("—", 2.6),
+            word("way!", 2.9),
+            word("Wow", 3.5),
+            word("It", 4.0),
+            word("was", 4.2),
+            word("over.", 4.4),
+        ];
         let tags = [
-            Tag { kind: TagKind::Punchline, words: " No way ".into() },
-            Tag { kind: TagKind::Bust, words: "way no".into() },
-            Tag { kind: TagKind::Bust, words: "he said way".into() },
-            Tag { kind: TagKind::Reveal, words: "it was over".into() },
-            Tag { kind: TagKind::Reveal, words: "".into() },
+            Tag {
+                kind: TagKind::Punchline,
+                words: " No way ".into(),
+            },
+            Tag {
+                kind: TagKind::Bust,
+                words: "way no".into(),
+            },
+            Tag {
+                kind: TagKind::Bust,
+                words: "he said way".into(),
+            },
+            Tag {
+                kind: TagKind::Reveal,
+                words: "it was over".into(),
+            },
+            Tag {
+                kind: TagKind::Reveal,
+                words: "".into(),
+            },
         ];
         let kept = punchlines_in(&tags, &words);
         assert_eq!(
             kept,
             [
-                Punchline { kind: TagKind::Punchline, words: "No way".into(), start: 2.4, end: 2.9 + 0.4 },
-                Punchline { kind: TagKind::Reveal, words: "it was over".into(), start: 4.0, end: 4.4 + 0.4 },
+                Punchline {
+                    kind: TagKind::Punchline,
+                    words: "No way".into(),
+                    start: 2.4,
+                    end: 2.9 + 0.4
+                },
+                Punchline {
+                    kind: TagKind::Reveal,
+                    words: "it was over".into(),
+                    start: 4.0,
+                    end: 4.4 + 0.4
+                },
             ]
         );
         assert!(punchlines_in(&tags, &[]).is_empty());

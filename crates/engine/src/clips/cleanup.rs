@@ -34,21 +34,47 @@ impl Cleaned {
 /// sentences that overlap the stretch count, so a stretch where nothing is
 /// said (or the transcript has a hole) gives `None` rather than a far away sentence.
 pub fn nearest_sentences(transcript: &Transcript, start: f64, end: f64) -> Option<(usize, usize)> {
-    let inside: Vec<(usize, &Sentence)> = transcript.sentences.iter().enumerate().filter(|(_, sentence)| sentence.end > start && sentence.start < end).collect();
-    let nearest = |time: f64, edge: fn(&Sentence) -> f64| inside.iter().min_by(|(_, one), (_, other)| (edge(one) - time).abs().total_cmp(&(edge(other) - time).abs())).map(|(index, _)| index + 1);
-    let (first, last) = (nearest(start, |sentence| sentence.start)?, nearest(end, |sentence| sentence.end)?);
+    let inside: Vec<(usize, &Sentence)> = transcript
+        .sentences
+        .iter()
+        .enumerate()
+        .filter(|(_, sentence)| sentence.end > start && sentence.start < end)
+        .collect();
+    let nearest = |time: f64, edge: fn(&Sentence) -> f64| {
+        inside
+            .iter()
+            .min_by(|(_, one), (_, other)| {
+                (edge(one) - time)
+                    .abs()
+                    .total_cmp(&(edge(other) - time).abs())
+            })
+            .map(|(index, _)| index + 1)
+    };
+    let (first, last) = (
+        nearest(start, |sentence| sentence.start)?,
+        nearest(end, |sentence| sentence.end)?,
+    );
     Some((first, last.max(first)))
 }
 
 /// Cuts the clip made of sentences `first` to `last` (numbered from 1, both
 /// inside the transcript) out of a video `duration` seconds long.
-pub fn clean(transcript: &Transcript, first: usize, last: usize, duration: f64, rules: &Rules) -> Cleaned {
+pub fn clean(
+    transcript: &Transcript,
+    first: usize,
+    last: usize,
+    duration: f64,
+    rules: &Rules,
+) -> Cleaned {
     let words = &transcript.words;
     let (margin, longest_pause) = (rules.settings.margin, rules.settings.longest_pause);
     let from = transcript.sentences[first - 1].first_word;
-    let after = transcript.sentences[last - 1].first_word + transcript.sentences[last - 1].word_count;
+    let after =
+        transcript.sentences[last - 1].first_word + transcript.sentences[last - 1].word_count;
     // A clip that opens or closes on "um" starts at the first real word and ends at the last.
-    let spoken: Vec<usize> = (from..after).filter(|&index| !rules.is_filler(&words[index].text)).collect();
+    let spoken: Vec<usize> = (from..after)
+        .filter(|&index| !rules.is_filler(&words[index].text))
+        .collect();
     let (head, tail) = match (spoken.first(), spoken.last()) {
         (Some(&head), Some(&tail)) => (head, tail),
         _ => (from, after - 1),
@@ -57,16 +83,26 @@ pub fn clean(transcript: &Transcript, first: usize, last: usize, duration: f64, 
     // The silence kept before a word is the margin, or half of what lies between
     // it and the word before when that is less, so that the neighbour is not clipped.
     let start_before = |index: usize| match index.checked_sub(1).map(|before| &words[before]) {
-        Some(before) => words[index].start.min((words[index].start - margin).max((before.end + words[index].start) / 2.0)),
+        Some(before) => words[index]
+            .start
+            .min((words[index].start - margin).max((before.end + words[index].start) / 2.0)),
         None => words[index].start - margin,
     };
     let end_after = |index: usize| match words.get(index + 1) {
-        Some(next) => words[index].end.max((words[index].end + margin).min((words[index].end + next.start) / 2.0)),
+        Some(next) => words[index]
+            .end
+            .max((words[index].end + margin).min((words[index].end + next.start) / 2.0)),
         None => words[index].end + margin,
     };
     // Whole milliseconds, like the word times they come from, so the files hold no 273.15999999999997.
-    let (start, end) = (ms(start_before(head).max(0.0)), ms(end_after(tail).min(duration)));
-    let before = Span { start: ms(start_before(from).max(0.0)), end: ms(end_after(after - 1).min(duration)) };
+    let (start, end) = (
+        ms(start_before(head).max(0.0)),
+        ms(end_after(tail).min(duration)),
+    );
+    let before = Span {
+        start: ms(start_before(from).max(0.0)),
+        end: ms(end_after(after - 1).min(duration)),
+    };
 
     let mut kept = Vec::new();
     let mut cuts = Vec::new();
@@ -74,7 +110,10 @@ pub fn clean(transcript: &Transcript, first: usize, last: usize, duration: f64, 
     for pair in spoken.windows(2) {
         let (spoken_before, spoken_after) = (&words[pair[0]], &words[pair[1]]);
         let fillers = &words[pair[0] + 1..pair[1]];
-        if fillers.is_empty() && !longest_pause.is_some_and(|longest| spoken_after.start - spoken_before.end > longest) {
+        if fillers.is_empty()
+            && !longest_pause
+                .is_some_and(|longest| spoken_after.start - spoken_before.end > longest)
+        {
             continue;
         }
         // Take out the silence but leave the margin on both sides, and
@@ -88,9 +127,16 @@ pub fn clean(transcript: &Transcript, first: usize, last: usize, duration: f64, 
         if cut_to - cut_from < SHORTEST_CUT || cut_from <= open {
             continue;
         }
-        kept.push(Span { start: open, end: cut_from });
+        kept.push(Span {
+            start: open,
+            end: cut_from,
+        });
         cuts.push(Cut {
-            reason: if fillers.is_empty() { CutReason::Pause } else { CutReason::Filler },
+            reason: if fillers.is_empty() {
+                CutReason::Pause
+            } else {
+                CutReason::Filler
+            },
             earliest: spoken_before.end,
             latest: spoken_after.start,
             hide: Hide::Zoom,
@@ -103,8 +149,8 @@ pub fn clean(transcript: &Transcript, first: usize, last: usize, duration: f64, 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::tests::rules;
+    use super::*;
     use crate::speech::Word;
 
     /// Sentences of words given as (text, start, end); each inner list is one sentence.
@@ -113,35 +159,63 @@ mod tests {
         let mut made = Vec::new();
         for sentence in sentences {
             let first_word = words.len();
-            words.extend(sentence.iter().map(|&(text, start, end)| Word { text: text.into(), start, end, confidence: 1.0 }));
+            words.extend(sentence.iter().map(|&(text, start, end)| Word {
+                text: text.into(),
+                start,
+                end,
+                confidence: 1.0,
+            }));
             made.push(Sentence {
-                text: sentence.iter().map(|word| word.0).collect::<Vec<_>>().join(" "),
+                text: sentence
+                    .iter()
+                    .map(|word| word.0)
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 start: sentence[0].1,
                 end: sentence[sentence.len() - 1].2,
                 first_word,
                 word_count: sentence.len(),
             });
         }
-        Transcript { language: "en".into(), model: "test".into(), words, sentences: made }
+        Transcript {
+            language: "en".into(),
+            model: "test".into(),
+            words,
+            sentences: made,
+        }
     }
 
     fn spans(cleaned: &Cleaned) -> Vec<(f64, f64)> {
-        cleaned.kept.iter().map(|span| (ms(span.start), ms(span.end))).collect()
+        cleaned
+            .kept
+            .iter()
+            .map(|span| (ms(span.start), ms(span.end)))
+            .collect()
     }
 
     #[test]
     fn a_clip_starts_and_ends_a_margin_outside_its_sentences() {
-        let transcript = talk(&[&[("Before.", 1.0, 1.5)], &[("Hello", 5.0, 5.4), ("there.", 5.5, 6.0)], &[("After.", 9.0, 9.5)]]);
+        let transcript = talk(&[
+            &[("Before.", 1.0, 1.5)],
+            &[("Hello", 5.0, 5.4), ("there.", 5.5, 6.0)],
+            &[("After.", 9.0, 9.5)],
+        ]);
         let cleaned = clean(&transcript, 2, 2, 100.0, &rules());
         assert_eq!(spans(&cleaned), [(4.88, 6.12)]);
-        assert!((cleaned.before.start - 4.88).abs() < 1e-9 && (cleaned.before.end - 6.12).abs() < 1e-9);
+        assert!(
+            (cleaned.before.start - 4.88).abs() < 1e-9 && (cleaned.before.end - 6.12).abs() < 1e-9
+        );
         assert!(cleaned.cuts.is_empty());
     }
 
     #[test]
     fn the_margin_never_runs_into_the_next_sentence_or_off_the_video() {
         // A tenth of a second between sentences: each side gets half of it.
-        let transcript = talk(&[&[("One.", 0.05, 1.0)], &[("Two.", 1.1, 2.0)], &[("Three.", 2.05, 3.0)]]);
+        let transcript = talk(&[
+            &[("One.", 0.05, 1.0)],
+            &[("Two.", 1.1, 2.0)],
+            &[("Three.", 2.05, 3.0)],
+        ]);
         let cleaned = clean(&transcript, 2, 2, 3.02, &rules());
         assert_eq!(spans(&cleaned), [(1.05, 2.025)]);
         let whole = clean(&transcript, 1, 3, 3.02, &rules());
@@ -150,13 +224,19 @@ mod tests {
 
     #[test]
     fn a_long_silence_is_cut_but_a_margin_is_left_on_both_sides() {
-        let transcript = talk(&[&[("So", 10.0, 10.2), ("then", 10.3, 10.6)], &[("it", 12.0, 12.2), ("fell.", 12.3, 12.8)]]);
+        let transcript = talk(&[
+            &[("So", 10.0, 10.2), ("then", 10.3, 10.6)],
+            &[("it", 12.0, 12.2), ("fell.", 12.3, 12.8)],
+        ]);
         let cleaned = clean(&transcript, 1, 2, 100.0, &rules());
         assert_eq!(spans(&cleaned), [(9.88, 10.72), (11.88, 12.92)]);
         assert_eq!(cleaned.cuts.len(), 1);
         let cut = &cleaned.cuts[0];
         // Phase 6 may move the cut anywhere between the end of "then" and the start of "it".
-        assert_eq!((cut.reason, cut.earliest, cut.latest, cut.hide), (CutReason::Pause, 10.6, 12.0, Hide::Zoom));
+        assert_eq!(
+            (cut.reason, cut.earliest, cut.latest, cut.hide),
+            (CutReason::Pause, 10.6, 12.0, Hide::Zoom)
+        );
         assert!((cleaned.kept_seconds() - (0.84 + 1.04)).abs() < 1e-9);
     }
 
@@ -173,15 +253,33 @@ mod tests {
         let mut rules = rules();
         rules.settings.longest_pause = None;
         let transcript = talk(&[&[("So", 10.0, 10.2), ("then", 20.0, 20.3)]]);
-        assert_eq!(spans(&clean(&transcript, 1, 1, 100.0, &rules)), [(9.88, 20.42)]);
-        let transcript = talk(&[&[("So", 10.0, 10.2), ("um,", 10.6, 10.9), ("then", 20.0, 20.3)]]);
+        assert_eq!(
+            spans(&clean(&transcript, 1, 1, 100.0, &rules)),
+            [(9.88, 20.42)]
+        );
+        let transcript = talk(&[&[
+            ("So", 10.0, 10.2),
+            ("um,", 10.6, 10.9),
+            ("then", 20.0, 20.3),
+        ]]);
         let cleaned = clean(&transcript, 1, 1, 100.0, &rules);
-        assert_eq!(cleaned.cuts.iter().map(|cut| cut.reason).collect::<Vec<_>>(), [CutReason::Filler]);
+        assert_eq!(
+            cleaned
+                .cuts
+                .iter()
+                .map(|cut| cut.reason)
+                .collect::<Vec<_>>(),
+            [CutReason::Filler]
+        );
     }
 
     #[test]
     fn a_filler_is_cut_with_the_silence_around_it() {
-        let transcript = talk(&[&[("So", 10.0, 10.2), ("um,", 10.6, 10.9), ("then", 11.3, 11.6)]]);
+        let transcript = talk(&[&[
+            ("So", 10.0, 10.2),
+            ("um,", 10.6, 10.9),
+            ("then", 11.3, 11.6),
+        ]]);
         let cleaned = clean(&transcript, 1, 1, 100.0, &rules());
         assert_eq!(spans(&cleaned), [(9.88, 10.32), (11.18, 11.72)]);
         assert_eq!(cleaned.cuts[0].reason, CutReason::Filler);
@@ -189,18 +287,29 @@ mod tests {
 
     #[test]
     fn a_filler_that_touches_its_neighbours_is_cut_on_its_own_edges() {
-        let transcript = talk(&[&[("So", 10.0, 10.2), ("uh", 10.22, 10.5), ("then", 10.52, 10.9)]]);
+        let transcript = talk(&[&[
+            ("So", 10.0, 10.2),
+            ("uh", 10.22, 10.5),
+            ("then", 10.52, 10.9),
+        ]]);
         let cleaned = clean(&transcript, 1, 1, 100.0, &rules());
         assert_eq!(spans(&cleaned), [(9.88, 10.22), (10.5, 11.02)]);
     }
 
     #[test]
     fn a_clip_that_opens_or_closes_on_a_filler_starts_and_ends_on_real_words() {
-        let transcript = talk(&[&[("Um,", 5.0, 5.3), ("so", 5.6, 5.9), ("yes.", 6.0, 6.4), ("Uh", 6.9, 7.2)]]);
+        let transcript = talk(&[&[
+            ("Um,", 5.0, 5.3),
+            ("so", 5.6, 5.9),
+            ("yes.", 6.0, 6.4),
+            ("Uh", 6.9, 7.2),
+        ]]);
         let cleaned = clean(&transcript, 1, 1, 100.0, &rules());
         assert_eq!(spans(&cleaned), [(5.48, 6.52)]);
         // "Before" counts the filler, since it is part of the sentences.
-        assert!((cleaned.before.start - 4.88).abs() < 1e-9 && (cleaned.before.end - 7.32).abs() < 1e-9);
+        assert!(
+            (cleaned.before.start - 4.88).abs() < 1e-9 && (cleaned.before.end - 7.32).abs() < 1e-9
+        );
         assert!(cleaned.cuts.is_empty());
     }
 
@@ -214,7 +323,11 @@ mod tests {
 
     #[test]
     fn a_hand_made_stretch_moves_to_the_nearest_sentence_edges() {
-        let transcript = talk(&[&[("One.", 0.0, 4.0)], &[("Two.", 5.0, 9.0)], &[("Three.", 10.0, 14.0)]]);
+        let transcript = talk(&[
+            &[("One.", 0.0, 4.0)],
+            &[("Two.", 5.0, 9.0)],
+            &[("Three.", 10.0, 14.0)],
+        ]);
         assert_eq!(nearest_sentences(&transcript, 4.7, 13.0), Some((2, 3)));
         assert_eq!(nearest_sentences(&transcript, 5.1, 5.2), Some((2, 2)));
         // Nothing is said there: no sentence is made up.

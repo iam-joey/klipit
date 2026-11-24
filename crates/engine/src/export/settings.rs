@@ -103,7 +103,13 @@ mod tests {
     #[test]
     fn the_built_in_file_reads() {
         let settings: Settings = serde_json::from_str(BUILT_IN).unwrap();
-        assert_eq!((settings.finished.encoder.as_str(), settings.preview.encoder.as_str()), ("libx264", "h264_videotoolbox"));
+        assert_eq!(
+            (
+                settings.finished.encoder.as_str(),
+                settings.preview.encoder.as_str()
+            ),
+            ("libx264", "h264_videotoolbox")
+        );
         // The check holds the sound to what the sound mix aims for.
         assert_eq!(settings.checks.loudness_target, crate::sounds::TARGET_LUFS);
     }

@@ -108,7 +108,11 @@ mod tests {
         for kind in TagKind::ALL {
             assert!(rules.sound_for(kind).is_some(), "{kind:?}");
         }
-        assert!(rules.riser.before.iter().all(|kind| TagKind::ALL.iter().any(|known| known.name() == kind)));
+        assert!(rules
+            .riser
+            .before
+            .iter()
+            .all(|kind| TagKind::ALL.iter().any(|known| known.name() == kind)));
         assert_eq!((rules.min_gap, rules.highlight.every), (0.6, 3));
     }
 }

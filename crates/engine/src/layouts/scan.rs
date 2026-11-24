@@ -48,7 +48,10 @@ pub struct Face {
 
 impl Face {
     pub fn centre(&self) -> (f64, f64) {
-        (f64::from(self.x + self.width / 2.0), f64::from(self.y + self.height / 2.0))
+        (
+            f64::from(self.x + self.width / 2.0),
+            f64::from(self.y + self.height / 2.0),
+        )
     }
 }
 
@@ -89,14 +92,20 @@ impl Scan {
 
     /// The times a shot runs between, cut to the scanned stretch.
     pub fn shot_span(&self, shot: usize) -> (f64, f64) {
-        let start = if shot == 0 { self.from } else { self.cuts[shot - 1] };
+        let start = if shot == 0 {
+            self.from
+        } else {
+            self.cuts[shot - 1]
+        };
         let end = self.cuts.get(shot).copied().unwrap_or(self.to);
         (start, end)
     }
 
     /// The samples taken between `from` and `to`.
     pub fn samples_between(&self, from: f64, to: f64) -> impl Iterator<Item = &Sample> {
-        self.samples.iter().filter(move |sample| sample.t >= from && sample.t < to)
+        self.samples
+            .iter()
+            .filter(move |sample| sample.t >= from && sample.t < to)
     }
 }
 
@@ -111,22 +120,58 @@ pub struct Part {
 
 /// Finds the downloaded part of the video that holds `from` to `to`: the smallest one that is at least `height` tall
 /// (the work wanted is no better for more pixels, and takes longer), or the tallest there is when none is.
-pub fn part_for(folder: &Path, manifest: &Manifest, from: f64, to: f64, height: u32) -> Result<Part> {
+pub fn part_for(
+    folder: &Path,
+    manifest: &Manifest,
+    from: f64,
+    to: f64,
+    height: u32,
+) -> Result<Part> {
     let holds = |section: &&Section| section.start <= from + 0.001 && section.end >= to - 0.001;
-    let mut held: Vec<&Section> = manifest.sections.iter().filter(holds).filter(|section| folder.join(&section.file).is_file()).collect();
+    let mut held: Vec<&Section> = manifest
+        .sections
+        .iter()
+        .filter(holds)
+        .filter(|section| folder.join(&section.file).is_file())
+        .collect();
     held.sort_by_key(|section| section.max_height);
-    let section = held.iter().find(|section| section.max_height >= height).or(held.last());
+    let section = held
+        .iter()
+        .find(|section| section.max_height >= height)
+        .or(held.last());
     let Some(section) = section else {
         return Err(Problem::new(Code::BadFile, format!("The picture for {from:.1} to {to:.1} seconds of this video has not been downloaded.")).fix("Download the clip parts first.").into());
     };
-    Ok(Part { file: folder.join(&section.file), file_from: from - section.source_start, name: section.file.clone(), source_start: section.source_start })
+    Ok(Part {
+        file: folder.join(&section.file),
+        file_from: from - section.source_start,
+        name: section.file.clone(),
+        source_start: section.source_start,
+    })
 }
 
 /// The scan of `from` to `to` of the video, made now or read from where it was saved.
-pub fn scan(folder: &Path, manifest: &Manifest, name: &str, (from, to): (f64, f64), height: u32, settings: &Settings, detector: &Detector) -> Result<Scan> {
-    let (from, to) = ((from - settings.scan.margin).max(0.0), (to + settings.scan.margin).min(manifest.info.duration));
+pub fn scan(
+    folder: &Path,
+    manifest: &Manifest,
+    name: &str,
+    (from, to): (f64, f64),
+    height: u32,
+    settings: &Settings,
+    detector: &Detector,
+) -> Result<Scan> {
+    let (from, to) = (
+        (from - settings.scan.margin).max(0.0),
+        (to + settings.scan.margin).min(manifest.info.duration),
+    );
     let part = part_for(folder, manifest, from, to, height)?;
-    let key = Key { version: VERSION, file: part.name.clone(), from, to, settings: settings.scan_fingerprint() };
+    let key = Key {
+        version: VERSION,
+        file: part.name.clone(),
+        from,
+        to,
+        settings: settings.scan_fingerprint(),
+    };
     let saved = folder.join(SCANS_FOLDER).join(format!("{name}.json"));
     if let Some(done) = paths::read_json::<Scan>(&saved).filter(|done| done.key == key) {
         return Ok(done);
@@ -134,12 +179,31 @@ pub fn scan(folder: &Path, manifest: &Manifest, name: &str, (from, to): (f64, f6
     let probe = media::probe(&part.file)?;
     let (width, height) = (probe.width, probe.height);
     if width == 0 || height == 0 {
-        return Err(Problem::new(Code::BadFile, "This clip part has no picture.").fix("Download the clip parts again.").into());
+        return Err(
+            Problem::new(Code::BadFile, "This clip part has no picture.")
+                .fix("Download the clip parts again.")
+                .into(),
+        );
     }
     let (times, thumbs) = thumbnails(&part, to - from)?;
-    let shots = cuts::find(&thumbs, &times.iter().map(|time| time + part.source_start).collect::<Vec<_>>(), &settings.scan);
+    let shots = cuts::find(
+        &thumbs,
+        &times
+            .iter()
+            .map(|time| time + part.source_start)
+            .collect::<Vec<_>>(),
+        &settings.scan,
+    );
     let samples = look_for_faces(&part, to - from, (width, height), settings, detector)?;
-    let done = Scan { key, from, to, width, height, cuts: shots, samples };
+    let done = Scan {
+        key,
+        from,
+        to,
+        width,
+        height,
+        cuts: shots,
+        samples,
+    };
     paths::write_atomic(&saved, &serde_json::to_string(&done)?)?;
     Ok(done)
 }
@@ -148,35 +212,82 @@ pub fn scan(folder: &Path, manifest: &Manifest, name: &str, (from, to): (f64, f6
 /// The log includes each frame's time when the filter ends in `showinfo`.
 pub(super) fn ffmpeg(part: &Part, length: f64, filter: &str, pixels: &str) -> Result<Command> {
     let mut command = Command::new(media::tool("ffmpeg")?);
-    command.args(media::OPEN_ONLY).args(["-v", "info", "-nostats", "-ss", &format!("{:.3}", part.file_from.max(0.0)), "-t", &format!("{length:.3}"), "-copyts", "-i"]);
-    command.arg(&part.file).args(["-an", "-sn", "-vf", filter, "-pix_fmt", pixels, "-fps_mode", "passthrough", "-f", "rawvideo", "-"]);
+    command.args(media::OPEN_ONLY).args([
+        "-v",
+        "info",
+        "-nostats",
+        "-ss",
+        &format!("{:.3}", part.file_from.max(0.0)),
+        "-t",
+        &format!("{length:.3}"),
+        "-copyts",
+        "-i",
+    ]);
+    command.arg(&part.file).args([
+        "-an",
+        "-sn",
+        "-vf",
+        filter,
+        "-pix_fmt",
+        pixels,
+        "-fps_mode",
+        "passthrough",
+        "-f",
+        "rawvideo",
+        "-",
+    ]);
     Ok(command)
 }
 
 /// The time of each frame that went through `showinfo`, on the file's own clock.
 fn frame_times(log: &str) -> Vec<f64> {
-    log.lines().filter(|line| line.contains("Parsed_showinfo")).filter_map(|line| line.split("pts_time:").nth(1)?.split_whitespace().next()?.parse().ok()).collect()
+    log.lines()
+        .filter(|line| line.contains("Parsed_showinfo"))
+        .filter_map(|line| {
+            line.split("pts_time:")
+                .nth(1)?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
+        .collect()
 }
 
 pub(super) fn bad_picture(out: &crate::process::Output) -> anyhow::Error {
-    Problem::new(Code::BadFile, "The picture of this clip part could not be read.").detail(out.last_error_line()).into()
+    Problem::new(
+        Code::BadFile,
+        "The picture of this clip part could not be read.",
+    )
+    .detail(out.last_error_line())
+    .into()
 }
 
 /// A thumbnail of every frame, and each frame's time on the file's own clock.
 fn thumbnails(part: &Part, length: f64) -> Result<(Vec<f64>, Vec<u8>)> {
     let filter = format!("scale={THUMB_WIDTH}:{THUMB_HEIGHT}:flags=area,format=gray,showinfo");
     let mut thumbs = Vec::new();
-    let out = stream_chunks(&mut ffmpeg(part, length, &filter, "gray")?, THUMB_LEN, SCAN_TIME, |chunk| {
-        thumbs.extend_from_slice(chunk);
-        Ok(())
-    })?;
+    let out = stream_chunks(
+        &mut ffmpeg(part, length, &filter, "gray")?,
+        THUMB_LEN,
+        SCAN_TIME,
+        |chunk| {
+            thumbs.extend_from_slice(chunk);
+            Ok(())
+        },
+    )?;
     if !out.success {
         return Err(bad_picture(&out));
     }
     let count = thumbs.len() / THUMB_LEN;
     let times = frame_times(&out.stderr);
     if times.len() != count {
-        return Err(Problem::new(Code::BadFile, "The frames of this clip part could not be timed.").detail(format!("{} frames, {} times", count, times.len())).into());
+        return Err(Problem::new(
+            Code::BadFile,
+            "The frames of this clip part could not be timed.",
+        )
+        .detail(format!("{} frames, {} times", count, times.len()))
+        .into());
     }
     Ok((times, thumbs))
 }
@@ -188,37 +299,77 @@ struct Seen {
     mouth: Vec<f32>,
 }
 
-fn look_for_faces(part: &Part, length: f64, (width, height): (u32, u32), settings: &Settings, detector: &Detector) -> Result<Vec<Sample>> {
+fn look_for_faces(
+    part: &Part,
+    length: f64,
+    (width, height): (u32, u32),
+    settings: &Settings,
+    detector: &Detector,
+) -> Result<Vec<Sample>> {
     let rules = &settings.scan;
     let (wide, high) = frames::even_grid(rules.face_width, width, height);
-    let filter = format!("fps={},scale={wide}:{high}:flags=area,showinfo", rules.face_fps);
+    let filter = format!(
+        "fps={},scale={wide}:{high}:flags=area,showinfo",
+        rules.face_fps
+    );
     let to_source = f64::from(width) / wide as f64;
     let mut samples: Vec<Sample> = Vec::new();
     let mut before: Vec<Seen> = Vec::new();
-    let out = stream_chunks(&mut ffmpeg(part, length, &filter, "rgb24")?, wide * high * 3, SCAN_TIME, |chunk| {
-        let picture = Rgb { width: wide, height: high, data: chunk };
-        let mut seen = Vec::new();
-        let mut faces = Vec::new();
-        for found in detector.detect(&picture, rules.face_score, rules.face_overlap)? {
-            let face = Face { x: found.x * to_source as f32, y: found.y * to_source as f32, width: found.width * to_source as f32, height: found.height * to_source as f32, score: found.score, mouth: None };
-            if f64::from(face.height) < f64::from(rules.face_smallest) * f64::from(height) {
-                continue;
+    let out = stream_chunks(
+        &mut ffmpeg(part, length, &filter, "rgb24")?,
+        wide * high * 3,
+        SCAN_TIME,
+        |chunk| {
+            let picture = Rgb {
+                width: wide,
+                height: high,
+                data: chunk,
+            };
+            let mut seen = Vec::new();
+            let mut faces = Vec::new();
+            for found in detector.detect(&picture, rules.face_score, rules.face_overlap)? {
+                let face = Face {
+                    x: found.x * to_source as f32,
+                    y: found.y * to_source as f32,
+                    width: found.width * to_source as f32,
+                    height: found.height * to_source as f32,
+                    score: found.score,
+                    mouth: None,
+                };
+                if f64::from(face.height) < f64::from(rules.face_smallest) * f64::from(height) {
+                    continue;
+                }
+                let mouth = mouth_patch(&picture, &found);
+                let moved = before
+                    .iter()
+                    .filter(|old| near(old, &face))
+                    .min_by(|a, b| distance(a, &face).total_cmp(&distance(b, &face)))
+                    .map(|old| change(&old.mouth, &mouth));
+                seen.push(Seen {
+                    centre: face.centre(),
+                    height: face.height,
+                    mouth,
+                });
+                faces.push(Face {
+                    mouth: moved,
+                    ..face
+                });
             }
-            let mouth = mouth_patch(&picture, &found);
-            let moved = before.iter().filter(|old| near(old, &face)).min_by(|a, b| distance(a, &face).total_cmp(&distance(b, &face))).map(|old| change(&old.mouth, &mouth));
-            seen.push(Seen { centre: face.centre(), height: face.height, mouth });
-            faces.push(Face { mouth: moved, ..face });
-        }
-        samples.push(Sample { t: 0.0, faces });
-        before = seen;
-        Ok(())
-    })?;
+            samples.push(Sample { t: 0.0, faces });
+            before = seen;
+            Ok(())
+        },
+    )?;
     if !out.success {
         return Err(bad_picture(&out));
     }
     let times = frame_times(&out.stderr);
     for (index, sample) in samples.iter_mut().enumerate() {
-        sample.t = times.get(index).copied().unwrap_or(part.file_from + index as f64 / rules.face_fps) + part.source_start;
+        sample.t = times
+            .get(index)
+            .copied()
+            .unwrap_or(part.file_from + index as f64 / rules.face_fps)
+            + part.source_start;
     }
     Ok(samples)
 }
@@ -228,7 +379,14 @@ fn mouth_patch(picture: &Rgb, face: &Detection) -> Vec<f32> {
     let [(x0, y0), (x1, y1)] = face.mouth;
     let across = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt().max(2.0);
     let (centre_x, centre_y) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0 + across * 0.1);
-    picture.patch(centre_x - across * 0.9, centre_y - across * 0.5, across * 1.8, across, MOUTH_COLUMNS, MOUTH_ROWS)
+    picture.patch(
+        centre_x - across * 0.9,
+        centre_y - across * 0.5,
+        across * 1.8,
+        across,
+        MOUTH_COLUMNS,
+        MOUTH_ROWS,
+    )
 }
 
 fn change(old: &[f32], new: &[f32]) -> f32 {
@@ -257,30 +415,109 @@ mod tests {
 
     #[test]
     fn the_shot_of_a_moment_is_counted_from_the_cuts() {
-        let key = Key { version: 1, file: String::new(), from: 0.0, to: 0.0, settings: 0 };
-        let scan = Scan { key, from: 10.0, to: 40.0, width: 1920, height: 1080, cuts: vec![15.0, 25.0], samples: Vec::new() };
-        assert_eq!((scan.shot_at(12.0), scan.shot_at(15.0), scan.shot_at(30.0)), (0, 1, 2));
-        assert_eq!((scan.shot_span(0), scan.shot_span(1), scan.shot_span(2)), ((10.0, 15.0), (15.0, 25.0), (25.0, 40.0)));
+        let key = Key {
+            version: 1,
+            file: String::new(),
+            from: 0.0,
+            to: 0.0,
+            settings: 0,
+        };
+        let scan = Scan {
+            key,
+            from: 10.0,
+            to: 40.0,
+            width: 1920,
+            height: 1080,
+            cuts: vec![15.0, 25.0],
+            samples: Vec::new(),
+        };
+        assert_eq!(
+            (scan.shot_at(12.0), scan.shot_at(15.0), scan.shot_at(30.0)),
+            (0, 1, 2)
+        );
+        assert_eq!(
+            (scan.shot_span(0), scan.shot_span(1), scan.shot_span(2)),
+            ((10.0, 15.0), (15.0, 25.0), (25.0, 40.0))
+        );
     }
 
     #[test]
     fn a_part_is_found_by_the_stretch_it_holds_and_a_missing_one_is_a_plain_problem() {
-        let info = VideoInfo { key: "k".into(), kind: Kind::Link, origin: "o".into(), title: "t".into(), channel: None, duration: 100.0, width: 1920, height: 1080, fps: 30.0, chapters: Vec::new(), has_captions: false, language: None };
+        let info = VideoInfo {
+            key: "k".into(),
+            kind: Kind::Link,
+            origin: "o".into(),
+            title: "t".into(),
+            channel: None,
+            duration: 100.0,
+            width: 1920,
+            height: 1080,
+            fps: 30.0,
+            chapters: Vec::new(),
+            has_captions: false,
+            language: None,
+        };
         let folder = crate::process::scratch("scan-part");
         std::fs::create_dir_all(folder.join("sections")).unwrap();
         std::fs::write(folder.join("sections/a.mp4"), "x").unwrap();
-        let section = Section { start: 10.0, end: 60.0, max_height: 1080, file: "sections/a.mp4".into(), source_start: 9.9, match_score: 1.0 };
-        let manifest = Manifest { info, audio: None, speech: "speech.wav".into(), sections: vec![section] };
+        let section = Section {
+            start: 10.0,
+            end: 60.0,
+            max_height: 1080,
+            file: "sections/a.mp4".into(),
+            source_start: 9.9,
+            match_score: 1.0,
+        };
+        let manifest = Manifest {
+            info,
+            audio: None,
+            speech: "speech.wav".into(),
+            sections: vec![section],
+        };
         let part = part_for(&folder, &manifest, 20.0, 50.0, 1080).unwrap();
         assert!((part.file_from - 10.1).abs() < 1e-9);
-        assert_eq!(Problem::of(&part_for(&folder, &manifest, 20.0, 70.0, 1080).err().unwrap()).code, Code::BadFile);
+        assert_eq!(
+            Problem::of(
+                &part_for(&folder, &manifest, 20.0, 70.0, 1080)
+                    .err()
+                    .unwrap()
+            )
+            .code,
+            Code::BadFile
+        );
         // With several parts that hold the stretch, the smallest that is tall enough is used; the tallest when none is.
         std::fs::write(folder.join("sections/b.mp4"), "x").unwrap();
         std::fs::write(folder.join("sections/c.mp4"), "x").unwrap();
-        let more = |file: &str, max_height| Section { start: 0.0, end: 100.0, max_height, file: file.into(), source_start: 0.0, match_score: 1.0 };
-        let manifest = Manifest { sections: vec![more("sections/c.mp4", 2160), more("sections/a.mp4", 1080), more("sections/b.mp4", 720)], ..manifest };
-        let used = |height| part_for(&folder, &manifest, 20.0, 50.0, height).unwrap().name;
-        assert_eq!((used(720), used(1080), used(2160), used(4000)), ("sections/b.mp4".into(), "sections/a.mp4".into(), "sections/c.mp4".into(), "sections/c.mp4".into()));
+        let more = |file: &str, max_height| Section {
+            start: 0.0,
+            end: 100.0,
+            max_height,
+            file: file.into(),
+            source_start: 0.0,
+            match_score: 1.0,
+        };
+        let manifest = Manifest {
+            sections: vec![
+                more("sections/c.mp4", 2160),
+                more("sections/a.mp4", 1080),
+                more("sections/b.mp4", 720),
+            ],
+            ..manifest
+        };
+        let used = |height| {
+            part_for(&folder, &manifest, 20.0, 50.0, height)
+                .unwrap()
+                .name
+        };
+        assert_eq!(
+            (used(720), used(1080), used(2160), used(4000)),
+            (
+                "sections/b.mp4".into(),
+                "sections/a.mp4".into(),
+                "sections/c.mp4".into(),
+                "sections/c.mp4".into()
+            )
+        );
     }
 
     #[test]
@@ -289,9 +526,17 @@ mod tests {
             return;
         }
         let (listener, playlist) = media::hostile_playlist("scan-playlist");
-        let part = Part { file: playlist, file_from: 0.0, name: "evil".into(), source_start: 0.0 };
+        let part = Part {
+            file: playlist,
+            file_from: 0.0,
+            name: "evil".into(),
+            source_start: 0.0,
+        };
         let mut command = ffmpeg(&part, 2.0, "scale=64:36", "gray").unwrap();
         let _ = crate::process::run_bytes(&mut command, None, std::time::Duration::from_secs(30));
-        assert!(listener.accept().is_err(), "ffmpeg followed the playlist to the network");
+        assert!(
+            listener.accept().is_err(),
+            "ffmpeg followed the playlist to the network"
+        );
     }
 }

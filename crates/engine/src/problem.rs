@@ -88,7 +88,13 @@ pub struct Problem {
 
 impl Problem {
     pub fn new(code: Code, message: impl Into<String>) -> Self {
-        Self { code, message: message.into(), fix: None, subject: None, detail: None }
+        Self {
+            code,
+            message: message.into(),
+            fix: None,
+            subject: None,
+            detail: None,
+        }
     }
 
     pub fn fix(mut self, fix: impl Into<String>) -> Self {
@@ -128,27 +134,44 @@ impl Problem {
 
     /// There is nothing said to work from. `message` says in what way.
     pub fn no_speech(message: &str) -> Self {
-        Self::new(Code::NoSpeech, message).fix("Clipkit picks clips from what is said, so it needs a video with talking in it.")
+        Self::new(Code::NoSpeech, message)
+            .fix("Clipkit picks clips from what is said, so it needs a video with talking in it.")
     }
 
     /// A model that runs on this Mac has not been downloaded yet.
     pub fn not_downloaded(label: &str, id: &str) -> Self {
-        Self::new(Code::NotDownloaded, format!("The speech model \"{label}\" is not downloaded yet.")).fix("Download it first.").about(id)
+        Self::new(
+            Code::NotDownloaded,
+            format!("The speech model \"{label}\" is not downloaded yet."),
+        )
+        .fix("Download it first.")
+        .about(id)
     }
 
     // What can go wrong with any outside service. `label` is the service's
     // name as people know it and `id` is the name the engine knows it by.
 
     pub fn no_key(label: &str, id: &str) -> Self {
-        Self::new(Code::NoKey, format!("No {label} key is saved yet.")).fix(format!("Add your {label} key.")).about(id)
+        Self::new(Code::NoKey, format!("No {label} key is saved yet."))
+            .fix(format!("Add your {label} key."))
+            .about(id)
     }
 
     pub fn key_refused(label: &str, id: &str) -> Self {
-        Self::new(Code::KeyRefused, format!("{label} did not accept the key.")).fix("Check the key, or save a new one.").about(id)
+        Self::new(Code::KeyRefused, format!("{label} did not accept the key."))
+            .fix("Check the key, or save a new one.")
+            .about(id)
     }
 
     pub fn no_credit(label: &str, id: &str) -> Self {
-        Self::new(Code::NoCredit, format!("The {label} account has no credit left.")).fix(format!("Add credit to the {label} account, or switch to another one.")).about(id)
+        Self::new(
+            Code::NoCredit,
+            format!("The {label} account has no credit left."),
+        )
+        .fix(format!(
+            "Add credit to the {label} account, or switch to another one."
+        ))
+        .about(id)
     }
 
     pub fn busy(label: &str, id: &str) -> Self {
@@ -156,19 +179,36 @@ impl Problem {
     }
 
     pub fn took_too_long(label: &str, id: &str) -> Self {
-        Self::new(Code::TookTooLong, format!("{label} took too long and gave up.")).fix("Try again.").about(id)
+        Self::new(
+            Code::TookTooLong,
+            format!("{label} took too long and gave up."),
+        )
+        .fix("Try again.")
+        .about(id)
     }
 
     pub fn service_down(label: &str, id: &str) -> Self {
-        Self::new(Code::ServiceDown, format!("{label} is having trouble at its end.")).fix("Try again in a few minutes.").about(id)
+        Self::new(
+            Code::ServiceDown,
+            format!("{label} is having trouble at its end."),
+        )
+        .fix("Try again in a few minutes.")
+        .about(id)
     }
 
     pub fn unreachable(label: &str, id: &str) -> Self {
-        Self::new(Code::NoInternet, format!("Could not reach {label}.")).fix("Check the internet connection and try again.").about(id)
+        Self::new(Code::NoInternet, format!("Could not reach {label}."))
+            .fix("Check the internet connection and try again.")
+            .about(id)
     }
 
     pub fn bad_reply(label: &str, id: &str) -> Self {
-        Self::new(Code::BadReply, format!("{label} answered with something that could not be read.")).fix("Try again.").about(id)
+        Self::new(
+            Code::BadReply,
+            format!("{label} answered with something that could not be read."),
+        )
+        .fix("Try again.")
+        .about(id)
     }
 
     /// What a service's refusal means. `said` is the reason in the service's
@@ -177,12 +217,23 @@ impl Problem {
         let problem = match status {
             401 => Self::key_refused(label, id),
             402 => Self::no_credit(label, id),
-            403 => Self::new(Code::KeyRefused, format!("This {label} key is not allowed to do that.")).fix(format!("Check what the key may be used for in the {label} account.")).about(id),
+            403 => Self::new(
+                Code::KeyRefused,
+                format!("This {label} key is not allowed to do that."),
+            )
+            .fix(format!(
+                "Check what the key may be used for in the {label} account."
+            ))
+            .about(id),
             408 | 504 => Self::took_too_long(label, id),
             429 => Self::busy(label, id),
             500..=599 => Self::service_down(label, id),
             _ => match &said {
-                Some(said) => Self::new(Code::Refused, format!("{label} refused the request: {said}")).about(id),
+                Some(said) => Self::new(
+                    Code::Refused,
+                    format!("{label} refused the request: {said}"),
+                )
+                .about(id),
                 None => Self::new(Code::Refused, format!("{label} refused the request.")).about(id),
             },
         };
@@ -191,7 +242,12 @@ impl Problem {
 
     /// What a failed request to a service means. `reason` picks the service's
     /// own explanation out of the body of its reply.
-    pub fn from_request(label: &str, id: &str, error: ureq::Error, reason: impl Fn(&Value) -> Option<&str>) -> Self {
+    pub fn from_request(
+        label: &str,
+        id: &str,
+        error: ureq::Error,
+        reason: impl Fn(&Value) -> Option<&str>,
+    ) -> Self {
         match error {
             ureq::Error::Status(status, response) => {
                 let body: Value = response.into_json().unwrap_or(Value::Null);
@@ -200,8 +256,14 @@ impl Problem {
             ureq::Error::Transport(transport) => {
                 // A request that got through and then went quiet is the service being slow, not the line being down.
                 let went_quiet = transport.kind() == ureq::ErrorKind::Io
-                    && std::error::Error::source(&transport).and_then(|cause| cause.downcast_ref::<std::io::Error>()).is_some_and(|cause| cause.kind() == std::io::ErrorKind::TimedOut);
-                let problem = if went_quiet { Self::took_too_long(label, id) } else { Self::unreachable(label, id) };
+                    && std::error::Error::source(&transport)
+                        .and_then(|cause| cause.downcast_ref::<std::io::Error>())
+                        .is_some_and(|cause| cause.kind() == std::io::ErrorKind::TimedOut);
+                let problem = if went_quiet {
+                    Self::took_too_long(label, id)
+                } else {
+                    Self::unreachable(label, id)
+                };
                 problem.detail(transport.to_string())
             }
         }
@@ -228,33 +290,62 @@ mod tests {
     fn reads_as_what_happened_then_what_to_do() {
         let problem = Problem::no_credit("Deepgram", "deepgram");
         assert_eq!(problem.to_string(), "The Deepgram account has no credit left. Add credit to the Deepgram account, or switch to another one.");
-        assert_eq!((problem.code, problem.subject.as_deref()), (Code::NoCredit, Some("deepgram")));
-        assert_eq!(Problem::not_installed("ffmpeg", "ffmpeg").to_string(), "ffmpeg is not installed.");
+        assert_eq!(
+            (problem.code, problem.subject.as_deref()),
+            (Code::NoCredit, Some("deepgram"))
+        );
+        assert_eq!(
+            Problem::not_installed("ffmpeg", "ffmpeg").to_string(),
+            "ffmpeg is not installed."
+        );
     }
 
     #[test]
     fn is_found_inside_any_error_and_other_errors_become_unexpected() {
-        let wrapped = anyhow::Error::new(Problem::key_refused("Deepgram", "deepgram")).context("while transcribing");
+        let wrapped = anyhow::Error::new(Problem::key_refused("Deepgram", "deepgram"))
+            .context("while transcribing");
         assert_eq!(Problem::of(&wrapped).code, Code::KeyRefused);
 
-        let plain = std::fs::read("/no/such/file").context("could not open the settings").unwrap_err();
+        let plain = std::fs::read("/no/such/file")
+            .context("could not open the settings")
+            .unwrap_err();
         let problem = Problem::of(&plain);
         assert_eq!(problem.code, Code::Unexpected);
-        assert!(problem.message.starts_with("could not open the settings: "), "{}", problem.message);
+        assert!(
+            problem.message.starts_with("could not open the settings: "),
+            "{}",
+            problem.message
+        );
     }
 
     #[test]
     fn says_what_each_refusal_means() {
-        let code = |status, said: Option<&str>| Problem::from_http("Deepgram", "deepgram", status, said.map(str::to_owned)).code;
+        let code = |status, said: Option<&str>| {
+            Problem::from_http("Deepgram", "deepgram", status, said.map(str::to_owned)).code
+        };
         assert_eq!(code(401, None), Code::KeyRefused);
         assert_eq!(code(402, None), Code::NoCredit);
         assert_eq!(code(403, None), Code::KeyRefused);
         assert_eq!(code(429, None), Code::Busy);
         assert_eq!(code(504, None), Code::TookTooLong);
         assert_eq!(code(503, None), Code::ServiceDown);
-        let refused = Problem::from_http("Deepgram", "deepgram", 400, Some("corrupt or unsupported data".into()));
-        assert_eq!((refused.code, refused.message.as_str()), (Code::Refused, "Deepgram refused the request: corrupt or unsupported data"));
-        assert_eq!(refused.detail.as_deref(), Some("HTTP 400 corrupt or unsupported data"));
+        let refused = Problem::from_http(
+            "Deepgram",
+            "deepgram",
+            400,
+            Some("corrupt or unsupported data".into()),
+        );
+        assert_eq!(
+            (refused.code, refused.message.as_str()),
+            (
+                Code::Refused,
+                "Deepgram refused the request: corrupt or unsupported data"
+            )
+        );
+        assert_eq!(
+            refused.detail.as_deref(),
+            Some("HTTP 400 corrupt or unsupported data")
+        );
     }
 
     #[test]

@@ -32,8 +32,13 @@ pub struct Licences {
 
 /// The licences of what is inside this app, from the notices file in its `Resources` folder.
 pub fn read() -> Licences {
-    let text = tools::shipped_file("THIRD_PARTY_NOTICES.txt").and_then(|file| std::fs::read_to_string(file).ok()).unwrap_or_default();
-    Licences { texts_folder: tools::shipped_file("licenses"), ..parse(&text) }
+    let text = tools::shipped_file("THIRD_PARTY_NOTICES.txt")
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .unwrap_or_default();
+    Licences {
+        texts_folder: tools::shipped_file("licenses"),
+        ..parse(&text)
+    }
 }
 
 fn indented(line: &str) -> bool {
@@ -43,18 +48,37 @@ fn indented(line: &str) -> bool {
 fn parse(text: &str) -> Licences {
     let mut intro = Vec::new();
     let mut notices = Vec::new();
-    for block in text.split("\n\n").map(str::trim_end).filter(|block| !block.is_empty()) {
+    for block in text
+        .split("\n\n")
+        .map(str::trim_end)
+        .filter(|block| !block.is_empty())
+    {
         let lines: Vec<&str> = block.lines().collect();
         // A block is one of the things inside the app when it is a name and then indented lines.
         if lines.len() > 1 && !indented(lines[0]) && lines[1..].iter().all(|line| indented(line)) {
             let rest: Vec<&str> = lines[1..].iter().map(|line| line.trim()).collect();
-            let licence = rest.join(" ").split_once("Licence:").map(|(_, after)| first_sentence(after.trim())).unwrap_or_default();
-            notices.push(Notice { name: lines[0].trim().to_string(), licence, details: rest.join("\n") });
-        } else if notices.is_empty() && !lines[0].starts_with("THIRD-PARTY") && !lines[0].starts_with("===") {
+            let licence = rest
+                .join(" ")
+                .split_once("Licence:")
+                .map(|(_, after)| first_sentence(after.trim()))
+                .unwrap_or_default();
+            notices.push(Notice {
+                name: lines[0].trim().to_string(),
+                licence,
+                details: rest.join("\n"),
+            });
+        } else if notices.is_empty()
+            && !lines[0].starts_with("THIRD-PARTY")
+            && !lines[0].starts_with("===")
+        {
             intro.push(lines.join(" "));
         }
     }
-    Licences { intro: intro.join("\n\n"), notices, texts_folder: None }
+    Licences {
+        intro: intro.join("\n\n"),
+        notices,
+        texts_folder: None,
+    }
 }
 
 /// Up to the first full stop that ends a sentence (a stop followed by a space or the end), so "(MIT. ...)" stays whole.
@@ -64,7 +88,14 @@ fn first_sentence(text: &str) -> String {
         match character {
             '(' => depth += 1,
             ')' => depth -= 1,
-            '.' if depth == 0 && text[at + 1..].chars().next().is_none_or(char::is_whitespace) => return text[..at].to_string(),
+            '.' if depth == 0
+                && text[at + 1..]
+                    .chars()
+                    .next()
+                    .is_none_or(char::is_whitespace) =>
+            {
+                return text[..at].to_string()
+            }
             _ => {}
         }
     }
@@ -80,20 +111,48 @@ mod tests {
     #[test]
     fn each_thing_inside_the_app_is_listed_with_its_licence() {
         let licences = parse(SAMPLE);
-        assert_eq!(licences.intro, "These ship inside the app. Each is its own program.");
-        let names: Vec<&str> = licences.notices.iter().map(|notice| notice.name.as_str()).collect();
+        assert_eq!(
+            licences.intro,
+            "These ship inside the app. Each is its own program."
+        );
+        let names: Vec<&str> = licences
+            .notices
+            .iter()
+            .map(|notice| notice.name.as_str())
+            .collect();
         assert_eq!(names, ["FFmpeg 9.1 (ffmpeg)", "whisper.cpp 1.9.5"]);
-        assert_eq!(licences.notices[0].licence, "GNU General Public Licence, version 3 (a GPL build, with x264 and others)");
+        assert_eq!(
+            licences.notices[0].licence,
+            "GNU General Public Licence, version 3 (a GPL build, with x264 and others)"
+        );
         assert_eq!(licences.notices[1].licence, "MIT");
-        assert!(licences.notices[0].details.contains("Source: https://ffmpeg.org"));
+        assert!(licences.notices[0]
+            .details
+            .contains("Source: https://ffmpeg.org"));
     }
 
     #[test]
     fn the_notices_that_ship_list_every_bundled_program_with_a_licence() {
-        let shipped = include_str!("../../../apps/desktop/src-tauri/notices/THIRD_PARTY_NOTICES.txt");
+        let shipped =
+            include_str!("../../../apps/desktop/src-tauri/notices/THIRD_PARTY_NOTICES.txt");
         let licences = parse(shipped);
-        for needed in ["FFmpeg", "whisper.cpp", "Node.js", "yt-dlp", "Certificate authorities", "Caption drawing program", "Caption fonts", "YuNet", "Starter sound", "Clipkit's own"] {
-            let notice = licences.notices.iter().find(|notice| notice.name.starts_with(needed)).unwrap_or_else(|| panic!("{needed} is not listed"));
+        for needed in [
+            "FFmpeg",
+            "whisper.cpp",
+            "Node.js",
+            "yt-dlp",
+            "Certificate authorities",
+            "Caption drawing program",
+            "Caption fonts",
+            "YuNet",
+            "Starter sound",
+            "Clipkit's own",
+        ] {
+            let notice = licences
+                .notices
+                .iter()
+                .find(|notice| notice.name.starts_with(needed))
+                .unwrap_or_else(|| panic!("{needed} is not listed"));
             assert!(!notice.licence.is_empty(), "{needed} has no licence line");
         }
     }

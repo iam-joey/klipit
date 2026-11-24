@@ -52,17 +52,30 @@ pub struct Settings {
 
 impl SettingsFile {
     fn check(&self) -> Result<()> {
-        let bad = |message: String| -> anyhow::Error { Problem::new(Code::BadInput, message).fix(format!("Fix the file {SETTINGS_FILE}, or delete it to use the built-in settings.")).into() };
+        let bad = |message: String| -> anyhow::Error {
+            Problem::new(Code::BadInput, message)
+                .fix(format!(
+                    "Fix the file {SETTINGS_FILE}, or delete it to use the built-in settings."
+                ))
+                .into()
+        };
         if self.margin < 0.0 {
-            return Err(bad("The margin around a cut cannot be less than nothing.".into()));
+            return Err(bad(
+                "The margin around a cut cannot be less than nothing.".into()
+            ));
         }
         if self.shortest_clip < 0.0 {
             return Err(bad("The shortest clip cannot be less than nothing.".into()));
         }
         for (name, settings) in &self.types {
             // With a longer margin than this, a cut made for a pause would leave more than it takes out.
-            if settings.longest_pause.is_some_and(|pause| pause <= 2.0 * self.margin) {
-                return Err(bad(format!("The longest pause for {name} must be longer than two margins.")));
+            if settings
+                .longest_pause
+                .is_some_and(|pause| pause <= 2.0 * self.margin)
+            {
+                return Err(bad(format!(
+                    "The longest pause for {name} must be longer than two margins."
+                )));
             }
         }
         Ok(())
@@ -70,9 +83,19 @@ impl SettingsFile {
 
     fn of(mut self, content_type: &str) -> Result<Settings> {
         let kind = self.types.remove(content_type).ok_or_else(|| {
-            Problem::new(Code::BadInput, format!("The file {SETTINGS_FILE} has no settings for {content_type} videos.")).fix(format!("Add \"{content_type}\" to it, or delete the file to use the built-in settings."))
+            Problem::new(
+                Code::BadInput,
+                format!("The file {SETTINGS_FILE} has no settings for {content_type} videos."),
+            )
+            .fix(format!(
+                "Add \"{content_type}\" to it, or delete the file to use the built-in settings."
+            ))
         })?;
-        Ok(Settings { longest_pause: kind.longest_pause, margin: self.margin, shortest_clip: self.shortest_clip })
+        Ok(Settings {
+            longest_pause: kind.longest_pause,
+            margin: self.margin,
+            shortest_clip: self.shortest_clip,
+        })
     }
 }
 
@@ -101,7 +124,13 @@ impl Rules {
         let file: SettingsFile = paths::setting(home, SETTINGS_FILE, BUILT_IN_SETTINGS)?;
         file.check()?;
         let settings = file.of(content_type)?;
-        let fillers = list(home, FILLERS_FILE, BUILT_IN_FILLERS, language)?.map(|words| words.iter().map(|word| plain(word)).filter(|word| !word.is_empty()).collect());
+        let fillers = list(home, FILLERS_FILE, BUILT_IN_FILLERS, language)?.map(|words| {
+            words
+                .iter()
+                .map(|word| plain(word))
+                .filter(|word| !word.is_empty())
+                .collect()
+        });
         Ok(Self { settings, fillers })
     }
 
@@ -112,8 +141,12 @@ impl Rules {
             Cleanup::PausesAndFillers => {
                 // A kind of video that keeps its pauses cuts them at the length a podcast does.
                 if self.settings.longest_pause.is_none() {
-                    let file: SettingsFile = paths::setting(home, SETTINGS_FILE, BUILT_IN_SETTINGS)?;
-                    self.settings.longest_pause = file.types.get("podcast").and_then(|kind| kind.longest_pause);
+                    let file: SettingsFile =
+                        paths::setting(home, SETTINGS_FILE, BUILT_IN_SETTINGS)?;
+                    self.settings.longest_pause = file
+                        .types
+                        .get("podcast")
+                        .and_then(|kind| kind.longest_pause);
                 }
             }
             Cleanup::FillersOnly => self.settings.longest_pause = None,
@@ -126,12 +159,19 @@ impl Rules {
     }
 
     pub fn is_filler(&self, text: &str) -> bool {
-        self.fillers.as_ref().is_some_and(|fillers| fillers.contains(&plain(text)))
+        self.fillers
+            .as_ref()
+            .is_some_and(|fillers| fillers.contains(&plain(text)))
     }
 }
 
 /// The word lists of `language` in a file that holds one list per language.
-pub(super) fn list(home: &Path, name: &str, built_in: &str, language: &str) -> Result<Option<Vec<String>>> {
+pub(super) fn list(
+    home: &Path,
+    name: &str,
+    built_in: &str,
+    language: &str,
+) -> Result<Option<Vec<String>>> {
     let mut all: BTreeMap<String, Vec<String>> = paths::setting(home, name, built_in)?;
     Ok(all.remove(language))
 }
@@ -144,7 +184,14 @@ mod tests {
     #[test]
     fn the_built_in_files_are_valid() {
         let rules = Rules::load(&scratch("clip-settings-built-in"), "en", "podcast").unwrap();
-        assert_eq!(rules.settings, Settings { longest_pause: Some(1.2), margin: 0.12, shortest_clip: 20.0 });
+        assert_eq!(
+            rules.settings,
+            Settings {
+                longest_pause: Some(1.2),
+                margin: 0.12,
+                shortest_clip: 20.0
+            }
+        );
         assert!(rules.is_filler("Um,") && rules.is_filler("uh") && !rules.is_filler("umbrella"));
     }
 
@@ -154,8 +201,22 @@ mod tests {
         let gaming = || Rules::load(&home, "en", "gaming").unwrap();
         let podcast = || Rules::load(&home, "en", "podcast").unwrap();
         assert_eq!(gaming().cleaned(Cleanup::Auto, &home).unwrap(), gaming());
-        assert_eq!(gaming().cleaned(Cleanup::PausesAndFillers, &home).unwrap().settings.longest_pause, Some(1.2));
-        assert_eq!(podcast().cleaned(Cleanup::FillersOnly, &home).unwrap().settings.longest_pause, None);
+        assert_eq!(
+            gaming()
+                .cleaned(Cleanup::PausesAndFillers, &home)
+                .unwrap()
+                .settings
+                .longest_pause,
+            Some(1.2)
+        );
+        assert_eq!(
+            podcast()
+                .cleaned(Cleanup::FillersOnly, &home)
+                .unwrap()
+                .settings
+                .longest_pause,
+            None
+        );
         let nothing = podcast().cleaned(Cleanup::Nothing, &home).unwrap();
         assert!(nothing.settings.longest_pause.is_none() && !nothing.is_filler("um"));
     }
@@ -163,7 +224,14 @@ mod tests {
     #[test]
     fn gaming_keeps_its_pauses_by_default() {
         let rules = Rules::load(&scratch("clip-settings-gaming"), "en", "gaming").unwrap();
-        assert_eq!(rules.settings, Settings { longest_pause: None, margin: 0.12, shortest_clip: 20.0 });
+        assert_eq!(
+            rules.settings,
+            Settings {
+                longest_pause: None,
+                margin: 0.12,
+                shortest_clip: 20.0
+            }
+        );
     }
 
     #[test]
@@ -175,10 +243,21 @@ mod tests {
     #[test]
     fn a_file_in_the_home_folder_replaces_the_built_in_one() {
         let home = scratch("clip-settings-override");
-        std::fs::write(home.join(SETTINGS_FILE), r#"{"margin": 0.1, "shortest_clip": 15, "types": {"gaming": {"longest_pause": 0.8}}}"#).unwrap();
+        std::fs::write(
+            home.join(SETTINGS_FILE),
+            r#"{"margin": 0.1, "shortest_clip": 15, "types": {"gaming": {"longest_pause": 0.8}}}"#,
+        )
+        .unwrap();
         std::fs::write(home.join(FILLERS_FILE), r#"{"en": ["like"]}"#).unwrap();
         let rules = Rules::load(&home, "en", "gaming").unwrap();
-        assert_eq!(rules.settings, Settings { longest_pause: Some(0.8), margin: 0.1, shortest_clip: 15.0 });
+        assert_eq!(
+            rules.settings,
+            Settings {
+                longest_pause: Some(0.8),
+                margin: 0.1,
+                shortest_clip: 15.0
+            }
+        );
         assert!(rules.is_filler("Like") && !rules.is_filler("um"));
     }
 
@@ -188,7 +267,9 @@ mod tests {
         std::fs::write(home.join(SETTINGS_FILE), r#"{"margin": 0.12, "shortest_clip": 20, "types": {"podcast": {"longest_pause": 0.2}}}"#).unwrap();
         let problem = Problem::of(&Rules::load(&home, "en", "podcast").unwrap_err());
         assert_eq!(problem.code, Code::BadInput);
-        assert!(problem.message.contains("podcast") && problem.fix.unwrap().contains(SETTINGS_FILE));
+        assert!(
+            problem.message.contains("podcast") && problem.fix.unwrap().contains(SETTINGS_FILE)
+        );
     }
 
     #[test]

@@ -113,12 +113,22 @@ pub trait SpeechModel {
     /// Listens to `audio`. `language` is the spoken language as a two-letter
     /// code, or `None` for the model to work it out. `on_progress` gets how
     /// much of the work is done, from 0 to 1.
-    fn hear(&self, audio: &Path, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<Heard>;
+    fn hear(
+        &self,
+        audio: &Path,
+        language: Option<&str>,
+        on_progress: &mut dyn FnMut(f64),
+    ) -> Result<Heard>;
 
     /// The words in one stretch of `audio`, timed on `audio`'s own clock. The
     /// stretch is cut out to its own small file first, so a model never reads
     /// (or is sent) more than it has to hear.
-    fn hear_between(&self, audio: &Path, language: &str, (start, end): (f64, f64)) -> Result<Vec<Word>> {
+    fn hear_between(
+        &self,
+        audio: &Path,
+        language: &str,
+        (start, end): (f64, f64),
+    ) -> Result<Vec<Word>> {
         paths::in_scratch_dir("stretch", |workdir| {
             let stretch = workdir.join("stretch.wav");
             intake::media::cut(audio, start, end - start, &stretch)?;
@@ -136,7 +146,13 @@ pub trait SpeechModel {
 pub fn open(id: &str) -> Result<Box<dyn SpeechModel>> {
     match services::find(id) {
         Some(service) => Ok(service.open()),
-        None => models::find(id).map(models::open).ok_or_else(|| Problem::new(Code::BadInput, format!("There is no speech model or service called \"{id}\".")).into()),
+        None => models::find(id).map(models::open).ok_or_else(|| {
+            Problem::new(
+                Code::BadInput,
+                format!("There is no speech model or service called \"{id}\"."),
+            )
+            .into()
+        }),
     }
 }
 
@@ -144,7 +160,10 @@ pub fn open(id: &str) -> Result<Box<dyn SpeechModel>> {
 /// heard) is put right and saved again.
 pub fn saved(folder: &Path) -> Result<Transcript> {
     let file = folder.join(TRANSCRIPT_FILE);
-    let mut transcript: Transcript = paths::read_json(&file).ok_or_else(|| Problem::new(Code::NoTranscript, "This video has no transcript yet.").fix("Make the transcript first."))?;
+    let mut transcript: Transcript = paths::read_json(&file).ok_or_else(|| {
+        Problem::new(Code::NoTranscript, "This video has no transcript yet.")
+            .fix("Make the transcript first.")
+    })?;
     if put_in_order(&mut transcript.words) {
         transcript.sentences = sentences(&transcript.words);
         paths::write_atomic(&file, &serde_json::to_string(&transcript)?)?;
@@ -154,7 +173,12 @@ pub fn saved(folder: &Path) -> Result<Transcript> {
 
 /// Transcribes the video in `folder` and saves the result there. A transcript
 /// already made by the same model is returned as it is.
-pub fn transcribe(folder: &Path, model: &dyn SpeechModel, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<(PathBuf, Transcript)> {
+pub fn transcribe(
+    folder: &Path,
+    model: &dyn SpeechModel,
+    language: Option<&str>,
+    on_progress: &mut dyn FnMut(f64),
+) -> Result<(PathBuf, Transcript)> {
     let file = folder.join(TRANSCRIPT_FILE);
     if let Ok(saved) = saved(folder) {
         if saved.model == model.id() && language.is_none_or(|language| language == saved.language) {
@@ -164,7 +188,12 @@ pub fn transcribe(folder: &Path, model: &dyn SpeechModel, language: Option<&str>
     let audio = intake::speech_file(folder)?;
     // A missing model or a refused key is found out now, not after minutes of work.
     model.ready()?;
-    let Heard { language, mut words } = model.hear(&audio, language, &mut |done| on_progress(done * FIRST_LISTEN))?;
+    let Heard {
+        language,
+        mut words,
+    } = model.hear(&audio, language, &mut |done| {
+        on_progress(done * FIRST_LISTEN)
+    })?;
     put_in_order(&mut words);
     // A stretch where the model got stuck is heard again on its own, so that
     // nothing said before it can lead the model astray a second time.
@@ -183,8 +212,18 @@ pub fn transcribe(folder: &Path, model: &dyn SpeechModel, language: Option<&str>
     save(file, language, model.id(), words)
 }
 
-fn save(file: PathBuf, language: String, model: &str, words: Vec<Word>) -> Result<(PathBuf, Transcript)> {
-    let transcript = Transcript { language, model: model.to_string(), sentences: sentences(&words), words };
+fn save(
+    file: PathBuf,
+    language: String,
+    model: &str,
+    words: Vec<Word>,
+) -> Result<(PathBuf, Transcript)> {
+    let transcript = Transcript {
+        language,
+        model: model.to_string(),
+        sentences: sentences(&words),
+        words,
+    };
     paths::write_atomic(&file, &serde_json::to_string(&transcript)?)?;
     Ok((file, transcript))
 }
@@ -201,12 +240,22 @@ pub fn from_captions(folder: &Path) -> Result<Option<(PathBuf, Transcript)>> {
     if words.is_empty() {
         return Ok(None);
     }
-    save(folder.join(QUICK_FILE), manifest.info.spoken_language().to_string(), "captions", words).map(Some)
+    save(
+        folder.join(QUICK_FILE),
+        manifest.info.spoken_language().to_string(),
+        "captions",
+        words,
+    )
+    .map(Some)
 }
 
 /// Makes every word start no earlier than the word before it, keeping the words as they were written.
 fn put_in_order(words: &mut [Word]) -> bool {
-    in_order(words.iter_mut().map(|word| (&mut word.start, &mut word.end)))
+    in_order(
+        words
+            .iter_mut()
+            .map(|word| (&mut word.start, &mut word.end)),
+    )
 }
 
 /// Makes the times of a run of words, given as (start, end), never go back: a word that starts before the one before it
@@ -234,11 +283,17 @@ pub(crate) fn longest_word(text: &str) -> f64 {
 
 /// How many letters and digits a word has, leaving out its punctuation.
 pub(crate) fn letters(text: &str) -> usize {
-    text.chars().filter(|letter| letter.is_alphanumeric()).count()
+    text.chars()
+        .filter(|letter| letter.is_alphanumeric())
+        .count()
 }
 
 fn join(words: &[Word]) -> String {
-    words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ")
+    words
+        .iter()
+        .map(|word| word.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Rounds seconds to a whole millisecond.
@@ -248,7 +303,10 @@ pub(crate) fn ms(seconds: f64) -> f64 {
 
 /// Text reduced to what is compared when looking for repeats: "Hey," -> "hey"
 pub(crate) fn plain(text: &str) -> String {
-    text.chars().filter(|letter| letter.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    text.chars()
+        .filter(|letter| letter.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// A run of words that cannot be trusted as it stands.
@@ -275,7 +333,9 @@ fn find_loops(words: &[Word]) -> Vec<Stuck> {
     while at < keys.len() {
         let longest = (1..=LOOP_LONGEST_PHRASE)
             .map(|phrase| {
-                let repeated = (at + phrase..keys.len()).take_while(|&index| keys[index] == keys[index - phrase]).count();
+                let repeated = (at + phrase..keys.len())
+                    .take_while(|&index| keys[index] == keys[index - phrase])
+                    .count();
                 (phrase + repeated, phrase)
             })
             .filter(|&(word_count, phrase)| word_count >= LOOP_WORDS.max(phrase * LOOP_REPEATS))
@@ -283,7 +343,11 @@ fn find_loops(words: &[Word]) -> Vec<Stuck> {
             .max_by_key(|&(word_count, phrase)| (word_count, std::cmp::Reverse(phrase)));
         match longest {
             Some((word_count, phrase)) => {
-                loops.push(Stuck { first_word: at, word_count, keep: phrase * LOOP_KEEP });
+                loops.push(Stuck {
+                    first_word: at,
+                    word_count,
+                    keep: phrase * LOOP_KEEP,
+                });
                 at += word_count;
             }
             None => at += 1,
@@ -298,9 +362,16 @@ fn find_lost(words: &[Word]) -> Vec<Stuck> {
     let mut lost = Vec::new();
     let mut at = 0;
     while at < words.len() {
-        let word_count = words[at..].iter().take_while(|word| word.end == words[at].end).count();
+        let word_count = words[at..]
+            .iter()
+            .take_while(|word| word.end == words[at].end)
+            .count();
         if word_count >= LOST_WORDS {
-            lost.push(Stuck { first_word: at, word_count, keep: word_count });
+            lost.push(Stuck {
+                first_word: at,
+                word_count,
+                keep: word_count,
+            });
         }
         at += word_count;
     }
@@ -340,13 +411,20 @@ fn stretches(words: &[Word], stuck: &[Stuck]) -> Vec<Stretch> {
         // A run is heard again from a little before it starts to a little
         // after the next word that does have a place.
         let from = words[run.first_word].start - REHEAR_MARGIN;
-        let until = words.get(run.end()).map_or(words[run.end() - 1].end, |next| next.start) + REHEAR_MARGIN;
+        let until = words
+            .get(run.end())
+            .map_or(words[run.end() - 1].end, |next| next.start)
+            + REHEAR_MARGIN;
         match stretches.last_mut() {
             Some(last) if from <= last.until => {
                 last.until = last.until.max(until);
                 last.runs.end = index + 1;
             }
-            _ => stretches.push(Stretch { from, until, runs: index..index + 1 }),
+            _ => stretches.push(Stretch {
+                from,
+                until,
+                runs: index..index + 1,
+            }),
         }
     }
     stretches
@@ -356,7 +434,11 @@ fn stretches(words: &[Word], stuck: &[Stuck]) -> Vec<Stretch> {
 /// too, or fails, the stretch stays as it was, with the words that had no
 /// place marked doubtful and each loop cut down to two repeats, also doubtful.
 /// `on_progress` gets how much of the hearing again is done, from 0 to 1.
-fn repair(words: Vec<Word>, redo: &mut dyn FnMut((f64, f64)) -> Result<Vec<Word>>, on_progress: &mut dyn FnMut(f64)) -> Vec<Word> {
+fn repair(
+    words: Vec<Word>,
+    redo: &mut dyn FnMut((f64, f64)) -> Result<Vec<Word>>,
+    on_progress: &mut dyn FnMut(f64),
+) -> Vec<Word> {
     let stuck = find_stuck(&words);
     if stuck.is_empty() {
         return words;
@@ -365,7 +447,9 @@ fn repair(words: Vec<Word>, redo: &mut dyn FnMut((f64, f64)) -> Result<Vec<Word>
     let mut repaired = Vec::with_capacity(words.len());
     let mut done = 0;
     for (index, stretch) in stretches.iter().enumerate() {
-        let first_word = words.partition_point(|word| word.end <= stretch.from).max(done);
+        let first_word = words
+            .partition_point(|word| word.end <= stretch.from)
+            .max(done);
         let end_word = words.partition_point(|word| word.start < stretch.until);
         repaired.extend_from_slice(&words[done..first_word]);
         // A word that is still being said when the stretch runs out is heard to its end.
@@ -376,7 +460,12 @@ fn repair(words: Vec<Word>, redo: &mut dyn FnMut((f64, f64)) -> Result<Vec<Word>
                 let mut at = first_word;
                 for run in &stuck[stretch.runs.clone()] {
                     repaired.extend_from_slice(&words[at..run.first_word]);
-                    repaired.extend(words[run.first_word..run.first_word + run.keep].iter().map(|word| Word { confidence: 0.0, ..word.clone() }));
+                    repaired.extend(words[run.first_word..run.first_word + run.keep].iter().map(
+                        |word| Word {
+                            confidence: 0.0,
+                            ..word.clone()
+                        },
+                    ));
                     at = run.end();
                 }
                 repaired.extend_from_slice(&words[at..end_word]);
@@ -421,12 +510,18 @@ fn ends_sentence(word: &str) -> bool {
 fn sentences(words: &[Word]) -> Vec<Sentence> {
     // Site captions carry no punctuation at all, so pauses have to do its job.
     let punctuated = words.iter().any(|word| ends_sentence(&word.text));
-    let gap = if punctuated { SENTENCE_GAP } else { SENTENCE_GAP_UNPUNCTUATED };
+    let gap = if punctuated {
+        SENTENCE_GAP
+    } else {
+        SENTENCE_GAP_UNPUNCTUATED
+    };
     let mut sentences = Vec::new();
     let mut first_word = 0;
     for (index, word) in words.iter().enumerate() {
         let word_count = index + 1 - first_word;
-        let pause = words.get(index + 1).is_none_or(|next| next.start - word.end >= gap);
+        let pause = words
+            .get(index + 1)
+            .is_none_or(|next| next.start - word.end >= gap);
         if ends_sentence(&word.text) || pause || word_count >= SENTENCE_LONGEST {
             let spoken = &words[first_word..=index];
             sentences.push(Sentence {
@@ -452,54 +547,123 @@ mod tests {
     fn said(text: &str) -> Vec<Word> {
         text.split_whitespace()
             .enumerate()
-            .map(|(index, word)| Word { text: word.to_string(), start: index as f64 * 0.5, end: index as f64 * 0.5 + 0.3, confidence: 0.9 })
+            .map(|(index, word)| Word {
+                text: word.to_string(),
+                start: index as f64 * 0.5,
+                end: index as f64 * 0.5 + 0.3,
+                confidence: 0.9,
+            })
             .collect()
     }
 
     /// The same words, each moved `seconds` later.
     fn later(words: Vec<Word>, seconds: f64) -> Vec<Word> {
-        words.into_iter().map(|word| Word { start: word.start + seconds, end: word.end + seconds, ..word }).collect()
+        words
+            .into_iter()
+            .map(|word| Word {
+                start: word.start + seconds,
+                end: word.end + seconds,
+                ..word
+            })
+            .collect()
     }
 
     /// Words the model could not place: they all sit at one instant.
     fn lost(text: &str, at: f64) -> Vec<Word> {
-        said(text).into_iter().map(|word| Word { start: at, end: at, ..word }).collect()
+        said(text)
+            .into_iter()
+            .map(|word| Word {
+                start: at,
+                end: at,
+                ..word
+            })
+            .collect()
     }
 
     #[test]
     fn a_word_repeated_for_ages_is_a_loop() {
         let words = said(&format!("so I said {} and left", "Hey, ".repeat(40)));
-        assert_eq!(find_stuck(&words), [Stuck { first_word: 3, word_count: 40, keep: 2 }]);
+        assert_eq!(
+            find_stuck(&words),
+            [Stuck {
+                first_word: 3,
+                word_count: 40,
+                keep: 2
+            }]
+        );
     }
 
     #[test]
     fn a_repeated_phrase_is_a_loop() {
         let words = said(&format!("okay {} bye", "thank you so much ".repeat(6)));
-        assert_eq!(find_stuck(&words), [Stuck { first_word: 1, word_count: 24, keep: 8 }]);
+        assert_eq!(
+            find_stuck(&words),
+            [Stuck {
+                first_word: 1,
+                word_count: 24,
+                keep: 8
+            }]
+        );
     }
 
     #[test]
     fn a_sentence_repeated_for_ages_is_a_loop() {
-        let words = said(&format!("okay. {} Anyway.", "I'm going to be on this thing. ".repeat(16)));
-        assert_eq!(find_stuck(&words), [Stuck { first_word: 1, word_count: 112, keep: 14 }]);
+        let words = said(&format!(
+            "okay. {} Anyway.",
+            "I'm going to be on this thing. ".repeat(16)
+        ));
+        assert_eq!(
+            find_stuck(&words),
+            [Stuck {
+                first_word: 1,
+                word_count: 112,
+                keep: 14
+            }]
+        );
     }
 
     #[test]
     fn an_excited_person_is_not_a_loop() {
-        assert_eq!(find_stuck(&said("Go, go, go, go, go, go! No no no no. Let it go, let it go, let it go.")), []);
+        assert_eq!(
+            find_stuck(&said(
+                "Go, go, go, go, go, go! No no no no. Let it go, let it go, let it go."
+            )),
+            []
+        );
     }
 
     #[test]
     fn words_with_no_place_in_the_sound_are_stuck() {
-        let words = [said("look at this"), lost("dude's face bro look at", 5.0), later(said("him go"), 6.0)].concat();
-        assert_eq!(find_stuck(&words), [Stuck { first_word: 3, word_count: 5, keep: 5 }]);
+        let words = [
+            said("look at this"),
+            lost("dude's face bro look at", 5.0),
+            later(said("him go"), 6.0),
+        ]
+        .concat();
+        assert_eq!(
+            find_stuck(&words),
+            [Stuck {
+                first_word: 3,
+                word_count: 5,
+                keep: 5
+            }]
+        );
         // Two or three quick words landing together is ordinary.
-        assert_eq!(find_stuck(&[said("thanks"), lost("for watching this", 3.0)].concat()), []);
+        assert_eq!(
+            find_stuck(&[said("thanks"), lost("for watching this", 3.0)].concat()),
+            []
+        );
     }
 
     /// "so", then a loop from 10 seconds, then "then we" from 30 seconds.
     fn looping(phrase: &str, times: usize) -> Vec<Word> {
-        [said("so"), later(said(&phrase.repeat(times)), 10.0), later(said("then"), 30.0), later(said("we"), 40.0)].concat()
+        [
+            said("so"),
+            later(said(&phrase.repeat(times)), 10.0),
+            later(said("then"), 30.0),
+            later(said("we"), 40.0),
+        ]
+        .concat()
     }
 
     /// Repairs `words` with a second listen that always hears `again`.
@@ -537,53 +701,125 @@ mod tests {
 
     #[test]
     fn a_stretch_that_stays_stuck_is_cut_down_and_marked_doubtful() {
-        let repaired = repair(looping("thank you ", 10), &mut |_| Ok(said(&"thank you ".repeat(10))), &mut |_| {});
+        let repaired = repair(
+            looping("thank you ", 10),
+            &mut |_| Ok(said(&"thank you ".repeat(10))),
+            &mut |_| {},
+        );
         assert_eq!(join(&repaired), "so thank you thank you then we");
-        assert_eq!(repaired.iter().map(Word::doubtful).collect::<Vec<_>>(), [false, true, true, true, true, false, false]);
+        assert_eq!(
+            repaired.iter().map(Word::doubtful).collect::<Vec<_>>(),
+            [false, true, true, true, true, false, false]
+        );
 
-        let failed = repair(looping("thank you ", 10), &mut |_| anyhow::bail!("no model"), &mut |_| {});
+        let failed = repair(
+            looping("thank you ", 10),
+            &mut |_| anyhow::bail!("no model"),
+            &mut |_| {},
+        );
         assert_eq!(join(&failed), "so thank you thank you then we");
     }
 
     #[test]
     fn words_with_no_place_are_heard_again_with_their_surroundings() {
         // "face" is within two seconds of the lost words, so it is heard again with them.
-        let words = || [said("look at his"), later(said("face"), 8.5), lost("bro he be mad", 10.0), later(said("oh wow"), 10.1), later(said("later on"), 20.0)].concat();
+        let words = || {
+            [
+                said("look at his"),
+                later(said("face"), 8.5),
+                lost("bro he be mad", 10.0),
+                later(said("oh wow"), 10.1),
+                later(said("later on"), 20.0),
+            ]
+            .concat()
+        };
         let (repaired, asked) = reheard(words(), later(said("face bro oh wow"), 8.5));
         assert_eq!(join(&repaired), "look at his face bro oh wow later on");
         assert_eq!(asked, [(8.5, 12.1)]);
 
         // When that fails, the words that had no place stay, marked doubtful.
         let failed = repair(words(), &mut |_| anyhow::bail!("no model"), &mut |_| {});
-        assert_eq!(join(&failed), "look at his face bro he be mad oh wow later on");
-        assert_eq!(failed.iter().filter(|word| word.doubtful()).map(|word| word.text.as_str()).collect::<Vec<_>>(), ["bro", "he", "be", "mad"]);
+        assert_eq!(
+            join(&failed),
+            "look at his face bro he be mad oh wow later on"
+        );
+        assert_eq!(
+            failed
+                .iter()
+                .filter(|word| word.doubtful())
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>(),
+            ["bro", "he", "be", "mad"]
+        );
     }
 
     #[test]
     fn stuck_runs_close_together_are_heard_again_in_one_go() {
-        let words = [said("one"), lost("a b c d", 10.0), later(said("two"), 11.0), lost("e f g h", 12.0), later(said("three"), 13.0), lost("i j k l", 60.0)].concat();
+        let words = [
+            said("one"),
+            lost("a b c d", 10.0),
+            later(said("two"), 11.0),
+            lost("e f g h", 12.0),
+            later(said("three"), 13.0),
+            lost("i j k l", 60.0),
+        ]
+        .concat();
         assert_eq!(reheard(words, Vec::new()).1, [(10.0, 15.0), (60.0, 62.0)]);
     }
 
     #[test]
     fn a_word_squeezed_to_nothing_shares_the_time_of_the_one_before() {
-        let word = |text: &str, start: f64, end: f64| Word { text: text.into(), start, end, confidence: 0.9 };
+        let word = |text: &str, start: f64, end: f64| Word {
+            text: text.into(),
+            start,
+            end,
+            confidence: 0.9,
+        };
         // "Hm" comes after a pause, so it takes its time from the pause.
-        let mut words = [word("I'm", 10.0, 10.42), word("going", 10.42, 10.44), word("now.", 10.44, 10.9), word("Hm", 11.3, 11.32)];
+        let mut words = [
+            word("I'm", 10.0, 10.42),
+            word("going", 10.42, 10.44),
+            word("now.", 10.44, 10.9),
+            word("Hm", 11.3, 11.32),
+        ];
         share_time(&mut words);
-        assert_eq!(words, [word("I'm", 10.0, 10.126), word("going", 10.126, 10.44), word("now.", 10.44, 10.9), word("Hm", 10.9, 11.32)]);
+        assert_eq!(
+            words,
+            [
+                word("I'm", 10.0, 10.126),
+                word("going", 10.126, 10.44),
+                word("now.", 10.44, 10.9),
+                word("Hm", 10.9, 11.32)
+            ]
+        );
 
         // Words with no place take time from the word before them only while it has some to spare.
-        let mut bunched = [word("wait", 5.0, 5.3), word("a", 5.3, 5.3), word("b", 5.3, 5.3), word("c", 5.3, 5.3)];
+        let mut bunched = [
+            word("wait", 5.0, 5.3),
+            word("a", 5.3, 5.3),
+            word("b", 5.3, 5.3),
+            word("c", 5.3, 5.3),
+        ];
         share_time(&mut bunched);
-        assert_eq!(bunched, [word("wait", 5.0, 5.24), word("a", 5.24, 5.3), word("b", 5.3, 5.3), word("c", 5.3, 5.3)]);
+        assert_eq!(
+            bunched,
+            [
+                word("wait", 5.0, 5.24),
+                word("a", 5.24, 5.3),
+                word("b", 5.3, 5.3),
+                word("c", 5.3, 5.3)
+            ]
+        );
     }
 
     #[test]
     fn sentences_follow_the_punctuation() {
         let words = said("So Dr. Huberman said \"no.\" Is that right? Yes!");
         let found = sentences(&words);
-        assert_eq!(found.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["So Dr. Huberman said \"no.\"", "Is that right?", "Yes!"]);
+        assert_eq!(
+            found.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
+            ["So Dr. Huberman said \"no.\"", "Is that right?", "Yes!"]
+        );
         assert_eq!((found[1].first_word, found[1].word_count), (5, 3));
         assert_eq!((found[1].start, found[1].end), (2.5, 3.8));
     }
@@ -595,7 +831,13 @@ mod tests {
             word.start += 3.0;
             word.end += 3.0;
         }
-        assert_eq!(sentences(&words).iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["and then I.", "Wait what", "happened"]);
+        assert_eq!(
+            sentences(&words)
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>(),
+            ["and then I.", "Wait what", "happened"]
+        );
     }
 
     #[test]
@@ -605,13 +847,25 @@ mod tests {
         words[2].end += 0.5;
         words[3].start += 0.5;
         words[3].end += 0.5;
-        assert_eq!(sentences(&words).iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["hello everyone", "welcome back"]);
+        assert_eq!(
+            sentences(&words)
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>(),
+            ["hello everyone", "welcome back"]
+        );
 
         let mut droning = said(&"word ".repeat(120));
         for (index, word) in droning.iter_mut().enumerate() {
             word.text = format!("word{index}");
         }
-        assert_eq!(sentences(&droning).iter().map(|s| s.word_count).collect::<Vec<_>>(), [50, 50, 20]);
+        assert_eq!(
+            sentences(&droning)
+                .iter()
+                .map(|s| s.word_count)
+                .collect::<Vec<_>>(),
+            [50, 50, 20]
+        );
     }
 
     /// Hears a fixed set of words and counts how often it was asked.
@@ -628,13 +882,30 @@ mod tests {
         fn ready(&self) -> Result<()> {
             Ok(())
         }
-        fn hear(&self, _audio: &Path, language: Option<&str>, on_progress: &mut dyn FnMut(f64)) -> Result<Heard> {
-            self.runs.borrow_mut().push(if language.is_some() { "words" } else { "language and words" });
+        fn hear(
+            &self,
+            _audio: &Path,
+            language: Option<&str>,
+            on_progress: &mut dyn FnMut(f64),
+        ) -> Result<Heard> {
+            self.runs.borrow_mut().push(if language.is_some() {
+                "words"
+            } else {
+                "language and words"
+            });
             on_progress(1.0);
-            Ok(Heard { language: language.unwrap_or("en").to_string(), words: self.words.clone() })
+            Ok(Heard {
+                language: language.unwrap_or("en").to_string(),
+                words: self.words.clone(),
+            })
         }
         // The real one cuts the sound with ffmpeg; this one has no sound to cut.
-        fn hear_between(&self, _audio: &Path, _language: &str, _range: (f64, f64)) -> Result<Vec<Word>> {
+        fn hear_between(
+            &self,
+            _audio: &Path,
+            _language: &str,
+            _range: (f64, f64),
+        ) -> Result<Vec<Word>> {
             self.runs.borrow_mut().push("redo");
             Ok(said("hey"))
         }
@@ -649,14 +920,23 @@ mod tests {
 
     #[test]
     fn a_video_with_no_talking_or_no_sound_is_a_plain_problem() {
-        let silent = Fake { id: "small", words: Vec::new(), runs: RefCell::new(Vec::new()) };
+        let silent = Fake {
+            id: "small",
+            words: Vec::new(),
+            runs: RefCell::new(Vec::new()),
+        };
         let folder = with_sound("transcript-silent");
         let problem = Problem::of(&transcribe(&folder, &silent, None, &mut |_| {}).unwrap_err());
-        assert_eq!((problem.code, problem.message.as_str()), (Code::NoSpeech, "No speech was found in this video."));
+        assert_eq!(
+            (problem.code, problem.message.as_str()),
+            (Code::NoSpeech, "No speech was found in this video.")
+        );
         // Nothing is saved, so the next try listens again.
         assert!(!folder.join(TRANSCRIPT_FILE).exists());
 
-        let problem = Problem::of(&transcribe(&scratch("transcript-no-sound"), &silent, None, &mut |_| {}).unwrap_err());
+        let problem = Problem::of(
+            &transcribe(&scratch("transcript-no-sound"), &silent, None, &mut |_| {}).unwrap_err(),
+        );
         assert_eq!(problem.code, Code::BadFile);
         assert_eq!(silent.runs.borrow().len(), 1);
     }
@@ -671,28 +951,64 @@ mod tests {
             fn ready(&self) -> Result<()> {
                 Err(Problem::no_credit("Deepgram", "deepgram").into())
             }
-            fn hear(&self, _audio: &Path, _language: Option<&str>, _on_progress: &mut dyn FnMut(f64)) -> Result<Heard> {
+            fn hear(
+                &self,
+                _audio: &Path,
+                _language: Option<&str>,
+                _on_progress: &mut dyn FnMut(f64),
+            ) -> Result<Heard> {
                 panic!("asked to listen")
             }
         }
-        let problem = Problem::of(&transcribe(&with_sound("transcript-not-ready"), &NotReady, None, &mut |_| {}).unwrap_err());
+        let problem = Problem::of(
+            &transcribe(
+                &with_sound("transcript-not-ready"),
+                &NotReady,
+                None,
+                &mut |_| {},
+            )
+            .unwrap_err(),
+        );
         assert_eq!(problem.code, Code::NoCredit);
     }
 
     #[test]
     fn a_transcript_is_made_once_per_model() {
         let folder = with_sound("transcript-cache");
-        let fake = |id| Fake { id, words: said("Hello there. How are you?"), runs: RefCell::new(Vec::new()) };
+        let fake = |id| Fake {
+            id,
+            words: said("Hello there. How are you?"),
+            runs: RefCell::new(Vec::new()),
+        };
 
         let first = fake("small");
         let (file, transcript) = transcribe(&folder, &first, None, &mut |_| {}).unwrap();
         assert_eq!(*first.runs.borrow(), ["language and words"]);
-        assert_eq!((transcript.language.as_str(), transcript.model.as_str(), transcript.words.len(), transcript.sentences.len()), ("en", "small", 5, 2));
-        assert_eq!(paths::read_json::<Transcript>(&file), Some(transcript.clone()));
+        assert_eq!(
+            (
+                transcript.language.as_str(),
+                transcript.model.as_str(),
+                transcript.words.len(),
+                transcript.sentences.len()
+            ),
+            ("en", "small", 5, 2)
+        );
+        assert_eq!(
+            paths::read_json::<Transcript>(&file),
+            Some(transcript.clone())
+        );
 
         let again = fake("small");
-        assert_eq!(transcribe(&folder, &again, None, &mut |_| {}).unwrap().1, transcript);
-        assert_eq!(transcribe(&folder, &again, Some("en"), &mut |_| {}).unwrap().1, transcript);
+        assert_eq!(
+            transcribe(&folder, &again, None, &mut |_| {}).unwrap().1,
+            transcript
+        );
+        assert_eq!(
+            transcribe(&folder, &again, Some("en"), &mut |_| {})
+                .unwrap()
+                .1,
+            transcript
+        );
         assert!(again.runs.borrow().is_empty());
 
         let other_language = fake("small");
@@ -700,28 +1016,51 @@ mod tests {
         assert_eq!(*other_language.runs.borrow(), ["words"]);
 
         let other_model = fake("large");
-        assert_eq!(transcribe(&folder, &other_model, None, &mut |_| {}).unwrap().1.model, "large");
+        assert_eq!(
+            transcribe(&folder, &other_model, None, &mut |_| {})
+                .unwrap()
+                .1
+                .model,
+            "large"
+        );
         assert_eq!(*other_model.runs.borrow(), ["language and words"]);
     }
 
     #[test]
     fn a_stuck_stretch_is_heard_again_on_its_own() {
         let folder = with_sound("transcript-loop");
-        let model = Fake { id: "small", words: said(&format!("so {} then.", "hey ".repeat(30))), runs: RefCell::new(Vec::new()) };
+        let model = Fake {
+            id: "small",
+            words: said(&format!("so {} then.", "hey ".repeat(30))),
+            runs: RefCell::new(Vec::new()),
+        };
         let mut progress = Vec::new();
-        let (_, transcript) = transcribe(&folder, &model, Some("en"), &mut |done| progress.push(done)).unwrap();
+        let (_, transcript) =
+            transcribe(&folder, &model, Some("en"), &mut |done| progress.push(done)).unwrap();
         assert_eq!(*model.runs.borrow(), ["words", "redo"]);
         assert_eq!(join(&transcript.words), "hey");
         assert_eq!(progress, [0.9, 1.0, 1.0]);
     }
 
     fn at(text: &str, start: f64, end: f64) -> Word {
-        Word { text: text.into(), start, end, confidence: 0.9 }
+        Word {
+            text: text.into(),
+            start,
+            end,
+            confidence: 0.9,
+        }
     }
 
     /// What Deepgram wrote for two people talking over each other in the GTA 6 video: "I'm" is timed before "have".
     fn talked_over() -> Vec<Word> {
-        vec![at("this", 474.685, 474.845), at("bank", 474.845, 475.245), at("have", 475.245, 475.485), at("I'm", 475.085, 476.045), at("only", 476.045, 476.285), at("going.", 476.285, 476.445)]
+        vec![
+            at("this", 474.685, 474.845),
+            at("bank", 474.845, 475.245),
+            at("have", 475.245, 475.485),
+            at("I'm", 475.085, 476.045),
+            at("only", 476.045, 476.285),
+            at("going.", 476.285, 476.445),
+        ]
     }
 
     #[test]
@@ -733,10 +1072,17 @@ mod tests {
         assert!(words.windows(2).all(|pair| pair[0].start <= pair[1].start));
 
         // A word that is wholly before the one it follows does not end before it starts.
-        let mut doubled = vec![at("gonna", 10.5, 11.1), at("bail.", 11.1, 11.26), at("I'm", 10.7, 10.8), at("just", 10.8, 10.9)];
+        let mut doubled = vec![
+            at("gonna", 10.5, 11.1),
+            at("bail.", 11.1, 11.26),
+            at("I'm", 10.7, 10.8),
+            at("just", 10.8, 10.9),
+        ];
         put_in_order(&mut doubled);
         assert!(doubled.iter().all(|word| word.start <= word.end));
-        assert!(doubled.windows(2).all(|pair| pair[0].start <= pair[1].start));
+        assert!(doubled
+            .windows(2)
+            .all(|pair| pair[0].start <= pair[1].start));
 
         // Words already in order are left alone.
         let mut fine = said("one two three");
@@ -747,10 +1093,17 @@ mod tests {
     #[test]
     fn a_transcript_comes_out_in_order_even_when_the_model_wrote_it_out_of_order() {
         let folder = with_sound("transcript-talked-over");
-        let model = Fake { id: "deepgram", words: talked_over(), runs: RefCell::new(Vec::new()) };
+        let model = Fake {
+            id: "deepgram",
+            words: talked_over(),
+            runs: RefCell::new(Vec::new()),
+        };
         let (file, transcript) = transcribe(&folder, &model, Some("en"), &mut |_| {}).unwrap();
         assert_eq!(join(&transcript.words), "this bank have I'm only going.");
-        assert!(transcript.words.windows(2).all(|pair| pair[0].start <= pair[1].start));
+        assert!(transcript
+            .words
+            .windows(2)
+            .all(|pair| pair[0].start <= pair[1].start));
         assert_eq!(paths::read_json::<Transcript>(&file), Some(transcript));
     }
 
@@ -758,14 +1111,29 @@ mod tests {
     fn a_transcript_saved_out_of_order_is_put_right_when_it_is_opened() {
         let folder = scratch("transcript-saved-out-of-order");
         let words = talked_over();
-        let old = Transcript { language: "en".into(), model: "deepgram".into(), sentences: sentences(&words), words };
-        std::fs::write(folder.join(TRANSCRIPT_FILE), serde_json::to_string(&old).unwrap()).unwrap();
+        let old = Transcript {
+            language: "en".into(),
+            model: "deepgram".into(),
+            sentences: sentences(&words),
+            words,
+        };
+        std::fs::write(
+            folder.join(TRANSCRIPT_FILE),
+            serde_json::to_string(&old).unwrap(),
+        )
+        .unwrap();
 
         let opened = saved(&folder).unwrap();
         assert_eq!(join(&opened.words), "this bank have I'm only going.");
-        assert!(opened.words.windows(2).all(|pair| pair[0].start <= pair[1].start));
+        assert!(opened
+            .words
+            .windows(2)
+            .all(|pair| pair[0].start <= pair[1].start));
         assert_eq!(opened.sentences, sentences(&opened.words));
         // It is saved that way, so it is not put right again.
-        assert_eq!(paths::read_json::<Transcript>(&folder.join(TRANSCRIPT_FILE)), Some(opened));
+        assert_eq!(
+            paths::read_json::<Transcript>(&folder.join(TRANSCRIPT_FILE)),
+            Some(opened)
+        );
     }
 }

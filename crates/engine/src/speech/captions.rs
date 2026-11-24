@@ -47,9 +47,20 @@ mod tests {
             {"tStartMs":3900,"aAppend":1,"segs":[{"utf8":"\n"}]},
             {"tStartMs":6460,"segs":[{"utf8":"your"}]}]}"#;
         let words = parse_json3(json).unwrap();
-        let read: Vec<(&str, f64, f64)> = words.iter().map(|word| (word.text.as_str(), word.start, word.end)).collect();
+        let read: Vec<(&str, f64, f64)> = words
+            .iter()
+            .map(|word| (word.text.as_str(), word.start, word.end))
+            .collect();
         // "in" is followed by a pause, so it ends after the longest a two-letter word can take.
-        assert_eq!(read, [("you've", 2.78, 3.26), ("said", 3.26, 3.54), ("in", 3.54, 3.96), ("your", 6.46, 7.0)]);
+        assert_eq!(
+            read,
+            [
+                ("you've", 2.78, 3.26),
+                ("said", 3.26, 3.54),
+                ("in", 3.54, 3.96),
+                ("your", 6.46, 7.0)
+            ]
+        );
         assert!(words.iter().all(|word| !word.doubtful()));
     }
 

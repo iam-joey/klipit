@@ -38,65 +38,163 @@ pub struct Done {
 /// The clip files of a video, in the order of their names.
 pub fn clip_files(folder: &Path) -> Result<Vec<PathBuf>> {
     let mut files: Vec<PathBuf> = match std::fs::read_dir(folder.join(clips::CLIPS_FOLDER)) {
-        Ok(entries) => entries.filter_map(|entry| entry.ok().map(|entry| entry.path())).filter(|path| path.is_file() && path.extension().is_some_and(|extension| extension == "json")).collect(),
+        Ok(entries) => entries
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.is_file()
+                    && path
+                        .extension()
+                        .is_some_and(|extension| extension == "json")
+            })
+            .collect(),
         Err(_) => Vec::new(),
     };
     files.sort_by_key(|path| {
-        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        let number: u32 = name.split('-').next().and_then(|number| number.parse().ok()).unwrap_or(u32::MAX);
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let number: u32 = name
+            .split('-')
+            .next()
+            .and_then(|number| number.parse().ok())
+            .unwrap_or(u32::MAX);
         (number, name)
     });
     if files.is_empty() {
-        return Err(Problem::new(Code::NoPicks, "This video has no clip files yet.").fix("Make the clips first.").into());
+        return Err(
+            Problem::new(Code::NoPicks, "This video has no clip files yet.")
+                .fix("Make the clips first.")
+                .into(),
+        );
     }
     Ok(files)
 }
 
 /// The clip files whose names start with `prefix`; all of them when there is none.
 pub fn select_clips(files: Vec<PathBuf>, prefix: Option<&str>) -> Result<Vec<PathBuf>> {
-    let Some(wanted) = prefix else { return Ok(files) };
-    let chosen: Vec<PathBuf> = files.into_iter().filter(|file| file.file_name().is_some_and(|name| name.to_string_lossy().starts_with(wanted))).collect();
+    let Some(wanted) = prefix else {
+        return Ok(files);
+    };
+    let chosen: Vec<PathBuf> = files
+        .into_iter()
+        .filter(|file| {
+            file.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(wanted))
+        })
+        .collect();
     if chosen.is_empty() {
-        return Err(Problem::new(Code::BadInput, format!("No clip of this video has a name that starts with \"{wanted}\".")).fix("Use the start of a clip's name as `clipkit clips` lists it.").into());
+        return Err(Problem::new(
+            Code::BadInput,
+            format!("No clip of this video has a name that starts with \"{wanted}\"."),
+        )
+        .fix("Use the start of a clip's name as `clipkit clips` lists it.")
+        .into());
     }
     Ok(chosen)
 }
 
 /// Plans the layout of every clip of the video in `folder` and writes it into the clip files.
 /// `on_done` hears of each clip as it is finished, since a scan takes a while.
-pub fn run(home: &Path, folder: &Path, options: &Options, on_download: &mut dyn FnMut(Progress), on_done: &mut dyn FnMut(&Done)) -> Result<Vec<Done>> {
+pub fn run(
+    home: &Path,
+    folder: &Path,
+    options: &Options,
+    on_download: &mut dyn FnMut(Progress),
+    on_done: &mut dyn FnMut(&Done),
+) -> Result<Vec<Done>> {
     check_layout(options)?;
-    run_files(home, folder, clip_files(folder)?, options, on_download, on_done)
+    run_files(
+        home,
+        folder,
+        clip_files(folder)?,
+        options,
+        on_download,
+        on_done,
+    )
 }
 
 /// Refuses a layout that does not exist, before anything is downloaded.
 fn check_layout(options: &Options) -> Result<()> {
     if let Some(name) = options.layout.filter(|name| slot::find(name).is_none()) {
         let names: Vec<&str> = slot::all().iter().map(|layout| layout.name()).collect();
-        return Err(Problem::new(Code::BadInput, format!("\"{name}\" is not a layout.")).fix(format!("Use one of: {}.", names.join(", "))).into());
+        return Err(
+            Problem::new(Code::BadInput, format!("\"{name}\" is not a layout."))
+                .fix(format!("Use one of: {}.", names.join(", ")))
+                .into(),
+        );
     }
     Ok(())
 }
 
 /// Like [`run`], for the clip files given.
-pub fn run_files(home: &Path, folder: &Path, files: Vec<PathBuf>, options: &Options, on_download: &mut dyn FnMut(Progress), on_done: &mut dyn FnMut(&Done)) -> Result<Vec<Done>> {
+pub fn run_files(
+    home: &Path,
+    folder: &Path,
+    files: Vec<PathBuf>,
+    options: &Options,
+    on_download: &mut dyn FnMut(Progress),
+    on_done: &mut dyn FnMut(&Done),
+) -> Result<Vec<Done>> {
     check_layout(options)?;
     let settings = Settings::load(home)?;
-    let clips: Vec<ClipFile> = files.iter().map(|file| clips::load(file)).collect::<Result<_>>()?;
-    let windows: Vec<(f64, f64)> = clips.iter().map(window).map(|(from, to)| (from - settings.scan.margin, to + settings.scan.margin)).collect();
+    let clips: Vec<ClipFile> = files
+        .iter()
+        .map(|file| clips::load(file))
+        .collect::<Result<_>>()?;
+    let windows: Vec<(f64, f64)> = clips
+        .iter()
+        .map(window)
+        .map(|(from, to)| (from - settings.scan.margin, to + settings.scan.margin))
+        .collect();
     let manifest = intake::fetch_sections(folder, &windows, options.quality, on_download)?;
     let detector = Detector::new()?;
     let mut done = Vec::new();
     for (file, mut clip) in files.into_iter().zip(clips) {
         let (from, to) = window(&clip);
-        let scan = scan::scan(folder, &manifest, &clip.id, (from, to), options.quality, &settings, &detector)?;
-        let camera = if wants_camera(options) { camera_for(folder, &manifest, &clip, &scan, (from, to), options.quality, &settings)? } else { None };
-        let made = plan::plan(&clip, &Inputs { scan: &scan, settings: &settings, content_type: options.content_type, camera, layout: options.layout, wants_camera: wants_camera(options) });
+        let scan = scan::scan(
+            folder,
+            &manifest,
+            &clip.id,
+            (from, to),
+            options.quality,
+            &settings,
+            &detector,
+        )?;
+        let camera = if wants_camera(options) {
+            camera_for(
+                folder,
+                &manifest,
+                &clip,
+                &scan,
+                (from, to),
+                options.quality,
+                &settings,
+            )?
+        } else {
+            None
+        };
+        let made = plan::plan(
+            &clip,
+            &Inputs {
+                scan: &scan,
+                settings: &settings,
+                content_type: options.content_type,
+                camera,
+                layout: options.layout,
+                wants_camera: wants_camera(options),
+            },
+        );
         clip.parts = made.parts;
         clip.zooms = made.zooms;
         clip.layout_settings = made.layout_settings;
         clips::save(&file, &clip)?;
-        let finished = Done { id: clip.id, file, report: made.report, camera };
+        let finished = Done {
+            id: clip.id,
+            file,
+            report: made.report,
+            camera,
+        };
         on_done(&finished);
         done.push(finished);
     }
@@ -109,17 +207,45 @@ fn window(clip: &ClipFile) -> (f64, f64) {
 }
 
 fn wants_camera(options: &Options) -> bool {
-    options.layout.map_or(options.content_type == "gaming", |name| name == FACECAM_LAYOUT)
+    options
+        .layout
+        .map_or(options.content_type == "gaming", |name| {
+            name == FACECAM_LAYOUT
+        })
 }
 
 /// The camera of a clip: the one a person confirmed, else the one that is found.
-fn camera_for(folder: &Path, manifest: &intake::Manifest, clip: &ClipFile, scan: &scan::Scan, (from, to): (f64, f64), height: u32, settings: &Settings) -> Result<Option<CameraBox>> {
+fn camera_for(
+    folder: &Path,
+    manifest: &intake::Manifest,
+    clip: &ClipFile,
+    scan: &scan::Scan,
+    (from, to): (f64, f64),
+    height: u32,
+    settings: &Settings,
+) -> Result<Option<CameraBox>> {
     if let Some(confirmed) = confirmed_camera(clip) {
-        return Ok(Some(CameraBox { rect: confirmed, confirmed: true }));
+        return Ok(Some(CameraBox {
+            rect: confirmed,
+            confirmed: true,
+        }));
     }
-    let found = facecam::find_in_clip(folder, manifest, &clip.id, (from, to), height, scan, settings)?;
+    let found = facecam::find_in_clip(
+        folder,
+        manifest,
+        &clip.id,
+        (from, to),
+        height,
+        scan,
+        settings,
+    )?;
     let to_video = f64::from(clip.video.width) / f64::from(scan.width);
-    Ok(found.map(|found| CameraBox { rect: Area::from(found.rect).scaled(to_video).to_rect(f64::from(clip.video.width), f64::from(clip.video.height)), confirmed: false }))
+    Ok(found.map(|found| CameraBox {
+        rect: Area::from(found.rect)
+            .scaled(to_video)
+            .to_rect(f64::from(clip.video.width), f64::from(clip.video.height)),
+        confirmed: false,
+    }))
 }
 
 /// The camera a person has said is right, in the clip file.
@@ -141,13 +267,20 @@ mod tests {
     #[test]
     fn clip_files_come_in_the_order_of_their_numbers_and_a_folder_with_none_is_a_plain_problem() {
         let folder = scratch("layouts-run-files");
-        assert_eq!(Problem::of(&clip_files(&folder).unwrap_err()).code, Code::NoPicks);
+        assert_eq!(
+            Problem::of(&clip_files(&folder).unwrap_err()).code,
+            Code::NoPicks
+        );
         let clips = folder.join(clips::CLIPS_FOLDER);
         std::fs::create_dir_all(clips.join("prototype")).unwrap();
         for name in ["10-b.json", "2-a.json", "1-c.json", "notes.txt"] {
             std::fs::write(clips.join(name), "{}").unwrap();
         }
-        let names: Vec<String> = clip_files(&folder).unwrap().iter().map(|file| file.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let names: Vec<String> = clip_files(&folder)
+            .unwrap()
+            .iter()
+            .map(|file| file.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
         assert_eq!(names, ["1-c.json", "2-a.json", "10-b.json"]);
     }
 
@@ -156,17 +289,40 @@ mod tests {
         let mut clip = made();
         assert_eq!(confirmed_camera(&clip), None);
         let facecam = json!({"x": 0, "y": 472, "width": 388, "height": 218});
-        clip.layout_settings.entry(FACECAM_LAYOUT.into()).or_default().extend([("facecam".to_string(), facecam.clone()), ("confirmed".to_string(), json!(false))]);
+        clip.layout_settings
+            .entry(FACECAM_LAYOUT.into())
+            .or_default()
+            .extend([
+                ("facecam".to_string(), facecam.clone()),
+                ("confirmed".to_string(), json!(false)),
+            ]);
         assert_eq!(confirmed_camera(&clip), None);
-        clip.layout_settings.get_mut(FACECAM_LAYOUT).unwrap().insert("confirmed".into(), json!(true));
-        assert_eq!(confirmed_camera(&clip), Some(Rect { x: 0, y: 472, width: 388, height: 218 }));
+        clip.layout_settings
+            .get_mut(FACECAM_LAYOUT)
+            .unwrap()
+            .insert("confirmed".into(), json!(true));
+        assert_eq!(
+            confirmed_camera(&clip),
+            Some(Rect {
+                x: 0,
+                y: 472,
+                width: 388,
+                height: 218
+            })
+        );
     }
 
     #[test]
     fn a_layout_that_does_not_exist_is_refused_before_anything_is_downloaded() {
         let (home, folder) = (scratch("layouts-run-home"), scratch("layouts-run-folder"));
-        let options = Options { content_type: "podcast", layout: Some("nope"), quality: 1080 };
-        let error = run(&home, &folder, &options, &mut |_| {}, &mut |_| {}).err().unwrap();
+        let options = Options {
+            content_type: "podcast",
+            layout: Some("nope"),
+            quality: 1080,
+        };
+        let error = run(&home, &folder, &options, &mut |_| {}, &mut |_| {})
+            .err()
+            .unwrap();
         let problem = Problem::of(&error);
         assert_eq!(problem.code, Code::BadInput);
         assert!(problem.fix.unwrap().contains("speaker_focus"));

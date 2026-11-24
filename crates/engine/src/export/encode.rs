@@ -24,7 +24,12 @@ pub fn encoders() -> Result<Encoders> {
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-hide_banner", "-encoders"]);
     let out = run(&mut command, None, Duration::from_secs(30))?;
-    let found = Encoders { x264: out.stdout.lines().any(|line| line.split_whitespace().nth(1) == Some("libx264")) };
+    let found = Encoders {
+        x264: out
+            .stdout
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some("libx264")),
+    };
     Ok(*FOUND.get_or_init(|| found))
 }
 
@@ -33,12 +38,19 @@ pub fn run_plan(plan: &Plan, cancel: &Cancel, on_frame: &mut dyn FnMut(i64)) -> 
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(&plan.args);
     let out = run_cancellable(&mut command, LIMIT, cancel.flag(), |line| {
-        if let Some(frames) = line.strip_prefix("frame=").and_then(|number| number.trim().parse::<i64>().ok()) {
+        if let Some(frames) = line
+            .strip_prefix("frame=")
+            .and_then(|number| number.trim().parse::<i64>().ok())
+        {
             on_frame(frames);
         }
     })?;
     if !out.success {
-        return Err(Problem::new(Code::Unexpected, "ffmpeg could not make the video.").detail(out.last_error_line()).into());
+        return Err(
+            Problem::new(Code::Unexpected, "ffmpeg could not make the video.")
+                .detail(out.last_error_line())
+                .into(),
+        );
     }
     Ok(())
 }

@@ -14,8 +14,8 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use crate::clips::{self, Censor, ClipFile};
-use crate::problem::{Code, Problem};
 use crate::paths;
+use crate::problem::{Code, Problem};
 use crate::process;
 use crate::tools;
 
@@ -55,7 +55,13 @@ pub struct Done {
 }
 
 /// The clip files of `folder` drawn into its captions folder. `on_done` hears of each clip as it is finished.
-pub fn run(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, on_done: &mut dyn FnMut(&Done)) -> Result<Vec<Done>> {
+pub fn run(
+    home: &Path,
+    folder: &Path,
+    files: &[PathBuf],
+    options: &Options,
+    on_done: &mut dyn FnMut(&Done),
+) -> Result<Vec<Done>> {
     let mut inputs = Vec::new();
     for file in files {
         let mut clip = clips::load(file)?;
@@ -65,8 +71,17 @@ pub fn run(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, on_
         replace_placeholder(file, &mut clip, options.content_type)?;
         inputs.push(write_view(home, folder, file, &clip)?);
     }
-    let missing = || Problem::new(Code::NotInstalled, "The program that draws captions is not set up yet.").fix("Reinstall Clipkit. (In development: run `npm install` in packages/captions.)").about("captions");
-    let dir = tools::captions_dir().filter(|dir| dir.join("node_modules").is_dir()).ok_or_else(missing)?;
+    let missing = || {
+        Problem::new(
+            Code::NotInstalled,
+            "The program that draws captions is not set up yet.",
+        )
+        .fix("Reinstall Clipkit. (In development: run `npm install` in packages/captions.)")
+        .about("captions")
+    };
+    let dir = tools::captions_dir()
+        .filter(|dir| dir.join("node_modules").is_dir())
+        .ok_or_else(missing)?;
     let script = tools::captions_script(&dir).ok_or_else(missing)?;
     let node = tools::find("node").ok_or_else(|| Problem::not_installed("Node.js", "node"))?;
     let own_styles = home.join(STYLES_FOLDER);
@@ -117,20 +132,39 @@ fn sandbox(readable: &[&Path], writable: &Path) -> Vec<String> {
         names
     };
     let mut args = vec!["--permission".to_string(), "--allow-addons".to_string()];
-    args.extend(readable.iter().flat_map(|path| names(path)).map(|name| format!("--allow-fs-read={name}")));
-    args.extend(names(writable).into_iter().map(|name| format!("--allow-fs-write={name}")));
+    args.extend(
+        readable
+            .iter()
+            .flat_map(|path| names(path))
+            .map(|name| format!("--allow-fs-read={name}")),
+    );
+    args.extend(
+        names(writable)
+            .into_iter()
+            .map(|name| format!("--allow-fs-write={name}")),
+    );
     args
 }
 
 /// The first layout of the clip that has no safe zones for the title and captions, if there is one.
 fn unplanned(clip: &ClipFile) -> Option<&str> {
-    clip.parts.iter().map(|part| part.layout.as_str()).find(|layout| clip.layout_settings.get(*layout).is_none_or(|settings| !settings.contains_key("safe_zones")))
+    clip.parts
+        .iter()
+        .map(|part| part.layout.as_str())
+        .find(|layout| {
+            clip.layout_settings
+                .get(*layout)
+                .is_none_or(|settings| !settings.contains_key("safe_zones"))
+        })
 }
 
 /// The clip file as its captions are drawn from it: swear words starred or not as the clip says. The clip file itself is not changed.
 fn write_view(home: &Path, folder: &Path, file: &Path, clip: &ClipFile) -> Result<PathBuf> {
     let view = Censor::for_clip(home, clip)?.caption_view(clip);
-    let path = folder.join(CAPTIONS_FOLDER).join(DRAWN_FROM_FOLDER).join(file.file_name().unwrap_or_default());
+    let path = folder
+        .join(CAPTIONS_FOLDER)
+        .join(DRAWN_FROM_FOLDER)
+        .join(file.file_name().unwrap_or_default());
     paths::write_atomic(&path, &serde_json::to_string(&view)?)?;
     Ok(path)
 }
@@ -147,7 +181,15 @@ fn replace_placeholder(file: &Path, clip: &mut ClipFile, content_type: &str) -> 
 /// What the program said was wrong: the problem it printed, or what it printed.
 fn failure(output: &process::Output) -> Problem {
     let line = output.last_error_line();
-    serde_json::from_str(line).unwrap_or_else(|_| Problem::new(Code::Unexpected, "The program that draws captions stopped.").detail(if line.is_empty() { output.stdout.trim() } else { line }))
+    serde_json::from_str(line).unwrap_or_else(|_| {
+        Problem::new(Code::Unexpected, "The program that draws captions stopped.").detail(
+            if line.is_empty() {
+                output.stdout.trim()
+            } else {
+                line
+            },
+        )
+    })
 }
 
 #[cfg(test)]
@@ -162,7 +204,13 @@ mod tests {
         let mut clip = made();
         clip.parts[0].layout = "speaker_focus".into();
         let zone = json!({"x": 60, "y": 1400, "width": 960, "height": 300});
-        clip.layout_settings.entry("speaker_focus".into()).or_default().insert("safe_zones".into(), json!({"title": zone, "captions": zone}));
+        clip.layout_settings
+            .entry("speaker_focus".into())
+            .or_default()
+            .insert(
+                "safe_zones".into(),
+                json!({"title": zone, "captions": zone}),
+            );
         clip
     }
 
@@ -176,9 +224,18 @@ mod tests {
     }
 
     #[test]
-    fn the_caption_program_runs_in_its_sandbox_and_cannot_read_or_write_elsewhere_or_start_a_program() {
-        let (Some(node), Some(dir)) = (tools::bundled("node"), tools::captions_dir().filter(|dir| dir.join("node_modules").is_dir())) else { return };
-        let (home, folder) = (scratch("captions-sandbox-home"), scratch("captions-sandbox"));
+    fn the_caption_program_runs_in_its_sandbox_and_cannot_read_or_write_elsewhere_or_start_a_program(
+    ) {
+        let (Some(node), Some(dir)) = (
+            tools::bundled("node"),
+            tools::captions_dir().filter(|dir| dir.join("node_modules").is_dir()),
+        ) else {
+            return;
+        };
+        let (home, folder) = (
+            scratch("captions-sandbox-home"),
+            scratch("captions-sandbox"),
+        );
         let (out, elsewhere) = (folder.join("out"), folder.join("elsewhere"));
         std::fs::create_dir_all(&out).unwrap();
         std::fs::create_dir_all(&elsewhere).unwrap();
@@ -189,22 +246,58 @@ mod tests {
             process::run(&mut command, None, Duration::from_secs(30)).unwrap()
         };
         let (read_elsewhere, write_elsewhere, start_program) = (
-            attempt(&format!("require('node:fs').readFileSync('{}')", elsewhere.join("secret.txt").display())),
-            attempt(&format!("require('node:fs').writeFileSync('{}', 'x')", elsewhere.join("planted.txt").display())),
+            attempt(&format!(
+                "require('node:fs').readFileSync('{}')",
+                elsewhere.join("secret.txt").display()
+            )),
+            attempt(&format!(
+                "require('node:fs').writeFileSync('{}', 'x')",
+                elsewhere.join("planted.txt").display()
+            )),
             attempt("require('node:child_process').execFileSync('/usr/bin/touch', ['/dev/null'])"),
         );
-        assert!(!read_elsewhere.success && read_elsewhere.stderr.contains("ERR_ACCESS_DENIED"), "{}", read_elsewhere.stderr);
+        assert!(
+            !read_elsewhere.success && read_elsewhere.stderr.contains("ERR_ACCESS_DENIED"),
+            "{}",
+            read_elsewhere.stderr
+        );
         assert!(!write_elsewhere.success && !elsewhere.join("planted.txt").exists());
-        assert!(!start_program.success && start_program.stderr.contains("ERR_ACCESS_DENIED"), "{}", start_program.stderr);
-        assert!(attempt(&format!("require('node:fs').writeFileSync('{}', 'x')", out.join("ok.txt").display())).success, "what it is allowed to write works");
+        assert!(
+            !start_program.success && start_program.stderr.contains("ERR_ACCESS_DENIED"),
+            "{}",
+            start_program.stderr
+        );
+        assert!(
+            attempt(&format!(
+                "require('node:fs').writeFileSync('{}', 'x')",
+                out.join("ok.txt").display()
+            ))
+            .success,
+            "what it is allowed to write works"
+        );
         assert!(out.join("ok.txt").exists());
 
         // And the real thing draws captions in it.
         let file = folder.join("clip.json");
         clips::save(&file, &planned()).unwrap();
-        let done = run(&home, &folder, &[file], &Options { content_type: "podcast", style: None, fps: None }, &mut |_| {}).unwrap();
+        let done = run(
+            &home,
+            &folder,
+            &[file],
+            &Options {
+                content_type: "podcast",
+                style: None,
+                fps: None,
+            },
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(done.len(), 1);
-        assert!(folder.join(CAPTIONS_FOLDER).join(&done[0].id).join("list.json").is_file());
+        assert!(folder
+            .join(CAPTIONS_FOLDER)
+            .join(&done[0].id)
+            .join("list.json")
+            .is_file());
     }
 
     #[test]
@@ -212,7 +305,20 @@ mod tests {
         let folder = scratch("captions-unplanned");
         let file = folder.join("clip.json");
         clips::save(&file, &made()).unwrap();
-        let problem = Problem::of(&run(&scratch("captions-home"), &folder, &[file], &Options { content_type: "podcast", style: None, fps: None }, &mut |_| {}).unwrap_err());
+        let problem = Problem::of(
+            &run(
+                &scratch("captions-home"),
+                &folder,
+                &[file],
+                &Options {
+                    content_type: "podcast",
+                    style: None,
+                    fps: None,
+                },
+                &mut |_| {},
+            )
+            .unwrap_err(),
+        );
         assert_eq!(problem.code, Code::NoLayouts);
         assert!(problem.fix.unwrap().contains("layouts"));
     }
@@ -220,20 +326,37 @@ mod tests {
     /// What the swear in the test clip (its fifth word) says in the captions drawn from `file`.
     fn drawn_as(home: &Path, folder: &Path, file: &Path) -> String {
         let view = write_view(home, folder, file, &clips::load(file).unwrap()).unwrap();
-        clips::caption(&clips::load(&view).unwrap().words[4]).unwrap().to_string()
+        clips::caption(&clips::load(&view).unwrap().words[4])
+            .unwrap()
+            .to_string()
     }
 
     #[test]
-    fn the_captions_are_drawn_from_the_clip_with_swears_as_the_person_chose_and_the_clip_file_is_left_alone() {
+    fn the_captions_are_drawn_from_the_clip_with_swears_as_the_person_chose_and_the_clip_file_is_left_alone(
+    ) {
         let (home, folder) = (scratch("captions-view-home"), scratch("captions-view"));
         let file = folder.join("clip.json");
         let mut clip = planned();
-        assert_eq!(clip.captions.swears, SwearMode::Show, "nothing is censored unless the person chooses it");
-        for (mode, shown) in [(SwearMode::Show, "fucking"), (SwearMode::Star, "f***ing"), (SwearMode::StarMute, "f***ing"), (SwearMode::StarBleep, "f***ing"), (SwearMode::Show, "fucking")] {
+        assert_eq!(
+            clip.captions.swears,
+            SwearMode::Show,
+            "nothing is censored unless the person chooses it"
+        );
+        for (mode, shown) in [
+            (SwearMode::Show, "fucking"),
+            (SwearMode::Star, "f***ing"),
+            (SwearMode::StarMute, "f***ing"),
+            (SwearMode::StarBleep, "f***ing"),
+            (SwearMode::Show, "fucking"),
+        ] {
             clip.captions.swears = mode;
             clips::save(&file, &clip).unwrap();
             assert_eq!(drawn_as(&home, &folder, &file), shown, "{mode:?}");
-            assert_eq!(clips::load(&file).unwrap().words[4].fix, None, "the clip file keeps the word as it was said");
+            assert_eq!(
+                clips::load(&file).unwrap().words[4].fix,
+                None,
+                "the clip file keeps the word as it was said"
+            );
         }
     }
 
@@ -267,8 +390,15 @@ mod tests {
     fn a_problem_the_program_printed_is_passed_on_whole() {
         let output = process::Output { success: false, stdout: String::new(), stderr: "{\"code\":\"bad_input\",\"message\":\"\\\"x\\\" is not a caption style.\",\"fix\":\"Use one of: bold.\",\"subject\":null,\"detail\":null}\n".into() };
         let problem = failure(&output);
-        assert_eq!((problem.code, problem.fix.as_deref()), (Code::BadInput, Some("Use one of: bold.")));
-        let odd = process::Output { success: false, stdout: String::new(), stderr: "boom\n".into() };
+        assert_eq!(
+            (problem.code, problem.fix.as_deref()),
+            (Code::BadInput, Some("Use one of: bold."))
+        );
+        let odd = process::Output {
+            success: false,
+            stdout: String::new(),
+            stderr: "boom\n".into(),
+        };
         assert_eq!(failure(&odd).code, Code::Unexpected);
     }
 }

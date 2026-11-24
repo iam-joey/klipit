@@ -59,8 +59,14 @@ impl Size {
         let lower = text.trim().to_lowercase();
         let number = lower.strip_suffix('p').unwrap_or(&lower);
         ALL.into_iter()
-            .find(|size| number == "4k" && *size == Size::P2160 || number.parse() == Ok(size.width()))
-            .ok_or_else(|| Problem::new(Code::BadInput, format!("\"{text}\" is not an export size.")).fix("Use 720, 1080 or 2160 (4K).").into())
+            .find(|size| {
+                number == "4k" && *size == Size::P2160 || number.parse() == Ok(size.width())
+            })
+            .ok_or_else(|| {
+                Problem::new(Code::BadInput, format!("\"{text}\" is not an export size."))
+                    .fix("Use 720, 1080 or 2160 (4K).")
+                    .into()
+            })
     }
 
     /// Whether a picture of this many pixels fills the size without being blown up.
@@ -81,7 +87,9 @@ impl Size {
 /// The sizes a picture of this many pixels fills, smallest first. The smallest is always there, so that a small video can be
 /// exported at all.
 pub fn fitting(width: u32, height: u32) -> Vec<Size> {
-    ALL.into_iter().filter(|size| *size == Size::P720 || size.fits(width, height)).collect()
+    ALL.into_iter()
+        .filter(|size| *size == Size::P720 || size.fits(width, height))
+        .collect()
 }
 
 /// The sizes this video can be exported at.
@@ -110,9 +118,19 @@ pub fn choose(info: &VideoInfo, wanted: Option<Size>) -> Result<Size> {
     let offered = available(info);
     match wanted {
         Some(size) if offered.contains(&size) => Ok(size),
-        Some(size) => Err(Problem::new(Code::BadInput, format!("This video cannot be exported at {} ({} x {}): its picture is {} x {}.", size.label(), size.width(), size.height(), info.width, info.height))
-            .fix(format!("Sizes it can be exported at: {}.", list(&offered)))
-            .into()),
+        Some(size) => Err(Problem::new(
+            Code::BadInput,
+            format!(
+                "This video cannot be exported at {} ({} x {}): its picture is {} x {}.",
+                size.label(),
+                size.width(),
+                size.height(),
+                info.width,
+                info.height
+            ),
+        )
+        .fix(format!("Sizes it can be exported at: {}.", list(&offered)))
+        .into()),
         None if offered.contains(&Size::default()) => Ok(Size::default()),
         None => Ok(offered.last().copied().unwrap_or_default()),
     }
@@ -124,7 +142,20 @@ mod tests {
     use crate::intake::Kind;
 
     fn video(width: u32, height: u32) -> VideoInfo {
-        VideoInfo { key: "k".into(), kind: Kind::Link, origin: "o".into(), title: "t".into(), channel: None, duration: 60.0, width, height, fps: 30.0, chapters: Vec::new(), has_captions: false, language: None }
+        VideoInfo {
+            key: "k".into(),
+            kind: Kind::Link,
+            origin: "o".into(),
+            title: "t".into(),
+            channel: None,
+            duration: 60.0,
+            width,
+            height,
+            fps: 30.0,
+            chapters: Vec::new(),
+            has_captions: false,
+            language: None,
+        }
     }
 
     #[test]
@@ -145,17 +176,31 @@ mod tests {
 
     #[test]
     fn sizes_are_read_from_what_a_person_types() {
-        for (text, size) in [("720", Size::P720), ("1080p", Size::P1080), ("2160", Size::P2160), ("4K", Size::P2160), (" 4k ", Size::P2160)] {
+        for (text, size) in [
+            ("720", Size::P720),
+            ("1080p", Size::P1080),
+            ("2160", Size::P2160),
+            ("4K", Size::P2160),
+            (" 4k ", Size::P2160),
+        ] {
             assert_eq!(Size::parse(text).unwrap(), size, "{text}");
         }
         for text in ["", "1440", "4", "big"] {
-            assert_eq!(Problem::of(&Size::parse(text).unwrap_err()).code, Code::BadInput, "{text}");
+            assert_eq!(
+                Problem::of(&Size::parse(text).unwrap_err()).code,
+                Code::BadInput,
+                "{text}"
+            );
         }
-        assert_eq!(ALL.map(|size| (size.width(), size.height())), [(720, 1280), (1080, 1920), (2160, 3840)]);
+        assert_eq!(
+            ALL.map(|size| (size.width(), size.height())),
+            [(720, 1280), (1080, 1920), (2160, 3840)]
+        );
     }
 
     #[test]
-    fn the_usual_size_is_used_unless_the_video_cannot_do_it_and_an_unavailable_size_is_a_plain_problem() {
+    fn the_usual_size_is_used_unless_the_video_cannot_do_it_and_an_unavailable_size_is_a_plain_problem(
+    ) {
         let (hd, uhd, small) = (video(1920, 1080), video(3840, 2160), video(1280, 720));
         assert_eq!(choose(&hd, None).unwrap(), Size::P1080);
         assert_eq!(choose(&small, None).unwrap(), Size::P720);
@@ -163,14 +208,27 @@ mod tests {
         assert_eq!(choose(&hd, Some(Size::P720)).unwrap(), Size::P720);
         let problem = Problem::of(&choose(&hd, Some(Size::P2160)).unwrap_err());
         assert_eq!(problem.code, Code::BadInput);
-        assert!(problem.message.contains("4K") && problem.message.contains("1920 x 1080"), "{}", problem.message);
-        assert_eq!(problem.fix.as_deref(), Some("Sizes it can be exported at: 720p and 1080p."));
+        assert!(
+            problem.message.contains("4K") && problem.message.contains("1920 x 1080"),
+            "{}",
+            problem.message
+        );
+        assert_eq!(
+            problem.fix.as_deref(),
+            Some("Sizes it can be exported at: 720p and 1080p.")
+        );
         assert_eq!(list(&ALL), "720p, 1080p and 4K");
         assert_eq!(list(&[Size::P720]), "720p");
     }
 
     #[test]
     fn only_the_unusual_sizes_are_named_in_file_names() {
-        assert_eq!((Size::P1080.name_suffix().as_str(), Size::P2160.name_suffix().as_str()), ("", " (4K)"));
+        assert_eq!(
+            (
+                Size::P1080.name_suffix().as_str(),
+                Size::P2160.name_suffix().as_str()
+            ),
+            ("", " (4K)")
+        );
     }
 }

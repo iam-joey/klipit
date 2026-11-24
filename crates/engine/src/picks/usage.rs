@@ -43,7 +43,12 @@ impl Log {
 
 /// The model that answered most recently, by name.
 pub fn last_model(folder: &Path) -> Option<String> {
-    saved(folder).calls.iter().rev().find(|call| call.answered).and_then(|call| call.model.clone())
+    saved(folder)
+        .calls
+        .iter()
+        .rev()
+        .find(|call| call.answered)
+        .and_then(|call| call.model.clone())
 }
 
 /// How long the model took over `calls`, added up.
@@ -64,8 +69,16 @@ pub struct Meter {
 
 impl Meter {
     /// A provider that does what `inner` does and notes each request under `step`.
-    pub fn step<'a>(&'a self, inner: &'a dyn ModelProvider, step: impl Into<String>) -> Metered<'a> {
-        Metered { inner, meter: self, step: step.into() }
+    pub fn step<'a>(
+        &'a self,
+        inner: &'a dyn ModelProvider,
+        step: impl Into<String>,
+    ) -> Metered<'a> {
+        Metered {
+            inner,
+            meter: self,
+            step: step.into(),
+        }
     }
 
     /// The requests of this run, and how long the model took over them.
@@ -82,7 +95,10 @@ impl Meter {
         }
         let mut log = saved(folder);
         log.calls.extend(calls.iter().cloned());
-        paths::write_atomic(&folder.join(USAGE_FILE), &serde_json::to_string_pretty(&log)?)
+        paths::write_atomic(
+            &folder.join(USAGE_FILE),
+            &serde_json::to_string_pretty(&log)?,
+        )
     }
 }
 
@@ -106,11 +122,23 @@ impl ModelProvider for Metered<'_> {
     }
 
     fn ask_json(&self, prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
-        let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
         let started = Instant::now();
-        let model = self.inner.model_for(options).filter(|model| !model.is_empty()).map(|model| model::model_label(self.inner.id(), &model));
+        let model = self
+            .inner
+            .model_for(options)
+            .filter(|model| !model.is_empty())
+            .map(|model| model::model_label(self.inner.id(), &model));
         let reply = self.inner.ask_json(prompt, schema, options);
-        let call = Call { step: self.step.clone(), at, seconds: (started.elapsed().as_secs_f64() * 10.0).round() / 10.0, answered: reply.is_ok(), model };
+        let call = Call {
+            step: self.step.clone(),
+            at,
+            seconds: (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+            answered: reply.is_ok(),
+            model,
+        };
         self.meter.calls.lock().unwrap().push(call);
         reply
     }
@@ -141,14 +169,39 @@ mod tests {
     fn the_log_names_the_model_each_request_went_to() {
         let folder = crate::process::scratch("usage-model");
         let meter = Meter::default();
-        let asked = |model: Option<&str>| AskOptions { model: model.map(str::to_string), ..AskOptions::default() };
-        meter.step(&Answers("claude"), "ranking").ask_json("x", &Value::Null, &asked(Some("opus"))).unwrap();
+        let asked = |model: Option<&str>| AskOptions {
+            model: model.map(str::to_string),
+            ..AskOptions::default()
+        };
+        meter
+            .step(&Answers("claude"), "ranking")
+            .ask_json("x", &Value::Null, &asked(Some("opus")))
+            .unwrap();
         // A model set up by hand with nothing chosen has no name to show.
-        meter.step(&Answers("somewhere"), "ranking").ask_json("x", &Value::Null, &asked(None)).unwrap();
+        meter
+            .step(&Answers("somewhere"), "ranking")
+            .ask_json("x", &Value::Null, &asked(None))
+            .unwrap();
         meter.save(&folder).unwrap();
-        let models: Vec<_> = saved(&folder).calls.into_iter().map(|call| call.model).collect();
+        let models: Vec<_> = saved(&folder)
+            .calls
+            .into_iter()
+            .map(|call| call.model)
+            .collect();
         assert_eq!(models, [Some("Opus".to_string()), None]);
-        assert_eq!(last_model(&folder), None, "the last answered request has no name");
-        assert_eq!(serde_json::from_str::<Log>(r#"{"calls":[{"step":"a","at":1,"seconds":1.0,"answered":true}]}"#).unwrap().calls[0].model, None);
+        assert_eq!(
+            last_model(&folder),
+            None,
+            "the last answered request has no name"
+        );
+        assert_eq!(
+            serde_json::from_str::<Log>(
+                r#"{"calls":[{"step":"a","at":1,"seconds":1.0,"answered":true}]}"#
+            )
+            .unwrap()
+            .calls[0]
+                .model,
+            None
+        );
     }
 }

@@ -49,9 +49,16 @@ pub struct Detector {
 impl Detector {
     pub fn new() -> Result<Self> {
         let started = || -> TractResult<_> {
-            tract_onnx::onnx().model_for_read(&mut &MODEL[..])?.with_input_fact(0, f32::fact([1, 3, SIDE, SIDE]).into())?.into_optimized()?.into_runnable()
+            tract_onnx::onnx()
+                .model_for_read(&mut &MODEL[..])?
+                .with_input_fact(0, f32::fact([1, 3, SIDE, SIDE]).into())?
+                .into_optimized()?
+                .into_runnable()
         };
-        let model = started().map_err(|error| Problem::new(Code::Unexpected, "The face finder could not start.").detail(format!("{error:#}")))?;
+        let model = started().map_err(|error| {
+            Problem::new(Code::Unexpected, "The face finder could not start.")
+                .detail(format!("{error:#}"))
+        })?;
         Ok(Self { model })
     }
 
@@ -59,20 +66,36 @@ impl Detector {
     /// by more than `overlap` counted once.
     pub fn detect(&self, picture: &Rgb, least_score: f32, overlap: f32) -> Result<Vec<Detection>> {
         let scale = SIDE as f32 / picture.width.max(picture.height) as f32;
-        let (width, height) = (((picture.width as f32 * scale).round() as usize).clamp(1, SIDE), ((picture.height as f32 * scale).round() as usize).clamp(1, SIDE));
-        let small: std::borrow::Cow<[u8]> = if (width, height) == (picture.width, picture.height) { picture.data.into() } else { picture.scaled(width, height).into() };
+        let (width, height) = (
+            ((picture.width as f32 * scale).round() as usize).clamp(1, SIDE),
+            ((picture.height as f32 * scale).round() as usize).clamp(1, SIDE),
+        );
+        let small: std::borrow::Cow<[u8]> = if (width, height) == (picture.width, picture.height) {
+            picture.data.into()
+        } else {
+            picture.scaled(width, height).into()
+        };
         // The model reads blue, green, red, as 0 to 255, in a square the picture does not fill.
         let mut input = vec![0f32; 3 * SIDE * SIDE];
         for y in 0..height {
             for x in 0..width {
                 for channel in 0..3 {
-                    input[channel * SIDE * SIDE + y * SIDE + x] = f32::from(small[(y * width + x) * 3 + 2 - channel]);
+                    input[channel * SIDE * SIDE + y * SIDE + x] =
+                        f32::from(small[(y * width + x) * 3 + 2 - channel]);
                 }
             }
         }
         let tensor = Tensor::from_shape(&[1, 3, SIDE, SIDE], &input)?;
         let outputs = self.model.run(tvec!(tensor.into()))?;
-        let heads: Vec<Vec<f32>> = (0..12).map(|index| Ok(outputs[index].to_plain_array_view::<f32>()?.iter().copied().collect())).collect::<Result<_>>()?;
+        let heads: Vec<Vec<f32>> = (0..12)
+            .map(|index| {
+                Ok(outputs[index]
+                    .to_plain_array_view::<f32>()?
+                    .iter()
+                    .copied()
+                    .collect())
+            })
+            .collect::<Result<_>>()?;
         let mut found = decode(&heads, least_score);
         for face in &mut found {
             face.x /= scale;
@@ -93,7 +116,8 @@ impl Detector {
 fn decode<H: AsRef<[f32]>>(heads: &[H], least_score: f32) -> Vec<Detection> {
     let mut found = Vec::new();
     for (level, &stride) in STRIDES.iter().enumerate() {
-        let [face, sure, boxes, points] = [level, 3 + level, 6 + level, 9 + level].map(|index| heads[index].as_ref());
+        let [face, sure, boxes, points] =
+            [level, 3 + level, 6 + level, 9 + level].map(|index| heads[index].as_ref());
         let columns = SIDE / stride;
         for cell in 0..face.len() {
             let score = (face[cell].clamp(0.0, 1.0) * sure[cell].clamp(0.0, 1.0)).sqrt();
@@ -105,8 +129,20 @@ fn decode<H: AsRef<[f32]>>(heads: &[H], least_score: f32) -> Vec<Detection> {
             let at = &boxes[cell * 4..cell * 4 + 4];
             let (centre_x, centre_y) = ((column + at[0]) * stride, (row + at[1]) * stride);
             let (width, height) = (at[2].exp() * stride, at[3].exp() * stride);
-            let point = |index: usize| ((points[cell * 10 + 2 * index] + column) * stride, (points[cell * 10 + 2 * index + 1] + row) * stride);
-            found.push(Detection { x: centre_x - width / 2.0, y: centre_y - height / 2.0, width, height, score, mouth: [point(3), point(4)] });
+            let point = |index: usize| {
+                (
+                    (points[cell * 10 + 2 * index] + column) * stride,
+                    (points[cell * 10 + 2 * index + 1] + row) * stride,
+                )
+            };
+            found.push(Detection {
+                x: centre_x - width / 2.0,
+                y: centre_y - height / 2.0,
+                width,
+                height,
+                score,
+                mouth: [point(3), point(4)],
+            });
         }
     }
     found
@@ -130,11 +166,18 @@ mod tests {
 
     fn heads_with_one_face(level: usize, cell: usize) -> Vec<Vec<f32>> {
         let sizes = [6400, 1600, 400];
-        let mut heads: Vec<Vec<f32>> = (0..12).map(|index| vec![0.0; sizes[index % 3] * [1, 1, 4, 10][index / 3]]).collect();
+        let mut heads: Vec<Vec<f32>> = (0..12)
+            .map(|index| vec![0.0; sizes[index % 3] * [1, 1, 4, 10][index / 3]])
+            .collect();
         heads[level][cell] = 0.9;
         heads[3 + level][cell] = 0.9;
         // Centre a quarter of a cell right and down of the cell's corner, twice the stride wide, a third as high again.
-        heads[6 + level][cell * 4..cell * 4 + 4].copy_from_slice(&[0.25, 0.25, 2f32.ln(), 3f32.ln()]);
+        heads[6 + level][cell * 4..cell * 4 + 4].copy_from_slice(&[
+            0.25,
+            0.25,
+            2f32.ln(),
+            3f32.ln(),
+        ]);
         heads[9 + level][cell * 10 + 6..cell * 10 + 10].copy_from_slice(&[0.0, 1.0, 1.0, 1.0]);
         heads
     }
@@ -148,7 +191,10 @@ mod tests {
         let face = &faces[0];
         assert!((face.score - 0.9).abs() < 1e-6);
         // centre (1.25 * 16, 1.25 * 16) = (20, 20); size 32 x 48.
-        assert!((face.x - 4.0).abs() < 1e-3 && (face.y + 4.0).abs() < 1e-3, "{face:?}");
+        assert!(
+            (face.x - 4.0).abs() < 1e-3 && (face.y + 4.0).abs() < 1e-3,
+            "{face:?}"
+        );
         assert!((face.width - 32.0).abs() < 1e-3 && (face.height - 48.0).abs() < 1e-3);
         assert_eq!(face.mouth[0], (16.0, 32.0));
         assert_eq!(face.mouth[1], (32.0, 32.0));
@@ -156,15 +202,36 @@ mod tests {
 
     #[test]
     fn faces_that_overlap_are_counted_once_and_the_better_one_stays() {
-        let face = |x: f32, score: f32| Detection { x, y: 0.0, width: 10.0, height: 10.0, score, mouth: [(0.0, 0.0); 2] };
+        let face = |x: f32, score: f32| Detection {
+            x,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+            score,
+            mouth: [(0.0, 0.0); 2],
+        };
         let kept = suppress(vec![face(1.0, 0.7), face(0.0, 0.9), face(50.0, 0.8)], 0.3);
-        assert_eq!(kept.iter().map(|face| face.x).collect::<Vec<_>>(), [0.0, 50.0]);
+        assert_eq!(
+            kept.iter().map(|face| face.x).collect::<Vec<_>>(),
+            [0.0, 50.0]
+        );
     }
 
     #[test]
     fn the_model_starts_and_finds_no_face_in_an_empty_picture() {
         let detector = Detector::new().unwrap();
         let data = vec![90u8; 320 * 180 * 3];
-        assert!(detector.detect(&Rgb { width: 320, height: 180, data: &data }, 0.6, 0.3).unwrap().is_empty());
+        assert!(detector
+            .detect(
+                &Rgb {
+                    width: 320,
+                    height: 180,
+                    data: &data
+                },
+                0.6,
+                0.3
+            )
+            .unwrap()
+            .is_empty());
     }
 }

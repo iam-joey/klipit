@@ -21,13 +21,27 @@ pub struct Upgrade {
 }
 
 /// Every step there is, in no particular order.
-const STEPS: &[Upgrade] = &[Upgrade { from: 0, run: prototype::to_version_1 }, Upgrade { from: 1, run: to_version_2 }];
+const STEPS: &[Upgrade] = &[
+    Upgrade {
+        from: 0,
+        run: prototype::to_version_1,
+    },
+    Upgrade {
+        from: 1,
+        run: to_version_2,
+    },
+];
 
 /// The step from version 1 to version 2. Version 1 starred swear words by itself and kept the stars as the word's caption.
 /// They are taken out, so that a clip shows its words as said unless the person chooses to star them. A caption a person
 /// wrote is kept, unless it was a swear too, which version 1 had starred as well and cannot be told from the rest.
 fn to_version_2(mut file: Value) -> Result<Value> {
-    for word in file.get_mut("words").and_then(Value::as_array_mut).into_iter().flatten() {
+    for word in file
+        .get_mut("words")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
         if word.pointer("/fix/starred").and_then(Value::as_bool) == Some(true) {
             if let Some(fields) = word.as_object_mut() {
                 fields.remove("fix");
@@ -45,7 +59,13 @@ pub fn upgrade(file: Value) -> Result<Value> {
 
 fn upgrade_with(mut file: Value, steps: &[Upgrade], current: u32) -> Result<Value> {
     loop {
-        let version = file.get("version").and_then(Value::as_u64).ok_or_else(|| Problem::new(Code::BadFile, "This is not a clip file: it does not say which version of the format it is.").fix("Make the clip again."))?;
+        let version = file.get("version").and_then(Value::as_u64).ok_or_else(|| {
+            Problem::new(
+                Code::BadFile,
+                "This is not a clip file: it does not say which version of the format it is.",
+            )
+            .fix("Make the clip again.")
+        })?;
         if version == u64::from(current) {
             return Ok(file);
         }
@@ -56,7 +76,14 @@ fn upgrade_with(mut file: Value, steps: &[Upgrade], current: u32) -> Result<Valu
         file = (step.run)(file)?;
         // A step that does not move the file on by exactly one version would loop for ever or skip one.
         if file.get("version").and_then(Value::as_u64) != Some(u64::from(step.from) + 1) {
-            return Err(Problem::new(Code::Unexpected, format!("The upgrade from format version {version} did not produce version {}.", step.from + 1)).into());
+            return Err(Problem::new(
+                Code::Unexpected,
+                format!(
+                    "The upgrade from format version {version} did not produce version {}.",
+                    step.from + 1
+                ),
+            )
+            .into());
         }
     }
 }
@@ -68,7 +95,10 @@ mod tests {
 
     /// A made-up change to the format: version 2 calls the title "headline".
     fn to_two(mut file: Value) -> Result<Value> {
-        let hook = file.as_object_mut().and_then(|fields| fields.remove("hook")).unwrap_or_default();
+        let hook = file
+            .as_object_mut()
+            .and_then(|fields| fields.remove("hook"))
+            .unwrap_or_default();
         file["headline"] = hook;
         file["version"] = json!(2);
         Ok(file)
@@ -85,7 +115,10 @@ mod tests {
         let new = upgrade(one).unwrap();
         assert_eq!(new["version"], json!(VERSION));
         assert!(new["words"][4].get("fix").is_none());
-        assert_eq!(new["words"][2]["fix"], json!({"change": "text", "text": "THAT"}));
+        assert_eq!(
+            new["words"][2]["fix"],
+            json!({"change": "text", "text": "THAT"})
+        );
         assert_eq!(new["words"][1]["fix"], json!({"change": "removed"}));
         let clip: super::super::ClipFile = serde_json::from_value(new).unwrap();
         assert_eq!(clip.captions.swears, super::super::SwearMode::Show);
@@ -100,15 +133,27 @@ mod tests {
 
     #[test]
     fn an_old_file_is_upgraded_one_step_at_a_time() {
-        let steps = [Upgrade { from: 1, run: to_two }, Upgrade { from: 2, run: |mut file| {
-            file["version"] = json!(3);
-            file["steps"] = json!([]);
-            Ok(file)
-        } }];
+        let steps = [
+            Upgrade {
+                from: 1,
+                run: to_two,
+            },
+            Upgrade {
+                from: 2,
+                run: |mut file| {
+                    file["version"] = json!(3);
+                    file["steps"] = json!([]);
+                    Ok(file)
+                },
+            },
+        ];
         let mut one = serde_json::to_value(made()).unwrap();
         one["version"] = json!(1);
         let three = upgrade_with(one.clone(), &steps, 3).unwrap();
-        assert_eq!((three["version"].clone(), three["headline"]["lines"].clone()), (json!(3), one["hook"]["lines"].clone()));
+        assert_eq!(
+            (three["version"].clone(), three["headline"]["lines"].clone()),
+            (json!(3), one["hook"]["lines"].clone())
+        );
         assert!(three.get("hook").is_none());
         // A file already at version 2 only takes the last step.
         let two = to_two(one).unwrap();
@@ -117,13 +162,22 @@ mod tests {
 
     #[test]
     fn a_file_that_cannot_be_upgraded_is_refused_in_plain_words() {
-        let problem = |file: Value, steps: &[Upgrade], current| Problem::of(&upgrade_with(file, steps, current).unwrap_err());
+        let problem = |file: Value, steps: &[Upgrade], current| {
+            Problem::of(&upgrade_with(file, steps, current).unwrap_err())
+        };
         let new = problem(json!({"version": 5}), &[], 1);
         assert_eq!(new.code, Code::BadFile);
         assert!(new.message.contains("newer Clipkit") && new.fix.unwrap().contains("Update"));
-        assert!(problem(json!({"version": 1}), &[], 2).message.contains("can no longer upgrade"));
-        assert!(problem(json!({"title": "no version"}), &[], 1).message.contains("not a clip file"));
+        assert!(problem(json!({"version": 1}), &[], 2)
+            .message
+            .contains("can no longer upgrade"));
+        assert!(problem(json!({"title": "no version"}), &[], 1)
+            .message
+            .contains("not a clip file"));
         // A step that forgets to change the version cannot send the upgrade round in circles.
-        assert_eq!(problem(json!({"version": 1}), &[Upgrade { from: 1, run: Ok }], 2).code, Code::Unexpected);
+        assert_eq!(
+            problem(json!({"version": 1}), &[Upgrade { from: 1, run: Ok }], 2).code,
+            Code::Unexpected
+        );
     }
 }

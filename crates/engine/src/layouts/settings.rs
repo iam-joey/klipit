@@ -167,17 +167,28 @@ impl Settings {
     }
 
     fn check(&self) -> Result<()> {
-        let bad = |what: &str| -> anyhow::Error { Problem::new(Code::BadInput, format!("The file {FILE} has {what}.")).fix("Fix it, or delete it to use the built-in settings.").into() };
+        let bad = |what: &str| -> anyhow::Error {
+            Problem::new(Code::BadInput, format!("The file {FILE} has {what}."))
+                .fix("Fix it, or delete it to use the built-in settings.")
+                .into()
+        };
         let (scan, facecam, layouts) = (&self.scan, &self.facecam, &self.layouts);
-        if scan.face_fps <= 0.0 || scan.face_width < 320 || scan.margin < 0.0 || scan.cut_gap < 0.0 {
+        if scan.face_fps <= 0.0 || scan.face_width < 320 || scan.margin < 0.0 || scan.cut_gap < 0.0
+        {
             return Err(bad("a scan setting that cannot be used"));
         }
         if facecam.sample_fps <= 0.0 || facecam.width < 160 || facecam.smallest >= facecam.largest {
             return Err(bad("a facecam setting that cannot be used"));
         }
-        let caps = [layouts.speaker_focus.max_enlargement, layouts.band_on_black.max_enlargement, layouts.facecam_above_gameplay.max_enlargement];
+        let caps = [
+            layouts.speaker_focus.max_enlargement,
+            layouts.band_on_black.max_enlargement,
+            layouts.facecam_above_gameplay.max_enlargement,
+        ];
         if caps.iter().any(|&cap| cap < 1.0) {
-            return Err(bad("a limit on enlarging that is below 1, which would refuse every picture"));
+            return Err(bad(
+                "a limit on enlarging that is below 1, which would refuse every picture",
+            ));
         }
         if layouts.speaker_focus.jump_zoom < 1.0 {
             return Err(bad("a jump zoom below 1"));
@@ -218,7 +229,14 @@ mod tests {
         assert!(problem.message.contains("below 1"), "{}", problem.message);
         value["layouts"]["speaker_focus"]["max_enlargement"] = 2.0.into();
         std::fs::write(home.join(FILE), value.to_string()).unwrap();
-        assert_eq!(Settings::load(&home).unwrap().layouts.speaker_focus.max_enlargement, 2.0);
+        assert_eq!(
+            Settings::load(&home)
+                .unwrap()
+                .layouts
+                .speaker_focus
+                .max_enlargement,
+            2.0
+        );
     }
 
     #[test]

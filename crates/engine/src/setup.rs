@@ -73,7 +73,11 @@ pub fn check_thinking(live: bool) -> Thinking {
     check_with(model::providers_in_order(), live, &simulated)
 }
 
-fn check_with(providers: Vec<Box<dyn ModelProvider>>, live: bool, simulate: &dyn Fn(&str) -> Option<State>) -> Thinking {
+fn check_with(
+    providers: Vec<Box<dyn ModelProvider>>,
+    live: bool,
+    simulate: &dyn Fn(&str) -> Option<State>,
+) -> Thinking {
     let mut options = Vec::new();
     let mut using = None;
     for provider in &providers {
@@ -91,8 +95,19 @@ fn check_with(providers: Vec<Box<dyn ModelProvider>>, live: bool, simulate: &dyn
         }
         options.push(option);
     }
-    let fix = if using.is_some() { None } else { options.iter().find(|option| option.state != State::NotInstalled).map(|option| option.id.clone()) };
-    Thinking { options, using, fix }
+    let fix = if using.is_some() {
+        None
+    } else {
+        options
+            .iter()
+            .find(|option| option.state != State::NotInstalled)
+            .map(|option| option.id.clone())
+    };
+    Thinking {
+        options,
+        using,
+        fix,
+    }
 }
 
 fn option_from(provider: &dyn ModelProvider, status: &ProviderStatus, ask: bool) -> ThinkingOption {
@@ -109,7 +124,17 @@ fn option_from(provider: &dyn ModelProvider, status: &ProviderStatus, ask: bool)
     } else {
         (State::Ready, None)
     };
-    let mut option = ThinkingOption { id: status.id.clone(), label: status.label.clone(), state, plan: status.plan.clone(), model: None, model_label: None, models: Vec::new(), problem, sign_in: sign_in_command(&status.id, status.path.as_deref()) };
+    let mut option = ThinkingOption {
+        id: status.id.clone(),
+        label: status.label.clone(),
+        state,
+        plan: status.plan.clone(),
+        model: None,
+        model_label: None,
+        models: Vec::new(),
+        problem,
+        sign_in: sign_in_command(&status.id, status.path.as_deref()),
+    };
     add_model(&mut option, provider);
     option
 }
@@ -117,28 +142,61 @@ fn option_from(provider: &dyn ModelProvider, status: &ProviderStatus, ask: bool)
 /// Fills in the model that will be used, and the ones to pick from.
 fn add_model(option: &mut ThinkingOption, provider: &dyn ModelProvider) {
     option.models = model::model_choices(&option.id).to_vec();
-    option.model = provider.chosen_model().or_else(|| option.models.first().map(|choice| choice.id.to_string()));
-    option.model_label = option.model.as_deref().filter(|model| !model.is_empty()).map(|model| model::model_label(&option.id, model));
+    option.model = provider
+        .chosen_model()
+        .or_else(|| option.models.first().map(|choice| choice.id.to_string()));
+    option.model_label = option
+        .model
+        .as_deref()
+        .filter(|model| !model.is_empty())
+        .map(|model| model::model_label(&option.id, model));
 }
 
 /// One tiny question, to find out whether the model really answers right now.
 fn probe(provider: &dyn ModelProvider) -> std::result::Result<(), Problem> {
     let schema = json!({"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": false});
     // The cheapest model there is: only "ok" is wanted back.
-    let options = AskOptions { model: provider.check_model(), timeout: Duration::from_secs(90), ..Default::default() };
-    model::ask_json(provider, "This is a connection test. Reply with ok set to true.", &schema, &options).map(|_| ()).map_err(|error| Problem::of(&error))
+    let options = AskOptions {
+        model: provider.check_model(),
+        timeout: Duration::from_secs(90),
+        ..Default::default()
+    };
+    model::ask_json(
+        provider,
+        "This is a connection test. Reply with ok set to true.",
+        &schema,
+        &options,
+    )
+    .map(|_| ())
+    .map_err(|error| Problem::of(&error))
 }
 
 fn simulated_option(provider: &dyn ModelProvider, state: State) -> ThinkingOption {
     let (id, label) = (provider.id(), provider.label());
     let problem = match state {
         State::NotInstalled => Some(Problem::not_installed(label, id)),
-        State::NotSignedIn => Some(Problem::new(Code::NotSignedIn, format!("{label} is installed but not signed in.")).about(id)),
+        State::NotSignedIn => Some(
+            Problem::new(
+                Code::NotSignedIn,
+                format!("{label} is installed but not signed in."),
+            )
+            .about(id),
+        ),
         State::AtLimit => Some(Problem::busy(label, id).detail("simulated: usage limit reached")),
         State::Failed => Some(Problem::bad_reply(label, id)),
         State::Ready => None,
     };
-    let mut option = ThinkingOption { id: id.into(), label: label.into(), state, plan: None, model: None, model_label: None, models: Vec::new(), problem, sign_in: sign_in_command(id, Some(Path::new(id))) };
+    let mut option = ThinkingOption {
+        id: id.into(),
+        label: label.into(),
+        state,
+        plan: None,
+        model: None,
+        model_label: None,
+        models: Vec::new(),
+        problem,
+        sign_in: sign_in_command(id, Some(Path::new(id))),
+    };
     add_model(&mut option, provider);
     option
 }
@@ -164,12 +222,19 @@ pub fn sign_in_command(id: &str, program: Option<&Path>) -> Option<String> {
         _ => return None,
     };
     // The full path, since the Terminal window may not look where the program was installed.
-    let program = program.filter(|path| path.is_absolute()).map(|path| path.display().to_string()).or_else(|| find_binary(name).map(|path| path.display().to_string())).unwrap_or_else(|| name.to_string());
+    let program = program
+        .filter(|path| path.is_absolute())
+        .map(|path| path.display().to_string())
+        .or_else(|| find_binary(name).map(|path| path.display().to_string()))
+        .unwrap_or_else(|| name.to_string());
     Some(format!("{} {args}", shell_quote(&program)))
 }
 
 fn shell_quote(text: &str) -> String {
-    if text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c)) {
+    if text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
+    {
         text.to_string()
     } else {
         format!("'{}'", text.replace('\'', "'\\''"))
@@ -180,13 +245,29 @@ fn shell_quote(text: &str) -> String {
 /// Under a simulated state nothing real is run: the window says so instead.
 pub fn open_sign_in(id: &str) -> Result<()> {
     let providers = model::providers();
-    let provider = providers.iter().find(|provider| provider.id() == id).with_context(|| format!("no thinking model called {id}"))?;
+    let provider = providers
+        .iter()
+        .find(|provider| provider.id() == id)
+        .with_context(|| format!("no thinking model called {id}"))?;
     let label = provider.label();
     let command = match simulated(id) {
-        Some(_) => format!("echo 'Simulated sign-in (a test): would run {}'", sign_in_command(id, None).unwrap_or_default().replace('\'', "")),
+        Some(_) => format!(
+            "echo 'Simulated sign-in (a test): would run {}'",
+            sign_in_command(id, None)
+                .unwrap_or_default()
+                .replace('\'', "")
+        ),
         None => {
-            let path = find_binary(id).ok_or_else(|| Problem::not_installed(label, id).fix("Install it first, then open the sign-in."))?;
-            sign_in_command(id, Some(&path)).ok_or_else(|| Problem::new(Code::BadInput, format!("{label} is not signed in to from a terminal.")).fix("Add its key instead."))?
+            let path = find_binary(id).ok_or_else(|| {
+                Problem::not_installed(label, id).fix("Install it first, then open the sign-in.")
+            })?;
+            sign_in_command(id, Some(&path)).ok_or_else(|| {
+                Problem::new(
+                    Code::BadInput,
+                    format!("{label} is not signed in to from a terminal."),
+                )
+                .fix("Add its key instead.")
+            })?
         }
     };
     open_in_terminal(&format!("{}: sign in to {label}", brand::name()), &command)
@@ -204,13 +285,34 @@ pub fn open_in_terminal(title: &str, command: &str) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     // In a folder only this user can enter (a shared temp folder would let someone else swap the script before Terminal runs it).
     let dir = paths::private_dir(&paths::home().join("tmp/terminal"))?;
-    let file = dir.join(format!("{}.command", title.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>()));
+    let file = dir.join(format!(
+        "{}.command",
+        title
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+    ));
     // Replaced, never written through a link that was left there.
     let _ = std::fs::remove_file(&file);
-    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&file)?.write_all(terminal_script(title, command).as_bytes())?;
-    let opened = run(std::process::Command::new("/usr/bin/open").args(["-a", "Terminal"]).arg(&file), None, Duration::from_secs(15))?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&file)?
+        .write_all(terminal_script(title, command).as_bytes())?;
+    let opened = run(
+        std::process::Command::new("/usr/bin/open")
+            .args(["-a", "Terminal"])
+            .arg(&file),
+        None,
+        Duration::from_secs(15),
+    )?;
     if !opened.success {
-        return Err(Problem::new(Code::Unexpected, "Terminal could not be opened.").detail(opened.last_error_line()).into());
+        return Err(
+            Problem::new(Code::Unexpected, "Terminal could not be opened.")
+                .detail(opened.last_error_line())
+                .into(),
+        );
     }
     Ok(())
 }
@@ -228,16 +330,43 @@ pub struct ApiPreset {
 }
 
 pub const API_PRESETS: &[ApiPreset] = &[
-    ApiPreset { id: "openai", label: "OpenAI", base_url: "https://api.openai.com/v1", model: "gpt-4o", keys_at: "https://platform.openai.com/api-keys" },
-    ApiPreset { id: "deepseek", label: "DeepSeek", base_url: "https://api.deepseek.com/v1", model: "deepseek-chat", keys_at: "https://platform.deepseek.com/api_keys" },
-    ApiPreset { id: "openrouter", label: "OpenRouter", base_url: "https://openrouter.ai/api/v1", model: "openai/gpt-4o", keys_at: "https://openrouter.ai/keys" },
+    ApiPreset {
+        id: "openai",
+        label: "OpenAI",
+        base_url: "https://api.openai.com/v1",
+        model: "gpt-4o",
+        keys_at: "https://platform.openai.com/api-keys",
+    },
+    ApiPreset {
+        id: "deepseek",
+        label: "DeepSeek",
+        base_url: "https://api.deepseek.com/v1",
+        model: "deepseek-chat",
+        keys_at: "https://platform.deepseek.com/api_keys",
+    },
+    ApiPreset {
+        id: "openrouter",
+        label: "OpenRouter",
+        base_url: "https://openrouter.ai/api/v1",
+        model: "openai/gpt-4o",
+        keys_at: "https://openrouter.ai/keys",
+    },
 ];
 
 /// Adds an API service as a thinking model: its entry in `providers.json` (no key in it) and its key in the Keychain.
 /// `model` is the service's own name for the model to use; the preset's when not given.
 pub fn add_api_provider(preset: &str, model: Option<&str>, key: &str) -> Result<()> {
-    let preset = API_PRESETS.iter().find(|candidate| candidate.id == preset).ok_or_else(|| Problem::new(Code::BadInput, "That service is not one Clipkit knows.").fix("Pick one from the list."))?;
-    let model = model.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(preset.model);
+    let preset = API_PRESETS
+        .iter()
+        .find(|candidate| candidate.id == preset)
+        .ok_or_else(|| {
+            Problem::new(Code::BadInput, "That service is not one Clipkit knows.")
+                .fix("Pick one from the list.")
+        })?;
+    let model = model
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(preset.model);
     secrets::save(preset.id, key)?;
     let file = paths::home().join("providers.json");
     let mut entries: Vec<Value> = paths::read_json(&file).unwrap_or_default();
@@ -281,7 +410,13 @@ fn local_model(spec: &'static ModelSpec) -> LocalModel {
 }
 
 fn speech_service(service: &str) -> Result<&'static services::ServiceSpec> {
-    services::find(service).ok_or_else(|| Problem::new(Code::BadInput, "That speech service is not one Clipkit knows.").into())
+    services::find(service).ok_or_else(|| {
+        Problem::new(
+            Code::BadInput,
+            "That speech service is not one Clipkit knows.",
+        )
+        .into()
+    })
 }
 
 /// Saves the person's cloud speech key in the Keychain and asks the service whether it accepts it. A key the service
@@ -311,11 +446,21 @@ mod tests {
 
     impl Fake {
         fn new(id: &'static str, installed: bool, signed_in: bool) -> Box<dyn ModelProvider> {
-            Box::new(Self { id, installed, signed_in, answer: Mutex::new(vec![Ok(json!({"ok": true}))]) })
+            Box::new(Self {
+                id,
+                installed,
+                signed_in,
+                answer: Mutex::new(vec![Ok(json!({"ok": true}))]),
+            })
         }
 
         fn asked(id: &'static str, answer: Result<Value, Problem>) -> Box<dyn ModelProvider> {
-            Box::new(Self { id, installed: true, signed_in: true, answer: Mutex::new(vec![answer]) })
+            Box::new(Self {
+                id,
+                installed: true,
+                signed_in: true,
+                answer: Mutex::new(vec![answer]),
+            })
         }
     }
 
@@ -327,7 +472,16 @@ mod tests {
             self.id
         }
         fn status(&self) -> ProviderStatus {
-            ProviderStatus { id: self.id.into(), label: self.id.into(), installed: self.installed, signed_in: self.signed_in, path: None, version: None, plan: None, problem: (!self.installed).then(|| Problem::not_installed(self.id, self.id)) }
+            ProviderStatus {
+                id: self.id.into(),
+                label: self.id.into(),
+                installed: self.installed,
+                signed_in: self.signed_in,
+                path: None,
+                version: None,
+                plan: None,
+                problem: (!self.installed).then(|| Problem::not_installed(self.id, self.id)),
+            }
         }
         fn ask_json(&self, _: &str, _: &Value, _: &AskOptions) -> Result<Value> {
             self.answer.lock().unwrap().remove(0).map_err(Into::into)
@@ -335,7 +489,11 @@ mod tests {
     }
 
     fn states(thinking: &Thinking) -> Vec<(&str, State)> {
-        thinking.options.iter().map(|option| (option.id.as_str(), option.state)).collect()
+        thinking
+            .options
+            .iter()
+            .map(|option| (option.id.as_str(), option.state))
+            .collect()
     }
 
     /// Remembers the model each question asked for.
@@ -349,7 +507,11 @@ mod tests {
             "Claude Code"
         }
         fn status(&self) -> ProviderStatus {
-            ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+            ProviderStatus {
+                installed: true,
+                signed_in: true,
+                ..ProviderStatus::missing(self)
+            }
         }
         fn ask_json(&self, _: &str, _: &Value, options: &AskOptions) -> Result<Value> {
             self.0.lock().unwrap().push(options.model.clone());
@@ -365,12 +527,29 @@ mod tests {
         with_home("setup-model", || {
             let recording = Recording(Mutex::new(Vec::new()));
             let option = option_from(&recording, &recording.status(), true);
-            assert_eq!(recording.0.lock().unwrap().as_slice(), [Some("haiku".to_string())]);
+            assert_eq!(
+                recording.0.lock().unwrap().as_slice(),
+                [Some("haiku".to_string())]
+            );
             // Nothing chosen: Sonnet, whatever the test asked.
-            assert_eq!((option.model.as_deref(), option.model_label.as_deref()), (Some("sonnet"), Some("Sonnet")));
-            assert_eq!(option.models.iter().map(|choice| choice.id).collect::<Vec<_>>(), ["sonnet", "haiku", "opus"]);
+            assert_eq!(
+                (option.model.as_deref(), option.model_label.as_deref()),
+                (Some("sonnet"), Some("Sonnet"))
+            );
+            assert_eq!(
+                option
+                    .models
+                    .iter()
+                    .map(|choice| choice.id)
+                    .collect::<Vec<_>>(),
+                ["sonnet", "haiku", "opus"]
+            );
 
-            crate::settings::save(&crate::settings::Settings { thinking_models: [("claude".to_string(), "opus".to_string())].into(), ..Default::default() }).unwrap();
+            crate::settings::save(&crate::settings::Settings {
+                thinking_models: [("claude".to_string(), "opus".to_string())].into(),
+                ..Default::default()
+            })
+            .unwrap();
             let option = option_from(&recording, &recording.status(), false);
             assert_eq!(option.model_label.as_deref(), Some("Opus"));
         });
@@ -378,58 +557,159 @@ mod tests {
 
     #[test]
     fn the_first_working_model_is_used_and_nothing_to_fix() {
-        let thinking = check_with(vec![Fake::new("claude", true, true), Fake::new("codex", true, true)], true, &|_| None);
-        assert_eq!((thinking.using.as_deref(), thinking.fix.as_deref()), (Some("claude"), None));
-        assert_eq!(states(&thinking), [("claude", State::Ready), ("codex", State::Ready)]);
+        let thinking = check_with(
+            vec![
+                Fake::new("claude", true, true),
+                Fake::new("codex", true, true),
+            ],
+            true,
+            &|_| None,
+        );
+        assert_eq!(
+            (thinking.using.as_deref(), thinking.fix.as_deref()),
+            (Some("claude"), None)
+        );
+        assert_eq!(
+            states(&thinking),
+            [("claude", State::Ready), ("codex", State::Ready)]
+        );
     }
 
     #[test]
     fn a_model_that_is_not_signed_in_is_what_to_fix_and_the_next_one_is_used_when_it_works() {
-        let thinking = check_with(vec![Fake::new("claude", true, false), Fake::new("codex", true, true)], true, &|_| None);
-        assert_eq!(states(&thinking), [("claude", State::NotSignedIn), ("codex", State::Ready)]);
-        assert_eq!((thinking.using.as_deref(), thinking.fix.as_deref()), (Some("codex"), None));
+        let thinking = check_with(
+            vec![
+                Fake::new("claude", true, false),
+                Fake::new("codex", true, true),
+            ],
+            true,
+            &|_| None,
+        );
+        assert_eq!(
+            states(&thinking),
+            [("claude", State::NotSignedIn), ("codex", State::Ready)]
+        );
+        assert_eq!(
+            (thinking.using.as_deref(), thinking.fix.as_deref()),
+            (Some("codex"), None)
+        );
 
-        let thinking = check_with(vec![Fake::new("claude", true, false), Fake::new("codex", false, false)], true, &|_| None);
-        assert_eq!((thinking.using, thinking.fix.as_deref()), (None, Some("claude")));
+        let thinking = check_with(
+            vec![
+                Fake::new("claude", true, false),
+                Fake::new("codex", false, false),
+            ],
+            true,
+            &|_| None,
+        );
+        assert_eq!(
+            (thinking.using, thinking.fix.as_deref()),
+            (None, Some("claude"))
+        );
     }
 
     #[test]
     fn nothing_installed_is_its_own_case() {
-        let thinking = check_with(vec![Fake::new("claude", false, false), Fake::new("codex", false, false)], true, &|_| None);
+        let thinking = check_with(
+            vec![
+                Fake::new("claude", false, false),
+                Fake::new("codex", false, false),
+            ],
+            true,
+            &|_| None,
+        );
         assert_eq!((thinking.using, thinking.fix), (None, None));
-        assert!(thinking.options.iter().all(|option| option.state == State::NotInstalled && option.problem.as_ref().unwrap().code == Code::NotInstalled));
+        assert!(thinking
+            .options
+            .iter()
+            .all(|option| option.state == State::NotInstalled
+                && option.problem.as_ref().unwrap().code == Code::NotInstalled));
     }
 
     #[test]
     fn a_plan_at_its_limit_is_found_by_asking_and_not_before() {
-        let at_limit = || Fake::asked("claude", Err(Problem::busy("Claude Code", "claude").detail("You've hit your limit")));
+        let at_limit = || {
+            Fake::asked(
+                "claude",
+                Err(Problem::busy("Claude Code", "claude").detail("You've hit your limit")),
+            )
+        };
         let thinking = check_with(vec![at_limit()], true, &|_| None);
-        assert_eq!((states(&thinking), thinking.fix.as_deref()), (vec![("claude", State::AtLimit)], Some("claude")));
-        assert_eq!(thinking.options[0].problem.as_ref().unwrap().detail.as_deref(), Some("You've hit your limit"));
+        assert_eq!(
+            (states(&thinking), thinking.fix.as_deref()),
+            (vec![("claude", State::AtLimit)], Some("claude"))
+        );
+        assert_eq!(
+            thinking.options[0]
+                .problem
+                .as_ref()
+                .unwrap()
+                .detail
+                .as_deref(),
+            Some("You've hit your limit")
+        );
         // Without asking, signed in is all that can be known.
-        assert_eq!(check_with(vec![at_limit()], false, &|_| None).using.as_deref(), Some("claude"));
+        assert_eq!(
+            check_with(vec![at_limit()], false, &|_| None)
+                .using
+                .as_deref(),
+            Some("claude")
+        );
     }
 
     #[test]
     fn another_trouble_with_the_answer_is_shown_as_it_is() {
-        let thinking = check_with(vec![Fake::asked("claude", Err(Problem::unreachable("Claude Code", "claude")))], true, &|_| None);
+        let thinking = check_with(
+            vec![Fake::asked(
+                "claude",
+                Err(Problem::unreachable("Claude Code", "claude")),
+            )],
+            true,
+            &|_| None,
+        );
         let option = &thinking.options[0];
-        assert_eq!((option.state, option.problem.as_ref().unwrap().code), (State::Failed, Code::NoInternet));
+        assert_eq!(
+            (option.state, option.problem.as_ref().unwrap().code),
+            (State::Failed, Code::NoInternet)
+        );
         assert_eq!(thinking.fix.as_deref(), Some("claude"));
     }
 
     #[test]
     fn only_the_model_that_will_be_used_is_asked() {
-        let thinking = check_with(vec![Fake::new("claude", true, true), Fake::asked("codex", Err(Problem::busy("Codex", "codex")))], true, &|_| None);
-        assert_eq!(states(&thinking), [("claude", State::Ready), ("codex", State::Ready)]);
+        let thinking = check_with(
+            vec![
+                Fake::new("claude", true, true),
+                Fake::asked("codex", Err(Problem::busy("Codex", "codex"))),
+            ],
+            true,
+            &|_| None,
+        );
+        assert_eq!(
+            states(&thinking),
+            [("claude", State::Ready), ("codex", State::Ready)]
+        );
     }
 
     #[test]
     fn a_simulated_state_replaces_the_real_one() {
         let simulate = |id: &str| (id == "claude").then_some(State::NotSignedIn);
-        let thinking = check_with(vec![Fake::new("claude", true, true), Fake::new("codex", false, false)], true, &simulate);
-        assert_eq!((thinking.options[0].state, thinking.fix.as_deref()), (State::NotSignedIn, Some("claude")));
-        assert_eq!(thinking.options[0].problem.as_ref().unwrap().message, "claude is installed but not signed in.");
+        let thinking = check_with(
+            vec![
+                Fake::new("claude", true, true),
+                Fake::new("codex", false, false),
+            ],
+            true,
+            &simulate,
+        );
+        assert_eq!(
+            (thinking.options[0].state, thinking.fix.as_deref()),
+            (State::NotSignedIn, Some("claude"))
+        );
+        assert_eq!(
+            thinking.options[0].problem.as_ref().unwrap().message,
+            "claude is installed but not signed in."
+        );
     }
 
     #[test]
@@ -450,8 +730,14 @@ mod tests {
 
     #[test]
     fn signing_in_is_one_command_with_the_full_path() {
-        assert_eq!(sign_in_command("claude", Some(Path::new("/Users/me/.local/bin/claude"))).as_deref(), Some("/Users/me/.local/bin/claude auth login"));
-        assert_eq!(sign_in_command("codex", Some(Path::new("/opt/home brew/codex"))).as_deref(), Some("'/opt/home brew/codex' login"));
+        assert_eq!(
+            sign_in_command("claude", Some(Path::new("/Users/me/.local/bin/claude"))).as_deref(),
+            Some("/Users/me/.local/bin/claude auth login")
+        );
+        assert_eq!(
+            sign_in_command("codex", Some(Path::new("/opt/home brew/codex"))).as_deref(),
+            Some("'/opt/home brew/codex' login")
+        );
         assert_eq!(sign_in_command("deepseek", None), None);
     }
 
@@ -466,17 +752,29 @@ mod tests {
     fn an_api_service_is_added_without_its_key_in_the_file() {
         with_home("setup-api", || {
             let key_in = std::env::var("CLIPKIT_KEYCHAIN_SERVICE").unwrap_or_default();
-            assert!(key_in.contains("test"), "tests must use their own Keychain service, not the person's");
+            assert!(
+                key_in.contains("test"),
+                "tests must use their own Keychain service, not the person's"
+            );
             add_api_provider("deepseek", Some("deepseek-reasoner"), "sk-test-abc123").unwrap();
             let text = std::fs::read_to_string(paths::home().join("providers.json")).unwrap();
             assert!(text.contains("deepseek-reasoner") && !text.contains("sk-test-abc123"));
             add_api_provider("deepseek", None, "sk-test-abc123").unwrap();
-            let entries: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(paths::home().join("providers.json")).unwrap()).unwrap();
+            let entries: Vec<Value> = serde_json::from_str(
+                &std::fs::read_to_string(paths::home().join("providers.json")).unwrap(),
+            )
+            .unwrap();
             assert_eq!(entries.len(), 1);
             assert_eq!(entries[0]["model"], "deepseek-chat");
-            assert_eq!(secrets::find("deepseek", None).as_deref(), Some("sk-test-abc123"));
+            assert_eq!(
+                secrets::find("deepseek", None).as_deref(),
+                Some("sk-test-abc123")
+            );
             let _ = secrets::remove("deepseek");
-            assert_eq!(Problem::of(&add_api_provider("nope", None, "k").unwrap_err()).code, Code::BadInput);
+            assert_eq!(
+                Problem::of(&add_api_provider("nope", None, "k").unwrap_err()).code,
+                Code::BadInput
+            );
         });
     }
 
@@ -491,7 +789,10 @@ mod tests {
             assert_eq!(library()[0].partial_bytes, 1234);
             std::fs::write(&model.path, vec![0u8; 99]).unwrap();
             let done = &library()[0];
-            assert_eq!((done.installed, done.bytes, done.partial_bytes), (true, Some(99), 0));
+            assert_eq!(
+                (done.installed, done.bytes, done.partial_bytes),
+                (true, Some(99), 0)
+            );
         });
     }
 }

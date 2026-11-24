@@ -10,11 +10,14 @@ use std::time::{Duration, SystemTime};
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
-use super::{age_restricted, blocked, download_failed, gone, link_key, media, no_internet, not_a_video, private, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo};
+use super::{
+    age_restricted, blocked, download_failed, gone, link_key, media, no_internet, not_a_video,
+    private, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo,
+};
 use crate::problem::{Code, Problem};
 use crate::process::{is_stall, run, run_watched, stall, Output};
-use crate::{download, paths};
 use crate::tools;
+use crate::{download, paths};
 
 const DOWNLOAD_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos";
 const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
@@ -44,10 +47,22 @@ impl Downloader for YtDlp {
         parse_info(&details(url)?, url)
     }
 
-    fn audio(&self, url: &str, folder: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<PathBuf> {
+    fn audio(
+        &self,
+        url: &str,
+        folder: &Path,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> Result<PathBuf> {
         let out = download(url, on_progress, &|command| {
             // A site that has no sound-only stream (a Twitch clip) gives its smallest whole video, and the sound is taken from it.
-            command.args(["-f", "ba[ext=m4a]/ba/w", "--max-filesize", MOST_AUDIO, "--print", &format!("after_move:{FILE_MARK}%(filepath)s")]);
+            command.args([
+                "-f",
+                "ba[ext=m4a]/ba/w",
+                "--max-filesize",
+                MOST_AUDIO,
+                "--print",
+                &format!("after_move:{FILE_MARK}%(filepath)s"),
+            ]);
             command.arg("-o").arg(folder.join("audio.%(ext)s"));
         })?;
         out.stdout
@@ -57,7 +72,15 @@ impl Downloader for YtDlp {
             .ok_or_else(|| anyhow!("yt-dlp finished without saving the audio."))
     }
 
-    fn section(&self, url: &str, start: f64, end: f64, max_height: u32, dest: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    fn section(
+        &self,
+        url: &str,
+        start: f64,
+        end: f64,
+        max_height: u32,
+        dest: &Path,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> Result<()> {
         let format = section_format(max_height);
         retrying_stalls(STALL_TRIES, url, || {
             // A try that was cut off leaves its part behind, and it would be taken for the one asked for now.
@@ -68,7 +91,9 @@ impl Downloader for YtDlp {
                 command.arg("-o").arg(dest.with_extension("%(ext)s"));
             })?;
             if !dest.is_file() {
-                return Err(anyhow!("yt-dlp finished without saving that part of the video."));
+                return Err(anyhow!(
+                    "yt-dlp finished without saving that part of the video."
+                ));
             }
             // ffmpeg ends a stream that went quiet cleanly, with what it has: a part much shorter than asked for was cut off.
             let got = media::probe(dest)?.duration;
@@ -84,7 +109,14 @@ impl Downloader for YtDlp {
         let tracks = [format!("{language}-orig"), language.to_string()];
         let base = dest.with_extension("");
         download(url, &mut |_| {}, &|command| {
-            command.args(["--skip-download", "--write-auto-subs", "--sub-format", "json3", "--sub-langs", &tracks.join(",")]);
+            command.args([
+                "--skip-download",
+                "--write-auto-subs",
+                "--sub-format",
+                "json3",
+                "--sub-langs",
+                &tracks.join(","),
+            ]);
             command.arg("-o").arg(&base);
         })?;
         // yt-dlp adds the track's name to each file it saves: captions.en-orig.json3
@@ -104,7 +136,11 @@ impl Downloader for YtDlp {
 /// and decodes fast. Sites have no H.264 above 1080, so for a taller picture asking for it would quietly give 1080: the best
 /// picture within the height is taken in whatever codec it comes.
 fn section_format(max_height: u32) -> String {
-    let h264 = if max_height > 1080 { "" } else { "[vcodec^=avc1]" };
+    let h264 = if max_height > 1080 {
+        ""
+    } else {
+        "[vcodec^=avc1]"
+    };
     format!("bv*[height<={max_height}]{h264}+ba[ext=m4a]/bv*[height<={max_height}]+ba/b[height<={max_height}]/b")
 }
 
@@ -113,7 +149,11 @@ fn section_format(max_height: u32) -> String {
 ///
 /// The details saved by [`YtDlp::info`] are tried first, which skips a round
 /// trip to the site. If they have gone stale the site is asked again.
-fn download(url: &str, on_progress: &mut dyn FnMut(Progress), configure: &dyn Fn(&mut Command)) -> Result<Output> {
+fn download(
+    url: &str,
+    on_progress: &mut dyn FnMut(Progress),
+    configure: &dyn Fn(&mut Command),
+) -> Result<Output> {
     ensure_link(url)?;
     retrying_stalls(STALL_TRIES, url, || {
         let mut attempt = |source: &dyn Fn(&mut Command)| -> Result<Output> {
@@ -123,11 +163,20 @@ fn download(url: &str, on_progress: &mut dyn FnMut(Progress), configure: &dyn Fn
             command.arg(format!("download:{PROGRESS_MARK}%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"));
             configure(&mut command);
             source(&mut command);
-            let out = run_watched(&mut command, Duration::from_secs(2 * 3600), STALL_AFTER, |line| {
-                if let Some((percent, detail)) = parse_progress(line) {
-                    on_progress(Progress { percent: Some(percent), detail, ..Progress::step(Step::Download) });
-                }
-            })?;
+            let out = run_watched(
+                &mut command,
+                Duration::from_secs(2 * 3600),
+                STALL_AFTER,
+                |line| {
+                    if let Some((percent, detail)) = parse_progress(line) {
+                        on_progress(Progress {
+                            percent: Some(percent),
+                            detail,
+                            ..Progress::step(Step::Download)
+                        });
+                    }
+                },
+            )?;
             if out.success {
                 Ok(out)
             } else {
@@ -169,7 +218,12 @@ fn retrying_stalls<T>(tries: usize, url: &str, mut once: impl FnMut() -> Result<
 
 /// yt-dlp's name for the site a link is on ("youtube", "twitch", "kick"), or nothing when it is not one that is known.
 fn site_tag_of(url: &str) -> &str {
-    let host = url.split("//").nth(1).and_then(|rest| rest.split(['/', '?', ':']).next()).unwrap_or_default().to_ascii_lowercase();
+    let host = url
+        .split("//")
+        .nth(1)
+        .and_then(|rest| rest.split(['/', '?', ':']).next())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     match host.strip_prefix("www.").unwrap_or(&host) {
         "youtube.com" | "m.youtube.com" | "youtu.be" => "youtube",
         host if host.ends_with("twitch.tv") => "twitch",
@@ -181,13 +235,22 @@ fn site_tag_of(url: &str) -> &str {
 /// The error for a part that came out much shorter than asked for: the site stopped sending it part-way and ffmpeg
 /// (whose own read timeout ended the wait) kept what it had.
 fn cut_off(got: f64, wanted: f64) -> anyhow::Error {
-    stall(Problem::new(Code::Interrupted, "The video site stopped sending a part of the video before it was all there.").fix("Try again.").detail(format!("got {got:.1} s of {wanted:.1} s")))
+    stall(
+        Problem::new(
+            Code::Interrupted,
+            "The video site stopped sending a part of the video before it was all there.",
+        )
+        .fix("Try again.")
+        .detail(format!("got {got:.1} s of {wanted:.1} s")),
+    )
 }
 
 /// Only a web address goes to yt-dlp as the video to fetch: a "link" that starts with `-` would be one of yt-dlp's own options
 /// (`--exec` runs any command), and any other scheme or a file path would make it read this Mac.
 pub(crate) fn ensure_link(url: &str) -> Result<()> {
-    if (url.starts_with("https://") || url.starts_with("http://")) && !url.chars().any(char::is_control) {
+    if (url.starts_with("https://") || url.starts_with("http://"))
+        && !url.chars().any(char::is_control)
+    {
         return Ok(());
     }
     Err(not_a_video().into())
@@ -216,9 +279,13 @@ pub fn details(url: &str) -> Result<Value> {
         return Err(classify(&out.stderr).into());
     }
     let json = out.stdout.trim();
-    let value: Value = serde_json::from_str(json).context("yt-dlp printed details that are not JSON")?;
+    let value: Value =
+        serde_json::from_str(json).context("yt-dlp printed details that are not JSON")?;
     if value["is_live"].as_bool() == Some(true) {
-        return Err(twitch::live_stream("This is a live stream, and live streams aren't supported yet.").into());
+        return Err(twitch::live_stream(
+            "This is a live stream, and live streams aren't supported yet.",
+        )
+        .into());
     }
     // Kept so the downloads that follow do not ask the site for them again.
     let _ = paths::write_atomic(&details_file(url), json);
@@ -227,7 +294,8 @@ pub fn details(url: &str) -> Result<Value> {
 
 /// A test hook: with `CLIPKIT_SIMULATE_DOWNLOAD=blocked` every link is refused the way YouTube refuses a robot, without any request.
 fn simulated_block() -> Option<Problem> {
-    (std::env::var("CLIPKIT_SIMULATE_DOWNLOAD").as_deref() == Ok("blocked")).then(|| classify("ERROR: [youtube] abc: Sign in to confirm you're not a bot"))
+    (std::env::var("CLIPKIT_SIMULATE_DOWNLOAD").as_deref() == Ok("blocked"))
+        .then(|| classify("ERROR: [youtube] abc: Sign in to confirm you're not a bot"))
 }
 
 /// Where what the site said about `url` is kept. The name is a SHA-256 of the link: with a hash that is easy to make collide
@@ -235,19 +303,40 @@ fn simulated_block() -> Option<Problem> {
 /// then be used for the second.
 pub fn details_file(url: &str) -> PathBuf {
     use sha2::{Digest, Sha256};
-    let name: String = Sha256::digest(url.as_bytes()).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
-    paths::home().join("cache/yt-dlp").join(format!("{name}.json"))
+    let name: String = Sha256::digest(url.as_bytes())
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    paths::home()
+        .join("cache/yt-dlp")
+        .join(format!("{name}.json"))
 }
 
 /// What keeps a connection that goes quiet from being waited for forever, for yt-dlp's own requests and for the ffmpeg it
 /// starts to cut a part out of a stream (`-rw_timeout`, in microseconds, goes before that ffmpeg's `-i`).
 fn network_flags() -> Vec<String> {
-    let seconds = std::env::var("CLIPKIT_NETWORK_TIMEOUT_SECS").ok().and_then(|text| text.parse::<u64>().ok()).filter(|seconds| *seconds > 0).unwrap_or(NETWORK_TIMEOUT_SECS);
+    let seconds = std::env::var("CLIPKIT_NETWORK_TIMEOUT_SECS")
+        .ok()
+        .and_then(|text| text.parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0)
+        .unwrap_or(NETWORK_TIMEOUT_SECS);
     network_flags_for(seconds)
 }
 
 fn network_flags_for(seconds: u64) -> Vec<String> {
-    let flags = ["--socket-timeout", &seconds.to_string(), "--retries", "3", "--fragment-retries", "5", "--extractor-retries", "2", "--downloader-args", &format!("ffmpeg_i:-rw_timeout {}", seconds * 1_000_000)];
+    let flags = [
+        "--socket-timeout",
+        &seconds.to_string(),
+        "--retries",
+        "3",
+        "--fragment-retries",
+        "5",
+        "--extractor-retries",
+        "2",
+        "--downloader-args",
+        &format!("ffmpeg_i:-rw_timeout {}", seconds * 1_000_000),
+    ];
     flags.map(String::from).to_vec()
 }
 
@@ -264,7 +353,9 @@ fn base_command() -> Result<Command> {
     // YouTube hides its video links behind a small program that has to be run. yt-dlp runs it with Node, and
     // without one some formats are missing. The Node that ships inside the app does it.
     if let Some(node) = tools::find("node") {
-        command.arg("--js-runtimes").arg(format!("node:{}", node.display()));
+        command
+            .arg("--js-runtimes")
+            .arg(format!("node:{}", node.display()));
     }
     Ok(command)
 }
@@ -284,8 +375,14 @@ fn binary() -> Result<PathBuf> {
         let _ = std::fs::write(&stamp, "");
     } else if age(&stamp).is_none_or(|age| age > REFRESH_EVERY) {
         // A failed refresh is not fatal: the copy already here may still work.
-        let _ = run(Command::new(&path).arg("-U"), None, Duration::from_secs(300));
-        if let Some(shipped) = tools::bundled("yt-dlp").filter(|shipped| newer(&version_of(shipped), &version_of(&path))) {
+        let _ = run(
+            Command::new(&path).arg("-U"),
+            None,
+            Duration::from_secs(300),
+        );
+        if let Some(shipped) = tools::bundled("yt-dlp")
+            .filter(|shipped| newer(&version_of(shipped), &version_of(&path)))
+        {
             place(&shipped, &path).context("could not set up yt-dlp")?;
         }
         let _ = std::fs::write(&stamp, "");
@@ -295,13 +392,32 @@ fn binary() -> Result<PathBuf> {
 
 /// The version of a yt-dlp, such as "2026.10.26": what its `.version` file next to it says, else what it says itself.
 fn version_of(program: &Path) -> String {
-    let saved = std::fs::read_to_string(program.with_extension("version")).ok().map(|text| text.trim().to_string());
-    saved.filter(|version| !version.is_empty()).or_else(|| run(Command::new(program).arg("--version"), None, Duration::from_secs(60)).ok().filter(|out| out.success).map(|out| out.stdout.trim().to_string())).unwrap_or_default()
+    let saved = std::fs::read_to_string(program.with_extension("version"))
+        .ok()
+        .map(|text| text.trim().to_string());
+    saved
+        .filter(|version| !version.is_empty())
+        .or_else(|| {
+            run(
+                Command::new(program).arg("--version"),
+                None,
+                Duration::from_secs(60),
+            )
+            .ok()
+            .filter(|out| out.success)
+            .map(|out| out.stdout.trim().to_string())
+        })
+        .unwrap_or_default()
 }
 
 /// Is version `a` later than `b`? Versions are dates ("2026.10.26", sometimes with a build number after).
 fn newer(a: &str, b: &str) -> bool {
-    let parts = |version: &str| version.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let parts = |version: &str| {
+        version
+            .split('.')
+            .map(|part| part.parse::<u64>().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
     !a.is_empty() && parts(a) > parts(b)
 }
 
@@ -324,7 +440,9 @@ fn publish(fresh: &Path, dest: &Path) -> Result<()> {
 }
 
 fn age(path: &Path) -> Option<Duration> {
-    SystemTime::now().duration_since(path.metadata().ok()?.modified().ok()?).ok()
+    SystemTime::now()
+        .duration_since(path.metadata().ok()?.modified().ok()?)
+        .ok()
 }
 
 /// Downloads a program to `dest` and makes it runnable.
@@ -334,10 +452,20 @@ fn install(url: &str, dest: &Path) -> Result<()> {
     // Never carried on from an earlier attempt: the latest release may have changed since.
     let _ = std::fs::remove_file(paths::partial(&fresh));
     // The release lists the SHA-256 of each of its files; the program must be the file it lists.
-    let sums_url = url.rsplit_once('/').map(|(folder, _)| format!("{folder}/SHA2-256SUMS")).context("no folder in the download address")?;
-    let sums = ureq::AgentBuilder::new().timeout(Duration::from_secs(60)).build().get(&sums_url).call().context("could not get the list of checksums")?.into_string()?;
+    let sums_url = url
+        .rsplit_once('/')
+        .map(|(folder, _)| format!("{folder}/SHA2-256SUMS"))
+        .context("no folder in the download address")?;
+    let sums = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .get(&sums_url)
+        .call()
+        .context("could not get the list of checksums")?
+        .into_string()?;
     let name = url.rsplit('/').next().unwrap_or_default();
-    let wanted = sum_for(&sums, name).ok_or_else(|| anyhow!("the release's list of checksums does not name {name}"))?;
+    let wanted = sum_for(&sums, name)
+        .ok_or_else(|| anyhow!("the release's list of checksums does not name {name}"))?;
     download::to_file(url, "GitHub", &fresh, Some(&wanted), &mut |_, _| {})?;
     publish(&fresh, dest)
 }
@@ -346,7 +474,10 @@ fn install(url: &str, dest: &Path) -> Result<()> {
 fn sum_for(sums: &str, file: &str) -> Option<String> {
     sums.lines().find_map(|line| {
         let (sum, name) = line.split_once(char::is_whitespace)?;
-        (name.trim().trim_start_matches('*') == file && sum.len() == 64 && sum.chars().all(|c| c.is_ascii_hexdigit())).then(|| sum.to_ascii_lowercase())
+        (name.trim().trim_start_matches('*') == file
+            && sum.len() == 64
+            && sum.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| sum.to_ascii_lowercase())
     })
 }
 
@@ -354,7 +485,9 @@ fn sum_for(sums: &str, file: &str) -> Option<String> {
 pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
     let text = |name: &str| value[name].as_str().map(str::to_owned);
     // What a site says about a video is its own words, of any length: kept to what a title, a name or a language can be.
-    let short = |name: &str, most: usize| text(name).map(|said| said.chars().take(most).collect::<String>());
+    let short = |name: &str, most: usize| {
+        text(name).map(|said| said.chars().take(most).collect::<String>())
+    };
     let id = text("id").ok_or_else(|| anyhow!("yt-dlp did not say which video this is"))?;
     let chapters = value["chapters"]
         .as_array()
@@ -364,18 +497,33 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
                     Some(Chapter {
                         start: chapter["start_time"].as_f64()?,
                         end: chapter["end_time"].as_f64()?,
-                        title: chapter["title"].as_str().unwrap_or_default().chars().take(200).collect(),
+                        title: chapter["title"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(200)
+                            .collect(),
                     })
                 })
                 .take(1000)
                 .collect()
         })
         .unwrap_or_default();
-    let has_entries = |name: &str| value[name].as_object().is_some_and(|tracks| !tracks.is_empty());
+    let has_entries = |name: &str| {
+        value[name]
+            .as_object()
+            .is_some_and(|tracks| !tracks.is_empty())
+    };
     let extractor = text("extractor_key");
     let height = value["height"].as_u64().unwrap_or(0) as u32;
     // A Twitch clip gives a height and no width: its picture is the usual 16:9.
-    let width = value["width"].as_u64().map_or_else(|| (f64::from(height) * value["aspect_ratio"].as_f64().unwrap_or(16.0 / 9.0)).round() as u32, |width| width as u32);
+    let width = value["width"].as_u64().map_or_else(
+        || {
+            (f64::from(height) * value["aspect_ratio"].as_f64().unwrap_or(16.0 / 9.0)).round()
+                as u32
+        },
+        |width| width as u32,
+    );
     Ok(VideoInfo {
         key: match extractor.as_deref() {
             Some(name) if name.starts_with("Twitch") => twitch::key(name, &id),
@@ -393,13 +541,22 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
         has_captions: has_entries("subtitles") || has_entries("automatic_captions"),
         // "en-US" -> "en": captions and speech models go by the language alone.
         // It is also handed to yt-dlp as a pattern and to the speech model, so only what a language code is made of is kept.
-        language: text("language").and_then(|code| code.split('-').next().map(str::to_owned)).filter(|code| (1..=12).contains(&code.len()) && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
+        language: text("language")
+            .and_then(|code| code.split('-').next().map(str::to_owned))
+            .filter(|code| {
+                (1..=12).contains(&code.len())
+                    && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            }),
     })
 }
 
 /// One of our progress lines: the percent done, and "speed, time left".
 pub fn parse_progress(line: &str) -> Option<(f32, String)> {
-    let mut parts = line.trim().strip_prefix(PROGRESS_MARK)?.split('|').map(str::trim);
+    let mut parts = line
+        .trim()
+        .strip_prefix(PROGRESS_MARK)?
+        .split('|')
+        .map(str::trim);
     let percent = parts.next()?.trim_end_matches('%').parse::<f32>().ok()?;
     let speed = parts.next().unwrap_or_default();
     let left = parts.next().unwrap_or_default();
@@ -415,13 +572,23 @@ pub fn parse_progress(line: &str) -> Option<(f32, String)> {
 /// Works out why yt-dlp failed, from what it printed. yt-dlp reports every
 /// failure as text on stderr, so the text is the only signal there is.
 pub fn classify(stderr: &str) -> Problem {
-    let error = stderr.lines().rev().find(|line| line.starts_with("ERROR:")).map(|line| line.trim_start_matches("ERROR:").trim());
+    let error = stderr
+        .lines()
+        .rev()
+        .find(|line| line.starts_with("ERROR:"))
+        .map(|line| line.trim_start_matches("ERROR:").trim());
     let lower = stderr.to_lowercase().replace('’', "'");
     let has = |needle: &str| lower.contains(needle);
     let twitch_error = error.is_some_and(|line| line.starts_with("[twitch"));
-    let named = if has("subscriber-only") || has("subscribers only") || has("vod_manifest_restricted") || has("unauthorized_entitlements") {
+    let named = if has("subscriber-only")
+        || has("subscribers only")
+        || has("vod_manifest_restricted")
+        || has("unauthorized_entitlements")
+    {
         subscribers_only()
-    } else if twitch_error && (has("no longer available") || has("does not exist") || has("not found")) {
+    } else if twitch_error
+        && (has("no longer available") || has("does not exist") || has("not found"))
+    {
         gone("Twitch")
     } else if has("not a bot") {
         blocked(&site_name(error.unwrap_or_default()))
@@ -429,7 +596,12 @@ pub fn classify(stderr: &str) -> Problem {
         age_restricted()
     } else if has("private video") || has("this video is private") || has("members-only") {
         private()
-    } else if has("getaddrinfo") || has("name or service not known") || has("nodename nor servname") || has("network is unreachable") || has("temporary failure in name resolution") {
+    } else if has("getaddrinfo")
+        || has("name or service not known")
+        || has("nodename nor servname")
+        || has("network is unreachable")
+        || has("temporary failure in name resolution")
+    {
         no_internet()
     } else if has("unsupported url") || has("is not a valid url") {
         not_a_video()
@@ -442,7 +614,10 @@ pub fn classify(stderr: &str) -> Problem {
 
 /// The site an error line such as "[youtube] abc: …" came from, as its name is written.
 fn site_name(error: &str) -> String {
-    let tag = error.strip_prefix('[').and_then(|rest| rest.split_once(']')).map(|(tag, _)| tag.to_lowercase());
+    let tag = error
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .map(|(tag, _)| tag.to_lowercase());
     site_label(tag.as_deref().unwrap_or_default()).to_string()
 }
 
@@ -462,7 +637,10 @@ mod tests {
 
     #[test]
     fn a_links_saved_details_are_named_by_a_hash_that_cannot_be_made_to_collide() {
-        let (a, b) = (details_file("https://youtu.be/abc"), details_file("https://youtu.be/abd"));
+        let (a, b) = (
+            details_file("https://youtu.be/abc"),
+            details_file("https://youtu.be/abd"),
+        );
         assert_ne!(a, b);
         assert_eq!(a, details_file("https://youtu.be/abc"));
         assert_eq!(a.file_name().unwrap().len(), 32 + ".json".len());
@@ -470,21 +648,46 @@ mod tests {
 
     #[test]
     fn nothing_but_a_web_address_ever_reaches_yt_dlp_as_the_video() {
-        for bad in ["--exec touch /tmp/pwned", "-o /etc/cron.d/x", "--config-locations /tmp/x", "file:///etc/passwd", "/etc/passwd", "ftp://example.com/a", "javascript:alert(1)", "https://example.com/a\n--exec id", ""] {
+        for bad in [
+            "--exec touch /tmp/pwned",
+            "-o /etc/cron.d/x",
+            "--config-locations /tmp/x",
+            "file:///etc/passwd",
+            "/etc/passwd",
+            "ftp://example.com/a",
+            "javascript:alert(1)",
+            "https://example.com/a\n--exec id",
+            "",
+        ] {
             assert!(ensure_link(bad).is_err(), "{bad:?}");
             // Asking for the details (which is what the Home screen does first) stops before any program is started.
-            assert_eq!(Problem::of(&details(bad).unwrap_err()).code, crate::problem::Code::NotAVideo, "{bad:?}");
+            assert_eq!(
+                Problem::of(&details(bad).unwrap_err()).code,
+                crate::problem::Code::NotAVideo,
+                "{bad:?}"
+            );
         }
-        for good in ["https://www.youtube.com/watch?v=abc", "http://example.com/v.mp4"] {
+        for good in [
+            "https://www.youtube.com/watch?v=abc",
+            "http://example.com/v.mp4",
+        ] {
             assert!(ensure_link(good).is_ok());
         }
     }
 
     #[test]
     fn the_program_is_the_file_the_release_lists() {
-        let sums = format!("{} yt-dlp\n{}  yt-dlp_macos\nnot-a-sum  yt-dlp_x86\n", "a".repeat(64), "B".repeat(64));
+        let sums = format!(
+            "{} yt-dlp\n{}  yt-dlp_macos\nnot-a-sum  yt-dlp_x86\n",
+            "a".repeat(64),
+            "B".repeat(64)
+        );
         assert_eq!(sum_for(&sums, "yt-dlp_macos"), Some("b".repeat(64)));
-        assert_eq!(sum_for(&sums, "yt-dlp_x86"), None, "a line that is not a sum is not one");
+        assert_eq!(
+            sum_for(&sums, "yt-dlp_x86"),
+            None,
+            "a line that is not a sum is not one"
+        );
         assert_eq!(sum_for(&sums, "missing"), None);
     }
 
@@ -499,8 +702,14 @@ mod tests {
 
     #[test]
     fn a_picture_taller_than_1080_is_not_asked_for_in_h264() {
-        assert_eq!(section_format(1080), "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b");
-        assert_eq!(section_format(2160), "bv*[height<=2160]+ba[ext=m4a]/bv*[height<=2160]+ba/b[height<=2160]/b");
+        assert_eq!(
+            section_format(1080),
+            "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b"
+        );
+        assert_eq!(
+            section_format(2160),
+            "bv*[height<=2160]+ba[ext=m4a]/bv*[height<=2160]+ba/b[height<=2160]/b"
+        );
     }
     use crate::problem::Code;
     use serde_json::json;
@@ -516,8 +725,18 @@ mod tests {
         let info = parse_info(&value, "https://youtu.be/gbeXe_o-Xf4").unwrap();
         assert_eq!(info.key, "youtube-gbeXe_o-Xf4");
         assert_eq!(info.kind, Kind::Link);
-        assert_eq!((info.width, info.height, info.fps, info.duration), (1920, 1080, 25.0, 367.0));
-        assert_eq!(info.chapters, vec![Chapter { start: 0.0, end: 28.0, title: "Intro".into() }]);
+        assert_eq!(
+            (info.width, info.height, info.fps, info.duration),
+            (1920, 1080, 25.0, 367.0)
+        );
+        assert_eq!(
+            info.chapters,
+            vec![Chapter {
+                start: 0.0,
+                end: 28.0,
+                title: "Intro".into()
+            }]
+        );
         assert!(info.has_captions);
         assert_eq!(info.channel.as_deref(), Some("Some Channel"));
     }
@@ -529,18 +748,42 @@ mod tests {
             "chapters": [{"start_time": 0, "end_time": 148, "title": "Music"}], "subtitles": null, "automatic_captions": null
         });
         let info = parse_info(&broadcast, "https://www.twitch.tv/videos/2927770277").unwrap();
-        assert_eq!((info.key.as_str(), info.title.as_str(), info.channel.as_deref()), ("twitch-2927770277", "Partner Party", Some("Twitch")));
+        assert_eq!(
+            (
+                info.key.as_str(),
+                info.title.as_str(),
+                info.channel.as_deref()
+            ),
+            ("twitch-2927770277", "Partner Party", Some("Twitch"))
+        );
         assert!(!info.has_captions);
         assert_eq!((info.language, info.chapters.len()), (None, 1));
         // A clip: a height and no width or frame rate; "channel" is who streamed it and "uploader" who clipped it.
         let clip = json!({"id": "1134607784", "extractor_key": "TwitchClips", "title": "Someone tell Sebastian?", "channel": "Twitch", "uploader": "Kappastronaut", "duration": 9, "height": 1080, "fps": 0.0, "aspect_ratio": 1.7777777777777777});
-        let info = parse_info(&clip, "https://clips.twitch.tv/StrangeGorgeousCobblerArsonNoSexy").unwrap();
-        assert_eq!((info.key.as_str(), info.channel.as_deref(), info.width, info.height, info.duration), ("twitch-clip-1134607784", Some("Twitch"), 1920, 1080, 9.0));
+        let info = parse_info(
+            &clip,
+            "https://clips.twitch.tv/StrangeGorgeousCobblerArsonNoSexy",
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                info.key.as_str(),
+                info.channel.as_deref(),
+                info.width,
+                info.height,
+                info.duration
+            ),
+            ("twitch-clip-1134607784", Some("Twitch"), 1920, 1080, 9.0)
+        );
     }
 
     #[test]
     fn a_video_without_captions_or_chapters_is_fine() {
-        let info = parse_info(&json!({"id": "abc/1", "uploader": "Me"}), "https://example.com/v").unwrap();
+        let info = parse_info(
+            &json!({"id": "abc/1", "uploader": "Me"}),
+            "https://example.com/v",
+        )
+        .unwrap();
         assert_eq!(info.key, "video-abc_1");
         assert!(!info.has_captions && info.chapters.is_empty());
         assert_eq!(info.channel.as_deref(), Some("Me"));
@@ -549,8 +792,14 @@ mod tests {
 
     #[test]
     fn reads_progress_lines_and_ignores_the_rest() {
-        assert_eq!(parse_progress("CLIPKIT| 45.2%|  1.20MiB/s|00:12"), Some((45.2, "1.20MiB/s, 00:12 left".into())));
-        assert_eq!(parse_progress("CLIPKIT|100.0%|Unknown B/s|NA"), Some((100.0, String::new())));
+        assert_eq!(
+            parse_progress("CLIPKIT| 45.2%|  1.20MiB/s|00:12"),
+            Some((45.2, "1.20MiB/s, 00:12 left".into()))
+        );
+        assert_eq!(
+            parse_progress("CLIPKIT|100.0%|Unknown B/s|NA"),
+            Some((100.0, String::new()))
+        );
         assert_eq!(parse_progress("[download] Destination: audio.m4a"), None);
         assert_eq!(parse_progress("CLIPKIT_FILE|/tmp/audio.m4a"), None);
     }
@@ -572,16 +821,28 @@ mod tests {
         ];
         for (stderr, code, message) in cases {
             let problem = classify(stderr);
-            assert_eq!((problem.code, problem.message.as_str()), (code, message), "{stderr}");
+            assert_eq!(
+                (problem.code, problem.message.as_str()),
+                (code, message),
+                "{stderr}"
+            );
         }
     }
 
     #[test]
     fn every_call_has_a_read_timeout_for_yt_dlp_and_for_the_ffmpeg_it_starts() {
         let flags = network_flags_for(NETWORK_TIMEOUT_SECS);
-        let at = |flag: &str| flags.iter().position(|each| each == flag).map(|at| flags[at + 1].clone());
+        let at = |flag: &str| {
+            flags
+                .iter()
+                .position(|each| each == flag)
+                .map(|at| flags[at + 1].clone())
+        };
         assert_eq!(at("--socket-timeout").as_deref(), Some("30"));
-        assert_eq!(at("--downloader-args").as_deref(), Some("ffmpeg_i:-rw_timeout 30000000"));
+        assert_eq!(
+            at("--downloader-args").as_deref(),
+            Some("ffmpeg_i:-rw_timeout 30000000")
+        );
         assert!(at("--retries").is_some());
     }
 
@@ -595,13 +856,23 @@ mod tests {
         .unwrap_err();
         assert_eq!(calls, 3);
         let problem = Problem::of(&error);
-        assert_eq!((problem.code, problem.message.as_str()), (Code::Interrupted, "Twitch stopped sending the video, and did not start again."));
+        assert_eq!(
+            (problem.code, problem.message.as_str()),
+            (
+                Code::Interrupted,
+                "Twitch stopped sending the video, and did not start again."
+            )
+        );
         assert!(problem.fix.unwrap().contains("Try again"));
 
         let mut calls = 0;
         let ok = retrying_stalls(3, "https://youtu.be/x", || {
             calls += 1;
-            if calls < 2 { Err(cut_off(1.0, 10.0)) } else { Ok(calls) }
+            if calls < 2 {
+                Err(cut_off(1.0, 10.0))
+            } else {
+                Ok(calls)
+            }
         });
         assert_eq!(ok.unwrap(), 2);
 
@@ -618,7 +889,10 @@ mod tests {
     fn serve_then_go_silent(file: Vec<u8>, sent: usize) -> String {
         use std::io::{BufRead, BufReader, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = format!("http://127.0.0.1:{}/clip.mp4", listener.local_addr().unwrap().port());
+        let address = format!(
+            "http://127.0.0.1:{}/clip.mp4",
+            listener.local_addr().unwrap().port()
+        );
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let file = file.clone();
@@ -627,14 +901,28 @@ mod tests {
                     let (mut head, mut from) = (String::new(), 0);
                     let mut line = String::new();
                     while reader.read_line(&mut line).is_ok_and(|count| count > 2) {
-                        if let Some(range) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
-                            from = range.trim().split('-').next().and_then(|start| start.parse().ok()).unwrap_or(0);
+                        if let Some(range) = line.to_ascii_lowercase().strip_prefix("range: bytes=")
+                        {
+                            from = range
+                                .trim()
+                                .split('-')
+                                .next()
+                                .and_then(|start| start.parse().ok())
+                                .unwrap_or(0);
                         }
                         head.push_str(&line);
                         line.clear();
                     }
                     let body = &file[from.min(file.len())..];
-                    let partial = if from > 0 { format!("Content-Range: bytes {from}-{}/{}\r\n", file.len() - 1, file.len()) } else { String::new() };
+                    let partial = if from > 0 {
+                        format!(
+                            "Content-Range: bytes {from}-{}/{}\r\n",
+                            file.len() - 1,
+                            file.len()
+                        )
+                    } else {
+                        String::new()
+                    };
                     let reply = format!("HTTP/1.1 {} X\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\n{partial}Content-Length: {}\r\n\r\n", if from > 0 { 206 } else { 200 }, body.len());
                     let mut stream = stream;
                     if !head.starts_with("HEAD") {
@@ -655,22 +943,61 @@ mod tests {
     /// seconds, where it used to be waited for until the two-hour limit.
     #[test]
     fn a_site_that_goes_silent_ends_in_a_plain_problem_and_not_a_hang() {
-        let (Some(_), Ok(ffmpeg)) = (tools::bundled("yt-dlp"), media::tool("ffmpeg")) else { return };
+        let (Some(_), Ok(ffmpeg)) = (tools::bundled("yt-dlp"), media::tool("ffmpeg")) else {
+            return;
+        };
         crate::process::with_home("ytdlp-stall", || {
             std::env::set_var("CLIPKIT_NETWORK_TIMEOUT_SECS", "2");
             let dir = crate::process::scratch("ytdlp-stall-files");
             let sample = dir.join("sample.mp4");
-            let made = run(Command::new(&ffmpeg).args(["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=6:s=320x240:r=25", "-f", "lavfi", "-i", "sine=d=6", "-c:v", "libx264", "-c:a", "aac", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]).arg(&sample), None, Duration::from_secs(60)).unwrap();
+            let made = run(
+                Command::new(&ffmpeg)
+                    .args([
+                        "-y",
+                        "-v",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "testsrc=d=6:s=320x240:r=25",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "sine=d=6",
+                        "-c:v",
+                        "libx264",
+                        "-c:a",
+                        "aac",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-movflags",
+                        "+faststart",
+                    ])
+                    .arg(&sample),
+                None,
+                Duration::from_secs(60),
+            )
+            .unwrap();
             assert!(made.success, "{}", made.stderr);
             let file = std::fs::read(&sample).unwrap();
             let address = serve_then_go_silent(file.clone(), file.len() / 3);
             let began = std::time::Instant::now();
-            let error = YtDlp.section(&address, 0.0, 5.0, 360, &dir.join("part.mp4"), &mut |_| {}).unwrap_err();
+            let error = YtDlp
+                .section(&address, 0.0, 5.0, 360, &dir.join("part.mp4"), &mut |_| {})
+                .unwrap_err();
             std::env::remove_var("CLIPKIT_NETWORK_TIMEOUT_SECS");
             let problem = Problem::of(&error);
             assert_eq!(problem.code, Code::Interrupted, "{problem:?}");
-            assert!(problem.message.contains("stopped sending"), "{}", problem.message);
-            assert!(began.elapsed() < Duration::from_secs(100), "{:?}", began.elapsed());
+            assert!(
+                problem.message.contains("stopped sending"),
+                "{}",
+                problem.message
+            );
+            assert!(
+                began.elapsed() < Duration::from_secs(100),
+                "{:?}",
+                began.elapsed()
+            );
         });
     }
 }

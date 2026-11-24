@@ -30,7 +30,16 @@ pub fn guard_inputs<S: AsRef<str>>(args: &[S]) -> Vec<String> {
 }
 
 /// Container formats that are not media but lists of other things to open.
-const NOT_MEDIA: [&str; 8] = ["hls", "applehttp", "concat", "dash", "sdp", "rtsp", "rtp", "tee"];
+const NOT_MEDIA: [&str; 8] = [
+    "hls",
+    "applehttp",
+    "concat",
+    "dash",
+    "sdp",
+    "rtsp",
+    "rtp",
+    "tee",
+];
 
 /// What ffprobe says about a media file.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,23 +61,54 @@ pub fn tool(name: &str) -> Result<PathBuf> {
 
 pub fn probe(path: &Path) -> Result<Probe> {
     let mut command = Command::new(tool("ffprobe")?);
-    command.args(OPEN_ONLY).args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(path);
+    command
+        .args(OPEN_ONLY)
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
+        .arg(path);
     let out = run(&mut command, None, Duration::from_secs(60))?;
     if !out.success {
-        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-        return Err(Problem::new(Code::BadFile, format!("\"{name}\" is not a video or sound file Clipkit can read.")).detail(out.last_error_line()).into());
+        let name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy();
+        return Err(Problem::new(
+            Code::BadFile,
+            format!("\"{name}\" is not a video or sound file Clipkit can read."),
+        )
+        .detail(out.last_error_line())
+        .into());
     }
-    parse_probe(&out.stdout).with_context(|| format!("could not read the details of {}", path.display()))
+    parse_probe(&out.stdout)
+        .with_context(|| format!("could not read the details of {}", path.display()))
 }
 
 pub fn parse_probe(json: &str) -> Result<Probe> {
     let value: Value = serde_json::from_str(json)?;
-    if value["format"]["format_name"].as_str().is_some_and(|names| names.split(',').any(|name| NOT_MEDIA.contains(&name))) {
-        return Err(Problem::new(Code::BadFile, "This file is a playlist that points at other things, not a video or a sound.").fix("Use the video file itself.").into());
+    if value["format"]["format_name"]
+        .as_str()
+        .is_some_and(|names| names.split(',').any(|name| NOT_MEDIA.contains(&name)))
+    {
+        return Err(Problem::new(
+            Code::BadFile,
+            "This file is a playlist that points at other things, not a video or a sound.",
+        )
+        .fix("Use the video file itself.")
+        .into());
     }
     // ffprobe writes numbers as text; a missing stream indexes to null.
     let number = |value: &Value| value.as_str().and_then(|text| text.parse::<f64>().ok());
-    let stream = |kind: &str| value["streams"].as_array().and_then(|streams| streams.iter().find(|stream| stream["codec_type"] == kind));
+    let stream = |kind: &str| {
+        value["streams"]
+            .as_array()
+            .and_then(|streams| streams.iter().find(|stream| stream["codec_type"] == kind))
+    };
     let (video, audio) = (stream("video"), stream("audio"));
     let null = Value::Null;
     let (picture, sound) = (video.unwrap_or(&null), audio.unwrap_or(&null));
@@ -76,7 +116,10 @@ pub fn parse_probe(json: &str) -> Result<Probe> {
         duration: number(&value["format"]["duration"]).ok_or_else(|| anyhow!("no duration"))?,
         width: picture["width"].as_u64().unwrap_or(0) as u32,
         height: picture["height"].as_u64().unwrap_or(0) as u32,
-        fps: picture["avg_frame_rate"].as_str().and_then(parse_rate).unwrap_or(0.0),
+        fps: picture["avg_frame_rate"]
+            .as_str()
+            .and_then(parse_rate)
+            .unwrap_or(0.0),
         has_video: video.is_some(),
         has_audio: audio.is_some(),
         audio_start: number(&sound["start_time"]).unwrap_or(0.0),
@@ -107,17 +150,40 @@ const OPUS_EFFORT: &str = "0";
 
 /// Writes that copy: speech-grade Opus, about 15 MB for an hour.
 pub fn upload_copy(source: &Path, dest: &Path) -> Result<()> {
-    mono_copy(source, dest, &["-c:a", "libopus", "-b:a", "32k", "-application", "voip", "-compression_level", OPUS_EFFORT])
+    mono_copy(
+        source,
+        dest,
+        &[
+            "-c:a",
+            "libopus",
+            "-b:a",
+            "32k",
+            "-application",
+            "voip",
+            "-compression_level",
+            OPUS_EFFORT,
+        ],
+    )
 }
 
 /// A copy of a file's sound as one channel at the rate speech models use.
 fn mono_copy(source: &Path, dest: &Path, format: &[&str]) -> Result<()> {
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(OPEN_ONLY).args(["-y", "-v", "error", "-i"]).arg(source);
-    command.args(["-vn", "-ac", "1", "-ar", "16000"]).args(format).arg(dest);
+    command
+        .args(OPEN_ONLY)
+        .args(["-y", "-v", "error", "-i"])
+        .arg(source);
+    command
+        .args(["-vn", "-ac", "1", "-ar", "16000"])
+        .args(format)
+        .arg(dest);
     let out = run(&mut command, None, Duration::from_secs(3600))?;
     if !out.success {
-        return Err(Problem::new(Code::BadFile, "The sound of this video could not be read.").detail(out.last_error_line()).into());
+        return Err(
+            Problem::new(Code::BadFile, "The sound of this video could not be read.")
+                .detail(out.last_error_line())
+                .into(),
+        );
     }
     Ok(())
 }
@@ -125,7 +191,19 @@ fn mono_copy(source: &Path, dest: &Path, format: &[&str]) -> Result<()> {
 /// Copies `length` seconds of a sound file, starting `start` seconds in, to `dest`.
 pub fn cut(source: &Path, start: f64, length: f64, dest: &Path) -> Result<()> {
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(OPEN_ONLY).args(["-y", "-v", "error", "-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i"]).arg(source);
+    command
+        .args(OPEN_ONLY)
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-ss",
+            &format!("{start:.3}"),
+            "-t",
+            &format!("{length:.3}"),
+            "-i",
+        ])
+        .arg(source);
     command.args(["-c", "copy"]).arg(dest);
     let out = run(&mut command, None, Duration::from_secs(600))?;
     if !out.success {
@@ -137,13 +215,38 @@ pub fn cut(source: &Path, start: f64, length: f64, dest: &Path) -> Result<()> {
 /// Decodes `length` seconds of sound, starting `start` seconds in, as mono samples.
 pub fn decode_mono(path: &Path, start: f64, length: f64, rate: u32) -> Result<Vec<f32>> {
     let mut command = Command::new(tool("ffmpeg")?);
-    command.args(OPEN_ONLY).args(["-v", "error", "-ss", &format!("{start:.3}"), "-t", &format!("{length:.3}"), "-i"]).arg(path);
-    command.args(["-vn", "-ac", "1", "-ar", &rate.to_string(), "-f", "f32le", "-"]);
+    command
+        .args(OPEN_ONLY)
+        .args([
+            "-v",
+            "error",
+            "-ss",
+            &format!("{start:.3}"),
+            "-t",
+            &format!("{length:.3}"),
+            "-i",
+        ])
+        .arg(path);
+    command.args([
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        &rate.to_string(),
+        "-f",
+        "f32le",
+        "-",
+    ]);
     let (success, samples, _) = run_bytes(&mut command, None, Duration::from_secs(600))?;
     if !success {
         bail!("ffmpeg could not decode {}", path.display());
     }
-    Ok(samples.as_chunks::<4>().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect())
+    Ok(samples
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect())
 }
 
 /// Where `needle` sits inside `haystack`, in seconds, and how well it matched
@@ -154,14 +257,25 @@ pub fn decode_mono(path: &Path, start: f64, length: f64, rate: u32) -> Result<Ve
 pub fn find_offset(haystack: &[f32], needle: &[f32], rate: usize) -> Option<(f64, f32)> {
     let hop = (rate / 100).max(1);
     let outline = |samples: &[f32]| -> Vec<f32> {
-        samples.chunks(hop).map(|chunk| chunk.iter().map(|v| v.abs()).sum::<f32>() / chunk.len() as f32).collect()
+        samples
+            .chunks(hop)
+            .map(|chunk| chunk.iter().map(|v| v.abs()).sum::<f32>() / chunk.len() as f32)
+            .collect()
     };
     let (hay_outline, needle_outline) = (outline(haystack), outline(needle));
     if needle_outline.len() < 50 || hay_outline.len() < needle_outline.len() {
         return None;
     }
     let coarse = (0..=hay_outline.len() - needle_outline.len())
-        .map(|lag| (lag, similarity(&hay_outline[lag..lag + needle_outline.len()], &needle_outline)))
+        .map(|lag| {
+            (
+                lag,
+                similarity(
+                    &hay_outline[lag..lag + needle_outline.len()],
+                    &needle_outline,
+                ),
+            )
+        })
         .max_by(|a, b| a.1.total_cmp(&b.1))?;
 
     // The loudest stretch of the needle carries the most detail to match on.
@@ -169,7 +283,9 @@ pub fn find_offset(haystack: &[f32], needle: &[f32], rate: usize) -> Option<(f64
     let step = (rate / 2).max(1);
     let anchor = (0..=needle.len() - window)
         .step_by(step)
-        .max_by(|a, b| energy(&needle[*a..*a + window]).total_cmp(&energy(&needle[*b..*b + window])))
+        .max_by(|a, b| {
+            energy(&needle[*a..*a + window]).total_cmp(&energy(&needle[*b..*b + window]))
+        })
         .unwrap_or(0);
     let piece = &needle[anchor..anchor + window];
     let centre = coarse.0 * hop + anchor;
@@ -214,7 +330,6 @@ pub(crate) fn hostile_playlist(name: &str) -> (std::net::TcpListener, PathBuf) {
     (listener, playlist)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,7 +357,10 @@ mod tests {
         let start = rate * 13 + 137; // 13.017125 s
         let piece = &full[start..start + rate * 20];
         let (offset, score) = find_offset(&full, piece, rate).unwrap();
-        assert!((offset - start as f64 / rate as f64).abs() < 0.001, "offset {offset}");
+        assert!(
+            (offset - start as f64 / rate as f64).abs() < 0.001,
+            "offset {offset}"
+        );
         assert!(score > 0.99, "score {score}");
     }
 
@@ -271,15 +389,23 @@ mod tests {
     #[test]
     fn a_playlist_posing_as_a_video_is_refused() {
         for format in ["hls,applehttp", "concat", "dash", "sdp"] {
-            let json = format!(r#"{{"streams":[{{"codec_type":"audio"}}],"format":{{"format_name":"{format}","duration":"12.5"}}}}"#);
-            assert_eq!(Problem::of(&parse_probe(&json).unwrap_err()).code, Code::BadFile, "{format}");
+            let json = format!(
+                r#"{{"streams":[{{"codec_type":"audio"}}],"format":{{"format_name":"{format}","duration":"12.5"}}}}"#
+            );
+            assert_eq!(
+                Problem::of(&parse_probe(&json).unwrap_err()).code,
+                Code::BadFile,
+                "{format}"
+            );
         }
         assert!(parse_probe(r#"{"streams":[{"codec_type":"audio"}],"format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"12.5"}}"#).is_ok());
     }
 
     #[test]
     fn every_input_of_a_guarded_command_is_preceded_by_the_whitelist() {
-        let guarded = guard_inputs(&["-y", "-i", "a.mp4", "-f", "concat", "-i", "b.txt", "-t", "3", "out.mp4"]);
+        let guarded = guard_inputs(&[
+            "-y", "-i", "a.mp4", "-f", "concat", "-i", "b.txt", "-t", "3", "out.mp4",
+        ]);
         assert_eq!(guarded.join(" "), "-y -protocol_whitelist file,crypto,data,pipe -i a.mp4 -f concat -protocol_whitelist file,crypto,data,pipe -i b.txt -t 3 out.mp4");
     }
 
@@ -293,12 +419,17 @@ mod tests {
         let dir = playlist.parent().unwrap().to_path_buf();
         assert!(probe(&playlist).is_err());
         assert!(mono_copy(&playlist, &dir.join("out.wav"), &["-c:a", "pcm_s16le"]).is_err());
-        assert!(listener.accept().is_err(), "ffmpeg followed the playlist to the network");
+        assert!(
+            listener.accept().is_err(),
+            "ffmpeg followed the playlist to the network"
+        );
     }
 
     #[test]
     fn an_audio_only_file_has_no_picture() {
-        let probe = parse_probe(r#"{"streams":[{"codec_type":"audio"}],"format":{"duration":"12.5"}}"#).unwrap();
+        let probe =
+            parse_probe(r#"{"streams":[{"codec_type":"audio"}],"format":{"duration":"12.5"}}"#)
+                .unwrap();
         assert!(!probe.has_video && probe.has_audio);
         assert_eq!((probe.width, probe.fps), (0, 0.0));
     }

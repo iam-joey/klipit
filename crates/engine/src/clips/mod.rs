@@ -239,7 +239,12 @@ pub struct SoundCue {
 
 impl SoundCue {
     pub fn new(at: f64, name: impl Into<String>, by: CueSource) -> Self {
-        Self { at, name: name.into(), volume: 1.0, by }
+        Self {
+            at,
+            name: name.into(),
+            volume: 1.0,
+            by,
+        }
     }
 }
 
@@ -356,19 +361,34 @@ impl ClipFile {
 
     /// Flagged when it was made: shorter than the minimum after cleanup.
     pub fn too_short(&self) -> bool {
-        self.scorecard.as_ref().is_some_and(|card| card.length_note.is_some())
+        self.scorecard
+            .as_ref()
+            .is_some_and(|card| card.length_note.is_some())
     }
 }
 
 /// The clip file at `path`, upgraded to the current version and checked.
 pub fn load(path: &Path) -> Result<ClipFile> {
-    let broken = |reason: String| -> anyhow::Error { check::broken_problem(Some(path), &reason).into() };
-    let text = std::fs::read_to_string(path).map_err(|error| Problem::new(Code::BadFile, format!("The clip file {} could not be read.", path.display())).detail(error.to_string()))?;
-    let value: Value = serde_json::from_str(&text).map_err(|error| broken(format!("it is not valid JSON ({error})")))?;
-    let mut clip: ClipFile = serde_json::from_value(upgrade(value)?).map_err(|error| broken(format!("it does not say what a clip file must ({error})")))?;
+    let broken =
+        |reason: String| -> anyhow::Error { check::broken_problem(Some(path), &reason).into() };
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        Problem::new(
+            Code::BadFile,
+            format!("The clip file {} could not be read.", path.display()),
+        )
+        .detail(error.to_string())
+    })?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|error| broken(format!("it is not valid JSON ({error})")))?;
+    let mut clip: ClipFile = serde_json::from_value(upgrade(value)?)
+        .map_err(|error| broken(format!("it does not say what a clip file must ({error})")))?;
     // A clip made from a transcript whose words were out of order has them out of order too; it is put right, as it was
     // for the transcript, so that such a clip does not stay unusable.
-    in_order(clip.words.iter_mut().map(|word| (&mut word.start, &mut word.end)));
+    in_order(
+        clip.words
+            .iter_mut()
+            .map(|word| (&mut word.start, &mut word.end)),
+    );
     match check::broken(&clip) {
         Some(reason) => Err(broken(reason)),
         None => Ok(clip),
@@ -399,8 +419,20 @@ pub(crate) fn clip_words(words: &[Word], changed: &BTreeMap<usize, String>) -> V
         .iter()
         .enumerate()
         .map(|(index, word)| {
-            let fix = changed.get(&index).map(|text| if text.is_empty() { Fix::Removed } else { Fix::Text { text: text.clone() } });
-            ClipWord { text: word.text.clone(), start: word.start, end: word.end, confidence: word.confidence, fix }
+            let fix = changed.get(&index).map(|text| {
+                if text.is_empty() {
+                    Fix::Removed
+                } else {
+                    Fix::Text { text: text.clone() }
+                }
+            });
+            ClipWord {
+                text: word.text.clone(),
+                start: word.start,
+                end: word.end,
+                confidence: word.confidence,
+                fix,
+            }
         })
         .collect()
 }
@@ -413,10 +445,25 @@ pub struct Drafted {
 }
 
 /// The clip file for `pick`, which has number `rank` in the list of picks.
-pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transcript, rules: &Rules, content_type: &str) -> Result<Drafted> {
+pub fn from_pick(
+    rank: usize,
+    pick: &Pick,
+    info: &VideoInfo,
+    transcript: &Transcript,
+    rules: &Rules,
+    content_type: &str,
+) -> Result<Drafted> {
     let sentences = &transcript.sentences;
     if pick.first == 0 || pick.first > pick.last || pick.last > sentences.len() {
-        return Err(Problem::new(Code::BadInput, format!("The pick \"{}\" names sentences that are not in the transcript.", pick.title)).fix("Pick the clips again.").into());
+        return Err(Problem::new(
+            Code::BadInput,
+            format!(
+                "The pick \"{}\" names sentences that are not in the transcript.",
+                pick.title
+            ),
+        )
+        .fix("Pick the clips again.")
+        .into());
     }
     let cleaned = cleanup::clean(transcript, pick.first, pick.last, info.duration, rules);
     let first_word = sentences[pick.first - 1].first_word;
@@ -428,29 +475,59 @@ pub fn from_pick(rank: usize, pick: &Pick, info: &VideoInfo, transcript: &Transc
         version: VERSION,
         id: format!("{rank}-{}", slug(&pick.title)),
         video: Video::new(info, transcript),
-        parts: vec![Part { start: cleaned.kept[0].start, layout: "auto".into(), crop: BTreeMap::new(), speaker: None, picked: false }],
+        parts: vec![Part {
+            start: cleaned.kept[0].start,
+            layout: "auto".into(),
+            crop: BTreeMap::new(),
+            speaker: None,
+            picked: false,
+        }],
         kept: cleaned.kept,
         cuts: cleaned.cuts,
         words,
-        hook: Hook { lines: vec![pick.title.clone()], highlight: Vec::new() },
+        hook: Hook {
+            lines: vec![pick.title.clone()],
+            highlight: Vec::new(),
+        },
         layout_settings: BTreeMap::new(),
-        captions: Captions { style: default_style(content_type).into(), keywords: pick.keywords.clone(), swears: SwearMode::Show },
+        captions: Captions {
+            style: default_style(content_type).into(),
+            keywords: pick.keywords.clone(),
+            swears: SwearMode::Show,
+        },
         zooms: Vec::new(),
-        sounds: Sounds { on: false, volume: 1.0, auto: true, cues: Vec::new() },
+        sounds: Sounds {
+            on: false,
+            volume: 1.0,
+            auto: true,
+            cues: Vec::new(),
+        },
         scorecard: Some(Scorecard {
             category: Some(pick.category),
             scores: Some(pick.scores),
             total: pick.total,
             reason: pick.reason.clone(),
-            punchline: pick.punchlines.first().map(|punchline| punchline.words.clone()).unwrap_or_default(),
+            punchline: pick
+                .punchlines
+                .first()
+                .map(|punchline| punchline.words.clone())
+                .unwrap_or_default(),
             punchlines: pick.punchlines.clone(),
             risky: pick.risky,
             opening_note: pick.opening_note.clone(),
-            length_note: (seconds < rules.settings.shortest_clip).then(|| format!("Only {seconds:.1} s after cleanup, under the {} s minimum.", rules.settings.shortest_clip)),
+            length_note: (seconds < rules.settings.shortest_clip).then(|| {
+                format!(
+                    "Only {seconds:.1} s after cleanup, under the {} s minimum.",
+                    rules.settings.shortest_clip
+                )
+            }),
         }),
         steps: Vec::new(),
     };
-    Ok(Drafted { clip, uncut_seconds: cleaned.before.seconds() })
+    Ok(Drafted {
+        clip,
+        uncut_seconds: cleaned.before.seconds(),
+    })
 }
 
 /// The caption style a clip starts with: speaker colours for a podcast, bold for gaming.
@@ -464,7 +541,12 @@ pub fn default_style(content_type: &str) -> &'static str {
 
 /// The first words of a title as a file name: "Kai waited 13 years!" -> "kai-waited-13-years"
 fn slug(title: &str) -> String {
-    let words: Vec<String> = title.split_whitespace().map(plain).filter(|word| !word.is_empty()).take(6).collect();
+    let words: Vec<String> = title
+        .split_whitespace()
+        .map(plain)
+        .filter(|word| !word.is_empty())
+        .take(6)
+        .collect();
     if words.is_empty() {
         "clip".to_string()
     } else {
@@ -504,25 +586,63 @@ pub struct Made {
 /// ("podcast" or "gaming"). `home` holds any settings files that replace
 /// the built-in ones. A clip file that a person has edited since it was made
 /// is left alone, so making the clips again never throws an edit away.
-pub fn make(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, picks: &[Pick], content_type: &str) -> Result<Made> {
-    make_ranked(home, folder, info, transcript, picks, 1, content_type, Cleanup::Auto)
+pub fn make(
+    home: &Path,
+    folder: &Path,
+    info: &VideoInfo,
+    transcript: &Transcript,
+    picks: &[Pick],
+    content_type: &str,
+) -> Result<Made> {
+    make_ranked(
+        home,
+        folder,
+        info,
+        transcript,
+        picks,
+        1,
+        content_type,
+        Cleanup::Auto,
+    )
 }
 
 /// Like [`make`], for picks that are not the first ones: the first of `picks` has number `first_rank` in the list of picks,
 /// which is what its clip file is numbered by. `cleanup` is what the person chose to cut.
 #[allow(clippy::too_many_arguments)]
-pub fn make_ranked(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Transcript, picks: &[Pick], first_rank: usize, content_type: &str, cleanup: Cleanup) -> Result<Made> {
+pub fn make_ranked(
+    home: &Path,
+    folder: &Path,
+    info: &VideoInfo,
+    transcript: &Transcript,
+    picks: &[Pick],
+    first_rank: usize,
+    content_type: &str,
+    cleanup: Cleanup,
+) -> Result<Made> {
     let rules = Rules::load(home, &transcript.language, content_type)?.cleaned(cleanup, home)?;
     let clips_folder = folder.join(CLIPS_FOLDER);
     let mut clips = Vec::new();
     for (index, pick) in picks.iter().enumerate() {
-        let made = from_pick(first_rank + index, pick, info, transcript, &rules, content_type)?;
+        let made = from_pick(
+            first_rank + index,
+            pick,
+            info,
+            transcript,
+            &rules,
+            content_type,
+        )?;
         let file = clips_folder.join(format!("{}.json", made.clip.id));
         let kept_edits = load(&file).is_ok_and(|saved| saved.edited());
         if !kept_edits {
             save(&file, &made.clip)?;
         }
-        let count = |reason| made.clip.cuts.iter().filter(|cut| cut.reason == reason).count();
+        let count = |reason| {
+            made.clip
+                .cuts
+                .iter()
+                .filter(|cut| cut.reason == reason)
+                .count()
+        };
         clips.push(Summary {
             id: made.clip.id.clone(),
             title: pick.title.clone(),
@@ -535,14 +655,18 @@ pub fn make_ranked(home: &Path, folder: &Path, info: &VideoInfo, transcript: &Tr
             kept_edits,
         });
     }
-    Ok(Made { folder: clips_folder, clips, rules })
+    Ok(Made {
+        folder: clips_folder,
+        clips,
+        rules,
+    })
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::picks::TagKind;
     use crate::intake::Kind;
+    use crate::picks::TagKind;
     use crate::process::scratch;
     use crate::speech::Sentence;
 
@@ -565,13 +689,48 @@ pub(crate) mod tests {
 
     /// Two sentences with a filler, a swear and a long pause in them.
     pub(super) fn transcript() -> Transcript {
-        let said = [("Well,", 10.0, 10.3), ("um", 10.5, 10.8), ("that", 11.0, 11.3), ("was", 11.3, 11.5), ("fucking", 11.5, 12.0), ("wild.", 12.0, 12.5), ("Then", 15.0, 15.3), ("it", 15.3, 15.4), ("ended.", 15.4, 16.0)];
-        let words: Vec<Word> = said.iter().map(|&(text, start, end)| Word { text: text.into(), start, end, confidence: 0.9 }).collect();
-        let sentences = vec![
-            Sentence { text: "Well, um that was fucking wild.".into(), start: 10.0, end: 12.5, first_word: 0, word_count: 6 },
-            Sentence { text: "Then it ended.".into(), start: 15.0, end: 16.0, first_word: 6, word_count: 3 },
+        let said = [
+            ("Well,", 10.0, 10.3),
+            ("um", 10.5, 10.8),
+            ("that", 11.0, 11.3),
+            ("was", 11.3, 11.5),
+            ("fucking", 11.5, 12.0),
+            ("wild.", 12.0, 12.5),
+            ("Then", 15.0, 15.3),
+            ("it", 15.3, 15.4),
+            ("ended.", 15.4, 16.0),
         ];
-        Transcript { language: "en".into(), model: "test".into(), words, sentences }
+        let words: Vec<Word> = said
+            .iter()
+            .map(|&(text, start, end)| Word {
+                text: text.into(),
+                start,
+                end,
+                confidence: 0.9,
+            })
+            .collect();
+        let sentences = vec![
+            Sentence {
+                text: "Well, um that was fucking wild.".into(),
+                start: 10.0,
+                end: 12.5,
+                first_word: 0,
+                word_count: 6,
+            },
+            Sentence {
+                text: "Then it ended.".into(),
+                start: 15.0,
+                end: 16.0,
+                first_word: 6,
+                word_count: 3,
+            },
+        ];
+        Transcript {
+            language: "en".into(),
+            model: "test".into(),
+            words,
+            sentences,
+        }
     }
 
     pub(super) fn pick() -> Pick {
@@ -581,11 +740,22 @@ pub(crate) mod tests {
             start: 10.0,
             end: 16.0,
             category: Category::Funny,
-            scores: Scores { hook: 8, moment: 7, stands_alone: 7, energy: 9, share: 8 },
+            scores: Scores {
+                hook: 8,
+                moment: 7,
+                stands_alone: 7,
+                energy: 9,
+                share: 8,
+            },
             total: 7.8,
             title: "That was wild, honestly!".into(),
             reason: "It is funny.".into(),
-            punchlines: vec![Punchline { kind: TagKind::Punchline, words: "wild".into(), start: 12.0, end: 12.5 }],
+            punchlines: vec![Punchline {
+                kind: TagKind::Punchline,
+                words: "wild".into(),
+                start: 12.0,
+                end: 12.5,
+            }],
             keywords: vec!["wild".into()],
             risky: true,
             opening_note: None,
@@ -594,21 +764,43 @@ pub(crate) mod tests {
 
     /// The built-in rules: there is no settings file where this looks.
     pub(super) fn rules() -> Rules {
-        Rules::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"), "en", "podcast").unwrap()
+        Rules::load(
+            &std::env::temp_dir().join("clipkit-test-no-settings-here"),
+            "en",
+            "podcast",
+        )
+        .unwrap()
     }
 
     pub(crate) fn made() -> ClipFile {
-        from_pick(3, &pick(), &info(), &transcript(), &rules(), "podcast").unwrap().clip
+        from_pick(3, &pick(), &info(), &transcript(), &rules(), "podcast")
+            .unwrap()
+            .clip
     }
 
     #[test]
     fn a_pick_becomes_a_clip_file_with_everything_phase_five_decides() {
         let clip = made();
-        assert_eq!((clip.version, clip.id.as_str()), (2, "3-that-was-wild-honestly"));
+        assert_eq!(
+            (clip.version, clip.id.as_str()),
+            (2, "3-that-was-wild-honestly")
+        );
         // The filler and the long pause are cut, with margins left either side.
-        let spans: Vec<(f64, f64)> = clip.kept.iter().map(|span| ((span.start * 100.0).round() / 100.0, (span.end * 100.0).round() / 100.0)).collect();
+        let spans: Vec<(f64, f64)> = clip
+            .kept
+            .iter()
+            .map(|span| {
+                (
+                    (span.start * 100.0).round() / 100.0,
+                    (span.end * 100.0).round() / 100.0,
+                )
+            })
+            .collect();
         assert_eq!(spans, [(9.88, 10.42), (10.88, 12.62), (14.88, 16.12)]);
-        assert_eq!(clip.cuts.iter().map(|cut| cut.reason).collect::<Vec<_>>(), [CutReason::Filler, CutReason::Pause]);
+        assert_eq!(
+            clip.cuts.iter().map(|cut| cut.reason).collect::<Vec<_>>(),
+            [CutReason::Filler, CutReason::Pause]
+        );
         assert!(clip.cuts.iter().all(|cut| cut.hide == Hide::Zoom));
         // Every word stays in the list, and the swear is as said: nothing is censored unless the person chooses it.
         assert_eq!(clip.words.len(), 9);
@@ -616,12 +808,30 @@ pub(crate) mod tests {
         assert_eq!(clip.captions.swears, SwearMode::Show);
         assert_eq!(caption(&clip.words[0]), Some("Well,"));
         // The defaults later phases will fill in.
-        assert_eq!((clip.parts.len(), clip.parts[0].layout.as_str(), clip.captions.style.as_str()), (1, "auto", "speaker_colour"));
+        assert_eq!(
+            (
+                clip.parts.len(),
+                clip.parts[0].layout.as_str(),
+                clip.captions.style.as_str()
+            ),
+            (1, "auto", "speaker_colour")
+        );
         assert!(clip.sounds.cues.is_empty() && clip.zooms.is_empty() && clip.steps.is_empty());
         let card = clip.scorecard.as_ref().unwrap();
-        assert_eq!((card.total, card.punchline.as_str(), card.risky), (7.8, "wild", true));
+        assert_eq!(
+            (card.total, card.punchline.as_str(), card.risky),
+            (7.8, "wild", true)
+        );
         // The punchline is found in the words, with its time, and the keywords go to the captions.
-        assert_eq!(card.punchlines, [Punchline { kind: TagKind::Punchline, words: "wild".into(), start: 12.0, end: 12.5 }]);
+        assert_eq!(
+            card.punchlines,
+            [Punchline {
+                kind: TagKind::Punchline,
+                words: "wild".into(),
+                start: 12.0,
+                end: 12.5
+            }]
+        );
         assert_eq!(clip.captions.keywords, ["wild"]);
         assert!(check(&made()).is_ok());
     }
@@ -645,19 +855,38 @@ pub(crate) mod tests {
         let picks = [pick()];
         let first = make(&home, &folder, &info(), &transcript(), &picks, "podcast").unwrap();
         let summary = &first.clips[0];
-        assert_eq!((summary.id.as_str(), summary.pauses, summary.fillers, summary.kept_edits), ("1-that-was-wild-honestly", 1, 1, false));
+        assert_eq!(
+            (
+                summary.id.as_str(),
+                summary.pauses,
+                summary.fillers,
+                summary.kept_edits
+            ),
+            ("1-that-was-wild-honestly", 1, 1, false)
+        );
         // 6.24 s of sentences and margins before; the filler's 0.46 s and the pause's 2.26 s are cut after.
-        assert!((summary.before - 6.24).abs() < 1e-9 && (summary.after - 3.52).abs() < 1e-9, "{summary:?}");
+        assert!(
+            (summary.before - 6.24).abs() < 1e-9 && (summary.after - 3.52).abs() < 1e-9,
+            "{summary:?}"
+        );
         assert!(summary.file.starts_with(folder.join(CLIPS_FOLDER)));
 
         // Untouched, it is made again from the current settings.
         std::fs::write(home.join("clip-settings.json"), r#"{"margin": 0.12, "shortest_clip": 20, "types": {"podcast": {"longest_pause": 5.0}}}"#).unwrap();
-        assert_eq!(make(&home, &folder, &info(), &transcript(), &picks, "podcast").unwrap().clips[0].pauses, 0);
+        assert_eq!(
+            make(&home, &folder, &info(), &transcript(), &picks, "podcast")
+                .unwrap()
+                .clips[0]
+                .pauses,
+            0
+        );
         assert_eq!(load(&summary.file).unwrap().cuts.len(), 1);
 
         // Edited, it is left as the person made it.
         let mut session = Session::new(load(&summary.file).unwrap());
-        session.edit(vec![("/captions/style".into(), Some(Value::from("bold")))]).unwrap();
+        session
+            .edit(vec![("/captions/style".into(), Some(Value::from("bold")))])
+            .unwrap();
         save(&summary.file, &session.clip).unwrap();
         std::fs::remove_file(home.join("clip-settings.json")).unwrap();
         let again = make(&home, &folder, &info(), &transcript(), &picks, "podcast").unwrap();
@@ -673,8 +902,15 @@ pub(crate) mod tests {
         assert!(made.clips[0].too_short);
         let clip = load(&made.clips[0].file).unwrap();
         assert!(clip.too_short());
-        assert_eq!(clip.scorecard.unwrap().length_note.as_deref(), Some("Only 3.5 s after cleanup, under the 20 s minimum."));
-        std::fs::write(home.join("clip-settings.json"), r#"{"margin": 0.12, "shortest_clip": 3, "types": {"podcast": {"longest_pause": 1.2}}}"#).unwrap();
+        assert_eq!(
+            clip.scorecard.unwrap().length_note.as_deref(),
+            Some("Only 3.5 s after cleanup, under the 20 s minimum.")
+        );
+        std::fs::write(
+            home.join("clip-settings.json"),
+            r#"{"margin": 0.12, "shortest_clip": 3, "types": {"podcast": {"longest_pause": 1.2}}}"#,
+        )
+        .unwrap();
         let made = make(&home, &folder, &info(), &transcript(), &[pick()], "podcast").unwrap();
         assert!(!made.clips[0].too_short && !load(&made.clips[0].file).unwrap().too_short());
     }
@@ -682,17 +918,28 @@ pub(crate) mod tests {
     #[test]
     fn gaming_clips_keep_their_pauses_and_the_filler_is_still_cut() {
         let rules = Rules::load(&scratch("clips-gaming-rules"), "en", "gaming").unwrap();
-        let clip = from_pick(1, &pick(), &info(), &transcript(), &rules, "podcast").unwrap().clip;
-        assert_eq!(clip.cuts.iter().map(|cut| cut.reason).collect::<Vec<_>>(), [CutReason::Filler]);
+        let clip = from_pick(1, &pick(), &info(), &transcript(), &rules, "podcast")
+            .unwrap()
+            .clip;
+        assert_eq!(
+            clip.cuts.iter().map(|cut| cut.reason).collect::<Vec<_>>(),
+            [CutReason::Filler]
+        );
         assert_eq!(clip.kept.len(), 2);
     }
 
     #[test]
     fn a_title_becomes_a_short_file_name() {
-        assert_eq!(slug("Kai waited 13 years\nfor this moment — really"), "kai-waited-13-years-for-this");
+        assert_eq!(
+            slug("Kai waited 13 years\nfor this moment — really"),
+            "kai-waited-13-years-for-this"
+        );
         assert_eq!(slug("!!!"), "clip");
         let long = slug(&"\u{1D400}".repeat(90));
-        assert!(long.len() <= 160 && long.chars().count() == 40, "a title of long letters still gives a name that fits a file name");
+        assert!(
+            long.len() <= 160 && long.chars().count() == 40,
+            "a title of long letters still gives a name that fits a file name"
+        );
     }
 
     #[test]
@@ -700,7 +947,9 @@ pub(crate) mod tests {
         let mut pick = pick();
         pick.last = 7;
         let rules = Rules::load(&scratch("clips-bad-pick"), "en", "podcast").unwrap();
-        let error = from_pick(1, &pick, &info(), &transcript(), &rules, "podcast").err().unwrap();
+        let error = from_pick(1, &pick, &info(), &transcript(), &rules, "podcast")
+            .err()
+            .unwrap();
         assert_eq!(Problem::of(&error).code, Code::BadInput);
     }
 
@@ -713,16 +962,31 @@ pub(crate) mod tests {
         std::fs::write(&path, value.to_string()).unwrap();
         let problem = Problem::of(&load(&path).unwrap_err());
         assert_eq!(problem.code, Code::BadFile);
-        assert!(problem.message.contains("broken.json") && problem.message.contains("kept part 2 ends before it starts"), "{}", problem.message);
+        assert!(
+            problem.message.contains("broken.json")
+                && problem
+                    .message
+                    .contains("kept part 2 ends before it starts"),
+            "{}",
+            problem.message
+        );
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(Problem::of(&load(&path).unwrap_err()).code, Code::BadFile);
-        assert_eq!(Problem::of(&load(&folder.join("missing.json")).unwrap_err()).code, Code::BadFile);
+        assert_eq!(
+            Problem::of(&load(&folder.join("missing.json")).unwrap_err()).code,
+            Code::BadFile
+        );
     }
 
     /// "wild" is timed before the word it follows, as a speech service writes two people talking over each other.
     fn talked_over() -> Transcript {
         let mut transcript = transcript();
-        transcript.words[4] = Word { text: "wild".into(), start: 11.1, end: 11.6, confidence: 0.9 };
+        transcript.words[4] = Word {
+            text: "wild".into(),
+            start: 11.1,
+            end: 11.6,
+            confidence: 0.9,
+        };
         transcript.words[3].start = 11.3;
         transcript.words[3].end = 11.7;
         transcript
@@ -732,15 +996,29 @@ pub(crate) mod tests {
     fn a_clip_is_made_from_words_a_speech_service_wrote_out_of_order() {
         let folder = scratch("clips-talked-over");
         let old = talked_over();
-        assert!(old.words.windows(2).any(|pair| pair[1].start < pair[0].start));
+        assert!(old
+            .words
+            .windows(2)
+            .any(|pair| pair[1].start < pair[0].start));
         // As the first version of Clipkit made it, the clip file is refused.
-        let broken = from_pick(1, &pick(), &info(), &old, &rules(), "podcast").unwrap().clip;
-        assert!(check(&broken).unwrap_err().to_string().contains("comes before the word before it"));
+        let broken = from_pick(1, &pick(), &info(), &old, &rules(), "podcast")
+            .unwrap()
+            .clip;
+        assert!(check(&broken)
+            .unwrap_err()
+            .to_string()
+            .contains("comes before the word before it"));
 
         // Saved that way, the transcript is put right when it is opened, and the clip is made.
-        std::fs::write(folder.join(crate::speech::TRANSCRIPT_FILE), serde_json::to_string(&old).unwrap()).unwrap();
+        std::fs::write(
+            folder.join(crate::speech::TRANSCRIPT_FILE),
+            serde_json::to_string(&old).unwrap(),
+        )
+        .unwrap();
         let opened = crate::speech::saved(&folder).unwrap();
-        let clip = from_pick(1, &pick(), &info(), &opened, &rules(), "podcast").unwrap().clip;
+        let clip = from_pick(1, &pick(), &info(), &opened, &rules(), "podcast")
+            .unwrap()
+            .clip;
         check(&clip).unwrap();
         assert_eq!(clip.words.len(), 9);
     }

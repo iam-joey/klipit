@@ -18,11 +18,11 @@ use crate::intake::{self, media};
 use crate::layouts::run::clip_files;
 use crate::layouts::scan::part_for;
 use crate::library::{ClipRow, Library, VideoSummary};
-use crate::runner::JobView;
 use crate::paths;
 use crate::picks::{Category, Scores};
 use crate::problem::{Code, Problem};
 use crate::process;
+use crate::runner::JobView;
 use crate::speech;
 
 /// Clips scoring this much or more start ticked.
@@ -108,14 +108,28 @@ pub struct Choices {
 }
 
 pub fn choices() -> Choices {
-    let categories = Category::ALL.iter().map(|category| Choice { id: category.name().to_string(), label: capitalised(&category.label()) }).collect();
-    Choices { layouts: adjust::layout_choices(), styles: adjust::style_choices(&paths::home()), categories }
+    let categories = Category::ALL
+        .iter()
+        .map(|category| Choice {
+            id: category.name().to_string(),
+            label: capitalised(&category.label()),
+        })
+        .collect();
+    Choices {
+        layouts: adjust::layout_choices(),
+        styles: adjust::style_choices(&paths::home()),
+        categories,
+    }
 }
 
 /// The folder a video's files are kept in. A key that is not one the engine gives a video (the window sent it, so it could be
 /// `../..`) is a folder that does not exist, so that whatever is asked of it finds nothing and fails.
 pub fn folder_of(key: &str) -> PathBuf {
-    paths::videos_dir().join(if intake::is_key(key) { key } else { "no-such-video" })
+    paths::videos_dir().join(if intake::is_key(key) {
+        key
+    } else {
+        "no-such-video"
+    })
 }
 
 /// Brings the library's list of a video's clips up to date with its clip files and the files that were made for them: a clip
@@ -123,25 +137,48 @@ pub fn folder_of(key: &str) -> PathBuf {
 /// A clip is ticked when it first appears, if its score is high enough, and never again by this.
 pub fn sync_clips(key: &str, folder: &Path) -> Result<()> {
     let library = Library::open()?;
-    let Ok(files) = clip_files(folder) else { return Ok(()) };
+    let Ok(files) = clip_files(folder) else {
+        return Ok(());
+    };
     let manifest = intake::open(folder).ok();
     let mut ids = Vec::new();
     for file in files {
         let clip = clips::load(&file)?;
         ids.push(clip.id.clone());
         let card = clip.scorecard.as_ref();
-        library.upsert_clip(key, &clip.id, &clip.hook.lines.join(" "), card.map_or(0.0, |card| f64::from(card.total)), card.and_then(|card| card.category).map(Category::name), TICK_FROM)?;
-        if let Some(preview) = batch::exported_file(folder, &clip.id, Mode::Preview, Size::default()) {
+        library.upsert_clip(
+            key,
+            &clip.id,
+            &clip.hook.lines.join(" "),
+            card.map_or(0.0, |card| f64::from(card.total)),
+            card.and_then(|card| card.category).map(Category::name),
+            TICK_FROM,
+        )?;
+        if let Some(preview) =
+            batch::exported_file(folder, &clip.id, Mode::Preview, Size::default())
+        {
             let poster = poster_path(folder, &clip.id);
-            library.set_preview(key, &clip.id, &preview, poster.is_file().then_some(poster.as_path()))?;
+            library.set_preview(
+                key,
+                &clip.id,
+                &preview,
+                poster.is_file().then_some(poster.as_path()),
+            )?;
         }
-        for size in manifest.as_ref().map_or_else(Vec::new, |manifest| size::available(&manifest.info)) {
+        for size in manifest
+            .as_ref()
+            .map_or_else(Vec::new, |manifest| size::available(&manifest.info))
+        {
             if let Some(done) = batch::exported_file(folder, &clip.id, Mode::Final, size) {
                 library.set_exported(key, &clip.id, size.label(), &done)?;
             }
         }
     }
-    for row in library.clips(key)?.into_iter().filter(|row| !ids.contains(&row.id)) {
+    for row in library
+        .clips(key)?
+        .into_iter()
+        .filter(|row| !ids.contains(&row.id))
+    {
         library.forget_clip(key, &row.id)?;
     }
     Ok(())
@@ -158,10 +195,19 @@ pub fn make_poster(folder: &Path, id: &str, preview: &Path) -> Result<PathBuf> {
         std::fs::create_dir_all(parent)?;
     }
     let mut command = Command::new(media::tool("ffmpeg")?);
-    command.args(media::OPEN_ONLY).args(["-y", "-v", "error", "-ss", "1.0", "-i"]).arg(preview).args(["-frames:v", "1", "-vf", "scale=-2:640", "-q:v", "4"]).arg(&poster);
+    command
+        .args(media::OPEN_ONLY)
+        .args(["-y", "-v", "error", "-ss", "1.0", "-i"])
+        .arg(preview)
+        .args(["-frames:v", "1", "-vf", "scale=-2:640", "-q:v", "4"])
+        .arg(&poster);
     let out = process::run(&mut command, None, Duration::from_secs(60))?;
     if !out.success {
-        return Err(Problem::new(Code::BadFile, "Could not take a picture from the preview.").detail(out.last_error_line()).into());
+        return Err(
+            Problem::new(Code::BadFile, "Could not take a picture from the preview.")
+                .detail(out.last_error_line())
+                .into(),
+        );
     }
     Ok(poster)
 }
@@ -177,21 +223,44 @@ fn layout_of(clip: &ClipFile) -> String {
 
 /// Words the speech model was unsure of that the captions still show as they were heard.
 fn doubtful_words(clip: &ClipFile) -> usize {
-    clip.words.iter().filter(|word| word.doubtful() && word.fix.is_none() && clip.kept.iter().any(|span| word.start >= span.start - 1e-6 && word.end <= span.end + 1e-6)).count()
+    clip.words
+        .iter()
+        .filter(|word| {
+            word.doubtful()
+                && word.fix.is_none()
+                && clip
+                    .kept
+                    .iter()
+                    .any(|span| word.start >= span.start - 1e-6 && word.end <= span.end + 1e-6)
+        })
+        .count()
 }
 
 fn card(clip: &ClipFile, row: &ClipRow) -> Card {
     let scorecard = clip.scorecard.as_ref();
     let category = scorecard.and_then(|card| card.category);
     let preview = row.preview.clone().filter(|file| file.is_file());
-    let preview_version = preview.as_ref().and_then(|file| file.metadata().ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()).map_or(0, |since| since.as_millis() as u64);
+    let preview_version = preview
+        .as_ref()
+        .and_then(|file| {
+            file.metadata()
+                .ok()?
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .ok()
+        })
+        .map_or(0, |since| since.as_millis() as u64);
     Card {
         id: clip.id.clone(),
         title: clip.hook.lines.join(" "),
         total: scorecard.map_or(0.0, |card| f64::from(card.total)),
         category: category.map_or_else(String::new, |category| category.name().to_string()),
-        category_label: category.map_or_else(String::new, |category| capitalised(&category.label())),
-        reason: scorecard.map(|card| card.reason.clone()).unwrap_or_default(),
+        category_label: category
+            .map_or_else(String::new, |category| capitalised(&category.label())),
+        reason: scorecard
+            .map(|card| card.reason.clone())
+            .unwrap_or_default(),
         scores: scorecard.and_then(|card| card.scores),
         seconds: clip.seconds(),
         risky: scorecard.is_some_and(|card| card.risky),
@@ -205,15 +274,32 @@ fn card(clip: &ClipFile, row: &ClipRow) -> Card {
         sounds_on: clip.sounds.on,
         swears: clip.captions.swears,
         ticked: row.ticked,
-        exported: row.exported.iter().filter(|(_, file)| file.is_file()).map(|(size, path)| ExportedFile { size: size.clone(), path: path.clone() }).collect(),
+        exported: row
+            .exported
+            .iter()
+            .filter(|(_, file)| file.is_file())
+            .map(|(size, path)| ExportedFile {
+                size: size.clone(),
+                path: path.clone(),
+            })
+            .collect(),
     }
 }
 
 /// The sizes the video can be exported at, smallest first, with the one that is chosen unless the person says otherwise.
 fn sizes_of(folder: &Path) -> Vec<SizeOption> {
-    let Ok(manifest) = intake::open(folder) else { return Vec::new() };
+    let Ok(manifest) = intake::open(folder) else {
+        return Vec::new();
+    };
     let chosen = size::choose(&manifest.info, None).ok();
-    size::available(&manifest.info).into_iter().map(|size| SizeOption { id: size.width().to_string(), label: size.label(), is_default: Some(size) == chosen }).collect()
+    size::available(&manifest.info)
+        .into_iter()
+        .map(|size| SizeOption {
+            id: size.width().to_string(),
+            label: size.label(),
+            is_default: Some(size) == chosen,
+        })
+        .collect()
 }
 
 /// A picture from the video with the camera on it, and where the camera is thought to be. None until the clips of a gaming
@@ -225,7 +311,9 @@ fn facecam_of(folder: &Path, video: &VideoSummary) -> Result<Option<FacecamAsk>>
     let files = clip_files(folder)?;
     let first = clips::load(&files[0])?;
     // Until every clip is laid out there is nothing to ask.
-    let all_planned = files.iter().all(|file| clips::load(file).is_ok_and(|clip| clip.parts.iter().all(|part| part.layout != "auto")));
+    let all_planned = files.iter().all(|file| {
+        clips::load(file).is_ok_and(|clip| clip.parts.iter().all(|part| part.layout != "auto"))
+    });
     let found = adjust::camera_of(folder)?;
     let chose_blur = adjust::camera_choice(folder) == Some(adjust::CameraChoice::Blur);
     if !all_planned && found.is_none() && !chose_blur {
@@ -237,10 +325,26 @@ fn facecam_of(folder: &Path, video: &VideoSummary) -> Result<Option<FacecamAsk>>
     if !frame.is_file() {
         let part = part_for(folder, &manifest, from, to, 1080)?;
         let mut command = Command::new(media::tool("ffmpeg")?);
-        command.args(media::OPEN_ONLY).args(["-y", "-v", "error", "-ss", &format!("{:.2}", ((from + to) / 2.0 - part.file_from).max(0.0)), "-i"]).arg(&part.file).args(["-frames:v", "1", "-q:v", "3"]).arg(&frame);
+        command
+            .args(media::OPEN_ONLY)
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-ss",
+                &format!("{:.2}", ((from + to) / 2.0 - part.file_from).max(0.0)),
+                "-i",
+            ])
+            .arg(&part.file)
+            .args(["-frames:v", "1", "-q:v", "3"])
+            .arg(&frame);
         let out = process::run(&mut command, None, Duration::from_secs(60))?;
         if !out.success {
-            return Err(Problem::new(Code::BadFile, "Could not take a picture from the video.").detail(out.last_error_line()).into());
+            return Err(
+                Problem::new(Code::BadFile, "Could not take a picture from the video.")
+                    .detail(out.last_error_line())
+                    .into(),
+            );
         }
     }
     Ok(Some(FacecamAsk {
@@ -255,7 +359,10 @@ fn facecam_of(folder: &Path, video: &VideoSummary) -> Result<Option<FacecamAsk>>
 /// Everything about a video for the Results screen. `job` is the job running for it, which the runner knows.
 pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
     let library = Library::open()?;
-    let video = library.video(key)?.ok_or_else(|| Problem::new(Code::BadInput, "That video is not in the library.").fix("Go back to Home and find clips again."))?;
+    let video = library.video(key)?.ok_or_else(|| {
+        Problem::new(Code::BadInput, "That video is not in the library.")
+            .fix("Go back to Home and find clips again.")
+    })?;
     let folder = folder_of(key);
     let mut cards = Vec::new();
     for row in library.clips(key)? {
@@ -263,7 +370,13 @@ pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
         if !row.preview.as_ref().is_some_and(|file| file.is_file()) {
             continue;
         }
-        let Ok(clip) = clips::load(&folder.join(clips::CLIPS_FOLDER).join(format!("{}.json", row.id))) else { continue };
+        let Ok(clip) = clips::load(
+            &folder
+                .join(clips::CLIPS_FOLDER)
+                .join(format!("{}.json", row.id)),
+        ) else {
+            continue;
+        };
         cards.push(card(&clip, &row));
     }
     // A picture that cannot be taken must not hide the clips.
@@ -283,7 +396,12 @@ pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
 /// The transcript written so far for a video, as plain text.
 pub fn transcript_text(key: &str) -> Result<String> {
     let transcript = speech::saved(&folder_of(key))?;
-    Ok(transcript.sentences.iter().map(|sentence| sentence.text.trim()).collect::<Vec<_>>().join(" "))
+    Ok(transcript
+        .sentences
+        .iter()
+        .map(|sentence| sentence.text.trim())
+        .collect::<Vec<_>>()
+        .join(" "))
 }
 
 #[cfg(test)]
@@ -297,9 +415,16 @@ mod tests {
     fn a_key_from_the_window_cannot_point_out_of_the_videos_folder() {
         with_home("results-key", || {
             for bad in ["..", "../..", "../../../etc", "/etc", "a/../..", "", "a\0b"] {
-                assert_eq!(folder_of(bad), paths::videos_dir().join("no-such-video"), "{bad:?}");
+                assert_eq!(
+                    folder_of(bad),
+                    paths::videos_dir().join("no-such-video"),
+                    "{bad:?}"
+                );
             }
-            assert_eq!(folder_of("youtube-abc"), paths::videos_dir().join("youtube-abc"));
+            assert_eq!(
+                folder_of("youtube-abc"),
+                paths::videos_dir().join("youtube-abc")
+            );
             assert!(transcript_text("../../../../etc").is_err());
         });
     }
@@ -307,15 +432,38 @@ mod tests {
     #[test]
     fn a_card_says_what_a_person_decides_by_and_counts_only_doubtful_words_that_show() {
         let mut clip = made();
-        let doubtful = |at: f64, confidence: f32| ClipWord { text: "word".into(), start: at, end: at + 0.2, confidence, fix: None };
+        let doubtful = |at: f64, confidence: f32| ClipWord {
+            text: "word".into(),
+            start: at,
+            end: at + 0.2,
+            confidence,
+            fix: None,
+        };
         let (start, end) = (clip.kept[0].start, clip.kept[0].end);
         // Inside the clip and unsure; unsure but cut out; sure.
-        clip.words = vec![doubtful(start + 0.1, 0.3), doubtful(end + 0.1, 0.1), doubtful(start + 0.2, 0.9)];
-        let row = ClipRow { video_key: "k".into(), id: clip.id.clone(), title: "t".into(), total: 8.0, category: None, ticked: true, preview: None, poster: None, exported: vec![("1080p".into(), "/no/such/file.mp4".into())] };
+        clip.words = vec![
+            doubtful(start + 0.1, 0.3),
+            doubtful(end + 0.1, 0.1),
+            doubtful(start + 0.2, 0.9),
+        ];
+        let row = ClipRow {
+            video_key: "k".into(),
+            id: clip.id.clone(),
+            title: "t".into(),
+            total: 8.0,
+            category: None,
+            ticked: true,
+            preview: None,
+            poster: None,
+            exported: vec![("1080p".into(), "/no/such/file.mp4".into())],
+        };
         let card = card(&clip, &row);
         assert_eq!(card.doubtful_words, 1);
         assert!(card.ticked && card.preview.is_none());
-        assert!(card.exported.is_empty(), "a file that is gone is not shown as exported");
+        assert!(
+            card.exported.is_empty(),
+            "a file that is gone is not shown as exported"
+        );
         assert_eq!(card.layout, "auto");
         assert_eq!(capitalised("first reaction"), "First reaction");
     }
@@ -324,26 +472,65 @@ mod tests {
     fn a_clip_whose_file_is_gone_is_forgotten_when_the_clips_are_synced() {
         with_home("results-sync", || {
             let library = Library::open().unwrap();
-            library.upsert_video("youtube-abc", "https://youtu.be/abc", "A talk", None, (600.0, 1920, 1080)).unwrap();
+            library
+                .upsert_video(
+                    "youtube-abc",
+                    "https://youtu.be/abc",
+                    "A talk",
+                    None,
+                    (600.0, 1920, 1080),
+                )
+                .unwrap();
             let folder = folder_of("youtube-abc");
             let clip = made();
-            clips::save(&folder.join(clips::CLIPS_FOLDER).join(format!("{}.json", clip.id)), &clip).unwrap();
-            library.upsert_clip("youtube-abc", "9-old-pick", "Old", 8.0, None, 7.0).unwrap();
+            clips::save(
+                &folder
+                    .join(clips::CLIPS_FOLDER)
+                    .join(format!("{}.json", clip.id)),
+                &clip,
+            )
+            .unwrap();
+            library
+                .upsert_clip("youtube-abc", "9-old-pick", "Old", 8.0, None, 7.0)
+                .unwrap();
             sync_clips("youtube-abc", &folder).unwrap();
-            let ids: Vec<String> = library.clips("youtube-abc").unwrap().into_iter().map(|row| row.id).collect();
+            let ids: Vec<String> = library
+                .clips("youtube-abc")
+                .unwrap()
+                .into_iter()
+                .map(|row| row.id)
+                .collect();
             assert_eq!(ids, vec![clip.id]);
         });
     }
 
     #[test]
-    fn a_video_that_is_not_in_the_library_is_a_plain_problem_and_a_known_one_lists_its_ready_clips_only() {
+    fn a_video_that_is_not_in_the_library_is_a_plain_problem_and_a_known_one_lists_its_ready_clips_only(
+    ) {
         with_home("results-open", || {
-            assert_eq!(Problem::of(&open("youtube-nope", None).unwrap_err()).code, Code::BadInput);
+            assert_eq!(
+                Problem::of(&open("youtube-nope", None).unwrap_err()).code,
+                Code::BadInput
+            );
             let library = Library::open().unwrap();
-            library.upsert_video("youtube-abc", "https://youtu.be/abc", "A talk", None, (600.0, 1920, 1080)).unwrap();
+            library
+                .upsert_video(
+                    "youtube-abc",
+                    "https://youtu.be/abc",
+                    "A talk",
+                    None,
+                    (600.0, 1920, 1080),
+                )
+                .unwrap();
             let folder = folder_of("youtube-abc");
             let clip = made();
-            clips::save(&folder.join(clips::CLIPS_FOLDER).join(format!("{}.json", clip.id)), &clip).unwrap();
+            clips::save(
+                &folder
+                    .join(clips::CLIPS_FOLDER)
+                    .join(format!("{}.json", clip.id)),
+                &clip,
+            )
+            .unwrap();
             sync_clips("youtube-abc", &folder).unwrap();
             // Not rendered yet, so no card.
             let results = open("youtube-abc", None).unwrap();
@@ -351,7 +538,9 @@ mod tests {
             assert_eq!(results.video.clips, 1);
             let preview = scratch("results-preview").join("p.mp4");
             std::fs::write(&preview, "x").unwrap();
-            library.set_preview("youtube-abc", &clip.id, &preview, None).unwrap();
+            library
+                .set_preview("youtube-abc", &clip.id, &preview, None)
+                .unwrap();
             let results = open("youtube-abc", None).unwrap();
             assert_eq!(results.clips.len(), 1);
             assert_eq!(results.clips[0].preview.as_deref(), Some(preview.as_path()));
@@ -367,6 +556,9 @@ mod tests {
         let (listener, playlist) = media::hostile_playlist("results-playlist");
         let folder = playlist.parent().unwrap().to_path_buf();
         assert!(make_poster(&folder, "evil", &playlist).is_err());
-        assert!(listener.accept().is_err(), "ffmpeg followed the playlist to the network");
+        assert!(
+            listener.accept().is_err(),
+            "ffmpeg followed the playlist to the network"
+        );
     }
 }

@@ -31,7 +31,8 @@ pub const CATALOGUE: &[ServiceSpec] = &[ServiceSpec {
     id: "deepgram",
     label: "Deepgram",
     key_env: "DEEPGRAM_API_KEY",
-    good_for: "Fast: about a minute for a 2-hour video. The audio is sent to Deepgram, on your own key",
+    good_for:
+        "Fast: about a minute for a 2-hour video. The audio is sent to Deepgram, on your own key",
     connect: Deepgram::connect,
 }];
 
@@ -51,7 +52,8 @@ impl ServiceSpec {
 
     /// The user's key, or the problem to show when there is none.
     pub fn need_key(&self) -> Result<String> {
-        self.key().ok_or_else(|| Problem::no_key(self.label, self.id).into())
+        self.key()
+            .ok_or_else(|| Problem::no_key(self.label, self.id).into())
     }
 
     /// Saves `key` in the Keychain and asks the service whether it accepts
@@ -59,7 +61,10 @@ impl ServiceSpec {
     pub fn save_key(&'static self, key: &str) -> Result<()> {
         secrets::save(self.id, key)?;
         let checked = self.open().ready();
-        if checked.as_ref().is_err_and(|error| Problem::of(error).code == Code::KeyRefused) {
+        if checked
+            .as_ref()
+            .is_err_and(|error| Problem::of(error).code == Code::KeyRefused)
+        {
             let _ = secrets::remove(self.id);
         }
         checked
@@ -73,7 +78,10 @@ impl ServiceSpec {
 
 /// Makes the small copy of `audio` that travels fast, hands it to `send`,
 /// and clears it away afterwards.
-pub(super) fn with_upload_copy<T>(audio: &Path, send: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+pub(super) fn with_upload_copy<T>(
+    audio: &Path,
+    send: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
     paths::in_scratch_dir("upload", |workdir| {
         let upload = workdir.join(media::UPLOAD_FILE);
         media::upload_copy(audio, &upload)?;

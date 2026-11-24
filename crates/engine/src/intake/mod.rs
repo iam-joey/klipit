@@ -49,24 +49,38 @@ const DEFAULT_LANGUAGE: &str = "en";
 
 /// The site refused the download, taking it for a robot.
 pub(crate) fn blocked(site: &str) -> Problem {
-    Problem::new(Code::Blocked, format!("{site} blocked this download.")).fix("Drop the video file in instead.")
+    Problem::new(Code::Blocked, format!("{site} blocked this download."))
+        .fix("Drop the video file in instead.")
 }
 
 pub(crate) fn private() -> Problem {
-    Problem::new(Code::Private, "This video is private.").fix("Use a public link, or drop the video file in.")
+    Problem::new(Code::Private, "This video is private.")
+        .fix("Use a public link, or drop the video file in.")
 }
 
 pub(crate) fn subscribers_only() -> Problem {
-    Problem::new(Code::SubscribersOnly, "This Twitch video is for subscribers only.").fix("Clipkit can only use videos anyone can watch. Drop the video file in instead.")
+    Problem::new(
+        Code::SubscribersOnly,
+        "This Twitch video is for subscribers only.",
+    )
+    .fix("Clipkit can only use videos anyone can watch. Drop the video file in instead.")
 }
 
 /// A video that is not there: deleted, expired (Twitch removes old broadcasts) or never was.
 pub(crate) fn gone(site: &str) -> Problem {
-    Problem::new(Code::NotFound, format!("That {site} video is not available any more.")).fix("It may have been deleted or have expired. Check the link, or drop the video file in.")
+    Problem::new(
+        Code::NotFound,
+        format!("That {site} video is not available any more."),
+    )
+    .fix("It may have been deleted or have expired. Check the link, or drop the video file in.")
 }
 
 pub(crate) fn age_restricted() -> Problem {
-    Problem::new(Code::AgeRestricted, "This video is age-restricted and cannot be downloaded.").fix("Drop the video file in instead.")
+    Problem::new(
+        Code::AgeRestricted,
+        "This video is age-restricted and cannot be downloaded.",
+    )
+    .fix("Drop the video file in instead.")
 }
 
 pub(crate) fn no_internet() -> Problem {
@@ -74,19 +88,33 @@ pub(crate) fn no_internet() -> Problem {
 }
 
 pub(crate) fn not_a_video() -> Problem {
-    Problem::new(Code::NotAVideo, "That link is not a video Clipkit can download.")
+    Problem::new(
+        Code::NotAVideo,
+        "That link is not a video Clipkit can download.",
+    )
 }
 
 fn not_found(input: &str) -> Problem {
-    Problem::new(Code::NotFound, format!("\"{input}\" is not a link or a file on this Mac."))
+    Problem::new(
+        Code::NotFound,
+        format!("\"{input}\" is not a link or a file on this Mac."),
+    )
 }
 
 fn too_long(hours: f64) -> Problem {
-    Problem::new(Code::NotAVideo, format!("That video is {hours:.0} hours long, which is more than Clipkit takes (a day).")).fix("Use a shorter video, or drop in a part of it.")
+    Problem::new(
+        Code::NotAVideo,
+        format!("That video is {hours:.0} hours long, which is more than Clipkit takes (a day)."),
+    )
+    .fix("Use a shorter video, or drop in a part of it.")
 }
 
 fn no_space(free_gb: f64) -> Problem {
-    Problem::new(Code::NoSpace, format!("Only {free_gb:.1} GB is free on this Mac.")).fix(format!("Clipkit needs at least {MIN_FREE_GB:.0} GB."))
+    Problem::new(
+        Code::NoSpace,
+        format!("Only {free_gb:.1} GB is free on this Mac."),
+    )
+    .fix(format!("Clipkit needs at least {MIN_FREE_GB:.0} GB."))
 }
 
 /// The download stopped for a reason this code has no name for. `reason` is
@@ -123,7 +151,12 @@ pub struct Progress {
 
 impl Progress {
     pub fn step(step: Step) -> Self {
-        Self { step, part: None, percent: None, detail: String::new() }
+        Self {
+            step,
+            part: None,
+            percent: None,
+            detail: String::new(),
+        }
     }
 }
 
@@ -198,9 +231,22 @@ pub struct Manifest {
 pub trait Downloader {
     fn info(&self, url: &str) -> Result<VideoInfo>;
     /// Saves only the sound into `folder` and returns the file.
-    fn audio(&self, url: &str, folder: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<PathBuf>;
+    fn audio(
+        &self,
+        url: &str,
+        folder: &Path,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> Result<PathBuf>;
     /// Saves one stretch of picture and sound to `dest`, no taller than `max_height`.
-    fn section(&self, url: &str, start: f64, end: f64, max_height: u32, dest: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<()>;
+    fn section(
+        &self,
+        url: &str,
+        start: f64,
+        end: f64,
+        max_height: u32,
+        dest: &Path,
+        on_progress: &mut dyn FnMut(Progress),
+    ) -> Result<()>;
     /// Saves the captions the site made itself, in `language`, to `dest`, in
     /// YouTube's "json3" format. Says whether there were any.
     fn captions(&self, url: &str, language: &str, dest: &Path) -> Result<bool>;
@@ -212,7 +258,16 @@ fn downloader_for(_url: &str) -> Box<dyn Downloader> {
 
 /// The work-folder name for a video from `site` with that site's `id`.
 pub fn link_key(site: &str, id: &str) -> String {
-    let key: String = format!("{}-{id}", site.to_lowercase()).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let key: String = format!("{}-{id}", site.to_lowercase())
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     // A folder name can be 255 bytes at most, and files in it have names of their own: a very long id is cut, and told apart by its hash.
     if key.len() > MOST_KEY {
         return format!("{}-{:016x}", &key[..MOST_KEY - 17], fnv1a(key.as_bytes()));
@@ -226,7 +281,11 @@ const MOST_KEY: usize = 100;
 /// Is `key` a name this engine gives a video's work folder (a letter, digit, `-` or `_`, and not long)? Whatever else a window
 /// or a file says is not one: it could be a path out of the videos folder.
 pub fn is_key(key: &str) -> bool {
-    !key.is_empty() && key.len() <= MOST_KEY && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !key.is_empty()
+        && key.len() <= MOST_KEY
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub fn parse_source(input: &str) -> Result<Source> {
@@ -248,7 +307,12 @@ pub fn parse_source(input: &str) -> Result<Source> {
 pub fn speech_file(folder: &Path) -> Result<PathBuf> {
     let audio = folder.join(SPEECH_FILE);
     if !audio.is_file() {
-        return Err(Problem::new(Code::BadFile, "This video's sound is missing from its work folder.").fix("Bring the video in again.").into());
+        return Err(Problem::new(
+            Code::BadFile,
+            "This video's sound is missing from its work folder.",
+        )
+        .fix("Bring the video in again.")
+        .into());
     }
     Ok(audio)
 }
@@ -263,8 +327,16 @@ pub fn fetch(input: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(Path
 
 fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
     let meta = path.metadata()?;
-    let stamp = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-    let key = format!("file-{:016x}", fnv1a(format!("{}|{}|{stamp}", path.display(), meta.len()).as_bytes()));
+    let stamp = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let key = format!(
+        "file-{:016x}",
+        fnv1a(format!("{}|{}|{stamp}", path.display(), meta.len()).as_bytes())
+    );
     let folder = paths::videos_dir().join(&key);
     if let Some(manifest) = load_complete(&folder) {
         return Ok((folder, manifest));
@@ -276,13 +348,23 @@ fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(Pat
     std::fs::create_dir_all(&folder)?;
     on_progress(Progress::step(Step::Audio));
     media::speech_copy(path, &folder.join(SPEECH_FILE))?;
-    let whole = Section { start: 0.0, end: probe.duration, max_height: probe.height, file: path.display().to_string(), source_start: 0.0, match_score: 1.0 };
+    let whole = Section {
+        start: 0.0,
+        end: probe.duration,
+        max_height: probe.height,
+        file: path.display().to_string(),
+        source_start: 0.0,
+        match_score: 1.0,
+    };
     let manifest = Manifest {
         info: VideoInfo {
             key,
             kind: Kind::File,
             origin: path.display().to_string(),
-            title: path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default(),
+            title: path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             channel: None,
             duration: probe.duration,
             width: probe.width,
@@ -294,7 +376,11 @@ fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(Pat
         },
         audio: None,
         speech: SPEECH_FILE.into(),
-        sections: if probe.has_video { vec![whole] } else { Vec::new() },
+        sections: if probe.has_video {
+            vec![whole]
+        } else {
+            Vec::new()
+        },
     };
     save(&folder, &manifest)?;
     Ok((folder, manifest))
@@ -302,7 +388,11 @@ fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(Pat
 
 fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
     // A link seen before goes straight to its folder, with no request to the site.
-    if let Some(folder) = links().get(url).filter(|key| is_key(key)).map(|key| paths::videos_dir().join(key)) {
+    if let Some(folder) = links()
+        .get(url)
+        .filter(|key| is_key(key))
+        .map(|key| paths::videos_dir().join(key))
+    {
         if let Some(manifest) = load_complete(&folder) {
             return Ok((folder, manifest));
         }
@@ -325,7 +415,9 @@ fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathB
     media::speech_copy(&audio, &folder.join(SPEECH_FILE))?;
     let manifest = Manifest {
         info,
-        audio: audio.file_name().map(|name| name.to_string_lossy().into_owned()),
+        audio: audio
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
         speech: SPEECH_FILE.into(),
         sections: Vec::new(),
     };
@@ -335,37 +427,72 @@ fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathB
 
 /// Makes sure the picture for `ranges` (source seconds) is on disk, fetching
 /// only what is missing. Returns the updated manifest.
-pub fn fetch_sections(folder: &Path, ranges: &[(f64, f64)], max_height: u32, on_progress: &mut dyn FnMut(Progress)) -> Result<Manifest> {
+pub fn fetch_sections(
+    folder: &Path,
+    ranges: &[(f64, f64)],
+    max_height: u32,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Manifest> {
     let mut manifest = open(folder)?;
     if manifest.info.kind == Kind::File {
         return Ok(manifest); // the file itself is the picture
     }
-    let audio = folder.join(manifest.audio.as_deref().ok_or_else(|| anyhow!("the audio is missing"))?);
+    let audio = folder.join(
+        manifest
+            .audio
+            .as_deref()
+            .ok_or_else(|| anyhow!("the audio is missing"))?,
+    );
     let downloader = downloader_for(&manifest.info.origin);
     let planned = plan_ranges(ranges, SECTION_PADDING, manifest.info.duration);
     std::fs::create_dir_all(folder.join("sections"))?;
     for (index, (start, end)) in planned.iter().copied().enumerate() {
         let covered = manifest.sections.iter().any(|section| {
-            section.max_height >= max_height && section.start <= start + 0.001 && section.end >= end - 0.001 && folder.join(&section.file).is_file()
+            section.max_height >= max_height
+                && section.start <= start + 0.001
+                && section.end >= end - 0.001
+                && folder.join(&section.file).is_file()
         });
         if covered {
             continue;
         }
         require_space(folder)?;
-        let name = format!("sections/{:08}-{:08}-{max_height}.mp4", (start * 1000.0).round() as u64, (end * 1000.0).round() as u64);
+        let name = format!(
+            "sections/{:08}-{:08}-{max_height}.mp4",
+            (start * 1000.0).round() as u64,
+            (end * 1000.0).round() as u64
+        );
         let dest = folder.join(&name);
-        let mut report = |progress: Progress| on_progress(Progress { part: Some((index + 1, planned.len())), ..progress });
+        let mut report = |progress: Progress| {
+            on_progress(Progress {
+                part: Some((index + 1, planned.len())),
+                ..progress
+            })
+        };
         let (mut ask, mut tries) = ((start, end), 0);
         let (source_start, match_score) = loop {
             // A part left by the last try would be taken for the one asked for now.
             let _ = std::fs::remove_file(&dest);
-            downloader.section(&manifest.info.origin, ask.0, ask.1, max_height, &dest, &mut report)?;
+            downloader.section(
+                &manifest.info.origin,
+                ask.0,
+                ask.1,
+                max_height,
+                &dest,
+                &mut report,
+            )?;
             let (source_start, score) = align(&dest, &audio, ask.0)?;
             // A part that cannot be found in the sound cannot be checked either; it is taken as asked for.
             if score < MIN_MATCH || tries == RETRIES {
                 break (source_start, score);
             }
-            match ask_again(ask, (start, end), source_start, media::probe(&dest)?.duration, manifest.info.duration) {
+            match ask_again(
+                ask,
+                (start, end),
+                source_start,
+                media::probe(&dest)?.duration,
+                manifest.info.duration,
+            ) {
                 Some(next) => (ask, tries) = (next, tries + 1),
                 None => break (source_start, score),
             }
@@ -375,7 +502,14 @@ pub fn fetch_sections(folder: &Path, ranges: &[(f64, f64)], max_height: u32, on_
             manifest.info.fps = media::probe(&dest)?.fps;
         }
         manifest.sections.retain(|section| section.file != name);
-        manifest.sections.push(Section { start, end, max_height, file: name, source_start, match_score });
+        manifest.sections.push(Section {
+            start,
+            end,
+            max_height,
+            file: name,
+            source_start,
+            match_score,
+        });
         save(folder, &manifest)?;
     }
     Ok(manifest)
@@ -391,7 +525,11 @@ pub fn fetch_captions(folder: &Path, manifest: &Manifest) -> Result<Option<PathB
     if manifest.info.kind == Kind::File || !manifest.info.has_captions {
         return Ok(None);
     }
-    let found = downloader_for(&manifest.info.origin).captions(&manifest.info.origin, manifest.info.spoken_language(), &dest)?;
+    let found = downloader_for(&manifest.info.origin).captions(
+        &manifest.info.origin,
+        manifest.info.spoken_language(),
+        &dest,
+    )?;
     Ok(found.then_some(dest))
 }
 
@@ -400,7 +538,16 @@ pub fn plan_ranges(ranges: &[(f64, f64)], padding: f64, duration: f64) -> Vec<(f
     let mut padded: Vec<(f64, f64)> = ranges
         .iter()
         .filter(|(start, end)| end > start)
-        .map(|(start, end)| ((start - padding).max(0.0), if duration > 0.0 { (end + padding).min(duration) } else { end + padding }))
+        .map(|(start, end)| {
+            (
+                (start - padding).max(0.0),
+                if duration > 0.0 {
+                    (end + padding).min(duration)
+                } else {
+                    end + padding
+                },
+            )
+        })
         .collect();
     padded.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut merged: Vec<(f64, f64)> = Vec::new();
@@ -426,12 +573,15 @@ fn align(section: &Path, audio: &Path, expected_start: f64) -> Result<(f64, f32)
     let search = |reach: f64| -> Result<Option<(f64, f32)>> {
         let from = (expected_start - reach).max(0.0);
         let haystack = media::decode_mono(audio, from, length + 2.0 * reach, MATCH_RATE)?;
-        Ok(media::find_offset(&haystack, &needle, MATCH_RATE as usize).map(|(offset, score)| (from + offset - probe.audio_start, score)))
+        Ok(media::find_offset(&haystack, &needle, MATCH_RATE as usize)
+            .map(|(offset, score)| (from + offset - probe.audio_start, score)))
     };
     let near = search(NEAR)?;
     let found = match near {
         Some((_, score)) if score >= MIN_MATCH => near,
-        _ => search(FAR)?.filter(|(_, score)| *score >= MIN_MATCH).or(near),
+        _ => search(FAR)?
+            .filter(|(_, score)| *score >= MIN_MATCH)
+            .or(near),
     };
     match found {
         Some((start, score)) if score >= MIN_MATCH => Ok((start, score)),
@@ -444,15 +594,26 @@ fn align(section: &Path, audio: &Path, expected_start: f64) -> Result<(f64, f32)
 /// `want` what the part is for, `landed` where the part really starts in the video and `length` how long it is. A part that
 /// starts a little early, as a part cut at a stream's chunks does, is as asked for; one that is a long way off is asked for
 /// again that much earlier or later. `None` when it will do.
-fn ask_again(ask: (f64, f64), want: (f64, f64), landed: f64, length: f64, duration: f64) -> Option<(f64, f64)> {
+fn ask_again(
+    ask: (f64, f64),
+    want: (f64, f64),
+    landed: f64,
+    length: f64,
+    duration: f64,
+) -> Option<(f64, f64)> {
     let slack = SECTION_PADDING + 1.0;
     if landed <= want.0 + slack && landed + length >= want.1 - slack {
         return None;
     }
     let shift = want.0 - landed;
     let start = (ask.0 + shift).max(0.0);
-    let end = if duration > 0.0 { (ask.1 + shift).min(duration) } else { ask.1 + shift };
-    (start < end && ((start - ask.0).abs() > 0.5 || (end - ask.1).abs() > 0.5)).then_some((start, end))
+    let end = if duration > 0.0 {
+        (ask.1 + shift).min(duration)
+    } else {
+        ask.1 + shift
+    };
+    (start < end && ((start - ask.0).abs() > 0.5 || (end - ask.1).abs() > 0.5))
+        .then_some((start, end))
 }
 
 /// The saved details of a video that has been fetched into `folder`.
@@ -468,12 +629,16 @@ fn load(folder: &Path) -> Option<Manifest> {
 fn load_complete(folder: &Path) -> Option<Manifest> {
     let manifest = load(folder)?;
     let present = |name: &str| folder.join(name).is_file();
-    let audio_ok = manifest.info.kind == Kind::File || manifest.audio.as_deref().is_some_and(present);
+    let audio_ok =
+        manifest.info.kind == Kind::File || manifest.audio.as_deref().is_some_and(present);
     (present(&manifest.speech) && audio_ok).then_some(manifest)
 }
 
 fn save(folder: &Path, manifest: &Manifest) -> Result<()> {
-    paths::write_atomic(&folder.join("video.json"), &serde_json::to_string_pretty(manifest)?)
+    paths::write_atomic(
+        &folder.join("video.json"),
+        &serde_json::to_string_pretty(manifest)?,
+    )
 }
 
 /// Which work folder each link seen so far belongs to.
@@ -484,7 +649,10 @@ fn links() -> BTreeMap<String, String> {
 fn remember_link(url: &str, key: &str) -> Result<()> {
     let mut all = links();
     all.insert(url.to_string(), key.to_string());
-    paths::write_atomic(&paths::videos_dir().join("links.json"), &serde_json::to_string_pretty(&all)?)
+    paths::write_atomic(
+        &paths::videos_dir().join("links.json"),
+        &serde_json::to_string_pretty(&all)?,
+    )
 }
 
 fn require_space(folder: &Path) -> Result<()> {
@@ -503,12 +671,20 @@ fn free_gb(folder: &Path) -> Option<f64> {
 }
 
 fn parse_df(text: &str) -> Option<f64> {
-    let kilobytes: f64 = text.lines().nth(1)?.split_whitespace().nth(3)?.parse().ok()?;
+    let kilobytes: f64 = text
+        .lines()
+        .nth(1)?
+        .split_whitespace()
+        .nth(3)?
+        .parse()
+        .ok()?;
     Some(kilobytes / 1024.0 / 1024.0)
 }
 
 pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ *byte as u64).wrapping_mul(0x0000_0100_0000_01b3))
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ *byte as u64).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 #[cfg(test)]
@@ -519,24 +695,46 @@ mod tests {
     #[test]
     fn a_work_folder_name_is_plain_and_never_too_long() {
         assert_eq!(link_key("YouTube", "abc_D-1"), "youtube-abc_D-1");
-        assert_eq!(link_key("Generic", "../../etc/passwd"), "generic-______etc_passwd");
+        assert_eq!(
+            link_key("Generic", "../../etc/passwd"),
+            "generic-______etc_passwd"
+        );
         let long = link_key("Generic", &"x".repeat(5000));
         assert!(long.len() <= MOST_KEY && is_key(&long), "{long}");
-        assert_ne!(long, link_key("Generic", &format!("{}y", "x".repeat(5000))), "two long ids stay two folders");
+        assert_ne!(
+            long,
+            link_key("Generic", &format!("{}y", "x".repeat(5000))),
+            "two long ids stay two folders"
+        );
         for key in ["youtube-abc", "twitch-clip-1", "file-00ff"] {
             assert!(is_key(key));
         }
-        for bad in ["", "..", "../x", "a/b", "a\\b", "a b", "x\0", &"a".repeat(101)] {
+        for bad in [
+            "",
+            "..",
+            "../x",
+            "a/b",
+            "a\\b",
+            "a b",
+            "x\0",
+            &"a".repeat(101),
+        ] {
             assert!(!is_key(bad), "{bad:?}");
         }
     }
 
     #[test]
     fn tells_a_link_from_a_file() {
-        assert_eq!(parse_source(" https://youtu.be/abc ").unwrap(), Source::Link("https://youtu.be/abc".into()));
+        assert_eq!(
+            parse_source(" https://youtu.be/abc ").unwrap(),
+            Source::Link("https://youtu.be/abc".into())
+        );
         let file = scratch("source").join("video.mp4");
         std::fs::write(&file, "x").unwrap();
-        assert_eq!(parse_source(file.to_str().unwrap()).unwrap(), Source::File(file.canonicalize().unwrap()));
+        assert_eq!(
+            parse_source(file.to_str().unwrap()).unwrap(),
+            Source::File(file.canonicalize().unwrap())
+        );
 
         let err = parse_source("not-a-real-file.mp4").unwrap_err();
         assert_eq!(Problem::of(&err).code, Code::NotFound);
@@ -544,7 +742,11 @@ mod tests {
 
     #[test]
     fn ranges_are_padded_kept_inside_the_video_and_joined() {
-        let planned = plan_ranges(&[(100.0, 130.0), (5.0, 20.0), (135.0, 160.0), (590.0, 598.0)], 10.0, 600.0);
+        let planned = plan_ranges(
+            &[(100.0, 130.0), (5.0, 20.0), (135.0, 160.0), (590.0, 598.0)],
+            10.0,
+            600.0,
+        );
         assert_eq!(planned, vec![(0.0, 30.0), (90.0, 170.0), (580.0, 600.0)]);
         assert_eq!(plan_ranges(&[(50.0, 40.0)], 10.0, 600.0), vec![]);
     }
@@ -556,21 +758,39 @@ mod tests {
         assert_eq!(ask_again(want, want, 116.0, 91.0, 500.0), None);
         assert_eq!(ask_again(want, want, 106.5, 91.0, 500.0), None);
         // A minute late: ask a minute earlier, the same length.
-        assert_eq!(ask_again(want, want, 176.0, 91.0, 500.0), Some((56.0, 147.0)));
+        assert_eq!(
+            ask_again(want, want, 176.0, 91.0, 500.0),
+            Some((56.0, 147.0))
+        );
         // Asked again, it came back 2 s early: that does.
         assert_eq!(ask_again((56.0, 147.0), want, 114.0, 91.0, 500.0), None);
         // Too early: ask later. Never before the start or past the end of the video.
-        assert_eq!(ask_again(want, want, 40.0, 91.0, 500.0), Some((192.0, 283.0)));
-        assert_eq!(ask_again((10.0, 100.0), (10.0, 100.0), 80.0, 90.0, 500.0), Some((0.0, 30.0)));
-        assert_eq!(ask_again((420.0, 500.0), (420.0, 500.0), 300.0, 80.0, 500.0), None);
+        assert_eq!(
+            ask_again(want, want, 40.0, 91.0, 500.0),
+            Some((192.0, 283.0))
+        );
+        assert_eq!(
+            ask_again((10.0, 100.0), (10.0, 100.0), 80.0, 90.0, 500.0),
+            Some((0.0, 30.0))
+        );
+        assert_eq!(
+            ask_again((420.0, 500.0), (420.0, 500.0), 300.0, 80.0, 500.0),
+            None
+        );
         // Asking again at the same place would change nothing.
         assert_eq!(ask_again(want, want, 116.0, 60.0, 500.0), None);
     }
 
     #[test]
     fn errors_read_as_plain_instructions() {
-        assert_eq!(blocked("YouTube").to_string(), "YouTube blocked this download. Drop the video file in instead.");
-        assert_eq!(no_space(0.75).to_string(), "Only 0.8 GB is free on this Mac. Clipkit needs at least 2 GB.");
+        assert_eq!(
+            blocked("YouTube").to_string(),
+            "YouTube blocked this download. Drop the video file in instead."
+        );
+        assert_eq!(
+            no_space(0.75).to_string(),
+            "Only 0.8 GB is free on this Mac. Clipkit needs at least 2 GB."
+        );
     }
 
     #[test]
@@ -585,12 +805,29 @@ mod tests {
         let folder = scratch("manifest");
         let manifest = Manifest {
             info: VideoInfo {
-                key: "youtube-abc".into(), kind: Kind::Link, origin: "https://youtu.be/abc".into(), title: "T".into(), channel: None,
-                duration: 60.0, width: 1920, height: 1080, fps: 30.0, chapters: vec![], has_captions: true, language: Some("en".into()),
+                key: "youtube-abc".into(),
+                kind: Kind::Link,
+                origin: "https://youtu.be/abc".into(),
+                title: "T".into(),
+                channel: None,
+                duration: 60.0,
+                width: 1920,
+                height: 1080,
+                fps: 30.0,
+                chapters: vec![],
+                has_captions: true,
+                language: Some("en".into()),
             },
             audio: Some("audio.m4a".into()),
             speech: SPEECH_FILE.into(),
-            sections: vec![Section { start: 0.0, end: 30.0, max_height: 1080, file: "sections/a.mp4".into(), source_start: -0.12, match_score: 0.97 }],
+            sections: vec![Section {
+                start: 0.0,
+                end: 30.0,
+                max_height: 1080,
+                file: "sections/a.mp4".into(),
+                source_start: -0.12,
+                match_score: 0.97,
+            }],
         };
         save(&folder, &manifest).unwrap();
         assert_eq!(load(&folder), Some(manifest.clone()));
