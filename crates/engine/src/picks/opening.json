@@ -1,9 +1,12 @@
 {
   "en": {
     "never_start_with": ["but", "and", "um", "uh", "hi", "hello", "welcome"],
-    "needs_a_name": ["he", "she", "they", "it"],
+    "needs_a_name": ["he", "she", "they", "it", "that", "those", "these"],
     "fewest_words": 2,
     "look_ahead": 4,
-    "hook_penalty": 3
+    "hook_penalty": 3,
+    "lead_in": ["and", "but", "so", "well", "okay", "alright", "now,"],
+    "needs_setup": ["then", "that's why", "that is why", "which is why", "which means", "because", "the next one", "next one", "now the next"],
+    "dangling_end": ["and", "but", "so", "because", "which", "that", "to", "the", "a", "of", "or", "if", "with", "as"]
   }
 }

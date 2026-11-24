@@ -117,6 +117,8 @@ pub struct Lean {
     /// Points (negative to take) when the liveliest second falls late in the clip: at or past `late_from`, a share of its length.
     pub late_peak: f32,
     pub late_from: f32,
+    /// Points (negative to take) when a clip still ends on a question or in the middle of a sentence after the check tried to mend it.
+    pub dangling_end: f32,
     /// Points for a clip between `sweet_from` and `sweet_to` seconds long.
     pub sweet_from: f64,
     pub sweet_to: f64,
@@ -143,6 +145,43 @@ pub struct Opening {
     pub look_ahead: usize,
     /// What the hook score loses when no better start is found, out of 10.
     pub hook_penalty: u8,
+    /// Words that only lead into the thought ("so", "well", "okay"): a clip does not need them, and the
+    /// start is judged by what follows. An entry ending in a comma counts only when the word is written with one.
+    #[serde(default)]
+    pub lead_in: Vec<String>,
+    /// Phrases (after any lead-in) that answer or continue something said before the clip: "then", "that's why".
+    #[serde(default)]
+    pub needs_setup: Vec<String>,
+    /// A clip that ends on one of these has stopped in the middle of a sentence.
+    #[serde(default)]
+    pub dangling_end: Vec<String>,
+}
+
+/// How many of the leading `words` (as written, with punctuation) are lead-in: at most three.
+pub fn skip_lead_in(lead_in: &[String], words: &[&str]) -> usize {
+    let is_lead_in = |word: &str| {
+        let plain: String = word
+            .chars()
+            .filter(|letter| letter.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        lead_in.iter().any(|entry| {
+            entry.trim_end_matches(',') == plain
+                && (!entry.ends_with(',') || word.trim_end().ends_with(','))
+        })
+    };
+    words
+        .iter()
+        .take(3)
+        .take_while(|word| is_lead_in(word))
+        .count()
+}
+
+/// The lead-in words for `language`; none when there are no opening rules for it.
+pub fn lead_in(home: &Path, language: &str) -> Result<Vec<String>> {
+    Ok(opening(home, language)?
+        .map(|rules| rules.lead_in)
+        .unwrap_or_default())
 }
 
 /// The opening rules for `language`, or `None` when there are none for it.
@@ -256,6 +295,25 @@ mod tests {
         assert_eq!(lean(&home, "podcast").unwrap(), Lean::default());
         std::fs::write(home.join(LEAN_FILE), r#"{"podcast": {"early_enery": 1.0}}"#).unwrap();
         assert!(lean(&home, "podcast").is_err());
+    }
+
+    #[test]
+    fn lead_in_words_are_found_at_the_start_and_a_comma_entry_needs_its_comma() {
+        let home = scratch("pick-settings-lead-in");
+        let words = lead_in(&home, "en").unwrap();
+        assert!(words.contains(&"well".to_string()) && lead_in(&home, "hi").unwrap().is_empty());
+        assert_eq!(
+            skip_lead_in(&words, &["Well,", "so", "what", "is", "this?"]),
+            2
+        );
+        assert_eq!(
+            skip_lead_in(&words, &["Okay.", "And", "so", "well", "what"]),
+            3
+        );
+        assert_eq!(skip_lead_in(&words, &["Now,", "what?"]), 1);
+        assert_eq!(skip_lead_in(&words, &["Now", "is", "the", "time."]), 0);
+        assert_eq!(skip_lead_in(&words, &["Sofa", "well"]), 0);
+        assert_eq!(skip_lead_in(&[], &["Well,"]), 0);
     }
 
     #[test]

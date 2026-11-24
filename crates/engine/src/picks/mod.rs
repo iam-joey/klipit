@@ -29,6 +29,7 @@ use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::speech::Transcript;
 pub use checks::Dropped;
+pub use settings::{lead_in, skip_lead_in};
 use settings::{Lean, Opening, Weights};
 pub use tags::{norm, LineKeywords, Punchline, Tag, TagKind};
 
@@ -224,7 +225,7 @@ pub struct Pick {
     pub keywords: Vec<String>,
     /// Kept, but a person should look: a slur or something a platform could take down.
     pub risky: bool,
-    /// What was wrong with the opening and what was done about it.
+    /// What was wrong with the start or the end and what was done about it.
     pub opening_note: Option<String>,
 }
 

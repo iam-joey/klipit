@@ -704,7 +704,7 @@ pub(crate) mod tests {
     /// Two sentences with a filler, a swear and a long pause in them.
     pub(super) fn transcript() -> Transcript {
         let said = [
-            ("Well,", 10.0, 10.3),
+            ("Honestly,", 10.0, 10.3),
             ("um", 10.5, 10.8),
             ("that", 11.0, 11.3),
             ("was", 11.3, 11.5),
@@ -725,7 +725,7 @@ pub(crate) mod tests {
             .collect();
         let sentences = vec![
             Sentence {
-                text: "Well, um that was fucking wild.".into(),
+                text: "Honestly, um that was fucking wild.".into(),
                 start: 10.0,
                 end: 12.5,
                 first_word: 0,
@@ -825,7 +825,7 @@ pub(crate) mod tests {
         assert_eq!(clip.words.len(), 9);
         assert_eq!(caption(&clip.words[4]), Some("fucking"));
         assert_eq!(clip.captions.swears, SwearMode::Show);
-        assert_eq!(caption(&clip.words[0]), Some("Well,"));
+        assert_eq!(caption(&clip.words[0]), Some("Honestly,"));
         // The defaults later phases will fill in.
         assert_eq!(
             (

@@ -4,6 +4,7 @@
     "early_energy": 0.6,
     "late_peak": -0.3,
     "late_from": 0.85,
+    "dangling_end": -0.5,
     "sweet_from": 30,
     "sweet_to": 45,
     "sweet_bonus": 0.2

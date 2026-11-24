@@ -44,12 +44,14 @@ pub struct Draft {
     pub keywords: Vec<String>,
     pub risky: bool,
     /// Points added to or taken from the total by [`lean`]; zero until it has run.
+    /// Still ends on a question or in the middle of a thought, after the check tried to mend it.
+    pub dangling_end: bool,
     pub nudge: f32,
     pub early_energy: Option<f32>,
     pub peak_at: Option<f32>,
     /// How much the hook score loses for a poor opening that could not be fixed.
     pub penalty: u8,
-    /// What was wrong with the opening and what was done about it.
+    /// What was wrong with the start or the end and what was done about it.
     pub note: Option<String>,
 }
 
@@ -77,7 +79,7 @@ impl Draft {
 }
 
 /// The clips of one window that pass: named sentences that exist in that
-/// window, not an advertisement, a good start, and the right length.
+/// window, not an advertisement, a good start and end, and the right length.
 /// `numbers` are the window's sentences, and `words` all the words of the transcript.
 pub fn refine(
     clips: &[Candidate],
@@ -89,6 +91,8 @@ pub fn refine(
     dropped: &mut Dropped,
 ) -> Vec<Draft> {
     let mut drafts = Vec::new();
+    let context = opening.filter(|_| settled.content_type == "podcast");
+    let punctuated = punctuated(sentences);
     for clip in clips {
         if !numbers.contains(&clip.first) || !numbers.contains(&clip.last) || clip.first > clip.last
         {
@@ -98,33 +102,77 @@ pub fn refine(
         } else if !settled.categories.contains(&clip.category) {
             dropped.category += 1;
         } else {
-            let (first, penalty, note) = match opening {
-                Some(rules) => {
+            // A clip that starts on the answer to a question opens on the question; the other checks are
+            // for a podcast, where the clip has to stand on its own.
+            let setup = context.filter(|_| punctuated).and_then(|rules| {
+                setup_start(
+                    rules,
+                    &numbers,
+                    sentences,
+                    clip.first,
+                    clip.last,
+                    settled.longest,
+                )
+            });
+            let (first, penalty, start_note) = match (opening, setup) {
+                (_, Some(before)) => {
+                    let note = if asks_something(&sentences[before - 1].text) {
+                        ASKED_NOTE.to_string()
+                    } else {
+                        format!(
+                            "the start was moved back {} sentence{} to include what it answers",
+                            clip.first - before,
+                            plural(clip.first - before)
+                        )
+                    };
+                    (before, 0, Some(note))
+                }
+                (Some(rules), None) => {
                     better_start(rules, sentences, clip.first, clip.last, settled.shortest)
                 }
-                None => (clip.first, 0, None),
+                (None, None) => (clip.first, 0, None),
             };
-            let length = sentences[clip.last - 1].end - sentences[first - 1].start;
+            let (last, end_note, dangling_end) = match context {
+                Some(rules) => better_end(
+                    rules,
+                    sentences,
+                    &numbers,
+                    (first, clip.last),
+                    (settled.shortest, settled.longest),
+                    punctuated,
+                ),
+                None => (clip.last, None, false),
+            };
+            let note = match (start_note, end_note) {
+                (Some(start), Some(end)) => Some(format!("{start}; {end}")),
+                (one, other) => one.or(other),
+            };
+            let length = sentences[last - 1].end - sentences[first - 1].start;
             if length < settled.shortest || length > settled.longest {
                 dropped.length += 1;
                 continue;
             }
-            let (starts, ends) = (&sentences[first - 1], &sentences[clip.last - 1]);
+            let (starts, ends) = (&sentences[first - 1], &sentences[last - 1]);
             let said = words
                 .get(starts.first_word..ends.first_word + ends.word_count)
                 .unwrap_or_default();
             drafts.push(Draft {
                 first,
-                last: clip.last,
+                last,
                 category: clip.category,
                 scores: clip.scores,
                 title: clip.title.trim().to_string(),
                 reason: clip.reason.trim().to_string(),
-                hook_type: clip.hook_type,
+                hook_type: if asks_something(&sentences[first - 1].text) && setup.is_some() {
+                    Some(HookType::Question)
+                } else {
+                    clip.hook_type
+                },
                 share_reason: clip.share_reason.trim().to_string(),
                 punchlines: punchlines_in(&clip.punchlines, said),
-                keywords: keywords_in(&clip.keywords, first, clip.last, sentences),
+                keywords: keywords_in(&clip.keywords, first, last, sentences),
                 risky: clip.risky,
+                dangling_end,
                 nudge: 0.0,
                 early_energy: None,
                 peak_at: None,
@@ -134,6 +182,25 @@ pub fn refine(
         }
     }
     drafts
+}
+
+/// What the note says when a clip's start was moved back to the question it answers.
+pub const ASKED_NOTE: &str =
+    "the start was moved back one sentence to open on the question it answers";
+
+/// Whether the transcript has its punctuation: most sentences end on a full stop, a question mark or an exclamation mark.
+/// A transcript without it (some captions) says nothing about where a thought ends.
+fn punctuated(sentences: &[Sentence]) -> bool {
+    let ended = sentences
+        .iter()
+        .filter(|sentence| {
+            sentence
+                .text
+                .trim_end_matches(['"', '”', '’', ')'])
+                .ends_with(['.', '?', '!'])
+        })
+        .count();
+    ended * 5 >= sentences.len() * 4
 }
 
 /// What is wrong with starting a clip on `text`, if anything.
@@ -159,10 +226,200 @@ fn opening_fault(rules: &Opening, text: &str) -> Option<String> {
     if rules.never_start_with.contains(&first) {
         return Some(format!("starts with \"{first}\""));
     }
-    if rules.needs_a_name.contains(&first) {
+    depends_on_before(rules, &words, &first)
+}
+
+/// Whether a sentence that starts with `words` (the first of them `first`, lower case) needs what was said before it:
+/// it points at someone not named ("it", "that"), or what follows any lead-in answers or continues ("well, then brighten it up").
+fn depends_on_before(rules: &Opening, words: &[&str], first: &str) -> Option<String> {
+    if rules.needs_a_name.iter().any(|name| name == first) {
         return Some(format!("starts with \"{first}\" before anyone is named"));
     }
-    None
+    let rest: Vec<String> = words[super::skip_lead_in(&rules.lead_in, words)..]
+        .iter()
+        .take(4)
+        .map(|word| spoken(word))
+        .collect();
+    rules.needs_setup.iter().find_map(|phrase| {
+        let wanted: Vec<&str> = phrase.split(' ').collect();
+        (rest.len() >= wanted.len() && rest.iter().zip(&wanted).all(|(said, want)| said == want))
+            .then(|| format!("starts with \"{phrase}\", which depends on what was said before"))
+    })
+}
+
+/// A word as it is compared with the word lists: lower case, letters, digits and apostrophes.
+fn spoken(word: &str) -> String {
+    word.chars()
+        .map(|letter| if letter == '’' { '\'' } else { letter })
+        .filter(|letter| letter.is_alphanumeric() || *letter == '\'')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The fewest and most words of a question that is put in front of a clip to set it up, and its longest in seconds.
+const SETUP_WORDS: (usize, usize) = (4, 25);
+const SETUP_SECONDS: f64 = 12.0;
+/// The most silence between a question and its answer for the two to be one exchange, and between a clip's end
+/// and the sentence that completes it.
+const NEAR: f64 = 4.0;
+/// The length, in seconds, that a clip is kept within when its end is moved, as long as the end can be mended that way.
+const PREFERRED_LONGEST: f64 = 45.0;
+/// How many sentences a start is moved back or an end moved either way.
+const MOST_MOVED: usize = 2;
+
+/// Whether `text` asks something: it ends on a question mark.
+fn asks(text: &str) -> bool {
+    text.trim_end_matches(['"', '”', '’', ')', ' '])
+        .ends_with('?')
+}
+
+/// Whether `text` asks something that is not a tag ("..., right?"): a short question after a comma checks the point
+/// just made, and is no question to set a clip up on or to end it on.
+fn asks_something(text: &str) -> bool {
+    let text = text.trim_end_matches(['"', '”', '’', ')', ' ']);
+    asks(text)
+        && text
+            .rsplit_once(',')
+            .is_none_or(|(_, tag)| tag.split_whitespace().count() > 2)
+}
+
+/// Where a clip that starts on sentence `first` should start so that it does not lean on what came before: one or two
+/// sentences back when it answers a question (so it opens on the question, which is a hook), or when it starts with
+/// "then", "that's why" or "it" and the sentence before sets it up. The sentence added is short, comes right before,
+/// is read in this part of the video, and the clip still fits in `longest` seconds. `None` when the start stays.
+fn setup_start(
+    rules: &Opening,
+    numbers: &std::ops::RangeInclusive<usize>,
+    sentences: &[Sentence],
+    first: usize,
+    last: usize,
+    longest: f64,
+) -> Option<usize> {
+    let mut start = first;
+    for _ in 0..MOST_MOVED {
+        let Some(before) = start
+            .checked_sub(1)
+            .filter(|number| *number >= 1 && numbers.contains(number))
+        else {
+            break;
+        };
+        let (earlier, now) = (&sentences[before - 1], &sentences[start - 1]);
+        let words: Vec<&str> = now.text.split_whitespace().collect();
+        let asked = asks_something(&earlier.text) && !asks(&now.text);
+        let leans = words
+            .first()
+            .is_some_and(|word| depends_on_before(rules, &words, &spoken(word)).is_some());
+        let count = earlier.text.split_whitespace().count();
+        if !(asked || leans)
+            || !(SETUP_WORDS.0..=SETUP_WORDS.1).contains(&count)
+            || earlier.end - earlier.start > SETUP_SECONDS
+            || now.start - earlier.end > NEAR
+            || sentences[last - 1].end - earlier.start > longest
+        {
+            break;
+        }
+        start = before;
+        if asked {
+            break;
+        }
+    }
+    (start != first).then_some(start)
+}
+
+/// What is wrong with ending a clip on `text`, if anything: it ends on a question, or on a thought that is not finished.
+fn ending_fault(rules: &Opening, text: &str, punctuated: bool) -> Option<String> {
+    let text = text.trim_end_matches(['"', '”', '’', ')', ' ']);
+    if punctuated {
+        if asks_something(text) {
+            return Some("ends on a question".into());
+        }
+        if text.ends_with("...") || text.ends_with('…') || !text.ends_with(['.', '!', '?']) {
+            return Some("stops in the middle of a thought".into());
+        }
+    }
+    let last = text
+        .split_whitespace()
+        .last()
+        .map(spoken)
+        .unwrap_or_default();
+    rules
+        .dangling_end
+        .contains(&last)
+        .then(|| format!("ends on \"{last}\""))
+}
+
+/// Where a clip that ends on sentence `last` should end: one more or two sentences on when that completes it (a
+/// question gets its answer), else one or two back, else where it is. Returns the end, a note when it moved or
+/// could not be mended, and whether it is still unfinished.
+fn better_end(
+    rules: &Opening,
+    sentences: &[Sentence],
+    numbers: &std::ops::RangeInclusive<usize>,
+    (first, last): (usize, usize),
+    (shortest, longest): (f64, f64),
+    punctuated: bool,
+) -> (usize, Option<String>, bool) {
+    let Some(fault) = ending_fault(rules, &sentences[last - 1].text, punctuated) else {
+        return (last, None, false);
+    };
+    let start = sentences[first - 1].start;
+    let mended =
+        |number: usize| ending_fault(rules, &sentences[number - 1].text, punctuated).is_none();
+    // On to the sentence that completes the thought, if it is near and the clip stays within `limit` seconds.
+    let later = |limit: f64| {
+        for number in last + 1..=last + MOST_MOVED {
+            if !numbers.contains(&number)
+                || sentences[number - 1].start - sentences[number - 2].end > NEAR
+                || sentences[number - 1].end - start > limit
+            {
+                break;
+            }
+            if mended(number) {
+                return Some((
+                    number,
+                    format!(
+                        "the end was moved {} sentence{} later because it {fault}",
+                        number - last,
+                        plural(number - last)
+                    ),
+                ));
+            }
+        }
+        None
+    };
+    // A clip does best at 45 seconds or less, so a way to finish it within that is taken first, then going back, then a longer one.
+    if let Some((end, note)) = later(PREFERRED_LONGEST.min(longest)) {
+        return (end, Some(note), false);
+    }
+    for number in (last.saturating_sub(MOST_MOVED).max(first)..last).rev() {
+        if sentences[number - 1].end - start < shortest {
+            break;
+        }
+        if mended(number) {
+            let note = format!(
+                "the end was moved {} sentence{} earlier because it {fault}",
+                last - number,
+                plural(last - number)
+            );
+            return (number, Some(note), false);
+        }
+    }
+    if let Some((end, note)) = later(longest) {
+        return (end, Some(note), false);
+    }
+    (
+        last,
+        Some(format!("the clip {fault} and could not be mended")),
+        true,
+    )
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 {
+        ""
+    } else {
+        "s"
+    }
 }
 
 /// The first sentence that stands alone, looking a few sentences ahead as long
@@ -319,6 +576,9 @@ pub fn lean(drafts: &mut [Draft], seconds: &[f32], sentences: &[Sentence], rules
         {
             nudge += points;
         }
+        if draft.dangling_end {
+            nudge += rules.dangling_end;
+        }
         if (rules.sweet_from..=rules.sweet_to).contains(&length) {
             nudge += rules.sweet_bonus;
         }
@@ -371,6 +631,15 @@ mod tests {
             fewest_words: 2,
             look_ahead: 4,
             hook_penalty: 3,
+            lead_in: ["and", "but", "so", "well", "okay", "now,"]
+                .map(String::from)
+                .to_vec(),
+            needs_setup: ["then", "that's why", "now the next"]
+                .map(String::from)
+                .to_vec(),
+            dangling_end: ["and", "but", "because", "to", "the"]
+                .map(String::from)
+                .to_vec(),
         }
     }
 
@@ -515,6 +784,7 @@ mod tests {
             punchlines: Vec::new(),
             keywords: Vec::new(),
             risky: false,
+            dangling_end: false,
             nudge: 0.0,
             early_energy: None,
             peak_at: None,
@@ -757,6 +1027,7 @@ mod tests {
             punchlines: Vec::new(),
             keywords: Vec::new(),
             risky: false,
+            dangling_end: false,
             nudge: 0.0,
             early_energy: None,
             peak_at: None,
@@ -771,6 +1042,7 @@ mod tests {
             early_energy: 0.6,
             late_peak: -0.3,
             late_from: 0.85,
+            dangling_end: -0.5,
             sweet_from: 30.0,
             sweet_to: 45.0,
             sweet_bonus: 0.2,
@@ -891,5 +1163,241 @@ mod tests {
         assert_eq!(standing(0.0, &[0.0, 1.0]), 0.0);
         assert_eq!(standing(1.0, &[0.0, 1.0]), 1.0);
         assert_eq!(standing(0.5, &[0.0, 0.5, 1.0]), 0.5);
+    }
+    fn podcast(shortest: f64, longest: f64) -> Settled {
+        Settled {
+            content_type: "podcast".into(),
+            ..settled(shortest, longest)
+        }
+    }
+
+    fn mended(clip: Candidate, sentences: &[Sentence], settled: &Settled) -> Vec<Draft> {
+        refine(
+            &[clip],
+            1..=sentences.len(),
+            sentences,
+            &[],
+            settled,
+            Some(&rules()),
+            &mut Dropped::default(),
+        )
+    }
+
+    #[test]
+    fn a_start_that_answers_or_continues_something_said_before_is_found_past_its_lead_in() {
+        for (text, phrase) in [
+            ("Well, then brighten it up.", "then"),
+            ("So that's why it matters.", "that's why"),
+            ("Now the next one is harder.", "now the next"),
+            ("And then Kai left.", "and"),
+        ] {
+            let fault = opening_fault(&rules(), text).unwrap_or_default();
+            assert!(fault.contains(phrase), "{text}: {fault}");
+        }
+        for text in [
+            "So what do you want to drop in there?",
+            "Now, what do you want?",
+            "Kai said so, then left.",
+        ] {
+            assert_eq!(opening_fault(&rules(), text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_clip_that_starts_on_the_answer_is_moved_back_to_open_on_the_question_in_a_podcast() {
+        let sentences = said(&[
+            "Is the world getting darker?",
+            "Well, then brighten it up.",
+            "Kai tried it once.",
+            "Kai tried it twice.",
+            "Kai tried it again.",
+            "Kai won the day.",
+        ]);
+        let drafts = mended(clip(2, 6), &sentences, &podcast(5.0, 60.0));
+        assert_eq!((drafts[0].first, drafts[0].last), (1, 6));
+        assert_eq!(drafts[0].hook_type, Some(HookType::Question));
+        assert_eq!(drafts[0].note.as_deref(), Some(ASKED_NOTE));
+        assert_eq!(drafts[0].penalty, 0);
+        // Not when the clip would then be too long, and not in a game.
+        let tight = mended(clip(2, 6), &sentences, &podcast(5.0, 25.0));
+        assert_ne!(tight[0].first, 1);
+        let game = mended(clip(2, 6), &sentences, &settled(5.0, 60.0));
+        assert_ne!(game[0].first, 1);
+    }
+
+    #[test]
+    fn a_question_that_is_far_before_long_or_not_in_the_part_read_is_not_added() {
+        let mut sentences = said(&[
+            "Is the world getting darker?",
+            "Kai tried it once.",
+            "Kai tried it twice.",
+            "Kai tried it again.",
+            "Kai won the day.",
+        ]);
+        // Ten seconds of other talk between the question and the answer.
+        for sentence in &mut sentences[1..] {
+            sentence.start += 10.0;
+            sentence.end += 10.0;
+        }
+        assert_eq!(
+            mended(clip(2, 5), &sentences, &podcast(5.0, 60.0))[0].first,
+            2
+        );
+        // A clip that starts on a question of its own, or whose question is outside the window read.
+        let sentences = said(&[
+            "Why?",
+            "Is it so?",
+            "Kai tried it again.",
+            "Kai won the day.",
+        ]);
+        assert_eq!(
+            mended(clip(2, 4), &sentences, &podcast(5.0, 60.0))[0].first,
+            2
+        );
+        let drafts = refine(
+            &[clip(3, 4)],
+            3..=4,
+            &sentences,
+            &[],
+            &podcast(5.0, 60.0),
+            Some(&rules()),
+            &mut Dropped::default(),
+        );
+        assert_eq!(drafts[0].first, 3);
+        // A transcript with no punctuation says nothing about questions.
+        let bare = said(&[
+            "is it so",
+            "Kai tried it again",
+            "Kai won the day",
+            "Kai went home",
+        ]);
+        assert_eq!(mended(clip(2, 4), &bare, &podcast(5.0, 60.0))[0].first, 2);
+    }
+
+    #[test]
+    fn a_clip_that_stops_on_a_question_is_given_its_answer_or_trimmed_back_or_marked() {
+        let sentences = said(&[
+            "Kai ran away.",
+            "Kai kept going.",
+            "Kai got far.",
+            "So what did Kai find?",
+            "Kai found a door.",
+            "Kai went home.",
+        ]);
+        // The answer is next: the clip goes on to it.
+        let drafts = mended(clip(1, 4), &sentences, &podcast(5.0, 60.0));
+        assert_eq!(drafts[0].last, 5);
+        assert!(drafts[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("moved 1 sentence later because it ends on a question"));
+        assert!(!drafts[0].dangling_end);
+        // No room for it: the clip stops on the sentence before the question.
+        let drafts = mended(clip(1, 4), &sentences, &podcast(5.0, 20.0));
+        assert_eq!(drafts[0].last, 3);
+        assert!(drafts[0].note.as_deref().unwrap().contains("earlier"));
+        // No room either way (the clip would be too short): it stays, marked, and counts for less.
+        let drafts = mended(clip(3, 4), &sentences, &podcast(10.0, 10.0));
+        assert_eq!((drafts[0].last, drafts[0].dangling_end), (4, true));
+        assert!(drafts[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("could not be mended"));
+        let mut marked = drafts;
+        lean(&mut marked, &[], &sentences, &lean_rules());
+        assert_eq!(marked[0].nudge, -0.5);
+        // In a game the ending is left as the model chose it.
+        assert_eq!(
+            mended(clip(1, 4), &sentences, &settled(5.0, 60.0))[0].last,
+            4
+        );
+    }
+
+    #[test]
+    fn a_clip_that_stops_mid_thought_or_on_a_small_word_is_mended() {
+        let sentences = said(&[
+            "Kai ran away.",
+            "Kai kept going...",
+            "Kai got far.",
+            "Kai hid because the",
+            "Kai got caught.",
+        ]);
+        assert_eq!(
+            ending_fault(&rules(), "Is it...", true).as_deref(),
+            Some("stops in the middle of a thought")
+        );
+        assert_eq!(
+            ending_fault(&rules(), "We went to the", false).as_deref(),
+            Some("ends on \"the\"")
+        );
+        assert_eq!(ending_fault(&rules(), "He said \"no.\"", true), None);
+        assert_eq!(
+            mended(clip(1, 2), &sentences, &podcast(5.0, 60.0))[0].last,
+            3
+        );
+        assert_eq!(
+            mended(clip(1, 4), &sentences, &podcast(5.0, 60.0))[0].last,
+            5
+        );
+    }
+    #[test]
+    fn a_tag_question_is_not_a_question_to_end_or_start_on_and_an_ending_within_forty_five_seconds_is_preferred(
+    ) {
+        assert_eq!(
+            ending_fault(&rules(), "That's the joy of change, right?", true),
+            None
+        );
+        assert!(ending_fault(&rules(), "What did Kai find?", true).is_some());
+        let mut texts = vec!["Kai ran away."; 8];
+        texts.extend(["So what did Kai find?", "Kai found a door."]);
+        let sentences = said(&texts);
+        // 45 seconds ending on the question: the answer would make 50, so the clip is trimmed back to 40 instead.
+        let drafts = mended(clip(1, 9), &sentences, &podcast(5.0, 60.0));
+        assert_eq!(drafts[0].last, 8);
+        // With no way to trim back that keeps it long enough, the longer end is taken.
+        let drafts = mended(clip(1, 9), &sentences, &podcast(44.0, 60.0));
+        assert_eq!(drafts[0].last, 10);
+        // A question of a word or two ("Right?") is not put in front of a clip as its setup.
+        let sentences = said(&["Right?", "Kai tried it again.", "Kai won the day."]);
+        assert_eq!(
+            mended(clip(2, 3), &sentences, &podcast(5.0, 60.0))[0].first,
+            2
+        );
+    }
+    #[test]
+    fn a_clip_that_starts_on_a_reply_to_a_statement_goes_back_to_include_it() {
+        let sentences = said(&[
+            "We always complain the world is getting darker.",
+            "Well, then brighten it up.",
+            "You can do it in one chat.",
+            "Kai tried it once.",
+            "Kai won the day.",
+        ]);
+        let drafts = mended(clip(2, 5), &sentences, &podcast(5.0, 60.0));
+        assert_eq!((drafts[0].first, drafts[0].hook_type), (1, None));
+        assert_eq!(
+            drafts[0].note.as_deref(),
+            Some("the start was moved back 1 sentence to include what it answers")
+        );
+        // Two sentences back when the one before leans on another; no further than that.
+        let chain = said(&[
+            "Kai had a plan.",
+            "That's why Kai ran.",
+            "Then Kai left.",
+            "Kai tried it once.",
+            "Kai won the day.",
+        ]);
+        let drafts = mended(clip(3, 5), &chain, &podcast(5.0, 60.0));
+        assert_eq!(drafts[0].first, 1);
+        // A sentence that stands alone, or a setup that is long, is not added.
+        assert_eq!(
+            mended(clip(3, 5), &sentences, &podcast(5.0, 60.0))[0].first,
+            3
+        );
+        let mut long = sentences.clone();
+        long[0].text = "word ".repeat(30);
+        assert_ne!(mended(clip(2, 5), &long, &podcast(5.0, 60.0))[0].first, 1);
     }
 }
