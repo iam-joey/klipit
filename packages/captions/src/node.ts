@@ -5,15 +5,17 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
+import { createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas';
 import { CANVAS, readClipFile, type ClipFile } from './clipfile.ts';
 import { Problem } from './problem.ts';
+import { missingSticker, stickerNames, type StickerIndex, type Stickers } from './effects.ts';
 import { createScene, type SceneOptions } from './scene.ts';
 import { parseStyle, StyleSet } from './styles.ts';
 
 const here = join(fileURLToPath(import.meta.url), '..', '..');
 export const FONTS_DIR = join(here, 'fonts');
 export const STYLES_DIR = join(here, 'styles');
+export const STICKERS_DIR = join(here, 'stickers');
 
 /** Makes the bundled fonts known to the canvas, under the names style files use. */
 export function registerFonts(dir = FONTS_DIR): void {
@@ -47,6 +49,18 @@ export function loadStyles(...dirs: string[]): StyleSet {
     }
   }
   return set;
+}
+
+/** The pictures of the stickers `names` from the stickers folder (Twemoji, CC BY 4.0: see its NOTICE). A name that is not there is a plain problem. */
+export async function loadStickers(names: string[], dir = STICKERS_DIR): Promise<Stickers> {
+  const index: StickerIndex = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8'));
+  const found = new Map<string, unknown>();
+  for (const name of names) {
+    const entry = Object.hasOwn(index, name) ? index[name] : undefined;
+    if (!entry) throw missingSticker(name, Object.keys(index));
+    found.set(name, await loadImage(join(dir, entry.file)));
+  }
+  return found;
 }
 
 /** The clip file at `path`, checked; a file that cannot be read or is not JSON is a plain problem. */
@@ -88,7 +102,9 @@ const IN_FLIGHT = 8;
 
 /** Writes the captions of a clip into `folder`: a PNG for each time they change, and `list.json` saying when. */
 export async function renderClip(clip: ClipFile, styles: StyleSet, folder: string, options: SceneOptions = {}): Promise<Rendered> {
-  const scene = createScene(clip, styles, options);
+  const names = stickerNames(clip).filter(Boolean);
+  const stickers = options.stickers ?? (names.length ? await loadStickers(names) : undefined);
+  const scene = createScene(clip, styles, { ...options, stickers });
   const canvas = createCanvas(CANVAS.width, CANVAS.height);
   const ctx = canvas.getContext('2d');
   mkdirSync(folder, { recursive: true });

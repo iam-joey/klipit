@@ -1,7 +1,7 @@
 // Puts the caption drawing program into src-tauri/resources/captions, where the app runs it with its own Node:
 //
 //   captions/src/cli.mjs         packages/captions/src/cli.ts and everything it imports, as one file (esbuild)
-//   captions/fonts, styles       copied as they are
+//   captions/fonts, styles, stickers   copied as they are (the stickers are Twemoji, CC BY 4.0: see stickers/NOTICE)
 //   captions/node_modules/@napi-rs/canvas*   the drawing library and its Mac program (the .node file), signed
 //
 // The script keeps the package's layout (src, fonts, styles beside each other), so it finds its fonts the same way.
@@ -32,7 +32,7 @@ await build({
   external: ["@napi-rs/canvas"],
   logLevel: "warning",
 });
-for (const folder of ["fonts", "styles"]) cpSync(join(pack, folder), join(out, folder), { recursive: true });
+for (const folder of ["fonts", "styles", "stickers"]) cpSync(join(pack, folder), join(out, folder), { recursive: true });
 for (const name of ["canvas", "canvas-darwin-arm64"]) {
   cpSync(join(pack, "node_modules/@napi-rs", name), join(out, "node_modules/@napi-rs", name), { recursive: true });
 }

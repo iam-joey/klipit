@@ -3,21 +3,24 @@
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
 import { CANVAS, type ClipFile, type Rect, type Zones } from './clipfile.ts';
+import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
 import { Problem } from './problem.ts';
 import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
-import { captionWords, timeline } from './timeline.ts';
+import { captionWords, partAt, timeline, type Timeline } from './timeline.ts';
 
 export interface SceneOptions {
   /** Frames per second of the picture the text goes over: text appears and changes on these. */
   fps?: number;
   /** Use this style (by name) instead of the one the clip file names. */
   style?: string;
+  /** The pictures for the sticker effects, by name; a clip that has a sticker needs it here. */
+  stickers?: Stickers;
 }
 
 /** Something on screen from `start` to `end` (seconds of the clip), and where it may sit. */
 export interface Shown {
-  kind: 'caption' | 'title';
+  kind: 'caption' | 'title' | 'sticker';
   start: number;
   end: number;
   /** The words as they are written on screen. */
@@ -50,6 +53,11 @@ const EPS = 1e-6;
 interface View {
   scale: number;
   steps: number[];
+  /** For each word of a caption: how it stands out, when it does. */
+  marks?: (block.Emphasis | null)[];
+  /** A sticker's turn (radians) and opacity. */
+  turn?: number;
+  opacity?: number;
 }
 
 interface Item {
@@ -61,7 +69,7 @@ interface Item {
 const norm = (text: string) => [...text.toLowerCase()].filter((ch) => /[\p{L}\p{N}%]/u.test(ch)).join('');
 
 /** The scale of a pop `after` seconds since the text came on. */
-function popScale(pop: Pop | null, after: number): number {
+function stylePop(pop: Pop | null, after: number): number {
   let scale = 1;
   if (pop) for (const [at, to] of pop) if (at <= after + EPS) scale = to;
   return scale;
@@ -94,14 +102,14 @@ const lookOf = (style: CaptionStyle | TitleStyle): block.Look => ({
 function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run[][], look: block.Look) {
   let made: { laid: block.Laid; scale: number; cy: number } | null = null;
   return {
-    paint(ctx: Canvas2D, scale: number, opacity: (index: number) => number) {
+    paint(ctx: Canvas2D, scale: number, opacity: (index: number) => number, emphasis?: (index: number) => block.Emphasis | null) {
       if (!made) {
         const laid = block.layout(ctx, paragraphs, look, wrap ? zone.width - 2 * block.reachOf(look) : null);
         const ink = block.inkSize(laid);
         const fit = Math.min(1, zone.width / ink.width, zone.height / ink.height);
         made = { laid, scale: fit, cy: zone.y + anchor * (zone.height - ink.height * fit) + (ink.height * fit) / 2 };
       }
-      block.draw(ctx, made.laid, look, zone.x + zone.width / 2, made.cy, made.scale * scale, opacity);
+      block.draw(ctx, made.laid, look, zone.x + zone.width / 2, made.cy, made.scale * scale, opacity, emphasis);
     },
   };
 }
@@ -109,11 +117,22 @@ function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run
 type Snap = (seconds: number) => number;
 type Bounds = { start: number; end: number }[];
 
-function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap): Item[] {
+/** A stretch of the clip (its own clock) in which the words said pop, and how. */
+interface Mark {
+  from: number;
+  to: number;
+  peak: number;
+  colour: string;
+}
+
+function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[]): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
   return groups.map((group) => {
     const zone = zonesOf(clip, group.part).captions;
     const keyword = style.keyword && group.words.findIndex((word) => keywords.has(norm(word.text)));
+    // A word is emphasised when the middle of it is said inside one of the stretches.
+    const stressed = group.words.map((word) => marks.find((mark) => (word.start + word.end) / 2 >= mark.from - EPS && (word.start + word.end) / 2 <= mark.to + EPS) ?? null);
+    const popping = stressed.some(Boolean);
     const texts = group.words.map((word) => (style.case === 'upper' ? word.text.toUpperCase() : word.text));
     const runs: block.Run[] = texts.map((text, index) => {
       const special = style.keyword !== null && index === keyword;
@@ -123,6 +142,8 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
         size: (special && style.keyword?.size) || style.size,
         colour: special && style.keyword ? style.keyword.colour : (group.speaker && style.speakerColours?.[group.speaker]) || style.colour,
         glows: style.glow !== null && (style.glow.words === 'all' || special),
+        // Room for the pop, so that the word jumps over its own space and not over the words round it.
+        reserve: stressed[index] ? 1 + (stressed[index]!.peak - 1) * 0.5 : undefined,
       };
     });
     // A keyword on a line of its own splits the group into lines: its own, and those of the words around it.
@@ -144,10 +165,18 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
         const steps = style.reveal
           ? reveal.map((at) => (after < at - EPS ? 0 : after < at + style.reveal!.seconds - EPS ? 1 : 2))
           : reveal.map(() => 2);
-        const scale = popScale(style.pop, after);
-        return { key: `${id}|${scale}|${steps.join('')}`, view: { scale, steps } };
+        const scale = stylePop(style.pop, after);
+        // Each emphasised word jumps when it is said (to the frame, like the group appears), and keeps its colour from then on.
+        const marked = popping
+          ? stressed.map((mark, index) => {
+              const said = snap(group.words[index]!.start);
+              return mark && t >= said - EPS ? { scale: Math.round(emphasisScale(mark.peak, t - said) * 500) / 500, colour: mark.colour } : null;
+            })
+          : undefined;
+        const emphasis = marked ? `|${marked.map((one) => (one ? `${one.scale}${one.colour}` : '-')).join(',')}` : '';
+        return { key: `${id}|${scale}|${steps.join('')}${emphasis}`, view: { scale, steps, marks: marked } };
       },
-      paint: (ctx, view) => text.paint(ctx, view.scale, (index) => [0, style.reveal?.dim ?? 1, 1][view.steps[index] ?? 2]!),
+      paint: (ctx, view) => text.paint(ctx, view.scale, (index) => [0, style.reveal?.dim ?? 1, 1][view.steps[index] ?? 2]!, view.marks ? (index) => view.marks![index] ?? null : undefined),
     };
   });
 }
@@ -182,13 +211,54 @@ function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: 
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
       state(t) {
-        const scale = popScale(style.pop, t - start);
+        const scale = stylePop(style.pop, t - start);
         return { key: `t${part}|${scale}`, view: { scale, steps: [] } };
       },
       paint: (ctx, view) => text.paint(ctx, view.scale, () => 1),
     });
   }
   return items;
+}
+
+function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stickers | undefined): Item[] {
+  return effectsOf(clip, 'sticker').flatMap((effect, index) => {
+    const name = String(effect.params?.emoji ?? '');
+    const art = stickers?.get(name);
+    if (art === undefined) throw missingSticker(name, stickers?.keys() ?? []);
+    const start = snap(time.outTime(effect.start));
+    const end = snap(time.outTime(effect.end));
+    // One that was cut out of the clip altogether has nothing to show.
+    if (end - start <= EPS) return [];
+    const part = partAt(clip, effect.start);
+    const zone = zonesOf(clip, part).captions;
+    const size = (typeof effect.params?.size === 'number' ? effect.params.size : 0.24) * CANVAS.width;
+    const at = Array.isArray(effect.params?.at) ? (effect.params.at as number[]) : null;
+    // By default it sits just over the captions.
+    const cx = at ? at[0]! * CANVAS.width : CANVAS.width / 2;
+    const cy = at ? at[1]! * CANVAS.height : Math.max(size * 0.6, zone.y - size * 0.62);
+    return [
+      {
+        shown: { kind: 'sticker' as const, start, end, text: name, words: [], zone, part },
+        state(t: number) {
+          const look = stickerLook(t - start, end - start);
+          return { key: `s${index}|${look.scale.toFixed(3)}|${look.turn.toFixed(3)}|${look.opacity.toFixed(2)}`, view: { scale: look.scale, steps: [], turn: look.turn, opacity: look.opacity } };
+        },
+        paint(ctx: Canvas2D, view: View) {
+          if (view.scale <= 0.001) return;
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(view.turn ?? 0);
+          ctx.scale(view.scale, view.scale);
+          ctx.globalAlpha = view.opacity ?? 1;
+          ctx.shadowColor = 'rgba(0,0,0,0.35)';
+          ctx.shadowBlur = size * 0.07;
+          ctx.shadowOffsetY = size * 0.035;
+          ctx.drawImage(art, -size / 2, -size / 2, size, size);
+          ctx.restore();
+        },
+      },
+    ];
+  });
 }
 
 export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOptions = {}): Scene {
@@ -202,7 +272,8 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
   }));
   const groups = groupWords(captionWords(clip), style.caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
 
-  const items = [...captionItems(clip, style.caption, groups, snap), ...titleItems(clip, style.title, parts, time.duration, snap)];
+  const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour) }));
+  const items = [...stickerItems(clip, time, snap, options.stickers), ...captionItems(clip, style.caption, groups, snap, marks), ...titleItems(clip, style.title, parts, time.duration, snap)];
   const visible = (t: number) => items.filter((item) => item.shown.start - EPS <= t && t < item.shown.end - EPS);
 
   const scene: Scene = {

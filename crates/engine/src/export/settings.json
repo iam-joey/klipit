@@ -15,5 +15,20 @@
     "resize": "bicubic"
   },
   "blur": { "shrink": 10, "radius": 3 },
+  "effects": {
+    "zoom": { "peak": 0.3, "ease_in": 0.14, "ease_out": 0.3 },
+    "push_in": { "peak": 0.16, "release": 0.25 },
+    "shake": { "pixels": 30, "degrees": 0.7, "decay": 1.6 },
+    "flash": { "base": 0.62, "range": 0.7 },
+    "whip": { "zoom_base": 0.2, "zoom_range": 0.2, "blur": [[0.12, 0], [0.35, 6], [0.65, 15], [1.01, 30]] },
+    "bar": { "height": 10, "colour": "#ffe23d", "track": 0.3 },
+    "looks": {
+      "warm": "lutyuv=y='st(0,clip((val-16)/219,0,1));16+219*clip(ld(0)-0.12*sin(2*PI*ld(0))/(2*PI),0,1)':u='clip(val-4,16,240)':v='clip(val+3,16,240)',eq=saturation=1.08:contrast=1.02",
+      "cool": "lutyuv=y='st(0,clip((val-16)/219,0,1));16+219*clip(ld(0)-0.12*sin(2*PI*ld(0))/(2*PI),0,1)':u='clip(val+5,16,240)':v='clip(val-3,16,240)',eq=saturation=1.02:contrast=1.02",
+      "punchy": "lutyuv=y='st(0,clip((val-16)/219,0,1));16+219*clip(ld(0)-0.3*sin(2*PI*ld(0))/(2*PI),0,1)',eq=saturation=1.14:contrast=1.03",
+      "bw": "lutyuv=y='st(0,clip((val-16)/219,0,1));16+219*clip(ld(0)-0.25*sin(2*PI*ld(0))/(2*PI),0,1)':u=128:v=128",
+      "film": "lutyuv=y='st(0,clip((val-16)/219,0,1));16+219*(0.05+0.9*clip(ld(0)-0.15*sin(2*PI*ld(0))/(2*PI),0,1))':u='clip(val+2,16,240)':v='clip(val-1,16,240)',eq=saturation=0.9,vignette=angle=0.4"
+    }
+  },
   "checks": { "loudness_target": -14.0, "loudness_within": 1.0, "length_frames": 1.0 }
 }

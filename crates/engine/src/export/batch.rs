@@ -290,7 +290,7 @@ fn fingerprint(
         .into_iter()
         .map(|name| file_stamp(&captions.join(name)))
         .collect();
-    let whole = json!({
+    let mut whole = json!({
         "version": VERSION,
         "mode": run.options.mode.name(),
         "settings": run.settings,
@@ -306,6 +306,10 @@ fn fingerprint(
         "audio": file_stamp(&run.audio),
         "captions": [fnv1a(&std::fs::read(captions.join("list.json"))?), drawn.join(";")],
     });
+    // Only a clip that has effects says so, so that the clips exported before there were any are not made again.
+    if !clip.effects.is_empty() {
+        whole["effects"] = json!(clip.effects);
+    }
     Ok(format!("{:016x}", fnv1a(whole.to_string().as_bytes())))
 }
 
@@ -386,6 +390,7 @@ pub fn run(
         // The file's name comes from the clip's words, so it is not logged: the clip's id and the numbers are.
         tracing::info!(
             clip = exported.id,
+            effects = clip.effects.len(),
             mode = options.mode.name(),
             size = size.label(),
             status = ?exported.status,

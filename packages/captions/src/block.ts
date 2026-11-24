@@ -11,6 +11,8 @@ export interface Run {
   colour: string;
   /** Whether the glow of the block applies to this word. */
   glows: boolean;
+  /** Room to leave round the word, as a multiple of its width, for a word that grows (an emphasised one) so that it does not run into its neighbours. */
+  reserve?: number;
 }
 
 /** How the whole block is dressed. */
@@ -74,7 +76,7 @@ function wrap(ctx: Canvas2D, line: Run[], maxWidth: number): Run[][] {
   let width = 0;
   for (const run of line) {
     ctx.font = fontOf(run);
-    const advance = ctx.measureText(run.text).width;
+    const advance = ctx.measureText(run.text).width * (run.reserve ?? 1);
     const gap = current.length ? space(ctx, current[current.length - 1]!) : 0;
     if (current.length && width + gap + advance > maxWidth) {
       lines.push(current);
@@ -107,8 +109,9 @@ export function layout(ctx: Canvas2D, paragraphs: Run[][], look: Look, maxWidth:
         ctx.font = fontOf(run);
         const measured = ctx.measureText(run.text);
         const advance = measured.width + (position < runs.length - 1 ? space(ctx, run) : 0);
-        placed.push({ run, x, index: index++, advance });
-        x += advance;
+        const extra = ((run.reserve ?? 1) - 1) * measured.width;
+        placed.push({ run, x: x + extra / 2, index: index++, advance: advance + extra });
+        x += advance + extra;
         ascent = Math.max(ascent, measured.fontBoundingBoxAscent);
         descent = Math.max(descent, measured.fontBoundingBoxDescent);
       }
@@ -126,11 +129,17 @@ export const inkSize = (laid: Laid): { width: number; height: number } => ({
   height: laid.height + 2 * laid.reach,
 });
 
+/** How one word stands out: it is drawn `scale` times its size about its own middle, and in `colour` when there is one. */
+export interface Emphasis {
+  scale: number;
+  colour: string | null;
+}
+
 /**
  * Draws the block with its middle at (`cx`, `cy`), `scale` times its size. `opacity(i)` is the
- * opacity of the i-th word (0 hides it, but it keeps its place).
+ * opacity of the i-th word (0 hides it, but it keeps its place). `emphasis(i)` makes words stand out.
  */
-export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: number, scale: number, opacity: (index: number) => number): void {
+export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: number, scale: number, opacity: (index: number) => number, emphasis?: (index: number) => Emphasis | null): void {
   const padX = look.box?.padX ?? 0;
   const padY = look.box?.padY ?? 0;
   ctx.save();
@@ -161,7 +170,21 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
         const alpha = opacity(placed.index);
         if (alpha <= 0) continue;
         ctx.font = fontOf(placed.run);
-        paint(placed, left + placed.x, baselines[row]!, alpha);
+        const x = left + placed.x;
+        const stand = emphasis?.(placed.index);
+        if (stand && stand.scale !== 1) {
+          // The word grows about its own middle.
+          const mx = x + ctx.measureText(placed.run.text).width / 2;
+          const my = baselines[row]! - placed.run.size * 0.3;
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.scale(stand.scale, stand.scale);
+          ctx.translate(-mx, -my);
+          paint(placed, x, baselines[row]!, alpha);
+          ctx.restore();
+        } else {
+          paint(placed, x, baselines[row]!, alpha);
+        }
       }
     }
   };
@@ -195,9 +218,10 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
       if (!placed.run.glows) return;
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.shadowColor = placed.run.colour;
+      const colour = emphasis?.(placed.index)?.colour ?? placed.run.colour;
+      ctx.shadowColor = colour;
       ctx.shadowBlur = glow.blur * 2;
-      ctx.fillStyle = placed.run.colour;
+      ctx.fillStyle = colour;
       ctx.fillText(placed.run.text, x, y);
       ctx.fillText(placed.run.text, x, y);
       ctx.restore();
@@ -206,7 +230,7 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
   eachWord((placed, x, y, alpha) => {
     ctx.globalAlpha = alpha;
     stroked(placed, x, y);
-    ctx.fillStyle = placed.run.colour;
+    ctx.fillStyle = emphasis?.(placed.index)?.colour ?? placed.run.colour;
     ctx.fillText(placed.run.text, x, y);
   });
   ctx.restore();

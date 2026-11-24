@@ -1,6 +1,7 @@
 //! The export's numbers, as a data file: how hard each mode's encoder works, and what the check after an export accepts.
 //! `export-settings.json` in `CLIPKIT_HOME` replaces the built-in file as a whole.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Result;
@@ -60,6 +61,80 @@ pub struct Checks {
     pub length_frames: f64,
 }
 
+/// A quick eased zoom: how much (`peak` is added to 1 at full strength), and how long it takes to come in and go out, in seconds.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Zoom {
+    pub peak: f64,
+    pub ease_in: f64,
+    pub ease_out: f64,
+}
+
+/// A slow push-in: how much, and how long it takes to let go after its stretch.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushIn {
+    pub peak: f64,
+    pub release: f64,
+}
+
+/// A shake: how far it moves the picture at full strength (pixels of a 1080 wide frame), how far it turns it (degrees),
+/// and how fast it dies away.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shake {
+    pub pixels: f64,
+    pub degrees: f64,
+    pub decay: f64,
+}
+
+/// A flash: how white it goes, `base` plus `range` times the strength.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flash {
+    pub base: f64,
+    pub range: f64,
+}
+
+/// A whip: how far the picture is zoomed at the middle of it (`zoom_base` plus `zoom_range` times the strength), and the
+/// horizontal blur, as `[up to this share of the whip's speed, blur in pixels of a 1080 wide frame]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Whip {
+    pub zoom_base: f64,
+    pub zoom_range: f64,
+    pub blur: Vec<(f64, f64)>,
+}
+
+/// The progress bar: its height in pixels of a 1080 wide frame, its colour, and how see-through the track behind it is.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bar {
+    pub height: f64,
+    pub colour: String,
+    pub track: f64,
+}
+
+/// The numbers behind the effects (see `clips::Effect`), and the colour looks as ffmpeg filters.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Effects {
+    pub zoom: Zoom,
+    pub push_in: PushIn,
+    pub shake: Shake,
+    pub flash: Flash,
+    pub whip: Whip,
+    pub bar: Bar,
+    pub looks: BTreeMap<String, String>,
+}
+
+/// An export settings file from before there were effects has none of their numbers: it gets the built-in ones.
+fn built_in_effects() -> Effects {
+    let built_in: serde_json::Value =
+        serde_json::from_str(BUILT_IN).expect("the built-in settings read");
+    serde_json::from_value(built_in["effects"].clone()).expect("the built-in effects read")
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -67,6 +142,8 @@ pub struct Settings {
     pub finished: Final,
     pub preview: Preview,
     pub blur: Blur,
+    #[serde(default = "built_in_effects")]
+    pub effects: Effects,
     pub checks: Checks,
 }
 

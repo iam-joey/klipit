@@ -15,6 +15,7 @@
 
 pub mod batch;
 pub mod check;
+mod effects;
 mod encode;
 mod plan;
 mod settings;
@@ -393,6 +394,70 @@ mod tests {
                 "only the finished file is left"
             );
         }
+    }
+
+    #[test]
+    fn every_effect_is_drawn_in_the_one_pass_and_the_render_still_passes_its_checks() {
+        use crate::clips::{Effect, EffectKind::*};
+        let folder = scratch("export-effects");
+        let Some((mut clip, video, sound, captions)) = set_up(&folder) else {
+            return;
+        };
+        // The clip's kept parts: 9.88-10.42, 10.88-12.62 and 14.88-16.12 of a picture that starts at 9.0, so 0 to 3.6 s long.
+        // One effect of each kind, some over a cut (a zoom and a look), and a second look-free stretch for the partial look.
+        for effect in [
+            Effect::new(Zoom, 10.3, 11.3),
+            Effect::new(PushIn, 11.5, 12.5),
+            Effect::new(Shake, 15.0, 15.4),
+            Effect::new(Flash, 10.9, 11.2),
+            Effect::new(Whip, 12.2, 12.6),
+            Effect::new(ProgressBar, 9.88, 16.12),
+            Effect::new(Look, 10.0, 15.0).with("name", json!("film")),
+        ] {
+            clip.add_effect(effect).unwrap();
+        }
+        let picture = probe(&video, 9.0).unwrap();
+        let home = folder.join("home");
+        let mut sizes = Vec::new();
+        for mode in [Mode::Preview, Mode::Final] {
+            let out = folder.join(format!("fx-{}.mp4", mode.name()));
+            let made = render(
+                &home,
+                &Inputs {
+                    clip: &clip,
+                    picture: &picture,
+                    captions: Some(&captions),
+                    sound: &sound,
+                    out: &out,
+                    mode,
+                    size: Size::P720,
+                },
+                &Cancel::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert!(made.report.passed(), "{mode:?}: {:?}", made.report.problems);
+            assert_eq!((made.report.width, made.report.frames), (720, 88));
+            sizes.push(out);
+        }
+        // And without captions, with the progress bar last.
+        let out = folder.join("fx-nocaptions.mp4");
+        let made = render(
+            &home,
+            &Inputs {
+                clip: &clip,
+                picture: &picture,
+                captions: None,
+                sound: &sound,
+                out: &out,
+                mode: Mode::Preview,
+                size: Size::P1080,
+            },
+            &Cancel::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(made.report.passed(), "{:?}", made.report.problems);
     }
 
     #[test]

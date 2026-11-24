@@ -144,6 +144,7 @@ mod tests {
             "Certificate authorities",
             "Caption drawing program",
             "Caption fonts",
+            "Sticker artwork",
             "YuNet",
             "Starter sound",
             "Clipkit's own",
