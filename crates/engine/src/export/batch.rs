@@ -316,6 +316,16 @@ fn fingerprint(
             crate::music::Library::open(run.home).and_then(|library| library.file(&music.track))?;
         whole["music"] = json!([music, file_stamp(&file)]);
     }
+    // The same for a style preset's recipe (the opening, the end card and what the layout needs of it); a logo is told apart by its size and time.
+    if let Some(recipe) = &clip.recipe {
+        whole["recipe"] = json!(recipe);
+        if let Some(name) = &list.endcard {
+            whole["endcard"] = json!(file_stamp(&captions.join(name)));
+        }
+        if let Some(image) = recipe.ending.card.as_ref().and_then(|card| card.image.as_ref()) {
+            whole["logo"] = json!(file_stamp(Path::new(image)));
+        }
+    }
     Ok(format!("{:016x}", fnv1a(whole.to_string().as_bytes())))
 }
 

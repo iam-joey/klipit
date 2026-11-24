@@ -3,6 +3,7 @@
 pub mod adjust;
 pub mod brand;
 pub mod captions;
+pub mod chat;
 pub mod clips;
 pub mod costs;
 pub mod download;
@@ -23,6 +24,7 @@ pub mod paths;
 pub mod picks;
 pub mod problem;
 pub mod process;
+pub mod recipes;
 pub mod results;
 pub mod runner;
 pub mod secrets;

@@ -24,7 +24,7 @@ use super::{ClipFile, CueSource, Cut, CutReason, Hide, SoundCue, Span};
 use crate::problem::{Code, Problem};
 
 /// The colour looks, by name.
-pub const LOOKS: [&str; 5] = ["warm", "cool", "punchy", "bw", "film"];
+pub const LOOKS: [&str; 6] = ["warm", "cool", "punchy", "bw", "film", "dark"];
 
 /// A stretch shorter than this is not worth keeping after a cut, in seconds.
 const SHORTEST_PIECE: f64 = 0.12;
@@ -38,7 +38,7 @@ pub enum EffectKind {
     PushIn,
     /// A short, subtle camera shake for a big moment.
     Shake,
-    /// A white flash.
+    /// A white flash: a fading one, or (`mode` is `cut`) a hard one for a frame or two, as between shots of a montage.
     Flash,
     /// A fast sideways whip with motion blur: a transition between two parts.
     Whip,
@@ -113,7 +113,8 @@ impl EffectKind {
             EffectKind::Shake => &[],
             // "left" or "right": which way the picture is whipped away.
             EffectKind::Whip => &["direction"],
-            EffectKind::Flash => &[],
+            // "fade" (the usual) or "cut"; for a cut, how many frames of white (1 to 4, one when not given).
+            EffectKind::Flash => &["mode", "frames"],
             // A colour such as "#ffe23d" (the style's keyword colour when not given), and how big the word gets (1.25).
             EffectKind::Emphasis => &["colour", "scale"],
             // The name of the emoji (see the stickers folder of the captions), where its middle goes as [x, y] of the
@@ -288,6 +289,22 @@ impl Effect {
             ));
         }
         match self.kind {
+            EffectKind::Flash => {
+                if self
+                    .params
+                    .get("mode")
+                    .is_some_and(|mode| !matches!(mode.as_str(), Some("fade" | "cut")))
+                {
+                    return Some("the mode of a flash is fade or cut".into());
+                }
+                if self.params.get("frames").is_some_and(|frames| {
+                    !frames
+                        .as_u64()
+                        .is_some_and(|frames| (1..=4).contains(&frames))
+                }) {
+                    return Some("the frames of a flash are a whole number from 1 to 4".into());
+                }
+            }
             EffectKind::Whip => {
                 if self
                     .params
@@ -360,13 +377,19 @@ fn sorted(mut effects: Vec<Effect>) -> Vec<Effect> {
 }
 
 impl ClipFile {
-    fn set_effects(&mut self, effects: Vec<Effect>) -> Result<()> {
+    /// The place `/effects` and what it is to say for these effects, in the order the clip keeps them: for an edit that changes it with other places.
+    pub fn effects_place(&self, effects: Vec<Effect>) -> Result<(String, Option<Value>)> {
         let value = if effects.is_empty() {
             None
         } else {
             Some(serde_json::to_value(sorted(effects))?)
         };
-        self.edit(vec![("/effects".into(), value)])
+        Ok(("/effects".into(), value))
+    }
+
+    fn set_effects(&mut self, effects: Vec<Effect>) -> Result<()> {
+        let place = self.effects_place(effects)?;
+        self.edit(vec![place])
     }
 
     /// Puts an effect on the clip, as one edit that can be undone.
@@ -578,6 +601,29 @@ mod tests {
             Code::BadInput
         );
         clip.remove_effect(0).unwrap();
+        assert!(clip.effects.is_empty());
+    }
+
+    #[test]
+    fn a_flash_is_a_fade_or_a_cut_of_one_to_four_frames() {
+        let mut clip = made();
+        let flash = |mode: Option<Value>, frames: Option<Value>| {
+            let mut effect = Effect::new(EffectKind::Flash, 11.0, 11.3);
+            if let Some(mode) = mode {
+                effect = effect.with("mode", mode);
+            }
+            if let Some(frames) = frames {
+                effect = effect.with("frames", frames);
+            }
+            effect
+        };
+        for good in [flash(None, None), flash(Some(json!("fade")), None), flash(Some(json!("cut")), Some(json!(2)))] {
+            clip.add_effect(good).unwrap();
+            clip.undo().unwrap();
+        }
+        for bad in [flash(Some(json!("dissolve")), None), flash(Some(json!("cut")), Some(json!(0))), flash(Some(json!("cut")), Some(json!(9))), flash(Some(json!("cut")), Some(json!(1.5)))] {
+            assert!(clip.add_effect(bad).is_err());
+        }
         assert!(clip.effects.is_empty());
     }
 

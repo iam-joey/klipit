@@ -80,6 +80,15 @@ On screen from the style's `start` (0.12 s) until `until` (4 s). It follows the 
 changes, it moves to the title zone of the new layout. Each line of `hook.lines` is wrapped to the zone; the
 numbers in `hook.highlight` count words over all the lines.
 
+### Style presets (recipes)
+
+A clip file can carry a `recipe` (written by the engine's `clipkit style`), which changes how it is drawn without a new style file:
+`captions.mode` (`word`: the word being said and the `words - 1` before it, swapped at once with each spoken word and never two groups
+together; `phrase`: as before), `captions.words`, `captions.position` (`middle` of the picture, `top`, `bottom` as the layout planned, or `beside` the
+face, with `side` and `offset`; see `src/position.ts`), `title` (`off`, or a `bar` on screen for the whole clip, with the hook or its own text, one
+word in the highlight colour and an optional emoji sticker) and `ending.card.text` (drawn into `endcard.png` beside the caption pictures for the render to
+lay over black). A style may say `mode` itself (`one_word`, `thin_word`, `neon_phrase` do). A clip with no recipe is drawn exactly as before.
+
 ## Fonts
 
 Bundled look-alikes under the SIL Open Font Licence (`fonts/`, licences in `fonts/licences/`): Inter for

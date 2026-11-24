@@ -46,6 +46,9 @@ const privateMusic = (dir, depth = 0) => {
   });
 };
 const leaked = privateMusic(resources);
+const musicList = join(resources, "music/tracks.json");
+const shipped = existsSync(musicList) ? JSON.parse(readFileSync(musicList, "utf8")).tracks : [];
+check("the music beds are in the app, all CC0 and all there", shipped.length >= 5 && shipped.every((track) => /^CC0/.test(track.licence) && existsSync(join(resources, "music", track.file))));
 check("no private test music is in the app", leaked.length === 0, leaked.join(", "));
 
 const out = mkdtempSync(join(tmpdir(), "clipkit-bundle-"));

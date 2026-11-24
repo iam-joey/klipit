@@ -1,0 +1,41 @@
+{
+  "name": "one_word",
+  "aliases": [],
+  "caption": {
+    "font": "Inter Medium",
+    "size": 92,
+    "case": "none",
+    "colour": "#ffffff",
+    "speakerColours": null,
+    "keyword": { "colour": "#ffd23f", "font": "Inter Bold", "size": null, "ownLine": false },
+    "outline": null,
+    "shadow": { "dx": 0, "dy": 3, "blur": 14, "colour": "rgba(0,0,0,0.6)" },
+    "box": null,
+    "glow": null,
+    "lineGap": -6,
+    "words": 2,
+    "chars": 30,
+    "pause": 0.5,
+    "wrap": false,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "mode": "word"
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffd23f",
+    "outline": null,
+    "shadow": { "dx": 0, "dy": 3, "blur": 14, "colour": "rgba(0,0,0,0.6)" },
+    "box": null,
+    "glow": null,
+    "lineGap": 10,
+    "start": 0.12,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

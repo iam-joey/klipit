@@ -4,6 +4,7 @@
     "resources": {
       "resources/tools/": "tools/",
       "resources/captions/": "captions/",
+      "resources/music/": "music/",
       "resources/licenses/": "licenses/",
       "resources/THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
     }

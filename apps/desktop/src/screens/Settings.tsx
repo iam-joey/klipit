@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppInfo, Problem, Settings as SettingsData, Thinking, ThinkingOption } from "../bridge/types";
+import type { AppInfo, ChatModel, Problem, Settings as SettingsData, Thinking, ThinkingOption } from "../bridge/types";
 import { useBridge, useSpeechSources } from "../context";
 import { modelLine } from "../lib/cost";
 import { toProblem } from "../lib/problem";
@@ -92,9 +92,11 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [thinking, setThinking] = useState<Thinking | null>(null);
   const [licences, setLicences] = useState(false);
+  const [chatModels, setChatModels] = useState<ChatModel[]>([]);
 
   useEffect(() => {
     const fail = (thrown: unknown) => setProblem(toProblem(thrown));
+    void bridge.chatModels().then(setChatModels, fail);
     void bridge.appInfo().then(setInfo, fail);
     void bridge.checkThinking(false).then(setThinking, fail);
   }, [bridge]);
@@ -147,6 +149,17 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
             ))}
           </select>
         </Setting>
+        {chatModels.length > 0 ? (
+          <Setting title="Chat editing model" help={chatModels.find((choice) => choice.id === (settings.chat_model ?? chatModels[0].id))?.note}>
+            <select className="field" aria-label="Chat editing model" value={settings.chat_model ?? chatModels[0].id} onChange={(event) => update({ chat_model: event.target.value })}>
+              {chatModels.map((choice) => (
+                <option key={choice.id} value={choice.id} title={choice.note}>
+                  {choice.label}
+                </option>
+              ))}
+            </select>
+          </Setting>
+        ) : null}
         {thinkingChoices.map((option) => (
           <ModelSetting key={option.id} option={option} saved={settings.thinking_models[option.id]} onChange={(model) => update({ thinking_models: { ...settings.thinking_models, [option.id]: model } })} />
         ))}

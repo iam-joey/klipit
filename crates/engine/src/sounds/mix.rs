@@ -404,7 +404,13 @@ pub fn mix(
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let seconds = format!("{:.3}", clip.seconds());
+    // Over an end card the music carries on after the voice, which is over with the clip: the sound is as long as the picture, card included.
+    let tail = if clip.music.is_some() {
+        clip.end_card_seconds()
+    } else {
+        0.0
+    };
+    let seconds = format!("{:.3}", clip.seconds() + tail);
     let (gain, bed) = paths::in_scratch_dir("sounds", |dir| {
         let (voice, sounds_wav, bed_wav, summed) = (
             dir.join("voice.wav"),
@@ -438,7 +444,7 @@ pub fn mix(
             Some(setting) => {
                 let file = music::Library::open(&paths::home())?.file(&setting.track)?;
                 let heard = music::decode(&voice, 0.0, span, 2)?;
-                let (samples, report) = music::make(&file, setting, &heard, clip.seconds())?;
+                let (samples, report) = music::make(&file, setting, &heard, clip.seconds() + tail)?;
                 write_wav(&bed_wav, &samples)?;
                 layers.push(bed_wav);
                 Some(report)
@@ -453,12 +459,33 @@ pub fn mix(
                 args.extend(["-i".to_string(), text(layer)]);
             }
             let inputs: String = (0..layers.len())
-                .map(|index| format!("[{index}:a]"))
+                .map(|index| {
+                    format!(
+                        "[{}]",
+                        if index == 0 && tail > 0.0 {
+                            "v".into()
+                        } else {
+                            format!("{index}:a")
+                        }
+                    )
+                })
                 .collect();
+            // Past the clip the voice is silent: what the source says after its last kept moment is cut off, and the sum runs as long as the bed.
+            let (cut, longest) = if tail > 0.0 {
+                (
+                    format!(
+                        "[0:a]atrim=duration={:.4},asetpts=PTS-STARTPTS[v];",
+                        clip.seconds()
+                    ),
+                    "longest",
+                )
+            } else {
+                (String::new(), "first")
+            };
             args.extend([
                 "-filter_complex".to_string(),
                 format!(
-                    "{inputs}amix=inputs={}:duration=first:normalize=0[sum]",
+                    "{cut}{inputs}amix=inputs={}:duration={longest}:normalize=0[sum]",
                     layers.len()
                 ),
                 "-map".to_string(),
@@ -851,6 +878,43 @@ mod tests {
             .unwrap_err(),
         );
         assert!(problem.message.contains("no-such-track"));
+    }
+
+    #[test]
+    fn over_an_end_card_the_music_plays_on_alone_and_fades_out_while_the_voice_ends_with_the_clip() {
+        let folder = scratch("sounds-music-card");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        let bed = folder.join("bed.wav");
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=110:duration=6", "-ar", "48000", &text(&bed)]).unwrap();
+        let (mut clip, library) = (clip(), Library::starter().unwrap());
+        clip.sounds.on = false;
+        clip.parts[0].start = 1.0;
+        let mut music = crate::clips::Music::new(bed.to_string_lossy());
+        music.fade_out_ms = 1500;
+        clip.set_music(music).unwrap();
+        let mut recipe: crate::clips::Recipe = serde_json::from_value(serde_json::json!({"name": "x", "ending": {"card": {"seconds": 2.0, "text": "@me"}}})).unwrap();
+        recipe.ending.card.as_mut().unwrap().fade_in = 0.0;
+        let without = mix_for_export(&clip, &library, &source, &folder.join("plain.wav"), &Censor::none()).unwrap();
+        clip.recipe = Some(recipe);
+        let out = folder.join("card.wav");
+        let mixed = mix_for_export(&clip, &library, &source, &out, &Censor::none()).unwrap();
+        // 9 s of clip and a 2 s card: the sound is 11 s, as long as the picture.
+        let samples = samples_of(&out);
+        assert!((samples.len() as f64 / 48000.0 - 11.0).abs() < 0.01, "{}", samples.len());
+        let power = |from: f64, to: f64| {
+            let part = &samples[(from * 48000.0) as usize..(to * 48000.0) as usize];
+            part.iter().map(|s| (f64::from(*s) / 32768.0).powi(2)).sum::<f64>() / part.len() as f64
+        };
+        // The 220 Hz voice is over at 9 s: the card has music (110 Hz) alone, and it fades out to nothing at the very end.
+        assert!(power(9.2, 9.8) > 1e-5, "music over the card");
+        assert!(power(10.95, 11.0) < power(9.2, 9.8) * 0.05, "faded out");
+        assert!(mixed.bed.is_some() && without.bed.is_some());
+        // Without a card nothing changes: 9 s.
+        clip.recipe = None;
+        mix_for_export(&clip, &library, &source, &folder.join("nocard.wav"), &Censor::none()).unwrap();
+        assert!((samples_of(&folder.join("nocard.wav")).len() as f64 / 48000.0 - 9.0).abs() < 0.01);
     }
 
     #[test]

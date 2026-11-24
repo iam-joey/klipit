@@ -209,6 +209,9 @@ fn extras_fault(clip: &ClipFile) -> Option<String> {
     {
         return Some(format!("an effect is not right: {reason}"));
     }
+    if let Some(reason) = clip.recipe.as_ref().and_then(super::Recipe::fault) {
+        return Some(format!("its style settings are not right: {reason}"));
+    }
     if clip
         .sounds
         .cues

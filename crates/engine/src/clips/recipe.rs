@@ -1,0 +1,322 @@
+//! A recipe on a clip: what a style preset put on it. The preset (`recipes`) is the data file a person can change; this is what
+//! the clip file keeps of it, so that the clip is drawn the same later and the same on another Mac.
+//!
+//! * `captions`: how many words are on screen and whether they move on with each spoken word, and where they sit (the middle of the picture,
+//!   the top, beside the face), which the captions library works out from the clip's layout;
+//! * `title`: the caption style's own title, none, or a bar for the whole clip with one word in colour and perhaps an emoji;
+//! * `opening`: how the picture comes in (the vertical open, a scale-up, a fade up from black);
+//! * `ending`: a fade to black, and an end card (a handle or a logo on black, 1 to 2.4 s).
+//! * `music`: what the preset suggested for the music bed (kept as given); the clip's own `music` is the bed.
+//!
+//! A clip with no recipe is drawn exactly as it always was.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{is_colour, ClipFile};
+
+fn plain<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionMode {
+    /// A group of words appears and holds until it has been said.
+    Phrase,
+    /// What is on screen moves on with each spoken word.
+    Word,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Position {
+    /// Where the layout planned them: under the picture.
+    Bottom,
+    Middle,
+    Top,
+    /// Beside the face: at one side of the picture.
+    Beside,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// How the captions of the clip differ from what the caption style says. What is not given is the style's own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptionPlan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<CaptionMode>,
+    /// The most words on screen at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<Position>,
+    /// Which side of the picture `beside` is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<Side>,
+    /// Moves `middle` up (negative) or down by this share of the picture's height.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub offset: f64,
+}
+
+/// What the clip's title is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Title {
+    /// No title.
+    Off,
+    /// A bar for the whole clip: the clip's hook (or `text`), one word in the highlight colour, and perhaps an emoji (a sticker's name).
+    Bar {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        emoji: Option<String>,
+        /// Which words are in colour, counted from 0: the hook's own when not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        highlight: Option<Vec<usize>>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpeningKind {
+    /// A band in the middle of the picture grows up and down to its full height; the picture stays as it is and is uncovered.
+    VerticalOpen,
+    /// The whole picture grows from a small box in the middle.
+    ScaleUp,
+    /// The whole video comes up from black.
+    FadeUp,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ease {
+    #[default]
+    Linear,
+    /// Fast at first, slowing as it arrives.
+    Out,
+}
+
+fn whole() -> f64 {
+    1.0
+}
+
+fn first_frame() -> f64 {
+    0.033
+}
+
+fn is_whole(value: &f64) -> bool {
+    *value == 1.0
+}
+
+/// How the picture comes in at the start of the clip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Opening {
+    pub kind: OpeningKind,
+    /// How long it takes, in seconds.
+    pub seconds: f64,
+    /// How tall it is when it starts, as a share of its full height (a band of 0.03, or a box of 0.3).
+    #[serde(default = "whole", skip_serializing_if = "is_whole")]
+    pub start_height: f64,
+    /// And how wide.
+    #[serde(default = "whole", skip_serializing_if = "is_whole")]
+    pub start_width: f64,
+    /// Seconds of black before it starts (a frame of it, usually).
+    #[serde(default = "first_frame")]
+    pub lead: f64,
+    #[serde(default, skip_serializing_if = "plain")]
+    pub ease: Ease,
+}
+
+fn fade_in() -> f64 {
+    0.333
+}
+
+/// A card on black after the last line of the clip: a handle (text) or a logo (a picture file), or nothing (a hard cut to black).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndCard {
+    /// How long it is held, in seconds.
+    pub seconds: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The full path of a picture (PNG, JPEG or WebP) for the middle of the card. Wins over `text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// The colour of the text, white when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<String>,
+    /// The card cuts in at once and its content fades in over this long; 0 for a static card.
+    #[serde(default = "fade_in")]
+    pub fade_in: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ending {
+    /// The clip fades to black over this long at its end, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_out: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<EndCard>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    /// The preset it came from.
+    pub name: String,
+    #[serde(default)]
+    pub captions: CaptionPlan,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<Title>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening: Option<Opening>,
+    #[serde(default, skip_serializing_if = "plain_ending")]
+    pub ending: Ending,
+    /// The music bed the preset suggested (a track or family and a level), kept as it was given; the bed itself is the clip's `music`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<Value>,
+}
+
+fn plain_ending(ending: &Ending) -> bool {
+    ending.fade_out.is_none() && ending.card.is_none()
+}
+
+/// The picture files an end card may show.
+const PICTURE_TYPES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
+impl ClipFile {
+    /// How long the end card the clip's style gives it runs, in seconds; 0 for a clip with no card.
+    pub fn end_card_seconds(&self) -> f64 {
+        self.recipe.as_ref().and_then(|recipe| recipe.ending.card.as_ref()).map_or(0.0, |card| card.seconds)
+    }
+}
+
+impl EndCard {
+    /// Whether the card has anything on it.
+    pub fn has_content(&self) -> bool {
+        self.text.is_some() || self.image.is_some()
+    }
+}
+
+impl Recipe {
+    /// What is wrong with the recipe, as the end of "the style settings are not right: ...".
+    pub(super) fn fault(&self) -> Option<String> {
+        if self.name.trim().is_empty() {
+            return Some("a recipe has no name".into());
+        }
+        if self.captions.words.is_some_and(|words| !(1..=8).contains(&words)) {
+            return Some("the number of caption words is not from 1 to 8".into());
+        }
+        if !(-0.5..=0.5).contains(&self.captions.offset) {
+            return Some("the caption offset is not from -0.5 to 0.5".into());
+        }
+        if let Some(Title::Bar { text, emoji, .. }) = &self.title {
+            if text.as_ref().is_some_and(|text| text.trim().is_empty()) {
+                return Some("the title bar has an empty text".into());
+            }
+            let letters = |name: &str| {
+                !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            };
+            if emoji.as_ref().is_some_and(|name| !letters(name)) {
+                return Some("the emoji of the title bar is not the name of a sticker".into());
+            }
+        }
+        if let Some(opening) = &self.opening {
+            let share = |value: f64| value > 0.0 && value <= 1.0;
+            if !(0.1..=5.0).contains(&opening.seconds)
+                || !share(opening.start_height)
+                || !share(opening.start_width)
+                || !(0.0..=1.0).contains(&opening.lead)
+            {
+                return Some("the opening has a length or a start size that cannot be drawn".into());
+            }
+        }
+        if self
+            .ending
+            .fade_out
+            .is_some_and(|seconds| !(0.05..=3.0).contains(&seconds))
+        {
+            return Some("the fade out is not from 0.05 to 3 seconds".into());
+        }
+        if let Some(card) = &self.ending.card {
+            if !(0.1..=6.0).contains(&card.seconds) || !(0.0..=1.5).contains(&card.fade_in) {
+                return Some("the end card is not from 0.1 to 6 seconds long, or fades in for too long".into());
+            }
+            if card.text.as_ref().is_some_and(|text| text.trim().is_empty() || text.chars().count() > 80) {
+                return Some("the text of the end card is empty or longer than 80 characters".into());
+            }
+            if card.colour.as_ref().is_some_and(|colour| !is_colour(colour)) {
+                return Some("the colour of the end card is not a colour such as #ffffff".into());
+            }
+            if let Some(image) = &card.image {
+                let known = std::path::Path::new(image)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| PICTURE_TYPES.contains(&extension.to_lowercase().as_str()));
+                if !std::path::Path::new(image).is_absolute() || !known {
+                    return Some("the logo of the end card is not the full path of a PNG, JPEG or WebP file".into());
+                }
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn recipe(value: Value) -> Recipe {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn a_recipe_is_written_short_and_read_back() {
+        let one = recipe(json!({
+            "name": "podcast_punch",
+            "captions": {"mode": "word", "words": 2, "position": "middle"},
+            "title": {"mode": "bar", "emoji": "skull"},
+            "opening": {"kind": "vertical_open", "seconds": 1.766, "start_height": 0.033},
+            "ending": {"card": {"seconds": 1.85, "text": "@clipkit"}}
+        }));
+        assert_eq!(one.captions.mode, Some(CaptionMode::Word));
+        assert_eq!(one.opening.as_ref().unwrap().lead, 0.033);
+        assert_eq!(one.ending.card.as_ref().unwrap().fade_in, 0.333);
+        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&one).unwrap()).unwrap(), one);
+        assert_eq!(one.fault(), None);
+        // What is not given is not written.
+        assert_eq!(
+            serde_json::to_value(recipe(json!({"name": "x"}))).unwrap(),
+            json!({"name": "x", "captions": {}})
+        );
+        // A setting it does not know is refused.
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "colour": 1})).is_err());
+    }
+
+    #[test]
+    fn a_recipe_that_cannot_be_drawn_is_named() {
+        let fault = |value: Value| recipe(json!({"name": "x"}).as_object().unwrap().iter().chain(value.as_object().unwrap()).map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into()).fault();
+        assert!(fault(json!({"captions": {"words": 20}})).unwrap().contains("caption words"));
+        assert!(fault(json!({"opening": {"kind": "scale_up", "seconds": 0.0}})).unwrap().contains("opening"));
+        assert!(fault(json!({"ending": {"fade_out": 9.0}})).unwrap().contains("fade out"));
+        assert!(fault(json!({"ending": {"card": {"seconds": 99.0}}})).unwrap().contains("end card"));
+        assert!(fault(json!({"ending": {"card": {"seconds": 1.0, "image": "relative.png"}}})).unwrap().contains("logo"));
+        assert!(fault(json!({"ending": {"card": {"seconds": 1.0, "image": "/a/b.exe"}}})).unwrap().contains("logo"));
+        assert!(fault(json!({"ending": {"card": {"seconds": 1.0, "colour": "red"}}})).unwrap().contains("colour"));
+        assert!(fault(json!({"title": {"mode": "bar", "emoji": "../x"}})).unwrap().contains("sticker"));
+        assert_eq!(fault(json!({"ending": {"card": {"seconds": 1.0, "image": "/a/b.PNG"}}})), None);
+    }
+}

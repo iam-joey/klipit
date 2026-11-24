@@ -49,6 +49,15 @@ pub struct Blur {
     pub radius: u32,
 }
 
+/// The darkened copy of the picture behind a picture that does not fill the frame (`full_frame_on_dark`): how much of the light it keeps,
+/// and how much of the colour, as shares from 0 to 1.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DarkCopy {
+    pub light: f64,
+    pub colour: f64,
+}
+
 /// What the check after an export accepts.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,11 +137,21 @@ pub struct Effects {
     pub looks: BTreeMap<String, String>,
 }
 
-/// An export settings file from before there were effects has none of their numbers: it gets the built-in ones.
-fn built_in_effects() -> Effects {
+/// The built-in settings, as one part of them is read.
+fn built_in<T: serde::de::DeserializeOwned>(part: &str) -> T {
     let built_in: serde_json::Value =
         serde_json::from_str(BUILT_IN).expect("the built-in settings read");
-    serde_json::from_value(built_in["effects"].clone()).expect("the built-in effects read")
+    serde_json::from_value(built_in[part].clone()).expect("the built-in settings read")
+}
+
+/// An export settings file from before there were effects has none of their numbers: it gets the built-in ones.
+fn built_in_effects() -> Effects {
+    built_in("effects")
+}
+
+/// And one from before the darkened copy has none of its numbers.
+fn built_in_dark_copy() -> DarkCopy {
+    built_in("dark_copy")
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -142,6 +161,8 @@ pub struct Settings {
     pub finished: Final,
     pub preview: Preview,
     pub blur: Blur,
+    #[serde(default = "built_in_dark_copy")]
+    pub dark_copy: DarkCopy,
     #[serde(default = "built_in_effects")]
     pub effects: Effects,
     pub checks: Checks,
@@ -149,7 +170,12 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(home: &Path) -> Result<Self> {
-        paths::setting(home, FILE, BUILT_IN)
+        let mut settings: Self = paths::setting(home, FILE, BUILT_IN)?;
+        // A file of one's own from before a look was added does not have it: the look is the built-in one.
+        for (name, filters) in built_in_effects().looks {
+            settings.effects.looks.entry(name).or_insert(filters);
+        }
+        Ok(settings)
     }
 
     /// The scaler's method (ffmpeg's `flags`) for a mode.

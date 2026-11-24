@@ -13,11 +13,12 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::effects;
+use super::reveal;
 use super::settings::Settings;
 use super::size::Size;
 use super::source::{frame_spans, total_frames, Colour, FrameSpan, Picture};
 use super::Mode;
-use crate::clips::{ClipFile, Part, Rect, Zoom};
+use crate::clips::{ClipFile, Opening, OpeningKind, Part, Rect, Zoom};
 use crate::intake::media::guard_inputs;
 use crate::layouts::kinds::speaker_focus::zoomed;
 use crate::layouts::slot::Area;
@@ -32,6 +33,7 @@ const SPEAKER_FOCUS: &str = "speaker_focus";
 const FACECAM_ABOVE_GAMEPLAY: &str = "facecam_above_gameplay";
 const FULL_FRAME_ON_BLUR: &str = "full_frame_on_blur";
 const BAND_ON_BLACK: &str = "band_on_black";
+const FULL_FRAME_ON_DARK: &str = "full_frame_on_dark";
 
 /// One stretch of the picture that is drawn one way.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,14 +53,19 @@ pub struct Plan {
     /// The text of the list that gives the caption pictures their times, when there are captions. It is to be written to
     /// the file [`Wanted::listing_path`] names before ffmpeg runs.
     pub listing: Option<String>,
-    /// How many frames the finished clip has.
+    /// How many frames the finished clip has, with its end card.
     pub frames: i64,
+    /// How long the end card is, in seconds: the finished video is that much longer than the clip.
+    pub extra_seconds: f64,
 }
 
 /// What the caption program wrote for one clip: when each picture is on screen.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct CaptionList {
     pub frames: Vec<CaptionFrame>,
+    /// The picture of the end card's text, when the clip has one: a transparent 1080 x 1920 picture in the same folder.
+    #[serde(default)]
+    pub endcard: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
@@ -313,6 +320,26 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             ));
             graph.push(format!("[bg{n}][fg{n}]overlay={x}:{y},setsar=1[s{n}]"));
         }
+        FULL_FRAME_ON_DARK => {
+            // The picture whole in the middle, and a copy of it that fills the frame, darkened and not blurred, above and below.
+            let shown = crop_of(part, clip, "picture")?;
+            let (x, y, w, h) = placement(clip, layout, "picture", size)?;
+            let dark = &settings.dark_copy;
+            graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
+            graph.push(format!(
+                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,lutyuv=y='16+(val-16)*{:.3}':u='128+(val-128)*{:.3}':v='128+(val-128)*{:.3}'[bg{n}]",
+                size.width(),
+                size.height(),
+                dark.light,
+                dark.colour,
+                dark.colour
+            ));
+            graph.push(format!(
+                "[b{n}]{},scale={w}:{h}:flags={resize}[fg{n}]",
+                crop_filter(pixels(shown, scale, picture))
+            ));
+            graph.push(format!("[bg{n}][fg{n}]overlay={x}:{y},setsar=1[s{n}]"));
+        }
         other => return Err(bad_layout(clip, other).into()),
     }
     Ok(graph)
@@ -458,7 +485,15 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         .map(|span| span.first + span.count)
         .max()
         .unwrap_or(0);
-    let frames = total_frames(&spans);
+    let clip_frames = total_frames(&spans);
+    let fps_text = picture.fps_text();
+    let canvas = reveal::Canvas {
+        size: wanted.size,
+        fps,
+        fps_text: &fps_text,
+    };
+    let (opening, tail, card_image) = finishing(wanted, canvas, clip_frames as f64 / fps)?;
+    let frames = clip_frames + tail.as_ref().map_or(0, reveal::Tail::card_frames);
     let seconds = frames as f64 / fps;
 
     let count = shown.len();
@@ -516,13 +551,17 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         &settings.effects,
         matrix(&picture.colour),
     );
-    // The progress bar goes over the captions, so it comes last.
-    let finished = if fx.bar.is_some() { "plain" } else { "vout" };
-    let joined_into = if wanted.captions.is_some() {
+    // The progress bar goes over the captions, so it comes last of the picture's own; the fades and the end card go over all of it.
+    let last = if tail.is_some() { "comp" } else { "vout" };
+    let finished = if fx.bar.is_some() { "plain" } else { last };
+    let opened = if wanted.captions.is_some() {
         "base"
     } else {
         finished
     };
+    // An opening that uncovers the picture works on the picture before the captions are laid over it.
+    let opens = opening.as_ref().and_then(|(open, area)| reveal::opening(open, *area, canvas, "raw", opened));
+    let joined_into = if opens.is_some() { "raw" } else { opened };
     let join = if count == 1 {
         String::new()
     } else {
@@ -537,6 +576,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         "{joined}{join}{stand_ins}fps={},format=yuv420p{effects_chain}[{joined_into}]",
         picture.fps_text()
     ));
+    graph.extend(opens.into_iter().flatten());
     let mut listing = None;
     if let Some((folder, list)) = wanted.captions {
         // The pictures are 1080 x 1920. For another size they are scaled with their colours weighted by their opacity, so that the edge of a
@@ -555,7 +595,12 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     if let Some(bar) = &fx.bar {
         graph.push(format!("[{finished}]{}[track]", bar.track));
         graph.push(bar.source.clone());
-        graph.push(format!("[track][bar]{},format=yuv420p[vout]", bar.overlay));
+        graph.push(format!("[track][bar]{},format=yuv420p[{last}]", bar.overlay));
+    }
+    // The inputs are the picture, the captions when there are any, and the sound; the end card's picture comes after them.
+    let card_input = if listing.is_some() { 3 } else { 2 };
+    if let Some(tail) = &tail {
+        graph.extend(reveal::finish(tail, canvas, "comp", "vout", card_image.as_ref().map(|_| card_input), matrix(&picture.colour)));
     }
 
     let mut args: Vec<String> = [
@@ -590,6 +635,19 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         ]);
     }
     args.extend(["-i".into(), wanted.sound.display().to_string()]);
+    if let (Some(image), Some(tail)) = (&card_image, &tail) {
+        // A still, repeated for as long as the card is on.
+        args.extend([
+            "-loop".into(),
+            "1".into(),
+            "-framerate".into(),
+            fps_text.clone(),
+            "-t".into(),
+            format!("{:.3}", tail.card_frames() as f64 / fps + 1.0),
+            "-i".into(),
+            image.display().to_string(),
+        ]);
+    }
     // The picture and the sound came from a download: they may open files, and nothing on the network.
     args = guard_inputs(&args);
     args.extend(["-filter_complex".into(), graph.join(";")]);
@@ -600,6 +658,10 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         format!("{}:a", if listing.is_some() { 2 } else { 1 }),
     ]);
     args.extend(encoder_args(wanted, settings));
+    // The sound is as long as the clip: after it the end card is silent.
+    if tail.as_ref().is_some_and(|tail| tail.card_frames() > 0) {
+        args.extend(["-af".into(), "apad".into()]);
+    }
     args.extend([
         "-t".into(),
         format!("{seconds:.6}"),
@@ -613,7 +675,78 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         args,
         listing,
         frames,
+        extra_seconds: tail.as_ref().map_or(0.0, |tail| tail.card_frames() as f64 / fps),
     })
+}
+
+/// The opening and the ending the clip's recipe asks for: the opening with the picture's rectangle it is on, the tail (fades and card), and
+/// the picture file the card shows (a logo, or the handle the captions drew).
+#[allow(clippy::type_complexity)]
+fn finishing(
+    wanted: &Wanted,
+    canvas: reveal::Canvas,
+    seconds: f64,
+) -> Result<(Option<(Opening, reveal::Area)>, Option<reveal::Tail>, Option<std::path::PathBuf>)> {
+    let clip = wanted.clip;
+    let Some(recipe) = &clip.recipe else {
+        return Ok((None, None, None));
+    };
+    let opening = recipe.opening.clone().map(|open| (open, reveal_area(clip, wanted.size)));
+    let fade_up = recipe
+        .opening
+        .as_ref()
+        .filter(|open| open.kind == OpeningKind::FadeUp)
+        .map(|open| open.seconds);
+    let mut image = None;
+    let card = match &recipe.ending.card {
+        None => None,
+        Some(card) => {
+            let content = match (&card.image, &card.text) {
+                (Some(path), _) => {
+                    let path = std::path::PathBuf::from(path);
+                    if !path.is_file() {
+                        return Err(Problem::new(
+                            Code::BadInput,
+                            format!("The logo for the end card of {} is not there: {}.", clip.id, path.display()),
+                        )
+                        .fix("Pick the logo again.")
+                        .about(clip.id.clone())
+                        .into());
+                    }
+                    Some(reveal::Content::Logo(path))
+                }
+                (None, Some(_)) => {
+                    let named = wanted.captions.and_then(|(folder, list)| list.endcard.as_ref().map(|name| folder.join(name)));
+                    let path = named.filter(|path| path.is_file()).ok_or_else(|| {
+                        Problem::new(Code::NoCaptions, format!("The end card of {} has text that has not been drawn.", clip.id))
+                            .fix("Draw the captions again.")
+                            .about(clip.id.clone())
+                    })?;
+                    Some(reveal::Content::Text(path))
+                }
+                (None, None) => None,
+            };
+            image = match &content {
+                Some(reveal::Content::Logo(path) | reveal::Content::Text(path)) => Some(path.clone()),
+                None => None,
+            };
+            Some((card, content))
+        }
+    };
+    let tail = reveal::tail(fade_up, recipe.ending.fade_out, card, seconds, canvas);
+    Ok((opening, tail, image))
+}
+
+/// The rectangle of the frame an opening uncovers: the picture, when it sits on black in the middle of the frame; else the whole frame.
+fn reveal_area(clip: &ClipFile, size: Size) -> reveal::Area {
+    let whole = (0, 0, size.width(), size.height());
+    let Some(part) = clip.parts.get(part_at(&clip.parts, clip.kept[0].start)) else {
+        return whole;
+    };
+    match part.layout.as_str() {
+        BAND_ON_BLACK => placement(clip, BAND_ON_BLACK, "picture", size).unwrap_or(whole),
+        _ => whole,
+    }
 }
 
 /// An ffconcat list that shows each caption picture for its time.
@@ -893,6 +1026,7 @@ mod tests {
                     file: "0000.png".into(),
                 },
             ],
+            endcard: None,
         };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c/it's"), &list));
@@ -914,6 +1048,85 @@ mod tests {
         assert_eq!(listing, "ffconcat version 1.0\nfile '/c/it'\\''s/blank.png'\nduration 0.500000\nfile '/c/it'\\''s/0000.png'\nduration 0.750000\nfile '/c/it'\\''s/0000.png'\n");
     }
 
+    fn with_recipe(json: serde_json::Value) -> ClipFile {
+        let mut clip = planned();
+        clip.recipe = Some(serde_json::from_value(json).unwrap());
+        clip
+    }
+
+    #[test]
+    fn a_clip_without_a_recipe_has_the_same_graph_as_ever_and_one_with_an_opening_changes_only_the_picture_before_the_captions() {
+        let picture = picture();
+        let plain = build(&wanted(&planned(), &picture, Mode::Final), &settings()).unwrap();
+        assert!(!graph_of(&plain).contains("color=c=black") && plain.extra_seconds == 0.0);
+        let clip = with_recipe(json!({"name": "x", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}));
+        let list = CaptionList {
+            frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "blank.png".into() }],
+            endcard: None,
+        };
+        let mut job = wanted(&clip, &picture, Mode::Final);
+        job.captions = Some((Path::new("/c"), &list));
+        let plan = build(&job, &settings()).unwrap();
+        let graph = graph_of(&plan);
+        // The picture is joined into `raw`, uncovered into `base`, and the captions go over that.
+        assert!(graph.contains("[raw]"), "{graph}");
+        assert!(graph.contains("[base][cap]overlay=0:0"), "{graph}");
+        assert!(graph.contains("overlay=x='0':y='"), "{graph}");
+        // The length is the clip's: an opening adds no frames.
+        assert_eq!((plan.frames, plan.extra_seconds), (88, 0.0));
+    }
+
+    #[test]
+    fn an_end_card_adds_frames_and_a_picture_input_after_the_sound_and_pads_the_sound() {
+        let picture = picture();
+        let clip = with_recipe(json!({"name": "x", "ending": {"fade_out": 0.3, "card": {"seconds": 2.0, "text": "@me"}}}));
+        let list = CaptionList {
+            frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "blank.png".into() }],
+            endcard: Some("endcard.png".into()),
+        };
+        let folder = crate::process::scratch("plan-endcard");
+        std::fs::write(folder.join("endcard.png"), b"x").unwrap();
+        let mut job = wanted(&clip, &picture, Mode::Final);
+        job.captions = Some((&folder, &list));
+        let plan = build(&job, &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert_eq!((plan.frames, plan.extra_seconds), (88 + 50, 2.0));
+        // Inputs: 0 the picture, 1 the captions, 2 the sound, 3 the card.
+        assert!(graph.contains("[3:v]fps=25/1,format=rgba,"), "{graph}");
+        assert!(graph.contains("[comp]fade=t=out:st=3.2200:d=0.3000:color=black"), "{graph}");
+        assert!(graph.contains("concat=n=2:v=1:a=0[vout]"), "{graph}");
+        let at = plan.args.iter().position(|arg| arg == "-loop").unwrap();
+        assert_eq!(plan.args[at + 1..at + 3], ["1", "-framerate"]);
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-af" && pair[1] == "apad"));
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-map" && pair[1] == "2:a"));
+        // The total is the clip and its card.
+        let total = plan.args.windows(2).find(|pair| pair[0] == "-t").map(|pair| pair[1].clone());
+        assert!(plan.args.iter().any(|arg| arg == "5.520000"), "{total:?} {:?}", plan.args);
+        // Text that was never drawn is a plain problem, and so is a logo that is not there.
+        let mut undrawn = wanted(&clip, &picture, Mode::Final);
+        let without = CaptionList { frames: list.frames.clone(), endcard: None };
+        undrawn.captions = Some((&folder, &without));
+        assert_eq!(Problem::of(&build(&undrawn, &settings()).unwrap_err()).code, Code::NoCaptions);
+        let logo = with_recipe(json!({"name": "x", "ending": {"card": {"seconds": 1.0, "image": "/nowhere/logo.png"}}}));
+        assert_eq!(Problem::of(&build(&wanted(&logo, &picture, Mode::Final), &settings()).unwrap_err()).code, Code::BadInput);
+    }
+
+    #[test]
+    fn the_darkened_copy_layout_draws_the_picture_over_a_dimmed_unblurred_copy() {
+        let mut clip = planned();
+        clip.parts[0].layout = FULL_FRAME_ON_DARK.into();
+        clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
+        clip.layout_settings.insert(
+            FULL_FRAME_ON_DARK.into(),
+            serde_json::from_value(json!({"placement": {"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}}})).unwrap(),
+        );
+        let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(graph.contains("lutyuv=y='16+(val-16)*0.220'"), "{graph}");
+        assert!(!graph.contains("boxblur"), "{graph}");
+        assert!(graph.contains("overlay=0:656"), "{graph}");
+    }
+
     #[test]
     fn a_picture_name_with_a_line_break_cannot_add_a_line_to_the_concat_list() {
         let (clip, picture) = (planned(), picture());
@@ -923,6 +1136,7 @@ mod tests {
                 end: 0.5,
                 file: "x.png'\nfile '/etc/passwd".into(),
             }],
+            endcard: None,
         };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &list));
@@ -933,6 +1147,7 @@ mod tests {
                 end: 0.5,
                 file: "x.png".into(),
             }],
+            endcard: None,
         };
         job.captions = Some((Path::new("/c\nfile '/etc/passwd"), &fine));
         assert!(build(&job, &settings()).is_err());
@@ -1053,6 +1268,7 @@ mod tests {
                 end: 1.0,
                 file: "0000.png".into(),
             }],
+            endcard: None,
         };
         let pic = picture();
         let mut job = wanted(&clip, &pic, Mode::Preview);
