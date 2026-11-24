@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::{
     age_restricted, blocked, download_failed, gone, link_key, media, no_internet, not_a_video,
-    private, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo,
+    private, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo, Want,
 };
 use crate::problem::{Code, Problem};
 use crate::process::{is_stall, run, run_watched, stall, Output};
@@ -87,12 +87,12 @@ impl Downloader for YtDlp {
         &self,
         url: &str,
         (start, end): (f64, f64),
-        max_height: u32,
+        want: Want,
         dest: &Path,
         cancel: &AtomicBool,
         on_progress: &mut dyn FnMut(Progress),
     ) -> Result<()> {
-        let format = section_format(max_height);
+        let format = section_format(want);
         retrying_stalls(STALL_TRIES, url, || {
             // A try that was cut off leaves its part behind, and it would be taken for the one asked for now.
             let _ = std::fs::remove_file(dest);
@@ -143,16 +143,32 @@ impl Downloader for YtDlp {
     }
 }
 
-/// What to download for a picture no taller than `max_height`: the common H.264 where there is a choice, which every Mac plays
-/// and decodes fast. Sites have no H.264 above 1080, so for a taller picture asking for it would quietly give 1080: the best
-/// picture within the height is taken in whatever codec it comes.
-fn section_format(max_height: u32) -> String {
+/// What to download for a picture as tall as `want` says: the common H.264 where there is a choice, which every Mac plays and
+/// decodes fast. Sites have no H.264 above 1080, so for a taller picture asking for it would quietly give 1080: the best
+/// picture within the height is taken in whatever codec it comes. With a floor, a picture at least that tall comes first, in
+/// any codec (a wide movie's tall enough picture is not H.264); when the site has none that tall, the best there is.
+fn section_format(want: Want) -> String {
+    let Want {
+        max_height,
+        min_height,
+    } = want;
     let h264 = if max_height > 1080 {
         ""
     } else {
         "[vcodec^=avc1]"
     };
-    format!("bv*[height<={max_height}]{h264}+ba[ext=m4a]/bv*[height<={max_height}]+ba/b[height<={max_height}]/b")
+    let within = format!("[height<={max_height}]");
+    let floor = if min_height > 0 {
+        format!("[height>={min_height}]")
+    } else {
+        String::new()
+    };
+    let best_within = if floor.is_empty() {
+        String::new()
+    } else {
+        format!("bv*{within}+ba/")
+    };
+    format!("bv*{within}{floor}{h264}+ba[ext=m4a]/bv*{within}{floor}+ba/{best_within}b{within}/b")
 }
 
 /// Runs one download, reporting progress. `configure` adds what to fetch and
@@ -938,12 +954,32 @@ mod tests {
     #[test]
     fn a_picture_taller_than_1080_is_not_asked_for_in_h264() {
         assert_eq!(
-            section_format(1080),
+            section_format(Want::up_to(1080)),
             "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b"
         );
         assert_eq!(
-            section_format(2160),
+            section_format(Want::up_to(2160)),
             "bv*[height<=2160]+ba[ext=m4a]/bv*[height<=2160]+ba/b[height<=2160]/b"
+        );
+    }
+
+    #[test]
+    fn a_floor_asks_for_a_tall_enough_picture_first_and_the_best_there_is_after() {
+        // A wide movie: the 1080 tier is 1920 x 804 in H.264, the tall enough 1072 one comes only in VP9.
+        let want = Want {
+            max_height: 1094,
+            min_height: 1026,
+        };
+        assert_eq!(
+            section_format(want),
+            "bv*[height<=1094][height>=1026]+ba[ext=m4a]/bv*[height<=1094][height>=1026]+ba/bv*[height<=1094]+ba/b[height<=1094]/b"
+        );
+        let small = Want {
+            max_height: 1080,
+            min_height: 1026,
+        };
+        assert!(
+            section_format(small).starts_with("bv*[height<=1080][height>=1026][vcodec^=avc1]+ba")
         );
     }
     use crate::problem::Code;
@@ -1221,7 +1257,7 @@ mod tests {
                 .section(
                     &address,
                     (0.0, 5.0),
-                    360,
+                    Want::up_to(360),
                     &dir.join("part.mp4"),
                     &AtomicBool::new(false),
                     &mut |_| {},

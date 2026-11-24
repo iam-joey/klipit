@@ -1296,6 +1296,9 @@ impl Tracker {
                 self.send(false);
             }
             batch::Event::Finished(done) => {
+                if let Some(warning) = &done.warning {
+                    self.note(warning.clone());
+                }
                 self.view.clips_done += 1;
                 // The previews are made best first, so these are the best clips.
                 if self.view.clips_done >= EARLY_RESULTS.min(self.view.clips_total.unwrap_or(0)) {
@@ -1497,6 +1500,7 @@ mod tests {
                     bytes: 1,
                     problems: vec![],
                 },
+                warning: None,
             };
             // Clips that take 5 to 13 s, short and long ones in turn.
             let took = [7.0, 5.0, 12.0, 6.0, 13.0, 5.5, 9.0, 11.0, 6.5, 12.5];
@@ -1793,6 +1797,7 @@ mod tests {
                 bytes: 1,
                 problems: vec![],
             },
+            warning: None,
         }
     }
 
@@ -1888,6 +1893,7 @@ mod tests {
                 bytes: 1,
                 problems: vec![],
             },
+            warning: None,
         }
     }
 

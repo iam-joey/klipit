@@ -29,7 +29,7 @@ pub struct Colour {
 
 impl Colour {
     /// What an untagged high-definition picture is taken to be.
-    fn standard() -> Self {
+    pub(crate) fn standard() -> Self {
         Self {
             space: "bt709".into(),
             primaries: "bt709".into(),

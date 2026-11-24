@@ -5,6 +5,7 @@
 //! scan also notes how much its mouth moved since the last look, which is what
 //! tells who is talking. Times are seconds of the source video.
 
+use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use super::cuts::{self, THUMB_HEIGHT, THUMB_LEN, THUMB_WIDTH};
 use super::faces::{Detection, Faces};
 use super::frames::{self, Rgb};
 use super::settings::Settings;
+use crate::export::size::picture_for;
 use crate::intake::{media, Manifest, Section};
 #[cfg(test)]
 use crate::intake::{Kind, VideoInfo};
@@ -118,14 +120,14 @@ pub struct Part {
     source_start: f64,
 }
 
-/// Finds the downloaded part of the video that holds `from` to `to`: the smallest one that is at least `height` tall
-/// (the work wanted is no better for more pixels, and takes longer), or the tallest there is when none is.
+/// Finds the downloaded part of the video that holds `from` to `to`: the smallest one that is tall enough for a frame
+/// `frame_width` wide (the work wanted is no better for more pixels, and takes longer), or the tallest there is when none is.
 pub fn part_for(
     folder: &Path,
     manifest: &Manifest,
     from: f64,
     to: f64,
-    height: u32,
+    frame_width: u32,
 ) -> Result<Part> {
     let holds = |section: &&Section| section.start <= from + 0.001 && section.end >= to - 0.001;
     let mut held: Vec<&Section> = manifest
@@ -134,10 +136,12 @@ pub fn part_for(
         .filter(holds)
         .filter(|section| folder.join(&section.file).is_file())
         .collect();
-    held.sort_by_key(|section| section.max_height);
+    // Among parts fetched at the same height, the one with a floor is the taller picture.
+    held.sort_by_key(|section| (section.max_height, Reverse(section.min_height)));
+    let want = picture_for(&manifest.info, frame_width);
     let section = held
         .iter()
-        .find(|section| section.max_height >= height)
+        .find(|section| section.meets(want))
         .or(held.last());
     let Some(section) = section else {
         return Err(Problem::new(Code::BadFile, format!("The picture for {from:.1} to {to:.1} seconds of this video has not been downloaded.")).fix("Download the clip parts first.").into());
@@ -484,6 +488,7 @@ mod tests {
             start: 10.0,
             end: 60.0,
             max_height: 1080,
+            min_height: 0,
             file: "sections/a.mp4".into(),
             source_start: 9.9,
             match_score: 1.0,
@@ -512,6 +517,7 @@ mod tests {
             start: 0.0,
             end: 100.0,
             max_height,
+            min_height: 0,
             file: file.into(),
             source_start: 0.0,
             match_score: 1.0,
@@ -538,6 +544,54 @@ mod tests {
                 "sections/c.mp4".into()
             )
         );
+    }
+
+    #[test]
+    fn for_a_wide_video_the_part_with_enough_rows_is_used_over_an_older_short_one() {
+        let folder = crate::process::scratch("scan-part-wide");
+        std::fs::create_dir_all(folder.join("sections")).unwrap();
+        let part = |file: &str, max_height, min_height| {
+            std::fs::write(folder.join(file), "x").unwrap();
+            Section {
+                start: 0.0,
+                end: 100.0,
+                max_height,
+                min_height,
+                file: file.into(),
+                source_start: 0.0,
+                match_score: 1.0,
+            }
+        };
+        let manifest = Manifest {
+            info: VideoInfo {
+                key: "k".into(),
+                kind: Kind::Link,
+                origin: "o".into(),
+                title: "t".into(),
+                channel: None,
+                duration: 100.0,
+                width: 3840,
+                height: 1608,
+                fps: 24.0,
+                chapters: Vec::new(),
+                has_captions: false,
+                language: None,
+            },
+            audio: None,
+            speech: "speech.wav".into(),
+            sections: vec![
+                part("sections/old.mp4", 1080, 0),
+                part("sections/new.mp4", 1094, 1026),
+            ],
+        };
+        let used = |width| {
+            part_for(&folder, &manifest, 20.0, 50.0, width)
+                .unwrap()
+                .name
+        };
+        assert_eq!(used(1080), "sections/new.mp4");
+        // With none that meets it, the tallest there is.
+        assert_eq!(used(2160), "sections/new.mp4");
     }
 
     #[test]

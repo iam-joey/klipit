@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::export::size::picture_for;
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::process::run;
@@ -229,12 +230,41 @@ pub struct Section {
     pub start: f64,
     pub end: f64,
     pub max_height: u32,
+    /// The least height asked for (0: none). Parts fetched before it was asked for hold 0.
+    #[serde(default)]
+    pub min_height: u32,
     /// Relative to the work folder for a download; the full path for a local file.
     pub file: String,
     /// The source time at this file's time zero: source time = file time + this.
     pub source_start: f64,
     /// How well the file's sound lined up with the full audio, 0 to 1.
     pub match_score: f32,
+}
+
+/// How tall a picture to download: no taller than `max_height`, and not shorter than `min_height` while the site has one (0: no
+/// floor). The floor is only there for a wide picture, which a site scales down to its width and so makes short (see
+/// [`size::picture_for`](crate::export::size::picture_for)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Want {
+    pub max_height: u32,
+    pub min_height: u32,
+}
+
+impl Want {
+    /// No floor: the usual ask.
+    pub fn up_to(max_height: u32) -> Self {
+        Self {
+            max_height,
+            min_height: 0,
+        }
+    }
+}
+
+impl Section {
+    /// Whether this part was fetched at least as tall as `want` asks.
+    pub(crate) fn meets(&self, want: Want) -> bool {
+        self.max_height >= want.max_height && self.min_height >= want.min_height
+    }
 }
 
 /// Everything known about a video and what has been fetched for it. Saved as
@@ -251,12 +281,13 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// Whether a part of the video that is on disk, fetched at `max_height` or taller, holds `start` to `end`. A local file is
-    /// the picture itself, whole, at whatever size it is.
-    pub fn covers(&self, folder: &Path, (start, end): (f64, f64), max_height: u32) -> bool {
+    /// Whether a part of the video that is on disk, fetched tall enough for a frame `frame_width` wide, holds `start` to `end`. A
+    /// local file is the picture itself, whole, at whatever size it is.
+    pub fn covers(&self, folder: &Path, (start, end): (f64, f64), frame_width: u32) -> bool {
+        let want = picture_for(&self.info, frame_width);
         self.info.kind == Kind::File
             || self.sections.iter().any(|section| {
-                section.max_height >= max_height
+                section.meets(want)
                     && section.start <= start + 0.001
                     && section.end >= end - 0.001
                     && folder.join(&section.file).is_file()
@@ -274,13 +305,13 @@ pub trait Downloader: Sync {
         folder: &Path,
         on_progress: &mut dyn FnMut(Progress),
     ) -> Result<PathBuf>;
-    /// Saves the stretch `range` (start and end, in seconds) of picture and sound to `dest`, no taller than `max_height`. Several run at once, and setting `cancel`
+    /// Saves the stretch `range` (start and end, in seconds) of picture and sound to `dest`, as tall as `want` says. Several run at once, and setting `cancel`
     /// stops the download.
     fn section(
         &self,
         url: &str,
         range: (f64, f64),
-        max_height: u32,
+        want: Want,
         dest: &Path,
         cancel: &AtomicBool,
         on_progress: &mut dyn FnMut(Progress),
@@ -399,6 +430,7 @@ fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(Pat
         start: 0.0,
         end: probe.duration,
         max_height: probe.height,
+        min_height: 0,
         file: path.display().to_string(),
         source_start: 0.0,
         match_score: 1.0,
@@ -482,11 +514,18 @@ fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathB
 pub fn fetch_sections(
     folder: &Path,
     ranges: &[(f64, f64)],
-    max_height: u32,
+    frame_width: u32,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Manifest> {
-    fetch_sections_as_they_come(folder, ranges, max_height, cancel, on_progress, &mut |_| {})
+    fetch_sections_as_they_come(
+        folder,
+        ranges,
+        frame_width,
+        cancel,
+        on_progress,
+        &mut |_| {},
+    )
 }
 
 /// Like [`fetch_sections`], and `on_part` is given the manifest each time a part has arrived (and once at the start, with what
@@ -494,7 +533,7 @@ pub fn fetch_sections(
 pub fn fetch_sections_as_they_come(
     folder: &Path,
     ranges: &[(f64, f64)],
-    max_height: u32,
+    frame_width: u32,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(Progress),
     on_part: &mut dyn FnMut(&Manifest),
@@ -511,11 +550,13 @@ pub fn fetch_sections_as_they_come(
             .ok_or_else(|| anyhow!("the audio is missing"))?,
     );
     let downloader = downloader_for(&manifest.info.origin);
-    let (stretches, planned) = stretches_to_fetch(&manifest, folder, ranges, max_height);
+    let want = picture_for(&manifest.info, frame_width);
+    let (stretches, planned) = stretches_to_fetch(&manifest, folder, ranges, frame_width);
     tracing::info!(
         stretches,
         to_fetch = planned.len(),
-        max_height,
+        max_height = want.max_height,
+        min_height = want.min_height,
         "video parts: what the clips need, and how many parts that leaves to download"
     );
     std::fs::create_dir_all(folder.join("sections"))?;
@@ -528,9 +569,10 @@ pub fn fetch_sections_as_they_come(
             start,
             end,
             name: format!(
-                "sections/{:08}-{:08}-{max_height}.mp4",
+                "sections/{:08}-{:08}-{}.mp4",
                 (start * 1000.0).round() as u64,
-                (end * 1000.0).round() as u64
+                (end * 1000.0).round() as u64,
+                part_height_name(want)
             ),
         })
         .collect();
@@ -559,7 +601,7 @@ pub fn fetch_sections_as_they_come(
                     origin: &origin,
                     folder,
                     audio: &audio,
-                    max_height,
+                    want,
                     video_seconds,
                     total,
                 },
@@ -612,6 +654,15 @@ pub fn fetch_sections_as_they_come(
     Ok(manifest)
 }
 
+/// The height part of a part's file name: the tallest asked for, and the shortest when there is a floor, so that a part fetched
+/// with a floor never takes the place of one fetched without.
+fn part_height_name(want: Want) -> String {
+    match want.min_height {
+        0 => want.max_height.to_string(),
+        min => format!("{}-from-{min}", want.max_height),
+    }
+}
+
 /// One part of the video still to be fetched.
 struct Part {
     /// Which part this is of all those planned, counting from 1.
@@ -627,7 +678,7 @@ struct Fetch<'a> {
     origin: &'a str,
     folder: &'a Path,
     audio: &'a Path,
-    max_height: u32,
+    want: Want,
     video_seconds: f64,
     /// How many parts the video is fetched in, for the log.
     total: usize,
@@ -736,7 +787,8 @@ fn fetch_one(
         of = fetch.total,
         start,
         end,
-        max_height = fetch.max_height,
+        max_height = fetch.want.max_height,
+        min_height = fetch.want.min_height,
         "downloading a part of the video"
     );
     let began = Instant::now();
@@ -747,7 +799,7 @@ fn fetch_one(
         }
         // A part left by the last try would be taken for the one asked for now.
         let _ = std::fs::remove_file(&dest);
-        downloader.section(fetch.origin, ask, fetch.max_height, &dest, stop, report)?;
+        downloader.section(fetch.origin, ask, fetch.want, &dest, stop, report)?;
         let (source_start, score) = align(&dest, fetch.audio, ask.0)?;
         // A part that cannot be found in the sound cannot be checked either; it is taken as asked for.
         if score < MIN_MATCH || tries == RETRIES {
@@ -774,7 +826,8 @@ fn fetch_one(
     Ok(Section {
         start,
         end,
-        max_height: fetch.max_height,
+        max_height: fetch.want.max_height,
+        min_height: fetch.want.min_height,
         file: name.clone(),
         source_start,
         match_score,
@@ -806,13 +859,13 @@ fn stretches_to_fetch(
     manifest: &Manifest,
     folder: &Path,
     ranges: &[(f64, f64)],
-    max_height: u32,
+    frame_width: u32,
 ) -> (usize, Vec<(f64, f64)>) {
     let wanted = pad_ranges(ranges, SECTION_PADDING, manifest.info.duration);
     let count = wanted.len();
     let missing = wanted
         .into_iter()
-        .filter(|&range| !manifest.covers(folder, range, max_height))
+        .filter(|&range| !manifest.covers(folder, range, frame_width))
         .collect();
     (count, merge_ranges(missing))
 }
@@ -991,6 +1044,7 @@ mod tests {
             start: 10.0,
             end: 60.0,
             max_height,
+            min_height: 0,
             file: file.into(),
             source_start: 10.0,
             match_score: 1.0,
@@ -1030,6 +1084,57 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_video_is_refetched_once_when_its_part_was_fetched_without_the_floor() {
+        let folder = crate::process::scratch("intake-covers-wide");
+        std::fs::create_dir_all(folder.join("sections")).unwrap();
+        std::fs::write(folder.join("sections/a.mp4"), "x").unwrap();
+        let mut manifest = Manifest {
+            info: VideoInfo {
+                key: "k".into(),
+                kind: Kind::Link,
+                origin: "o".into(),
+                title: "t".into(),
+                channel: None,
+                duration: 100.0,
+                width: 3840,
+                height: 1608,
+                fps: 24.0,
+                chapters: Vec::new(),
+                has_captions: false,
+                language: None,
+            },
+            audio: None,
+            speech: "speech.wav".into(),
+            sections: vec![Section {
+                start: 0.0,
+                end: 100.0,
+                max_height: 1080,
+                min_height: 0,
+                file: "sections/a.mp4".into(),
+                source_start: 0.0,
+                match_score: 1.0,
+            }],
+        };
+        // The part from before the floor is 1920 x 804: not enough rows for a 1080 frame.
+        assert!(!manifest.covers(&folder, (10.0, 20.0), 1080));
+        // What is asked for now, once fetched, is not asked for again even when the site had nothing taller.
+        manifest.sections[0].max_height = 1094;
+        manifest.sections[0].min_height = 1026;
+        assert!(manifest.covers(&folder, (10.0, 20.0), 1080));
+        assert_eq!(part_height_name(Want::up_to(1080)), "1080");
+        assert_eq!(
+            part_height_name(picture_for(&manifest.info, 1080)),
+            "1094-from-1026"
+        );
+        // A section written before there was a floor still loads.
+        let old: Section = serde_json::from_str(
+            r#"{"start":0.0,"end":1.0,"max_height":1080,"file":"f","source_start":0.0,"match_score":1.0}"#,
+        )
+        .unwrap();
+        assert_eq!(old.min_height, 0);
+    }
+
+    #[test]
     fn parts_on_disk_for_neighbouring_clips_are_not_fetched_again_as_one_joined_stretch() {
         let folder = crate::process::scratch("intake-stretches");
         std::fs::create_dir_all(folder.join("sections")).unwrap();
@@ -1042,6 +1147,7 @@ mod tests {
                 start,
                 end,
                 max_height: 1080,
+                min_height: 0,
                 file,
                 source_start: start,
                 match_score: 1.0,
@@ -1315,6 +1421,7 @@ mod tests {
                 start: 0.0,
                 end: 30.0,
                 max_height: 1080,
+                min_height: 0,
                 file: "sections/a.mp4".into(),
                 source_start: -0.12,
                 match_score: 0.97,

@@ -1152,8 +1152,12 @@ fn describe_export(done: &batch::Exported) -> String {
     } else {
         format!("CHECKS FAILED: {}", report.problems.join(" "))
     };
+    let warning = done
+        .warning
+        .as_ref()
+        .map_or_else(String::new, |text| format!("; NOTE: {text}"));
     format!(
-        "{} x {}, {:.2} fps, {:.2} s, {:.1} MB, {:.1} LUFS; {what}; {checks}",
+        "{} x {}, {:.2} fps, {:.2} s, {:.1} MB, {:.1} LUFS; {what}; {checks}{warning}",
         report.width,
         report.height,
         report.fps,

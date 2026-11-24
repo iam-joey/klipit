@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::check::Report;
 use super::size::{self, Size};
-use super::source::{aligned, probe};
+use super::source::{aligned, probe, Picture};
 use super::{read_captions, render, Cancel, Inputs, Mode, Progress, Settings};
 use crate::captions::CAPTIONS_FOLDER;
 use crate::clips::{self, Censor, ClipFile};
@@ -68,6 +68,9 @@ pub struct Exported {
     pub mix_took: Duration,
     pub render_took: Duration,
     pub report: Report,
+    /// In plain words, when the clip is made from a picture smaller than the size needs (the biggest the original has), so
+    /// that it was enlarged and may look soft. The clip is made all the same.
+    pub warning: Option<String>,
 }
 
 /// What is happening, for a screen to show.
@@ -90,6 +93,8 @@ struct Record {
     fingerprint: String,
     file: PathBuf,
     report: Report,
+    #[serde(default)]
+    warning: Option<String>,
 }
 
 /// The folder all videos go in unless the person chose another: `~/Movies/<the product's folder name>`.
@@ -397,6 +402,16 @@ pub fn run(
     Ok(done)
 }
 
+/// What to tell when the picture is smaller than `size` needs.
+fn small_picture_warning(picture: &Picture, size: Size) -> String {
+    format!(
+        "The original video's picture is only {} x {}, smaller than {} needs, so it was enlarged and may look a little soft. It is the biggest picture the original has.",
+        picture.width,
+        picture.height,
+        size.label()
+    )
+}
+
 fn export_one(
     run: &Run,
     clip: &ClipFile,
@@ -421,13 +436,14 @@ fn export_one(
     let source_start = from - found.file_from;
     let censor = Censor::for_clip(run.home, clip)?;
     let print = fingerprint(run, clip, &censor, (&found.file, source_start), &captions)?;
-    let finished = |status, report: Report, mix_took, render_took| Exported {
+    let finished = |status, report: Report, warning, mix_took, render_took| Exported {
         id: clip.id.clone(),
         file: target.to_path_buf(),
         status,
         mix_took,
         render_took,
         report,
+        warning,
     };
 
     let record_file = record_path(folder, &clip.id, (options.mode, run.size));
@@ -444,6 +460,7 @@ fn export_one(
             return Ok(finished(
                 Status::Unchanged,
                 record.report,
+                record.warning,
                 Duration::ZERO,
                 Duration::ZERO,
             ));
@@ -458,6 +475,7 @@ fn export_one(
             return Ok(finished(
                 Status::Renamed,
                 renamed.report,
+                renamed.warning,
                 Duration::ZERO,
                 Duration::ZERO,
             ));
@@ -466,23 +484,18 @@ fn export_one(
 
     on_event(Event::Mixing);
     let picture = probe(&found.file, source_start)?;
-    if !run.size.fits(picture.width, picture.height) {
-        let offered = size::list(&size::fitting(picture.width, picture.height));
-        return Err(Problem::new(
-            Code::BadFile,
-            format!(
-                "The downloaded picture of the clip {} is {} x {}, too small for {}.",
-                clip.id,
-                picture.width,
-                picture.height,
-                run.size.label()
-            ),
-        )
-        .fix(format!(
-            "Download it again, or export at a size it fills: {offered}."
-        ))
-        .about(clip.id.clone())
-        .into());
+    // What was downloaded is the biggest picture the original has (a taller one is fetched where there is one), so a picture too
+    // small for the size is not turned away: it is enlarged, and the person is told.
+    let warning = (!run.size.fits(picture.width, picture.height))
+        .then(|| small_picture_warning(&picture, run.size));
+    if let Some(text) = &warning {
+        tracing::warn!(
+            clip = clip.id,
+            width = picture.width,
+            height = picture.height,
+            size = run.size.label(),
+            "{text}"
+        );
     }
     let (rendered, mix_took) = paths::in_scratch_dir("export-sound", |scratch| {
         let started = Instant::now();
@@ -517,11 +530,13 @@ fn export_one(
             fingerprint: print,
             file: target.to_path_buf(),
             report: rendered.report.clone(),
+            warning: warning.clone(),
         })?,
     )?;
     Ok(finished(
         Status::Rendered,
         rendered.report,
+        warning,
         mix_took,
         rendered.took,
     ))
@@ -533,6 +548,31 @@ mod tests {
     use crate::process::scratch;
 
     const FINAL: (Mode, Size) = (Mode::Final, Size::P1080);
+
+    #[test]
+    fn a_picture_too_small_for_the_size_is_a_plain_warning_not_a_refusal() {
+        let picture = Picture {
+            file: "p.mp4".into(),
+            source_start: 0.0,
+            width: 1920,
+            height: 804,
+            fps: (24, 1),
+            first_frame_at: 0.0,
+            colour: crate::export::source::Colour::standard(),
+        };
+        assert!(!Size::P1080.fits(picture.width, picture.height));
+        let text = small_picture_warning(&picture, Size::P1080);
+        assert!(
+            text.contains("1920 x 804") && text.contains("1080p") && text.contains("enlarged"),
+            "{text}"
+        );
+        // A record saved before there were warnings still reads.
+        let old: Record = serde_json::from_str(
+            r#"{"fingerprint":"f","file":"a.mp4","report":{"width":1080,"height":1920,"fps":24.0,"frames":1,"seconds":1.0,"has_audio":true,"lufs":0.0,"peak":0.0,"bytes":1,"problems":[]}}"#,
+        )
+        .unwrap();
+        assert_eq!(old.warning, None);
+    }
 
     #[test]
     fn a_title_becomes_a_file_name_a_mac_allows() {

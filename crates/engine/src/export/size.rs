@@ -7,7 +7,7 @@
 
 use anyhow::Result;
 
-use crate::intake::VideoInfo;
+use crate::intake::{VideoInfo, Want};
 use crate::problem::{Code, Problem};
 
 /// A picture a few pixels short of a size (a 1920 x 1038 "1080p" with its black bars cut off) still counts as that size.
@@ -81,6 +81,42 @@ impl Size {
         } else {
             format!(" ({})", self.label())
         }
+    }
+}
+
+/// The widths of the pictures a site offers for a video, from its 1080p one up (a 16:9 picture of 1080, 1440, 2160 or 4320 rows).
+const SITE_WIDTHS: [f64; 4] = [1920.0, 2560.0, 3840.0, 7680.0];
+
+/// How tall a picture to download for a frame `frame_width` wide (the size's width), judged by the video's own size.
+///
+/// Usually just that tall: the cap is on the picture's rows, a 16:9 video comes at 1080 rows for the usual size, and the clips'
+/// work is no better for more pixels. A wide video (2.39:1 films, 21:9) is different: a site scales every copy down to a width,
+/// so the 1080p copy of a 3840 x 1608 trailer is 1920 x 804, and it is H.264 while the tall enough 2560 x 1072 one is not. What
+/// the clips need is rows (the crop for the vertical frame is as tall as the picture), so then the smallest copy that has enough
+/// rows is asked for, with a floor that keeps the short H.264 one from being taken. A video with nothing taller is asked for as
+/// usual and comes as small as it is.
+pub fn picture_for(info: &VideoInfo, frame_width: u32) -> Want {
+    let usual = Want::up_to(frame_width);
+    let (width, height) = (f64::from(info.width), f64::from(info.height));
+    if width <= 0.0 || height <= 0.0 {
+        return usual;
+    }
+    let needed = (f64::from(frame_width) * SLACK).min(height).ceil();
+    // Rows of the copy the usual ask gets: a site scales a picture to 16:9 of the cap wide, and does not enlarge.
+    let usual_rows = height * (f64::from(frame_width) * 16.0 / 9.0 / width).min(1.0);
+    if usual_rows >= needed {
+        return usual;
+    }
+    let rows = |site_width: f64| site_width.min(width) * height / width;
+    let copy = SITE_WIDTHS
+        .into_iter()
+        .map(rows)
+        .find(|rows| *rows >= needed)
+        .unwrap_or(height);
+    Want {
+        // A little over, as the sites round their sizes to even numbers and a width of their own.
+        max_height: ((copy * 1.02).ceil() as u32).min(info.height),
+        min_height: needed as u32,
     }
 }
 
@@ -172,6 +208,49 @@ mod tests {
         // Too small for any size still has the smallest, and a video whose size is not known is not turned away.
         assert_eq!(offered(640, 360), [Size::P720]);
         assert_eq!(offered(0, 0), [Size::P720]);
+    }
+
+    #[test]
+    fn the_usual_video_is_asked_for_as_ever_and_a_wide_one_for_enough_rows() {
+        let want = |width, height, frame| picture_for(&video(width, height), frame);
+        // 16:9 and near it, small or big, and a video that is small itself: exactly the usual ask, with no floor.
+        for (width, height) in [
+            (1920, 1080),
+            (3840, 2160),
+            (2560, 1440),
+            (1920, 1038),
+            (1280, 720),
+            (640, 360),
+            (1920, 800),
+            (1280, 536),
+        ] {
+            assert_eq!(want(width, height, 1080), Want::up_to(1080), "{width}");
+        }
+        assert_eq!(want(3840, 2160, 2160), Want::up_to(2160));
+        assert_eq!(want(1920, 1080, 720), Want::up_to(720));
+        assert_eq!(picture_for(&video(0, 0), 1080), Want::up_to(1080));
+        // A 2.39:1 trailer: the 1080p copy is 1920 x 804, so the 1440p copy (2560 x 1072) is asked for, and no shorter than the
+        // rows a 1080 frame needs.
+        assert_eq!(
+            want(3840, 1608, 1080),
+            Want {
+                max_height: 1094,
+                min_height: 1026
+            }
+        );
+        // A wider one needs the 4K copy, and is never asked for more rows than it has.
+        let ultra = want(3840, 1390, 1080);
+        assert_eq!((ultra.max_height, ultra.min_height), (1390, 1026));
+        // The 720 frame too: the 720p copy of that trailer is only 536 rows, the 1080p one (804) is enough.
+        assert_eq!(
+            want(3840, 1608, 720),
+            Want {
+                max_height: 821,
+                min_height: 684
+            }
+        );
+        // And a 4K frame needs more rows than the video has, so it gets the most there are.
+        assert_eq!(want(3840, 1608, 2160), Want::up_to(2160));
     }
 
     #[test]
