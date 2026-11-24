@@ -37,6 +37,11 @@ describe("Results with clips", () => {
     expect(screen.getByText("Exported (1080p)")).toBeTruthy();
   });
 
+  it("says how long finding the clips took", async () => {
+    await open("cards");
+    expect(await screen.findByText("Took 13 min")).toBeTruthy();
+  });
+
   it("says which thinking model picked the clips", async () => {
     await open("cards");
     await screen.findByText(/Picked with Sonnet/);
@@ -166,12 +171,23 @@ describe("Results while clips are made", () => {
     await waitFor(() => expect(screen.getByLabelText("Transcript").textContent!.length).toBeGreaterThan(before), { timeout: 4000 });
   });
 
-  it("shows the cards one by one, best first, as the previews are made", async () => {
+  it("keeps the cards back until the best clips have a preview, then offers to open the results while the rest are made", async () => {
+    const user = userEvent.setup();
     await open("waiting_gaming", { key: "youtube-eldenring", jobId: 1 }, false);
-    await waitFor(() => expect(screen.getAllByRole("article").length).toBeGreaterThanOrEqual(1), { timeout: 4000 });
-    await waitFor(() => expect(screen.getAllByRole("article").length).toBeGreaterThanOrEqual(2), { timeout: 4000 });
+    await screen.findByRole("list", { name: "Steps" });
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open results" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Open results" }, { timeout: 9000 }));
+    // The best clips are there, best first, and the job goes on as a quiet panel.
     expect(titles()[0]).toBe("Nobody survives this boss");
-  });
+    expect(screen.getByText("Making the rest of your clips")).toBeTruthy();
+    expect(screen.queryByLabelText("Transcript")).toBeNull();
+    expect(screen.getByText(/Exporting opens when all the clips are made/)).toBeTruthy();
+    expect(exportButton().hasAttribute("disabled")).toBe(true);
+    // More clips arrive as they finish.
+    const before = screen.getAllByRole("article").length;
+    await waitFor(() => expect(screen.getAllByRole("article").length).toBeGreaterThan(before), { timeout: 4000 });
+  }, 20000);
 
   it("cancels the job", async () => {
     const user = userEvent.setup();

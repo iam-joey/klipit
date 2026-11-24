@@ -1,5 +1,6 @@
 {
   "scan": {
+    "face_finder": "vision",
     "face_fps": 5,
     "face_width": 1280,
     "face_score": 0.6,

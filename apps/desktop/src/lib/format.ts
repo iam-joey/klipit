@@ -49,3 +49,12 @@ export function percent(done: number, total: number): number {
 export function folderName(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
 }
+
+/** "Took 12 min", "Took 1 h 5 min", "Took under a minute": how long finding the clips took, in seconds. */
+export function tookText(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 1) return "Took under a minute";
+  if (minutes < 60) return `Took ${minutes} min`;
+  const rest = minutes % 60;
+  return rest === 0 ? `Took ${Math.floor(minutes / 60)} h` : `Took ${Math.floor(minutes / 60)} h ${rest} min`;
+}

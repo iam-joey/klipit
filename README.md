@@ -72,8 +72,9 @@ numbers live in `crates/engine/src/clips/settings.json` (per content type), and 
 named `clip-settings.json` in `CLIPKIT_HOME` replaces it.
 
 `layouts` decides how each clip fills the vertical frame. It downloads the clip parts it needs, scans
-each clip once for camera cuts and faces (the YuNet model, built into the engine and run in Rust; the
-scan is saved in the video's `layout-scans` folder), and writes a plan into the clip file: `parts` (a
+each clip once for camera cuts and faces (Apple's Vision framework, part of macOS, with the YuNet model, built into the
+engine and run in Rust, for the faces Vision misses; the scan is saved in the video's `layout-scans` folder), planning each
+clip as soon as its part has arrived while the other parts are still downloading, and writes a plan into the clip file: `parts` (a
 layout, its crops and who is talking, starting on the exact frame of a camera cut), `layout_settings`
 (where each piece goes on the 1080 x 1920 frame and the safe zones for the title and captions) and
 `zooms` that hide the jump cuts. Podcasts get speaker focus, gaming gets facecam above gameplay, and

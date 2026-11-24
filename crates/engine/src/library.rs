@@ -77,6 +77,8 @@ pub struct VideoSummary {
     pub problem: Option<Problem>,
     /// What the thinking model cost for this video, when it was asked anything.
     pub cost: Option<crate::costs::AiCost>,
+    /// How long finding the clips took, in seconds, when a find has finished (the time spent on it, not the time the app was shut).
+    pub took_secs: Option<u64>,
 }
 
 /// What the library keeps of a clip. The scores, the reason and the words are in the clip file.
@@ -172,7 +174,7 @@ impl Library {
                      key TEXT PRIMARY KEY, origin TEXT NOT NULL, title TEXT NOT NULL, channel TEXT,
                      duration REAL NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
                      content_type TEXT, state TEXT NOT NULL DEFAULT 'working', problem TEXT,
-                     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+                     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, took_secs INTEGER
                  );
                  CREATE TABLE IF NOT EXISTS clips (
                      video_key TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, total REAL NOT NULL DEFAULT 0,
@@ -184,6 +186,8 @@ impl Library {
                      state TEXT NOT NULL, problem TEXT, started_at INTEGER NOT NULL, finished_at INTEGER
                  );",
             )?;
+            // A library made before the time was kept has no such column; adding it twice is the one error to ignore.
+            let _ = db.execute("ALTER TABLE videos ADD COLUMN took_secs INTEGER", []);
             ready.retain(|made| made != &file);
             ready.push(file);
         }
@@ -214,6 +218,15 @@ impl Library {
         self.db.execute(
             "UPDATE videos SET content_type = ?2, updated_at = ?3 WHERE key = ?1",
             params![key, content_type, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Keeps how long finding the video's clips took.
+    pub fn set_took(&self, key: &str, secs: u64) -> Result<()> {
+        self.db.execute(
+            "UPDATE videos SET took_secs = ?2 WHERE key = ?1",
+            params![key, secs as i64],
         )?;
         Ok(())
     }
@@ -253,7 +266,8 @@ impl Library {
             "SELECT v.key, v.origin, v.title, v.channel, v.duration, v.width, v.height, v.content_type, v.state, v.problem, v.updated_at,
                     (SELECT COUNT(*) FROM clips c WHERE c.video_key = v.key),
                     (SELECT COUNT(*) FROM clips c WHERE c.video_key = v.key AND c.exported != '[]'),
-                    (SELECT c.poster FROM clips c WHERE c.video_key = v.key AND c.poster IS NOT NULL ORDER BY c.total DESC LIMIT 1)
+                    (SELECT c.poster FROM clips c WHERE c.video_key = v.key AND c.poster IS NOT NULL ORDER BY c.total DESC LIMIT 1),
+                    v.took_secs
              FROM videos v {filter} ORDER BY v.updated_at DESC, v.rowid DESC"
         ))?;
         let rows = statement.query_map(args, |row| {
@@ -276,6 +290,9 @@ impl Library {
                 clips: row.get::<_, i64>(11)? as usize,
                 exported: row.get::<_, i64>(12)? as usize,
                 poster: poster.map(PathBuf::from),
+                took_secs: row
+                    .get::<_, Option<i64>>(14)?
+                    .map(|secs| secs.max(0) as u64),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

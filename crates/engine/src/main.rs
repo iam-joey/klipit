@@ -932,49 +932,51 @@ fn plan_layouts(
         &folder,
         &options,
         &AtomicBool::new(false),
-        &mut |progress| {
-            if let (Some((index, count)), Some(percent)) = (progress.part, progress.percent) {
-                eprint!("\rDownloading part {index} of {count}: {percent:.0}%   ");
+        &mut |event| match event {
+            layouts::run::Event::Download(progress) => {
+                if let (Some((index, count)), Some(percent)) = (progress.part, progress.percent) {
+                    eprint!("\rDownloading part {index} of {count}: {percent:.0}%   ");
+                }
             }
-        },
-        &mut |clip| {
-            eprint!("\r{:78}\r", "");
-            let shown: Vec<String> = clip
-                .report
-                .seconds
-                .iter()
-                .map(|(name, seconds)| format!("{name} {seconds:.1} s"))
-                .collect();
-            let camera = clip.camera.map_or(String::new(), |camera| {
-                format!(
-                    "  camera {}x{} at ({}, {}){}",
-                    camera.rect.width,
-                    camera.rect.height,
-                    camera.rect.x,
-                    camera.rect.y,
-                    if camera.confirmed {
-                        " (confirmed)"
-                    } else {
-                        " (to confirm)"
-                    }
-                )
-            });
-            println!(
-                "{:48} {}  {} parts, most enlarged {:.2}x{camera}",
-                clip.id,
-                shown.join(", "),
-                clip.report.parts,
-                clip.report.most_enlarged
-            );
-            for fallback in &clip.report.fallbacks {
+            layouts::run::Event::Planned(clip) => {
+                eprint!("\r{:78}\r", "");
+                let shown: Vec<String> = clip
+                    .report
+                    .seconds
+                    .iter()
+                    .map(|(name, seconds)| format!("{name} {seconds:.1} s"))
+                    .collect();
+                let camera = clip.camera.map_or(String::new(), |camera| {
+                    format!(
+                        "  camera {}x{} at ({}, {}){}",
+                        camera.rect.width,
+                        camera.rect.height,
+                        camera.rect.x,
+                        camera.rect.y,
+                        if camera.confirmed {
+                            " (confirmed)"
+                        } else {
+                            " (to confirm)"
+                        }
+                    )
+                });
                 println!(
-                    "    {} at {:.1} s fell back to full_frame_on_blur: {}.",
-                    fallback.wanted, fallback.at, fallback.reason
+                    "{:48} {}  {} parts, most enlarged {:.2}x{camera}",
+                    clip.id,
+                    shown.join(", "),
+                    clip.report.parts,
+                    clip.report.most_enlarged
                 );
-            }
-            for ask in &clip.report.asks {
-                println!("    {ask}");
-                asked += 1;
+                for fallback in &clip.report.fallbacks {
+                    println!(
+                        "    {} at {:.1} s fell back to full_frame_on_blur: {}.",
+                        fallback.wanted, fallback.at, fallback.reason
+                    );
+                }
+                for ask in &clip.report.asks {
+                    println!("    {ask}");
+                    asked += 1;
+                }
             }
         },
     )?;

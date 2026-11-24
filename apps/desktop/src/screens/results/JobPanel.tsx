@@ -12,15 +12,18 @@ export function progressText(step: Pick<StepView, "fraction" | "minutes_left">):
 
 const TITLES = { find: "Finding your clips", restyle: "Changing the look of your clips", more: "Making more clips", camera: "Moving the facecam", export: "Exporting your clips" } as const;
 
-/** The steps of a job, each with the time left, and the line that says it can be left running. */
-export function JobPanel({ job, onCancel }: { job: JobView; onCancel: () => void }) {
-  const showAll = job.kind === "find";
+/**
+ * The steps of a job, each with the time left, and the line that says it can be left running. `background` is for a find whose
+ * best clips are already on screen: it only says how the rest are coming.
+ */
+export function JobPanel({ job, onCancel, background = false }: { job: JobView; onCancel: () => void; background?: boolean }) {
+  const showAll = job.kind === "find" && !background;
   const steps = showAll ? job.steps : job.steps.filter((step) => step.id === "rendering");
   return (
     <Card>
       <div className="stack" style={{ gap: 14 }}>
         <div className="row spread">
-          <h2>{TITLES[job.kind]}</h2>
+          <h2>{background ? "Making the rest of your clips" : TITLES[job.kind]}</h2>
           {job.clips_total !== null && job.kind === "find" ? (
             <span className="muted small">
               {job.clips_done} of {job.clips_total} clips ready
@@ -42,7 +45,9 @@ export function JobPanel({ job, onCancel }: { job: JobView; onCancel: () => void
         </ol>
         {isActive(job) ? (
           <div className="row spread">
-            <span className="muted small">You can leave this running. If you close the app, it carries on from the same step when you open it again.</span>
+            <span className="muted small">
+              {background ? "They appear below as they are ready. " : ""}You can leave this running. If you close the app, it carries on from the same step when you open it again.
+            </span>
             <Button onClick={onCancel}>Cancel</Button>
           </div>
         ) : null}

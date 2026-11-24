@@ -145,7 +145,7 @@ interface Video {
 const SAMPLE_COST: AiCost = { calls: 9, unpriced_calls: 0, usd: 0.42, input_tokens: 38_000, output_tokens: 6_000, cache_read_tokens: 0, cache_write_tokens: 0, models: ["Sonnet 5.5"], included_in_plan: true };
 
 function summary(key: string, title: string, content: ContentType, height: number, extra: Partial<VideoSummary> = {}): VideoSummary {
-  return { key, title, origin: `https://www.youtube.com/watch?v=${key}`, channel: "Mock Channel", duration: 2892, width: Math.round((height * 16) / 9), height, content_type: content, state: "ready", clips: 0, exported: 0, updated_at: NOW - DAY, poster: poster(key.length * 37), problem: null, cost: SAMPLE_COST, ...extra };
+  return { key, title, origin: `https://www.youtube.com/watch?v=${key}`, channel: "Mock Channel", duration: 2892, width: Math.round((height * 16) / 9), height, content_type: content, state: "ready", clips: 0, exported: 0, updated_at: NOW - DAY, poster: poster(key.length * 37), problem: null, cost: SAMPLE_COST, took_secs: null, ...extra };
 }
 
 interface Run {
@@ -209,8 +209,10 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
   const written = new Map<string, number>();
 
   const total = (video: Video) => video.cards.length - 2;
+  /** As the engine's: the results open when this many of the best clips have a preview. */
+  const EARLY_RESULTS = 5;
   const emit = (run: Run) => {
-    run.job = { ...run.job, steps: stepsAt(run.job.kind, run.p), clips_done: run.shown, clips_total: run.job.kind === "find" && run.video ? total(run.video) : run.job.clips_total };
+    run.job = { ...run.job, steps: stepsAt(run.job.kind, run.p), clips_done: run.shown, clips_total: run.job.kind === "find" && run.video ? total(run.video) : run.job.clips_total, results_ready: run.job.kind !== "find" || !run.video || run.shown >= Math.min(EARLY_RESULTS, total(run.video)) };
     say({ type: "job", job: run.job });
   };
   const show = (video: Video, count: number) => {
@@ -220,7 +222,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
 
   function newRun(kind: JobKind, video: Video | null, p = 0, extra: Partial<Run> = {}): Run {
     const run: Run = {
-      job: { id: ++lastId, kind, video_key: video?.summary.key ?? null, title: video?.summary.title ?? null, state: "running", steps: stepsAt(kind, p), note: null, problem: null, clips_done: 0, clips_total: null, started_at: NOW, finished_at: null },
+      job: { id: ++lastId, kind, video_key: video?.summary.key ?? null, title: video?.summary.title ?? null, state: "running", steps: stepsAt(kind, p), note: null, problem: null, clips_done: 0, clips_total: null, results_ready: kind !== "find", started_at: NOW, finished_at: null },
       p,
       video,
       ids: [],
@@ -269,12 +271,13 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
   function complete(run: Run) {
     const { video } = run;
     run.p = 1;
-    run.job = { ...run.job, state: "done", finished_at: NOW };
+    run.job = { ...run.job, state: "done", finished_at: NOW, results_ready: true };
     if (video) {
       const key = video.summary.key;
       const options = run.options as { layout?: string; style?: string; sounds_on?: boolean; swears?: SwearMode; box?: Rect | null };
       switch (run.job.kind) {
         case "find":
+          video.summary = { ...video.summary, took_secs: 754 };
           show(video, total(video));
           ticks[key] = video.cards.slice(0, video.shown).filter((c) => c.ticked).map((c) => c.id);
           break;
@@ -316,7 +319,8 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
   else if (scenario === "cards" || scenario === "cards_720") {
     const video = scenario === "cards" ? podcast : small;
     const run = newRun("find", video, 1);
-    run.job = { ...run.job, state: "done", finished_at: NOW };
+    run.job = { ...run.job, state: "done", finished_at: NOW, results_ready: true };
+    video.summary = { ...video.summary, took_secs: 754 };
     show(video, total(video));
     ticks[video.summary.key] = video.cards.slice(0, video.shown).filter((c) => c.ticked).map((c) => c.id);
     video.cards[0] = { ...video.cards[0], exported: [{ size: "1080p", path: `/Users/you/Movies/Clipkit/${video.cards[0].title}.mp4` }] };

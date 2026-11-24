@@ -1,16 +1,18 @@
-//! The face finder: the YuNet face model, run in Rust.
+//! The face finders. [`Faces`] asks Apple's Vision framework ([`super::vision`]), which does a picture in a few milliseconds
+//! on the Mac's own chips, and keeps [`Detector`] for what Vision misses and as the way out when Vision cannot be used.
 //!
-//! The model ships inside the engine. It is read once and run with tract, a
-//! pure-Rust runtime, so there is no library to install or sign. It sees the
-//! picture scaled to fit a 640 x 640 square, and answers with boxes and five
-//! points (both eyes, the nose, both corners of the mouth) for every face.
+//! [`Detector`] is the YuNet face model, run in Rust. The model ships inside the engine. It is read once and run with tract, a
+//! pure-Rust runtime, so there is no library to install or sign. It sees the picture scaled to fit a 640 x 640 square, and
+//! answers with boxes and five points (both eyes, the nose, both corners of the mouth) for every face.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use anyhow::Result;
 use tract_onnx::prelude::*;
 
 use super::frames::Rgb;
+use super::settings::{FaceFinder, Scan};
 use crate::problem::{Code, Problem};
 
 const MODEL: &[u8] = include_bytes!("../../../../models/yunet.onnx");
@@ -107,6 +109,75 @@ impl Detector {
             }
         }
         Ok(suppress(found, overlap))
+    }
+}
+
+/// Finds the faces of the pictures of one scan.
+pub struct Faces {
+    #[cfg(target_os = "macos")]
+    vision: Option<super::vision::Finder>,
+    /// The model: read the first time it is needed, which may be never.
+    yunet: OnceCell<Detector>,
+}
+
+impl Faces {
+    pub fn new(finder: FaceFinder) -> Self {
+        #[cfg(target_os = "macos")]
+        let vision = (finder == FaceFinder::Vision)
+            .then(super::vision::Finder::new)
+            .and_then(|started| {
+                started
+                    .map_err(|error| tracing::warn!("Vision could not start: {error:#}"))
+                    .ok()
+            });
+        #[cfg(not(target_os = "macos"))]
+        let _ = finder;
+        Self {
+            #[cfg(target_os = "macos")]
+            vision,
+            yunet: OnceCell::new(),
+        }
+    }
+
+    /// Every face in `picture`. Vision is asked first; the model is asked when Vision finds none and `look_harder` (a face was
+    /// there a moment ago, or this is where the look begins: Vision does not see a face turned away or looking down, which the
+    /// model does) and when Vision does not work at all, for the rest of the scan.
+    pub fn detect(
+        &mut self,
+        picture: &Rgb,
+        rules: &Scan,
+        look_harder: bool,
+    ) -> Result<Vec<Detection>> {
+        #[cfg(target_os = "macos")]
+        if let Some(vision) = &self.vision {
+            match vision.detect(picture, rules.face_score) {
+                Ok(found) if !found.is_empty() || !look_harder => {
+                    return Ok(suppress(found, rules.face_overlap))
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!("Vision failed, the face model is used instead: {error:#}");
+                    self.vision = None;
+                }
+            }
+        }
+        self.yunet()?
+            .detect(picture, rules.face_score, rules.face_overlap)
+    }
+
+    /// Whether Vision is what looks for faces (and not only the model).
+    pub fn uses_vision(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.vision.is_some();
+        #[cfg(not(target_os = "macos"))]
+        false
+    }
+
+    fn yunet(&self) -> Result<&Detector> {
+        if self.yunet.get().is_none() {
+            let _ = self.yunet.set(Detector::new()?);
+        }
+        Ok(self.yunet.get().expect("the model was just set"))
     }
 }
 

@@ -299,6 +299,11 @@ export interface JobView {
   /** Clips whose preview (or, for an export, final file) is ready, out of how many are being made, once known. */
   clips_done: number;
   clips_total: number | null;
+  /**
+   * Whether the clips can be looked at. A find says so once its best five clips have their preview (the rest are made after, best
+   * first, while the job goes on); the other jobs work on clips that are there already, so it is always true for them.
+   */
+  results_ready: boolean;
   started_at: number;
   finished_at: number | null;
 }
@@ -326,6 +331,8 @@ export interface VideoSummary {
   problem: Problem | null;
   /** What the thinking model cost for this video; null when it was not asked anything. */
   cost: AiCost | null;
+  /** Seconds the last find of this video took, from asking to the clips being made; null until one has finished. */
+  took_secs: number | null;
 }
 
 export interface Scores {

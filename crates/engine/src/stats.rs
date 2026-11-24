@@ -488,6 +488,7 @@ mod tests {
             problem: None,
             clips_done: 0,
             clips_total: None,
+            results_ready: true,
             started_at: 0,
             finished_at: None,
         }

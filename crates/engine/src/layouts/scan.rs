@@ -7,13 +7,13 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::cuts::{self, THUMB_HEIGHT, THUMB_LEN, THUMB_WIDTH};
-use super::faces::{Detection, Detector};
+use super::faces::{Detection, Faces};
 use super::frames::{self, Rgb};
 use super::settings::Settings;
 use crate::intake::{media, Manifest, Section};
@@ -26,7 +26,7 @@ use crate::process::stream_chunks;
 /// The folder of a video's work folder that holds the saved scans.
 pub const SCANS_FOLDER: &str = "layout-scans";
 /// Goes up when the scan changes in a way that makes saved ones stale.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// How long a scan of one clip may take.
 pub(super) const SCAN_TIME: Duration = Duration::from_secs(1800);
 /// The grid a mouth is compared on.
@@ -150,6 +150,14 @@ pub fn part_for(
     })
 }
 
+/// The stretch of a video of `duration` seconds that a scan of a clip from `from` to `to` reads: the clip and a margin.
+pub(super) fn window((from, to): (f64, f64), duration: f64, settings: &Settings) -> (f64, f64) {
+    (
+        (from - settings.scan.margin).max(0.0),
+        (to + settings.scan.margin).min(duration),
+    )
+}
+
 /// The scan of `from` to `to` of the video, made now or read from where it was saved.
 pub fn scan(
     folder: &Path,
@@ -158,12 +166,9 @@ pub fn scan(
     (from, to): (f64, f64),
     height: u32,
     settings: &Settings,
-    detector: &Detector,
+    faces: &mut Faces,
 ) -> Result<Scan> {
-    let (from, to) = (
-        (from - settings.scan.margin).max(0.0),
-        (to + settings.scan.margin).min(manifest.info.duration),
-    );
+    let (from, to) = window((from, to), manifest.info.duration, settings);
     let part = part_for(folder, manifest, from, to, height)?;
     let key = Key {
         version: VERSION,
@@ -185,7 +190,9 @@ pub fn scan(
                 .into(),
         );
     }
+    let began = Instant::now();
     let (times, thumbs) = thumbnails(&part, to - from)?;
+    let cuts_secs = crate::logging::secs(began.elapsed());
     let shots = cuts::find(
         &thumbs,
         &times
@@ -194,7 +201,18 @@ pub fn scan(
             .collect::<Vec<_>>(),
         &settings.scan,
     );
-    let samples = look_for_faces(&part, to - from, (width, height), settings, detector)?;
+    let began = Instant::now();
+    let samples = look_for_faces(&part, to - from, (width, height), settings, faces)?;
+    tracing::info!(
+        clip = name,
+        frames = times.len(),
+        cuts = shots.len(),
+        cuts_secs,
+        face_looks = samples.len(),
+        faces_secs = crate::logging::secs(began.elapsed()),
+        vision = faces.uses_vision(),
+        "clip part scanned"
+    );
     let done = Scan {
         key,
         from,
@@ -304,7 +322,7 @@ fn look_for_faces(
     length: f64,
     (width, height): (u32, u32),
     settings: &Settings,
-    detector: &Detector,
+    faces_of: &mut Faces,
 ) -> Result<Vec<Sample>> {
     let rules = &settings.scan;
     let (wide, high) = frames::even_grid(rules.face_width, width, height);
@@ -327,7 +345,9 @@ fn look_for_faces(
             };
             let mut seen = Vec::new();
             let mut faces = Vec::new();
-            for found in detector.detect(&picture, rules.face_score, rules.face_overlap)? {
+            // Where a face was a moment ago, or nothing has been seen yet, no face is easy to believe.
+            let look_harder = samples.last().is_none_or(|last| !last.faces.is_empty());
+            for found in faces_of.detect(&picture, rules, look_harder)? {
                 let face = Face {
                     x: found.x * to_source as f32,
                     y: found.y * to_source as f32,

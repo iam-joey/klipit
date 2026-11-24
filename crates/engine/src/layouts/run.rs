@@ -3,13 +3,17 @@
 //! not yet, each clip is scanned once (and the scan saved), and the plan that
 //! comes of it is written into the clip file.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Instant;
 
 use anyhow::Result;
 
 use super::facecam;
-use super::faces::Detector;
+use super::faces::Faces;
 use super::plan::{self, CameraBox, Inputs, Report, FACECAM_LAYOUT};
 use super::scan;
 use super::settings::Settings;
@@ -95,26 +99,25 @@ pub fn select_clips(files: Vec<PathBuf>, prefix: Option<&str>) -> Result<Vec<Pat
     Ok(chosen)
 }
 
+/// What `run` tells while it works.
+pub enum Event<'a> {
+    /// The parts of the video the clips use are coming down.
+    Download(Progress),
+    /// A clip is planned and its file written. Clips are planned as soon as their part of the video has arrived, so these come
+    /// while the download goes on.
+    Planned(&'a Done),
+}
+
 /// Plans the layout of every clip of the video in `folder` and writes it into the clip files.
-/// `on_done` hears of each clip as it is finished, since a scan takes a while.
 pub fn run(
     home: &Path,
     folder: &Path,
     options: &Options,
     cancel: &AtomicBool,
-    on_download: &mut dyn FnMut(Progress),
-    on_done: &mut dyn FnMut(&Done),
+    on_event: &mut dyn FnMut(Event),
 ) -> Result<Vec<Done>> {
     check_layout(options)?;
-    run_files(
-        home,
-        folder,
-        clip_files(folder)?,
-        options,
-        cancel,
-        on_download,
-        on_done,
-    )
+    run_files(home, folder, clip_files(folder)?, options, cancel, on_event)
 }
 
 /// Refuses a layout that does not exist, before anything is downloaded.
@@ -131,14 +134,17 @@ fn check_layout(options: &Options) -> Result<()> {
 }
 
 /// Like [`run`], for the clip files given.
+///
+/// The parts of the video the clips use come down a few at a time, and one worker plans the clips as the parts arrive: a clip
+/// is scanned while the parts after its own are still coming, so that the planning is (nearly) done when the last part is.
+/// The clips come back in the order of `files`.
 pub fn run_files(
     home: &Path,
     folder: &Path,
     files: Vec<PathBuf>,
     options: &Options,
     cancel: &AtomicBool,
-    on_download: &mut dyn FnMut(Progress),
-    on_done: &mut dyn FnMut(&Done),
+    on_event: &mut dyn FnMut(Event),
 ) -> Result<Vec<Done>> {
     check_layout(options)?;
     let settings = Settings::load(home)?;
@@ -151,58 +157,189 @@ pub fn run_files(
         .map(window)
         .map(|(from, to)| (from - settings.scan.margin, to + settings.scan.margin))
         .collect();
-    let manifest = intake::fetch_sections(folder, &windows, options.quality, cancel, on_download)?;
-    let detector = Detector::new()?;
-    let mut done = Vec::new();
-    for (file, mut clip) in files.into_iter().zip(clips) {
-        let (from, to) = window(&clip);
-        let scan = scan::scan(
+    let began = Instant::now();
+    let (jobs, queue) = mpsc::channel::<(usize, intake::Manifest)>();
+    let (results, finished) = mpsc::channel::<(usize, Result<Done>)>();
+    let span = tracing::Span::current();
+    let mut done: Vec<Option<Done>> = (0..files.len()).map(|_| None).collect();
+    thread::scope(|scope| -> Result<()> {
+        // The worker owns the sender, so that the results end when it does.
+        let (files, clips, settings, span) = (&files, &clips, &settings, &span);
+        let worker = scope.spawn(move || {
+            let _in_job = span.enter();
+            let mut faces = Faces::new(settings.scan.face_finder);
+            for (index, manifest) in queue {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let made = plan_clip(
+                    folder,
+                    &manifest,
+                    &files[index],
+                    &clips[index],
+                    options,
+                    settings,
+                    &mut faces,
+                );
+                let failed = made.is_err();
+                let _ = results.send((index, made));
+                if failed {
+                    break;
+                }
+            }
+        });
+        let heard = RefCell::new(Heard {
+            on_event,
+            cancel,
+            done: &mut done,
+            failure: None,
+        });
+        let mut queued = vec![false; files.len()];
+        let fetched = {
+            let ready_to_plan = RefCell::new(&mut queued);
+            intake::fetch_sections_as_they_come(
+                folder,
+                &windows,
+                options.quality,
+                cancel,
+                &mut |progress| {
+                    let mut heard = heard.borrow_mut();
+                    heard.take_in(finished.try_iter());
+                    (heard.on_event)(Event::Download(progress));
+                },
+                &mut |manifest| {
+                    let mut queued = ready_to_plan.borrow_mut();
+                    for (index, clip) in clips.iter().enumerate() {
+                        let window = scan_window(clip, manifest, settings);
+                        if !queued[index] && manifest.covers(folder, window, options.quality) {
+                            queued[index] = true;
+                            let _ = jobs.send((index, manifest.clone()));
+                        }
+                    }
+                    heard.borrow_mut().take_in(finished.try_iter());
+                },
+            )
+        };
+        let manifest = fetched.as_ref().ok().cloned();
+        // Whatever the downloads did not make ready is planned too, which says plainly what is missing.
+        if let Some(manifest) = manifest {
+            for index in (0..files.len()).filter(|index| !queued[*index]) {
+                let _ = jobs.send((index, manifest.clone()));
+            }
+        }
+        drop(jobs);
+        let mut heard = heard.into_inner();
+        // Ends when the worker has, having handed over its last result.
+        heard.take_in(finished.iter());
+        let _ = worker.join();
+        match (heard.failure.take(), fetched) {
+            (Some(error), _) => Err(error),
+            (None, Err(error)) => Err(error),
+            (None, Ok(_)) => Ok(()),
+        }
+    })?;
+    tracing::info!(
+        clips = files.len(),
+        secs = crate::logging::secs(began.elapsed()),
+        "layouts planned"
+    );
+    Ok(done.into_iter().flatten().collect())
+}
+
+/// What has come back from the worker, and what is done about it on the calling thread.
+struct Heard<'a, 'b> {
+    on_event: &'a mut dyn FnMut(Event),
+    cancel: &'a AtomicBool,
+    done: &'b mut Vec<Option<Done>>,
+    /// The first clip that could not be planned.
+    failure: Option<anyhow::Error>,
+}
+
+impl Heard<'_, '_> {
+    fn take_in(&mut self, results: impl Iterator<Item = (usize, Result<Done>)>) {
+        for (index, made) in results {
+            match made {
+                Ok(finished) => {
+                    (self.on_event)(Event::Planned(&finished));
+                    self.done[index] = Some(finished);
+                }
+                Err(error) => {
+                    self.failure.get_or_insert(error);
+                    // The downloads stop the way a cancel stops them.
+                    self.cancel.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+}
+
+/// Scans and plans one clip, and writes the plan into its clip file.
+fn plan_clip(
+    folder: &Path,
+    manifest: &intake::Manifest,
+    file: &Path,
+    clip: &ClipFile,
+    options: &Options,
+    settings: &Settings,
+    faces: &mut Faces,
+) -> Result<Done> {
+    let began = Instant::now();
+    let mut clip = clip.clone();
+    let (from, to) = window(&clip);
+    let scan = scan::scan(
+        folder,
+        manifest,
+        &clip.id,
+        (from, to),
+        options.quality,
+        settings,
+        faces,
+    )?;
+    let camera = if wants_camera(options) {
+        camera_for(
             folder,
-            &manifest,
-            &clip.id,
+            manifest,
+            &clip,
+            &scan,
             (from, to),
             options.quality,
-            &settings,
-            &detector,
-        )?;
-        let camera = if wants_camera(options) {
-            camera_for(
-                folder,
-                &manifest,
-                &clip,
-                &scan,
-                (from, to),
-                options.quality,
-                &settings,
-            )?
-        } else {
-            None
-        };
-        let made = plan::plan(
-            &clip,
-            &Inputs {
-                scan: &scan,
-                settings: &settings,
-                content_type: options.content_type,
-                camera,
-                layout: options.layout,
-                wants_camera: wants_camera(options),
-            },
-        );
-        clip.parts = made.parts;
-        clip.zooms = made.zooms;
-        clip.layout_settings = made.layout_settings;
-        clips::save(&file, &clip)?;
-        let finished = Done {
-            id: clip.id,
-            file,
-            report: made.report,
+            settings,
+        )?
+    } else {
+        None
+    };
+    let made = plan::plan(
+        &clip,
+        &Inputs {
+            scan: &scan,
+            settings,
+            content_type: options.content_type,
             camera,
-        };
-        on_done(&finished);
-        done.push(finished);
-    }
-    Ok(done)
+            layout: options.layout,
+            wants_camera: wants_camera(options),
+        },
+    );
+    clip.parts = made.parts;
+    clip.zooms = made.zooms;
+    clip.layout_settings = made.layout_settings;
+    clips::save(file, &clip)?;
+    tracing::info!(
+        clip = clip.id,
+        parts = made.report.parts,
+        secs = crate::logging::secs(began.elapsed()),
+        "clip laid out"
+    );
+    Ok(Done {
+        id: clip.id,
+        file: file.to_path_buf(),
+        report: made.report,
+        camera,
+    })
+}
+
+/// The stretch of the video a clip's scan reads: the clip and a margin, kept inside the video.
+fn scan_window(clip: &ClipFile, manifest: &intake::Manifest, settings: &Settings) -> (f64, f64) {
+    scan::window(window(clip), manifest.info.duration, settings)
 }
 
 /// The first and the last second of the video the clip uses.
@@ -330,12 +467,121 @@ mod tests {
             &options,
             &AtomicBool::new(false),
             &mut |_| {},
-            &mut |_| {},
         )
         .err()
         .unwrap();
         let problem = Problem::of(&error);
         assert_eq!(problem.code, Code::BadInput);
         assert!(problem.fix.unwrap().contains("speaker_focus"));
+    }
+
+    /// A 24 second picture with sound, in a file of its own, if ffmpeg can make one.
+    fn a_video_file(name: &str) -> Option<PathBuf> {
+        let file = scratch(name).join("video.mp4");
+        let made = std::process::Command::new(crate::intake::media::tool("ffmpeg").ok()?)
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=640x360:rate=25:duration=24",
+            ])
+            .args(["-f", "lavfi", "-i", "sine=frequency=300:duration=24"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest"])
+            .arg(&file)
+            .status()
+            .ok()?;
+        made.success().then_some(file)
+    }
+
+    #[test]
+    fn every_clip_is_planned_and_heard_of_and_the_results_come_back_in_the_order_of_the_files() {
+        let Some(video) = a_video_file("layouts-run-all") else {
+            return;
+        };
+        crate::process::with_home("layouts-run-all-home", || {
+            let (folder, manifest) = intake::fetch(video.to_str().unwrap(), &mut |_| {}).unwrap();
+            let files: Vec<PathBuf> = ["1-first", "2-second", "3-third"]
+                .iter()
+                .map(|id| {
+                    let mut clip = made();
+                    clip.id = (*id).into();
+                    clip.video.key = manifest.info.key.clone();
+                    clip.video.width = 640;
+                    clip.video.height = 360;
+                    clip.video.duration = 24.0;
+                    let file = folder.join(clips::CLIPS_FOLDER).join(format!("{id}.json"));
+                    clips::save(&file, &clip).unwrap();
+                    file
+                })
+                .collect();
+            let options = Options {
+                content_type: "podcast",
+                layout: None,
+                quality: 1080,
+            };
+            let mut heard = Vec::new();
+            let done = run_files(
+                &crate::paths::home(),
+                &folder,
+                files.clone(),
+                &options,
+                &AtomicBool::new(false),
+                &mut |event| {
+                    if let Event::Planned(done) = event {
+                        heard.push(done.id.clone());
+                    }
+                },
+            )
+            .unwrap();
+            let ids = |clips: &[String]| clips.to_vec();
+            assert_eq!(
+                done.iter().map(|d| d.id.clone()).collect::<Vec<_>>(),
+                ids(&["1-first".into(), "2-second".into(), "3-third".into()])
+            );
+            heard.sort();
+            assert_eq!(heard, ["1-first", "2-second", "3-third"]);
+            // The plan is in the clip files: nothing is left to choose.
+            for file in &files {
+                let clip = clips::load(file).unwrap();
+                assert!(clip.parts.iter().all(|part| part.layout != "auto"));
+            }
+        });
+    }
+
+    #[test]
+    fn a_clip_that_cannot_be_planned_stops_the_run_with_its_problem() {
+        let Some(video) = a_video_file("layouts-run-fail") else {
+            return;
+        };
+        crate::process::with_home("layouts-run-fail-home", || {
+            let (folder, manifest) = intake::fetch(video.to_str().unwrap(), &mut |_| {}).unwrap();
+            let mut clip = made();
+            clip.video.key = manifest.info.key.clone();
+            // A clip that lies beyond the end of the picture.
+            clip.kept = vec![clips::Span {
+                start: 100.0,
+                end: 105.0,
+            }];
+            let file = folder.join(clips::CLIPS_FOLDER).join("1-late.json");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, serde_json::to_string(&clip).unwrap()).unwrap();
+            let options = Options {
+                content_type: "podcast",
+                layout: None,
+                quality: 1080,
+            };
+            let outcome = run_files(
+                &crate::paths::home(),
+                &folder,
+                vec![file],
+                &options,
+                &AtomicBool::new(false),
+                &mut |_| {},
+            );
+            assert!(outcome.is_err());
+        });
     }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSample, approxSize, formatBytes, minutesLeft, minutesLeftText, percent } from "./format";
+import { addSample, approxSize, formatBytes, minutesLeft, minutesLeftText, percent, tookText } from "./format";
 
 describe("sizes", () => {
   it("writes bytes the way people read them", () => {
@@ -51,5 +51,14 @@ describe("minutes left", () => {
     expect(percent(50, 200)).toBe(25);
     expect(percent(300, 200)).toBe(100);
     expect(percent(5, 0)).toBe(0);
+  });
+});
+
+describe("how long finding the clips took", () => {
+  it("is said in minutes, then hours, and under a minute for a quick one", () => {
+    expect(tookText(20)).toBe("Took under a minute");
+    expect(tookText(754)).toBe("Took 13 min");
+    expect(tookText(3600)).toBe("Took 1 h");
+    expect(tookText(3900)).toBe("Took 1 h 5 min");
   });
 });

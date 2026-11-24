@@ -4,6 +4,7 @@ import type { Choices, JobView, Problem, Rect, RestyleOptions, SizeOption } from
 import { useBridge } from "../context";
 import { findAgainWith, lastFind } from "../lib/find";
 import { toProblem } from "../lib/problem";
+import { tookText } from "../lib/format";
 import { categoriesOf, formatClock, isActive, plural, visibleCards } from "../lib/results";
 import { Button, Card, ErrorNotice } from "../ui";
 import type { ResultsTarget } from "./Home";
@@ -30,6 +31,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const [category, setCategory] = useState("all");
   const [minScore, setMinScore] = useState(0);
   const [exporting, setExporting] = useState(false);
+  // The person has opened the results of a find that is still making its other clips.
+  const [opened, setOpened] = useState(false);
   const seen = useRef(new Set<string>());
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -49,6 +52,10 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const shown = useMemo(() => visibleCards(cards, category, minScore), [cards, category, minScore]);
   const chosen = shown.filter((card) => ticked.has(card.id));
   const active = isActive(job);
+  // A find shows only its steps until its best clips have a preview; then the person opens the results, and the rest of the
+  // clips are made in the background and appear as they finish.
+  const waitingForBest = job?.kind === "find" && active && !opened;
+  const showCards = cards.length > 0 && !waitingForBest;
 
   function tick(id: string, on: boolean) {
     const next = new Set(ticked);
@@ -92,6 +99,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
       <header className="page-header">
         <h1>{title}</h1>
         {meta ? <p className="muted">{meta}</p> : null}
+        {results?.video.took_secs != null && !active ? <p className="muted small took-line">{tookText(results.video.took_secs)}</p> : null}
         {results?.picked_with?.startsWith("Opus") ? <p className="muted small">Opus uses your plan fastest.</p> : null}
         {results ? costLines(results.cost, cards.length).map((line) => <p key={line} className="muted small cost-line">{line}</p>) : null}
       </header>
@@ -119,12 +127,25 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
         </>
       ) : null}
       {job?.state === "cancelled" ? <p className="muted">Stopped. Nothing more is being made.</p> : null}
-      {job && active ? <JobPanel job={job} onCancel={() => void bridge.cancelJob(job.id).catch((thrown) => setProblem(toProblem(thrown)))} /> : null}
+      {job && active && waitingForBest && job.results_ready ? (
+        <Card>
+          <div className="row spread">
+            <div className="stack" style={{ gap: 2 }}>
+              <strong>Your best clips are ready</strong>
+              <span className="muted small">The rest are still being made. They will appear as they finish.</span>
+            </div>
+            <Button variant="primary" onClick={() => setOpened(true)}>
+              Open results
+            </Button>
+          </div>
+        </Card>
+      ) : null}
+      {job && active ? <JobPanel job={job} background={opened && job.kind === "find"} onCancel={() => void bridge.cancelJob(job.id).catch((thrown) => setProblem(toProblem(thrown)))} /> : null}
       {results?.facecam && key ? (
         <FacecamBlock ask={results.facecam} startOpen={active || cards.length === 0} onBox={(box: Rect) => void start(() => bridge.setCamera(key, box))} onBlur={() => void start(() => bridge.setCamera(key, null))} />
       ) : null}
 
-      {job?.kind === "find" && active ? <Transcript text={transcript} /> : null}
+      {waitingForBest ? <Transcript text={transcript} /> : null}
 
       {exportedNow && results ? (
         <div className="notice" style={{ background: "var(--good-soft)", borderColor: "var(--good)" }} role="status">
@@ -135,7 +156,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
         </div>
       ) : null}
 
-      {cards.length > 0 ? (
+      {showCards ? (
         <>
           <div className="toolbar" aria-label="Filters">
             <label className="row">
@@ -172,6 +193,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
           <div className="export-bar">
             <span>
               <strong>{chosen.length}</strong> of {plural(shown.length, "clip")} ticked
+              {active ? <span className="muted small"> · Exporting opens when all the clips are made</span> : null}
             </span>
             <Button variant="primary" large disabled={chosen.length === 0 || active} onClick={() => setExporting(true)}>
               Export selected ({chosen.length})

@@ -74,8 +74,11 @@ fn plan(folder: &Path, files: &[PathBuf], content_type: &str) -> Vec<run::Done> 
         files.to_vec(),
         &options,
         &std::sync::atomic::AtomicBool::new(false),
-        &mut |_| {},
-        &mut |done| eprintln!("  planned {}", done.id),
+        &mut |event| {
+            if let run::Event::Planned(done) = event {
+                eprintln!("  planned {}", done.id)
+            }
+        },
     )
     .expect("the layouts are planned")
 }

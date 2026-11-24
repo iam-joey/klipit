@@ -38,6 +38,9 @@ const ETA_FROM: f64 = 0.03;
 /// How long picking takes, as the model has been seen to take: a start-up and so much for each minute of video.
 const PICKING_FIXED: f64 = 20.0;
 const PICKING_PER_MINUTE: f64 = 5.5;
+/// The results can be opened once this many of the best clips (or all of them, when there are fewer) have their preview; the
+/// rest are made in the background, best first.
+pub const EARLY_RESULTS: usize = 5;
 /// The transcript goes to the window in pieces of this many sentences.
 const TRANSCRIPT_PIECE: usize = 20;
 /// The part of the rendering step the phases before the export take; the export takes the rest.
@@ -236,6 +239,9 @@ pub struct JobView {
     pub problem: Option<Problem>,
     pub clips_done: usize,
     pub clips_total: Option<usize>,
+    /// Whether the clips can be looked at: for a find, once the best [`EARLY_RESULTS`] have their preview (the others follow while
+    /// the job goes on); always for the other jobs, whose clips are there already.
+    pub results_ready: bool,
     pub started_at: i64,
     pub finished_at: Option<i64>,
 }
@@ -270,6 +276,7 @@ impl JobView {
             problem: None,
             clips_done: 0,
             clips_total: None,
+            results_ready: kind != JobKind::Find,
             started_at,
             finished_at: None,
         }
@@ -652,6 +659,9 @@ impl Runner {
             };
             let _ =
                 library.set_video_state(key, video_state, problem.as_ref().filter(|_| !has_clips));
+            if request.kind() == JobKind::Find && problem.is_none() {
+                let _ = library.set_took(key, began.elapsed().as_secs());
+            }
         }
         if let Some(library) = &library {
             let _ = library.set_job(id, state, key.as_deref(), problem.as_ref());
@@ -660,6 +670,7 @@ impl Runner {
             view.state = state;
             view.problem = problem.clone();
             if state == JobState::Done {
+                view.results_ready = true;
                 for step in &mut view.steps {
                     step.state = StepState::Done;
                     step.fraction = Some(1.0);
@@ -915,6 +926,7 @@ fn view_of(row: &JobRow) -> JobView {
     );
     view.problem = row.problem.clone();
     view.finished_at = row.finished_at;
+    view.results_ready |= !matches!(row.state, JobState::Queued | JobState::Running);
     if row.state == JobState::Done {
         for step in &mut view.steps {
             step.state = StepState::Done;
@@ -1223,6 +1235,10 @@ impl Tracker {
             }
             batch::Event::Finished(done) => {
                 self.view.clips_done += 1;
+                // The previews are made best first, so these are the best clips.
+                if self.view.clips_done >= EARLY_RESULTS.min(self.view.clips_total.unwrap_or(0)) {
+                    self.view.results_ready = true;
+                }
                 // Only a clip that was really made says how long one takes: one found as it was is done in no time.
                 if let (batch::Status::Rendered, Some(began)) =
                     (done.status, self.clip_began.take())
@@ -1693,6 +1709,101 @@ mod tests {
                 ended.problem.map(|problem| problem.code),
                 Some(Code::NotFound)
             );
+        });
+    }
+
+    fn exported(id: &str) -> batch::Exported {
+        batch::Exported {
+            id: id.into(),
+            file: "x.mp4".into(),
+            status: batch::Status::Rendered,
+            mix_took: Duration::ZERO,
+            render_took: Duration::ZERO,
+            report: crate::export::check::Report {
+                width: 1080,
+                height: 1920,
+                fps: 25.0,
+                frames: 25,
+                seconds: 1.0,
+                has_audio: true,
+                lufs: -14.0,
+                peak: -1.0,
+                bytes: 1,
+                problems: vec![],
+            },
+        }
+    }
+
+    /// Renders `count` previews of `of` clips, one after another, and says after each whether the results can be opened.
+    fn results_ready_after_each(kind: JobKind, of: usize, count: usize) -> Vec<bool> {
+        let (_, sink) = collect();
+        let runner = Runner::start(sink).unwrap();
+        let mut tracker = Tracker::new(
+            runner,
+            JobView::new(9, kind, None, JobState::Running, now()),
+            kind == JobKind::Find,
+        );
+        (1..=count)
+            .map(|number| {
+                tracker.on_export(&batch::Event::Starting {
+                    number,
+                    of,
+                    id: "c",
+                    file: std::path::Path::new("c.mp4"),
+                });
+                let before = tracker.view.results_ready;
+                tracker.on_export(&batch::Event::Finished(&exported("c")));
+                let _ = before;
+                tracker.view.results_ready
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_results_open_when_the_best_five_previews_are_made_and_the_rest_follow_in_the_background()
+    {
+        with_home("runner-early-results", || {
+            let ready = results_ready_after_each(JobKind::Find, 24, 6);
+            assert_eq!(ready, [false, false, false, false, true, true]);
+            // With fewer clips than that, all of them are the best.
+            assert_eq!(
+                results_ready_after_each(JobKind::Find, 3, 3),
+                [false, false, true]
+            );
+            // A job on clips that are there already has nothing to wait for.
+            let view = JobView::new(1, JobKind::Restyle, None, JobState::Queued, now());
+            assert!(view.results_ready);
+            assert!(!JobView::new(2, JobKind::Find, None, JobState::Queued, now()).results_ready);
+        });
+    }
+
+    #[test]
+    fn a_finished_find_is_ready_and_how_long_it_took_is_kept_with_the_video() {
+        with_home("runner-took", || {
+            let library = Library::open().unwrap();
+            library
+                .upsert_video("youtube-took", "https://x", "T", None, (60.0, 1920, 1080))
+                .unwrap();
+            assert_eq!(
+                library.video("youtube-took").unwrap().unwrap().took_secs,
+                None
+            );
+            library.set_took("youtube-took", 754).unwrap();
+            assert_eq!(
+                library.video("youtube-took").unwrap().unwrap().took_secs,
+                Some(754)
+            );
+            let row = JobRow {
+                id: 4,
+                kind: "find".into(),
+                video_key: Some("youtube-took".into()),
+                request: "{}".into(),
+                state: JobState::Done,
+                problem: None,
+                started_at: 1,
+                finished_at: Some(2),
+            };
+            assert!(view_of(&row).results_ready);
         });
     }
 }

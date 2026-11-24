@@ -232,6 +232,20 @@ pub struct Manifest {
     pub sections: Vec<Section>,
 }
 
+impl Manifest {
+    /// Whether a part of the video that is on disk, fetched at `max_height` or taller, holds `start` to `end`. A local file is
+    /// the picture itself, whole, at whatever size it is.
+    pub fn covers(&self, folder: &Path, (start, end): (f64, f64), max_height: u32) -> bool {
+        self.info.kind == Kind::File
+            || self.sections.iter().any(|section| {
+                section.max_height >= max_height
+                    && section.start <= start + 0.001
+                    && section.end >= end - 0.001
+                    && folder.join(&section.file).is_file()
+            })
+    }
+}
+
 /// A way to download from links. yt-dlp is the first; others slot in here.
 pub trait Downloader: Sync {
     fn info(&self, url: &str) -> Result<VideoInfo>;
@@ -454,7 +468,21 @@ pub fn fetch_sections(
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Manifest> {
+    fetch_sections_as_they_come(folder, ranges, max_height, cancel, on_progress, &mut |_| {})
+}
+
+/// Like [`fetch_sections`], and `on_part` is given the manifest each time a part has arrived (and once at the start, with what
+/// is on disk already), so that what needs only a part can begin while the others are still coming.
+pub fn fetch_sections_as_they_come(
+    folder: &Path,
+    ranges: &[(f64, f64)],
+    max_height: u32,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(Progress),
+    on_part: &mut dyn FnMut(&Manifest),
+) -> Result<Manifest> {
     let mut manifest = open(folder)?;
+    on_part(&manifest);
     if manifest.info.kind == Kind::File {
         return Ok(manifest); // the file itself is the picture
     }
@@ -471,14 +499,7 @@ pub fn fetch_sections(
         .iter()
         .copied()
         .enumerate()
-        .filter(|&(_, (start, end))| {
-            !manifest.sections.iter().any(|section| {
-                section.max_height >= max_height
-                    && section.start <= start + 0.001
-                    && section.end >= end - 0.001
-                    && folder.join(&section.file).is_file()
-            })
-        })
+        .filter(|&(_, range)| !manifest.covers(folder, range, max_height))
         .map(|(index, (start, end))| Part {
             number: index + 1,
             start,
@@ -532,6 +553,7 @@ pub fn fetch_sections(
                     manifest.sections.retain(|kept| kept.file != section.file);
                     manifest.sections.push(section);
                     save(folder, &manifest)?;
+                    on_part(&manifest);
                     String::new()
                 }
             };
@@ -844,6 +866,52 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_part_covers_a_stretch_only_when_it_is_on_disk_tall_enough_and_holds_it() {
+        let folder = crate::process::scratch("intake-covers");
+        std::fs::create_dir_all(folder.join("sections")).unwrap();
+        std::fs::write(folder.join("sections/a.mp4"), "x").unwrap();
+        let section = |max_height, file: &str| Section {
+            start: 10.0,
+            end: 60.0,
+            max_height,
+            file: file.into(),
+            source_start: 10.0,
+            match_score: 1.0,
+        };
+        let mut manifest = Manifest {
+            info: VideoInfo {
+                key: "k".into(),
+                kind: Kind::Link,
+                origin: "o".into(),
+                title: "t".into(),
+                channel: None,
+                duration: 100.0,
+                width: 1920,
+                height: 1080,
+                fps: 30.0,
+                chapters: Vec::new(),
+                has_captions: false,
+                language: None,
+            },
+            audio: None,
+            speech: "speech.wav".into(),
+            sections: vec![
+                section(720, "sections/a.mp4"),
+                section(1080, "sections/gone.mp4"),
+            ],
+        };
+        // The 1080 part is not on disk (yet) and the 720 one is too small.
+        assert!(!manifest.covers(&folder, (20.0, 50.0), 1080));
+        assert!(manifest.covers(&folder, (20.0, 50.0), 720));
+        assert!(!manifest.covers(&folder, (5.0, 50.0), 720));
+        manifest.sections[1].file = "sections/a.mp4".into();
+        assert!(manifest.covers(&folder, (20.0, 50.0), 1080));
+        // A file on this Mac is the whole picture.
+        manifest.info.kind = Kind::File;
+        manifest.sections.clear();
+        assert!(manifest.covers(&folder, (0.0, 9999.0), 1080));
+    }
     use super::*;
     use crate::process::scratch;
 

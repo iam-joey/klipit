@@ -27,6 +27,9 @@ pub struct Settings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scan {
+    /// Which finds the faces: "vision" (Apple's, with the model for what it misses) or "yunet" (the model alone, slower).
+    #[serde(default)]
+    pub face_finder: FaceFinder,
     /// Faces are looked for this many times a second.
     pub face_fps: f64,
     /// The width the picture is scaled to for the face finder; the model itself sees half of it.
@@ -47,6 +50,14 @@ pub struct Scan {
     pub cut_flash: f64,
     /// Cuts closer together than this many seconds are one cut.
     pub cut_gap: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FaceFinder {
+    #[default]
+    Vision,
+    Yunet,
 }
 
 /// How faces become people.

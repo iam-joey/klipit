@@ -146,6 +146,44 @@ fn download_fraction(progress: &intake::Progress) -> Option<f64> {
     Some(((number.saturating_sub(1)) as f64 + f64::from(percent) / 100.0) / of.max(1) as f64)
 }
 
+/// How far phase 6 has got. The parts of the video come down (most of the wait) while the clips are planned as their parts arrive,
+/// so the two are counted together; what is shown never goes back.
+struct LayoutProgress {
+    clips: usize,
+    planned: usize,
+    /// How far the download has got; none until it says (a video already on disk, or a file, has nothing to download).
+    download: Option<f64>,
+    shown: f64,
+}
+
+/// The share of phase 6 that the download is.
+const DOWNLOAD_SHARE: f64 = 0.8;
+
+impl LayoutProgress {
+    fn new(clips: usize) -> Self {
+        Self {
+            clips,
+            planned: 0,
+            download: None,
+            shown: 0.0,
+        }
+    }
+
+    fn downloaded(&mut self, fraction: f64) {
+        self.download = Some(fraction.clamp(0.0, 1.0));
+    }
+
+    fn fraction(&mut self) -> f64 {
+        let planned = self.planned as f64 / self.clips.max(1) as f64;
+        let now = match self.download {
+            Some(download) => DOWNLOAD_SHARE * download + (1.0 - DOWNLOAD_SHARE) * planned,
+            None => planned,
+        };
+        self.shown = self.shown.max(now.clamp(0.0, 1.0));
+        self.shown
+    }
+}
+
 /// Runs everything for `input`. Each phase's start and finish, with its note and how long it took, goes in the log.
 pub fn run(
     input: &str,
@@ -432,26 +470,35 @@ fn run_phases(
             quality: 1080,
         };
         let mut laid_out = Vec::new();
+        let mut progress = LayoutProgress::new(planned_now);
         layouts::run::run_files(
             &home,
             &folder,
             unplanned,
             &layout_options,
             cancel.flag(),
-            &mut |progress| {
-                if let Some(fraction) = download_fraction(&progress) {
+            &mut |event| match event {
+                layouts::run::Event::Download(download) => {
+                    if let Some(fraction) = download_fraction(&download) {
+                        progress.downloaded(fraction);
+                        on_event(Event::Progress {
+                            number: 6,
+                            fraction: progress.fraction(),
+                        });
+                    }
+                    download_note(&download)
+                        .into_iter()
+                        .for_each(|note| on_event(Event::Working(note)));
+                }
+                layouts::run::Event::Planned(clip) => {
+                    progress.planned += 1;
                     on_event(Event::Progress {
                         number: 6,
-                        fraction,
+                        fraction: progress.fraction(),
                     });
+                    laid_out.push(format!("{} laid out, {} parts", clip.id, clip.report.parts));
+                    laid_out.extend(clip.report.asks.iter().map(ToString::to_string));
                 }
-                download_note(&progress)
-                    .into_iter()
-                    .for_each(|note| on_event(Event::Working(note)));
-            },
-            &mut |clip| {
-                laid_out.push(format!("{} laid out, {} parts", clip.id, clip.report.parts));
-                laid_out.extend(clip.report.asks.iter().map(ToString::to_string));
             },
         )?;
         laid_out
@@ -594,6 +641,22 @@ mod tests {
                 25
             )
         );
+    }
+
+    #[test]
+    fn the_layouts_phase_counts_the_download_and_the_planning_together_and_never_goes_back() {
+        let mut progress = LayoutProgress::new(4);
+        // Clips whose parts were there already are planned before any download is reported.
+        progress.planned = 2;
+        assert_eq!(progress.fraction(), 0.5);
+        progress.downloaded(0.25);
+        // 0.8 * 0.25 + 0.2 * 0.5 = 0.3 is less than was shown: it stays.
+        assert_eq!(progress.fraction(), 0.5);
+        progress.downloaded(1.0);
+        progress.planned = 3;
+        assert!((progress.fraction() - 0.95).abs() < 1e-9);
+        progress.planned = 4;
+        assert!((progress.fraction() - 1.0).abs() < 1e-9);
     }
 
     #[test]
