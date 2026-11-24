@@ -20,7 +20,8 @@ def transcribe(code, language=None):
         err = (r.stderr or r.stdout).strip().splitlines()[-1:] or ["failed"]
         none = "No speech was found" in (r.stdout + r.stderr)
         update(db, code, speech_status="no_speech" if none else "failed", speech_error=err[0][:300], n_words=0 if none else None)
-        if none: replace_rows(db, "words", code, [])
+        if none:
+            replace_rows(db, "words", code, []); (adir(code) / "no_speech").write_text("")
         return None
     t = json.load(open(tpath))
     json.dump(t, open(out / "transcript.json", "w"))

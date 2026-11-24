@@ -16,9 +16,9 @@ def make(code, n=16, cols=4, keep=False):
     imgs = []
     for i, t in enumerate(times):
         f = tmp / f"{i}.jpg"
-        run([FFMPEG, "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", path, "-frames:v", "1", "-vf", "setparams=color_primaries=bt709,scale=-2:400", "-q:v", "3", str(f)])
+        run([FFMPEG, "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", path, "-frames:v", "1", "-vf", "setparams=color_primaries=bt709,scale=-2:340", "-q:v", "3", str(f)])
         im = cv2.imread(str(f))
-        if im is None: im = np.zeros((400, 225, 3), np.uint8)
+        if im is None: im = np.zeros((340, 191, 3), np.uint8)
         c = sum(1 for x in cuts if x <= t)
         cv2.rectangle(im, (0, 0), (150, 26), (0, 0, 0), -1)
         cv2.putText(im, f"{t:4.1f}s  shot {c+1}", (4, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
@@ -28,8 +28,8 @@ def make(code, n=16, cols=4, keep=False):
     imgs = [cv2.resize(i, (w, h)) for i in imgs]
     rows = [np.hstack(imgs[i:i + cols]) for i in range(0, len(imgs), cols)]
     sheet = np.vstack(rows)
-    cv2.imwrite(str(out / "contact.png"), sheet, [cv2.IMWRITE_PNG_COMPRESSION, 6])
-    return out / "contact.png"
+    cv2.imwrite(str(out / "contact.jpg"), sheet, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return out / "contact.jpg"
 
 if __name__ == "__main__":
     print(make(sys.argv[1]))

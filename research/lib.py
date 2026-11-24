@@ -1,5 +1,5 @@
 """Shared paths and database helpers for the reel study (research only; nothing here ships in the app)."""
-import json, os, re, sqlite3, subprocess, sys
+import json, os, re, sqlite3, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(os.environ.get("REEL_STUDY_ROOT", Path.home() / "clipkit-research"))
@@ -56,11 +56,16 @@ def update(db, shortcode, **vals):
     have = {r["name"] for r in db.execute("PRAGMA table_info(reels)")}
     for k, v in vals.items():
         if k not in have:
-            db.execute(f'ALTER TABLE reels ADD COLUMN "{k}" {_col_type(v)}')
+            try: db.execute(f'ALTER TABLE reels ADD COLUMN "{k}" {_col_type(v)}')
+            except sqlite3.OperationalError: pass   # another worker added it first
     clean = {k: (json.dumps(v) if isinstance(v, (list, dict)) else (int(v) if isinstance(v, bool) else v)) for k, v in vals.items()}
     sets = ", ".join(f'"{k}"=?' for k in clean)
-    db.execute(f"UPDATE reels SET {sets} WHERE shortcode=?", [*clean.values(), shortcode])
-    db.commit()
+    for attempt in range(8):
+        try:
+            db.execute(f"UPDATE reels SET {sets} WHERE shortcode=?", [*clean.values(), shortcode]); db.commit(); return
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e): raise
+            time.sleep(1 + attempt)
 
 def replace_rows(db, table, shortcode, rows):
     db.execute(f"DELETE FROM {table} WHERE shortcode=?", (shortcode,))

@@ -5,7 +5,7 @@ import json, glob
 from lib import *
 db = connect()
 n = 0
-for f in glob.glob(str(ANALYSIS / "_judgements_*.json")):
+for f in sorted(glob.glob(str(ANALYSIS / "_judgements_*.json")), key=lambda f: ("pilot" not in f, f)):
     for code, j in json.load(open(f)).items():
         json.dump(j, open(adir(code) / "judgement.json", "w"), indent=1)
         update(db, code, **{f"j_{k}": v for k, v in j.items()})

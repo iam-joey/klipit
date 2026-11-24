@@ -43,6 +43,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pilot", action="store_true"); ap.add_argument("--all", action="store_true")
     ap.add_argument("--reparse", action="store_true", help="re-read info.json of the downloaded reels into the database")
+    ap.add_argument("--reverse", action="store_true", help="work from the last page backwards (a second downloader meets the first in the middle)")
+    ap.add_argument("--retry-blocked", action="store_true")
     ap.add_argument("--sleep", type=float, default=3.0); ap.add_argument("--limit", type=int)
     a = ap.parse_args()
     db = connect()
@@ -51,7 +53,11 @@ def main():
             read_info(db, r['shortcode'], REELS / r['page'] / f"{r['shortcode']}.info.json")
         return
     q = "SELECT * FROM reels" + (" WHERE pilot=1" if a.pilot else "") + " ORDER BY tab, rank"
-    todo = [r for r in db.execute(q) if r["dl_status"] != "ok" or not reel_path(r["page"], r["shortcode"]).exists()]
+    skip_pages = {"primeflax"}   # every reel tried on this page needs a login; recorded as blocked, not retried
+    for r in db.execute("SELECT shortcode FROM reels WHERE page IN (%s) AND dl_status IS NOT 'ok'" % ",".join("?" * len(skip_pages)), list(skip_pages)).fetchall():
+        update(db, r["shortcode"], dl_status="blocked", dl_error="page needs a login (empty media response on every reel tried); skipped")
+    todo = [r for r in db.execute(q) if r["page"] not in skip_pages and (r["dl_status"] is None or (r["dl_status"] == "ok" and not reel_path(r["page"], r["shortcode"]).exists()) or (a.retry_blocked and r["dl_status"] in ("blocked", "failed")))]
+    if a.reverse: todo.reverse()
     if a.limit: todo = todo[:a.limit]
     for i, row in enumerate(todo, 1):
         st = fetch(db, row)

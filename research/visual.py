@@ -116,12 +116,13 @@ def frame_stats(img):
     lap = cv2.Laplacian(gray, cv2.CV_32F)
     top, mid, bot = lap[: int(h * .22)].var(), lap[int(h * .3): int(h * .7)].var(), lap[int(h * .78):].var()
     band_lum = (gray[: int(h * .22)].mean() + gray[int(h * .78):].mean()) / 2
-    blurred_bg = bool(mid > 1e-5 and max(top, bot) / mid < 0.3 and band_lum > 0.08 and bar(rows, rstd) < 0.05)
+    band_ratio = float(max(top, bot) / mid) if mid > 1e-5 else 1.0
+    blurred_bg = bool(mid > 1e-5 and band_ratio < 0.3 and band_lum > 0.08 and bar(rows, rstd) < 0.05)
     return dict(luma=float(gray.mean()), p5=float(np.percentile(gray, 5)), p95=float(np.percentile(gray, 95)),
                 sat=float(sat.mean()), warm=warm, teal_shadow=teal, orange_hi=orange,
                 bar_top=bar(rows, rstd), bar_bottom=bar(rows[::-1], rstd[::-1]),
                 bar_left=bar(cols, cstd), bar_right=bar(cols[::-1], cstd[::-1]), blurred_bg=blurred_bg,
-                dark_frac=float((gray < 0.08).mean()))
+                dark_frac=float((gray < 0.08).mean()), band_ratio=band_ratio, band_lum=float(band_lum))
 
 # ---------- motion ----------
 def motion(path, cut_times, fps_m=12):
@@ -184,10 +185,10 @@ def build_tracks(frames_ocr, times):
                 d = abs(a["cx"] - cx) + abs(a["cy"] - cy)
                 if sim > 0.55 and d < 0.25 and sim > bs: best, bs = a, sim
             if best is None:
-                best = dict(t0=t, frames=[], texts=[], boxes=[], words=[], conf=[]); tracks.append(best)
+                best = dict(t0=t, frames=[], texts=[], boxes=[], words=[], conf=[], wc=[]); tracks.append(best)
             used.add(id(best))
             best.update(last=line["t"], cx=cx, cy=cy, t1=t, fi_last=fi)
-            best["frames"].append(fi); best["texts"].append(line["t"]); best["boxes"].append(bx); best["words"].append(line["w"]); best["conf"].append(line["c"])
+            best["frames"].append(fi); best["texts"].append(line["t"]); best["boxes"].append(bx); best["words"].append(line["w"]); best["conf"].append(line["c"]); best["wc"].append(len(line["t"].split()))
             nxt.append(best)
         active = [a for a in active if id(a) not in used and fi - a["fi_last"] <= 1] + nxt
     out = []
@@ -197,8 +198,19 @@ def build_tracks(frames_ocr, times):
         bx = np.median(np.array(tr["boxes"]), axis=0).tolist()
         mid = tr["frames"][len(tr["frames"]) // 2]
         out.append(dict(start=tr["t0"], end=tr["t1"] + 1.0 / SAMPLE_FPS, text=text, box=bx, frames=tr["frames"], mid=mid,
-                        words=tr["words"][len(tr["frames"]) // 2], conf=float(np.mean(tr["conf"]))))
+                        words=tr["words"][len(tr["frames"]) // 2], conf=float(np.mean(tr["conf"])), wc=tr["wc"], hts=[b[3] for b in tr["boxes"]]))
     return out
+
+EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2B50\u2B55\u2764]")
+
+def animation_kind(ev):
+    """How one caption event behaves on screen, from its frames (4 per second): builds up word by word, pops (size changes as it lands), single words, or a whole phrase."""
+    wc, hts = ev["wc"], ev["hts"]
+    dur = ev["end"] - ev["start"]
+    if len(wc) >= 3 and wc[-1] - wc[0] >= 2 and all(b >= a for a, b in zip(wc, wc[1:])): return "build_up"
+    if len(hts) >= 3 and abs(hts[0] / (np.median(hts[1:]) + 1e-9) - 1) > 0.25: return "pop"
+    if np.median(wc) <= 2 and dur < 1.0: return "word"
+    return "phrase"
 
 def word_colours(img, words, W, H):
     """Fill colour of each word (the pixel cluster that is not the background around it) and the background colour."""
@@ -274,7 +286,7 @@ def analyze(code, keep_frames=False):
                 window = (x0, y0, x1 - x0, y1 - y0)
                 ts2, sc2 = scene_scores(path, window)
                 if len(sc2) > 2:
-                    cuts = [c for c in find_cuts(ts2, sc2) if c[1] >= 0.3]; cut_times = [c[0] for c in cuts]; ts, sc = ts2, sc2
+                    cuts = [c for c in find_cuts(ts2, sc2) if c[1] >= (0.3 if static_nonblack > 0.15 else 0.0)]; cut_times = [c[0] for c in cuts]; ts, sc = ts2, sc2
 
     fades = [f for f in find_fades(times, [x["luma"] for x in stats]) if all(abs(f[0] - c) > 0.4 for c in cut_times)]
     reveal0, reveal1 = intro_reveal(imgs)
@@ -287,6 +299,7 @@ def analyze(code, keep_frames=False):
     n = len(prof); top_e = [i for i in range(int(n * .08), int(n * .45)) if prof[i] > 4 * base and prof[i] >= prof[max(0, i - 2):i + 3].max()]
     bot_e = [i for i in range(int(n * .55), int(n * .92)) if prof[i] > 4 * base and prof[i] >= prof[max(0, i - 2):i + 3].max()]
     framed = (top_e[-1] / n, bot_e[0] / n) if H > W and top_e and bot_e else None
+    framed_band_lum = float(np.mean([np.mean([cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)[:int(framed[0] * H)].mean(), cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)[int(framed[1] * H):].mean()]) for im in imgs[::8]]) / 255) if framed else 0.0
     # shots (a fall to black also starts a new shot)
     edges = [0.0] + sorted(cut_times + [t for t, _ in fades]) + [dur]
     shots = []
@@ -312,12 +325,19 @@ def analyze(code, keep_frames=False):
     lens = [s["length"] for s in shots]
 
     # text events
-    tracks = build_tracks(ocr, times)
+    # scene text (sponsor boards, signs, shirts) is many lines at once; keep only the biggest two lines of such a frame
+    clutter = [len(f.get("text", [])) > 4 for f in ocr]
+    ocr_clean = []
+    for f in ocr:
+        lines = f.get("text", [])
+        if len(lines) > 4: lines = sorted(lines, key=lambda l: l["b"][3] * l["c"], reverse=True)[:2]
+        ocr_clean.append(dict(f, text=lines))
+    tracks = build_tracks(ocr_clean, times)
     events = []
     for ev in tracks:
         faces = ocr[ev["mid"]].get("faces", [])
         stl = style_event(ev, imgs[ev["mid"]], faces, W, H)
-        events.append(dict(start=ev["start"], end=ev["end"], text=ev["text"], conf=ev["conf"], **stl))
+        events.append(dict(start=ev["start"], end=ev["end"], text=ev["text"], conf=ev["conf"], anim=animation_kind(ev), emoji=bool(EMOJI.search(ev["text"])), **stl))
     # a fixed title bar: the same text in about the same place for most of the reel
     title = [e for e in events if e["end"] - e["start"] >= 0.6 * dur and dur > 3]
     body = [e for e in events if e not in title]
@@ -351,7 +371,13 @@ def analyze(code, keep_frames=False):
         warm_mean=float(np.mean([s["warm"] for s in nonblack])) if nonblack else 0, teal_shadow=float(np.mean([s["teal_shadow"] for s in nonblack])) if nonblack else 0,
         orange_hi=float(np.mean([s["orange_hi"] for s in nonblack])) if nonblack else 0,
         letterbox=float(np.median([s["bar_top"] + s["bar_bottom"] for s in stats])), pillarbox=float(np.median([s["bar_left"] + s["bar_right"] for s in stats])),
-        blurred_bg=float(np.mean([s["blurred_bg"] for s in stats])), static_area=static_frac, static_area_nonblack=static_nonblack,
+        blurred_bg=float(np.mean([s["blurred_bg"] for s in stats])) if framed else 0.0,   # a blur layout needs the clip framed inside a taller canvas; a foreground overlay is not one
+        stacked_layout=int(bool(framed) and framed_band_lum > 0.06), stack_bg_blurred=int(bool(framed) and framed_band_lum > 0.06 and float(np.median([s["band_ratio"] for s in stats])) < 0.5), static_area=static_frac, static_area_nonblack=static_nonblack,
+        scene_text_frames=float(np.mean(clutter)) if clutter else 0, emoji_ocr_events=sum(1 for e in body if e["emoji"]),
+        caption_anim=Counter(e["anim"] for e in body).most_common(1)[0][0] if body else None,
+        caption_anim_word=share("anim", lambda v: v == "word"), caption_anim_phrase=share("anim", lambda v: v == "phrase"),
+        caption_anim_build=share("anim", lambda v: v == "build_up"), caption_anim_pop=share("anim", lambda v: v == "pop"),
+        band_ratio=float(np.median([s["band_ratio"] for s in stats])),
         text_frames=float(np.mean([bool(f.get("text")) for f in ocr])), n_text_events=len(body), text_events_per_s=len(body) / dur if dur else 0,
         caption_words_per_screen=float(np.median(wps)) if wps else 0, caption_event_s=float(np.median(ev_dur)) if ev_dur else 0,
         caption_pos_top=share("pos", lambda v: v == "top"), caption_pos_middle=share("pos", lambda v: v == "middle"), caption_pos_bottom=share("pos", lambda v: v == "bottom"),
@@ -366,7 +392,7 @@ def analyze(code, keep_frames=False):
         end_luma=stats[-1]["luma"] if stats else None, end_dark=int(bool(stats) and np.mean([s["luma"] for s in stats[-3:]]) < 0.06),
         end_text=" ".join(e["text"] for e in events if e["end"] > dur - 1.5)[:200],
         start_luma=stats[0]["luma"] if stats else None, start_black=int(bool(stats) and stats[0]["luma"] < 0.04),
-        hook_onscreen=" | ".join(e["text"] for e in events if e["start"] < 3)[:300],
+        hook_onscreen=" | ".join(e["text"] for e in events if e["start"] < 3 and e["end"] - e["start"] >= 0.5)[:300],
     )
     json.dump(dict(summary=summ, shots=shots, cuts=cuts, fades=fades, events=events, title=[t["text"] for t in title], per_frame=stats, motion_steps=len(mo)), open(out / "visual.json", "w"), default=float)
     json.dump(dict(cuts=cut_times, fades=fades, scores=[round(float(x), 3) for x in sc.tolist()], times=[round(float(x), 3) for x in ts.tolist()]), open(out / "cuts.json", "w"))
