@@ -173,6 +173,37 @@ export interface LocalModel {
 export type DownloadState = "running" | "paused" | "failed" | "done";
 
 /** Everything the engine reports while something runs (src-tauri/src/events.rs). */
+/** How long each step of a quick look took, in seconds. */
+export interface QuickLookTimings {
+  /** Drawing the caption pictures again; 0 when they were up to date. */
+  captions: number;
+  sound: number;
+  pieces: number;
+  join: number;
+  total: number;
+}
+
+/** A quick look at a clip (the engine's `preview`): the same file every time, with a `version` that changes whenever the picture does. */
+export interface QuickLook {
+  clip: string;
+  /** The video to play (ask `assetUrl` for its address and add `?v=<version>`). */
+  file: string;
+  version: string;
+  seconds: number;
+  width: number;
+  height: number;
+  /** The video is made in pieces; how many, and how many of them were made now (the rest were kept from before). */
+  pieces: number;
+  made: number;
+  /** How many pictures of pieces (the first stage, most of the work) were made now: none for an edit that is not a crop, a layout or a cut. */
+  bases_made: number;
+  captions_redrawn: boolean;
+  sound_kept: boolean;
+  /** Nothing about the clip had changed since the last look. */
+  unchanged: boolean;
+  timings: QuickLookTimings;
+}
+
 export type EngineEvent =
   | { type: "download"; id: string; state: DownloadState; done: number; total: number; problem: Problem | null }
   /** A job's whole state, sent whenever it changes (progress at most a few times a second). */
@@ -488,6 +519,8 @@ export interface Bridge {
   exportClips(key: string, ids: string[], size: string): Promise<JobView>;
   /** The transcript written so far, for a screen opened part-way. */
   transcriptText(key: string): Promise<string>;
+  /** A quick look at one clip as it is now: a small video made in a second or two, for the editing loop. Ask again after every edit; only what the edit touched is made again. `size` is 540 (the default), 720 or 1080. */
+  renderPreview(key: string, clip: string, size?: number): Promise<QuickLook>;
   /** An address the window can play or show for a file on this Mac (a preview, a picture). */
   assetUrl(path: string): string;
   /** The Mac's file picker for a video file. null when the person cancels. */

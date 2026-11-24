@@ -95,6 +95,7 @@ pub fn run() {
             commands::set_camera,
             commands::export_clips,
             commands::transcript_text,
+            commands::render_preview,
             probe::ui_probe_report,
         ])
         .build(tauri::generate_context!())
