@@ -120,6 +120,30 @@ pub enum Request {
 }
 
 impl Request {
+    /// What the log says of a request: its kind, and the numbers and choices in it. Never the instruction typed for the model, a
+    /// link's path or a file's name.
+    fn for_log(&self) -> String {
+        match self {
+            Request::Find(options) => format!(
+                "find source={} content_type={} count={} instruction_chars={} sounds_on={}",
+                if options.input.contains("://") {
+                    crate::logging::host_of(&options.input)
+                } else {
+                    "a file".into()
+                },
+                options.content_type,
+                options.count,
+                options
+                    .instruction
+                    .as_deref()
+                    .map_or(0, |text| text.chars().count()),
+                options.sounds_on
+            ),
+            Request::Export { ids, size, .. } => format!("export clips={} size={size}", ids.len()),
+            other => other.kind().name().to_string(),
+        }
+    }
+
     fn kind(&self) -> JobKind {
         match self {
             Request::Find(_) => JobKind::Find,
@@ -306,6 +330,11 @@ impl Runner {
         for row in library.unfinished_jobs()? {
             match serde_json::from_str::<Request>(&row.request) {
                 Ok(request) => {
+                    tracing::info!(
+                        id = row.id,
+                        kind = request.kind().name(),
+                        "job picked up again from the last run"
+                    );
                     library.set_job(row.id, JobState::Queued, None, None)?;
                     let mut state = runner.lock();
                     let mut view = JobView::new(
@@ -373,6 +402,7 @@ impl Runner {
             .as_deref()
             .and_then(|key| library.video(key).ok().flatten())
             .map(|video| video.title);
+        tracing::info!(id, video, request = request.for_log(), "job queued");
         {
             let mut state = self.lock();
             state.views.insert(id, view.clone());
@@ -430,6 +460,7 @@ impl Runner {
 
     /// Stops a job: one waiting is taken out of the line, one running is stopped at the next safe moment.
     pub fn cancel(&self, id: i64) -> bool {
+        tracing::info!(id, "job stop asked for");
         let waiting = {
             let mut state = self.lock();
             if let Some((running, cancel)) = &state.running {
@@ -536,9 +567,19 @@ impl Runner {
     }
 
     fn run_job(&self, id: i64, request: &Request, cancel: &Cancel) {
+        // Every line logged while the job runs carries its number, and its video once that is known.
+        let _span = tracing::info_span!(
+            "job",
+            id,
+            kind = request.kind().name(),
+            video = request.video()
+        )
+        .entered();
+        let began = Instant::now();
+        tracing::info!(request = request.for_log(), "job started");
         let library = match Library::open() {
             Ok(library) => library,
-            Err(error) => return self.finish(id, request, Err(error), None),
+            Err(error) => return self.finish(id, request, Err(error), None, began),
         };
         let _ = library.set_job(id, JobState::Running, None, None);
         let view = {
@@ -558,10 +599,17 @@ impl Runner {
         let mut tracker = Tracker::new(self.clone(), view, request.kind() == JobKind::Find);
         tracker.send(true);
         let result = self.execute(request, cancel, &mut tracker);
-        self.finish(id, request, result, Some(tracker));
+        self.finish(id, request, result, Some(tracker), began);
     }
 
-    fn finish(&self, id: i64, request: &Request, result: Result<()>, tracker: Option<Tracker>) {
+    fn finish(
+        &self,
+        id: i64,
+        request: &Request,
+        result: Result<()>,
+        tracker: Option<Tracker>,
+        began: Instant,
+    ) {
         let library = Library::open().ok();
         let key = tracker
             .as_ref()
@@ -573,6 +621,17 @@ impl Runner {
             Some(problem) if problem.code == Code::Cancelled => JobState::Cancelled,
             Some(_) => JobState::Failed,
         };
+        let secs = crate::logging::secs(began.elapsed());
+        match &problem {
+            None => tracing::info!(secs, "job done"),
+            Some(problem) if state == JobState::Cancelled => {
+                tracing::info!(secs, "job stopped: {}", problem.message)
+            }
+            // The error's whole chain was logged when it became this problem.
+            Some(problem) => {
+                tracing::error!(secs, code = ?problem.code, "job failed: {}", problem.message)
+            }
+        }
         if let (Some(library), Some(key)) = (&library, &key) {
             if let Some(tracker) = &tracker {
                 let _ = results::sync_clips(
@@ -1059,6 +1118,7 @@ impl Tracker {
                 self.send(false);
             }
             make::Event::Video { folder, info } => {
+                tracing::Span::current().record("video", info.key.as_str());
                 self.folder = Some(folder.to_path_buf());
                 self.view.video_key = Some(info.key.clone());
                 self.view.title = Some(info.title.clone());

@@ -8,6 +8,7 @@
 pub mod api;
 pub mod claude;
 pub mod codex;
+pub mod prices;
 pub mod schema;
 
 use std::collections::BTreeMap;
@@ -21,36 +22,68 @@ use serde_json::Value;
 use crate::problem::{Code, Problem};
 
 /// One model a person can pick for a provider. `id` is exactly what is passed to the program's `--model`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ModelChoice {
     pub id: &'static str,
     pub label: &'static str,
     /// One line on what it is good for and what it costs.
     pub note: &'static str,
+    /// What it costs through the API (see [`prices`]); `None` when that is not known.
+    pub price: Option<&'static prices::Price>,
+    /// An earlier model, kept for anyone who wants it: Settings lists it only after "Show older models".
+    pub older: bool,
 }
 
-/// Claude Code's models, as the aliases `claude --model` takes: each always means the latest of its family, so no
-/// dated id is written here. The first is the default.
-pub const CLAUDE_MODELS: [ModelChoice; 3] = [
+/// A Claude model, by its price entry (which has its full id and name).
+const fn claude(price: &'static prices::Price, note: &'static str, older: bool) -> ModelChoice {
     ModelChoice {
-        id: "sonnet",
-        label: "Sonnet",
-        note: "Good at picking clips and light on your plan. Recommended.",
-    },
-    ModelChoice {
-        id: "haiku",
-        label: "Haiku",
-        note: "Fastest and lightest on your plan; picks can be a little rougher.",
-    },
-    ModelChoice {
-        id: "opus",
-        label: "Opus",
-        note: "The strongest, but it uses your plan fastest.",
-    },
+        id: price.id,
+        label: price.label,
+        note,
+        price: Some(price),
+        older,
+    }
+}
+
+const OLDER: &str =
+    "An older model. The current ones are better or cheaper, unless you need this one.";
+
+/// Claude Code's models, by the full ids `claude --model` takes (the short names `sonnet`, `haiku`, `opus` and `fable` that an
+/// older version saved still work: see [`prices::full_id`]). The current models come first and the first is the default.
+pub const CLAUDE_MODELS: [ModelChoice; 13] = [
+    claude(
+        &prices::SONNET_5_5,
+        "Good at picking clips and light on your plan. Recommended.",
+        false,
+    ),
+    claude(
+        &prices::HAIKU_5_5,
+        "Fastest and lightest on your plan; picks can be a little rougher.",
+        false,
+    ),
+    claude(
+        &prices::OPUS_5_5,
+        "The strongest, but it uses your plan fastest.",
+        false,
+    ),
+    claude(
+        &prices::FABLE_5_2,
+        "The most capable and the most expensive: it uses your plan fastest of all.",
+        false,
+    ),
+    claude(&prices::FABLE_5_1, OLDER, true),
+    claude(&prices::FABLE_5, OLDER, true),
+    claude(&prices::OPUS_5, OLDER, true),
+    claude(&prices::OPUS_4_8, OLDER, true),
+    claude(&prices::OPUS_4_7, OLDER, true),
+    claude(&prices::OPUS_4_6, OLDER, true),
+    claude(&prices::SONNET_5, OLDER, true),
+    claude(&prices::SONNET_4_6, OLDER, true),
+    claude(&prices::HAIKU_4_5, OLDER, true),
 ];
 
 /// What the connection test in Setup asks: the cheapest, since the answer is only "ok".
-pub const CLAUDE_CHECK_MODEL: &str = "haiku";
+pub const CLAUDE_CHECK_MODEL: &str = prices::HAIKU_5_5.id;
 
 /// Codex's models, from OpenAI's Codex models page. The empty id is "whatever Codex itself would use", for which no
 /// `--model` is passed. The first is the default.
@@ -59,18 +92,34 @@ pub const CODEX_MODELS: [ModelChoice; 3] = [
         id: "",
         label: "Codex default",
         note: "Whatever your Codex is set to use.",
+        price: None,
+        older: false,
     },
     ModelChoice {
         id: "gpt-6-luna",
         label: "GPT-6 Luna",
         note: "OpenAI's most efficient model: the lightest on your plan.",
+        price: None,
+        older: false,
     },
     ModelChoice {
         id: "gpt-6.2-sol",
         label: "GPT-6.2 Sol",
         note: "Everyday work; costs more of your plan than Luna.",
+        price: None,
+        older: false,
     },
 ];
+
+/// A model name as it is kept: Claude Code's short names (`sonnet`) become the full id of the current model of the family;
+/// anything else is as it was.
+pub fn normalize<'a>(provider_id: &str, model: &'a str) -> &'a str {
+    if provider_id == "claude" {
+        prices::full_id(model)
+    } else {
+        model
+    }
+}
 
 /// The models a person can pick between for a provider. Empty for a service set up by hand, whose model is typed.
 pub fn model_choices(provider_id: &str) -> &'static [ModelChoice] {
@@ -87,7 +136,7 @@ pub fn model_choices(provider_id: &str) -> &'static [ModelChoice] {
 pub fn chosen(provider_id: &str, saved: &BTreeMap<String, String>) -> Option<String> {
     let saved = saved
         .get(provider_id)
-        .map(String::as_str)
+        .map(|id| normalize(provider_id, id))
         .filter(|id| !id.is_empty());
     let allowed = model_choices(provider_id);
     let known =
@@ -101,6 +150,7 @@ pub fn chosen(provider_id: &str, saved: &BTreeMap<String, String>) -> Option<Str
 
 /// The name to show for `model` on `provider_id`.
 pub fn model_label(provider_id: &str, model: &str) -> String {
+    let model = normalize(provider_id, model);
     model_choices(provider_id)
         .iter()
         .find(|choice| choice.id == model)
@@ -252,13 +302,13 @@ pub fn ask_json(
     let mut problem = String::new();
     for attempt in 0..2 {
         let reply = if attempt == 0 {
-            provider.ask_json(prompt, schema, options)?
+            ask_logged(provider, prompt, schema, options, attempt)?
         } else {
             let retry = format!(
                 "{prompt}\n\nYour previous reply was rejected: {problem}. \
                  Reply again with JSON that matches the schema exactly."
             );
-            provider.ask_json(&retry, schema, options)?
+            ask_logged(provider, &retry, schema, options, attempt)?
         };
         match schema::check(schema, &reply) {
             Ok(()) => return Ok(reply),
@@ -270,6 +320,57 @@ pub fn ask_json(
             "two replies did not match what was asked for: {problem}"
         ))
         .into())
+}
+
+/// One request to a provider, with a line in the log: which provider and model, how long it took and how big the question
+/// was. Never the question or the answer (a transcript is in them), and no token counts: none of the providers report them.
+fn ask_logged(
+    provider: &dyn ModelProvider,
+    prompt: &str,
+    schema: &Value,
+    options: &AskOptions,
+    attempt: usize,
+) -> Result<Value> {
+    let began = std::time::Instant::now();
+    let model = provider
+        .model_for(options)
+        .filter(|model| !model.is_empty());
+    prices::reset_usage();
+    let reply = provider.ask_json(prompt, schema, options);
+    // What it used, if the provider said: tokens, and what they cost at API prices.
+    let used = prices::last_usage().unwrap_or_default();
+    let (cost, priced_as, in_plan) = (used.cost_usd, used.model.as_deref(), used.included_in_plan);
+    let (id, secs) = (provider.id(), crate::logging::secs(began.elapsed()));
+    let prompt_chars = prompt.chars().count();
+    match &reply {
+        Ok(_) => tracing::info!(
+            provider = id,
+            model,
+            attempt,
+            secs,
+            prompt_chars,
+            input_tokens = used.input_tokens,
+            output_tokens = used.output_tokens,
+            cache_read_tokens = used.cache_read_tokens,
+            cache_write_tokens = used.cache_write_tokens,
+            cost_usd = cost,
+            priced_as,
+            in_plan,
+            "model call answered"
+        ),
+        Err(error) => tracing::warn!(
+            provider = id,
+            model,
+            attempt,
+            secs,
+            prompt_chars,
+            input_tokens = used.input_tokens,
+            output_tokens = used.output_tokens,
+            cost_usd = cost,
+            "model call failed: {error:#}"
+        ),
+    }
+    reply
 }
 
 #[cfg(test)]
@@ -324,15 +425,15 @@ mod tests {
         };
         assert_eq!(
             chosen("claude", &BTreeMap::new()).as_deref(),
-            Some("sonnet")
+            Some("claude-sonnet-5-5")
         );
         assert_eq!(
             chosen("claude", &saved("claude", "")).as_deref(),
-            Some("sonnet")
+            Some("claude-sonnet-5-5")
         );
         assert_eq!(
             chosen("claude", &saved("claude", "gpt-6")).as_deref(),
-            Some("sonnet"),
+            Some("claude-sonnet-5-5"),
             "an unknown choice is not passed on"
         );
         for choice in CLAUDE_MODELS {
@@ -352,8 +453,71 @@ mod tests {
             chosen("deepseek", &saved("deepseek", "any-name")).as_deref(),
             Some("any-name")
         );
-        assert_eq!(model_label("claude", "opus"), "Opus");
+        assert_eq!(model_label("claude", "opus"), "Opus 5.5");
+        assert_eq!(model_label("claude", "claude-opus-4-6"), "Opus 4.6");
         assert_eq!(model_label("deepseek", "any-name"), "any-name");
+    }
+
+    #[test]
+    fn the_claude_models_are_the_current_four_first_then_the_older_nine_each_with_its_price() {
+        let ids: Vec<_> = CLAUDE_MODELS.iter().map(|choice| choice.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
+                "claude-opus-5-5",
+                "claude-fable-5-2",
+                "claude-fable-5-1",
+                "claude-fable-5",
+                "claude-opus-5",
+                "claude-opus-4-8",
+                "claude-opus-4-7",
+                "claude-opus-4-6",
+                "claude-sonnet-5",
+                "claude-sonnet-4-6",
+                "claude-haiku-4-5",
+            ]
+        );
+        let older: Vec<_> = CLAUDE_MODELS.iter().map(|choice| choice.older).collect();
+        assert_eq!(
+            older,
+            [[false; 4].as_slice(), [true; 9].as_slice()].concat()
+        );
+        assert!(CLAUDE_MODELS
+            .iter()
+            .all(|choice| choice.price.is_some_and(|price| price.id == choice.id)));
+        // The default is the first; the connection test is on the cheapest.
+        assert_eq!(CLAUDE_MODELS[0].id, "claude-sonnet-5-5");
+        assert_eq!(CLAUDE_CHECK_MODEL, "claude-haiku-5-5");
+        let cheapest = CLAUDE_MODELS
+            .iter()
+            .filter_map(|choice| choice.price)
+            .min_by(|a, b| (a.input + a.output).total_cmp(&(b.input + b.output)))
+            .unwrap();
+        assert_eq!(cheapest.id, CLAUDE_CHECK_MODEL);
+        // Codex's prices are not known.
+        assert!(CODEX_MODELS
+            .iter()
+            .all(|choice| choice.price.is_none() && !choice.older));
+    }
+
+    #[test]
+    fn a_short_name_in_the_saved_settings_still_chooses_the_current_model_of_its_family() {
+        let saved = |model: &str| BTreeMap::from([("claude".to_string(), model.to_string())]);
+        assert_eq!(
+            chosen("claude", &saved("opus")).as_deref(),
+            Some("claude-opus-5-5")
+        );
+        assert_eq!(
+            chosen("claude", &saved("haiku")).as_deref(),
+            Some("claude-haiku-5-5")
+        );
+        assert_eq!(
+            chosen("claude", &saved("sonnet")).as_deref(),
+            Some("claude-sonnet-5-5")
+        );
+        assert_eq!(normalize("codex", "sonnet"), "sonnet");
     }
 
     #[test]

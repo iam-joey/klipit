@@ -111,17 +111,27 @@ pub fn captions_script(dir: &Path) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Prints where each program is found and that it starts, for `clipkit-desktop --self-check`: how a Mac with
-/// nothing installed is shown to work. Returns the exit code, 0 when every program was found and ran.
-pub fn self_check() -> i32 {
-    let mut failed = false;
-    for (name, args) in [
+/// One program of the app, looked for and started.
+struct Checked {
+    name: &'static str,
+    /// "app", "NOT the app's" or "NOT FOUND".
+    place: &'static str,
+    path: String,
+    /// The first line it printed when asked for its version.
+    first_line: String,
+    ran: bool,
+}
+
+/// Looks for each program, and starts it to see that it runs.
+fn check_programs() -> Vec<Checked> {
+    [
         ("node", "--version"),
         ("ffmpeg", "-version"),
         ("ffprobe", "-version"),
         ("whisper-cli", "--help"),
         ("yt-dlp", "--version"),
-    ] {
+    ]
+    .map(|(name, args)| {
         let found = find(name);
         let is_app = found.is_some() && found == bundled(name);
         let ran = found
@@ -135,22 +145,82 @@ pub fn self_check() -> i32 {
                 .ok()
             })
             .filter(|out| out.success);
-        let first_line = ran
-            .as_ref()
-            .and_then(|out| out.stdout.lines().chain(out.stderr.lines()).next())
-            .unwrap_or_default();
-        let place = match (&found, is_app) {
-            (None, _) => "NOT FOUND",
-            (_, false) => "NOT the app's",
-            _ => "app",
-        };
-        println!(
-            "{name:12} {place:14} {} {first_line}",
-            found
+        Checked {
+            name,
+            place: match (&found, is_app) {
+                (None, _) => "NOT FOUND",
+                (_, false) => "NOT the app's",
+                _ => "app",
+            },
+            path: found
                 .map(|path| path.display().to_string())
+                .unwrap_or_default(),
+            first_line: ran
+                .as_ref()
+                .and_then(|out| out.stdout.lines().chain(out.stderr.lines()).next())
                 .unwrap_or_default()
+                .to_string(),
+            ran: ran.is_some(),
+        }
+    })
+    .into()
+}
+
+/// Writes down in the log where each program was found and whether it started, and the same for the caption program. The
+/// app does this each time it opens, so that a log always says what the app was working with.
+pub fn log_self_check() {
+    log_programs(&check_programs());
+}
+
+fn log_programs(programs: &[Checked]) {
+    for program in programs {
+        let Checked {
+            name,
+            place,
+            path,
+            first_line,
+            ran,
+        } = program;
+        if *ran && *place == "app" {
+            tracing::info!(
+                program = name,
+                place,
+                path,
+                version = first_line,
+                "tool found"
+            );
+        } else {
+            tracing::warn!(
+                program = name,
+                place,
+                path,
+                version = first_line,
+                ran,
+                "tool is not usable"
+            );
+        }
+    }
+    let captions = captions_dir();
+    tracing::info!(
+        found = captions.is_some(),
+        path = captions.map(|dir| dir.display().to_string()),
+        "caption program"
+    );
+    tracing::info!(bundled_only = bundled_only(), "programs of this Mac");
+}
+
+/// Prints where each program is found and that it starts, for `clipkit-desktop --self-check`: how a Mac with
+/// nothing installed is shown to work. Returns the exit code, 0 when every program was found and ran.
+pub fn self_check() -> i32 {
+    let mut failed = false;
+    let programs = check_programs();
+    log_programs(&programs);
+    for program in &programs {
+        println!(
+            "{:12} {:14} {} {}",
+            program.name, program.place, program.path, program.first_line
         );
-        failed |= ran.is_none() || !is_app;
+        failed |= !program.ran || program.place != "app";
     }
     let captions = captions_dir();
     println!(
@@ -174,7 +244,9 @@ pub fn self_check() -> i32 {
             "allowed"
         }
     );
-    i32::from(failed || captions.is_none())
+    let code = i32::from(failed || captions.is_none());
+    tracing::info!(code, "self-check finished");
+    code
 }
 
 #[cfg(test)]

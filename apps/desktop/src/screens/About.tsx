@@ -69,7 +69,7 @@ export function AboutCard({ onOpenLicences }: { onOpenLicences: () => void }) {
   const status = useUpdate();
   const [about, setAbout] = useState<AboutData | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"stats" | "logs" | null>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const fail = (thrown: unknown) => setProblem(toProblem(thrown));
 
@@ -78,13 +78,13 @@ export function AboutCard({ onOpenLicences }: { onOpenLicences: () => void }) {
     return () => clearTimeout(copiedTimer.current);
   }, [bridge]);
 
-  async function copyStats() {
+  async function copy(what: "stats" | "logs", text: () => Promise<string>) {
     try {
-      await bridge.copyText(await bridge.statsText());
+      await bridge.copyText(await text());
       setProblem(null);
-      setCopied(true);
+      setCopied(what);
       clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setCopied(false), 2000);
+      copiedTimer.current = setTimeout(() => setCopied(null), 2000);
     } catch (thrown) {
       fail(thrown);
     }
@@ -112,7 +112,13 @@ export function AboutCard({ onOpenLicences }: { onOpenLicences: () => void }) {
         <Button onClick={onOpenLicences}>Licences…</Button>
       </Setting>
       <Setting title="Copy my stats" help="How long each step took and how many clips there were, for testers to paste in a message. Never a video's name or link, or any of its words.">
-        <Button onClick={() => void copyStats()}>{copied ? "Copied" : "Copy my stats"}</Button>
+        <Button onClick={() => void copy("stats", bridge.statsText)}>{copied === "stats" ? "Copied" : "Copy my stats"}</Button>
+      </Setting>
+      <Setting title="Logs" help="A plain-text log of what the app did and what went wrong, kept for a week on this Mac. Open the folder to look at it.">
+        <Button onClick={() => void bridge.openLogsFolder().catch(fail)}>Open logs folder</Button>
+      </Setting>
+      <Setting title="Copy recent logs" help="The last 500 lines of the log, to paste in a message when something went wrong. Keys, tokens and the query part of links are taken out; never a video's words.">
+        <Button onClick={() => void copy("logs", bridge.recentLogs)}>{copied === "logs" ? "Copied" : "Copy recent logs"}</Button>
       </Setting>
     </Card>
   );

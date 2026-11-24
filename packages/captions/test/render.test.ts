@@ -72,5 +72,6 @@ test('the program prints one line about each clip, and a problem as JSON on stde
   assert.match(problem.fix, /speaker_colour/);
 
   const missing = run('--out', out, '/no/such/clip.json');
-  assert.equal(JSON.parse(missing.stderr.trim()).code, 'bad_file');
+  // The problem is the last line; the lines before it say where it failed, for the app's log.
+  assert.equal(JSON.parse(missing.stderr.trim().split('\n').at(-1)!).code, 'bad_file');
 });

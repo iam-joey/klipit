@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
+use crate::logging;
 use crate::paths;
 use crate::problem::{Code, Problem};
 
@@ -88,14 +89,15 @@ pub fn run_bytes(
     stdin: Option<&str>,
     timeout: Duration,
 ) -> Result<(bool, Vec<u8>, String)> {
-    let mut child = spawn(
+    let ran = Ran::begin(command);
+    let mut child = ran.started(spawn(
         command,
         if stdin.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         },
-    )?;
+    ))?;
     // Writing and reading happen on their own threads so a program that prints
     // a lot before it has read all of its input cannot stall both sides.
     let writer = child
@@ -116,18 +118,16 @@ pub fn run_bytes(
             break status;
         }
         if Instant::now() >= deadline {
-            return Err(stop(&mut child, command, timeout));
+            return Err(ran.ended_by(stop(&mut child, command, timeout)));
         }
         thread::sleep(Duration::from_millis(40));
     };
     if let Some(writer) = writer {
         let _ = writer.join();
     }
-    Ok((
-        status.success(),
-        stdout.join().unwrap_or_default(),
-        text(stderr),
-    ))
+    let stderr = text(stderr);
+    ran.exited(status, &stderr);
+    Ok((status.success(), stdout.join().unwrap_or_default(), stderr))
 }
 
 /// Like [`run`], but also hands each line the program prints, on stdout or
@@ -215,7 +215,8 @@ fn stream(
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(Stdio::piped());
-    let mut child = start(command)?;
+    let ran = Ran::begin(command);
+    let mut child = ran.started(start(command))?;
     let (sender, receiver) = mpsc::channel::<(Stream, String)>();
     let mut readers = vec![send_lines(
         child.stderr.take().expect("stderr is piped"),
@@ -250,19 +251,20 @@ fn stream(
         if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(Problem::cancelled().into());
+            return Err(ran.ended_by(Problem::cancelled().into()));
         }
         if Instant::now() >= deadline {
-            return Err(stop(&mut child, command, timeout));
+            return Err(ran.ended_by(stop(&mut child, command, timeout)));
         }
         if let Some(stall) = stall.filter(|stall| last_heard.elapsed() >= *stall) {
-            return Err(stalled(&mut child, command, stall));
+            return Err(ran.ended_by(stalled(&mut child, command, stall)));
         }
     }
     let status: ExitStatus = child.wait()?;
     for reader in readers {
         let _ = reader.join();
     }
+    ran.exited(status, &stderr);
     Ok(Output {
         success: status.success(),
         stdout,
@@ -280,7 +282,8 @@ pub fn stream_chunks(
     timeout: Duration,
     mut on_chunk: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<Output> {
-    let mut child = spawn(command, Stdio::null())?;
+    let ran = Ran::begin(command);
+    let mut child = ran.started(spawn(command, Stdio::null()))?;
     let mut stdout = child.stdout.take().expect("stdout is piped");
     let stderr = read_all(child.stderr.take().expect("stderr is piped"));
     // A short queue keeps the program from running far ahead of the work done on each chunk.
@@ -298,22 +301,24 @@ pub fn stream_chunks(
                 if let Err(error) = on_chunk(&chunk) {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(error);
+                    return Err(ran.ended_by(error));
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
         if Instant::now() >= deadline {
-            return Err(stop(&mut child, command, timeout));
+            return Err(ran.ended_by(stop(&mut child, command, timeout)));
         }
     }
     let status = child.wait()?;
     let _ = reader.join();
+    let stderr = text(stderr);
+    ran.exited(status, &stderr);
     Ok(Output {
         success: status.success(),
         stdout: String::new(),
-        stderr: text(stderr),
+        stderr,
     })
 }
 
@@ -347,6 +352,96 @@ fn send_lines(
         }
     })
 }
+
+/// One run of a program, for the log: what was started, and how it ended. The program's output is never logged, only what
+/// it said on stderr when it failed (stdout can be data, or a key from the Keychain).
+struct Ran {
+    program: String,
+    args: String,
+    began: Instant,
+}
+
+/// Programs whose arguments are not logged: the thinking models are given a system prompt and a schema there, and the
+/// Keychain tool is where keys are handled.
+const ARGS_NOT_LOGGED: [&str; 3] = ["claude", "codex", "security"];
+
+impl Ran {
+    fn begin(command: &Command) -> Self {
+        let program = Path::new(command.get_program())
+            .file_name()
+            .unwrap_or(command.get_program())
+            .to_string_lossy()
+            .into_owned();
+        let args = if ARGS_NOT_LOGGED.contains(&program.as_str()) {
+            "(not logged)".to_string()
+        } else {
+            let all: Vec<String> = command
+                .get_args()
+                .map(|arg| logging::arg_for_log(&arg.to_string_lossy()))
+                .collect();
+            logging::shorten(&all.join(" "), 600)
+        };
+        tracing::debug!(program, args, "starting a program");
+        Self {
+            program,
+            args,
+            began: Instant::now(),
+        }
+    }
+
+    /// Passes the result of starting the program through, noting when it could not be started.
+    fn started<T>(&self, started: Result<T>) -> Result<T> {
+        if let Err(error) = &started {
+            tracing::warn!(
+                program = self.program,
+                args = self.args,
+                "could not start: {error:#}"
+            );
+        }
+        started
+    }
+
+    /// The program finished by itself. Its last lines on stderr are kept in the log when it failed.
+    fn exited(&self, status: ExitStatus, stderr: &str) {
+        let secs = logging::secs(self.began.elapsed());
+        let (program, args) = (&self.program, &self.args);
+        let code = status.code().map_or_else(
+            || "none (ended by a signal)".to_string(),
+            |code| code.to_string(),
+        );
+        if status.success() {
+            // The Keychain is asked often and its answers are all alike; the rest is worth a line each.
+            if program == "security" {
+                tracing::debug!(program, code, secs, "program finished");
+            } else {
+                tracing::info!(program, args, code, secs, "program finished");
+            }
+        } else {
+            let stderr_tail = logging::tail(stderr, STDERR_LINES);
+            tracing::warn!(program, args, code, secs, stderr_tail, "program failed");
+        }
+    }
+
+    /// The program was stopped (too slow, quiet too long, or asked to stop) or the caller gave up on it.
+    fn ended_by(&self, error: anyhow::Error) -> anyhow::Error {
+        let secs = logging::secs(self.began.elapsed());
+        let (program, args) = (&self.program, &self.args);
+        if Problem::is_cancelled(&error) {
+            tracing::info!(
+                program,
+                args,
+                secs,
+                "program stopped because the job was stopped"
+            );
+        } else {
+            tracing::warn!(program, args, secs, "program stopped: {error:#}");
+        }
+        error
+    }
+}
+
+/// How many of a failed program's last stderr lines the log keeps.
+const STDERR_LINES: usize = 20;
 
 fn spawn(command: &mut Command, stdin: Stdio) -> Result<Child> {
     command
@@ -426,12 +521,17 @@ pub(crate) fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// Held by every test that changes `CLIPKIT_HOME`.
+#[cfg(test)]
+pub(crate) static HOME_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Runs `body` with `CLIPKIT_HOME` pointing at an empty folder, for a test of what is kept in Clipkit's home. The
 /// variable is shared by the whole test run, so tests that use it take turns.
 #[cfg(test)]
 pub(crate) fn with_home<T>(name: &str, body: impl FnOnce() -> T) -> T {
-    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _turn = HOME_TURN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let before = std::env::var_os("CLIPKIT_HOME");
     std::env::set_var("CLIPKIT_HOME", scratch(name));
     // Keys saved by a test go under a Keychain service of their own, never the person's.
@@ -629,5 +729,148 @@ mod tests {
         slow.args(["-c", "exec sleep 30"]);
         let error = run_streaming(&mut slow, Duration::from_millis(500), |_| {}).unwrap_err();
         assert!(!is_stall(&error));
+    }
+
+    #[test]
+    fn a_failing_program_is_logged_with_its_exit_code_and_the_end_of_what_it_said_on_stderr() {
+        let log = crate::logging::capture(|| {
+            let mut command = Command::new("/bin/sh");
+            command.args([
+                "-c",
+                "for i in $(seq 1 30); do echo \"complaint $i\" >&2; done; echo \"token=hunter2 and sk-abcdefghijklmnop\" >&2; exit 7",
+            ]);
+            let out = run(&mut command, None, Duration::from_secs(5)).unwrap();
+            assert!(!out.success);
+        });
+        assert!(
+            log.contains("WARN") && log.contains("program failed"),
+            "{log}"
+        );
+        assert!(
+            log.contains("program=\"sh\"") && log.contains("code=\"7\""),
+            "{log}"
+        );
+        // The last lines, not the first, and no more than twenty of them.
+        assert!(
+            log.contains("complaint 30") && log.contains("complaint 12 |"),
+            "{log}"
+        );
+        assert!(
+            !log.contains("complaint 11") && !log.contains("complaint 5 "),
+            "{log}"
+        );
+        // Secrets in what it said never reach the log.
+        assert!(
+            !log.contains("hunter2") && !log.contains("sk-abcdefgh"),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn every_way_of_running_a_program_logs_it_and_a_stopped_one_says_why() {
+        let log = crate::logging::capture(|| {
+            run(
+                Command::new("/bin/echo").arg("one"),
+                None,
+                Duration::from_secs(5),
+            )
+            .unwrap();
+            run_streaming(
+                Command::new("/bin/echo").arg("two"),
+                Duration::from_secs(5),
+                |_| {},
+            )
+            .unwrap();
+            let mut chunks = Command::new("/bin/sh");
+            chunks.args(["-c", "printf aabb"]);
+            stream_chunks(&mut chunks, 2, Duration::from_secs(5), |_| Ok(())).unwrap();
+            run(
+                Command::new("/bin/sleep").arg("5"),
+                None,
+                Duration::from_millis(100),
+            )
+            .unwrap_err();
+            let cancel = AtomicBool::new(true);
+            run_cancellable(
+                Command::new("/bin/sleep").arg("5"),
+                Duration::from_secs(5),
+                &cancel,
+                |_| {},
+            )
+            .unwrap_err();
+            run(
+                &mut Command::new("/no/such/program"),
+                None,
+                Duration::from_secs(5),
+            )
+            .unwrap_err();
+        });
+        assert_eq!(log.matches("program finished").count(), 3, "{log}");
+        assert!(
+            log.contains("args=\"one\"") && log.contains("secs="),
+            "{log}"
+        );
+        assert!(
+            log.contains("program stopped: sleep timed out after 0 seconds"),
+            "{log}"
+        );
+        assert!(
+            log.contains("program stopped because the job was stopped"),
+            "{log}"
+        );
+        assert!(log.contains("could not start"), "{log}");
+    }
+
+    #[test]
+    fn what_is_passed_to_a_program_is_redacted_and_a_models_or_the_keychains_arguments_are_not_logged_at_all(
+    ) {
+        let log = crate::logging::capture(|| {
+            let mut fetch = Command::new("/bin/echo");
+            fetch.args([
+                "https://example.com/video?token=abc123&x=1",
+                "--api-key=zzzzzzzz",
+                "-H",
+                "Authorization: Bearer abcdefghijkl",
+            ]);
+            run(&mut fetch, None, Duration::from_secs(5)).unwrap();
+            // A model program gets the system prompt and schema as arguments, and the transcript on stdin.
+            let dir = scratch("process-not-logged");
+            for name in ["claude", "security"] {
+                let program = dir.join(name);
+                fs::write(&program, "#!/bin/sh\ncat >/dev/null\n").unwrap();
+                fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+                let mut command = Command::new(&program);
+                command.args([
+                    "--system-prompt",
+                    "You are secret instructions",
+                    "-w",
+                    "keychain-secret-value",
+                ]);
+                run(
+                    &mut command,
+                    Some("a transcript line"),
+                    Duration::from_secs(5),
+                )
+                .unwrap();
+            }
+        });
+        assert!(
+            log.contains("https://example.com/video?[query removed]"),
+            "{log}"
+        );
+        assert!(
+            !log.contains("abc123") && !log.contains("zzzzzzzz") && !log.contains("abcdefghijkl"),
+            "{log}"
+        );
+        assert!(
+            log.contains("program=\"claude\"") && log.contains("args=\"(not logged)\""),
+            "{log}"
+        );
+        assert!(
+            !log.contains("secret instructions")
+                && !log.contains("keychain-secret-value")
+                && !log.contains("a transcript line"),
+            "{log}"
+        );
     }
 }

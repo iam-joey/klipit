@@ -9,6 +9,7 @@ mod commands;
 mod events;
 mod guard;
 mod jobs;
+mod logs;
 mod menu;
 mod notify;
 mod probe;
@@ -17,6 +18,7 @@ mod updates;
 use tauri::Manager;
 
 pub fn run() {
+    clipkit_engine::logging::init("clipkit-desktop");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -25,6 +27,10 @@ pub fn run() {
         .manage(jobs::Jobs::default())
         .manage(updates::Updates::default())
         .setup(|app| {
+            clipkit_engine::logging::log_start(
+                clipkit_engine::brand::name(),
+                &app.package_info().version.to_string(),
+            );
             // The folders the app keeps its files in: settings, speech models, each video's work folder.
             clipkit_engine::paths::ensure_folders()?;
             // The window may show a preview or a picture from any video's work folder, and nothing else of the disk.
@@ -50,6 +56,10 @@ pub fn run() {
             about::about,
             about::licences,
             about::stats_text,
+            about::usage_report,
+            logs::log_from_window,
+            logs::open_logs_folder,
+            logs::recent_logs,
             about::copy_text,
             about::clear_stats,
             about::update_status,
@@ -87,6 +97,13 @@ pub fn run() {
             commands::transcript_text,
             probe::ui_probe_report,
         ])
-        .run(tauri::generate_context!())
-        .expect("the app could not start");
+        .build(tauri::generate_context!())
+        .expect("the app could not start")
+        .run(|_app, event| {
+            // What is waiting to be written goes to the file before the app is gone.
+            if let tauri::RunEvent::Exit = event {
+                tracing::info!("the app is closing");
+                clipkit_engine::logging::flush();
+            }
+        });
 }

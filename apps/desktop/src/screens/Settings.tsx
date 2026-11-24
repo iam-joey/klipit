@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppInfo, Problem, Settings as SettingsData, Thinking, ThinkingOption } from "../bridge/types";
 import { useBridge, useSpeechSources } from "../context";
+import { modelLine } from "../lib/cost";
 import { toProblem } from "../lib/problem";
 import { SwearSelect } from "../lib/swears";
 import { Button, Card, ErrorNotice, PageHeader, Setting, Switch } from "../ui";
 import { AboutCard, Licences } from "./About";
+import { UsageCard } from "./Usage";
 
 /** Keeps the settings, saving each change at once (a slider waits a moment for the person to let go). */
 function useSettings(setProblem: (problem: Problem | null) => void) {
@@ -49,6 +51,7 @@ function useSettings(setProblem: (problem: Problem | null) => void) {
 /** Which model one thinking provider uses. The model is always passed on, so the app never runs the plan's priciest one by surprise. */
 function ModelSetting({ option, saved, onChange }: { option: ThinkingOption; saved: string | undefined; onChange: (model: string) => void }) {
   const title = `${option.label} model`;
+  const [showOlder, setShowOlder] = useState(false);
   // A service set up by hand has no list: its model is typed.
   if (option.models.length === 0) {
     return (
@@ -59,15 +62,24 @@ function ModelSetting({ option, saved, onChange }: { option: ThinkingOption; sav
   }
   const value = saved ?? option.models[0].id;
   const note = option.models.find((choice) => choice.id === value)?.note;
+  const hasOlder = option.models.some((choice) => choice.older);
+  // An older model that is chosen is always listed, so the menu never shows a blank.
+  const older = showOlder || option.models.some((choice) => choice.older && choice.id === value);
+  const shown = option.models.filter((choice) => !choice.older || older);
   return (
     <Setting title={title} help={option.id === "claude" ? "Opus uses your plan fastest." : note}>
       <select className="field" aria-label={title} value={value} onChange={(event) => onChange(event.target.value)}>
-        {option.models.map((choice) => (
+        {shown.map((choice) => (
           <option key={choice.id} value={choice.id} title={choice.note}>
-            {choice.label}
+            {modelLine(choice, option.models)}
           </option>
         ))}
       </select>
+      {hasOlder ? (
+        <Button variant="plain" onClick={() => setShowOlder(!older)}>
+          {older ? "Hide older models" : "Show older models"}
+        </Button>
+      ) : null}
     </Setting>
   );
 }
@@ -169,6 +181,8 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
           />
         </Setting>
       </Card>
+
+      <UsageCard />
 
       <Card>
         <h3 style={{ marginBottom: 10 }}>Where things are kept</h3>

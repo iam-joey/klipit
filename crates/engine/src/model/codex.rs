@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
+use super::prices::{self, Usage};
 use super::{AskOptions, ModelProvider, ProviderStatus};
 use crate::paths;
 use crate::problem::{Code, Problem};
@@ -103,12 +104,33 @@ fn ask_json(
 
         let out =
             run(&mut command, Some(&prompt), options.timeout).context("Codex did not answer")?;
+        // Codex's own price is not known here, so only the tokens are kept, and only when it says them in JSON.
+        if let Some(usage) = parse_usage(&format!("{}\n{}", out.stdout, out.stderr)) {
+            prices::report_usage(usage);
+        }
         let Ok(answer) = std::fs::read_to_string(&answer_path) else {
             return Err(Problem::bad_reply("Codex", ID)
                 .detail(out.last_error_line())
                 .into());
         };
         serde_json::from_str(answer.trim()).map_err(|_| Problem::bad_reply("Codex", ID).into())
+    })
+}
+
+/// The tokens a request used, when `codex` printed them as JSON (a line with a `usage` object, as its `--json` events have). The
+/// cost is left empty: Codex's prices are not known. `None` when nothing says.
+pub fn parse_usage(output: &str) -> Option<Usage> {
+    output.lines().rev().find_map(|line| {
+        let event: Value = serde_json::from_str(line.trim()).ok()?;
+        let used = event.get("usage").or_else(|| event.pointer("/msg/usage"))?;
+        let count = |name: &str| used.get(name).and_then(Value::as_u64).unwrap_or(0);
+        let (input, output) = (count("input_tokens"), count("output_tokens"));
+        (input > 0 || output > 0).then(|| Usage {
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: count("cached_input_tokens"),
+            ..Usage::default()
+        })
     })
 }
 
@@ -156,6 +178,22 @@ mod tests {
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect()
+    }
+
+    #[test]
+    fn tokens_are_taken_from_json_when_codex_prints_them_and_the_cost_is_left_unknown() {
+        let printed = "starting\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":900,\"cached_input_tokens\":300,\"output_tokens\":120}}\n";
+        let usage = parse_usage(printed).unwrap();
+        assert_eq!(
+            (
+                usage.input_tokens,
+                usage.cache_read_tokens,
+                usage.output_tokens
+            ),
+            (900, 300, 120)
+        );
+        assert_eq!(usage.cost_usd, None);
+        assert_eq!(parse_usage("tokens used\n1,234\nnothing in json"), None);
     }
 
     #[test]

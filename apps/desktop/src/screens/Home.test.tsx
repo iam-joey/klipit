@@ -32,6 +32,11 @@ describe("Home", () => {
     expect(onOpen.mock.calls[0][0].jobId).toBeGreaterThan(0);
   });
 
+  it("shows a small AI cost on each past video", async () => {
+    home();
+    expect((await screen.findAllByText(/\$0\.42 AI \(in your plan\)/)).length).toBeGreaterThan(0);
+  });
+
   it("takes a YouTube or a Twitch link", async () => {
     const user = userEvent.setup();
     const { bridge, onOpen } = home();

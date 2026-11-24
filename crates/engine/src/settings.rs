@@ -54,6 +54,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The same settings with each model written as its full id: Claude Code's short names (`sonnet`), which an older version
+    /// saved, are the current model of their family.
+    fn normalized(mut self) -> Self {
+        for (provider, model) in &mut self.thinking_models {
+            *model = crate::model::normalize(provider, model).to_string();
+        }
+        self
+    }
+
     /// The folder videos go in.
     pub fn export_folder(&self) -> PathBuf {
         self.export_folder
@@ -71,6 +80,7 @@ impl Settings {
             );
         }
         for (provider, model) in &self.thinking_models {
+            let model = crate::model::normalize(provider, model);
             let choices = crate::model::model_choices(provider);
             if !choices.is_empty() && !choices.iter().any(|choice| choice.id == model) {
                 return Err(Problem::new(
@@ -98,16 +108,42 @@ impl Settings {
 
 /// The saved settings, or the defaults.
 pub fn load() -> Settings {
-    paths::read_json(&paths::home().join(FILE)).unwrap_or_default()
+    paths::read_json::<Settings>(&paths::home().join(FILE))
+        .unwrap_or_default()
+        .normalized()
 }
 
 /// Keeps `settings`, in place of the earlier ones.
 pub fn save(settings: &Settings) -> Result<()> {
     settings.check()?;
+    let before = load();
+    let settings = &settings.clone().normalized();
     paths::write_atomic(
         &paths::home().join(FILE),
         &serde_json::to_string_pretty(settings)?,
-    )
+    )?;
+    // The settings hold choices and no secrets (keys are in the Keychain), so what changed is logged with its new value.
+    let changed = changes(&before, settings);
+    if !changed.is_empty() {
+        tracing::info!(changed = %changed, "settings saved");
+    }
+    Ok(())
+}
+
+/// What differs between two settings, as `name=new value` pairs.
+fn changes(before: &Settings, after: &Settings) -> String {
+    let (before, after) = (serde_json::to_value(before), serde_json::to_value(after));
+    let (Ok(serde_json::Value::Object(before)), Ok(serde_json::Value::Object(after))) =
+        (before, after)
+    else {
+        return String::new();
+    };
+    after
+        .iter()
+        .filter(|(name, value)| before.get(*name) != Some(*value))
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]
@@ -165,6 +201,30 @@ mod tests {
     }
 
     #[test]
+    fn a_save_logs_what_changed_and_nothing_else() {
+        in_home("settings-logged", || {
+            let text = crate::logging::capture(|| {
+                save(&Settings::default()).unwrap();
+                save(&Settings {
+                    sounds_on: true,
+                    speech_model: Some("deepgram".into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            });
+            assert!(
+                text.contains("settings saved")
+                    && text.contains("sounds_on=true, speech_model=\"deepgram\""),
+                "{text}"
+            );
+            assert!(
+                !text.contains("swears") && !text.contains("setup_done"),
+                "{text}"
+            );
+        });
+    }
+
+    #[test]
     fn a_model_that_the_provider_does_not_offer_is_refused() {
         in_home("settings-model", || {
             let with = |provider: &str, model: &str| Settings {
@@ -176,13 +236,38 @@ mod tests {
                 Code::BadInput
             );
             for ok in [
-                with("claude", "opus"),
+                with("claude", "claude-opus-5-5"),
+                with("claude", "claude-opus-4-6"),
                 with("codex", ""),
                 with("deepseek", "any-model-the-service-has"),
             ] {
                 save(&ok).unwrap();
                 assert_eq!(load(), ok);
             }
+        });
+    }
+
+    #[test]
+    fn a_short_model_name_saved_by_an_older_version_is_read_and_written_as_the_full_id() {
+        in_home("settings-alias", || {
+            std::fs::write(
+                paths::home().join(FILE),
+                r#"{"thinking_models": {"claude": "sonnet", "codex": "gpt-6-luna"}}"#,
+            )
+            .unwrap();
+            let loaded = load();
+            assert_eq!(loaded.thinking_models["claude"], "claude-sonnet-5-5");
+            assert_eq!(loaded.thinking_models["codex"], "gpt-6-luna");
+            let mut chosen = loaded;
+            chosen
+                .thinking_models
+                .insert("claude".into(), "haiku".into());
+            save(&chosen).unwrap();
+            let kept = std::fs::read_to_string(paths::home().join(FILE)).unwrap();
+            assert!(
+                kept.contains("claude-haiku-5-5") && !kept.contains("\"haiku\""),
+                "{kept}"
+            );
         });
     }
 

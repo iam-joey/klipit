@@ -98,6 +98,8 @@ pub struct Results {
     pub export_folder: PathBuf,
     /// The thinking model that picked the clips, by name ("Sonnet"), when it is known.
     pub picked_with: Option<String>,
+    /// What the AI cost for this video: the thinking model, and the speech service when it is a cloud one.
+    pub cost: crate::costs::VideoCost,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -387,6 +389,7 @@ pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
         facecam,
         export_folder: batch::default_folder(&video.title),
         picked_with: crate::picks::last_model(&folder),
+        cost: crate::costs::of_video(&folder),
         video,
         job,
         clips: cards,

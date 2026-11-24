@@ -58,6 +58,75 @@ export interface ModelChoice {
   id: string;
   label: string;
   note: string;
+  /** What it costs at API prices, in US dollars per million tokens; null when that is not known. */
+  price: Price | null;
+  /** An earlier model: Settings lists it only after "Show older models". */
+  older: boolean;
+}
+
+/** US dollars per million tokens. */
+export interface Price {
+  id: string;
+  label: string;
+  input: number;
+  output: number;
+  cache_read: number | null;
+}
+
+/** What the requests to the thinking model for one video came to, at API prices. */
+export interface AiCost {
+  calls: number;
+  /** Requests whose cost is not known. */
+  unpriced_calls: number;
+  /** US dollars over the requests whose cost is known; null when none is. */
+  usd: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  /** The models that did the work, such as "Sonnet 5.5". */
+  models: string[];
+  /** Made through Claude Code on a subscription: the money is not charged. */
+  included_in_plan: boolean;
+}
+
+/** An estimate of what the cloud speech service charged for the video's sound. */
+export interface SpeechCost {
+  service: string;
+  minutes: number;
+  usd: number;
+}
+
+export interface VideoCost {
+  ai: AiCost | null;
+  speech: SpeechCost | null;
+}
+
+export interface ModelUsage {
+  model: string;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  usd: number | null;
+}
+
+export interface UsagePeriod {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  usd: number;
+  by_model: ModelUsage[];
+}
+
+/** The thinking model's use over the last day, the last week and all time, at API prices. */
+export interface UsageReport {
+  last_24_hours: UsagePeriod;
+  last_7_days: UsagePeriod;
+  all_time: UsagePeriod;
 }
 
 export interface ThinkingOption {
@@ -255,6 +324,8 @@ export interface VideoSummary {
   /** A picture of the video: a file path, shown with `assetUrl`. */
   poster: string | null;
   problem: Problem | null;
+  /** What the thinking model cost for this video; null when it was not asked anything. */
+  cost: AiCost | null;
 }
 
 export interface Scores {
@@ -345,6 +416,8 @@ export interface Results {
   export_folder: string;
   /** The thinking model that picked the clips, by name ("Sonnet"), when it is known. */
   picked_with: string | null;
+  /** What the AI cost for this video. */
+  cost: VideoCost;
 }
 
 /** Changes to every clip of a video, re-rendered without asking the model again. Leave a field out to leave it as it is. */
@@ -357,6 +430,10 @@ export interface RestyleOptions {
   /** The clip files keep the words as said, so this can be changed back. */
   swears?: SwearMode;
 }
+
+export type LogLevel = "error" | "warn" | "info" | "debug";
+/** What a window log line is about: an uncaught error, an unhandled promise rejection, the React error boundary, or a pressed button. */
+export type LogSource = "error" | "rejection" | "react" | "action";
 
 /** Everything the window can ask of the engine. A failed request rejects with a Problem. */
 export interface Bridge {
@@ -419,6 +496,14 @@ export interface Bridge {
   /** Times and counts of past jobs as plain text, for testers to paste: no video names, links or text. */
   statsText(): Promise<string>;
   clearStats(): Promise<void>;
+  /** Writes a line in the debug log (the engine's own file). Never rejects: a log that cannot be written is not an error. */
+  logFromWindow(level: LogLevel, source: LogSource, message: string): Promise<void>;
+  /** Shows the folder the debug logs are kept in, in Finder. */
+  openLogsFolder(): Promise<void>;
+  /** The last lines of the debug log as plain text, with keys, tokens and link queries already removed. */
+  recentLogs(): Promise<string>;
+  /** The thinking model's use (tokens and API-price cost) over the last day, the last week and all time. */
+  usageReport(): Promise<UsageReport>;
   /** Puts text on the Mac's clipboard. */
   copyText(text: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;

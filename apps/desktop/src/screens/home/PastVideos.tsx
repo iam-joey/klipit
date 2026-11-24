@@ -1,5 +1,6 @@
 import type { VideoSummary } from "../../bridge/types";
 import { useBridge } from "../../context";
+import { listCost } from "../../lib/cost";
 import { formatClock, plural, relativeDate } from "../../lib/results";
 import { Badge } from "../../ui";
 
@@ -19,6 +20,7 @@ export function PastVideos({ videos, onOpen }: { videos: VideoSummary[]; onOpen:
             <span className="muted small">
               {formatClock(video.duration)} · {plural(video.clips, "clip")}
               {video.exported > 0 ? ` · ${video.exported} exported` : ""} · {relativeDate(video.updated_at)}
+              {listCost(video.cost) ? ` · ${listCost(video.cost)}` : ""}
             </span>
           </span>
           {STATE[video.state] ? <Badge tone={video.state === "working" ? undefined : "warn"}>{STATE[video.state]}</Badge> : null}

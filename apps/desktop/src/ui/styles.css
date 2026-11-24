@@ -963,6 +963,13 @@ input[type="range"] {
   object-fit: cover;
 }
 
+/* Full screen shows the whole upright clip, black at the sides, never zoomed in to fill a wide screen. */
+.clip-media video:fullscreen,
+.clip-media video:-webkit-full-screen {
+  object-fit: contain;
+  background: #000;
+}
+
 .clip-body {
   flex: 1;
   min-width: 0;

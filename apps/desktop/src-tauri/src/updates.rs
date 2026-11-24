@@ -99,8 +99,18 @@ pub async fn check(app: AppHandle, quiet: bool) {
     if !quiet {
         updates.set(&app, Status::Checking);
     }
+    tracing::info!(quiet, "looking for an update");
     let result = look(&app).await;
     updates.lock().busy = false;
+    match &result {
+        Ok(Some((update, _))) => {
+            tracing::info!(version = update.version, "update downloaded and ready")
+        }
+        Ok(None) => tracing::info!("the app is up to date"),
+        Err(problem) => {
+            tracing::warn!(code = ?problem.code, detail = problem.detail, "update check failed: {}", problem.message)
+        }
+    }
     match result {
         Ok(Some((update, bytes))) => {
             let status = Status::Ready {
@@ -168,7 +178,9 @@ pub fn install_and_restart(app: &AppHandle) -> Result<(), Problem> {
         app.state::<Updates>().lock().ready.take().ok_or_else(|| {
             Problem::new(Code::Unexpected, "There is no update ready to install.")
         })?;
+    tracing::info!(version = update.version, "installing the update");
     if let Err(error) = update.install(bytes) {
+        tracing::error!("the update could not be installed: {error}");
         return Err(Problem::new(Code::Unexpected, "The new version could not be installed.")
             .fix("Drag the app into your Applications folder, open it from there, and try again.")
             .detail(error.to_string()));

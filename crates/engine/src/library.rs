@@ -75,6 +75,8 @@ pub struct VideoSummary {
     pub updated_at: i64,
     pub poster: Option<PathBuf>,
     pub problem: Option<Problem>,
+    /// What the thinking model cost for this video, when it was asked anything.
+    pub cost: Option<crate::costs::AiCost>,
 }
 
 /// What the library keeps of a clip. The scores, the reason and the words are in the clip file.
@@ -257,8 +259,10 @@ impl Library {
         let rows = statement.query_map(args, |row| {
             let problem: Option<String> = row.get(9)?;
             let poster: Option<String> = row.get(13)?;
+            let key: String = row.get(0)?;
             Ok(VideoSummary {
-                key: row.get(0)?,
+                cost: crate::costs::ai_of(&paths::videos_dir().join(&key)),
+                key,
                 origin: row.get(1)?,
                 title: row.get(2)?,
                 channel: row.get(3)?,

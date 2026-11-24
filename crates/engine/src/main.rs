@@ -291,8 +291,18 @@ enum KeyAction {
 }
 
 fn main() {
-    if let Err(error) = run(Cli::parse().command) {
-        let problem = Problem::of(&error);
+    let cli = Cli::parse();
+    // The command line writes to the same log files as the app. Only the name of the command is logged: its options can hold
+    // a link, a file's name or words typed for the model.
+    clipkit_engine::logging::init("clipkit-cli");
+    tracing::info!(
+        command = std::env::args().nth(1).unwrap_or_default(),
+        version = env!("CARGO_PKG_VERSION"),
+        "command started"
+    );
+    let result = run(cli.command);
+    if let Err(error) = &result {
+        let problem = Problem::of(error);
         eprintln!("Error: {problem}");
         if let Some(hint) = hint(&problem) {
             eprintln!("  {hint}");
@@ -300,6 +310,12 @@ fn main() {
         if let Some(detail) = &problem.detail {
             eprintln!("  ({detail})");
         }
+        tracing::error!(code = ?problem.code, "command failed: {}", problem.message);
+    } else {
+        tracing::info!("command finished");
+    }
+    clipkit_engine::logging::flush();
+    if result.is_err() {
         std::process::exit(1);
     }
 }

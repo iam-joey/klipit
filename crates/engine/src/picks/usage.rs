@@ -9,6 +9,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::model::prices::{self, Usage};
 use crate::model::{self, AskOptions, ModelProvider, ProviderStatus};
 use crate::paths;
 
@@ -27,6 +28,10 @@ pub struct Call {
     /// program chose its own.
     #[serde(default)]
     pub model: Option<String>,
+    /// What it used and what that costs at API prices; not there for a request made before this was recorded, or when the
+    /// program did not say.
+    #[serde(default)]
+    pub usage: Option<Usage>,
 }
 
 /// Everything asked of the model for one video, over all the runs it took.
@@ -131,6 +136,7 @@ impl ModelProvider for Metered<'_> {
             .model_for(options)
             .filter(|model| !model.is_empty())
             .map(|model| model::model_label(self.inner.id(), &model));
+        prices::reset_usage();
         let reply = self.inner.ask_json(prompt, schema, options);
         let call = Call {
             step: self.step.clone(),
@@ -138,6 +144,7 @@ impl ModelProvider for Metered<'_> {
             seconds: (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
             answered: reply.is_ok(),
             model,
+            usage: prices::last_usage(),
         };
         self.meter.calls.lock().unwrap().push(call);
         reply
@@ -188,7 +195,7 @@ mod tests {
             .into_iter()
             .map(|call| call.model)
             .collect();
-        assert_eq!(models, [Some("Opus".to_string()), None]);
+        assert_eq!(models, [Some("Opus 5.5".to_string()), None]);
         assert_eq!(
             last_model(&folder),
             None,

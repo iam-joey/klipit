@@ -6,6 +6,7 @@
 //! clips whose clip file, captions, sounds or picture have changed.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::Result;
 use serde_json::json;
@@ -145,8 +146,52 @@ fn download_fraction(progress: &intake::Progress) -> Option<f64> {
     Some(((number.saturating_sub(1)) as f64 + f64::from(percent) / 100.0) / of.max(1) as f64)
 }
 
-/// Runs everything for `input`.
+/// Runs everything for `input`. Each phase's start and finish, with its note and how long it took, goes in the log.
 pub fn run(
+    input: &str,
+    options: &Options,
+    cancel: &Cancel,
+    on_event: &mut dyn FnMut(Event),
+) -> Result<Made> {
+    let mut phase_began = Instant::now();
+    run_phases(input, options, cancel, &mut |event| {
+        log_event(&event, &mut phase_began);
+        on_event(event);
+    })
+}
+
+fn log_event(event: &Event, phase_began: &mut Instant) {
+    let name = |number: &usize| PHASES.get(number - 1).copied().unwrap_or("?");
+    match event {
+        Event::Starting { number } => {
+            *phase_began = Instant::now();
+            tracing::info!(phase = name(number), number, "phase started");
+        }
+        Event::Finished {
+            number,
+            reused,
+            note,
+        } => {
+            let secs = crate::logging::secs(phase_began.elapsed());
+            // The first phase's note names the video, and a video's name is not logged (see `stats`): `video found` says the rest.
+            let note = if *number == 1 { "" } else { note.as_str() };
+            tracing::info!(
+                phase = name(number),
+                number,
+                reused,
+                secs,
+                note,
+                "phase finished"
+            );
+        }
+        Event::Working(note) => tracing::debug!(note, "working"),
+        Event::Transcribing { cloud } => tracing::info!(cloud, "transcribing"),
+        Event::Picked { content_type } => tracing::info!(content_type, "picked"),
+        _ => {}
+    }
+}
+
+fn run_phases(
     input: &str,
     options: &Options,
     cancel: &Cancel,
@@ -167,6 +212,14 @@ pub fn run(
             .into_iter()
             .for_each(|note| on_event(Event::Working(note)));
     })?;
+    tracing::info!(
+        video = manifest.info.key,
+        kind = ?manifest.info.kind,
+        duration_secs = manifest.info.duration.round(),
+        width = manifest.info.width,
+        height = manifest.info.height,
+        "video found"
+    );
     on_event(Event::Video {
         folder: &folder,
         info: &manifest.info,
@@ -548,5 +601,45 @@ mod tests {
             PHASES.join(" "),
             "fetch transcript moments pick clips layouts captions sounds export"
         );
+    }
+
+    #[test]
+    fn each_phase_is_logged_when_it_starts_and_when_it_finishes_with_its_note_but_never_the_videos_name(
+    ) {
+        let log = crate::logging::capture(|| {
+            let mut began = Instant::now();
+            log_event(&Event::Starting { number: 1 }, &mut began);
+            log_event(
+                &Event::Finished {
+                    number: 1,
+                    reused: true,
+                    note: "\"My Secret Title\", 600 s".into(),
+                },
+                &mut began,
+            );
+            log_event(&Event::Starting { number: 4 }, &mut began);
+            log_event(
+                &Event::Finished {
+                    number: 4,
+                    reused: false,
+                    note: "5 clips picked, podcast video, 3 model calls".into(),
+                },
+                &mut began,
+            );
+        });
+        assert!(
+            log.contains("phase started") && log.contains("phase=\"pick\""),
+            "{log}"
+        );
+        assert!(
+            log.contains("phase finished")
+                && log.contains("5 clips picked, podcast video, 3 model calls"),
+            "{log}"
+        );
+        assert!(
+            log.contains("secs=") && log.contains("reused=false"),
+            "{log}"
+        );
+        assert!(!log.contains("My Secret Title"), "{log}");
     }
 }

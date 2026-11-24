@@ -94,12 +94,22 @@ pub async fn check_thinking(live: bool) -> Reply<Thinking> {
 /// Keeps a cloud speech key in the Keychain and asks the service whether it accepts it.
 #[tauri::command]
 pub async fn save_speech_key(service: String, key: String) -> Reply<()> {
-    blocking(move || setup::save_speech_key(&service, &key).map_err(problem)).await
+    // The key itself is never logged: only that one was saved, and for which service.
+    blocking(move || {
+        let saved = setup::save_speech_key(&service, &key).map_err(problem);
+        tracing::info!(service, saved = saved.is_ok(), "speech key saved");
+        saved
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn remove_speech_key(service: String) -> Reply<bool> {
-    blocking(move || setup::remove_speech_key(&service).map_err(problem)).await
+    blocking(move || {
+        tracing::info!(service, "speech key removed");
+        setup::remove_speech_key(&service).map_err(problem)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -109,8 +119,11 @@ pub fn api_presets() -> Vec<&'static ApiPreset> {
 
 #[tauri::command]
 pub async fn add_api_provider(preset: String, model: Option<String>, key: String) -> Reply<()> {
-    blocking(move || setup::add_api_provider(&preset, model.as_deref(), &key).map_err(problem))
-        .await
+    blocking(move || {
+        tracing::info!(preset, model, "thinking service added");
+        setup::add_api_provider(&preset, model.as_deref(), &key).map_err(problem)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -132,6 +145,11 @@ pub fn download_model(app: AppHandle, jobs: State<Jobs>, id: String) -> Reply<()
     let Some(cancel) = jobs.start(&name) else {
         return Ok(());
     };
+    tracing::info!(
+        model = spec.id,
+        resume_from = spec.partial_bytes(),
+        "model download started"
+    );
     std::thread::spawn(move || {
         let download = |state, done, total, problem| {
             send(
@@ -159,10 +177,19 @@ pub fn download_model(app: AppHandle, jobs: State<Jobs>, id: String) -> Reply<()
         });
         let kept = spec.partial_bytes();
         match result {
-            Ok(_) => download("done", size, size, None),
+            Ok(_) => {
+                tracing::info!(model = spec.id, bytes = size, "model download done");
+                download("done", size, size, None)
+            }
             Err(error) => match problem(error) {
-                stopped if stopped.code == Code::Cancelled => download("paused", kept, size, None),
-                failed => download("failed", kept, size, Some(failed)),
+                stopped if stopped.code == Code::Cancelled => {
+                    tracing::info!(model = spec.id, bytes = kept, "model download paused");
+                    download("paused", kept, size, None)
+                }
+                failed => {
+                    tracing::error!(model = spec.id, bytes = kept, code = ?failed.code, "model download failed: {}", failed.message);
+                    download("failed", kept, size, Some(failed))
+                }
             },
         }
         app.state::<Jobs>().finish(&name);
@@ -199,6 +226,10 @@ pub async fn open_sign_in(id: String) -> Reply<()> {
 #[tauri::command]
 pub fn open_url(url: String) -> Reply<()> {
     guard::check_web_address(&url)?;
+    tracing::info!(
+        host = clipkit_engine::logging::host_of(&url),
+        "opening a web page"
+    );
     open_with_mac(&[url.as_ref()])
 }
 
@@ -224,7 +255,7 @@ pub fn show_in_finder(path: PathBuf) -> Reply<()> {
 }
 
 /// Hands `args` to the Mac's `open` program.
-fn open_with_mac(args: &[&OsStr]) -> Reply<()> {
+pub(crate) fn open_with_mac(args: &[&OsStr]) -> Reply<()> {
     let output = std::process::Command::new("/usr/bin/open")
         .args(args)
         .output()

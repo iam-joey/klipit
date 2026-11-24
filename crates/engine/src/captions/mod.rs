@@ -106,15 +106,29 @@ pub fn run(
     command.args(&inputs);
 
     let mut done = Vec::new();
+    let began = std::time::Instant::now();
     let output = process::run_streaming(&mut command, LIMIT, |line| {
         if let Ok(finished) = serde_json::from_str::<Done>(line) {
+            tracing::debug!(
+                clip = finished.id,
+                style = finished.style,
+                images = finished.images,
+                ms = finished.ms,
+                "captions drawn for a clip"
+            );
             on_done(&finished);
             done.push(finished);
         }
     })?;
     if !output.success {
+        // The program's own lines about where it failed are in the log already, under "program failed".
         return Err(failure(&output).into());
     }
+    tracing::info!(
+        clips = done.len(),
+        secs = crate::logging::secs(began.elapsed()),
+        "captions drawn"
+    );
     Ok(done)
 }
 

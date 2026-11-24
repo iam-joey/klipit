@@ -52,8 +52,10 @@ impl Deepgram {
             .agent()
             .get(&format!("{}/v1/projects", self.address))
             .set("Authorization", &format!("Token {key}"));
-        request
-            .call()
+        let host = crate::logging::host_of(&self.address);
+        let checked = request.call();
+        tracing::info!(host, accepted = checked.is_ok(), "speech key checked");
+        checked
             .map(|_| ())
             .map_err(|error| self.problem(error, None).into())
     }
@@ -80,6 +82,7 @@ impl Deepgram {
             Some(language) => request.query("language", language),
             None => request.query("detect_language", "true"),
         };
+        let began = std::time::Instant::now();
         let mut sent = 0;
         let on_read = |bytes: usize| {
             sent += bytes as u64;
@@ -91,7 +94,22 @@ impl Deepgram {
                 inner: std::fs::File::open(audio)?,
                 on_read,
             })
-            .map_err(|error| self.problem(error, language))?;
+            .map_err(|error| {
+                tracing::warn!(
+                    host = crate::logging::host_of(&self.address),
+                    audio_bytes = size,
+                    secs = crate::logging::secs(began.elapsed()),
+                    "speech service request failed: {error}"
+                );
+                self.problem(error, language)
+            })?;
+        tracing::info!(
+            host = crate::logging::host_of(&self.address),
+            status = response.status(),
+            audio_bytes = size,
+            secs = crate::logging::secs(began.elapsed()),
+            "speech service answered"
+        );
         let mut reply = String::new();
         response
             .into_reader()

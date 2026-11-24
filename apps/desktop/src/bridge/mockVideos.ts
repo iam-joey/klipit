@@ -3,7 +3,7 @@
 // With `freeze` nothing moves by itself, so a screenshot or a test sees exactly the state the scenario starts in.
 
 import { toProblem } from "../lib/problem";
-import type { Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, JobKind, JobView, Problem, Rect, Results, SizeOption, StepId, StepView, SwearMode, VideoSummary } from "./types";
+import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, JobKind, JobView, Problem, Rect, Results, SizeOption, StepId, StepView, SwearMode, VideoSummary } from "./types";
 
 type Methods = Pick<
   Bridge,
@@ -141,8 +141,11 @@ interface Video {
   facecam: FacecamAsk | null;
 }
 
+/** What a past video's thinking model cost, for the mock: on a Claude plan, so it is included. */
+const SAMPLE_COST: AiCost = { calls: 9, unpriced_calls: 0, usd: 0.42, input_tokens: 38_000, output_tokens: 6_000, cache_read_tokens: 0, cache_write_tokens: 0, models: ["Sonnet 5.5"], included_in_plan: true };
+
 function summary(key: string, title: string, content: ContentType, height: number, extra: Partial<VideoSummary> = {}): VideoSummary {
-  return { key, title, origin: `https://www.youtube.com/watch?v=${key}`, channel: "Mock Channel", duration: 2892, width: Math.round((height * 16) / 9), height, content_type: content, state: "ready", clips: 0, exported: 0, updated_at: NOW - DAY, poster: poster(key.length * 37), problem: null, ...extra };
+  return { key, title, origin: `https://www.youtube.com/watch?v=${key}`, channel: "Mock Channel", duration: 2892, width: Math.round((height * 16) / 9), height, content_type: content, state: "ready", clips: 0, exported: 0, updated_at: NOW - DAY, poster: poster(key.length * 37), problem: null, cost: SAMPLE_COST, ...extra };
 }
 
 interface Run {
@@ -345,7 +348,8 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
       sizes: SIZES[String(Math.min(2160, video.summary.height))] ?? SIZES["1080"],
       facecam: video.facecam,
       export_folder: `/Users/you/Movies/Clipkit/${video.summary.title}`,
-      picked_with: "Sonnet",
+      picked_with: "Sonnet 5.5",
+      cost: { ai: video.summary.cost, speech: video.summary.cost ? { service: "Deepgram", minutes: 48, usd: 0.21 } : null },
     };
   };
   const start = (kind: JobKind, key: string, extra: Partial<Run> = {}): JobView => {

@@ -1,3 +1,4 @@
+import { costLines } from "../lib/cost";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Choices, JobView, Problem, Rect, RestyleOptions, SizeOption } from "../bridge/types";
 import { useBridge } from "../context";
@@ -91,7 +92,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
       <header className="page-header">
         <h1>{title}</h1>
         {meta ? <p className="muted">{meta}</p> : null}
-        {results?.picked_with === "Opus" ? <p className="muted small">Opus uses your plan fastest.</p> : null}
+        {results?.picked_with?.startsWith("Opus") ? <p className="muted small">Opus uses your plan fastest.</p> : null}
+        {results ? costLines(results.cost, cards.length).map((line) => <p key={line} className="muted small cost-line">{line}</p>) : null}
       </header>
 
       {problem ? <ErrorNotice problem={problem} /> : null}

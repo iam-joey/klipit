@@ -205,9 +205,17 @@ fn download(
 /// plainly. Anything else it fails with is returned as it is.
 fn retrying_stalls<T>(tries: usize, url: &str, mut once: impl FnMut() -> Result<T>) -> Result<T> {
     let mut stuck = None;
-    for _ in 0..tries {
+    for attempt in 1..=tries {
         match once() {
-            Err(error) if is_stall(&error) => stuck = Some(error),
+            Err(error) if is_stall(&error) => {
+                tracing::warn!(
+                    host = crate::logging::host_of(url),
+                    attempt,
+                    tries,
+                    "download stalled: {error:#}"
+                );
+                stuck = Some(error)
+            }
             other => return other,
         }
     }

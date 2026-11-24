@@ -102,6 +102,18 @@ pub fn to_file_until(
         .timeout_connect(Duration::from_secs(30))
         .timeout_read(Duration::from_secs(120))
         .build();
+    let began = std::time::Instant::now();
+    let (from, name) = (
+        crate::logging::host_of(url),
+        dest.file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
+    );
+    tracing::info!(
+        host = from,
+        file = name,
+        resume_from = have,
+        "download started"
+    );
     let mut request = agent.get(url);
     if have > 0 {
         request = request.set("Range", &format!("bytes={have}-"));
@@ -110,7 +122,10 @@ pub fn to_file_until(
         Ok(response) => response,
         // "Range not satisfiable": the partial file already holds everything.
         Err(ureq::Error::Status(416, _)) if have > 0 => return finish_checked(dest, sha256),
-        Err(error) => return Err(Problem::from_request(host, host, error, |_| None).into()),
+        Err(error) => {
+            tracing::warn!(host = from, "download request failed: {error}");
+            return Err(Problem::from_request(host, host, error, |_| None).into());
+        }
     };
     let length: u64 = response
         .header("Content-Length")
@@ -143,6 +158,7 @@ pub fn to_file_until(
     loop {
         if cancel.is_cancelled() {
             file.flush()?;
+            tracing::info!(host = from, done, total, "download paused");
             return Err(Problem::cancelled().into());
         }
         match reader.read(&mut buffer) {
@@ -170,13 +186,28 @@ pub fn to_file_until(
     }
     file.flush()?;
     if dropped || (total > 0 && done != total) {
+        tracing::warn!(
+            host = from,
+            done,
+            total,
+            dropped,
+            secs = crate::logging::secs(began.elapsed()),
+            "download stopped part-way"
+        );
         let stopped = Problem::new(Code::Interrupted, "The download stopped part-way.")
             .fix("Start it again and it carries on from where it stopped.");
         return Err(stopped
             .detail(format!("{done} of {total} bytes arrived"))
             .into());
     }
-    finish_checked(dest, sha256)
+    finish_checked(dest, sha256)?;
+    tracing::info!(
+        host = from,
+        bytes = done,
+        secs = crate::logging::secs(began.elapsed()),
+        "download finished"
+    );
+    Ok(())
 }
 
 #[cfg(test)]

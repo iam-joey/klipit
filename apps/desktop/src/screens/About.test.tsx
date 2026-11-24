@@ -51,6 +51,26 @@ describe("Settings: About", () => {
   });
 });
 
+describe("Settings: logs", () => {
+  it("opens the logs folder", async () => {
+    const user = userEvent.setup();
+    const bridge = open();
+    const opened = vi.spyOn(bridge, "openLogsFolder");
+    await user.click(await screen.findByRole("button", { name: "Open logs folder" }));
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  it("copies the recent logs as plain text, apart from the stats", async () => {
+    const user = userEvent.setup();
+    const bridge = open();
+    const copy = vi.spyOn(bridge, "copyText");
+    await user.click(await screen.findByRole("button", { name: "Copy recent logs" }));
+    await waitFor(() => expect(copy).toHaveBeenCalledWith(expect.stringContaining("the last lines of the log")));
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy my stats" })).toBeTruthy();
+  });
+});
+
 describe("The update banner", () => {
   it("is not shown when there is nothing to install", async () => {
     open();

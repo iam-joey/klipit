@@ -5,12 +5,24 @@
 // For each clip file it writes <folder>/<clip id>/ with a transparent PNG for each time the text on screen
 // changes and `list.json` with when each is on screen, and prints one line of JSON about it on stdout.
 // When something is wrong it prints one line of JSON on stderr, the same fields as the engine's `Problem`,
-// and exits with 1.
+// and exits with 1. Before that line it prints a few plain lines about where it failed (the clip file being drawn and
+// the places in the code it got to), which the app keeps in its log: the JSON line stays the last one, because that is
+// the one the app reads.
 
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadStyles, readClipFileAt, registerFonts, renderClip, STYLES_DIR } from './node.ts';
 import { Problem } from './problem.ts';
+
+/** What is being drawn, for the lines printed when it fails. */
+let drawing = 'starting up';
+
+/** Plain lines for the log: where it failed and the first places in the code. Never the clip's words. */
+function whereItFailed(error: unknown): string[] {
+  const places = error instanceof Error ? (error.stack ?? '').split('\n').filter((line) => line.trim().startsWith('at ')).slice(0, 6) : [];
+  const kind = error instanceof Error ? error.name : typeof error;
+  return [`captions failed while ${drawing} (${kind})`, ...places.map((line) => line.trim())];
+}
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
@@ -30,7 +42,9 @@ async function main(): Promise<void> {
   registerFonts();
   const styles = loadStyles(STYLES_DIR, ...(values.styles ?? []));
   for (const file of positionals) {
+    drawing = `reading the clip file ${basename(file)}`;
     const clip = readClipFileAt(file);
+    drawing = `drawing the clip ${clip.id}`;
     const started = performance.now();
     const folder = join(resolve(values.out), clip.id);
     const rendered = await renderClip(clip, styles, folder, { style: values.style, fps });
@@ -39,6 +53,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
+  for (const line of whereItFailed(error)) console.error(line);
   console.error(JSON.stringify(Problem.of(error)));
   process.exit(1);
 });

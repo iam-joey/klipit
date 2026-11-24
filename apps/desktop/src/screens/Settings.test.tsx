@@ -53,27 +53,55 @@ describe("Settings: the speech and thinking model menus", () => {
 });
 
 describe("Settings: the thinking model", () => {
-  it("offers Sonnet, Haiku and Opus for Claude Code, with Sonnet chosen to start with", async () => {
+  it("offers the four current Claude models with their prices, Sonnet chosen to start with, marked default and cheapest", async () => {
     open();
     const menu = (await screen.findByLabelText("Claude Code model")) as HTMLSelectElement;
-    expect(choices(menu)).toEqual(["Sonnet", "Haiku", "Opus"]);
-    expect(menu.value).toBe("sonnet");
+    expect(choices(menu)).toEqual([
+      "Sonnet 5.5: $2 in / $10 out per 1M tokens (default)",
+      "Haiku 5.5: $0.10 in / $0.50 out per 1M tokens (cheapest)",
+      "Opus 5.5: $4 in / $20 out per 1M tokens",
+      "Fable 5.2: $8 in / $40 out per 1M tokens",
+    ]);
+    expect(menu.value).toBe("claude-sonnet-5-5");
     expect(screen.getByText("Opus uses your plan fastest.")).toBeTruthy();
   });
 
-  it("lists every Codex choice even though Codex is not set up, starting on Codex's own default", async () => {
+  it("keeps the older models behind Show older models", async () => {
+    const user = userEvent.setup();
+    open();
+    const menu = (await screen.findByLabelText("Claude Code model")) as HTMLSelectElement;
+    await user.click(screen.getAllByRole("button", { name: "Show older models" })[0]);
+    expect(choices(menu).map((line) => line?.split(":")[0])).toEqual([
+      "Sonnet 5.5", "Haiku 5.5", "Opus 5.5", "Fable 5.2", "Fable 5.1", "Fable 5", "Opus 5", "Opus 4.8", "Opus 4.7", "Opus 4.6", "Sonnet 5", "Sonnet 4.6", "Haiku 4.5",
+    ]);
+    expect(choices(menu)).toContain("Sonnet 4.6: $3 in / $15 out per 1M tokens");
+    await user.click(screen.getAllByRole("button", { name: "Hide older models" })[0]);
+    expect(choices(menu).length).toBe(4);
+  });
+
+  it("lists every Codex choice with its price not known, even though Codex is not set up, starting on Codex's own default", async () => {
     open();
     const menu = (await screen.findByLabelText("Codex model")) as HTMLSelectElement;
-    expect(choices(menu)).toEqual(["Codex default", "GPT-6 Luna", "GPT-6.2 Sol"]);
+    expect(choices(menu)).toEqual(["Codex default: price not known", "GPT-6 Luna: price not known", "GPT-6.2 Sol: price not known"]);
     expect(menu.value).toBe("");
   });
 
   it("saves the pick for that provider only, and keeps the others", async () => {
     const user = userEvent.setup();
     const { save } = open();
-    await user.selectOptions(await screen.findByLabelText("Claude Code model"), "opus");
+    await user.selectOptions(await screen.findByLabelText("Claude Code model"), "claude-opus-5-5");
     await user.selectOptions(screen.getByLabelText("Codex model"), "gpt-6-luna");
     await waitFor(() => expect(save).toHaveBeenCalled());
-    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].thinking_models).toEqual({ claude: "opus", codex: "gpt-6-luna" }));
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].thinking_models).toEqual({ claude: "claude-opus-5-5", codex: "gpt-6-luna" }));
+  });
+});
+
+describe("Settings: usage", () => {
+  it("shows tokens and the API-price cost for the last day, the last week and all time, split by model, and says the plan covers it", async () => {
+    open();
+    expect(await screen.findByText(/Your Claude plan covers this when you use Claude Code; this is what it would cost at API prices\./)).toBeTruthy();
+    for (const title of ["Last 24 hours", "Last 7 days", "All time"]) expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.getByText("$0.42 · 38k tokens in, 6k out, 120k cached")).toBeTruthy();
+    expect(screen.getAllByText("Sonnet 5.5").length).toBe(3);
   });
 });

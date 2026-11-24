@@ -374,6 +374,19 @@ pub fn run(
             file: &target,
         });
         let exported = export_one(&run, &clip, record, &target, on_event)?;
+        // The file's name comes from the clip's words, so it is not logged: the clip's id and the numbers are.
+        tracing::info!(
+            clip = exported.id,
+            mode = options.mode.name(),
+            size = size.label(),
+            status = ?exported.status,
+            bytes = exported.report.bytes,
+            seconds = exported.report.seconds.round(),
+            mix_secs = crate::logging::secs(exported.mix_took),
+            render_secs = crate::logging::secs(exported.render_took),
+            checks_failed = ?exported.report.problems,
+            "clip exported"
+        );
         on_event(Event::Finished(&exported));
         done.push(exported);
     }

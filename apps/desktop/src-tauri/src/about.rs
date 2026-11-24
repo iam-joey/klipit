@@ -67,6 +67,17 @@ pub async fn copy_text(text: String) -> Result<(), Problem> {
     .map_err(|error| unexpected("Could not copy that.", error))?
 }
 
+/// The thinking model's use (tokens, and what they would cost at API prices) over the last day, the last week and all time, from
+/// what each video saved. Reads every video's folder, so not on the window's thread.
+#[tauri::command]
+pub async fn usage_report() -> Result<clipkit_engine::costs::UsageReport, Problem> {
+    tauri::async_runtime::spawn_blocking(clipkit_engine::costs::report)
+        .await
+        .map_err(|error| {
+            Problem::new(Code::Unexpected, "Could not add up the usage.").detail(error.to_string())
+        })
+}
+
 #[tauri::command]
 pub fn clear_stats() -> Result<(), Problem> {
     stats::clear().map_err(|error| Problem::of(&error))

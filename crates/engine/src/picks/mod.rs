@@ -13,7 +13,7 @@ mod prompts;
 mod run;
 mod settings;
 mod tags;
-mod usage;
+pub mod usage;
 mod windows;
 
 use std::path::{Path, PathBuf};

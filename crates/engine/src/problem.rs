@@ -115,11 +115,36 @@ impl Problem {
 
     /// The problem inside any error the engine returns. An error that was
     /// not written as one becomes [`Code::Unexpected`], with its own words.
+    ///
+    /// This is where an error becomes what a person is shown, so it is also where the log gets the whole story: the error's
+    /// full chain, which the person's message leaves out. A stop the person asked for is not a fault and is logged quietly.
     pub fn of(error: &anyhow::Error) -> Self {
-        match error.chain().find_map(|cause| cause.downcast_ref::<Self>()) {
-            Some(problem) => problem.clone(),
-            None => Self::new(Code::Unexpected, format!("{error:#}")),
+        let problem =
+            Self::find(error).unwrap_or_else(|| Self::new(Code::Unexpected, format!("{error:#}")));
+        // What a model or service answered that could not be read may quote the transcript, so only its size is logged.
+        let detail = problem.detail.as_deref().map(|text| match problem.code {
+            Code::BadReply => format!("{} characters, not logged", text.chars().count()),
+            _ => text.to_string(),
+        });
+        let (code, subject) = (format!("{:?}", problem.code), problem.subject.as_deref());
+        if problem.code == Code::Cancelled {
+            tracing::debug!(code, "stopped: {error:#}");
+        } else {
+            tracing::warn!(code, subject, detail, "{error:#}");
         }
+        problem
+    }
+
+    fn find(error: &anyhow::Error) -> Option<Self> {
+        error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<Self>())
+            .cloned()
+    }
+
+    /// Whether `error` is a stop the person (or the app) asked for.
+    pub fn is_cancelled(error: &anyhow::Error) -> bool {
+        Self::find(error).is_some_and(|problem| problem.code == Code::Cancelled)
     }
 
     /// The person (or the app) stopped what was running.

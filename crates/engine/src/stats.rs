@@ -310,7 +310,7 @@ fn stamp(at: i64) -> String {
 }
 
 /// The Mac, in a line: system version, chip and memory. Nothing that names the person or the Mac. Asked once.
-fn machine() -> &'static str {
+pub(crate) fn machine() -> &'static str {
     static MACHINE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     MACHINE.get_or_init(|| {
         let mut command = std::process::Command::new("/usr/sbin/sysctl");

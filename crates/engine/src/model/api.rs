@@ -16,6 +16,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::prices::{self, Usage};
 use super::{AskOptions, ModelProvider, ProviderStatus};
 use crate::problem::Problem;
 use crate::{paths, secrets};
@@ -119,8 +120,11 @@ impl ModelProvider for ApiProvider {
             messages.push(json!({"role": "system", "content": system}));
         }
         messages.push(json!({"role": "user", "content": user}));
+        let model = self
+            .model_for(options)
+            .unwrap_or_else(|| self.model.clone());
         let body = json!({
-            "model": self.model_for(options).unwrap_or_else(|| self.model.clone()),
+            "model": &model,
             "messages": messages,
             "response_format": {"type": "json_object"},
         });
@@ -145,12 +149,32 @@ impl ModelProvider for ApiProvider {
             })?
             .into_json()
             .map_err(|_| self.bad_reply())?;
+        if let Some(usage) = parse_usage(&response, &model) {
+            prices::report_usage(usage);
+        }
         let text = response
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)
             .ok_or_else(|| self.bad_reply())?;
         extract_json(text).ok_or_else(|| self.bad_reply().into())
     }
+}
+
+/// What a request used, from the `usage` of an OpenAI-style reply. Priced from the price table when the model is in it (a
+/// Claude model through OpenRouter, say); otherwise the cost is not known.
+fn parse_usage(response: &Value, model: &str) -> Option<Usage> {
+    let used = response.get("usage")?;
+    let count = |pointer: &str| used.pointer(pointer).and_then(Value::as_u64).unwrap_or(0);
+    let cached = count("/prompt_tokens_details/cached_tokens");
+    Some(
+        Usage {
+            input_tokens: count("/prompt_tokens").saturating_sub(cached),
+            output_tokens: count("/completion_tokens"),
+            cache_read_tokens: cached,
+            ..Usage::default()
+        }
+        .priced(model),
+    )
 }
 
 /// The JSON value in a model's reply, with or without a Markdown code fence around it.
@@ -190,6 +214,29 @@ mod tests {
             model: "test-model".into(),
             key_env: None,
         }
+    }
+
+    #[test]
+    fn what_a_reply_says_it_used_is_priced_when_the_model_has_a_price() {
+        let reply = json!({"usage": {"prompt_tokens": 1_000_000, "completion_tokens": 100_000,
+            "prompt_tokens_details": {"cached_tokens": 200_000}}});
+        let known = parse_usage(&reply, "anthropic/claude-sonnet-5-5").unwrap();
+        assert_eq!(
+            (
+                known.input_tokens,
+                known.output_tokens,
+                known.cache_read_tokens
+            ),
+            (800_000, 100_000, 200_000)
+        );
+        // 0.8M in at $2, 0.1M out at $10, 0.2M cached at $0.10.
+        assert!((known.cost_usd.unwrap() - (1.6 + 1.0 + 0.02)).abs() < 1e-9);
+        let unknown = parse_usage(&reply, "deepseek-chat").unwrap();
+        assert_eq!(
+            (unknown.cost_usd, unknown.model.as_deref()),
+            (None, Some("deepseek-chat"))
+        );
+        assert_eq!(parse_usage(&json!({"choices": []}), "x"), None);
     }
 
     #[test]

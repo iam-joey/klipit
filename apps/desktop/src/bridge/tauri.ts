@@ -49,6 +49,11 @@ export const tauriBridge: Bridge = {
   licences: () => ask("licences"),
   statsText: () => ask("stats_text"),
   clearStats: () => ask("clear_stats"),
+  // A line that cannot be logged is not worth a second error: this one never rejects.
+  logFromWindow: (level, source, message) => invoke<void>("log_from_window", { level, source, message }).catch(() => {}),
+  openLogsFolder: () => ask("open_logs_folder"),
+  recentLogs: () => ask("recent_logs"),
+  usageReport: () => ask("usage_report"),
   copyText: (text) => ask("copy_text", { text }),
   updateStatus: () => ask("update_status"),
   checkForUpdate: () => ask("check_for_update"),

@@ -182,12 +182,23 @@ pub fn transcribe(
     let file = folder.join(TRANSCRIPT_FILE);
     if let Ok(saved) = saved(folder) {
         if saved.model == model.id() && language.is_none_or(|language| language == saved.language) {
+            tracing::debug!(
+                speech = model.id(),
+                words = saved.words.len(),
+                "transcript already made"
+            );
             return Ok((file, saved));
         }
     }
     let audio = intake::speech_file(folder)?;
     // A missing model or a refused key is found out now, not after minutes of work.
     model.ready()?;
+    let began = std::time::Instant::now();
+    tracing::info!(
+        speech = model.id(),
+        requested_language = language,
+        "transcription started"
+    );
     let Heard {
         language,
         mut words,
@@ -209,6 +220,13 @@ pub fn transcribe(
     put_in_order(&mut words);
     share_time(&mut words);
     on_progress(1.0);
+    tracing::info!(
+        speech = model.id(),
+        language,
+        words = words.len(),
+        secs = crate::logging::secs(began.elapsed()),
+        "transcription done"
+    );
     save(file, language, model.id(), words)
 }
 

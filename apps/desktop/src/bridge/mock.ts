@@ -48,15 +48,28 @@ const busy = (label: string, id: string): Problem => ({
 });
 const notInstalled = (label: string, id: string): Problem => ({ code: "not_installed", message: `${label} is not installed.`, fix: `Install ${label} and sign in to it.`, subject: id, detail: null });
 
+const price = (id: string, label: string, input: number, output: number, cache_read: number | null = null) => ({ id, label, input, output, cache_read });
+const claude = (p: ReturnType<typeof price>, note: string, older = false): ModelChoice => ({ id: p.id, label: p.label, note, price: p, older });
+const OLDER = "An older model. The current ones are better or cheaper, unless you need this one.";
 const CLAUDE_MODELS: ModelChoice[] = [
-  { id: "sonnet", label: "Sonnet", note: "Good at picking clips and light on your plan. Recommended." },
-  { id: "haiku", label: "Haiku", note: "Fastest and lightest on your plan; picks can be a little rougher." },
-  { id: "opus", label: "Opus", note: "The strongest, but it uses your plan fastest." },
+  claude(price("claude-sonnet-5-5", "Sonnet 5.5", 2, 10, 0.1), "Good at picking clips and light on your plan. Recommended."),
+  claude(price("claude-haiku-5-5", "Haiku 5.5", 0.1, 0.5), "Fastest and lightest on your plan; picks can be a little rougher."),
+  claude(price("claude-opus-5-5", "Opus 5.5", 4, 20, 0.2), "The strongest, but it uses your plan fastest."),
+  claude(price("claude-fable-5-2", "Fable 5.2", 8, 40, 0.2), "The most capable and the most expensive: it uses your plan fastest of all."),
+  claude(price("claude-fable-5-1", "Fable 5.1", 10, 50), OLDER, true),
+  claude(price("claude-fable-5", "Fable 5", 10, 50), OLDER, true),
+  claude(price("claude-opus-5", "Opus 5", 5, 25), OLDER, true),
+  claude(price("claude-opus-4-8", "Opus 4.8", 5, 25), OLDER, true),
+  claude(price("claude-opus-4-7", "Opus 4.7", 5, 25), OLDER, true),
+  claude(price("claude-opus-4-6", "Opus 4.6", 5, 25), OLDER, true),
+  claude(price("claude-sonnet-5", "Sonnet 5", 2, 10), OLDER, true),
+  claude(price("claude-sonnet-4-6", "Sonnet 4.6", 3, 15), OLDER, true),
+  claude(price("claude-haiku-4-5", "Haiku 4.5", 1, 5), OLDER, true),
 ];
 const CODEX_MODELS: ModelChoice[] = [
-  { id: "", label: "Codex default", note: "Whatever your Codex is set to use." },
-  { id: "gpt-6-luna", label: "GPT-6 Luna", note: "OpenAI's most efficient model: the lightest on your plan." },
-  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", note: "Everyday work; costs more of your plan than Luna." },
+  { id: "", label: "Codex default", note: "Whatever your Codex is set to use.", price: null, older: false },
+  { id: "gpt-6-luna", label: "GPT-6 Luna", note: "OpenAI's most efficient model: the lightest on your plan.", price: null, older: false },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", note: "Everyday work; costs more of your plan than Luna.", price: null, older: false },
 ];
 
 /** The thinking options as the engine reports them, with the model each one will use under the saved settings. */

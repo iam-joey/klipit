@@ -25,6 +25,17 @@ pub fn home() -> PathBuf {
     }
 }
 
+/// The debug logs: `~/Library/Logs/<the product's folder name>`, or `logs` in [`home`] when `CLIPKIT_HOME` is set, so that
+/// tests and trial runs keep their logs with their other files.
+pub fn logs_dir() -> PathBuf {
+    match std::env::var_os("CLIPKIT_HOME") {
+        Some(dir) => PathBuf::from(dir).join("logs"),
+        None => user_home()
+            .join("Library/Logs")
+            .join(crate::brand::folder()),
+    }
+}
+
 /// Helper programs Clipkit manages itself, such as its copy of yt-dlp.
 pub fn tools_dir() -> PathBuf {
     home().join("tools")

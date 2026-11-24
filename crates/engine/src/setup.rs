@@ -518,7 +518,7 @@ mod tests {
             Ok(json!({"ok": true}))
         }
         fn check_model(&self) -> Option<String> {
-            Some("haiku".into())
+            Some("claude-haiku-5-5".into())
         }
     }
 
@@ -529,21 +529,28 @@ mod tests {
             let option = option_from(&recording, &recording.status(), true);
             assert_eq!(
                 recording.0.lock().unwrap().as_slice(),
-                [Some("haiku".to_string())]
+                [Some("claude-haiku-5-5".to_string())]
             );
             // Nothing chosen: Sonnet, whatever the test asked.
             assert_eq!(
                 (option.model.as_deref(), option.model_label.as_deref()),
-                (Some("sonnet"), Some("Sonnet"))
+                (Some("claude-sonnet-5-5"), Some("Sonnet 5.5"))
             );
             assert_eq!(
                 option
                     .models
                     .iter()
                     .map(|choice| choice.id)
+                    .take(4)
                     .collect::<Vec<_>>(),
-                ["sonnet", "haiku", "opus"]
+                [
+                    "claude-sonnet-5-5",
+                    "claude-haiku-5-5",
+                    "claude-opus-5-5",
+                    "claude-fable-5-2"
+                ]
             );
+            assert_eq!(option.models.len(), 13);
 
             crate::settings::save(&crate::settings::Settings {
                 thinking_models: [("claude".to_string(), "opus".to_string())].into(),
@@ -551,7 +558,7 @@ mod tests {
             })
             .unwrap();
             let option = option_from(&recording, &recording.status(), false);
-            assert_eq!(option.model_label.as_deref(), Some("Opus"));
+            assert_eq!(option.model_label.as_deref(), Some("Opus 5.5"));
         });
     }
 

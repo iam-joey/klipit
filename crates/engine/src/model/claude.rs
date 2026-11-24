@@ -10,6 +10,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
+use super::prices::{self, Usage};
 use super::{AskOptions, ModelProvider, ProviderStatus, CLAUDE_CHECK_MODEL, CLAUDE_MODELS};
 use crate::paths;
 use crate::problem::{Code, Problem};
@@ -123,11 +124,104 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> 
     let mut command = command(&path, &workdir, schema, options.system.as_deref(), model);
     let out =
         run(&mut command, Some(prompt), options.timeout).context("Claude Code did not answer")?;
+    log_limit_hints(&out.stdout);
+    // A request costs what it used, whether or not the answer is any good.
+    if let Some(usage) = parse_usage(&out.stdout, model, on_plan()) {
+        prices::report_usage(usage);
+    }
     // What the program said on its way out explains a failure better than its half-written answer.
     parse_envelope(&out.stdout).map_err(|error| match out.last_error_line() {
         "" => error,
         reason => Problem::of(&error).detail(reason).into(),
     })
+}
+
+/// Claude Code does not say how much of a plan is left, but its envelope may carry a hint about a limit (a key with `limit` in its
+/// name, or a 429). Whatever it says is written to the log, and nothing is built on it.
+fn log_limit_hints(stdout: &str) {
+    let Ok(Value::Object(envelope)) = serde_json::from_str::<Value>(stdout.trim()) else {
+        return;
+    };
+    for (name, value) in envelope
+        .iter()
+        .filter(|(name, _)| name.to_lowercase().contains("limit"))
+    {
+        tracing::info!(name, value = %value, "Claude Code sent a limit hint");
+    }
+    if envelope.get("api_error_status").and_then(Value::as_u64) == Some(429) {
+        tracing::warn!("Claude Code reported that a limit was reached (429)");
+    }
+}
+
+/// What a request used, from the envelope `claude -p --output-format json` prints: its `total_cost_usd` and the tokens in
+/// `usage`. `model` is the alias it was asked for, used when the envelope does not say which model did the work (it lists
+/// each in `modelUsage`; the one that cost the most is the one named). `None` when the envelope says nothing about use.
+pub fn parse_usage(stdout: &str, model: &str, included_in_plan: bool) -> Option<Usage> {
+    let envelope: Value = serde_json::from_str(stdout.trim()).ok()?;
+    let tokens = |name: &str| {
+        envelope
+            .pointer(&format!("/usage/{name}"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    };
+    let cost = envelope.get("total_cost_usd").and_then(Value::as_f64);
+    let (input, output) = (tokens("input_tokens"), tokens("output_tokens"));
+    if cost.is_none() && input == 0 && output == 0 {
+        return None;
+    }
+    let main_model = envelope
+        .get("modelUsage")
+        .and_then(Value::as_object)
+        .and_then(|used| {
+            used.iter()
+                .max_by(|a, b| {
+                    let spent =
+                        |entry: &Value| entry.get("costUSD").and_then(Value::as_f64).unwrap_or(0.0);
+                    spent(a.1).total_cmp(&spent(b.1))
+                })
+                .map(|(name, _)| name.as_str())
+        })
+        .unwrap_or(model);
+    Some(
+        Usage {
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: tokens("cache_read_input_tokens"),
+            cache_write_tokens: tokens("cache_creation_input_tokens"),
+            cost_usd: cost,
+            included_in_plan,
+            ..Usage::default()
+        }
+        .priced(main_model),
+    )
+}
+
+/// Whether Claude Code is signed in with a subscription, so that its requests are covered by the plan and not charged. Asked of
+/// the program at most every few minutes: it starts a process.
+fn on_plan() -> bool {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    static KNOWN: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut known = KNOWN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((asked, answer)) = *known {
+        if asked.elapsed() < Duration::from_secs(300) {
+            return answer;
+        }
+    }
+    let answer = find_binary(ID)
+        .and_then(|path| {
+            run(
+                Command::new(path).args(["auth", "status", "--json"]),
+                None,
+                STATUS_TIMEOUT,
+            )
+            .ok()
+        })
+        .is_some_and(|out| parse_auth_status(&out.stdout).1.is_some());
+    *known = Some((Instant::now(), answer));
+    answer
 }
 
 /// The `claude` command for one request. `--model` is always there, so the program never falls back to the person's
@@ -252,6 +346,42 @@ mod tests {
     }
 
     #[test]
+    fn a_requests_cost_and_tokens_are_read_from_the_envelope() {
+        let envelope = r#"{"type":"result","is_error":false,"result":"","structured_output":{"a":1},
+            "total_cost_usd":0.0421,
+            "usage":{"input_tokens":3800,"output_tokens":600,"cache_read_input_tokens":12000,"cache_creation_input_tokens":500},
+            "modelUsage":{"claude-haiku-5-5":{"costUSD":0.001},"claude-sonnet-5-5":{"costUSD":0.0411}}}"#;
+        let usage = parse_usage(envelope, "sonnet", true).unwrap();
+        assert_eq!(
+            (
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.cache_read_tokens,
+                usage.cache_write_tokens
+            ),
+            (3800, 600, 12000, 500)
+        );
+        // What the program said it cost is kept, and the model that did most of the work is the one named.
+        assert_eq!(usage.cost_usd, Some(0.0421));
+        assert_eq!(usage.model.as_deref(), Some("Sonnet 5.5"));
+        assert!(usage.included_in_plan);
+
+        // No cost in the envelope: worked out from the price table for the model that was asked for.
+        let plain = r#"{"result":"x","usage":{"input_tokens":1000000,"output_tokens":100000}}"#;
+        let worked = parse_usage(plain, "haiku", false).unwrap();
+        assert!(
+            (worked.cost_usd.unwrap() - 0.15).abs() < 1e-9,
+            "{:?}",
+            worked.cost_usd
+        );
+        assert!(!worked.included_in_plan);
+
+        // An envelope that says nothing of use, or is not JSON at all.
+        assert_eq!(parse_usage(r#"{"result":"x"}"#, "sonnet", false), None);
+        assert_eq!(parse_usage("not json", "sonnet", false), None);
+    }
+
+    #[test]
     fn the_model_is_started_with_no_tools_no_prompts_for_permission_and_nothing_of_the_persons_setup(
     ) {
         let command = command(
@@ -297,20 +427,17 @@ mod tests {
     }
 
     #[test]
-    fn every_choice_reaches_the_command_as_its_alias() {
+    fn every_choice_reaches_the_command_as_its_full_id() {
         for choice in CLAUDE_MODELS {
             assert_eq!(model_passed(choice.id).as_deref(), Some(choice.id));
+            assert!(choice.id.starts_with("claude-"), "{}", choice.id);
         }
-        assert_eq!(
-            CLAUDE_MODELS.map(|choice| choice.id),
-            ["sonnet", "haiku", "opus"]
-        );
     }
 
     #[test]
-    fn the_connection_test_uses_haiku_and_a_request_that_names_a_model_wins() {
+    fn the_connection_test_uses_the_cheapest_model_and_a_request_that_names_a_model_wins() {
         let provider = ClaudeCode;
-        assert_eq!(provider.check_model().as_deref(), Some("haiku"));
+        assert_eq!(provider.check_model().as_deref(), Some("claude-haiku-5-5"));
         let asked = AskOptions {
             model: Some("opus".into()),
             ..AskOptions::default()

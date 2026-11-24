@@ -320,8 +320,17 @@ pub fn speech_file(folder: &Path) -> Result<PathBuf> {
 /// Brings a video in: its details and its sound. Returns the work folder.
 pub fn fetch(input: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
     match parse_source(input)? {
-        Source::File(path) => fetch_file(&path, on_progress),
-        Source::Link(url) => fetch_link(&url, on_progress),
+        Source::File(path) => {
+            tracing::info!("fetching a video file from this Mac");
+            fetch_file(&path, on_progress)
+        }
+        Source::Link(url) => {
+            tracing::info!(
+                host = crate::logging::host_of(&url),
+                "fetching a video link"
+            );
+            fetch_link(&url, on_progress)
+        }
     }
 }
 
@@ -394,6 +403,7 @@ fn fetch_link(url: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathB
         .map(|key| paths::videos_dir().join(key))
     {
         if let Some(manifest) = load_complete(&folder) {
+            tracing::info!(video = manifest.info.key, "this video was fetched before");
             return Ok((folder, manifest));
         }
     }
@@ -463,6 +473,14 @@ pub fn fetch_sections(
             (end * 1000.0).round() as u64
         );
         let dest = folder.join(&name);
+        tracing::info!(
+            part = index + 1,
+            of = planned.len(),
+            start,
+            end,
+            max_height,
+            "downloading a part of the video"
+        );
         let mut report = |progress: Progress| {
             on_progress(Progress {
                 part: Some((index + 1, planned.len())),
