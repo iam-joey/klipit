@@ -2,10 +2,10 @@ import { useState } from "react";
 import type { Card } from "../../bridge/types";
 import { useBridge } from "../../context";
 import { SCORE_LABELS, formatClock, plural, scoreText } from "../../lib/results";
-import { Badge, ProgressBar } from "../../ui";
+import { Badge, Button, ProgressBar } from "../../ui";
 
 /** One clip: a preview to play, its hook title, score, kind and the reason it was picked. */
-export function ClipCard({ card, ticked, onTick }: { card: Card; ticked: boolean; onTick: (on: boolean) => void }) {
+export function ClipCard({ card, ticked, onTick, onChat, chatting, edited }: { card: Card; ticked: boolean; onTick: (on: boolean) => void; onChat?: () => void; chatting?: boolean; edited?: boolean }) {
   const bridge = useBridge();
   const [open, setOpen] = useState(false);
   const poster = card.poster ? bridge.assetUrl(card.poster) : undefined;
@@ -27,6 +27,7 @@ export function ClipCard({ card, ticked, onTick }: { card: Card; ticked: boolean
           <Badge>{card.category_label}</Badge>
           {card.doubtful_words > 0 ? <Badge tone="warn" title={`${plural(card.doubtful_words, "word")} the speech model was not sure of`}>Check captions</Badge> : null}
           {card.risky ? <Badge tone="warn" title="Something here a platform could take down">Check before posting</Badge> : null}
+          {edited ? <Badge tone="good" title="You changed this clip in the chat. The preview here is from before; the chat shows the new one, and an export uses your changes.">Edited in chat</Badge> : null}
           {card.exported.map((file) => (
             <Badge key={file.size} tone="good" title={file.path}>
               Exported ({file.size})
@@ -46,8 +47,13 @@ export function ClipCard({ card, ticked, onTick }: { card: Card; ticked: boolean
             ))}
           </div>
         ) : null}
-        <div style={{ marginTop: "auto" }}>
+        <div className="row spread" style={{ marginTop: "auto" }}>
           <span className="muted small">{formatClock(card.seconds)}</span>
+          {onChat ? (
+            <Button variant="plain" aria-pressed={chatting} aria-label={`Edit ${card.title} with chat`} onClick={onChat}>
+              Edit with chat
+            </Button>
+          ) : null}
         </div>
       </div>
     </article>

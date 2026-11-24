@@ -9,6 +9,7 @@ import { categoriesOf, formatClock, isActive, plural, visibleCards } from "../li
 import { Button, Card, ErrorNotice } from "../ui";
 import type { ResultsTarget } from "./Home";
 import { FileDrop } from "./home/FileDrop";
+import { ChatPanel } from "./results/ChatPanel";
 import { ClipCard } from "./results/ClipCard";
 import { ExportDialog } from "./results/ExportDialog";
 import { FacecamBlock } from "./results/FacecamBlock";
@@ -33,6 +34,9 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const [exporting, setExporting] = useState(false);
   // The person has opened the results of a find that is still making its other clips.
   const [opened, setOpened] = useState(false);
+  // The clip whose chat is open (one at a time), and the clips changed in a chat since this screen opened.
+  const [chatClip, setChatClip] = useState<string | null>(null);
+  const [edited, setEdited] = useState<Set<string>>(new Set());
   const seen = useRef(new Set<string>());
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -83,6 +87,12 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
     }
   }
 
+  // A job rewrites the clip files: the chat lets go of its clip first, and is not offered while one runs.
+  useEffect(() => {
+    if (active) setChatClip(null);
+  }, [active]);
+  const chatCard = chatClip ? cards.find((card) => card.id === chatClip) ?? null : null;
+
   const failed: Problem | null = job?.state === "failed" ? (job.problem ?? { code: "unexpected", message: "Something went wrong.", fix: "Try again.", subject: null, detail: null }) : null;
   // A find that failed for want of a connection can be started again with the same choices.
   const retry = failed && job?.kind === "find" && WORTH_RETRYING.has(failed.code) ? lastFind() : null;
@@ -92,7 +102,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const sizes: SizeOption[] = results?.sizes ?? [];
 
   return (
-    <div className="page wide">
+    <div className={`page wide ${chatCard ? "chatting" : ""}`}>
       <Button variant="plain" className="back" onClick={onBack}>
         ← Back to Home
       </Button>
@@ -184,10 +194,29 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
               </Button>
             ) : null}
           </div>
-          <div className="clips">
-            {shown.map((card) => (
-              <ClipCard key={card.id} card={card} ticked={ticked.has(card.id)} onTick={(on) => tick(card.id, on)} />
-            ))}
+          <div className={chatCard ? "with-chat" : undefined}>
+            <div className="clips">
+              {shown.map((card) => (
+                <ClipCard
+                  key={card.id}
+                  card={card}
+                  ticked={ticked.has(card.id)}
+                  onTick={(on) => tick(card.id, on)}
+                  onChat={active ? undefined : () => setChatClip(card.id === chatClip ? null : card.id)}
+                  chatting={card.id === chatClip}
+                  edited={edited.has(card.id)}
+                />
+              ))}
+            </div>
+            {chatCard && key ? (
+              <ChatPanel
+                videoKey={key}
+                card={chatCard}
+                onClose={() => setChatClip(null)}
+                onEdited={(clip) => setEdited((now) => new Set(now).add(clip))}
+                onExport={(clip) => void start(() => bridge.exportClips(key, [clip], (sizes.find((size) => size.is_default) ?? sizes[0])?.id ?? "1080"))}
+              />
+            ) : null}
           </div>
           {shown.length === 0 ? <p className="muted">No clips match these filters.</p> : null}
           {!active ? <RestyleBar key={cards.map((c) => `${c.layout}${c.style}${c.sounds_on}`).join()} cards={cards} choices={choices} onApply={(changes: RestyleOptions) => key && void start(() => bridge.restyle(key, changes))} /> : null}

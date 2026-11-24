@@ -8,18 +8,17 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::captions;
+use super::preview::{self, Preview, Previewer};
 use crate::clips::{
     self, ClipFile, CutReason, EffectKind, Session, Step, SwearMode, Timeline, LOOKS,
 };
 use crate::effects::{self, Add};
-use crate::export::{self, batch, Cancel, Size};
 use crate::intake::{self, Manifest};
 use crate::layouts;
 use crate::moments;
@@ -28,6 +27,8 @@ use crate::problem::{Code, Problem};
 
 /// The folder of a video's work folder that holds the chats, one folder for each clip.
 pub const CHATS_FOLDER: &str = "chat";
+/// How many previews are kept in a chat's folder (each is about 20 MB).
+const KEEP_PREVIEWS: usize = 3;
 /// What the state note may hold, in characters (about 4 to a token): a test holds it to this for a long clip.
 pub const STATE_BUDGET: usize = 3600;
 /// What the transcript part of the state note may hold; the rest of the note is a few hundred characters.
@@ -75,6 +76,7 @@ pub struct ClipChat {
     /// The export the person was asked to confirm, set by `request_export`; the app asks and clears it.
     pub export_asked: bool,
     preview: Option<(u64, PathBuf)>,
+    previewer: Box<dyn Previewer>,
     /// How long the last preview took: drawing the captions, then the video.
     pub preview_timing: Option<(Duration, Duration)>,
 }
@@ -121,6 +123,7 @@ impl ClipChat {
             open: None,
             export_asked: false,
             preview: None,
+            previewer: preview::default_previewer(),
             preview_timing: None,
         }
     }
@@ -183,7 +186,7 @@ impl ClipChat {
 
     /// Runs one edit of the clip, saves the file, and counts the steps it made for the turn that is open. The captions are not
     /// drawn again here: that takes seconds, and a turn may make many edits. The preview draws them when it is asked for.
-    fn edited<T>(
+    pub(crate) fn edited<T>(
         &mut self,
         note: impl Into<String>,
         change: impl FnOnce(&mut ClipFile) -> Result<T>,
@@ -713,60 +716,49 @@ impl ClipChat {
         "The person has been asked to confirm the export; it starts only when they say yes. Say that you asked, and do not call this again.".into()
     }
 
-    /// The clip as a short video to look at (720p, the Mac's own encoder). Made again only when the clip changed.
-    pub fn render_preview(&mut self) -> Result<PathBuf> {
+    /// The clip as a short video to look at. Made again only when the clip changed.
+    pub fn render_preview(&mut self) -> Result<Preview> {
         if let Some((rev, file)) = &self.preview {
             if *rev == self.ledger.rev && file.is_file() {
-                return Ok(file.clone());
+                return Ok(Preview {
+                    file: file.clone(),
+                    timing: None,
+                });
             }
         }
-        let clip = &self.session.clip;
-        let fps = captions::fps_of(&self.manifest.info);
-        let began = Instant::now();
-        if !captions::current(&self.folder, clip, None, Some(fps)) {
-            effects::redraw(
-                &self.home,
-                &self.folder,
-                &self.manifest,
-                std::slice::from_ref(&self.file),
-            )?;
-        }
-        let drawn = began.elapsed();
         let out = self.dir.join("previews");
-        std::fs::create_dir_all(&out)?;
-        let made = batch::run(
-            &self.home,
-            &self.folder,
-            &self.manifest,
-            &batch::Options {
-                mode: export::Mode::Preview,
-                size: Some(Size::P720),
-                out: Some(&out),
-                clip: Some(&clip.id),
-                only: &[],
-                force: false,
-            },
-            &Cancel::default(),
-            &mut |_| {},
-        )?;
-        let exported = made
-            .first()
-            .ok_or_else(|| Problem::new(Code::Unexpected, "The preview was not made."))?;
-        if !exported.report.passed() {
-            return Err(
-                Problem::new(Code::Unexpected, "The preview did not pass its checks.").into(),
-            );
-        }
-        let file = out.join(format!("rev-{:03}.mp4", self.ledger.rev));
-        std::fs::copy(&exported.file, &file)?;
-        keep_newest_previews(&out, 3);
-        self.preview = Some((self.ledger.rev, file.clone()));
-        self.preview_timing = Some((drawn, began.elapsed() - drawn));
-        Ok(file)
+        let made = self.previewer.render(&preview::Request {
+            home: &self.home,
+            folder: &self.folder,
+            manifest: &self.manifest,
+            file: &self.file,
+            clip: &self.session.clip,
+            rev: self.ledger.rev,
+            out: &out,
+        })?;
+        preview::keep_newest(&out, KEEP_PREVIEWS);
+        self.preview = Some((self.ledger.rev, made.file.clone()));
+        self.preview_timing = made.timing;
+        Ok(made)
+    }
+
+    /// The preview of the clip as it is now, if one was made (also by an earlier run of the chat).
+    pub fn latest_preview(&self) -> Option<PathBuf> {
+        let file = self
+            .dir
+            .join("previews")
+            .join(format!("rev-{:03}.mp4", self.ledger.rev));
+        file.is_file().then_some(file)
+    }
+
+    /// Swaps the way pictures are made (a faster one than the standard).
+    pub fn set_previewer(&mut self, previewer: Box<dyn Previewer>) {
+        self.previewer = previewer;
+        self.preview = None;
     }
 
     /// What every edit tool answers: what was done, then the revision and the length, and what to watch for.
-    fn done(&self, what: String, warnings: &[String]) -> String {
+    pub(crate) fn done(&self, what: String, warnings: &[String]) -> String {
         let mut text = format!(
             "{what} Now rev {}, {:.1}s.",
             self.ledger.rev,
@@ -776,24 +768,6 @@ impl ClipChat {
             text.push_str(&format!(" Warning: {warning}"));
         }
         text
-    }
-}
-
-/// A preview is about 20 MB: only the newest few are kept.
-fn keep_newest_previews(folder: &Path, keep: usize) {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("rev-"))
-        })
-        .collect();
-    found.sort();
-    for old in found.iter().take(found.len().saturating_sub(keep)) {
-        let _ = std::fs::remove_file(old);
     }
 }
 

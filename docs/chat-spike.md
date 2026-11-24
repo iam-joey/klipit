@@ -137,3 +137,13 @@ CLIPKIT_HOME=<home> CLIPKIT_CAPTIONS=packages/captions CLIPKIT_RESOURCES=apps/de
 ```
 
 `CLIPKIT_CHAT_TRACE=/path/events.jsonl` writes every event the program sends. Tests: `cargo test -p clipkit-engine chat::` (26 tests, no network, no `claude`).
+
+## What became of it (the real feature, branch `chat`)
+
+Built on this spike: the chat lives in the app (Tauri commands `chat_*`, `chat` events, a panel beside the clip cards on the Results screen).
+Changes from the spike: the secret goes to `claude` in a 0600 file, not the command line (removed once the program has connected); Sonnet is
+the default (Settings: Haiku); a cheap local check (`chat/guard.rs`) turns plainly off-topic messages away with no model call, the system prompt
+keeps the model to editing, replies are capped (600 characters shown, 1500 output tokens); the preview sits behind `chat::preview::Previewer`
+(`default_previewer()` is the one place to swap in a faster one); tools are registered in `chat/tools.rs` plus `chat/more.rs`; "apply to all
+clips" replays the style-like calls of a turn on the other clips (`chat/spread.rs`); `clipkit chat-eval` runs 25 on-topic and off-topic cases
+against the real Claude Code (not part of `cargo test`); recorded turns in `chat/fixtures/` are replayed in tests with no tokens.
