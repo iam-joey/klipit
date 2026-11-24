@@ -100,13 +100,24 @@ const BLANK = 'blank.png';
 /** How many images are being encoded and written at once: encoding is the slow part and runs off the main thread. */
 const IN_FLIGHT = 8;
 
+export interface RenderOptions extends SceneOptions {
+  /** The pictures are this share of the usual 1080 x 1920 (0.5 for a quick look at 540 x 960): drawn small, not scaled down afterwards,
+   * which makes them several times cheaper to draw and encode. */
+  scale?: number;
+}
+
 /** Writes the captions of a clip into `folder`: a PNG for each time they change, and `list.json` saying when. */
-export async function renderClip(clip: ClipFile, styles: StyleSet, folder: string, options: SceneOptions = {}): Promise<Rendered> {
+export async function renderClip(clip: ClipFile, styles: StyleSet, folder: string, options: RenderOptions = {}): Promise<Rendered> {
+  const { scale = 1, ...sceneOptions } = options;
   const names = stickerNames(clip).filter(Boolean);
-  const stickers = options.stickers ?? (names.length ? await loadStickers(names) : undefined);
-  const scene = createScene(clip, styles, { ...options, stickers });
-  const canvas = createCanvas(CANVAS.width, CANVAS.height);
+  const stickers = sceneOptions.stickers ?? (names.length ? await loadStickers(names) : undefined);
+  const scene = createScene(clip, styles, { ...sceneOptions, stickers });
+  const width = Math.round(CANVAS.width * scale);
+  const height = Math.round(CANVAS.height * scale);
+  const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
+  // Everything is laid out in the 1080 x 1920 frame; a smaller picture is that frame drawn smaller.
+  if (scale !== 1) ctx.scale(scale, scale);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, BLANK), canvas.toBuffer('image/png'));
   const frames: Frame[] = [];
@@ -129,7 +140,7 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
     frames.push({ start, end: Math.min(end, scene.duration), file });
   }
   await Promise.all(writing);
-  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width: CANVAS.width, height: CANVAS.height, fps: scene.fps, duration: scene.duration, images, frames };
+  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width, height, fps: scene.fps, duration: scene.duration, images, frames };
   writeFileSync(join(folder, 'list.json'), JSON.stringify(rendered, null, 1) + '\n');
   return rendered;
 }

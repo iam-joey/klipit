@@ -100,11 +100,32 @@ impl Frame {
     }
 }
 
-/// An effect on the finished video's clock.
+/// A stretch of the finished video that is made on its own (a piece of a draft), for its effects: they are drawn on its clock,
+/// which starts at 0 where the stretch starts, and only those that reach it are drawn at all.
+#[derive(Clone, Copy)]
+pub struct Window {
+    /// Where the stretch starts on the whole clip's clock, in seconds.
+    pub shift: f64,
+    pub seconds: f64,
+}
+
+/// How long after its end an effect can still change the picture, in seconds: a push-in lets go; the others stop at their end.
+fn after(kind: EffectKind, fx: &Effects, fps: f64) -> f64 {
+    let release = if kind == EffectKind::PushIn {
+        fx.push_in.release
+    } else {
+        0.0
+    };
+    release + 1.0 / fps
+}
+
+/// An effect on the finished video's clock (the window's, when there is one).
 struct Placed<'a> {
     effect: &'a Effect,
     start: f64,
     end: f64,
+    /// It is on for the whole clip, so it needs no `enable`.
+    whole_clip: bool,
 }
 
 impl Placed<'_> {
@@ -347,7 +368,7 @@ fn flash(placed: &Placed, fx: &Effects) -> String {
 }
 
 /// The filters of a look, each given the `enable` that keeps it to its stretch (none when the look is on the whole clip).
-fn look(placed: &Placed, fx: &Effects, whole: f64) -> Vec<String> {
+fn look(placed: &Placed, fx: &Effects) -> Vec<String> {
     let Some(filters) = placed
         .effect
         .text("name")
@@ -355,7 +376,7 @@ fn look(placed: &Placed, fx: &Effects, whole: f64) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let everywhere = placed.start <= 0.05 && placed.end >= whole - 0.05;
+    let everywhere = placed.whole_clip;
     top_level_commas(filters)
         .into_iter()
         .map(|filter| {
@@ -421,19 +442,38 @@ fn progress_bar(placed: &Placed, frame: Frame, fx: &Effects, matrix: &str) -> Ba
 }
 
 /// The filters for the clip's effects. `matrix` is the colour matrix of the picture, for the progress bar's colour.
-pub fn build(clip: &ClipFile, clock: &Clock, frame: Frame, fx: &Effects, matrix: &str) -> Built {
+pub fn build(
+    clip: &ClipFile,
+    clock: &Clock,
+    frame: Frame,
+    fx: &Effects,
+    matrix: &str,
+    window: Option<Window>,
+) -> Built {
     let timeline = Timeline::new(clip);
+    let shift = window.map_or(0.0, |window| window.shift);
     let placed: Vec<Placed> = clip
         .effects
         .iter()
         // One that a cut took too much of is gone, as the effects list says; the others are clamped to what is kept by the clock.
         .filter(|effect| timeline.clip_span(effect.start, effect.end).is_some())
-        .map(|effect| Placed {
-            effect,
-            start: clock.at(effect.start),
-            end: clock.at(effect.end),
+        .map(|effect| {
+            let (start, end) = (clock.at(effect.start), clock.at(effect.end));
+            Placed {
+                effect,
+                start: start - shift,
+                end: end - shift,
+                whole_clip: start <= 0.05 && end >= clock.seconds - 0.05,
+            }
         })
         .filter(|placed| placed.seconds() >= 0.5 / frame.fps)
+        // In a window, only what reaches it: so that an effect elsewhere in the clip changes nothing about this stretch.
+        .filter(|placed| {
+            window.is_none_or(|window| {
+                placed.end + after(placed.effect.kind, fx, frame.fps) > 0.0
+                    && placed.start < window.seconds
+            })
+        })
         .collect();
     let mut chain: Vec<String> = Vec::new();
     for kind in [
@@ -456,7 +496,7 @@ pub fn build(clip: &ClipFile, clock: &Clock, frame: Frame, fx: &Effects, matrix:
         }
     }
     for p in placed.iter().filter(|p| p.effect.kind == EffectKind::Look) {
-        chain.extend(look(p, fx, clock.seconds));
+        chain.extend(look(p, fx));
     }
     for p in placed.iter().filter(|p| p.effect.kind == EffectKind::Flash) {
         chain.push(flash(p, fx));
@@ -503,7 +543,7 @@ mod tests {
     fn built(effects: Vec<Effect>) -> Built {
         let mut clip = made();
         clip.effects = effects;
-        build(&clip, &clock(), frame(), &fx(), "bt709")
+        build(&clip, &clock(), frame(), &fx(), "bt709", None)
     }
 
     #[test]
@@ -750,11 +790,14 @@ mod tests {
                 from,
             });
         let clock = Clock::new(&spans, 25.0);
-        assert_eq!(build(&clip, &clock, frame(), &fx(), "bt709").chain, "");
+        assert_eq!(
+            build(&clip, &clock, frame(), &fx(), "bt709", None).chain,
+            ""
+        );
         clip.effects.clear();
         clip.add_effect(Effect::new(EffectKind::Look, 11.0, 13.0).with("name", json!("cool")))
             .unwrap();
-        let out = build(&clip, &clock, frame(), &fx(), "bt709");
+        let out = build(&clip, &clock, frame(), &fx(), "bt709", None);
         // 11.0 is 0.64 in; 13.0 is where 12.62 ends, 0.52 + 0.32 + 0.64 = 1.48 in.
         assert!(
             out.chain.contains("between(t,0.6400,1.4800)"),
@@ -766,11 +809,14 @@ mod tests {
         clip.effects.clear();
         clip.add_effect(Effect::new(EffectKind::Look, 12.4, 14.0).with("name", json!("cool")))
             .unwrap();
-        assert_eq!(build(&clip, &clock, frame(), &fx(), "bt709").chain, "");
+        assert_eq!(
+            build(&clip, &clock, frame(), &fx(), "bt709", None).chain,
+            ""
+        );
         clip.effects.clear();
         clip.add_effect(Effect::new(EffectKind::Look, 12.0, 14.0).with("name", json!("cool")))
             .unwrap();
-        let out = build(&clip, &clock, frame(), &fx(), "bt709");
+        let out = build(&clip, &clock, frame(), &fx(), "bt709", None);
         // 12.0 is 0.84 in, and the end of that stretch is 0.84 + 0.64 = 1.48.
         assert!(
             out.chain.contains("between(t,0.8400,1.4800)"),

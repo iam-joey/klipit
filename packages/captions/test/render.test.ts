@@ -45,6 +45,34 @@ test('the pictures are transparent where there is no text', async () => {
   assert.equal(data[3], 0, 'the corner is clear');
 });
 
+test('a smaller picture is the same pictures at the same times, drawn small and not shrunk afterwards', async () => {
+  const [big, small] = [folder(), folder()];
+  const clip = fixture('gaming');
+  const whole = await renderClip(clip, styles, big);
+  const half = await renderClip(clip, styles, small, { scale: 0.5 });
+  assert.deepEqual([half.width, half.height], [540, 960]);
+  assert.deepEqual(half.frames, whole.frames, 'the same files at the same times');
+  const shown = half.frames.find((frame) => frame.file !== 'blank.png')!.file;
+  const [a, b] = [await loadImage(join(big, shown)), await loadImage(join(small, shown))];
+  assert.deepEqual([b.width, b.height], [540, 960]);
+  // The text sits in the same place: its ink, scaled up, covers the same box to within a few pixels.
+  const ink = (image: typeof a, scale: number) => {
+    const surface = createCanvas(image.width, image.height);
+    const ctx = surface.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const { data } = ctx.getImageData(0, 0, image.width, image.height);
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -1, -1];
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3]! < 128) continue;
+      const [x, y] = [(i / 4) % image.width, Math.floor(i / 4 / image.width)];
+      [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+    }
+    return [x0, y0, x1, y1].map((value) => value / scale);
+  };
+  const [full, quick] = [ink(a, 1), ink(b, 0.5)];
+  for (const [index, value] of full.entries()) assert.ok(Math.abs(value - quick[index]!) < 6, `${full} against ${quick}`);
+});
+
 test('the caption pictures of a 40 second clip are made in a few seconds', async () => {
   const clip = fixture('gaming');
   const seconds = clip.kept.reduce((sum, span) => sum + span.end - span.start, 0);

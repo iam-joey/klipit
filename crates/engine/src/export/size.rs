@@ -15,6 +15,8 @@ const SLACK: f64 = 0.95;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Size {
+    /// 540 x 960: only for the quick look while editing (see `preview`); it is not a size to export at, so [`ALL`] leaves it out.
+    P540,
     /// 720 x 1280.
     P720,
     /// 1080 x 1920: the size clips were made at before there was a choice.
@@ -30,6 +32,7 @@ impl Size {
     /// The width of the vertical frame, which is also the tallest picture that is worth downloading for it.
     pub fn width(self) -> u32 {
         match self {
+            Size::P540 => 540,
             Size::P720 => 720,
             Size::P1080 => 1080,
             Size::P2160 => 2160,
@@ -43,6 +46,7 @@ impl Size {
     /// How it is written for people: 720p, 1080p, 4K.
     pub fn label(self) -> &'static str {
         match self {
+            Size::P540 => "540p",
             Size::P720 => "720p",
             Size::P1080 => "1080p",
             Size::P2160 => "4K",
@@ -67,6 +71,22 @@ impl Size {
                     .fix("Use 720, 1080 or 2160 (4K).")
                     .into()
             })
+    }
+
+    /// Reads a size for the quick look: those of [`Size::parse`], and `540`.
+    pub fn parse_look(text: &str) -> Result<Self> {
+        let lower = text.trim().to_lowercase();
+        if lower.strip_suffix('p').unwrap_or(&lower) == "540" {
+            return Ok(Size::P540);
+        }
+        Self::parse(text).map_err(|_| {
+            Problem::new(
+                Code::BadInput,
+                format!("\"{text}\" is not a size for the quick look."),
+            )
+            .fix("Use 540, 720 or 1080.")
+            .into()
+        })
     }
 
     /// Whether a picture of this many pixels fills the size without being blown up.
@@ -309,5 +329,16 @@ mod tests {
             ),
             ("", " (4K)")
         );
+    }
+
+    #[test]
+    fn the_quick_look_size_is_not_an_export_size_but_is_read_for_the_look() {
+        assert_eq!(Size::parse_look("540").unwrap(), Size::P540);
+        assert_eq!(Size::parse_look("540p").unwrap(), Size::P540);
+        assert_eq!(Size::parse_look("720").unwrap(), Size::P720);
+        assert!(Size::parse("540").is_err(), "nothing is exported at 540");
+        assert!(!ALL.contains(&Size::P540));
+        assert_eq!((Size::P540.width(), Size::P540.height()), (540, 960));
+        assert!(Size::parse_look("1000").is_err());
     }
 }

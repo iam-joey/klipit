@@ -1,0 +1,769 @@
+use super::*;
+use crate::clips::tests::made;
+use crate::clips::{Effect, EffectKind, Rect, Zoom};
+use crate::export::plan::{CaptionFrame, Encoders};
+use crate::export::source::Colour;
+use crate::process::scratch;
+use serde_json::json;
+use std::process::Command;
+
+fn picture(file: &Path) -> Picture {
+    Picture {
+        file: file.to_path_buf(),
+        source_start: 9.0,
+        width: 1920,
+        height: 1080,
+        fps: (25, 1),
+        first_frame_at: 0.0,
+        colour: Colour::standard(),
+    }
+}
+
+/// The clip of the export's own tests (3 kept parts, 88 frames at 25 a second), planned to crop the middle of the picture.
+fn clip() -> ClipFile {
+    let mut clip = made();
+    clip.video.width = 1920;
+    clip.video.height = 1080;
+    clip.parts[0].layout = "speaker_focus".into();
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    clip.parts[0]
+        .crop
+        .insert("picture".into(), rect(600, 0, 606, 1080));
+    clip.parts[0]
+        .crop
+        .insert("focus".into(), rect(700, 200, 200, 300));
+    clip.layout_settings
+        .entry("speaker_focus".into())
+        .or_default()
+        .insert(
+            "placement".into(),
+            json!({"picture": {"x": 0, "y": 0, "width": 1080, "height": 1920}}),
+        );
+    clip
+}
+
+/// Caption pictures of `size` wide (their content is only a name here), shown half a second each, one after the other.
+fn captions(folder: &Path, size: u32) -> CaptionList {
+    std::fs::create_dir_all(folder).unwrap();
+    for n in 0..8 {
+        std::fs::write(folder.join(format!("{n}.png")), format!("picture {n}")).unwrap();
+    }
+    CaptionList {
+        frames: (0..8)
+            .map(|n| CaptionFrame {
+                start: n as f64 * 0.5,
+                end: (n + 1) as f64 * 0.5,
+                file: format!("{n}.png"),
+            })
+            .collect(),
+        width: Some(size),
+    }
+}
+
+fn settings() -> Settings {
+    let mut settings = Settings::load(Path::new("/no/such/home")).unwrap();
+    // Pieces of a second, so that the little clip has several.
+    settings.draft.piece_seconds = 1.0;
+    settings.draft.shortest_piece_seconds = 0.4;
+    settings
+}
+
+fn sound() -> Sound {
+    Sound {
+        file: "/none/sound.m4a".into(),
+        key: "sound".into(),
+        kept: true,
+        took: Duration::ZERO,
+    }
+}
+
+/// The name of each piece of the look of `clip`, in order.
+fn names(clip: &ClipFile, folder: &Path, list: &CaptionList, size: Size) -> Vec<String> {
+    let picture = picture(Path::new("/none/section.mp4"));
+    plan_pieces(&Material {
+        clip,
+        picture: &picture,
+        captions: folder,
+        list,
+        sound: &sound(),
+        work: folder,
+        settings: &settings(),
+        size,
+        keyframes: &[0],
+        encoders: Encoders { x264: true },
+    })
+    .unwrap()
+    .into_iter()
+    .map(|piece| piece.piece.key)
+    .collect()
+}
+
+/// The name of the picture each piece is made from.
+fn bases(clip: &ClipFile, folder: &Path, list: &CaptionList, size: Size) -> Vec<String> {
+    let picture = picture(Path::new("/none/section.mp4"));
+    plan_pieces(&Material {
+        clip,
+        picture: &picture,
+        captions: folder,
+        list,
+        sound: &sound(),
+        work: folder,
+        settings: &settings(),
+        size,
+        keyframes: &[0],
+        encoders: Encoders { x264: true },
+    })
+    .unwrap()
+    .into_iter()
+    .map(|piece| piece.base.key)
+    .collect()
+}
+
+fn changed(before: &[String], after: &[String]) -> Vec<usize> {
+    assert_eq!(
+        before.len(),
+        after.len(),
+        "the pieces are cut in the same places"
+    );
+    (0..before.len())
+        .filter(|n| before[*n] != after[*n])
+        .collect()
+}
+
+#[test]
+fn an_effect_makes_again_only_the_piece_it_is_in_and_taking_it_away_gives_the_old_pieces_back() {
+    let folder = scratch("preview-effect");
+    let list = captions(&folder, 540);
+    let mut clip = clip();
+    let before = names(&clip, &folder, &list, Size::P540);
+    assert!(before.len() >= 4, "{before:?}");
+    // 11.0 to 11.8 of the source is 0.64 to 1.44 s into the clip: inside the second piece.
+    clip.add_effect(Effect::new(EffectKind::Zoom, 11.0, 11.8))
+        .unwrap();
+    let with = names(&clip, &folder, &list, Size::P540);
+    assert_eq!(changed(&before, &with), [1]);
+    // A flash in the last piece changes that one too, and no other.
+    clip.add_effect(Effect::new(EffectKind::Flash, 15.5, 15.8))
+        .unwrap();
+    let both = names(&clip, &folder, &list, Size::P540);
+    assert_eq!(changed(&with, &both), [both.len() - 1]);
+    clip.replace_effects(Vec::new()).unwrap();
+    assert_eq!(names(&clip, &folder, &list, Size::P540), before);
+}
+
+#[test]
+fn a_look_over_the_whole_clip_or_a_new_layout_makes_every_piece_again() {
+    let folder = scratch("preview-look");
+    let list = captions(&folder, 540);
+    let mut clip = clip();
+    let before = names(&clip, &folder, &list, Size::P540);
+    clip.add_effect(Effect::new(EffectKind::Look, 9.88, 16.12).with("name", json!("warm")))
+        .unwrap();
+    let looked = names(&clip, &folder, &list, Size::P540);
+    assert_eq!(changed(&before, &looked).len(), before.len());
+    // The same crop moved: every piece is cut from another part of the picture.
+    clip.replace_effects(Vec::new()).unwrap();
+    clip.parts[0].crop.insert(
+        "picture".into(),
+        Rect {
+            x: 700,
+            y: 0,
+            width: 606,
+            height: 1080,
+        },
+    );
+    assert_eq!(
+        changed(&before, &names(&clip, &folder, &list, Size::P540)).len(),
+        before.len()
+    );
+    // And the same clip at another size is not the same pieces.
+    assert_eq!(
+        changed(
+            &before,
+            &names(&made_like(), &folder, &captions(&folder, 720), Size::P720)
+        )
+        .len(),
+        before.len()
+    );
+}
+
+fn made_like() -> ClipFile {
+    clip()
+}
+
+#[test]
+fn caption_pictures_are_told_apart_by_what_they_hold_and_only_the_pieces_that_show_a_changed_one_change(
+) {
+    let folder = scratch("preview-captions");
+    let list = captions(&folder, 540);
+    let clip = clip();
+    let before = names(&clip, &folder, &list, Size::P540);
+    // Drawing the same pictures again (new files, same bytes) changes nothing.
+    for n in 0..8 {
+        std::fs::write(folder.join(format!("{n}.png")), format!("picture {n}")).unwrap();
+    }
+    assert_eq!(names(&clip, &folder, &list, Size::P540), before);
+    // One picture, on screen from 2.5 to 3.0 s, drawn differently: only the piece that shows it is made again.
+    std::fs::write(folder.join("5.png"), "picture five, redrawn").unwrap();
+    let after = names(&clip, &folder, &list, Size::P540);
+    let touched = changed(&before, &after);
+    assert_eq!(touched.len(), 1, "{touched:?}");
+}
+
+#[test]
+fn a_cut_leaves_the_pieces_before_it_and_the_picture_a_piece_is_cut_from_decides_its_name() {
+    let folder = scratch("preview-cut");
+    let list = captions(&folder, 540);
+    let mut clip = clip();
+    let before = names(&clip, &folder, &list, Size::P540);
+    // Cut a bit out of the last kept part (15.0 to 15.4 s of the source).
+    clip.cut_range(15.0, 15.4, crate::clips::CutReason::Hand)
+        .unwrap();
+    let after = names(&clip, &folder, &list, Size::P540);
+    // The first pieces are the same: nothing about them is in the cut.
+    assert_eq!(before[..2], after[..2]);
+    assert_ne!(before.last(), after.last());
+    // Another picture file (or the same one changed) is another set of pieces.
+    let other = {
+        let mut moved = picture(Path::new("/none/other.mp4"));
+        moved.source_start = 9.0;
+        plan_pieces(&Material {
+            clip: &clip,
+            picture: &moved,
+            captions: &folder,
+            list: &list,
+            sound: &sound(),
+            work: &folder,
+            settings: &settings(),
+            size: Size::P540,
+            keyframes: &[0],
+            encoders: Encoders { x264: true },
+        })
+        .unwrap()
+        .into_iter()
+        .map(|piece| piece.piece.key)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(changed(&after, &other).len(), after.len());
+}
+
+#[test]
+fn the_effects_of_a_piece_are_on_its_own_clock_and_an_effect_elsewhere_is_not_in_it() {
+    let folder = scratch("preview-clock");
+    let list = captions(&folder, 540);
+    let mut clip = clip();
+    // 15.0 to 15.4 of the source is 0.12 s into the third kept part, which starts at frame 57 (14 + 43 frames before it).
+    clip.add_effect(Effect::new(EffectKind::Flash, 15.0, 15.4))
+        .unwrap();
+    let picture = picture(Path::new("/none/section.mp4"));
+    let pieces = plan_pieces(&Material {
+        clip: &clip,
+        picture: &picture,
+        captions: &folder,
+        list: &list,
+        sound: &sound(),
+        work: &folder,
+        settings: &settings(),
+        size: Size::P540,
+        keyframes: &[0],
+        encoders: Encoders { x264: true },
+    })
+    .unwrap();
+    let graph = |piece: &Piece| {
+        piece
+            .piece
+            .args
+            .iter()
+            .find(|arg| arg.starts_with("[0:v]"))
+            .cloned()
+            .unwrap()
+    };
+    let with: Vec<&Piece> = pieces
+        .iter()
+        .filter(|piece| graph(piece).contains("eq=brightness"))
+        .collect();
+    assert_eq!(with.len(), 1, "one piece has the flash");
+    // The piece starts at frame 57 (2.28 s, where the third kept part starts), so the flash that is 0.12 s into it is at 0.12 s of the piece.
+    assert_eq!(with[0].window.from, 57);
+    let flash = graph(with[0]);
+    assert!(flash.contains("between(t,0.1200,0.5200)"), "{flash}");
+    assert!(
+        pieces
+            .iter()
+            .filter(|piece| !graph(piece).contains("eq=brightness"))
+            .count()
+            == pieces.len() - 1
+    );
+}
+
+fn ffmpeg_ok(args: &[&str]) -> bool {
+    crate::intake::media::tool("ffmpeg").is_ok_and(|program| {
+        Command::new(program)
+            .args(["-v", "error", "-y"])
+            .args(args)
+            .status()
+            .is_ok_and(|status| status.success())
+    })
+}
+
+/// PSNR of two videos' frames, from ffmpeg: the average, in dB.
+fn psnr(a: &Path, b: &Path, filter: &str) -> Option<f64> {
+    let program = crate::intake::media::tool("ffmpeg").ok()?;
+    let out = Command::new(program)
+        .args(["-v", "info", "-i"])
+        .arg(a)
+        .arg("-i")
+        .arg(b)
+        .args(["-lavfi", &format!("{filter}psnr"), "-f", "null", "-"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    let line = text
+        .lines()
+        .rev()
+        .find(|line| line.contains("PSNR") && line.contains("average:"))?;
+    let value = line.split("average:").nth(1)?.split_whitespace().next()?;
+    if value == "inf" {
+        Some(99.0)
+    } else {
+        value.parse().ok()
+    }
+}
+
+/// A 3.6 second tone as loud as the sound mix makes every clip, as AAC.
+fn tone(folder: &Path, out: &Path) -> bool {
+    let wav = folder.join("tone.wav");
+    let make = |volume: f64, to: &Path| {
+        ffmpeg_ok(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:duration=3.6",
+            "-af",
+            &format!("volume={volume}dB,aformat=channel_layouts=stereo"),
+            "-ar",
+            "48000",
+            to.to_str().unwrap(),
+        ])
+    };
+    let Some(lufs) = make(0.0, &wav)
+        .then(|| crate::sounds::loudness(&wav).ok())
+        .flatten()
+        .map(|(lufs, _)| lufs)
+    else {
+        return false;
+    };
+    let loud = folder.join("tone-loud.wav");
+    make(crate::sounds::TARGET_LUFS - lufs, &loud)
+        && ffmpeg_ok(&[
+            "-i",
+            loud.to_str().unwrap(),
+            "-c:a",
+            "aac",
+            out.to_str().unwrap(),
+        ])
+}
+
+/// A picture to cut from, a sound for it, caption pictures at 540 wide, and the clip, in `folder`. `None` without ffmpeg.
+fn fixture(folder: &Path) -> Option<(ClipFile, PathBuf, CaptionList, Sound)> {
+    let video = folder.join("section.mp4");
+    let sound_file = folder.join("sound.m4a");
+    let captions_folder = folder.join("captions");
+    let list = captions(&captions_folder, 540);
+    // Real (transparent) pictures, so that overlaying them is real: a bar of colour in the lower third and a clear one.
+    let made_all = ffmpeg_ok(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=1920x1080:rate=25:duration=8",
+        "-c:v",
+        "libx264",
+        "-g",
+        "30",
+        "-pix_fmt",
+        "yuv420p",
+        video.to_str()?,
+    ]) && (0..8).all(|n| {
+        let colour = if n % 2 == 0 { "red@0.6" } else { "black@0.0" };
+        ffmpeg_ok(&[
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("color=c={colour}:s=540x120,format=rgba,pad=540:960:0:700:color=black@0.0"),
+            "-frames:v",
+            "1",
+            captions_folder.join(format!("{n}.png")).to_str().unwrap(),
+        ])
+    }) && tone(folder, &sound_file);
+    // The one-pass render reads `list.json`, as the caption program writes it.
+    let listed = json!({"width": 540, "frames": (0..8).map(|n| json!({"start": n as f64 * 0.5, "end": (n + 1) as f64 * 0.5, "file": format!("{n}.png")})).collect::<Vec<_>>()});
+    std::fs::write(captions_folder.join("list.json"), listed.to_string()).ok()?;
+    made_all.then(|| {
+        (
+            clip(),
+            video,
+            list,
+            Sound {
+                file: sound_file,
+                key: "sound".into(),
+                kept: true,
+                took: Duration::ZERO,
+            },
+        )
+    })
+}
+
+#[test]
+fn the_look_joined_from_pieces_matches_the_same_clip_rendered_in_one_pass_and_a_second_look_reuses_the_pieces(
+) {
+    let folder = scratch("preview-match");
+    let Some((mut clip, video, list, sound)) = fixture(&folder) else {
+        return;
+    };
+    // Effects across the pieces and over a cut: a zoom, a push-in, a flash, a look, and a zoom of the layout.
+    for effect in [
+        Effect::new(EffectKind::Zoom, 10.3, 11.3),
+        Effect::new(EffectKind::PushIn, 11.5, 12.5),
+        Effect::new(EffectKind::Flash, 15.0, 15.4),
+        Effect::new(EffectKind::Look, 10.0, 15.0).with("name", json!("warm")),
+        Effect::new(EffectKind::ProgressBar, 9.88, 16.12),
+    ] {
+        clip.add_effect(effect).unwrap();
+    }
+    clip.zooms = vec![
+        Zoom {
+            at: 10.88,
+            zoom: 1.12,
+        },
+        Zoom {
+            at: 11.9,
+            zoom: 1.0,
+        },
+    ];
+    let picture = probe(&video, 9.0).unwrap();
+    let settings = settings();
+    let work = folder.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let material = Material {
+        clip: &clip,
+        picture: &picture,
+        captions: &folder.join("captions"),
+        list: &list,
+        sound: &sound,
+        work: &work,
+        settings: &settings,
+        size: Size::P540,
+        keyframes: &[0, 30],
+        encoders: Encoders {
+            x264: encode::encoders().unwrap().x264,
+        },
+    };
+    let first = make_look(&material, &Cancel::default()).unwrap();
+    assert!(
+        first.made >= 4 && first.made == first.pieces,
+        "{} of {}",
+        first.made,
+        first.pieces
+    );
+    // The whole look is as long as the clip: every frame, and its sound.
+    let program = crate::intake::media::tool("ffprobe").unwrap();
+    let counted = Command::new(program)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_frames",
+            "-show_entries",
+            "stream=nb_read_frames,width,height",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&first.file)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&counted.stdout).trim(),
+        "540,960,88"
+    );
+
+    // The same clip in one pass: the export's own planner and encoder, at the same size, with no pieces.
+    let one_pass = folder.join("one-pass.mp4");
+    let made_once = crate::export::render(
+        Path::new("/no/such/home"),
+        &crate::export::Inputs {
+            clip: &clip,
+            picture: &picture,
+            captions: Some(&folder.join("captions")),
+            sound: &sound.file,
+            out: &one_pass,
+            mode: Mode::Draft,
+            size: Size::P540,
+        },
+        &Cancel::default(),
+        &mut |_| {},
+    );
+    made_once.expect("the one pass renders and passes its checks");
+
+    // Frames at the start, the middle and the end of every piece against the one pass: a tenth of a dB means the same picture.
+    for at in [0.1, 0.5, 0.8, 1.2, 1.7, 2.2, 2.6, 3.0, 3.4] {
+        let trim = format!("[0:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[a];[1:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[b];[a][b]");
+        let db = psnr(&first.file, &one_pass, &trim).expect("ffmpeg measures the two");
+        eprintln!("preview pieces against one pass at {at} s: {db:.1} dB");
+        assert!(
+            db > 45.0,
+            "at {at} s the pieces and the one pass differ: {db} dB"
+        );
+    }
+
+    // A second look of the same clip makes nothing, and one with another zoom makes only the piece it is in.
+    let again = make_look(&material, &Cancel::default()).unwrap();
+    assert!(again.unchanged && again.made == 0, "{} made", again.made);
+    let mut zoomed = clip.clone();
+    zoomed
+        .add_effect(Effect::new(EffectKind::Zoom, 15.5, 16.0))
+        .unwrap();
+    let next = make_look(
+        &Material {
+            clip: &zoomed,
+            ..material
+        },
+        &Cancel::default(),
+    )
+    .unwrap();
+    assert_eq!(next.made, 1, "only the last piece is made again");
+    assert_eq!(next.bases_made, 0, "and from the picture it had");
+    assert!(!next.unchanged);
+}
+
+#[test]
+fn the_small_look_is_the_picture_the_final_export_makes_scaled_down() {
+    let folder = scratch("preview-final");
+    let Some((mut clip, video, list, sound)) = fixture(&folder) else {
+        return;
+    };
+    for effect in [
+        Effect::new(EffectKind::Zoom, 10.3, 11.3),
+        Effect::new(EffectKind::Flash, 15.0, 15.4),
+        Effect::new(EffectKind::Look, 10.0, 15.0).with("name", json!("film")),
+    ] {
+        clip.add_effect(effect).unwrap();
+    }
+    let picture = probe(&video, 9.0).unwrap();
+    let settings = settings();
+    let work = folder.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let look = make_look(
+        &Material {
+            clip: &clip,
+            picture: &picture,
+            captions: &folder.join("captions"),
+            list: &list,
+            sound: &sound,
+            work: &work,
+            settings: &settings,
+            size: Size::P540,
+            keyframes: &[0, 30],
+            encoders: Encoders {
+                x264: encode::encoders().unwrap().x264,
+            },
+        },
+        &Cancel::default(),
+    )
+    .unwrap();
+    // The same caption pictures at the usual 1080 x 1920, as the caption program draws them for the final video.
+    let big = folder.join("captions-1080");
+    std::fs::create_dir_all(&big).unwrap();
+    for n in 0..8 {
+        let colour = if n % 2 == 0 { "red@0.6" } else { "black@0.0" };
+        assert!(ffmpeg_ok(&[
+            "-f",
+            "lavfi",
+            "-i",
+            &format!(
+                "color=c={colour}:s=1080x240,format=rgba,pad=1080:1920:0:1400:color=black@0.0"
+            ),
+            "-frames:v",
+            "1",
+            big.join(format!("{n}.png")).to_str().unwrap()
+        ]));
+    }
+    std::fs::write(
+        big.join("list.json"),
+        json!({"width": 1080, "frames": (0..8).map(|n| json!({"start": n as f64 * 0.5, "end": (n + 1) as f64 * 0.5, "file": format!("{n}.png")})).collect::<Vec<_>>()}).to_string(),
+    )
+    .unwrap();
+    let finished = folder.join("final.mp4");
+    crate::export::render(
+        Path::new("/no/such/home"),
+        &crate::export::Inputs {
+            clip: &clip,
+            picture: &picture,
+            captions: Some(&big),
+            sound: &sound.file,
+            out: &finished,
+            mode: Mode::Final,
+            size: Size::P1080,
+        },
+        &Cancel::default(),
+        &mut |_| {},
+    )
+    .expect("the final render passes its checks");
+    // The final video's frames scaled to the look's size, against the look's: the same picture, to what the encoders and the scaling do.
+    let mut worst = 99.0f64;
+    for at in [0.1, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.4] {
+        let trim = format!("[0:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[a];[1:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS,scale=540:960:flags=area[b];[a][b]");
+        let db = psnr(&look.file, &finished, &trim).expect("ffmpeg measures the two");
+        eprintln!("quick look against the final video at {at} s: {db:.1} dB");
+        worst = worst.min(db);
+    }
+    assert!(
+        worst > 30.0,
+        "the look and the final video differ: {worst} dB at worst"
+    );
+}
+
+fn has_encoder(name: &str) -> bool {
+    let Ok(program) = crate::intake::media::tool("ffmpeg") else {
+        return false;
+    };
+    Command::new(program)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(name))
+}
+
+#[test]
+fn without_x264_the_pieces_are_made_by_the_hardware_encoder_and_join_without_a_seam() {
+    let folder = scratch("preview-hardware");
+    if !has_encoder("h264_videotoolbox") {
+        return;
+    }
+    let Some((mut clip, video, list, sound)) = fixture(&folder) else {
+        return;
+    };
+    clip.add_effect(Effect::new(EffectKind::Zoom, 10.3, 11.3))
+        .unwrap();
+    let picture = probe(&video, 9.0).unwrap();
+    let settings = settings();
+    let work = folder.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let material = Material {
+        clip: &clip,
+        picture: &picture,
+        captions: &folder.join("captions"),
+        list: &list,
+        sound: &sound,
+        work: &work,
+        settings: &settings,
+        size: Size::P540,
+        keyframes: &[0, 30],
+        encoders: Encoders { x264: false },
+    };
+    let hardware = match make_look(&material, &Cancel::default()) {
+        Ok(made) => made,
+        // A Mac whose encoder cannot be started here (a sandbox, a headless runner) has nothing to test.
+        Err(_) => return,
+    };
+    assert!(hardware.pieces >= 4);
+    // Every frame of the clip is there, once: the pieces meet with no gap and no repeated frame.
+    let program = crate::intake::media::tool("ffprobe").unwrap();
+    let counted = Command::new(program)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_frames",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&hardware.file)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&counted.stdout).trim(), "88");
+    // And they are the pictures of the clip: the same as x264 makes of it, to what the two encoders do, at the frames on either side of
+    // where the pieces meet (0.52 s, 1.64 s and 2.28 s).
+    let other = folder.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let software = make_look(
+        &Material {
+            encoders: Encoders {
+                x264: encode::encoders().unwrap().x264,
+            },
+            work: &other,
+            ..material
+        },
+        &Cancel::default(),
+    )
+    .unwrap();
+    for at in [0.48, 0.52, 1.6, 1.64, 2.24, 2.28] {
+        let trim = format!("[0:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[a];[1:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[b];[a][b]");
+        let db = psnr(&hardware.file, &software.file, &trim).expect("ffmpeg measures the two");
+        eprintln!("hardware pieces against x264 pieces at {at} s: {db:.1} dB");
+        assert!(
+            db > 25.0,
+            "at {at} s the hardware pieces and the x264 ones differ: {db} dB"
+        );
+    }
+}
+
+#[test]
+fn effects_looks_and_captions_leave_the_picture_of_each_piece_alone_and_a_crop_or_a_cut_does_not() {
+    let folder = scratch("preview-bases");
+    let list = captions(&folder, 540);
+    let mut clip = clip();
+    let before = bases(&clip, &folder, &list, Size::P540);
+    // Effects (of every kind), a look and different captions are all things done to the picture after it is cut and scaled.
+    for effect in [
+        Effect::new(EffectKind::Zoom, 11.0, 11.8),
+        Effect::new(EffectKind::Flash, 15.5, 15.8),
+        Effect::new(EffectKind::Look, 9.88, 16.12).with("name", json!("film")),
+        Effect::new(EffectKind::ProgressBar, 9.88, 16.12),
+    ] {
+        clip.add_effect(effect).unwrap();
+    }
+    std::fs::write(folder.join("3.png"), "another picture").unwrap();
+    assert_eq!(bases(&clip, &folder, &list, Size::P540), before);
+    assert_ne!(
+        names(&clip, &folder, &list, Size::P540),
+        names(&self::clip(), &folder, &list, Size::P540)
+    );
+    // A different crop is a different picture in every piece; so is another size.
+    let mut moved = self::clip();
+    moved.parts[0].crop.insert(
+        "picture".into(),
+        Rect {
+            x: 700,
+            y: 0,
+            width: 606,
+            height: 1080,
+        },
+    );
+    assert_eq!(
+        changed(&before, &bases(&moved, &folder, &list, Size::P540)).len(),
+        before.len()
+    );
+    assert_eq!(
+        changed(
+            &before,
+            &bases(&self::clip(), &folder, &captions(&folder, 720), Size::P720)
+        )
+        .len(),
+        before.len()
+    );
+    // A cut changes the pieces it is in or is before, and no others.
+    let mut cut = self::clip();
+    cut.cut_range(15.0, 15.4, crate::clips::CutReason::Hand)
+        .unwrap();
+    let after = bases(&cut, &folder, &list, Size::P540);
+    assert_eq!(before[..2], after[..2]);
+    assert_ne!(before.last(), after.last());
+}

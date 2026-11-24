@@ -58,6 +58,9 @@ pub struct Options<'a> {
     pub clip: Option<&'a str>,
     /// The times are seconds of the source video, not of the clip.
     pub source_clock: bool,
+    /// Leave the pictures over the video as they are even when the edit made them stale, for an editor that looks at the clip with
+    /// `preview` (which draws what it needs, small and fast). They are drawn the next time a video is made.
+    pub lazy_captions: bool,
 }
 
 /// One effect of a clip, as listed to a person.
@@ -259,6 +262,7 @@ pub fn run(
             .join("list.json")
             .is_file();
         if drawn
+            && !options.lazy_captions
             && !matches!(action, Action::List)
             && !captions::current(folder, &clip, None, Some(fps))
         {
@@ -281,17 +285,22 @@ pub fn run(
     Ok(finished)
 }
 
+/// The kind of video the picks were made for: "podcast" or "gaming".
+pub(crate) fn content_type_of(folder: &Path) -> String {
+    crate::speech::saved(folder)
+        .and_then(|transcript| crate::picks::saved(folder, &transcript))
+        .map_or_else(
+            |_| "podcast".to_string(),
+            |picks| picks.content_type().to_string(),
+        )
+}
+
 /// Draws the captions of `files` again. Says whether it did.
 fn redraw(home: &Path, folder: &Path, manifest: &Manifest, files: &[PathBuf]) -> Result<bool> {
     if files.is_empty() {
         return Ok(false);
     }
-    let content_type = crate::speech::saved(folder)
-        .and_then(|transcript| crate::picks::saved(folder, &transcript))
-        .map_or_else(
-            |_| "podcast".to_string(),
-            |picks| picks.content_type().to_string(),
-        );
+    let content_type = content_type_of(folder);
     let options = captions::Options {
         content_type: &content_type,
         style: None,
@@ -405,6 +414,7 @@ mod tests {
                 &Options {
                     clip: Some("1-"),
                     source_clock,
+                    ..Default::default()
                 },
                 &action,
                 &mut |_| {},
@@ -472,6 +482,7 @@ mod tests {
             &Options {
                 clip: Some("1-"),
                 source_clock: false,
+                ..Default::default()
             },
             &Action::Undo,
             &mut |_| {},
@@ -547,6 +558,7 @@ mod tests {
                 &Options {
                     clip: Some("1-"),
                     source_clock: true,
+                    ..Default::default()
                 },
                 &action,
                 &mut |_| {},

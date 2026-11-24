@@ -14,6 +14,19 @@
     "audio_kbps": 160,
     "resize": "bicubic"
   },
+  "draft": {
+    "encoder": "libx264",
+    "preset": "ultrafast",
+    "crf": 27,
+    "base_crf": 18,
+    "fallback_video_kbps": 2500,
+    "base_fallback_video_kbps": 8000,
+    "audio_kbps": 128,
+    "resize": "bicubic",
+    "piece_seconds": 3,
+    "shortest_piece_seconds": 1,
+    "parallel": 4
+  },
   "blur": { "shrink": 10, "radius": 3 },
   "effects": {
     "zoom": { "peak": 0.3, "ease_in": 0.14, "ease_out": 0.3 },

@@ -464,6 +464,57 @@ pub fn mix(
     })
 }
 
+/// Whether `clip`'s sound is its voice alone: no sounds on it (its cues, those its effects ask for, a beep for a swear).
+pub fn voice_only(clip: &ClipFile, censor: &Censor) -> bool {
+    let bleeping = censor.cover() == Some(Cover::Bleep) && !censor.covered(clip).is_empty();
+    (!clip.sounds.on || clip.sounds.cues.is_empty()) && clip.effect_cues().is_empty() && !bleeping
+}
+
+/// The levelled voice of a clip that has no sounds on it, in one pass, for a quick look. `level` is the loudnorm filter an earlier
+/// call returned for the same sound, which saves listening to the voice again (a clip with a stretch cut out is as loud as it was, to
+/// a tenth of a decibel); with none it is measured, as [`mix`] does. Returns the filter used.
+///
+/// The export's sound goes through two more steps after this (a measurement, and a correction that a quiet voice does not need), so
+/// the two differ by well under a decibel where the voice is not peaky, and not at all in length.
+pub fn mix_voice(
+    clip: &ClipFile,
+    audio: &Path,
+    out: &Path,
+    censor: &Censor,
+    level: Option<&str>,
+) -> Result<String> {
+    let encoder = encoder(out)?;
+    let (voice_start, span) = (
+        clip.kept[0].start,
+        clip.kept[clip.kept.len() - 1].end - clip.kept[0].start + 0.5,
+    );
+    let covered = censor.covered(clip);
+    let level = match level {
+        Some(known) => known.to_string(),
+        None => leveller(clip, audio, voice_start, span, &covered)?,
+    };
+    let mut args: Vec<String> = [
+        "-ss".to_string(),
+        format!("{voice_start:.3}"),
+        "-t".to_string(),
+        format!("{span:.3}"),
+        "-i".to_string(),
+        text(audio),
+        "-filter_complex".to_string(),
+        voice_filter(clip, &level, &covered),
+        "-map".to_string(),
+        "[voice]".to_string(),
+        "-t".to_string(),
+        format!("{:.3}", clip.seconds()),
+    ]
+    .to_vec();
+    args.extend(encoder.iter().map(|argument| argument.to_string()));
+    args.push(text(out));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    ffmpeg(&args)?;
+    Ok(level)
+}
+
 /// The sound of `clip` as the export wants it: with its sounds when the clip has them turned on, otherwise the levelled voice alone
 /// (and the sounds its effects ask for, which do not wait for the sounds to be turned on).
 pub fn mix_for_export(
@@ -666,6 +717,51 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mixed.sounds, 1);
+    }
+
+    #[test]
+    fn the_voice_in_one_pass_is_as_loud_and_as_long_as_the_mix_and_a_known_level_stands_in_for_listening_again(
+    ) {
+        let folder = scratch("sounds-voice-pass");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        let mut clip = clip();
+        clip.sounds.cues.clear();
+        let (library, censor) = (Library::starter().unwrap(), Censor::none());
+        assert!(voice_only(&clip, &censor));
+        let mixed = folder.join("mixed.m4a");
+        let mix = mix_for_export(&clip, &library, &source, &mixed, &censor).unwrap();
+        let quick = folder.join("quick.m4a");
+        let level = mix_voice(&clip, &source, &quick, &censor, None).unwrap();
+        let (heard, _) = loudness(&quick).unwrap();
+        assert!(
+            (heard - mix.lufs).abs() < 0.5,
+            "{heard} against {}",
+            mix.lufs
+        );
+        let seconds = |file: &Path| {
+            let report = ffmpeg_saying("info", &["-i", &text(file), "-f", "null", "-"]).unwrap();
+            let at = report.rfind("time=").unwrap();
+            report[at + 5..at + 16].to_string()
+        };
+        assert_eq!(seconds(&quick), seconds(&mixed));
+        // With the level known, a clip with a stretch cut out is made without measuring again, and is as loud.
+        let mut cut = clip.clone();
+        cut.kept[1].start = 8.0;
+        let again = folder.join("again.m4a");
+        assert_eq!(
+            mix_voice(&cut, &source, &again, &censor, Some(&level)).unwrap(),
+            level
+        );
+        let (heard, _) = loudness(&again).unwrap();
+        assert!((heard - TARGET_LUFS).abs() < 1.0, "{heard}");
+        // A clip with its sounds turned on is not just a voice (turned off, its cues are not in the export either).
+        let mut sounding = self::clip();
+        sounding.sounds.on = true;
+        assert!(!voice_only(&sounding, &censor));
+        sounding.sounds.on = false;
+        assert!(voice_only(&sounding, &censor));
     }
 
     #[test]

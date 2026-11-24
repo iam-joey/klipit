@@ -15,6 +15,7 @@ use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 use clipkit_engine::moments;
 use clipkit_engine::paths;
 use clipkit_engine::picks::{self, Category};
+use clipkit_engine::preview;
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::sounds;
 use clipkit_engine::speech::sources::{self, Kind};
@@ -135,6 +136,9 @@ enum Commands {
         /// The tallest picture to download for the parts the clips use.
         #[arg(long, default_value_t = 1080)]
         quality: u32,
+        /// Only the clip whose name starts with this.
+        #[arg(long)]
+        clip: Option<String>,
     },
     /// Draw each clip's captions and hook title as transparent pictures with the times they change (after layouts).
     Captions {
@@ -149,6 +153,9 @@ enum Commands {
         /// Frames per second of the video the text goes over.
         #[arg(long)]
         fps: Option<u32>,
+        /// Only the clip whose name starts with this.
+        #[arg(long)]
+        clip: Option<String>,
     },
     /// Plan each clip's sound effects into its clip file (after clips), turn them on or off, and write the sound track of each clip for listening.
     Sounds {
@@ -191,6 +198,10 @@ enum Commands {
         /// The times are seconds of the source video, as the clip file keeps them, not seconds into the clip.
         #[arg(long, global = true)]
         source: bool,
+        /// Do not draw the caption pictures again after an edit that changes them: for editing with `clipkit preview`, which draws what it
+        /// needs. Make the videos with `clipkit make` or the app, which draw them first.
+        #[arg(long, global = true)]
+        lazy_captions: bool,
         #[command(subcommand)]
         action: EffectsAction,
     },
@@ -246,6 +257,19 @@ enum Commands {
         input: String,
         #[command(flatten)]
         export: ExportArgs,
+    },
+    /// A quick look at a clip as it is now: a small video made in a second or two from the clip file (after layouts), for the editing loop. Pieces that an edit did not touch are kept and joined again, so only what changed is made. `export` makes the finished video.
+    Preview {
+        /// A video link, the path of a video file, or the path of the video's work folder, with its clip files planned.
+        input: String,
+        /// The clip, as the start of its name.
+        clip: String,
+        /// 540 (540 x 960, the quick one), 720 or 1080.
+        #[arg(long, default_value = "540")]
+        size: String,
+        /// Print what was made as JSON: the file, its version, what was made and how long each step took.
+        #[arg(long)]
+        json: bool,
     },
     /// List the speech models and cloud speech services, or download or remove a model.
     Models {
@@ -469,7 +493,14 @@ fn run(command: Commands) -> Result<()> {
             style,
             content_type,
             fps,
-        } => draw_captions(&input, style.as_deref(), content_type.as_deref(), fps),
+            clip,
+        } => draw_captions(
+            &input,
+            style.as_deref(),
+            content_type.as_deref(),
+            fps,
+            clip.as_deref(),
+        ),
         Commands::Sounds {
             input,
             clip,
@@ -505,12 +536,19 @@ fn run(command: Commands) -> Result<()> {
                 },
             )
         }
+        Commands::Preview {
+            input,
+            clip,
+            size,
+            json,
+        } => quick_look(&input, &clip, &size, json),
         Commands::Effects {
             input,
             clip,
             source,
+            lazy_captions,
             action,
-        } => edit_effects(&input, &clip, source, action),
+        } => edit_effects(&input, &clip, source, lazy_captions, action),
         Commands::Make {
             input,
             export,
@@ -568,7 +606,14 @@ fn run(command: Commands) -> Result<()> {
             layout,
             content_type,
             quality,
-        } => plan_layouts(&input, layout.as_deref(), content_type.as_deref(), quality),
+            clip,
+        } => plan_layouts(
+            &input,
+            layout.as_deref(),
+            content_type.as_deref(),
+            quality,
+            clip.as_deref(),
+        ),
         Commands::Models { action: None, json } => list_sources(json),
         Commands::Keys {
             action: KeyAction::Set { service },
@@ -1046,8 +1091,9 @@ fn plan_layouts(
     layout: Option<&str>,
     content_type: Option<&str>,
     quality: u32,
+    clip: Option<&str>,
 ) -> Result<()> {
-    let (folder, _) = intake::fetch(input, &mut |_| {})?;
+    let (folder, _) = video_folder(input)?;
     let content_type = content_type_of(&folder, content_type)?;
     let options = layouts::run::Options {
         content_type: &content_type,
@@ -1055,9 +1101,11 @@ fn plan_layouts(
         quality,
     };
     let mut asked = 0;
-    let done = layouts::run::run(
+    let files = layouts::run::select_clips(layouts::run::clip_files(&folder)?, clip)?;
+    let done = layouts::run::run_files(
         &paths::home(),
         &folder,
+        files,
         &options,
         &AtomicBool::new(false),
         &mut |event| match event {
@@ -1135,10 +1183,11 @@ fn draw_captions(
     style: Option<&str>,
     content_type: Option<&str>,
     fps: Option<u32>,
+    clip: Option<&str>,
 ) -> Result<()> {
-    let (folder, _) = intake::fetch(input, &mut |_| {})?;
+    let (folder, _) = video_folder(input)?;
     let content_type = content_type_of(&folder, content_type)?;
-    let files = layouts::run::clip_files(&folder)?;
+    let files = layouts::run::select_clips(layouts::run::clip_files(&folder)?, clip)?;
     let options = captions::Options {
         content_type: &content_type,
         style,
@@ -1172,7 +1221,52 @@ fn video_folder(input: &str) -> Result<(PathBuf, intake::Manifest)> {
     intake::fetch(input, &mut |_| {})
 }
 
-fn edit_effects(input: &str, clip: &str, source_clock: bool, action: EffectsAction) -> Result<()> {
+fn quick_look(input: &str, clip: &str, size: &str, json: bool) -> Result<()> {
+    let (folder, manifest) = video_folder(input)?;
+    let options = preview::Options {
+        size: Size::parse_look(size)?,
+    };
+    let look = preview::render(
+        &paths::home(),
+        &folder,
+        &manifest,
+        clip,
+        &options,
+        &Cancel::default(),
+    )?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&look)?);
+    } else {
+        let t = look.timings;
+        println!(
+            "{} {} x {}, {:.1} s: {} of {} pieces made{}{}{}\n  captions {:.2} s, sound {:.2} s, pieces {:.2} s, join {:.2} s, all {:.2} s\n  {}",
+            look.clip,
+            look.width,
+            look.height,
+            look.seconds,
+            look.made,
+            look.pieces,
+            if look.captions_redrawn { ", captions drawn" } else { "" },
+            if look.sound_kept { ", sound kept" } else { ", sound made" },
+            if look.unchanged { ", nothing changed" } else { "" },
+            t.captions,
+            t.sound,
+            t.pieces,
+            t.join,
+            t.total,
+            look.file.display()
+        );
+    }
+    Ok(())
+}
+
+fn edit_effects(
+    input: &str,
+    clip: &str,
+    source_clock: bool,
+    lazy_captions: bool,
+    action: EffectsAction,
+) -> Result<()> {
     let (folder, manifest) = video_folder(input)?;
     let params;
     let times = |text: &str| parse_time(text);
@@ -1215,6 +1309,7 @@ fn edit_effects(input: &str, clip: &str, source_clock: bool, action: EffectsActi
     let options = effects::Options {
         clip: (clip != "all").then_some(clip),
         source_clock,
+        lazy_captions,
     };
     effects::run(
         &paths::home(),
