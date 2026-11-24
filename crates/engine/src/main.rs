@@ -73,6 +73,23 @@ enum Commands {
         #[arg(long = "type")]
         content_type: Option<String>,
     },
+    /// Find what happens inside each clip, for the effects and edits that follow: who talks, faces that smile or are surprised, laughs, loud parts, stressed words and dead air (after clips; the faces come from the layouts' scan, made now if it is not there).
+    ClipMoments {
+        /// A video link, or the path of a video file, with its clip files already made.
+        input: String,
+        /// Only the clip whose name starts with this.
+        #[arg(long)]
+        clip: Option<String>,
+        /// Only these kinds, separated by commas: speaker, expression, laugh, loud, emphasis, dead_air.
+        #[arg(long, value_delimiter = ',')]
+        kind: Vec<String>,
+        /// The kind of video: podcast or gaming; the one its picks were made for when not given.
+        #[arg(long = "type")]
+        content_type: Option<String>,
+        /// The tallest picture the scan reads from the downloaded clip parts.
+        #[arg(long, default_value_t = 1080)]
+        quality: u32,
+    },
     /// Pick, score and title the best clips of a video, with your own language model.
     Pick {
         /// A video link, or the path of a video file, with its transcript already made.
@@ -351,6 +368,19 @@ fn run(command: Commands) -> Result<()> {
             input,
             content_type,
         } => find_moments(&input, content_type.as_deref()),
+        Commands::ClipMoments {
+            input,
+            clip,
+            kind,
+            content_type,
+            quality,
+        } => find_clip_moments(
+            &input,
+            clip.as_deref(),
+            &kind,
+            content_type.as_deref(),
+            quality,
+        ),
         Commands::Pick {
             input,
             instruction,
@@ -757,6 +787,48 @@ fn find_moments(input: &str, content_type: Option<&str>) -> Result<()> {
         );
     }
     println!("{}", file.display());
+    Ok(())
+}
+
+fn find_clip_moments(
+    input: &str,
+    clip: Option<&str>,
+    kinds: &[String],
+    content_type: Option<&str>,
+    quality: u32,
+) -> Result<()> {
+    use moments::clip::{run, Kind};
+    let kinds: Vec<Kind> = kinds
+        .iter()
+        .map(|name| {
+            serde_json::from_value(serde_json::Value::String(name.clone())).map_err(|_| {
+                anyhow!("\"{name}\" is not a kind of moment: speaker, expression, laugh, loud, emphasis or dead_air.")
+            })
+        })
+        .collect::<Result<_>>()?;
+    let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
+    let content_type = content_type_of(&folder, content_type)?;
+    let options = run::Options {
+        content_type: &content_type,
+        clip,
+        quality,
+    };
+    let done = run::run(&paths::home(), &folder, &manifest, &options, &mut |done| {
+        println!(
+            "{}  {} moments, {:.1} s",
+            done.clip.id,
+            done.moments.moments.len(),
+            done.seconds
+        );
+        for line in run::listing(&done.clip, &done.moments, &kinds) {
+            println!("  {line}");
+        }
+    })?;
+    println!(
+        "{} clips. {}",
+        done.len(),
+        folder.join(moments::clip::FOLDER).display()
+    );
     Ok(())
 }
 

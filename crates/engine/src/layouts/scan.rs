@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::cuts::{self, THUMB_HEIGHT, THUMB_LEN, THUMB_WIDTH};
 use super::faces::{Detection, Faces};
 use super::frames::{self, Rgb};
+use super::look::Look;
 use super::settings::Settings;
 use crate::intake::{media, Manifest, Section};
 #[cfg(test)]
@@ -26,7 +27,7 @@ use crate::process::stream_chunks;
 /// The folder of a video's work folder that holds the saved scans.
 pub const SCANS_FOLDER: &str = "layout-scans";
 /// Goes up when the scan changes in a way that makes saved ones stale.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// How long a scan of one clip may take.
 pub(super) const SCAN_TIME: Duration = Duration::from_secs(1800);
 /// The grid a mouth is compared on.
@@ -44,6 +45,9 @@ pub struct Face {
     /// How much the mouth changed since the last look, when the same face was seen then. About 0 for a still mouth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mouth: Option<f32>,
+    /// What the face's outline says about its expression, when Vision found it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<Look>,
 }
 
 impl Face {
@@ -355,6 +359,7 @@ fn look_for_faces(
                     height: found.height * to_source as f32,
                     score: found.score,
                     mouth: None,
+                    look: found.look,
                 };
                 if f64::from(face.height) < f64::from(rules.face_smallest) * f64::from(height) {
                     continue;

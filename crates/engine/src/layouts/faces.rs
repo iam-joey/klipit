@@ -12,6 +12,7 @@ use anyhow::Result;
 use tract_onnx::prelude::*;
 
 use super::frames::Rgb;
+use super::look::Look;
 use super::settings::{FaceFinder, Scan};
 use crate::problem::{Code, Problem};
 
@@ -30,6 +31,8 @@ pub struct Detection {
     pub score: f32,
     /// The right and the left corner of the mouth.
     pub mouth: [(f32, f32); 2],
+    /// What the face's outline says about its expression; only Vision's landmarks give it.
+    pub look: Option<Look>,
 }
 
 impl Detection {
@@ -213,6 +216,7 @@ fn decode<H: AsRef<[f32]>>(heads: &[H], least_score: f32) -> Vec<Detection> {
                 height,
                 score,
                 mouth: [point(3), point(4)],
+                look: None,
             });
         }
     }
@@ -280,6 +284,7 @@ mod tests {
             height: 10.0,
             score,
             mouth: [(0.0, 0.0); 2],
+            look: None,
         };
         let kept = suppress(vec![face(1.0, 0.7), face(0.0, 0.9), face(50.0, 0.8)], 0.3);
         assert_eq!(

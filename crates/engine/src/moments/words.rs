@@ -74,7 +74,28 @@ fn find_exclamations(transcript: &Transcript, exclamations: &[String], found: &m
         .iter()
         .map(|word| plain(&word.text))
         .collect();
-    let phrases: Vec<(&String, Vec<String>)> = exclamations
+    let seconds = found.exclamation.len();
+    for (first, last, phrase) in phrase_matches(&spoken, exclamations) {
+        let (first, last) = (&transcript.words[first], &transcript.words[last]);
+        add(
+            &mut found.exclamation,
+            first.start,
+            last.end,
+            1.0 / EXCLAMATIONS_FULL,
+        );
+        found
+            .phrases
+            .push((second(first.start, seconds), phrase.to_string()));
+    }
+}
+
+/// Where each of `phrases` is said among the `spoken` words (already reduced with [`plain`]): the numbers of its first and
+/// last word, and the phrase, in the order the words come.
+pub(super) fn phrase_matches<'a>(
+    spoken: &[String],
+    phrases: &'a [String],
+) -> Vec<(usize, usize, &'a String)> {
+    let parts: Vec<(&String, Vec<String>)> = phrases
         .iter()
         .map(|phrase| {
             (
@@ -84,26 +105,15 @@ fn find_exclamations(transcript: &Transcript, exclamations: &[String], found: &m
         })
         .filter(|(_, parts)| !parts.is_empty())
         .collect();
-    let seconds = found.exclamation.len();
+    let mut found = Vec::new();
     for at in 0..spoken.len() {
-        for (phrase, parts) in &phrases {
+        for (phrase, parts) in &parts {
             if spoken[at..].starts_with(parts) {
-                let (first, last) = (
-                    &transcript.words[at],
-                    &transcript.words[at + parts.len() - 1],
-                );
-                add(
-                    &mut found.exclamation,
-                    first.start,
-                    last.end,
-                    1.0 / EXCLAMATIONS_FULL,
-                );
-                found
-                    .phrases
-                    .push((second(first.start, seconds), phrase.to_string()));
+                found.push((at, at + parts.len() - 1, *phrase));
             }
         }
     }
+    found
 }
 
 fn find_questions(transcript: &Transcript, found: &mut Words) {

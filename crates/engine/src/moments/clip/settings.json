@@ -1,0 +1,54 @@
+{
+  "expression": {
+    "least_looks": 8,
+    "smooth": 1,
+    "spread": { "open": 0.03, "wide": 0.03, "lift": 0.03, "brow": 0.025, "eyes": 0.03, "head": 0.3 },
+    "same_apart": 0.4,
+    "same_size": 0.25,
+    "squint": 0.5,
+    "talking": 0.7,
+    "smile": [1.0, 2.5],
+    "surprise": [1.5, 3.5],
+    "brows": [2.0, 4.0],
+    "head": [2.0, 5.0],
+    "turn_weight": 1.0,
+    "shift_weight": 1.0,
+    "enter": 0.5,
+    "leave": 0.25,
+    "shortest": 0.4,
+    "join": 0.3
+  },
+  "sound": {
+    "loud": { "smooth_frames": 2, "from_db": 8.0, "full_db": 16.0, "hold_db": 2.0, "shortest": 0.3, "join": 0.3 },
+    "laugh": {
+      "valley": 0.24,
+      "apart": [0.12, 0.5],
+      "quietest_below_talk": 12.0,
+      "prominence": 8.0,
+      "prominence_full": 14.0,
+      "bursts": 4,
+      "bursts_full": 6,
+      "uneven": 0.4,
+      "tail": 0.2,
+      "most_spoken": 0.3,
+      "worded": 0.7
+    }
+  },
+  "emphasis": {
+    "around": 12,
+    "louder": [2.0, 7.0],
+    "pause": [0.3, 1.0],
+    "weights": { "loud": 0.6, "pause": 0.3, "exclamation": 0.5, "punchline": 0.6, "keyword": 0.25 },
+    "least": 0.4,
+    "shortest_word": 3,
+    "join": 0.35
+  },
+  "alone": { "from": 0.1, "full": 0.35, "least": 0.15 },
+  "dead_air": {
+    "shortest": 0.4,
+    "longest": 2.0,
+    "quiet_within": 12.0,
+    "noisy": 0.5,
+    "filler": 0.4
+  }
+}

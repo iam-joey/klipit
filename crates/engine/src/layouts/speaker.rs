@@ -168,6 +168,7 @@ mod tests {
                 })
                 .collect(),
             mouth: times.iter().map(|&t| (t, moved(t))).collect(),
+            looks: Vec::new(),
             share: 1.0,
         }
     }

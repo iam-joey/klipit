@@ -9,7 +9,10 @@
 //! since a word signal is brief and an average would water it down. The best
 //! stretches, kept apart so they do not pile up on one scene, are the moments.
 //! None of this looks at the picture.
+//!
+//! The moments of one clip, which do (faces) and are about what happens inside it, are in [`clip`].
 
+pub mod clip;
 mod settings;
 mod sound;
 mod words;

@@ -2,6 +2,7 @@
 //! are there, and smoothed so that a crop made from one does not jitter.
 
 use super::frames::median;
+use super::look::Look;
 use super::scan::{Face, Scan};
 use super::settings;
 
@@ -12,6 +13,8 @@ pub struct Person {
     pub track: Vec<Point>,
     /// How much the mouth moved at each look it was seen at.
     pub mouth: Vec<(f64, f32)>,
+    /// Where the face was at each look (as found, not smoothed) and what its outline said about its expression.
+    pub looks: Vec<(Point, Look)>,
     /// The share of the shot's looks the person was in.
     pub share: f64,
 }
@@ -123,9 +126,18 @@ pub fn people(scan: &Scan, from: f64, to: f64, rules: &settings::People) -> Vec<
                     .iter()
                     .filter_map(|(index, face)| face.mouth.map(|moved| (looks[*index].0, moved)))
                     .collect();
+                // The looks were gathered by where the faces sit; they are told in the order of the time.
+                let mut expressions: Vec<(Point, Look)> = once
+                    .iter()
+                    .filter_map(|(index, face)| {
+                        face.look.map(|look| (point(looks[*index].0, face), look))
+                    })
+                    .collect();
+                expressions.sort_by(|a, b| a.0.t.total_cmp(&b.0.t));
                 Person {
                     track: smooth(&raw, rules.smooth),
                     mouth,
+                    looks: expressions,
                     share,
                 }
             })
@@ -199,6 +211,7 @@ mod tests {
             height: 250.0,
             score: 0.9,
             mouth,
+            look: None,
         }
     }
 

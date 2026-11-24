@@ -343,7 +343,7 @@ fn scan_window(clip: &ClipFile, manifest: &intake::Manifest, settings: &Settings
 }
 
 /// The first and the last second of the video the clip uses.
-fn window(clip: &ClipFile) -> (f64, f64) {
+pub fn window(clip: &ClipFile) -> (f64, f64) {
     (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end)
 }
 

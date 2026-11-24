@@ -538,6 +538,7 @@ mod tests {
                     height: 160.0,
                     score: 0.9,
                     mouth: None,
+                    look: None,
                 });
                 Sample {
                     t: index as f64,
