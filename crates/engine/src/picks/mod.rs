@@ -124,6 +124,14 @@ pub enum HookType {
     Other,
 }
 
+/// One thing the study of hit reels moved a clip's total for, with the points (negative to take) and a plain reason, for the score the card explains.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Adjustment {
+    pub points: f32,
+    pub reason: String,
+}
+
 impl HookType {
     pub const ALL: [HookType; 8] = [
         HookType::Question,
@@ -280,6 +288,9 @@ pub struct Pick {
     /// first seconds, where the clip peaks, its opening and its length. Zero for picks made by an earlier method.
     #[serde(default)]
     pub nudge: f32,
+    /// What the nudge is made of: each thing that moved the total, with its points and why. Empty for picks made by an earlier method.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adjustments: Vec<Adjustment>,
     /// How loud and lively the first seconds are, from the moment map (0 when flat, 2 or more for an exclamation).
     #[serde(default)]
     pub early_energy: Option<f32>,

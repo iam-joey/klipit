@@ -76,7 +76,7 @@ pub fn for_clip(home: &Path, clip: &ClipFile) -> Option<Card> {
     let (peak_seconds, seconds) = (peak_of(clip) * clip.seconds(), clip.seconds());
     let drop = analysis(home, &song.path).ok().and_then(|found| found.drop);
     let song_pick = pick(song, music.offset);
-    let backup = backup(&library, song, mood).map(|other| {
+    let backup = super::select::backup_for(&library, song, mood, &clip.id).map(|other| {
         let found = analysis(home, &other.path).ok();
         let start = found.map_or(0.0, |found| super::select::offset_for(&found, seconds, peak_of(clip)));
         pick(other, start)
@@ -93,18 +93,6 @@ pub fn for_clip(home: &Path, clip: &ClipFile) -> Option<Card> {
         volume,
         text,
     })
-}
-
-/// Another song of the folder for the same mood (any when no other fits it), for an account that does not have the first: the next one of the
-/// list, so that the same song always has the same backup. Not by the same artist when both are known.
-fn backup<'a>(library: &'a Library, song: &Listed, mood: Mood) -> Option<&'a Listed> {
-    let next = |list: Vec<&'a Listed>| {
-        let at = list.iter().position(|other| other.track.id == song.track.id)?;
-        (1..list.len())
-            .map(|step| list[(at + step) % list.len()])
-            .find(|other| other.track.artist.is_none() || other.track.artist != song.track.artist)
-    };
-    next(library.mine().filter(|listed| listed.track.moods.contains(&mood)).collect()).or_else(|| next(library.mine().collect()))
 }
 
 fn name(pick: &Pick) -> String {
@@ -216,7 +204,7 @@ mod tests {
         );
         let card = for_clip(&home, &clip_with("one", 0.5, -7.0, 12.0)).unwrap();
         assert_eq!((card.song.title.as_str(), card.song.artist.as_str(), card.song.start.as_str()), ("First Song", "Ann", "0:12"));
-        // The backup is the next song of the mood by another artist.
+        // The backup is another song of the mood by another artist.
         assert_eq!(card.backup.as_ref().unwrap().title, "Third Song");
         assert_eq!(card.volume, 45);
         assert!(card.text.starts_with("Song: First Song - Ann\nBackup: Third Song - Bo (start at "));
@@ -225,7 +213,8 @@ mod tests {
         // A song with no artist is named by its title; a folder with no other song for it has no backup.
         let alone = for_clip(&home, &clip_with("slow", 0.3, -6.0, 0.0)).unwrap();
         assert!(alone.text.starts_with("Song: Slow One\n"));
-        assert_eq!(alone.backup.as_ref().unwrap().title, "First Song");
+        // Nothing else is chill, so the backup comes from the nearest moods, and then any song.
+        assert!(["First Song", "Second Song", "Third Song"].contains(&alone.backup.as_ref().unwrap().title.as_str()));
     }
 
     #[test]

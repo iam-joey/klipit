@@ -4,7 +4,7 @@
 
 use super::settings::{Lean, Opening, Weights};
 use super::tags::{keywords_in, punchlines_in, Punchline};
-use super::{Candidate, Category, HookType, LengthKind, Pick, Scores, Settled};
+use super::{Adjustment, Candidate, Category, HookType, LengthKind, Pick, Scores, Settled};
 use crate::music::Mood;
 use crate::speech::{Sentence, Word};
 
@@ -53,6 +53,8 @@ pub struct Draft {
     /// Still ends on a question or in the middle of a thought, after the check tried to mend it.
     pub dangling_end: bool,
     pub nudge: f32,
+    /// What the nudge is made of, as [`lean`] worked it out.
+    pub adjustments: Vec<Adjustment>,
     pub early_energy: Option<f32>,
     pub peak_at: Option<f32>,
     /// How much the hook score loses for a poor opening that could not be fixed.
@@ -183,6 +185,7 @@ pub fn refine(
                 risky: clip.risky,
                 dangling_end,
                 nudge: 0.0,
+                adjustments: Vec::new(),
                 early_energy: None,
                 peak_at: None,
                 penalty,
@@ -591,30 +594,52 @@ pub fn lean(drafts: &mut [Draft], seconds: &[f32], sentences: &[Sentence], rules
         .collect();
     for draft in drafts.iter_mut() {
         let length = draft.end(sentences) - draft.start(sentences);
-        let mut nudge = 0.0;
+        let mut adjustments: Vec<Adjustment> = Vec::new();
+        let mut give = |points: f32, reason: String| {
+            let points = (points * 100.0).round() / 100.0;
+            if points != 0.0 {
+                adjustments.push(Adjustment { points, reason });
+            }
+        };
         if let Some(value) = draft.early_energy {
-            nudge += (standing(value, &early) - 0.5) * rules.early_energy;
+            let points = (standing(value, &early) - 0.5) * rules.early_energy;
+            give(
+                points,
+                if points > 0.0 {
+                    "Lively sound in the first seconds, more than the other clips".into()
+                } else {
+                    "Flat sound in the first seconds next to the other clips".into()
+                },
+            );
         }
         if draft.peak_at.is_some_and(|at| at >= rules.late_from) {
-            nudge += rules.late_peak;
+            give(rules.late_peak, "The liveliest moment comes only at the very end".into());
         }
-        if let Some(points) = draft
-            .hook_type
-            .and_then(|hook| rules.hook_type.get(hook.name()))
-        {
-            nudge += points;
+        if let Some((hook, points)) = draft.hook_type.and_then(|hook| rules.hook_type.get(hook.name()).map(|points| (hook, *points))) {
+            let opens = match hook {
+                HookType::Question => "a question",
+                HookType::Quote => "a quote",
+                HookType::Command => "a command",
+                HookType::BoldClaim => "a bold claim",
+                HookType::OpenLoop => "a teaser",
+                HookType::Story => "a story",
+                HookType::Number => "a bare number",
+                HookType::Other => "its first sentence",
+            };
+            give(points, format!("Opens with {opens}, which {} in hit podcast reels", if points > 0.0 { "did well" } else { "did worse" }));
         }
         if draft.dangling_end {
-            nudge += rules.dangling_end;
+            give(rules.dangling_end, "Ends on a question or in the middle of a thought".into());
         }
-        let sweet = match draft.length_kind {
-            Some(LengthKind::Short) => rules.short_sweet_from..=rules.short_sweet_to,
-            _ => rules.sweet_from..=rules.sweet_to,
+        let (sweet, kind) = match draft.length_kind {
+            Some(LengthKind::Short) => (rules.short_sweet_from..=rules.short_sweet_to, "short"),
+            _ => (rules.sweet_from..=rules.sweet_to, "long"),
         };
         if sweet.contains(&length) {
-            nudge += rules.sweet_bonus;
+            give(rules.sweet_bonus, format!("Its length is the one that did best for a {kind} clip"));
         }
-        draft.nudge = (nudge * 100.0).round() / 100.0;
+        draft.nudge = (adjustments.iter().map(|found| found.points).sum::<f32>() * 100.0).round() / 100.0;
+        draft.adjustments = adjustments;
     }
 }
 
@@ -637,6 +662,7 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             share_reason: draft.share_reason,
             mood: draft.mood,
             nudge: draft.nudge,
+            adjustments: draft.adjustments,
             early_energy: draft.early_energy,
             peak_at: draft.peak_at,
             punchlines: draft.punchlines,
@@ -849,6 +875,7 @@ mod tests {
             risky: false,
             dangling_end: false,
             nudge: 0.0,
+            adjustments: Vec::new(),
             early_energy: None,
             peak_at: None,
             penalty: 3,
@@ -1097,6 +1124,7 @@ mod tests {
             risky: false,
             dangling_end: false,
             nudge: 0.0,
+            adjustments: Vec::new(),
             early_energy: None,
             peak_at: None,
             penalty: 0,
@@ -1215,6 +1243,13 @@ mod tests {
         lean(&mut drafts, &[], &sentences, &rules);
         let nudges: Vec<f32> = drafts.iter().map(|draft| draft.nudge).collect();
         assert_eq!(nudges, [0.6, -0.1, 0.0, 0.0]);
+        // Each thing that moved a total is kept with its points and a plain reason, so that the card can say how the score came about.
+        let quote: Vec<(f32, &str)> = drafts[0].adjustments.iter().map(|found| (found.points, found.reason.as_str())).collect();
+        assert_eq!(quote, [(0.4, "Opens with a quote, which did well in hit podcast reels"), (0.2, "Its length is the one that did best for a long clip")]);
+        assert_eq!(drafts[1].adjustments.iter().map(|found| found.points).collect::<Vec<_>>(), [-0.3, 0.2]);
+        // A clip nothing moved has none, and the sum of what is kept is the nudge.
+        assert!(drafts[3].adjustments.is_empty());
+        assert!(drafts.iter().all(|draft| (draft.adjustments.iter().map(|found| found.points).sum::<f32>() - draft.nudge).abs() < 0.001));
         // A total stays between 0 and 10, and is counted with the nudge.
         let mut top = draft_of(Some(HookType::Quote), 40);
         top.scores = scores(10);

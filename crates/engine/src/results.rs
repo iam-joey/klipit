@@ -52,6 +52,8 @@ pub struct Card {
     pub category_label: String,
     pub reason: String,
     pub scores: Option<Scores>,
+    /// What moved the score besides the five ratings: points and a plain reason each. Empty when the picks do not say.
+    pub adjustments: Vec<crate::picks::Adjustment>,
     pub seconds: f64,
     pub risky: bool,
     /// Words in the clip the speech model was unsure of.
@@ -315,6 +317,7 @@ fn card(clip: &ClipFile, row: &ClipRow, folder: &Path) -> Card {
             .map(|card| card.reason.clone())
             .unwrap_or_default(),
         scores: scorecard.and_then(|card| card.scores),
+        adjustments: scorecard.map(|card| card.adjustments.clone()).unwrap_or_default(),
         seconds: clip.seconds(),
         risky: scorecard.is_some_and(|card| card.risky),
         doubtful_words: doubtful_words(clip),

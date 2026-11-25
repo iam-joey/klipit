@@ -1,61 +1,70 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Card, QuickLook, SongCard } from "../../bridge/types";
 import { lookSource } from "../../lib/look";
 import { toProblem } from "../../lib/problem";
 import { useBridge } from "../../context";
-import { SCORE_LABELS, formatClock, plural, recipeLabel, scoreText } from "../../lib/results";
-import { Badge, Button, ProgressBar } from "../../ui";
-
-/** The song to add in Instagram, where to start it and how loud; a clean export is the voice alone, and the preview plays the song. */
-function Song({ song, title }: { song: SongCard; title: string }) {
-  const bridge = useBridge();
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  return (
-    <div className="song" role="group" aria-label={`Song to add in Instagram for ${title}`}>
-      <div className="row spread">
-        <strong className="small">Add in Instagram</strong>
-        <Button
-          variant="plain"
-          aria-label={`Copy the song for ${title}`}
-          onClick={() =>
-            bridge.copyText(song.text).then(() => {
-              setCopied(true);
-              clearTimeout(timer.current);
-              timer.current = setTimeout(() => setCopied(false), 2000);
-            }, () => {})
-          }
-        >
-          {copied ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      <p className="small">
-        <strong>{song.song.title}</strong> · {song.song.artist}
-      </p>
-      {song.backup ? <p className="muted small">Backup: {song.backup.title} · {song.backup.artist} (start at {song.backup.start})</p> : null}
-      <p className="muted small">{song.start_line}</p>
-      <p className="muted small">Music volume about {song.volume}%; keep the original audio at 100%.</p>
-    </div>
-  );
-}
+import { formatClock, plural, recipeLabel } from "../../lib/results";
+import { Badge, Button } from "../../ui";
+import { ScoreDetails } from "./ScoreDetails";
 
 /** A name for a file from a title: no slashes or other characters a Mac file name cannot have. */
 const fileName = (title: string) => title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 90) || "clip";
 
-/** The Instagram post of a clip: its cover (made when the card is first shown, or after the hook title changed) with Save, and the caption with Copy. */
-function Post({ videoKey, card }: { videoKey: string; card: Card }) {
-  const bridge = useBridge();
-  const [made, setMade] = useState<{ title: string; file: string } | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [all, setAll] = useState(false);
+/** A button that says "Copied" for a moment after it has copied. */
+function useFlash() {
+  const [on, setOn] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  // The cover is made from the hook title, so a card with none (not made yet, or the title was changed) asks for it.
+  return [
+    on,
+    () => {
+      setOn(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setOn(false), 2000);
+    },
+  ] as const;
+}
+
+/** The song to add in Instagram on one line, with where to start it and how loud; the backup and the sentences are one press away. A clean export is the voice alone, and the preview plays the song. */
+function Song({ song, title }: { song: SongCard; title: string }) {
+  const bridge = useBridge();
+  const [copied, flash] = useFlash();
+  const [more, setMore] = useState(false);
+  const detailsId = useId();
+  const by = song.song.artist ? ` — ${song.song.artist}` : "";
+  return (
+    <div className="song" role="group" aria-label={`Song to add in Instagram for ${title}`}>
+      <div className="panel-row">
+        <p className="song-line" title={`${song.song.title}${by}`}>
+          <span aria-hidden>♪ </span>
+          <strong>{song.song.title}</strong>
+          {by} <span className="muted">· start {song.song.start} · {song.volume}%</span>
+        </p>
+        <Button aria-label={`Copy the song for ${title}`} onClick={() => bridge.copyText(song.text).then(flash, () => {})}>
+          {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+      <Button variant="plain" className="more" aria-expanded={more} aria-controls={detailsId} onClick={() => setMore(!more)}>
+        {more ? "Hide details" : "Details"}
+      </Button>
+      {more ? (
+        <div id={detailsId} className="song-details">
+          {song.backup ? <p className="muted small">Backup: {song.backup.title} · {song.backup.artist} (start at {song.backup.start})</p> : null}
+          <p className="muted small">{song.start_line}</p>
+          <p className="muted small">Music volume about {song.volume}%; keep the original audio at 100%.</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The cover of a clip, made when the card is first shown or after the hook title changed. A card whose cover is made already does not ask. */
+function useCover(videoKey: string | undefined, card: Card) {
+  const bridge = useBridge();
+  const [made, setMade] = useState<{ title: string; file: string } | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
-    if (card.cover) return;
+    if (card.cover || !videoKey) return;
     let current = true;
     setFailed(null);
     bridge.makeCover(videoKey, card.id).then((file) => current && setMade({ title: card.title, file }), (thrown) => current && setFailed(toProblem(thrown).message));
@@ -63,57 +72,71 @@ function Post({ videoKey, card }: { videoKey: string; card: Card }) {
       current = false;
     };
   }, [bridge, videoKey, card.id, card.title, card.cover]);
-  const file = card.cover ?? (made?.title === card.title ? made.file : null);
-  const flash = (set: (on: boolean) => void) => {
-    set(true);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => set(false), 2000);
-  };
+  return { file: card.cover ?? (made?.title === card.title ? made.file : null), made, failed, setFailed };
+}
+
+/** The Instagram caption of a clip, with Copy. */
+function Caption({ card }: { card: Card }) {
+  const bridge = useBridge();
+  const [copied, flash] = useFlash();
+  const [all, setAll] = useState(false);
+  if (!card.post) return <p className="muted small">No caption yet. Export writes one when the model is asked.</p>;
   return (
-    <div className="post" role="group" aria-label={`Instagram post for ${card.title}`}>
-      <div className="row spread">
-        <strong className="small">Instagram post</strong>
-        <div className="row">
-          <Button
-            variant="plain"
-            disabled={!file}
-            aria-label={`Save the cover for ${card.title}`}
-            onClick={() =>
-              bridge.saveCover(videoKey, card.id, `${fileName(card.title)} - cover.jpg`).then((did) => did && flash(setSaved), (thrown) => setFailed(toProblem(thrown).message))
-            }
-          >
-            {saved ? "Saved" : "Save cover"}
-          </Button>
-          {card.post ? (
-            <Button variant="plain" aria-label={`Copy the caption for ${card.title}`} onClick={() => bridge.copyText(card.post!).then(() => flash(setCopied), () => {})}>
-              {copied ? "Copied" : "Copy caption"}
-            </Button>
-          ) : null}
-        </div>
+    <div className="panel-row top">
+      <div className="stack grow" style={{ gap: 2 }}>
+        <p className={`small post-text ${all ? "" : "clamped"}`}>{card.post}</p>
+        <Button variant="plain" className="more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show less" : "Show all"}
+        </Button>
       </div>
-      <div className="post-body">
-        <div className="cover">{file ? <img src={`${bridge.assetUrl(file)}?v=${card.cover_version ?? made?.file ?? 0}`} alt={`Cover for ${card.title}`} /> : <span>{failed ? "No cover" : "Making the cover…"}</span>}</div>
-        {card.post ? (
-          <div className="stack" style={{ gap: 2 }}>
-            <p className={`small post-text ${all ? "" : "clamped"}`}>{card.post}</p>
-            <Button variant="plain" aria-expanded={all} onClick={() => setAll(!all)}>
-              {all ? "Show less" : "Show all"}
-            </Button>
-          </div>
-        ) : (
-          <p className="muted small">No caption yet. Export writes one when the model is asked.</p>
-        )}
-      </div>
-      {failed ? <p className="small" style={{ color: "var(--warn)" }}>{failed}</p> : null}
+      <Button aria-label={`Copy the caption for ${card.title}`} onClick={() => bridge.copyText(card.post!).then(flash, () => {})}>
+        {copied ? "Copied" : "Copy caption"}
+      </Button>
     </div>
   );
 }
 
-/** One clip: a preview to play, its hook title, score, kind and the reason it was picked. */
+/** The cover picture of a clip, with Save. */
+function Cover({ videoKey, card, cover }: { videoKey?: string; card: Card; cover: ReturnType<typeof useCover> }) {
+  const bridge = useBridge();
+  const [saved, flash] = useFlash();
+  const { file, made, failed, setFailed } = cover;
+  return (
+    <div className="panel-row top">
+      <div className="cover">{file ? <img src={`${bridge.assetUrl(file)}?v=${card.cover_version ?? made?.file ?? 0}`} alt={`Cover for ${card.title}`} /> : <span>{failed ? "No cover" : "Making the cover…"}</span>}</div>
+      <div className="stack grow" style={{ gap: 6 }}>
+        <p className="muted small">The picture to use as the cover of the Reel.</p>
+        {failed ? <p className="small" style={{ color: "var(--warn)" }}>{failed}</p> : null}
+      </div>
+      <Button
+        disabled={!file || !videoKey}
+        aria-label={`Save the cover for ${card.title}`}
+        onClick={() => videoKey && bridge.saveCover(videoKey, card.id, `${fileName(card.title)} - cover.jpg`).then((did) => did && flash(), (thrown) => setFailed(toProblem(thrown).message))}
+      >
+        {saved ? "Saved" : "Save cover"}
+      </Button>
+    </div>
+  );
+}
+
+type Tab = "caption" | "cover" | "song";
+const TAB_LABELS: Record<Tab, string> = { caption: "Caption", cover: "Cover", song: "Song" };
+
+/** One clip: a preview to play, its hook title, the score and what it is, and one of its Instagram caption, cover and song at a time. */
 export function ClipCard({ card, videoKey, ticked, onTick, onChat, chatting, edited, look }: { card: Card; videoKey?: string; ticked: boolean; onTick: (on: boolean) => void; onChat?: () => void; chatting?: boolean; edited?: boolean; look?: QuickLook }) {
   const bridge = useBridge();
-  const [open, setOpen] = useState(false);
+  const base = useId();
   const poster = card.poster ? bridge.assetUrl(card.poster) : undefined;
+  const cover = useCover(videoKey, card);
+  const tabs: Tab[] = [...(videoKey ? (["caption", "cover"] as const) : []), ...(card.song ? (["song"] as const) : [])];
+  const [chosen, setChosen] = useState<Tab | null>(null);
+  const tab = chosen && tabs.includes(chosen) ? chosen : (tabs[0] ?? null);
+  const check = card.doubtful_words > 0 ? `${plural(card.doubtful_words, "word")} the speech model was not sure of. Play the clip and check its captions${onChat ? "; Edit with chat can fix the wording" : ""}.` : "";
+  const move = (from: Tab, by: number) => {
+    const next = tabs[(tabs.indexOf(from) + by + tabs.length) % tabs.length];
+    setChosen(next);
+    document.getElementById(`${base}-tab-${next}`)?.focus();
+  };
   return (
     <article className={`clip ${ticked ? "" : "unticked"}`} aria-label={card.title}>
       <div className="clip-media">
@@ -124,14 +147,19 @@ export function ClipCard({ card, videoKey, ticked, onTick, onChat, chatting, edi
           <input type="checkbox" checked={ticked} onChange={(e) => onTick(e.target.checked)} aria-label={`Export ${card.title}`} />
           <h3>{card.title}</h3>
         </div>
-        <div className="wrap">
-          <button type="button" className="score" aria-expanded={open} aria-label={`Score ${scoreText(card.total)} out of 10. Show the five scores`} onClick={() => setOpen(!open)}>
-            {scoreText(card.total)}
-            <small> / 10</small>
-          </button>
+        <div className="wrap chips">
+          <ScoreDetails card={card} />
+          {card.length_kind ? <Badge tone="plain" title={card.recipe ? `Picked as a ${card.length_kind} clip, edited as ${recipeLabel(card.recipe)}` : `Picked as a ${card.length_kind} clip`}>{card.length_kind === "short" ? "Short" : "Long"}{card.recipe ? ` · ${recipeLabel(card.recipe)}` : ""}</Badge> : null}
           <Badge>{card.category_label}</Badge>
-          {card.length_kind ? <Badge title={card.recipe ? `Picked as a ${card.length_kind} clip, edited as ${recipeLabel(card.recipe)}` : `Picked as a ${card.length_kind} clip`}>{card.length_kind === "short" ? "Short" : "Long"}{card.recipe ? ` · ${recipeLabel(card.recipe)}` : ""}</Badge> : null}
-          {card.doubtful_words > 0 ? <Badge tone="warn" title={`${plural(card.doubtful_words, "word")} the speech model was not sure of`}>Check captions</Badge> : null}
+          {card.doubtful_words > 0 ? (
+            onChat ? (
+              <button type="button" className="badge warn chip-button" title={check} aria-label={`Check captions: ${check}`} aria-pressed={chatting} onClick={onChat}>
+                Check captions
+              </button>
+            ) : (
+              <Badge tone="warn" title={check}>Check captions</Badge>
+            )
+          ) : null}
           {card.risky ? <Badge tone="warn" title="Something here a platform could take down">Check before posting</Badge> : null}
           {edited ? <Badge tone="good" title={look ? "You changed this clip in the chat. This is a quick, smaller look at it as it is now; an export is at full quality and uses your changes." : "You changed this clip in the chat. The preview here is from before; the chat shows the new one, and an export uses your changes."}>Edited in chat</Badge> : null}
           {card.exported.map((file) => (
@@ -140,22 +168,38 @@ export function ClipCard({ card, videoKey, ticked, onTick, onChat, chatting, edi
             </Badge>
           ))}
         </div>
-        <p className="muted small">{card.reason}</p>
-        {videoKey ? <Post videoKey={videoKey} card={card} /> : null}
-        {card.song ? <Song song={card.song} title={card.title} /> : null}
+        <p className="muted small clip-reason" title={card.reason}>{card.reason}</p>
         {card.length_note ? <p className="small" style={{ color: "var(--warn)" }}>{card.length_note}</p> : null}
-        {open && card.scores ? (
-          <div className="score-bars" aria-label="The five scores">
-            {SCORE_LABELS.map(([id, label]) => (
-              <span key={id} style={{ display: "contents" }}>
-                <span>{label}</span>
-                <ProgressBar value={card.scores![id] * 10} label={label} />
-                <span>{card.scores![id]}</span>
-              </span>
-            ))}
+        {tab ? (
+          <div className="clip-extra">
+            <div className="tabs" role="tablist" aria-label={`More for ${card.title}`}>
+              {tabs.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  id={`${base}-tab-${id}`}
+                  aria-selected={tab === id}
+                  aria-controls={`${base}-panel`}
+                  tabIndex={tab === id ? 0 : -1}
+                  onClick={() => setChosen(id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowRight") move(id, 1);
+                    else if (e.key === "ArrowLeft") move(id, -1);
+                    else return;
+                    e.preventDefault();
+                  }}
+                >
+                  {TAB_LABELS[id]}
+                </button>
+              ))}
+            </div>
+            <div className="tab-panel" role="tabpanel" id={`${base}-panel`} aria-labelledby={`${base}-tab-${tab}`}>
+              {tab === "caption" ? <Caption card={card} /> : tab === "cover" ? <Cover videoKey={videoKey} card={card} cover={cover} /> : card.song ? <Song song={card.song} title={card.title} /> : null}
+            </div>
           </div>
         ) : null}
-        <div className="row spread" style={{ marginTop: "auto" }}>
+        <div className="row spread clip-foot">
           <span className="muted small">{formatClock(card.seconds)}</span>
           {onChat ? (
             <Button variant="plain" aria-pressed={chatting} aria-label={`Edit ${card.title} with chat`} onClick={onChat}>

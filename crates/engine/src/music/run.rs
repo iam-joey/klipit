@@ -112,7 +112,7 @@ pub fn run(
             Action::Auto(wanted) => {
                 let mood = wanted.unwrap_or_else(|| select::mood_of(&clip));
                 let music =
-                    select::bed_for(home, &library, &clip, mood, &used).ok_or_else(|| {
+                    select::bed_for_run(home, &library, &clip, mood, &used).ok_or_else(|| {
                         Problem::new(Code::BadInput, "There is no song to choose from: no music folder is set, or it has no songs.")
                             .fix("Choose a music folder with songs in Settings.")
                     })?;

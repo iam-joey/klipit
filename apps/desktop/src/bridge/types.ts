@@ -433,6 +433,12 @@ export interface SongCard {
   text: string;
 }
 
+/** One thing the study of hit reels moved a clip's score for. */
+export interface ScoreAdjustment {
+  points: number;
+  reason: string;
+}
+
 export interface Card {
   id: string;
   /** The hook title. */
@@ -445,6 +451,8 @@ export interface Card {
   /** One line on why it was picked. */
   reason: string;
   scores: Scores | null;
+  /** What moved the score besides the five ratings: points (negative to take) and a plain reason each. Empty, or absent, for clips made before it was recorded. */
+  adjustments?: ScoreAdjustment[];
   seconds: number;
   risky: boolean;
   /** How many words in it the speech model was unsure of. More than 0 shows the "Check captions" badge. */
