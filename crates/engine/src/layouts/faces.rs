@@ -48,6 +48,16 @@ impl Detection {
     }
 }
 
+/// A line of text seen in a picture, in the picture's own pixels, and how many words it has.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Text {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub words: usize,
+}
+
 pub struct Detector {
     model: Arc<TypedRunnableModel>,
 }
@@ -185,6 +195,19 @@ impl Faces {
         }
         self.yunet()?
             .detect(picture, rules.face_score, rules.face_overlap)
+    }
+
+    /// The lines of text in `picture`, in its pixels, when Vision can read them; `None` when it cannot (no Vision, or it failed).
+    pub fn texts(&self, picture: &Rgb) -> Option<Vec<Text>> {
+        #[cfg(target_os = "macos")]
+        if let Some(vision) = &self.vision {
+            return vision
+                .texts(picture)
+                .map_err(|error| tracing::warn!("Vision could not read text: {error:#}"))
+                .ok();
+        }
+        let _ = picture;
+        None
     }
 
     /// Whether Vision is what looks for faces (and not only the model).

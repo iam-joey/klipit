@@ -62,6 +62,7 @@ fn captions(folder: &Path, size: u32) -> CaptionList {
             })
             .collect(),
         width: Some(size),
+        endcard: None,
     }
 }
 
@@ -120,7 +121,7 @@ fn bases(clip: &ClipFile, folder: &Path, list: &CaptionList, size: Size) -> Vec<
     })
     .unwrap()
     .into_iter()
-    .map(|piece| piece.base.key)
+    .map(|piece| piece.base.unwrap().key)
     .collect()
 }
 
@@ -766,4 +767,212 @@ fn effects_looks_and_captions_leave_the_picture_of_each_piece_alone_and_a_crop_o
     let after = bases(&cut, &folder, &list, Size::P540);
     assert_eq!(before[..2], after[..2]);
     assert_ne!(before.last(), after.last());
+}
+
+/// Mean volume in dB of `file` between `from` and `to` seconds, from ffmpeg.
+fn mean_volume(file: &Path, from: f64, to: f64) -> Option<f64> {
+    let program = crate::intake::media::tool("ffmpeg").ok()?;
+    let out = Command::new(program)
+        .args([
+            "-v",
+            "info",
+            "-ss",
+            &from.to_string(),
+            "-t",
+            &(to - from).to_string(),
+            "-i",
+        ])
+        .arg(file)
+        .args(["-vn", "-af", "volumedetect", "-f", "null", "-"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    text.lines()
+        .find_map(|line| line.split("mean_volume:").nth(1))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+#[test]
+fn a_style_with_an_opening_an_end_card_fades_and_a_music_bed_is_looked_at_as_the_export_makes_it() {
+    for opening in [
+        json!({"kind": "vertical_open", "seconds": 1.0, "start_height": 0.05}),
+        json!({"kind": "scale_up", "seconds": 0.8, "start_height": 0.4, "start_width": 0.4}),
+        json!({"kind": "fade_up", "seconds": 0.6}),
+    ] {
+        a_style_is_looked_at_as_the_export_makes_it(&opening);
+    }
+}
+
+fn a_style_is_looked_at_as_the_export_makes_it(opening: &serde_json::Value) {
+    let folder = scratch(&format!(
+        "preview-style-{}",
+        opening["kind"].as_str().unwrap()
+    ));
+    let Some((mut clip, video, mut list, _)) = fixture(&folder) else {
+        return;
+    };
+    let captions_folder = folder.join("captions");
+    // The text of the card, drawn small like the other pictures of the look.
+    assert!(ffmpeg_ok(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=red:s=540x960,format=rgba",
+        "-frames:v",
+        "1",
+        captions_folder.join("endcard.png").to_str().unwrap()
+    ]));
+    let listed = json!({"width": 540, "endcard": "endcard.png", "frames": (0..8).map(|n| json!({"start": n as f64 * 0.5, "end": (n + 1) as f64 * 0.5, "file": format!("{n}.png")})).collect::<Vec<_>>()});
+    std::fs::write(captions_folder.join("list.json"), listed.to_string()).unwrap();
+    list.endcard = Some("endcard.png".into());
+    clip.recipe = Some(
+        serde_json::from_value(json!({
+            "name": "x",
+            "opening": opening,
+            "ending": {"fade_out": 0.3, "card": {"seconds": 1.0, "text": "@me"}}
+        }))
+        .unwrap(),
+    );
+    clip.add_effect(Effect::new(EffectKind::Zoom, 15.0, 15.4))
+        .unwrap();
+    let picture = probe(&video, 9.0).unwrap();
+    // A voice for the bed to sit under: twenty seconds of source sound.
+    let voice = folder.join("voice.wav");
+    assert!(ffmpeg_ok(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=220:duration=20",
+        "-af",
+        "tremolo=f=3:d=0.8,volume=0.3",
+        "-ar",
+        "48000",
+        voice.to_str().unwrap()
+    ]));
+    let home = &folder.join("home");
+    let work = folder.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let plain = sound_for(home, &voice, &clip, &picture, &work).unwrap();
+    assert!(!plain.kept);
+    // A bed from the shipped library changes the sound, and which bed and how it sits is in its name.
+    clip.set_music(crate::clips::Music::new(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../sounds/music/funk-baile.m4a")
+            .to_string_lossy(),
+    ))
+    .unwrap();
+    let with = sound_for(home, &voice, &clip, &picture, &work).unwrap();
+    assert_ne!(with.key, plain.key);
+    assert!(
+        sound_for(home, &voice, &clip, &picture, &work)
+            .unwrap()
+            .kept,
+        "the same bed is made once"
+    );
+    let mut louder = clip.clone();
+    louder
+        .set_music({
+            let mut music = louder.music.clone().unwrap();
+            music.level = -2.0;
+            music
+        })
+        .unwrap();
+    assert_ne!(
+        sound_for(home, &voice, &louder, &picture, &work)
+            .unwrap()
+            .key,
+        with.key
+    );
+
+    let settings = settings();
+    let material = Material {
+        clip: &clip,
+        picture: &picture,
+        captions: &captions_folder,
+        list: &list,
+        sound: &with,
+        work: &work,
+        settings: &settings,
+        size: Size::P540,
+        keyframes: &[0, 30],
+        encoders: Encoders {
+            x264: encode::encoders().unwrap().x264,
+        },
+    };
+    let pieces = plan_pieces(&material).unwrap();
+    // The opening is whole in the first piece, and the card is a piece of its own, after the clip's 88 frames.
+    assert!(
+        pieces[0].window.to >= plan::recipe_frames(&clip, 25.0).opening,
+        "{:?}",
+        pieces[0].window
+    );
+    let card = pieces.last().unwrap();
+    assert_eq!(
+        (card.window.from, card.window.to, card.base.is_none()),
+        (88, 113, true)
+    );
+    let look = make_look(&material, &Cancel::default()).unwrap_or_else(|error| {
+        panic!(
+            "{} {:?}",
+            opening,
+            crate::problem::Problem::of(&error).detail
+        )
+    });
+    let program = crate::intake::media::tool("ffprobe").unwrap();
+    let counted = Command::new(program)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_frames",
+            "-show_entries",
+            "stream=nb_read_frames",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&look.file)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&counted.stdout).trim(), "113");
+    // The bed plays on over the card, where the voice is over (the last second of the look).
+    let card_sound = mean_volume(&look.file, 3.7, 4.4).expect("ffmpeg measures it");
+    assert!(card_sound > -60.0, "music over the card: {card_sound} dB");
+
+    // The same clip in one pass at the same size: the opening, the fades, the zoom and the card, frame by frame.
+    let one_pass = folder.join("one-pass.mp4");
+    crate::export::render(
+        home,
+        &crate::export::Inputs {
+            clip: &clip,
+            picture: &picture,
+            captions: Some(&captions_folder),
+            sound: &with.file,
+            out: &one_pass,
+            mode: Mode::Draft,
+            size: Size::P540,
+        },
+        &Cancel::default(),
+        &mut |_| {},
+    )
+    .expect("the one pass renders and passes its checks, card and all");
+    for at in [0.0, 0.2, 0.5, 0.9, 1.3, 2.4, 3.2, 3.3, 3.4, 3.5, 3.8, 4.3] {
+        let trim = format!("[0:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[a];[1:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[b];[a][b]");
+        let db = psnr(&look.file, &one_pass, &trim).expect("ffmpeg measures the two");
+        eprintln!("style look against one pass at {at} s: {db:.1} dB");
+        // Where the fade to black starts (3.22 s) the two can differ by one frame in how far the fade has got, as the one pass itself does
+        // between one opening and another; everywhere else they are the same picture.
+        let least = if (3.22..3.5).contains(&at) {
+            25.0
+        } else {
+            40.0
+        };
+        assert!(
+            db > least,
+            "at {at} s the look and the one pass differ: {db} dB"
+        );
+    }
 }

@@ -11,6 +11,10 @@ use crate::speech::{ms, Sentence, Transcript};
 
 /// A cut shorter than this many seconds is not worth making.
 const SHORTEST_CUT: f64 = 0.05;
+/// A lead-in ("so", "well") is dropped from the start only when this many seconds of silence separate it from the next word.
+/// Said straight into the next word, the two run together in the sound: a cut between them clips the start of the word or leaves
+/// the tail of the lead-in, and the clip opens on a fragment ("head to head against...") that the sentence start would have carried.
+const LEAD_IN_GAP: f64 = 0.15;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cleaned {
@@ -72,9 +76,25 @@ pub fn clean(
     let after =
         transcript.sentences[last - 1].first_word + transcript.sentences[last - 1].word_count;
     // A clip that opens or closes on "um" starts at the first real word and ends at the last.
-    let spoken: Vec<usize> = (from..after)
+    let mut spoken: Vec<usize> = (from..after)
         .filter(|&index| !rules.is_filler(&words[index].text))
         .collect();
+    // So does one that opens on "so", "well" or "okay": the thought starts on the word after, as long as
+    // at least two words of the sentence are left.
+    let first_ends =
+        transcript.sentences[first - 1].first_word + transcript.sentences[first - 1].word_count;
+    let opening: Vec<&str> = spoken
+        .iter()
+        .take_while(|&&index| index < first_ends)
+        .map(|&index| words[index].text.as_str())
+        .collect();
+    let lead = crate::picks::skip_lead_in(&rules.lead_in, &opening);
+    if lead > 0
+        && opening.len() - lead >= 2
+        && words[spoken[lead]].start - words[spoken[lead - 1]].end >= LEAD_IN_GAP
+    {
+        spoken.drain(..lead);
+    }
     let (head, tail) = match (spoken.first(), spoken.last()) {
         (Some(&head), Some(&tail)) => (head, tail),
         _ => (from, after - 1),
@@ -332,5 +352,69 @@ mod tests {
         assert_eq!(nearest_sentences(&transcript, 5.1, 5.2), Some((2, 2)));
         // Nothing is said there: no sentence is made up.
         assert_eq!(nearest_sentences(&transcript, 20.0, 30.0), None);
+    }
+    #[test]
+    fn a_podcast_clip_starts_on_the_word_after_its_lead_in() {
+        let transcript = talk(&[&[
+            ("Well,", 5.0, 5.3),
+            ("so", 5.35, 5.6),
+            ("what", 5.8, 6.0),
+            ("is", 6.05, 6.2),
+            ("this?", 6.25, 6.7),
+        ]]);
+        let cleaned = clean(&transcript, 1, 1, 100.0, &rules());
+        // The cut is tight: half the gap before "what", never into the lead-in's end, and nothing of "well" or "so" is kept.
+        assert_eq!(spans(&cleaned)[0].0, 5.7);
+        // "Before" still counts them, since they are part of the sentence.
+        assert!((cleaned.before.start - 4.88).abs() < 1e-9);
+        // A person who asked for nothing to be cut, or a game, keeps them.
+        let mut kept = rules();
+        kept.lead_in.clear();
+        assert_eq!(spans(&clean(&transcript, 1, 1, 100.0, &kept))[0].0, 4.88);
+        let gaming = super::super::settings::Rules::load(
+            &std::env::temp_dir().join("clipkit-test-no-settings-here"),
+            "en",
+            "gaming",
+        )
+        .unwrap();
+        assert!(gaming.lead_in.is_empty());
+        // When too little would be left, or the next word is a real one, the sentence is left whole.
+        let short = talk(&[
+            &[("Okay,", 5.0, 5.3), ("yes.", 5.4, 5.8)],
+            &[
+                ("Now", 6.0, 6.2),
+                ("is", 6.3, 6.4),
+                ("the", 6.5, 6.6),
+                ("time.", 6.7, 7.0),
+            ],
+        ]);
+        assert_eq!(spans(&clean(&short, 1, 1, 100.0, &rules()))[0].0, 4.88);
+        assert_eq!(spans(&clean(&short, 2, 2, 100.0, &rules()))[0].0, 5.9);
+    }
+
+    #[test]
+    fn a_lead_in_said_straight_into_the_next_word_is_kept_so_that_no_word_is_clipped() {
+        // "So head to head...": "so" ends where "head" starts, so there is no silence to cut in.
+        let run_together = talk(&[
+            &[("Walking.", 1.0, 2.0)],
+            &[
+                ("So", 2.4, 2.7),
+                ("head", 2.7, 3.0),
+                ("to", 3.0, 3.2),
+                ("head", 3.2, 3.5),
+            ],
+        ]);
+        let cleaned = clean(&run_together, 2, 2, 100.0, &rules());
+        // The clip starts where the sentence does, with the margin (or half the gap to the sentence before).
+        assert!(spans(&cleaned)[0].0 <= 2.4 - 0.06);
+        // With a pause after "so" the lead-in goes, and the cut keeps clear of the word.
+        let paused = talk(&[&[
+            ("So", 2.4, 2.7),
+            ("head", 3.0, 3.3),
+            ("to", 3.3, 3.5),
+            ("head", 3.5, 3.8),
+        ]]);
+        let start = spans(&clean(&paused, 1, 1, 100.0, &rules()))[0].0;
+        assert!(start >= 2.7 && start <= 3.0 - 0.1, "{start}");
     }
 }

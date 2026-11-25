@@ -18,6 +18,7 @@ pub mod check;
 mod effects;
 pub(crate) mod encode;
 pub(crate) mod plan;
+mod reveal;
 mod settings;
 pub mod size;
 pub mod source;
@@ -196,7 +197,7 @@ pub fn render(
                 size: inputs.size,
                 fps: inputs.picture.fps_value(),
                 frames: job.frames,
-                seconds: inputs.clip.seconds(),
+                seconds: inputs.clip.seconds() + job.extra_seconds,
             },
             &settings.checks,
         )
@@ -400,6 +401,57 @@ mod tests {
                 "only the finished file is left"
             );
         }
+    }
+
+    #[test]
+    fn a_clip_with_a_recipe_is_rendered_with_its_opening_fade_and_end_card_and_passes_the_checks() {
+        let folder = scratch("export-recipe");
+        let Some((mut clip, video, sound, captions)) = set_up(&folder) else {
+            return;
+        };
+        let picture = probe(&video, 9.0).unwrap();
+        // The handle's picture is a red square: the card shows it on black after the clip.
+        let handle = captions.join("endcard.png");
+        assert!(ffmpeg(&["-f", "lavfi", "-i", "color=c=red:s=1080x1920,format=rgba", "-frames:v", "1", handle.to_str().unwrap()]));
+        std::fs::write(
+            captions.join("list.json"),
+            json!({"frames": [{"start": 0.0, "end": 3.6, "file": "blank.png"}], "endcard": "endcard.png"}).to_string(),
+        )
+        .unwrap();
+        clip.recipe = Some(
+            serde_json::from_value(json!({
+                "name": "x",
+                "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.05},
+                "ending": {"fade_out": 0.3, "card": {"seconds": 1.0, "text": "@me"}}
+            }))
+            .unwrap(),
+        );
+        let out = folder.join("recipe.mp4");
+        let made = render(
+            &folder.join("home"),
+            &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
+            &Cancel::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        // 88 frames of clip and 25 of card; the sound was padded with silence to the picture's length.
+        assert!(made.report.passed(), "{:?}", made.report.problems);
+        assert_eq!(made.report.frames, 88 + 25);
+        assert!(made.report.has_audio);
+        // The first frame is black (the opening's lead), and the card is black with the picture on it.
+        let frame = |at: f64| {
+            let out = std::process::Command::new(crate::intake::media::tool("ffmpeg").unwrap())
+                .args(["-v", "error", "-ss", &format!("{at}"), "-i"])
+                .arg(&out)
+                .args(["-frames:v", "1", "-vf", "scale=8:16,format=gray", "-f", "rawvideo", "-"])
+                .output()
+                .unwrap();
+            out.stdout
+        };
+        assert!(frame(0.0).iter().all(|luma| *luma < 20), "the first frame is black");
+        assert!(frame(1.2).iter().any(|luma| *luma > 60), "the picture is there after the opening");
+        let card = frame(3.52 + 0.6);
+        assert!(card.iter().any(|luma| *luma > 25), "the card's picture is on it");
     }
 
     #[test]

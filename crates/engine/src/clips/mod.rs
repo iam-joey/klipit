@@ -16,7 +16,9 @@ mod check;
 pub mod cleanup;
 mod edit;
 mod effects;
+mod music;
 pub mod prototype;
+mod recipe;
 mod settings;
 mod swears;
 mod timeline;
@@ -31,12 +33,14 @@ use serde_json::Value;
 
 use crate::intake::VideoInfo;
 use crate::paths;
-use crate::picks::{Category, Pick, Punchline, Scores};
+use crate::picks::{Category, HookType, Pick, Punchline, Scores};
 use crate::problem::{Code, Problem};
 use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::check;
 pub use edit::{Change, Session, Step};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
+pub use music::Music;
+pub use recipe::{CaptionMode, CaptionPlan, Ease, EndCard, Ending, Opening, OpeningKind, Position, Recipe, Side, Title};
 pub use settings::{Cleanup, Rules};
 pub use swears::{Censor, Cover, SwearMode};
 pub use timeline::Timeline;
@@ -167,7 +171,35 @@ pub struct Part {
     /// Set when a person chose this layout: planning the layouts again keeps it and only fills in its crops.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub picked: bool,
+    /// Where the faces of the people in this part land on the 1080 x 1920 frame (a box from the hair to the chin, over the
+    /// whole part), as the layouts scan saw them. The captions placed in the middle of the picture keep off these.
+    /// Empty until the layouts are planned, and for a layout with no one picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faces: Vec<Rect>,
+    /// How light and what colour the picture is behind the captions, over the part, for the captions to stay readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<Backdrop>,
+    /// Where text that is part of the picture (the show's own captions, a countdown, a pop-up) lands on the frame while this part
+    /// plays. Captions in the middle of the picture keep off it, and are left out when there is nowhere else for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub burned: Vec<Rect>,
 }
+
+/// The colour of the picture on the frame, in bands across it, as it changes through a part: for the captions to tell how
+/// light the picture is behind them. Times are seconds of the source video.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Backdrop {
+    /// The time the first slice starts at, and how long each lasts.
+    pub from: f64,
+    pub step: f64,
+    /// For each slice, the mean colour (`rrggbb`) of each band of the frame, top to bottom, `BAND` pixels high, over the middle of
+    /// its width; `------` for a band the picture does not cover.
+    pub slices: Vec<String>,
+}
+
+/// How tall each band of a backdrop is on the 1080 x 1920 frame.
+pub const BAND: u32 = 120;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -287,6 +319,12 @@ pub struct Scorecard {
     /// What was wrong with the opening and what was done about it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_note: Option<String>,
+    /// What the first sentence is (a question, a quote...), when the picks say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_type: Option<HookType>,
+    /// Who would send the clip to whom, and why, when the picks say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_reason: Option<String>,
     /// Set when the clip is shorter than the minimum once cleaned up. The clip is kept, but a person should look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_note: Option<String>,
@@ -347,7 +385,13 @@ pub struct ClipFile {
     /// What makes the clip look edited (zooms, shakes, flashes, stickers, a colour look): none until someone asks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<Effect>,
+    /// What a style preset put on the clip (`clipkit style`): none until one is applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<Recipe>,
     pub sounds: Sounds,
+    /// A track under the voice: none until someone sets one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<Music>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scorecard: Option<Scorecard>,
     /// Every change made since the clip was made, oldest first.
@@ -486,6 +530,9 @@ pub fn from_pick(
             crop: BTreeMap::new(),
             speaker: None,
             picked: false,
+            faces: Vec::new(),
+            backdrop: None,
+            burned: Vec::new(),
         }],
         kept: cleaned.kept,
         cuts: cleaned.cuts,
@@ -502,12 +549,14 @@ pub fn from_pick(
         },
         zooms: Vec::new(),
         effects: Vec::new(),
+        recipe: None,
         sounds: Sounds {
             on: false,
             volume: 1.0,
             auto: true,
             cues: Vec::new(),
         },
+        music: None,
         scorecard: Some(Scorecard {
             category: Some(pick.category),
             scores: Some(pick.scores),
@@ -521,6 +570,8 @@ pub fn from_pick(
             punchlines: pick.punchlines.clone(),
             risky: pick.risky,
             opening_note: pick.opening_note.clone(),
+            hook_type: pick.hook_type,
+            share_reason: Some(pick.share_reason.clone()).filter(|reason| !reason.is_empty()),
             length_note: (seconds < rules.settings.shortest_clip).then(|| {
                 format!(
                     "Only {seconds:.1} s after cleanup, under the {} s minimum.",
@@ -585,6 +636,13 @@ pub struct Made {
     pub folder: PathBuf,
     pub clips: Vec<Summary>,
     pub rules: Rules,
+}
+
+impl Made {
+    /// How many of the clip files were left as a person edited them.
+    pub fn edited(&self) -> usize {
+        self.clips.iter().filter(|clip| clip.kept_edits).count()
+    }
 }
 
 /// Makes a clip file for each of `picks`, best first, for the video in
@@ -696,7 +754,7 @@ pub(crate) mod tests {
     /// Two sentences with a filler, a swear and a long pause in them.
     pub(super) fn transcript() -> Transcript {
         let said = [
-            ("Well,", 10.0, 10.3),
+            ("Honestly,", 10.0, 10.3),
             ("um", 10.5, 10.8),
             ("that", 11.0, 11.3),
             ("was", 11.3, 11.5),
@@ -717,7 +775,7 @@ pub(crate) mod tests {
             .collect();
         let sentences = vec![
             Sentence {
-                text: "Well, um that was fucking wild.".into(),
+                text: "Honestly, um that was fucking wild.".into(),
                 start: 10.0,
                 end: 12.5,
                 first_word: 0,
@@ -765,6 +823,11 @@ pub(crate) mod tests {
             keywords: vec!["wild".into()],
             risky: true,
             opening_note: None,
+            hook_type: Some(HookType::Quote),
+            share_reason: "For anyone who says it is fine.".into(),
+            nudge: 0.0,
+            early_energy: None,
+            peak_at: None,
         }
     }
 
@@ -812,7 +875,7 @@ pub(crate) mod tests {
         assert_eq!(clip.words.len(), 9);
         assert_eq!(caption(&clip.words[4]), Some("fucking"));
         assert_eq!(clip.captions.swears, SwearMode::Show);
-        assert_eq!(caption(&clip.words[0]), Some("Well,"));
+        assert_eq!(caption(&clip.words[0]), Some("Honestly,"));
         // The defaults later phases will fill in.
         assert_eq!(
             (
@@ -898,6 +961,32 @@ pub(crate) mod tests {
         let again = make(&home, &folder, &info(), &transcript(), &picks, "podcast").unwrap();
         assert!(again.clips[0].kept_edits);
         assert_eq!(load(&summary.file).unwrap().captions.style, "bold");
+    }
+
+    #[test]
+    fn making_twenty_clips_again_with_two_edited_still_reports_twenty_files() {
+        let (home, folder) = (scratch("clips-twenty-home"), scratch("clips-twenty-folder"));
+        let picks: Vec<Pick> = (0..20)
+            .map(|number| Pick {
+                title: format!("Title number {number} is here"),
+                ..pick()
+            })
+            .collect();
+        let first = make(&home, &folder, &info(), &transcript(), &picks, "podcast").unwrap();
+        for index in [3, 7] {
+            let file = &first.clips[index].file;
+            let mut session = Session::new(load(file).unwrap());
+            session
+                .edit(vec![("/captions/style".into(), Some(Value::from("bold")))])
+                .unwrap();
+            save(file, &session.clip).unwrap();
+        }
+        let again = make(&home, &folder, &info(), &transcript(), &picks, "podcast").unwrap();
+        // Every pick has its file, the edited ones among them, and no other file is in the folder.
+        assert_eq!(again.clips.len(), 20);
+        assert_eq!(again.clips.iter().filter(|clip| clip.kept_edits).count(), 2);
+        assert_eq!(again.edited(), 2);
+        assert_eq!(std::fs::read_dir(&again.folder).unwrap().count(), 20);
     }
 
     #[test]

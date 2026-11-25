@@ -7,10 +7,12 @@
 
 import { toProblem } from "../lib/problem";
 import { createAboutMock } from "./mockAbout";
+import { createChatMock } from "./mockChat";
 import { createVideoMock } from "./mockVideos";
 import type {
   AppInfo,
   Bridge,
+  ChatAvailability,
   DownloadState,
   EngineEvent,
   LocalModel,
@@ -98,8 +100,8 @@ function thinkingFor(scenario: Scenario, claudeOk: boolean): Thinking {
   return { options, using, fix };
 }
 
-export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false } = {}): Bridge {
-  let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, sounds_on: false, sounds_volume: 1, swears: "show" };
+export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false, chat = "ready" }: { freeze?: boolean; fast?: boolean; chat?: ChatAvailability["state"] } = {}): Bridge {
+  let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, sounds_on: false, sounds_volume: 1, swears: "show", chat_model: null };
   let keySaved = scenario === "key_saved" || SET_UP.includes(scenario);
   let installed = false;
   let claudeOk = false;
@@ -207,6 +209,7 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     showInFinder: async () => {},
     ...createVideoMock({ scenario, freeze, say }),
     ...createAboutMock({ ready: scenario === "update_ready", say, delay }),
+    ...createChatMock({ fast, availability: chat }),
     chooseFolder: async () => "/Users/you/Desktop/Clips",
     async onEvent(listener) {
       listeners.add(listener);
@@ -221,5 +224,7 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
 /** The mock the page asks for in its address (?scenario=...), for development in a browser. */
 export function mockFromLocation(search: string): Bridge {
   const params = new URLSearchParams(search);
-  return createMockBridge((params.get("scenario") as Scenario) ?? "fresh", { freeze: params.has("freeze") });
+  // ?chat=not_installed|not_signed_in|too_old shows the chat panel as it is when Claude Code cannot be used.
+  const chat = (params.get("chat") as ChatAvailability["state"] | null) ?? "ready";
+  return createMockBridge((params.get("scenario") as Scenario) ?? "fresh", { freeze: params.has("freeze"), chat });
 }

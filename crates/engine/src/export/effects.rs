@@ -353,6 +353,17 @@ fn whip(placed: &Placed, frame: Frame, fx: &Effects) -> Vec<String> {
     chain
 }
 
+/// A flash that is a hard cut to white: the frame nearest its start, and as many as it says after it, are white, and then the picture is back.
+fn flash_cut(placed: &Placed, frame: Frame) -> String {
+    let frames = placed.effect.number("frames").map_or(1.0, f64::round);
+    let first = (placed.start * frame.fps).round();
+    format!(
+        "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,{:.4},{:.4})'",
+        (first - 0.5) / frame.fps,
+        (first + frames - 0.5) / frame.fps
+    )
+}
+
 fn flash(placed: &Placed, fx: &Effects) -> String {
     let peak = (fx.flash.base + fx.flash.range * placed.effect.strength).min(0.95);
     // Every pixel is pulled toward white by `a`, which is all of it at once and then dies away.
@@ -499,7 +510,11 @@ pub fn build(
         chain.extend(look(p, fx));
     }
     for p in placed.iter().filter(|p| p.effect.kind == EffectKind::Flash) {
-        chain.push(flash(p, fx));
+        chain.push(if p.effect.text("mode") == Some("cut") {
+            flash_cut(p, frame)
+        } else {
+            flash(p, fx)
+        });
     }
     Built {
         chain: chain.join(","),
@@ -715,6 +730,15 @@ mod tests {
             "{}",
             out.chain
         );
+    }
+
+    #[test]
+    fn a_flash_that_is_a_cut_is_white_for_whole_frames_and_then_gone() {
+        let out = built(vec![Effect::new(EffectKind::Flash, 15.0, 15.3).with("mode", json!("cut"))]);
+        // 15.0 is 2.36 seconds into the video: frame 59 at 25 a second, white from half a frame before it to half a frame after.
+        assert_eq!(out.chain, "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,2.3400,2.3800)'");
+        let two = built(vec![Effect::new(EffectKind::Flash, 15.0, 15.3).with("mode", json!("cut")).with("frames", json!(2))]);
+        assert!(two.chain.contains("between(t,2.3400,2.4200)"), "{}", two.chain);
     }
 
     #[test]

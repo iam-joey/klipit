@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use super::{backdrop, burned};
 use super::frames::median;
 use super::kinds::full_frame_on_blur::FullFrameOnBlur;
 use super::scan::{Face, Scan};
@@ -20,7 +21,7 @@ use super::slot::{
     self, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH, FALLBACK,
 };
 use super::speaker;
-use super::tracks::{self, Person};
+use super::tracks::{self, Person, Point};
 use crate::clips::{ClipFile, Part, Rect, Zoom};
 use crate::problem::{Code, Problem};
 
@@ -152,7 +153,7 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
     settle(&mut stretches, size, inputs.settings, &mut report);
     let zones = zones_of(&stretches, inputs.settings);
     let (parts, zooms) = (
-        parts_of(clip, &stretches, to_video),
+        parts_of(clip, &stretches, &people, scan, to_video),
         zooms_of(clip, &stretches, scan),
     );
     let layout_settings = layout_settings_of(&stretches, &zones, inputs.camera);
@@ -486,8 +487,16 @@ fn zones_of(stretches: &[Stretch], settings: &Settings) -> BTreeMap<&'static str
 }
 
 /// The parts: one for each change of layout, crop or speaker.
-fn parts_of(clip: &ClipFile, stretches: &[Stretch], to_video: f64) -> Vec<Part> {
+fn parts_of(
+    clip: &ClipFile,
+    stretches: &[Stretch],
+    people: &BTreeMap<usize, Vec<Person>>,
+    scan: &Scan,
+    to_video: f64,
+) -> Vec<Part> {
     let mut parts: Vec<Part> = Vec::new();
+    // Where the picture of each part is on the frame, and which part of the scanned video it is.
+    let mut shown: Vec<Option<(Area, Area)>> = Vec::new();
     for stretch in stretches {
         let crop: BTreeMap<String, Rect> = stretch
             .fit
@@ -501,24 +510,111 @@ fn parts_of(clip: &ClipFile, stretches: &[Stretch], to_video: f64) -> Vec<Part> 
                 )
             })
             .collect();
+        let faces = faces_on_frame(stretch, people.get(&stretch.shot).map_or(&[], Vec::as_slice));
         let part = Part {
             start: stretch.start,
             layout: stretch.layout.name().to_string(),
             crop,
             speaker: stretch.speaker.clone(),
             picked: picked_part(clip, stretch.start).is_some(),
+            faces: Vec::new(),
+            backdrop: None,
+            burned: Vec::new(),
         };
-        match parts.last() {
+        match parts.last_mut() {
             Some(last)
                 if (last.layout.as_str(), &last.crop, &last.speaker)
-                    == (part.layout.as_str(), &part.crop, &part.speaker) => {}
-            _ => parts.push(part),
+                    == (part.layout.as_str(), &part.crop, &part.speaker) =>
+            {
+                join_faces(&mut last.faces, faces);
+            }
+            _ => {
+                parts.push(Part { faces, ..part });
+                shown.push(
+                    stretch
+                        .fit
+                        .crops
+                        .get("picture")
+                        .zip(stretch.fit.placement.get("picture"))
+                        .map(|(crop, placed)| (*crop, *placed)),
+                );
+            }
         }
     }
     if let Some(first) = parts.first_mut() {
         first.start = clip.kept[0].start;
     }
+    let ends: Vec<f64> = parts
+        .iter()
+        .skip(1)
+        .map(|part| part.start)
+        .chain(clip.kept.last().map(|span| span.end))
+        .collect();
+    for ((part, shown), end) in parts.iter_mut().zip(shown).zip(ends) {
+        if let Some((crop, placed)) = shown {
+            part.backdrop = backdrop::backdrop(scan, part.start, end, &crop, &placed);
+            part.burned = burned::burned_in(scan, part.start, end, &crop, &placed);
+        }
+    }
     parts
+}
+
+/// The faces of the people in the camera shot of `stretch`, where they land on the frame while it plays: the box each one's
+/// face covered over the stretch (its highest to its lowest), mapped through the picture's crop and placement. Nothing for a
+/// layout that shows no one picture.
+fn faces_on_frame(stretch: &Stretch, people: &[Person]) -> Vec<Rect> {
+    let (Some(crop), Some(shown)) = (
+        stretch.fit.crops.get("picture"),
+        stretch.fit.placement.get("picture"),
+    ) else {
+        return Vec::new();
+    };
+    people
+        .iter()
+        .filter_map(|person| {
+            let seen: Vec<(f64, f64, f64, f64)> = person
+                .track
+                .iter()
+                .filter(|point| point.t >= stretch.start - 1e-6 && point.t < stretch.end)
+                .map(Point::bounds)
+                .collect();
+            let left = seen.iter().map(|b| b.0).fold(f64::MAX, f64::min);
+            let top = seen.iter().map(|b| b.1).fold(f64::MAX, f64::min);
+            let right = seen.iter().map(|b| b.0 + b.2).fold(f64::MIN, f64::max);
+            let bottom = seen.iter().map(|b| b.1 + b.3).fold(f64::MIN, f64::max);
+            (!seen.is_empty()).then(|| {
+                Area::new(left, top, right - left, bottom - top)
+                    .mapped(crop, shown)
+                    .to_rect(CANVAS_WIDTH, CANVAS_HEIGHT)
+            })
+        })
+        .filter(|face| face.y + face.height > 0 && face.height > 1)
+        .collect()
+}
+
+/// Adds `more` faces to `into`: one that lies over the same person (most of its width over one already there) widens that one.
+fn join_faces(into: &mut Vec<Rect>, more: Vec<Rect>) {
+    for face in more {
+        let overlap = |other: &Rect| {
+            let wide = (face.x + face.width).min(other.x + other.width) as f64
+                - face.x.max(other.x) as f64;
+            wide / f64::from(face.width.min(other.width)).max(1.0)
+        };
+        match into.iter_mut().find(|other| overlap(other) > 0.5) {
+            Some(other) => {
+                let (x, y) = (face.x.min(other.x), face.y.min(other.y));
+                let right = (face.x + face.width).max(other.x + other.width);
+                let bottom = (face.y + face.height).max(other.y + other.height);
+                *other = Rect {
+                    x,
+                    y,
+                    width: right - x,
+                    height: bottom - y,
+                };
+            }
+            None => into.push(face),
+        }
+    }
 }
 
 /// The zoom that hides each jump cut: in a little on the first, back out on the next. It is only used where the
@@ -666,7 +762,12 @@ mod tests {
     fn scan(cuts: Vec<f64>, faces: impl Fn(f64) -> Vec<Face>) -> Scan {
         let samples = (0..60)
             .map(|look| 8.0 + look as f64 * 0.2)
-            .map(|t| Sample { t, faces: faces(t) })
+            .map(|t| Sample {
+                t,
+                faces: faces(t),
+                tone: String::new(),
+                texts: None,
+            })
             .collect();
         Scan {
             key: Key {
@@ -992,5 +1093,40 @@ mod tests {
             plan.layout_settings["speaker_focus"]["placement"]["picture"]["height"],
             json!(1920)
         );
+    }
+
+    #[test]
+    fn the_part_keeps_where_each_face_lands_on_the_frame_for_the_captions_to_stay_off() {
+        let settings = settings();
+        // Two people side by side in a wide picture, shown whole in the band: the band is 1080 wide, so 1920 pixels shrink by 0.5625.
+        let mut scan = scan(Vec::new(), |_| {
+            vec![face(300.0, 200.0, 0.5), face(1300.0, 260.0, 0.1)]
+        });
+        for sample in &mut scan.samples {
+            sample.tone = "c8e63c".repeat(144);
+        }
+        let mut wanted = inputs(&scan, &settings, "podcast");
+        wanted.layout = Some("band_on_black");
+        let made = plan(&clip(), &wanted);
+        let part = &made.parts[0];
+        assert_eq!(part.layout, "band_on_black");
+        assert_eq!(part.faces.len(), 2, "{:?}", part.faces);
+        let band = &made.layout_settings["band_on_black"]["placement"]["picture"];
+        let top = band["y"].as_f64().unwrap();
+        let (left, right) = (&part.faces[0], &part.faces[1]);
+        assert!(left.x < right.x);
+        // The face that starts 200 px down the picture is 200 x 0.5625 px below the band's top.
+        assert!(
+            (f64::from(left.y) - (top + 200.0 * 0.5625)).abs() <= 2.0,
+            "{left:?} {top}"
+        );
+        assert!((f64::from(left.height) - 340.0 * 0.5625).abs() <= 3.0);
+        // The colour behind the captions comes along: the band at the middle of the frame is the yellow-green the scan saw.
+        let backdrop = part.backdrop.as_ref().expect("a backdrop");
+        assert!(backdrop.slices.len() >= 2 && backdrop.slices[0].len() == 16 * 6);
+        assert_eq!(&backdrop.slices[0][8 * 6..9 * 6], "c8e63c");
+        // Every layout that shows the picture has them, whatever the blow-up.
+        wanted.layout = Some("full_frame_on_dark");
+        assert!(!plan(&clip(), &wanted).parts[0].faces.is_empty());
     }
 }

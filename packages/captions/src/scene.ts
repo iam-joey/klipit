@@ -5,6 +5,8 @@ import type { Canvas2D } from './canvas.ts';
 import { CANVAS, type ClipFile, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
+import { backdropBehind, guard } from './contrast.ts';
+import { captionZone } from './position.ts';
 import { Problem } from './problem.ts';
 import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
 import { captionWords, partAt, timeline, type Timeline } from './timeline.ts';
@@ -48,6 +50,8 @@ export interface Scene {
 
 /** Floating point noise in times that sit on the frame grid. */
 const EPS = 1e-6;
+/** The height of the strip of the picture a line of captions is read over, round the middle of its zone. */
+const LINE = 120;
 
 /** How a thing looks at one moment: its scale (the pop) and, for each word, 0 hidden, 1 coming in, 2 there. */
 interface View {
@@ -125,10 +129,29 @@ interface Mark {
   colour: string;
 }
 
+/**
+ * The look of a group's text: the style's, with a dark outline added when a colour of the text is close in lightness to the picture
+ * behind it (a style with a box of its own is left, the box is the contrast).
+ */
+function readable(clip: ClipFile, group: Group, zone: Rect, style: CaptionStyle, runs: block.Run[]): block.Look {
+  const look = lookOf(style);
+  if (style.box || group.words.length === 0) return look;
+  const middle = zone.y + zone.height / 2;
+  const behind = backdropBehind(clip, group.part, group.words[0]!.start, group.words[group.words.length - 1]!.end, middle - LINE / 2, middle + LINE / 2);
+  const outline = guard([...new Set(runs.map((run) => run.colour))], style.size, behind);
+  if (!outline) return look;
+  return { ...look, outline, shadow: look.shadow ?? { dx: 0, dy: 3, blur: 10, colour: 'rgba(0,0,0,0.85)' } };
+}
+
 function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[]): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
-  return groups.map((group) => {
-    const zone = zonesOf(clip, group.part).captions;
+  const recipe = clip.recipe?.captions;
+  const bar = clip.recipe?.title?.mode === 'bar';
+  return groups.map((group): Item | null => {
+    const zones = zonesOf(clip, group.part);
+    const zone = captionZone(clip, group.part, zones.captions, bar ? zones.title : null, recipe);
+    // Nowhere to put them: the picture has captions of its own where these would go.
+    if (zone === null) return null;
     const keyword = style.keyword && group.words.findIndex((word) => keywords.has(norm(word.text)));
     // A word is emphasised when the middle of it is said inside one of the stretches.
     const stressed = group.words.map((word) => marks.find((mark) => (word.start + word.end) / 2 >= mark.from - EPS && (word.start + word.end) / 2 <= mark.to + EPS) ?? null);
@@ -156,8 +179,8 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
       else paragraphs.push([run]);
     }
     const reveal = group.words.map((word, index) => (index === 0 ? 0 : snap(word.start) - group.start));
-    const text = placed(zone, style.anchor, style.wrap, paragraphs, lookOf(style));
-    const id = `c${group.words[0]!.start.toFixed(3)}`;
+    const text = placed(zone, style.anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs));
+    const id = `c${group.at.start.toFixed(3)}`;
     return {
       shown: { kind: 'caption', start: group.start, end: group.end, text: texts.join(' '), words: texts, zone, part: group.part },
       state(t) {
@@ -178,16 +201,29 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
       },
       paint: (ctx, view) => text.paint(ctx, view.scale, (index) => [0, style.reveal?.dim ?? 1, 1][view.steps[index] ?? 2]!, view.marks ? (index) => view.marks![index] ?? null : undefined),
     };
-  });
+  }).filter((item): item is Item => item !== null);
 }
 
-function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: number, snap: Snap): Item[] {
-  const lines = clip.hook.lines.map((line) => line.split(/\s+/).filter(Boolean));
+/** The index of the longest word, for a title bar whose clip has no word marked: one word in the bar's colour is what makes it a bar. */
+function longest(words: string[]): number {
+  return words.reduce((best, word, index) => (word.length > words[best]!.length ? index : best), 0);
+}
+
+function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: number, snap: Snap, stickers: Stickers | undefined): Item[] {
+  const setting = clip.recipe?.title;
+  if (setting?.mode === 'off') return [];
+  // A title bar is on screen from the first frame to the last, not for the first seconds; its text is the clip's hook unless it has its own.
+  const bar = setting?.mode === 'bar' ? setting : null;
+  const lines = (bar?.text ? [bar.text] : clip.hook.lines).map((line) => line.split(/\s+/).filter(Boolean));
   const words = lines.flat();
   if (words.length === 0) return [];
-  const highlighted = new Set(clip.hook.highlight);
-  const start = snap(style.start);
-  const end = Math.min(duration, snap(style.until));
+  const marked = bar?.text ? bar.highlight : bar?.highlight ?? clip.hook.highlight;
+  const highlighted = new Set(marked?.length ? marked : bar ? [longest(words)] : []);
+  const emoji = bar?.emoji;
+  const art = emoji ? stickers?.get(emoji) : undefined;
+  if (emoji && art === undefined) throw missingSticker(emoji, stickers?.keys() ?? []);
+  const start = bar ? 0 : snap(style.start);
+  const end = bar ? duration : Math.min(duration, snap(style.until));
   const items: Item[] = [];
   for (const [part, bounds] of parts.entries()) {
     const from = Math.max(start, bounds.start);
@@ -207,11 +243,13 @@ function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: 
         };
       }),
     );
+    if (art !== undefined) paragraphs[paragraphs.length - 1]!.push({ text: '', font: style.font, size: style.size, colour: style.colour, glows: false, image: art });
     const text = placed(zone, style.anchor, true, paragraphs, lookOf(style));
+    const pop = bar ? null : style.pop;
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
       state(t) {
-        const scale = stylePop(style.pop, t - start);
+        const scale = stylePop(pop, t - start);
         return { key: `t${part}|${scale}`, view: { scale, steps: [] } };
       },
       paint: (ctx, view) => text.paint(ctx, view.scale, () => 1),
@@ -272,10 +310,13 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
     start: time.outTime(part.start),
     end: index + 1 < clip.parts.length ? time.outTime(clip.parts[index + 1]!.start) : time.duration,
   }));
-  const groups = groupWords(captionWords(clip), style.caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
+  // A style preset can say how many words are on screen and whether they move on with each word said.
+  const wanted = clip.recipe?.captions;
+  const caption: CaptionStyle = { ...style.caption, mode: wanted?.mode ?? style.caption.mode, words: wanted?.words ?? style.caption.words };
+  const groups = groupWords(captionWords(clip), caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
 
   const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour) }));
-  const items = [...stickerItems(clip, time, snap, options.stickers), ...captionItems(clip, style.caption, groups, snap, marks), ...titleItems(clip, style.title, parts, time.duration, snap)];
+  const items = [...stickerItems(clip, time, snap, options.stickers), ...captionItems(clip, caption, groups, snap, marks), ...titleItems(clip, style.title, parts, time.duration, snap, options.stickers)];
   const visible = (t: number) => items.filter((item) => item.shown.start - EPS <= t && t < item.shown.end - EPS);
 
   const scene: Scene = {

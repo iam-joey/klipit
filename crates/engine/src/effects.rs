@@ -102,7 +102,7 @@ fn parse_param(text: &str) -> Result<(String, Value)> {
 }
 
 /// The stretch `from` to `to` of the clip's clock as seconds of the source video.
-fn to_source(clip: &ClipFile, from: f64, to: f64) -> (f64, f64) {
+pub(crate) fn to_source(clip: &ClipFile, from: f64, to: f64) -> (f64, f64) {
     let timeline = Timeline::new(clip);
     // The end is looked up just inside the stretch, so that one that ends where a part ends does not run on into the next.
     // Kept to the millisecond, so that the clip file does not fill up with the noise of the sums.
@@ -113,7 +113,7 @@ fn to_source(clip: &ClipFile, from: f64, to: f64) -> (f64, f64) {
     )
 }
 
-fn listing(clip: &ClipFile) -> Vec<Listed> {
+pub(crate) fn listing(clip: &ClipFile) -> Vec<Listed> {
     let timeline = Timeline::new(clip);
     clip.effects
         .iter()
@@ -130,7 +130,7 @@ fn listing(clip: &ClipFile) -> Vec<Listed> {
         .collect()
 }
 
-fn effect_from(clip: &ClipFile, add: &Add, source_clock: bool) -> Result<Effect> {
+pub(crate) fn effect_from(clip: &ClipFile, add: &Add, source_clock: bool) -> Result<Effect> {
     let kind = EffectKind::parse(add.kind)?;
     let (clip_start, clip_end) = if source_clock {
         (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end)
@@ -296,7 +296,12 @@ pub(crate) fn content_type_of(folder: &Path) -> String {
 }
 
 /// Draws the captions of `files` again. Says whether it did.
-fn redraw(home: &Path, folder: &Path, manifest: &Manifest, files: &[PathBuf]) -> Result<bool> {
+pub(crate) fn redraw(
+    home: &Path,
+    folder: &Path,
+    manifest: &Manifest,
+    files: &[PathBuf],
+) -> Result<bool> {
     if files.is_empty() {
         return Ok(false);
     }

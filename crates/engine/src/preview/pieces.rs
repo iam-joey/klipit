@@ -86,6 +86,26 @@ pub fn split(spans: &[FrameSpan], lengths: Lengths, keyframes: &[i64]) -> Vec<Wi
     pieces
 }
 
+/// `pieces` with the first made long enough to hold `frames` (the opening of a style: it is drawn on the piece that starts the clip, so that
+/// piece must hold all of it).
+pub fn hold_start(mut pieces: Vec<Window>, frames: i64) -> Vec<Window> {
+    while pieces.len() > 1 && pieces[0].to < frames {
+        let next = pieces.remove(1);
+        pieces[0].to = next.to;
+    }
+    pieces
+}
+
+/// `pieces` with the last made long enough to hold `frames` (the fade to black, which is drawn on the piece that ends the clip).
+pub fn hold_end(mut pieces: Vec<Window>, frames: i64) -> Vec<Window> {
+    while pieces.len() > 1 && pieces[pieces.len() - 1].to - pieces[pieces.len() - 1].from < frames {
+        let last = pieces.pop().expect("there are two");
+        let before = pieces.len() - 1;
+        pieces[before].to = last.to;
+    }
+    pieces
+}
+
 /// The frames of the picture file that pieces start on, within what the clip's kept parts use, in order.
 fn lines(spans: &[FrameSpan], lengths: Lengths, keyframes: &[i64]) -> Vec<i64> {
     let (Some(low), Some(high)) = (
@@ -238,6 +258,36 @@ mod tests {
     }
 
     #[test]
+    fn the_first_piece_is_made_to_hold_an_opening() {
+        let pieces = vec![
+            Window { from: 0, to: 20 },
+            Window { from: 20, to: 70 },
+            Window { from: 70, to: 100 },
+        ];
+        assert_eq!(hold_start(pieces.clone(), 10), pieces);
+        assert_eq!(
+            hold_start(pieces.clone(), 40),
+            [Window { from: 0, to: 70 }, Window { from: 70, to: 100 }]
+        );
+        assert_eq!(hold_start(pieces, 500), [Window { from: 0, to: 100 }]);
+    }
+
+    #[test]
+    fn the_last_piece_is_made_to_hold_a_fade() {
+        let pieces = vec![
+            Window { from: 0, to: 70 },
+            Window { from: 70, to: 90 },
+            Window { from: 90, to: 100 },
+        ];
+        assert_eq!(hold_end(pieces.clone(), 5), pieces);
+        assert_eq!(
+            hold_end(pieces.clone(), 15),
+            [Window { from: 0, to: 70 }, Window { from: 70, to: 100 }]
+        );
+        assert_eq!(hold_end(pieces, 500), [Window { from: 0, to: 100 }]);
+    }
+
+    #[test]
     fn a_stretch_too_short_to_stand_alone_joins_a_neighbour() {
         // A 10 frame stretch after a long one is joined to the one after it; one at the end, to the one before.
         let pieces = split(
@@ -281,6 +331,7 @@ mod tests {
                 })
                 .collect(),
             width: None,
+            endcard: None,
         };
         let (a, b, c) = (
             list(&["0000.png"]),

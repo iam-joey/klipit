@@ -1,0 +1,754 @@
+//! Style presets ("recipes"): one choice that sets a clip's layout, caption mode and place, title bar, colour look, opening, end card and
+//! effects, so that a clip comes out looking like the reels the study found work (`research/`): Podcast Punch, Title-Bar Podcast and
+//! Dark One-Word Selfie.
+//!
+//! A preset is a data file (`presets/*.json`, built in; a person's own in `style-presets/` of the Clipkit home folder, which add presets or
+//! replace those of the same name), so that the numbers can be changed without touching code. Applying one to a clip is one edit of the
+//! clip file with a step, so it can be undone with the rest of the edits (`clipkit effects <video> <clip> undo`): the layout it plans, the
+//! caption style, the recipe the render and the captions read (`clips::Recipe`) and the effects it puts on, which are the rules' own (`auto`).
+//! A clip with no recipe is exactly as it was.
+//!
+//! Music: a preset's `music` slot names a library family (or one track) and a level against the voice (`PresetMusic`). Applying the
+//! preset puts that bed under a clip that has no music of its own (a person's choice is left as it is); the slot is also kept on the recipe.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::captions;
+use crate::clips::{
+    self, CaptionMode, CaptionPlan, ClipFile, Effect, EffectKind, EffectSource, EndCard, Ending, Opening, Position, Recipe, Side, Title,
+};
+use crate::intake::Manifest;
+use crate::layouts::{self, plan::Plan, slot};
+use crate::problem::{Code, Problem};
+
+/// The folder of the Clipkit home folder with a person's own presets, one JSON file each (and `openings.json` for their own openings).
+pub const PRESETS_FOLDER: &str = "style-presets";
+const BUILT_IN: [&str; 3] = [
+    include_str!("presets/podcast_punch.json"),
+    include_str!("presets/title_bar_podcast.json"),
+    include_str!("presets/dark_one_word.json"),
+];
+const OPENINGS: &str = include_str!("openings.json");
+/// A person's own openings, in the presets folder.
+const OPENINGS_FILE: &str = "openings.json";
+
+fn bad(message: impl Into<String>) -> anyhow::Error {
+    Problem::new(Code::BadInput, message).into()
+}
+
+/// How the preset says the captions go: the caption style and the clip's own plan for them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Captions {
+    /// A caption style (`packages/captions/styles`, or the person's own); the clip's own when not given.
+    #[serde(default)]
+    pub style: Option<String>,
+    #[serde(default)]
+    pub mode: Option<CaptionMode>,
+    #[serde(default)]
+    pub words: Option<u32>,
+    #[serde(default)]
+    pub position: Option<Position>,
+    #[serde(default)]
+    pub side: Option<Side>,
+    #[serde(default)]
+    pub offset: f64,
+}
+
+/// An opening by the name of one in `openings.json` (`"novxy"`), or written out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum OpeningChoice {
+    Named(String),
+    Written(Opening),
+}
+
+fn needs_content() -> bool {
+    true
+}
+
+fn fade_in() -> f64 {
+    0.333
+}
+
+/// The end card of a preset. A card with nothing on it (no handle or logo) is left off, unless `needs_content` is false: that is a hard cut
+/// to black.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Card {
+    pub seconds: f64,
+    #[serde(default = "fade_in")]
+    pub fade_in: f64,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub colour: Option<String>,
+    #[serde(default = "needs_content")]
+    pub needs_content: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetEnding {
+    #[serde(default)]
+    pub fade_out: Option<f64>,
+    #[serde(default)]
+    pub card: Option<Card>,
+}
+
+/// An effect a preset puts on the clip. Times are seconds into the clip; with none the effect has its usual length (or, for a progress bar,
+/// covers the clip).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectTemplate {
+    pub kind: String,
+    #[serde(default)]
+    pub from: Option<f64>,
+    #[serde(default)]
+    pub to: Option<f64>,
+    #[serde(default)]
+    pub strength: Option<f64>,
+    #[serde(default)]
+    pub params: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preset {
+    pub name: String,
+    pub label: String,
+    pub description: String,
+    /// A layout (`clipkit layouts`) for every part of the clip; the clip's own when not given.
+    #[serde(default)]
+    pub layout: Option<String>,
+    #[serde(default)]
+    pub captions: Captions,
+    /// What the title is: the caption style's own when not given.
+    #[serde(default)]
+    pub title: Option<Title>,
+    /// A colour look for the whole clip (`clips::LOOKS`).
+    #[serde(default)]
+    pub look: Option<String>,
+    #[serde(default)]
+    pub opening: Option<OpeningChoice>,
+    #[serde(default)]
+    pub ending: PresetEnding,
+    #[serde(default)]
+    pub effects: Vec<EffectTemplate>,
+    /// The music bed that goes with the style; none when not given.
+    #[serde(default)]
+    pub music: Option<PresetMusic>,
+}
+
+/// The bed a preset suggests: a track of the library, or the first shippable track of a family (`slowed-phonk`, `hip-hop`,
+/// `pop-dance`, `piano-strings`, `cinematic`), at a level against the voice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetMusic {
+    #[serde(default)]
+    pub track: Option<String>,
+    #[serde(default)]
+    pub family: Option<String>,
+    /// dB against the voice while it speaks.
+    pub level: f64,
+}
+
+impl PresetMusic {
+    /// The bed for a clip: the named track, or the first shippable track of the family.
+    pub fn bed(&self, library: &crate::music::Library) -> Result<clips::Music> {
+        let track = match (&self.track, &self.family) {
+            (Some(track), _) => track.clone(),
+            (None, Some(family)) => library
+                .shippable()
+                .find(|listed| listed.track.mood == *family)
+                .map(|listed| listed.track.id.clone())
+                .ok_or_else(|| bad(format!("The music library has no track of the family \"{family}\".")))?,
+            (None, None) => return Err(bad("The music of a style needs a track or a family.")),
+        };
+        let mut music = clips::Music::new(track);
+        music.level = self.level;
+        Ok(music)
+    }
+}
+
+/// What a person gives for the one clip: their own handle or logo, a title of their own.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Customise {
+    /// The text of the end card.
+    pub handle: Option<String>,
+    /// The full path of a picture for the end card.
+    pub logo: Option<PathBuf>,
+    /// The text of the title bar, when the clip's hook is not it.
+    pub title: Option<String>,
+    /// The emoji (a sticker's name) at the end of the title bar.
+    pub emoji: Option<String>,
+}
+
+fn unreadable(file: &Path, reason: String) -> anyhow::Error {
+    Problem::new(Code::BadInput, format!("The style preset {} could not be read.", file.display()))
+        .fix("Fix the file, or delete it to use the built-in presets.")
+        .detail(reason)
+        .into()
+}
+
+/// The names of the openings and what they are: the built-in ones, and a person's own in `openings.json` of the presets folder.
+pub fn openings(home: &Path) -> Result<BTreeMap<String, Opening>> {
+    let mut all: BTreeMap<String, Opening> = serde_json::from_str(OPENINGS).expect("the built-in openings read");
+    let file = home.join(PRESETS_FOLDER).join(OPENINGS_FILE);
+    if file.is_file() {
+        let text = std::fs::read_to_string(&file).map_err(|error| unreadable(&file, error.to_string()))?;
+        let own: BTreeMap<String, Opening> = serde_json::from_str(&text).map_err(|error| unreadable(&file, error.to_string()))?;
+        all.extend(own);
+    }
+    Ok(all)
+}
+
+/// The presets there are: the built-in ones in their order, then a person's own (one that has a built-in one's name replaces it).
+pub fn presets(home: &Path) -> Result<Vec<Preset>> {
+    let mut all: Vec<Preset> = BUILT_IN
+        .iter()
+        .map(|text| serde_json::from_str(text).expect("the built-in presets read"))
+        .collect();
+    let folder = home.join(PRESETS_FOLDER);
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&folder)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "json") && path.file_name().is_some_and(|name| name != OPENINGS_FILE))
+        .collect();
+    files.sort();
+    for file in files {
+        let text = std::fs::read_to_string(&file).map_err(|error| unreadable(&file, error.to_string()))?;
+        let own: Preset = serde_json::from_str(&text).map_err(|error| unreadable(&file, error.to_string()))?;
+        match all.iter_mut().find(|known| known.name == own.name) {
+            Some(known) => *known = own,
+            None => all.push(own),
+        }
+    }
+    Ok(all)
+}
+
+/// The preset called `name`.
+pub fn preset(home: &Path, name: &str) -> Result<Preset> {
+    let all = presets(home)?;
+    let names: Vec<&str> = all.iter().map(|preset| preset.name.as_str()).collect();
+    all.iter()
+        .find(|preset| preset.name == name)
+        .cloned()
+        .ok_or_else(|| {
+            Problem::new(Code::BadInput, format!("\"{name}\" is not a style preset."))
+                .fix(format!("Use one of: {}.", names.join(", ")))
+                .into()
+        })
+}
+
+impl Preset {
+    /// What is wrong with the preset: a layout, look, opening or effect that does not exist, a setting that cannot be drawn.
+    pub fn check(&self, openings: &BTreeMap<String, Opening>) -> Result<()> {
+        let wrong = |what: String| bad(format!("The style preset {} is not right: {what}.", self.name));
+        if let Some(layout) = self.layout.as_deref().filter(|name| slot::find(name).is_none()) {
+            return Err(wrong(format!("\"{layout}\" is not a layout")));
+        }
+        if let Some(look) = self.look.as_deref().filter(|name| !clips::LOOKS.contains(name)) {
+            return Err(wrong(format!("\"{look}\" is not a look (the looks are {})", clips::LOOKS.join(", "))));
+        }
+        if let Some(OpeningChoice::Named(name)) = &self.opening {
+            if !openings.contains_key(name) {
+                return Err(wrong(format!("\"{name}\" is not an opening (the openings are {})", openings.keys().cloned().collect::<Vec<_>>().join(", "))));
+            }
+        }
+        for effect in &self.effects {
+            EffectKind::parse(&effect.kind).map_err(|error| wrong(Problem::of(&error).message))?;
+        }
+        if let Some(music) = &self.music {
+            if music.track.is_none() == music.family.is_none() {
+                return Err(wrong("the music names a track or a family, not both and not neither".into()));
+            }
+            if !(-40.0..=6.0).contains(&music.level) {
+                return Err(wrong("the music level must be from -40 to 6 dB".into()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The recipe the preset makes for a clip, with what the person gave. The clip file checks it when it is written.
+pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: &Customise) -> Result<Recipe> {
+    preset.check(openings)?;
+    let opening = match &preset.opening {
+        None => None,
+        Some(OpeningChoice::Named(name)) => openings.get(name).cloned(),
+        Some(OpeningChoice::Written(opening)) => Some(opening.clone()),
+    };
+    let mut title = preset.title.clone();
+    if custom.title.is_some() || custom.emoji.is_some() {
+        match &mut title {
+            Some(Title::Bar { text, emoji, .. }) => {
+                if let Some(own) = &custom.title {
+                    *text = Some(own.clone());
+                }
+                if let Some(own) = &custom.emoji {
+                    *emoji = Some(own.clone());
+                }
+            }
+            _ => return Err(bad(format!("The style {} has no title bar, so there is no title or emoji to change.", preset.name))),
+        }
+    }
+    let given = custom.handle.is_some() || custom.logo.is_some();
+    let card = match &preset.ending.card {
+        None if given => return Err(bad(format!("The style {} has no end card, so there is nowhere to put a handle or a logo.", preset.name))),
+        None => None,
+        Some(card) => {
+            let made = EndCard {
+                seconds: card.seconds,
+                text: custom.handle.clone().or_else(|| card.text.clone()),
+                image: custom.logo.as_ref().map(|path| path.display().to_string()).or_else(|| card.image.clone()),
+                colour: card.colour.clone(),
+                fade_in: card.fade_in,
+            };
+            // A card with nothing on it is a long black tail: only a preset that wants a hard cut to black has one.
+            (made.has_content() || !card.needs_content).then_some(made)
+        }
+    };
+    Ok(Recipe {
+        name: preset.name.clone(),
+        captions: CaptionPlan {
+            mode: preset.captions.mode,
+            words: preset.captions.words,
+            position: preset.captions.position,
+            side: preset.captions.side,
+            offset: preset.captions.offset,
+        },
+        title,
+        opening,
+        ending: Ending {
+            fade_out: preset.ending.fade_out,
+            card,
+        },
+        music: preset.music.as_ref().map(serde_json::to_value).transpose()?,
+    })
+}
+
+/// The effects the preset puts on the clip, as the rules' own (`auto`): its look over the whole clip and its templates.
+fn effects_of(clip: &ClipFile, preset: &Preset) -> Result<Vec<Effect>> {
+    let mut made = Vec::new();
+    if let Some(look) = &preset.look {
+        let (start, end) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+        made.push(Effect::new(EffectKind::Look, start, end).with("name", json!(look)));
+    }
+    for template in &preset.effects {
+        let kind = EffectKind::parse(&template.kind)?;
+        let from = template.from.unwrap_or(0.0);
+        let to = template.to.or_else(|| kind.usual_seconds().map(|seconds| from + seconds)).unwrap_or_else(|| clip.seconds());
+        let (start, end) = crate::effects::to_source(clip, from, to.min(clip.seconds()));
+        let mut effect = Effect::new(kind, start, end);
+        if let Some(strength) = template.strength {
+            effect.strength = strength;
+        }
+        effect.params.extend(template.params.clone());
+        made.push(effect);
+    }
+    for effect in &mut made {
+        effect.source = EffectSource::Auto;
+    }
+    Ok(made)
+}
+
+/// The effects of the clip once the preset is on it: what the rules put there before is replaced, a person's own stay (a look of a person's
+/// is replaced when the preset has one, since a clip has one look).
+fn effects_with(clip: &ClipFile, made: Vec<Effect>) -> Vec<Effect> {
+    let has_look = made.iter().any(|effect| effect.kind == EffectKind::Look);
+    let mut all: Vec<Effect> = clip
+        .effects
+        .iter()
+        .filter(|effect| effect.source != EffectSource::Auto && !(has_look && effect.kind == EffectKind::Look))
+        .cloned()
+        .collect();
+    all.extend(made);
+    all
+}
+
+/// Puts the preset on the clip as one edit: its recipe, caption style, the layout `plan` made (when it has one) and the effects. Says
+/// whether the clip changed (a preset that is on the clip already as it is leaves it alone, with no step).
+pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>) -> Result<bool> {
+    let mut places: Vec<(String, Option<Value>)> = vec![("/recipe".into(), Some(serde_json::to_value(&recipe)?))];
+    if let Some(style) = &preset.captions.style {
+        places.push(("/captions/style".into(), Some(json!(style))));
+    }
+    if let Some(plan) = plan {
+        // What the plan says about a layout replaces what the clip had for it; layouts it did not plan keep their settings.
+        let mut settings = clip.layout_settings.clone();
+        settings.extend(plan.layout_settings);
+        places.push(("/parts".into(), Some(serde_json::to_value(&plan.parts)?)));
+        places.push(("/zooms".into(), Some(serde_json::to_value(&plan.zooms)?)));
+        places.push(("/layout_settings".into(), Some(serde_json::to_value(&settings)?)));
+    }
+    places.push(clip.effects_place(effects_with(clip, effects_of(clip, preset)?))?);
+    // The bed that goes with the style, unless the clip has music of its own.
+    if let (Some(choice), None) = (&preset.music, &clip.music) {
+        let library = crate::music::Library::open(&crate::paths::home())?;
+        places.push(("/music".into(), Some(json!(choice.bed(&library)?))));
+    }
+    let now = serde_json::to_value(&*clip)?;
+    let same = places.iter().all(|(path, value)| now.pointer(path) == value.as_ref());
+    if same {
+        return Ok(false);
+    }
+    clip.edit(places)?;
+    Ok(true)
+}
+
+/// What the layout of every part of the clip is, when `layout` is already the clip's and planned.
+fn laid_out(clip: &ClipFile, layout: &str) -> bool {
+    clip.parts.iter().all(|part| part.layout == layout && part.picked)
+        && clip
+            .layout_settings
+            .get(layout)
+            .is_some_and(|settings| settings.contains_key("placement") && settings.contains_key("safe_zones"))
+}
+
+/// What to do to the clips.
+#[derive(Debug)]
+pub enum Action<'a> {
+    /// Say which preset each clip has.
+    List,
+    Apply { preset: &'a str, custom: &'a Customise },
+}
+
+#[derive(Debug, Default)]
+pub struct Options<'a> {
+    /// Only the clip whose name starts with this.
+    pub clip: Option<&'a str>,
+    /// Leave the usual caption pictures stale (see `effects::Options::lazy_captions`).
+    pub lazy_captions: bool,
+}
+
+/// One clip, after the action.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Done {
+    pub id: String,
+    /// The preset on the clip now.
+    pub preset: Option<String>,
+    pub changed: bool,
+    /// The captions were drawn again, since they depend on the style.
+    pub redrawn: bool,
+}
+
+/// Does what `action` says to the clips of the video in `folder`. `on_done` hears of each clip as it is finished.
+pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, action: &Action, on_done: &mut dyn FnMut(&Done)) -> Result<Vec<Done>> {
+    let files = layouts::run::select_clips(layouts::run::clip_files(folder)?, options.clip)?;
+    let wanted = match action {
+        Action::List => None,
+        Action::Apply { preset: name, custom } => {
+            let chosen = preset(home, name)?;
+            let known = openings(home)?;
+            if let Some(style) = &chosen.captions.style {
+                check_style(home, style)?;
+            }
+            Some((recipe_of(&chosen, &known, custom)?, chosen))
+        }
+    };
+    let fps = captions::fps_of(&manifest.info);
+    let mut done: Vec<(Done, PathBuf, ClipFile)> = Vec::new();
+    let mut stale = Vec::new();
+    for file in &files {
+        let mut clip = clips::load(file)?;
+        let mut changed = false;
+        if let Some((recipe, chosen)) = &wanted {
+            let layout = chosen.layout.as_deref().filter(|layout| !laid_out(&clip, layout));
+            let plan = layout.map(|layout| layouts::run::replan(home, folder, manifest, &clip, layout)).transpose()?;
+            changed = apply(&mut clip, chosen, recipe.clone(), plan)?;
+            if changed {
+                clips::save(file, &clip)?;
+                tracing::info!(clip = clip.id, preset = chosen.name, "style applied");
+            }
+        }
+        // The captions depend on the style, so they are drawn again when what they were drawn from is not this clip: whatever made the difference.
+        let drawn = folder
+            .join(captions::CAPTIONS_FOLDER)
+            .join(&clip.id)
+            .join("list.json")
+            .is_file();
+        if drawn
+            && !options.lazy_captions
+            && wanted.is_some()
+            && !captions::current(folder, &clip, None, Some(fps))
+        {
+            stale.push(file.clone());
+        }
+        done.push((
+            Done {
+                id: clip.id.clone(),
+                preset: clip.recipe.as_ref().map(|recipe| recipe.name.clone()),
+                changed,
+                redrawn: false,
+            },
+            file.clone(),
+            clip,
+        ));
+    }
+    let redrawn = crate::effects::redraw(home, folder, manifest, &stale)?;
+    let mut finished = Vec::new();
+    for (mut report, file, _) in done {
+        report.redrawn = redrawn && stale.contains(&file);
+        on_done(&report);
+        finished.push(report);
+    }
+    Ok(finished)
+}
+
+/// A caption style that is not there is refused, when the styles can be listed.
+fn check_style(home: &Path, style: &str) -> Result<()> {
+    let known = crate::adjust::style_choices(home);
+    if !known.is_empty() && !known.iter().any(|choice| choice.id == style) {
+        let names: Vec<&str> = known.iter().map(|choice| choice.id.as_str()).collect();
+        return Err(Problem::new(Code::BadInput, format!("The caption style \"{style}\" of this preset is not one there is."))
+            .fix(format!("Use one of: {}.", names.join(", ")))
+            .into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clips::tests::made;
+    use crate::clips::{Part, Zoom};
+    use crate::layouts::plan::Report;
+    use crate::process::scratch;
+
+    fn plan(layout: &str) -> Plan {
+        let part = Part {
+            start: 9.88,
+            layout: layout.into(),
+            crop: BTreeMap::from([("picture".to_string(), clips::Rect { x: 0, y: 0, width: 1920, height: 1080 })]),
+            speaker: None,
+            picked: true,
+            faces: Vec::new(),
+            backdrop: None,
+            burned: Vec::new(),
+        };
+        let settings = BTreeMap::from([(
+            layout.to_string(),
+            BTreeMap::from([
+                ("placement".to_string(), json!({"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}})),
+                ("safe_zones".to_string(), json!({"title": {"x": 60, "y": 412, "width": 960, "height": 220}, "captions": {"x": 60, "y": 1287, "width": 960, "height": 300}})),
+            ]),
+        )]);
+        Plan {
+            parts: vec![part],
+            zooms: Vec::<Zoom>::new(),
+            layout_settings: settings,
+            report: Report::default(),
+        }
+    }
+
+    fn built_in(name: &str) -> Preset {
+        preset(Path::new("/no/such/home"), name).unwrap()
+    }
+
+    fn recipe(name: &str, custom: &Customise) -> Result<Recipe> {
+        recipe_of(&built_in(name), &openings(Path::new("/no/such/home"))?, custom)
+    }
+
+    #[test]
+    fn the_three_presets_are_built_in_and_every_layout_look_opening_and_effect_in_them_exists() {
+        let home = Path::new("/no/such/home");
+        let all = presets(home).unwrap();
+        assert_eq!(all.iter().map(|preset| preset.name.as_str()).collect::<Vec<_>>(), ["podcast_punch", "title_bar_podcast", "dark_one_word"]);
+        let known = openings(home).unwrap();
+        for preset in &all {
+            preset.check(&known).unwrap();
+            assert!(!preset.label.is_empty() && !preset.description.is_empty());
+            // Every preset says what music goes with it: a family at a level.
+            let music = preset.music.as_ref().unwrap();
+            assert!(music.family.is_some() && (-40.0..=6.0).contains(&music.level));
+        }
+        // The openings of the study's pages: novxy opens in 1.766 s from a 3% band, ventormen in 0.866 s from 46%, glazemind widens too.
+        assert_eq!((known["novxy"].seconds, known["novxy"].start_height), (1.766, 0.033));
+        assert_eq!((known["ventormen"].seconds, known["ventormen"].start_height), (0.866, 0.46));
+        assert_eq!((known["glazemind"].start_width, known["glazemind"].seconds), (0.45, 1.849));
+        assert!(known.contains_key("scale_up") && known.contains_key("fade_up"));
+    }
+
+    #[test]
+    fn a_persons_own_presets_add_to_the_built_in_ones_or_replace_one_of_the_same_name() {
+        let home = scratch("recipes-home");
+        let folder = home.join(PRESETS_FOLDER);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut own = built_in("podcast_punch");
+        own.captions.words = Some(1);
+        std::fs::write(folder.join("punch.json"), serde_json::to_string(&own).unwrap()).unwrap();
+        own.name = "mine".into();
+        own.opening = Some(OpeningChoice::Named("quick".into()));
+        std::fs::write(folder.join("mine.json"), serde_json::to_string(&own).unwrap()).unwrap();
+        std::fs::write(folder.join("openings.json"), json!({"quick": {"kind": "vertical_open", "seconds": 0.5}}).to_string()).unwrap();
+        let all = presets(&home).unwrap();
+        assert_eq!(all.len(), 4);
+        assert_eq!(preset(&home, "podcast_punch").unwrap().captions.words, Some(1));
+        let known = openings(&home).unwrap();
+        assert_eq!(known["quick"].seconds, 0.5);
+        assert_eq!(recipe_of(&preset(&home, "mine").unwrap(), &known, &Customise::default()).unwrap().opening.unwrap().seconds, 0.5);
+        // A file that does not read is named; a preset that points at nothing is refused.
+        std::fs::write(folder.join("broken.json"), "{").unwrap();
+        assert!(Problem::of(&presets(&home).unwrap_err()).message.contains("broken.json"));
+        std::fs::remove_file(folder.join("broken.json")).unwrap();
+        own.look = Some("sepia".into());
+        assert!(own.check(&known).unwrap_err().to_string().contains("not a look"));
+        own.look = None;
+        own.layout = Some("nope".into());
+        assert!(own.check(&known).unwrap_err().to_string().contains("not a layout"));
+    }
+
+    #[test]
+    fn a_preset_that_does_not_exist_is_a_plain_problem_that_lists_the_ones_there_are() {
+        let problem = Problem::of(&preset(Path::new("/no/such/home"), "podcast").unwrap_err());
+        assert_eq!(problem.code, Code::BadInput);
+        assert!(problem.fix.unwrap().contains("title_bar_podcast"));
+    }
+
+    #[test]
+    fn the_recipe_of_a_preset_takes_the_handle_and_logo_and_leaves_off_a_card_with_nothing_on_it() {
+        let none = recipe("podcast_punch", &Customise::default()).unwrap();
+        assert_eq!(none.ending.card, None, "no handle, no card: not a black tail");
+        assert_eq!(none.captions.mode, Some(CaptionMode::Word));
+        assert_eq!(none.opening.as_ref().unwrap().seconds, 1.766);
+        let with = recipe("podcast_punch", &Customise { handle: Some("@me".into()), ..Customise::default() }).unwrap();
+        let card = with.ending.card.clone().unwrap();
+        assert_eq!((card.text.as_deref(), card.seconds, card.fade_in), (Some("@me"), 1.85, 0.333));
+        let logo = recipe("podcast_punch", &Customise { logo: Some("/a/logo.png".into()), ..Customise::default() }).unwrap();
+        assert_eq!(logo.ending.card.unwrap().image.as_deref(), Some("/a/logo.png"));
+        // A hard cut to black is a card with nothing on it, on purpose.
+        let cut = recipe("dark_one_word", &Customise::default()).unwrap();
+        assert!(cut.ending.card.is_some_and(|card| !card.has_content() && card.fade_in == 0.0));
+        // A title of one's own needs a title bar to go in, and a handle a card.
+        let bar = recipe("title_bar_podcast", &Customise { title: Some("Hello".into()), emoji: Some("fire".into()), ..Customise::default() }).unwrap();
+        assert_eq!(bar.title, Some(Title::Bar { text: Some("Hello".into()), emoji: Some("fire".into()), highlight: None }));
+        assert!(recipe("podcast_punch", &Customise { title: Some("Hello".into()), ..Customise::default() }).is_err());
+        assert!(recipe("dark_one_word", &Customise { handle: Some("@me".into()), ..Customise::default() }).is_ok());
+        let mut no_card = built_in("podcast_punch");
+        no_card.ending.card = None;
+        let known = openings(Path::new("/no/such/home")).unwrap();
+        assert!(recipe_of(&no_card, &known, &Customise { handle: Some("@me".into()), ..Customise::default() }).is_err());
+        // What comes out is what a clip file accepts.
+        assert_eq!(with.captions.words, Some(2));
+        let mut clip = made();
+        clip.recipe = Some(with);
+        assert!(clips::check(&clip).is_ok());
+    }
+
+    fn podcast_punch(clip: &mut ClipFile) -> bool {
+        let chosen = built_in("podcast_punch");
+        let made = recipe("podcast_punch", &Customise { handle: Some("@me".into()), ..Customise::default() }).unwrap();
+        apply(clip, &chosen, made, Some(plan("band_on_black"))).unwrap()
+    }
+
+    #[test]
+    fn applying_a_preset_is_one_edit_with_the_recipe_the_style_the_layout_and_the_look_and_undo_gives_back_the_same_clip() {
+        let mut clip = made();
+        let before = clip.clone();
+        assert!(podcast_punch(&mut clip));
+        assert_eq!(clip.steps.len(), 1, "one edit, so one undo");
+        assert_eq!(clip.recipe.as_ref().unwrap().name, "podcast_punch");
+        assert_eq!(clip.captions.style, "one_word");
+        assert_eq!((clip.parts[0].layout.as_str(), clip.parts[0].picked), ("band_on_black", true));
+        assert!(clip.layout_settings.contains_key("band_on_black") && clip.layout_settings.contains_key("speaker_focus") == before.layout_settings.contains_key("speaker_focus"));
+        let look = clip.effects.iter().find(|effect| effect.kind == EffectKind::Look).unwrap();
+        assert_eq!((look.source, look.text("name")), (EffectSource::Auto, Some("dark")));
+        assert_eq!((look.start, look.end), (9.88, 16.12));
+        // The same preset again changes nothing and adds no step.
+        let applied = clip.clone();
+        assert!(!podcast_punch(&mut clip));
+        assert_eq!(clip, applied);
+        // Undo gives back exactly the clip as it was, in the file too.
+        clip.undo().unwrap();
+        assert_eq!(clip, before);
+        let (folder, file) = (scratch("recipes-undo"), "clip.json");
+        clips::save(&folder.join(file), &before).unwrap();
+        let text = std::fs::read_to_string(folder.join(file)).unwrap();
+        let mut again = clips::load(&folder.join(file)).unwrap();
+        podcast_punch(&mut again);
+        clips::save(&folder.join(file), &again).unwrap();
+        let mut back = clips::load(&folder.join(file)).unwrap();
+        assert!(back.recipe.is_some());
+        back.undo().unwrap();
+        clips::save(&folder.join(file), &back).unwrap();
+        assert_eq!(std::fs::read_to_string(folder.join(file)).unwrap(), text);
+    }
+
+    #[test]
+    fn a_preset_puts_its_music_bed_under_a_clip_with_none_in_the_same_edit_and_leaves_a_persons_own() {
+        let mut clip = made();
+        assert!(podcast_punch(&mut clip));
+        // Podcast Punch: the first shippable slowed/phonk track, at -6 dB; and the slot is kept on the recipe as given.
+        let music = clip.music.clone().unwrap();
+        assert_eq!((music.track.as_str(), music.level), ("slowed-night", -6.0));
+        assert_eq!(clip.recipe.as_ref().unwrap().music, Some(json!({"track": null, "family": "slowed-phonk", "level": -6.0})));
+        let (title_bar, _) = (built_in("title_bar_podcast"), ());
+        assert_eq!(title_bar.music.unwrap().level, -9.0);
+        // A clip that has music already keeps it.
+        let mut own = made();
+        own.set_music(clips::Music::new("/some/song.m4a")).unwrap();
+        podcast_punch(&mut own);
+        assert_eq!(own.music.unwrap().track, "/some/song.m4a");
+        // A family with no track is a plain problem, and a preset that names both or neither is refused.
+        let choice = PresetMusic { track: None, family: Some("polka".into()), level: -6.0 };
+        assert!(choice.bed(&crate::music::Library::default()).is_err());
+        let mut both = built_in("podcast_punch");
+        both.music = Some(PresetMusic { track: Some("a".into()), family: Some("b".into()), level: -6.0 });
+        assert!(both.check(&openings(Path::new("/no/such/home")).unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_preset_replaces_what_the_rules_put_on_the_clip_and_keeps_what_a_person_did() {
+        let mut clip = made();
+        clip.add_effect(Effect::new(EffectKind::Zoom, 10.0, 10.5)).unwrap();
+        let mut auto = Effect::new(EffectKind::Flash, 11.0, 11.3);
+        auto.source = EffectSource::Auto;
+        clip.add_effect(auto).unwrap();
+        clip.add_effect(Effect::new(EffectKind::Look, 9.88, 16.12).with("name", json!("warm"))).unwrap();
+        podcast_punch(&mut clip);
+        let kinds: Vec<EffectKind> = clip.effects.iter().map(|effect| effect.kind).collect();
+        assert_eq!(kinds.iter().filter(|kind| **kind == EffectKind::Zoom).count(), 1, "the person's zoom stays");
+        assert!(!kinds.contains(&EffectKind::Flash), "the rules' flash is replaced");
+        let looks: Vec<&str> = clip.effects.iter().filter(|effect| effect.kind == EffectKind::Look).filter_map(|effect| effect.text("name")).collect();
+        assert_eq!(looks, ["dark"], "a clip has one look");
+    }
+
+    #[test]
+    fn effects_a_preset_lists_are_the_rules_own_and_come_from_clip_seconds() {
+        let mut chosen = built_in("podcast_punch");
+        chosen.look = None;
+        chosen.effects = vec![
+            EffectTemplate { kind: "flash".into(), from: Some(1.0), to: None, strength: Some(0.8), params: BTreeMap::from([("mode".to_string(), json!("cut"))]) },
+            EffectTemplate { kind: "progress_bar".into(), from: None, to: None, strength: None, params: BTreeMap::new() },
+        ];
+        let mut clip = made();
+        let made_recipe = recipe_of(&chosen, &openings(Path::new("/x")).unwrap(), &Customise::default()).unwrap();
+        apply(&mut clip, &chosen, made_recipe, None).unwrap();
+        let flash = clip.effects.iter().find(|effect| effect.kind == EffectKind::Flash).unwrap();
+        // One second into the clip: 0.54 s of the first kept part, then 0.46 s into the second, which starts at 10.88.
+        assert!((flash.start - 11.34).abs() < 1e-6, "{flash:?}");
+        assert_eq!((flash.strength, flash.source, flash.text("mode")), (0.8, EffectSource::Auto, Some("cut")));
+        let bar = clip.effects.iter().find(|effect| effect.kind == EffectKind::ProgressBar).unwrap();
+        assert_eq!((bar.start, bar.end), (9.88, 16.12));
+        assert_eq!(clip.parts.len(), made().parts.len(), "no plan, so the layout is left as it was");
+    }
+
+    #[test]
+    fn the_rules_of_a_recipe_are_checked_when_the_clip_is_written() {
+        let mut clip = made();
+        let mut bad = recipe("podcast_punch", &Customise::default()).unwrap();
+        bad.captions.words = Some(99);
+        let error = clip.edit(vec![("/recipe".into(), Some(serde_json::to_value(&bad).unwrap()))]).unwrap_err();
+        assert!(Problem::of(&error).message.contains("caption words"), "{error}");
+        assert_eq!(clip, made());
+    }
+}

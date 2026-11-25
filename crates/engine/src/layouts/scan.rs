@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use super::backdrop;
 use super::blend::{Blend, Blender, Prepared};
 use super::cuts::{self, THUMB_HEIGHT, THUMB_LEN, THUMB_WIDTH};
 use super::faces::{Detection, Faces};
@@ -30,7 +31,7 @@ use crate::process::stream_chunks;
 /// The folder of a video's work folder that holds the saved scans.
 pub const SCANS_FOLDER: &str = "layout-scans";
 /// Goes up when the scan changes in a way that makes saved ones stale.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// How long a scan of one clip may take.
 pub(super) const SCAN_TIME: Duration = Duration::from_secs(1800);
 /// The grid a mouth is compared on.
@@ -71,6 +72,23 @@ impl Face {
 pub struct Sample {
     pub t: f64,
     pub faces: Vec<Face>,
+    /// The colours of the look's picture, in a coarse grid ([`super::backdrop::tone_of`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tone: String,
+    /// The lines of text burned into the picture at this look, in pixels of the video; `None` at a look that was not read for text
+    /// (it is read about once a second, and only where Vision can do it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texts: Option<Vec<TextBox>>,
+}
+
+/// A line of text that is part of the picture (a show's own captions, a countdown, a pop-up), in pixels of the video.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TextBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub words: u32,
 }
 
 /// What a saved scan was made from; it is used again only when this is the same.
@@ -352,6 +370,7 @@ fn look_for_faces(
     } else {
         usize::MAX
     };
+    let text_every = rules.face_fps.round().max(1.0) as usize;
     let mut samples: Vec<Sample> = Vec::new();
     let mut before: Vec<Seen> = Vec::new();
     // The faces the expression networks are to read, until there are enough to read together: the look, the face of it, the crop.
@@ -412,7 +431,29 @@ fn look_for_faces(
                     ..face
                 });
             }
-            samples.push(Sample { t: 0.0, faces });
+            // Text burned into the picture is read about once a second.
+            let texts = look_number
+                .is_multiple_of(text_every)
+                .then(|| faces_of.texts(&picture))
+                .flatten()
+                .map(|found| {
+                    found
+                        .into_iter()
+                        .map(|line| TextBox {
+                            x: line.x * to_source as f32,
+                            y: line.y * to_source as f32,
+                            width: line.width * to_source as f32,
+                            height: line.height * to_source as f32,
+                            words: line.words as u32,
+                        })
+                        .collect()
+                });
+            samples.push(Sample {
+                t: 0.0,
+                faces,
+                tone: backdrop::tone_of(&picture),
+                texts,
+            });
             before = seen;
             if asked.len() >= EXPRESSION_BATCH {
                 read_expressions(&mut samples, &mut asked, faces_of);

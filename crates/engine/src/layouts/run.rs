@@ -349,6 +349,41 @@ fn plan_clip(
     })
 }
 
+/// The plan of the clip with `layout` for all of it, as a person's pick: made from the clip's saved scan (and scanned now when it has none),
+/// and not written anywhere, so that the caller can record it as one edit that can be undone.
+pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &ClipFile, layout: &str) -> Result<plan::Plan> {
+    check_layout(&Options {
+        content_type: "podcast",
+        layout: Some(layout),
+        quality: 1080,
+    })?;
+    let settings = Settings::load(home)?;
+    let mut picked = clip.clone();
+    picked.parts = vec![clips::Part {
+        start: clip.kept[0].start,
+        layout: layout.to_string(),
+        crop: std::collections::BTreeMap::new(),
+        speaker: None,
+        picked: true,
+        faces: Vec::new(),
+        backdrop: None,
+        burned: Vec::new(),
+    }];
+    let mut faces = Faces::new(settings.scan.face_finder);
+    let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
+    Ok(plan::plan(
+        &picked,
+        &Inputs {
+            scan: &scan,
+            settings: &settings,
+            content_type: "podcast",
+            camera: None,
+            layout: Some(layout),
+            wants_camera: false,
+        },
+    ))
+}
+
 /// The stretch of the video a clip's scan reads: the clip and a margin, kept inside the video.
 fn scan_window(clip: &ClipFile, manifest: &intake::Manifest, settings: &Settings) -> (f64, f64) {
     scan::window(window(clip), manifest.info.duration, settings)

@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { toProblem } from "../lib/problem";
-import type { Bridge, EngineEvent, Screen } from "./types";
+import type { Bridge, ChatMessage, EngineEvent, Screen } from "./types";
 
 /** One request to the engine. Whatever goes wrong comes back as a Problem. */
 async function ask<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -73,4 +73,16 @@ export const tauriBridge: Bridge = {
   },
   onEvent: (listener) => listen<EngineEvent>("engine", (message) => listener(message.payload)),
   onNavigate: (listener) => listen<Screen>("navigate", (message) => listener(message.payload)),
+  chatStatus: () => ask("chat_status"),
+  chatModels: () => ask("chat_models"),
+  chatOpen: (key, clip) => ask("chat_open", { key, clip }),
+  chatClose: (key, clip) => ask("chat_close", { key, clip }),
+  chatSend: (key, clip, text) => ask("chat_send", { key, clip, text }),
+  chatStop: (key, clip) => ask("chat_stop", { key, clip }),
+  chatUndo: (key, clip) => ask("chat_undo", { key, clip }),
+  chatRedo: (key, clip) => ask("chat_redo", { key, clip }),
+  chatApplyToAll: (key, clip, turn) => ask("chat_apply_to_all", { key, clip, turn }),
+  chatUndoOnAll: (key, clip, turn) => ask("chat_undo_on_all", { key, clip, turn }),
+  chatSetModel: (model) => ask("chat_set_model", { model }),
+  onChat: (listener) => listen<ChatMessage>("chat", (message) => listener(message.payload)),
 };

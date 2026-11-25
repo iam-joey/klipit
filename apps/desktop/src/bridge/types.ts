@@ -38,6 +38,8 @@ export interface Settings {
   sounds_volume: number;
   /** For new videos: "show" (as said) until the person chooses otherwise. */
   swears: SwearMode;
+  /** The model the chat editor runs on, by full id (`chatModels()`); null is Sonnet. */
+  chat_model: string | null;
 }
 
 export interface SpeechSource {
@@ -399,6 +401,10 @@ export interface Card {
   doubtful_words: number;
   /** Set when the clip is shorter than the minimum after cleanup. */
   length_note: string | null;
+  /** What the first sentence is: "question", "quote", "command", "bold_claim", "open_loop", "story", "number" or "other". Absent for clips made before it was recorded. */
+  hook_type?: string | null;
+  /** Who would send the clip to whom, and why. Absent for clips made before it was recorded. */
+  share_reason?: string | null;
   /** A playable preview file (shown with `assetUrl`), null until it has been rendered. */
   preview: string | null;
   /** Changes whenever the preview is rendered again: add it to the address (`?v=`) so a cached copy is not played. */
@@ -468,6 +474,93 @@ export interface RestyleOptions {
   /** The clip files keep the words as said, so this can be changed back. */
   swears?: SwearMode;
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The chat editor: one conversation per clip, run by the person's own Claude Code (src-tauri/src/chat.rs, crates/engine/src/chat).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Whether a chat can be started: Claude Code installed, new enough and signed in. */
+export interface ChatAvailability {
+  state: "ready" | "not_installed" | "not_signed_in" | "too_old";
+  version: string | null;
+  problem: Problem | null;
+}
+
+export interface ChatModel {
+  id: string;
+  label: string;
+  note: string;
+}
+
+/** One thing the model did, as a friendly line ("Added zoom at 0:12"). `ok` is false for a call that did not work. */
+export interface ChatChip {
+  icon: string;
+  text: string;
+  ok: boolean;
+}
+
+/** A clip a change was also made on ("apply to all clips"). */
+export interface ChatSpread {
+  clip: string;
+  turn: number;
+  ok: boolean;
+  problem: string | null;
+}
+
+/** One turn of a conversation, as it is kept on the disk. */
+export interface ChatTurn {
+  n: number;
+  at: number;
+  /** What the person said; "/undo" and "/redo" for the buttons. */
+  user: string;
+  assistant: string;
+  chips: ChatChip[];
+  /** What the turn changed in the clip; null when it changed nothing. */
+  edits: { turn: number; steps: number; notes: string[] } | null;
+  preview: string | null;
+  /** Done by a button, with no model: an undo, a redo, or a change applied from another clip. */
+  direct: boolean;
+  /** Turned away before the model was asked: it was not about editing the clip. */
+  blocked: boolean;
+  stopped: boolean;
+  export_asked: boolean;
+  spread: ChatSpread[];
+  error: string | null;
+  /** Whether the change can be made on the other clips too (a look, a caption style, a layout). */
+  carries: boolean;
+}
+
+export interface ChatView {
+  key: string;
+  clip: string;
+  /** The clip's hook title. */
+  title: string;
+  model: string;
+  models: ChatModel[];
+  turns: ChatTurn[];
+  can_undo: boolean;
+  can_redo: boolean;
+  /** The newest preview made for the clip as it is now, when there is one (shown with `assetUrl`). */
+  preview: string | null;
+  /** How many other clips the video has. */
+  others: number;
+  busy: boolean;
+}
+
+/** What the engine says while a turn runs (crates/engine/src/chat/driver.rs `Event`). */
+export type ChatEvent =
+  | { type: "text"; delta: string }
+  | { type: "activity"; text: string }
+  | { type: "chip"; chip: ChatChip }
+  | { type: "note"; text: string }
+  | { type: "preview"; file: string; rev: number; took_ms: number }
+  | { type: "export_asked" };
+
+export type ChatMessage =
+  | { type: "started"; key: string; clip: string; turn: number }
+  | { type: "event"; key: string; clip: string; turn: number; event: ChatEvent }
+  | { type: "done"; key: string; clip: string; turn: ChatTurn; can_undo: boolean; can_redo: boolean }
+  | { type: "failed"; key: string; clip: string; problem: Problem };
 
 export type LogLevel = "error" | "warn" | "info" | "debug";
 /** What a window log line is about: an uncaught error, an unhandled promise rejection, the React error boundary, or a pressed button. */
@@ -553,4 +646,26 @@ export interface Bridge {
   installUpdate(): Promise<void>;
   /** A menu item asked for a screen. */
   onNavigate(listener: (screen: Screen) => void): Promise<() => void>;
+
+  /** Whether Claude Code is installed, new enough and signed in: asked when a chat is opened. */
+  chatStatus(): Promise<ChatAvailability>;
+  /** The models the chat can run on. */
+  chatModels(): Promise<ChatModel[]>;
+  /** Opens the chat of a clip (closing any other) with what was said before. No program runs until the first message. */
+  chatOpen(key: string, clip: string): Promise<ChatView>;
+  /** Closes the chat: its Claude Code program ends; the history stays. */
+  chatClose(key: string, clip: string): Promise<void>;
+  /** Says something. Returns at once; the answer comes as `onChat` messages. */
+  chatSend(key: string, clip: string, text: string): Promise<void>;
+  /** Stops the turn that is running. What it already changed stays and can be undone. */
+  chatStop(key: string, clip: string): Promise<void>;
+  /** Takes back the last change, with no model. The answer comes as `onChat` messages. */
+  chatUndo(key: string, clip: string): Promise<void>;
+  chatRedo(key: string, clip: string): Promise<void>;
+  /** Makes the change of one turn on the video's other clips too. */
+  chatApplyToAll(key: string, clip: string, turn: number): Promise<void>;
+  chatUndoOnAll(key: string, clip: string, turn: number): Promise<void>;
+  /** Chooses the model the chat runs on, from the next message. */
+  chatSetModel(model: string): Promise<Settings>;
+  onChat(listener: (message: ChatMessage) => void): Promise<() => void>;
 }

@@ -170,6 +170,28 @@ impl Session {
         }
     }
 
+    /// A session on `clip` that has the steps in `undone` waiting to be made again (a chat that is opened again after a restart
+    /// keeps them in its own file: they are not in the clip file).
+    pub fn resume(clip: ClipFile, undone: Vec<Step>) -> Self {
+        Self { clip, undone }
+    }
+
+    /// What was undone and can be made again, oldest undo first.
+    pub fn undone(&self) -> &[Step] {
+        &self.undone
+    }
+
+    /// Runs `change` on the clip, which makes edits through the clip's own methods (`add_effect`, `cut_range`...). Those that
+    /// make an edit leave nothing to redo, as [`Session::edit`] does.
+    pub fn change<T>(&mut self, change: impl FnOnce(&mut ClipFile) -> Result<T>) -> Result<T> {
+        let steps = self.clip.steps.len();
+        let made = change(&mut self.clip)?;
+        if self.clip.steps.len() != steps {
+            self.undone.clear();
+        }
+        Ok(made)
+    }
+
     /// A new change: it can no longer be followed by what was undone before it.
     pub fn edit(&mut self, places: Vec<(String, Option<Value>)>) -> Result<()> {
         self.clip.edit(places)?;

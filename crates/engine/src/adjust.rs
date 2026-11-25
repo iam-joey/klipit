@@ -177,6 +177,9 @@ fn forget_layout(clip: &mut ClipFile) {
         crop: BTreeMap::new(),
         speaker: None,
         picked: false,
+        faces: Vec::new(),
+        backdrop: None,
+        burned: Vec::new(),
     }];
 }
 

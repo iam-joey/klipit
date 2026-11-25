@@ -66,6 +66,16 @@ pub enum Kind {
     DeadAir,
 }
 
+/// The kinds, as they are written in the moments file.
+pub const KINDS: [&str; 6] = [
+    "speaker",
+    "expression",
+    "laugh",
+    "loud",
+    "emphasis",
+    "dead_air",
+];
+
 /// The face a moment is about.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FaceRef {
@@ -689,6 +699,8 @@ mod tests {
                 Sample {
                     t,
                     faces: vec![face],
+                    tone: String::new(),
+                    texts: None,
                 }
             })
             .collect();

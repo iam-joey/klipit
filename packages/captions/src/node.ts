@@ -9,6 +9,7 @@ import { createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas';
 import { CANVAS, readClipFile, type ClipFile } from './clipfile.ts';
 import { Problem } from './problem.ts';
 import { missingSticker, stickerNames, type StickerIndex, type Stickers } from './effects.ts';
+import { drawEndCard, endCardText } from './endcard.ts';
 import { createScene, type SceneOptions } from './scene.ts';
 import { parseStyle, StyleSet } from './styles.ts';
 
@@ -94,9 +95,12 @@ export interface Rendered {
   /** Pictures with text in them (the transparent one is not counted). */
   images: number;
   frames: Frame[];
+  /** The picture of the end card's text, when the clip has one (laid over black after the last line). */
+  endcard?: string;
 }
 
 const BLANK = 'blank.png';
+const END_CARD = 'endcard.png';
 /** How many images are being encoded and written at once: encoding is the slow part and runs off the main thread. */
 const IN_FLIGHT = 8;
 
@@ -140,7 +144,12 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
     frames.push({ start, end: Math.min(end, scene.duration), file });
   }
   await Promise.all(writing);
-  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width, height, fps: scene.fps, duration: scene.duration, images, frames };
+  const endcard = endCardText(clip) === null ? undefined : END_CARD;
+  if (endcard) {
+    drawEndCard(ctx, clip, scene.style);
+    await writeFile(join(folder, endcard), await canvas.encode('png', { compressionLevel: 1 }));
+  }
+  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width, height, fps: scene.fps, duration: scene.duration, images, frames, ...(endcard ? { endcard } : {}) };
   writeFileSync(join(folder, 'list.json'), JSON.stringify(rendered, null, 1) + '\n');
   return rendered;
 }

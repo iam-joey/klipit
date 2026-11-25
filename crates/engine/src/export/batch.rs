@@ -314,6 +314,22 @@ fn fingerprint(
     if !clip.effects.is_empty() {
         whole["effects"] = json!(clip.effects);
     }
+    // Likewise for music: the settings and the track's file, so that a changed bed or a replaced file is rendered again.
+    if let Some(music) = &clip.music {
+        let file =
+            crate::music::Library::open(run.home).and_then(|library| library.file(&music.track))?;
+        whole["music"] = json!([music, file_stamp(&file)]);
+    }
+    // The same for a style preset's recipe (the opening, the end card and what the layout needs of it); a logo is told apart by its size and time.
+    if let Some(recipe) = &clip.recipe {
+        whole["recipe"] = json!(recipe);
+        if let Some(name) = &list.endcard {
+            whole["endcard"] = json!(file_stamp(&captions.join(name)));
+        }
+        if let Some(image) = recipe.ending.card.as_ref().and_then(|card| card.image.as_ref()) {
+            whole["logo"] = json!(file_stamp(Path::new(image)));
+        }
+    }
     Ok(format!("{:016x}", fnv1a(whole.to_string().as_bytes())))
 }
 
@@ -807,6 +823,9 @@ mod tests {
             .into(),
             speaker: None,
             picked: false,
+            faces: Vec::new(),
+            backdrop: None,
+            burned: Vec::new(),
         };
         clip.parts = vec![part(10.003, 100), part(13.0, 1100)];
         let zone = json!({"x": 60, "y": 1400, "width": 960, "height": 300});

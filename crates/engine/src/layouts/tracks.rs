@@ -251,6 +251,8 @@ mod tests {
                 Sample {
                     t: 1.0 + index as f64 * 0.2,
                     faces,
+                    tone: String::new(),
+                    texts: None,
                 }
             })
             .collect();
@@ -272,6 +274,8 @@ mod tests {
             .map(|index| Sample {
                 t: index as f64 * 0.2,
                 faces: vec![face(if index == 7 { 1000.0 } else { 700.0 }, 200.0, None)],
+                tone: String::new(),
+                texts: None,
             })
             .collect();
         let found = people(&scan(samples), 0.0, 3.0, &rules());
@@ -296,6 +300,8 @@ mod tests {
             .map(|index| Sample {
                 t: index as f64 * 0.2,
                 faces: vec![face(600.0 + index as f32 * 2.0, 200.0, None)],
+                tone: String::new(),
+                texts: None,
             })
             .collect();
         let found = people(&scan(samples), 0.0, 2.0, &rules());

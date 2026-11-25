@@ -33,6 +33,7 @@ cargo build --release
 ./target/release/clipkit captions <link or file>     # caption pictures and times for each clip (after layouts)
 ./target/release/clipkit sounds <link or file>       # plan each clip's sound effects (after clips); --mix <folder> writes tracks to listen to
 ./target/release/clipkit effects <link, file or video folder> <clip> add zoom 12.3 13.1   # effects on a clip (after clips; off until added): zoom push_in shake flash whip emphasis sticker progress_bar look; also cut, list, remove, undo, apply <file.json>
+./target/release/clipkit music <link, file or video folder> <clip> set slowed-night --level -6   # a music bed under the voice (off until set): ducked by the voice, ends on the music; also clear, list, beats <track>; any sound file works as the track
 ./target/release/clipkit export <link or file>       # the finished MP4 of each clip, best first (after captions); --mode preview|final, --size 720|1080|2160, --out <folder>
 ./target/release/clipkit make <link or file>         # everything above in order, from a link to finished clips; carries on from where it stopped
 ./target/release/clipkit keys set deepgram           # save your own cloud speech key
@@ -159,6 +160,19 @@ overlay, each on only for its own stretch, in the same single ffmpeg pass (`expo
 in `export/settings.json`). Emphasis (a word pops and takes a colour) and stickers (Twemoji pictures, CC BY 4.0, in
 `packages/captions/stickers`, see its `NOTICE`) are drawn by the captions library from the same list. A sound hook (`sfx`
 setting, a name from the sound library) plays with the effect through the sound mix whether or not the clip's sounds are on.
+
+**Styles (recipes).** `clipkit style <video folder> <clip|all> apply podcast_punch|title_bar_podcast|dark_one_word [--handle @you] [--logo /path.png]
+[--title "text"] [--emoji skull]` puts a whole look from the reel study (`research/`) on a clip in one edit (`recipes/`), and `list` shows the
+presets. A preset is a data file (`recipes/presets/*.json`; your own in `style-presets/` of the Clipkit home folder add presets or replace those of the
+same name, and `style-presets/openings.json` adds openings) that sets the layout (`band_on_black` is the letterbox on black, the new
+`full_frame_on_dark` is the clip over a darkened copy of itself), the caption style, mode and place, the title (the caption style's, none, or a bar
+for the whole clip), a colour look (`dark` is new), an opening (`novxy`, `ventormen` and `glazemind` vertical opens, `scale_up`, `fade_up`), a fade out
+and an end card (a handle drawn by the captions library, or a logo file; 1 to 2.4 s on black, cutting in at once with its content fading in; a hard cut
+to black is a card with nothing on it), effects (the rules' own, `source: auto`) and a `music` slot that nothing reads yet. What the clip keeps of it is
+`recipe` on the clip file (`clips/recipe.rs`): the captions library reads its caption mode (`word`: one to three words that swap with each spoken word,
+no pop), place (`middle`, `top`, `bottom`, `beside` the face) and title bar; the export (`export/reveal.rs`) reads the opening and the ending. A clip with no
+recipe is drawn and rendered exactly as it was. Applying is one step on the clip file, so `clipkit effects <video> <clip> undo` takes it back. A hard
+one-frame white cut is `add flash 5 --set mode=cut` (`frames=2` for two).
 
 **Export sizes.** `--size 720` (720 x 1280), `--size 1080` (1080 x 1920, the default) or `--size 2160` (2160 x 3840, "4K"), on
 `export` and `make`. A video offers only the sizes its picture can fill, judged by the shorter side of its picture with a

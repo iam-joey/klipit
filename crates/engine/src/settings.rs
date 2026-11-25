@@ -28,6 +28,8 @@ pub struct Settings {
     /// The model chosen on each thinking provider, by provider id (see `model::chosen`). Nothing chosen for Claude Code
     /// is Sonnet; nothing chosen for Codex is Codex's own; a service set up by hand can name its model here too.
     pub thinking_models: BTreeMap<String, String>,
+    /// The model the chat editor uses, by full id (see `chat::driver::CHAT_MODELS`). `None` is Sonnet.
+    pub chat_model: Option<String>,
     /// Where finished videos go. `None` is `~/Movies/<the product's folder name>`.
     pub export_folder: Option<PathBuf>,
     /// Sound effects on the clips: off until the person turns them on.
@@ -45,6 +47,7 @@ impl Default for Settings {
             speech_model: None,
             thinking_model: None,
             thinking_models: BTreeMap::new(),
+            chat_model: None,
             export_folder: None,
             sounds_on: false,
             sounds_volume: 1.0,
@@ -60,7 +63,24 @@ impl Settings {
         for (provider, model) in &mut self.thinking_models {
             *model = crate::model::normalize(provider, model).to_string();
         }
+        self.chat_model = self
+            .chat_model
+            .map(|model| crate::model::normalize("claude", &model).to_string());
         self
+    }
+
+    /// The model the chat editor runs on: the one chosen, when it is one the chat offers, else Sonnet.
+    pub fn chat_model(&self) -> String {
+        self.chat_model
+            .as_deref()
+            .map(|model| crate::model::normalize("claude", model))
+            .filter(|model| {
+                crate::chat::driver::CHAT_MODELS
+                    .iter()
+                    .any(|(id, _, _)| id == model)
+            })
+            .unwrap_or(crate::chat::driver::DEFAULT_MODEL)
+            .to_string()
     }
 
     /// The folder videos go in.
@@ -88,6 +108,20 @@ impl Settings {
                     format!("\"{model}\" is not a model {provider} offers."),
                 )
                 .fix("Pick one from the list in Settings.")
+                .into());
+            }
+        }
+        if let Some(model) = &self.chat_model {
+            let model = crate::model::normalize("claude", model);
+            if !crate::chat::driver::CHAT_MODELS
+                .iter()
+                .any(|(id, _, _)| *id == model)
+            {
+                return Err(Problem::new(
+                    Code::BadInput,
+                    format!("\"{model}\" is not a model the chat editor offers."),
+                )
+                .fix("Pick Sonnet or Haiku in Settings.")
                 .into());
             }
         }
@@ -244,6 +278,27 @@ mod tests {
                 save(&ok).unwrap();
                 assert_eq!(load(), ok);
             }
+        });
+    }
+
+    #[test]
+    fn the_chat_editor_runs_on_sonnet_unless_the_person_picks_haiku() {
+        in_home("settings-chat-model", || {
+            assert_eq!(load().chat_model(), "claude-sonnet-5-5");
+            let haiku = Settings {
+                chat_model: Some("haiku".into()),
+                ..Default::default()
+            };
+            save(&haiku).unwrap();
+            assert_eq!(load().chat_model, Some("claude-haiku-5-5".into()));
+            assert_eq!(load().chat_model(), "claude-haiku-5-5");
+            // Not one of the two the chat offers (the strongest ones would use the plan fastest).
+            let opus = Settings {
+                chat_model: Some("claude-opus-5-5".into()),
+                ..Default::default()
+            };
+            assert_eq!(Problem::of(&save(&opus).unwrap_err()).code, Code::BadInput);
+            assert_eq!(opus.chat_model(), "claude-sonnet-5-5");
         });
     }
 

@@ -209,6 +209,9 @@ fn extras_fault(clip: &ClipFile) -> Option<String> {
     {
         return Some(format!("an effect is not right: {reason}"));
     }
+    if let Some(reason) = clip.recipe.as_ref().and_then(super::Recipe::fault) {
+        return Some(format!("its style settings are not right: {reason}"));
+    }
     if clip
         .sounds
         .cues
@@ -220,6 +223,9 @@ fn extras_fault(clip: &ClipFile) -> Option<String> {
     let loud = |volume: f64| volume.is_finite() && volume >= 0.0;
     if !loud(clip.sounds.volume) || clip.sounds.cues.iter().any(|cue| !loud(cue.volume)) {
         return Some("a sound volume is not a number from zero up".into());
+    }
+    if let Some(reason) = clip.music.as_ref().and_then(super::Music::fault) {
+        return Some(reason);
     }
     let card = clip.scorecard.as_ref()?;
     if card.punchlines.iter().any(|punchline| {

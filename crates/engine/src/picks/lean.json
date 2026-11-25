@@ -1,0 +1,13 @@
+{
+  "podcast": {
+    "hook_type": { "quote": 0.4, "question": 0.2, "command": 0.1, "bold_claim": -0.1, "story": -0.3, "number": -0.4 },
+    "early_energy": 0.6,
+    "late_peak": -0.3,
+    "late_from": 0.85,
+    "dangling_end": -0.5,
+    "sweet_from": 30,
+    "sweet_to": 45,
+    "sweet_bonus": 0.2
+  },
+  "gaming": {}
+}

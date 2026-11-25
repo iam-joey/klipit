@@ -47,7 +47,7 @@ use crate::layouts::scan::part_for;
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::process::run;
-use crate::sounds::{self, mix_for_export, mix_voice, source_audio, Library};
+use crate::sounds::{self, mix_for_look, mix_voice, source_audio, Library, Quick};
 use pieces::{Lengths, PictureHashes};
 
 /// The folder of a video's work folder that holds the quick looks: one folder for each clip, with its pieces, its sound and `draft.mp4`.
@@ -209,6 +209,18 @@ pub fn render(
         )
         .into());
     };
+    render_file(home, folder, manifest, file, options, cancel)
+}
+
+/// The same for the clip file `file` (one of the video's, as the chat editor has it open).
+pub fn render_file(
+    home: &Path,
+    folder: &Path,
+    manifest: &Manifest,
+    file: &Path,
+    options: &Options,
+    cancel: &Cancel,
+) -> Result<Preview> {
     let clip = &clips::load(file)?;
     let started = Instant::now();
     let settings = Settings::load(home)?;
@@ -220,7 +232,7 @@ pub fn render(
     let picture = picture_of(&found.file, found.source_start)?;
     let fps = picture.fps_value();
     let spans = frame_spans(clip, &picture);
-    let frames = total_frames(&spans);
+    let frames = total_frames(&spans) + plan::recipe_frames(clip, fps).card;
     if frames == 0 {
         return Err(
             Problem::new(Code::BadFile, "The clip has nothing left in it.")
@@ -236,7 +248,8 @@ pub fn render(
     let mut timings = Timings::default();
     let (sound, captions_dir, redrawn, list) = std::thread::scope(|scope| -> Result<_> {
         // The sound does not wait for the pictures: its fingerprint does not include them.
-        let sound = scope.spawn(|| sound_for(home, folder, manifest, clip, &picture, &work));
+        let sound =
+            scope.spawn(|| sound_for(home, &source_audio(folder, manifest), clip, &picture, &work));
         let began = Instant::now();
         let (captions_dir, redrawn) = ensure_captions(home, folder, file, clip, size, fps_whole)?;
         if redrawn {
@@ -332,7 +345,8 @@ struct Job {
 /// from that. A change that only touches the second makes the second again, and the base is as it was.
 struct Piece {
     window: Window,
-    base: Job,
+    /// The picture of the piece; none for the end card, which is not cut from the source.
+    base: Option<Job>,
     piece: Job,
 }
 
@@ -377,7 +391,25 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
         file_stamp(&picture.file),
         picture.source_start.to_bits()
     );
-    pieces::split(&frame_spans(clip, picture), lengths, material.keyframes)
+    let spans = frame_spans(clip, picture);
+    let clip_frames = total_frames(&spans);
+    let held = plan::recipe_frames(clip, fps);
+    // The opening and the fade to black are drawn on the pieces at the ends of the clip, which must hold all of each; the end card is a
+    // piece of its own.
+    let mut windows = pieces::hold_end(
+        pieces::hold_start(
+            pieces::split(&spans, lengths, material.keyframes),
+            held.opening,
+        ),
+        held.closing,
+    );
+    if held.card > 0 {
+        windows.push(Window {
+            from: clip_frames,
+            to: clip_frames + held.card,
+        });
+    }
+    windows
         .into_iter()
         .map(|window| {
             let wanted = |stage, base| plan::Wanted {
@@ -394,6 +426,25 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
                 size,
                 encoders,
             };
+            if window.from >= clip_frames {
+                let job = plan::build(&wanted(Stage::Whole, None), settings)?;
+                let key = pieces::key(
+                    VERSION,
+                    &job.args,
+                    &card_picture(clip, captions, list),
+                    "card",
+                );
+                return Ok(Piece {
+                    window,
+                    base: None,
+                    piece: Job {
+                        file: material.work.join(format!("{key}.mp4")),
+                        key,
+                        args: job.args,
+                        listing: None,
+                    },
+                });
+            }
             let made = plan::build(&wanted(Stage::Base, None), settings)?;
             let base_key = pieces::key(VERSION, &made.args, "", &files);
             let job = plan::build(&wanted(Stage::Finish, Some(Path::new(BASE))), settings)?;
@@ -401,12 +452,12 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
             let key = pieces::key(VERSION, &job.args, &hashes.runs(&shown, fps), &base_key);
             Ok(Piece {
                 window,
-                base: Job {
+                base: Some(Job {
                     file: material.work.join(format!("{base_key}.base.mp4")),
                     key: base_key,
                     args: made.args,
                     listing: None,
-                },
+                }),
                 piece: Job {
                     file: material.work.join(format!("{key}.mp4")),
                     key,
@@ -416,6 +467,19 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
             })
         })
         .collect()
+}
+
+/// What the picture on the end card holds, for the name of its piece: the text the captions drew, or the logo.
+fn card_picture(clip: &ClipFile, captions: &Path, list: &CaptionList) -> String {
+    let image = clip
+        .recipe
+        .as_ref()
+        .and_then(|recipe| recipe.ending.card.as_ref())
+        .and_then(|card| card.image.as_ref().map(PathBuf::from))
+        .or_else(|| list.endcard.as_ref().map(|name| captions.join(name)));
+    image
+        .and_then(|path| std::fs::read(path).ok())
+        .map_or_else(String::new, |bytes| format!("{:016x}", fnv1a(&bytes)))
 }
 
 /// What making the look came to.
@@ -444,7 +508,9 @@ fn make_look(material: &Material, cancel: &Cancel) -> Result<Made> {
     // What is used again is not the oldest to go when the folder is cleared out.
     for piece in &all {
         touch(&piece.piece.file);
-        touch(&piece.base.file);
+        if let Some(base) = &piece.base {
+            touch(&base.file);
+        }
     }
 
     let version = format!(
@@ -471,7 +537,8 @@ fn make_look(material: &Material, cancel: &Cancel) -> Result<Made> {
     if !unchanged {
         let in_order: Vec<&Path> = all.iter().map(|piece| piece.piece.file.as_path()).collect();
         let fps = material.picture.fps_value();
-        let frames = total_frames(&frame_spans(material.clip, material.picture));
+        let frames = total_frames(&frame_spans(material.clip, material.picture))
+            + plan::recipe_frames(material.clip, fps).card;
         join(&in_order, &sound.file, frames as f64 / fps, &out)?;
         paths::write_atomic(
             &record,
@@ -482,7 +549,13 @@ fn make_look(material: &Material, cancel: &Cancel) -> Result<Made> {
     touch(&sound.file);
     let keep: HashSet<PathBuf> = all
         .iter()
-        .flat_map(|piece| [piece.piece.file.clone(), piece.base.file.clone()])
+        .flat_map(|piece| {
+            [
+                Some(piece.piece.file.clone()),
+                piece.base.as_ref().map(|base| base.file.clone()),
+            ]
+        })
+        .flatten()
         .chain([sound.file.clone(), out.clone(), record])
         .collect();
     prune(work, &keep, KEEP_BYTES);
@@ -549,8 +622,7 @@ struct Sound {
 /// The sound track of the clip as AAC, made when what it is made from is not what a track kept before was made from.
 fn sound_for(
     home: &Path,
-    folder: &Path,
-    manifest: &Manifest,
+    audio: &Path,
     clip: &ClipFile,
     picture: &Picture,
     work: &Path,
@@ -559,8 +631,17 @@ fn sound_for(
     let library = Library::open(home)?;
     let censor = Censor::for_clip(home, clip)?;
     let moved = aligned(clip, picture);
-    let audio = source_audio(folder, manifest);
     let voice_only = sounds::voice_only(clip, &censor);
+    // The bed is part of the sound: which track and how it sits, the track's file, and how long the end card is that it plays over.
+    let music = clip
+        .music
+        .as_ref()
+        .map(|music| {
+            let file =
+                crate::music::Library::open(home).and_then(|library| library.file(&music.track))?;
+            Ok::<_, anyhow::Error>(json!([music, file_stamp(&file), clip.end_card_seconds()]))
+        })
+        .transpose()?;
     let key = format!(
         "{:016x}",
         fnv1a(
@@ -571,7 +652,8 @@ fn sound_for(
                 "sounds": sounds_fingerprint(&library, clip)?,
                 "effects": clip.effect_cues(),
                 "covered": censor.fingerprint(clip),
-                "audio": file_stamp(&audio),
+                "music": music,
+                "audio": file_stamp(audio),
             })
             .to_string()
             .as_bytes()
@@ -587,11 +669,15 @@ fn sound_for(
         });
     }
     let partial = work.join(format!("{key}.part.m4a"));
-    if voice_only {
-        voice_track(&moved, &audio, &partial, &censor, work)?;
-    } else {
-        mix_for_export(&moved, &library, &audio, &partial, &censor)?;
-    }
+    // A look is made in a few passes: the voice alone in one, anything with a bed or sounds on it in the export's mix without the listening
+    // that a look does not need.
+    with_known_level(&moved, audio, work, |level| {
+        if voice_only {
+            mix_voice(&moved, audio, &partial, &censor, level)
+        } else {
+            mix_for_look(&moved, &library, audio, &partial, &censor, Quick { level })
+        }
+    })?;
     std::fs::rename(&partial, &file)?;
     Ok(Sound {
         file,
@@ -620,25 +706,19 @@ fn same_voice(old: &[clips::Span], new: &[clips::Span]) -> bool {
     new.iter().all(inside) && seconds(new) >= 0.7 * seconds(old)
 }
 
-/// The voice of a clip with no sounds on it, in one pass when what was learned about its loudness before still holds.
-fn voice_track(
+/// Runs `make` with the loudness of the clip's voice as learned by an earlier look, when what was learned still holds for this clip (see
+/// [`same_voice`]), and keeps what `make` learned when it had to listen.
+fn with_known_level(
     clip: &ClipFile,
     audio: &Path,
-    out: &Path,
-    censor: &Censor,
     work: &Path,
+    make: impl FnOnce(Option<&str>) -> Result<String>,
 ) -> Result<()> {
     let record = work.join("level.json");
     let stamp = file_stamp(audio);
     let known = paths::read_json::<Level>(&record)
         .filter(|saved| saved.audio == stamp && same_voice(&saved.kept, &clip.kept));
-    let filter = mix_voice(
-        clip,
-        audio,
-        out,
-        censor,
-        known.as_ref().map(|saved| saved.filter.as_str()),
-    )?;
+    let filter = make(known.as_ref().map(|saved| saved.filter.as_str()))?;
     if known.is_none() {
         let saved = Level {
             audio: stamp,
@@ -667,17 +747,16 @@ fn make_pieces(todo: &[&Piece], work: &Path, parallel: usize, cancel: &Cancel) -
                 };
                 let began = Instant::now();
                 let made = (|| -> Result<()> {
-                    if !piece.base.file.is_file() {
-                        make_job(&piece.base, None, piece.window, work, cancel)?;
-                        bases.fetch_add(1, Ordering::Relaxed);
-                    }
-                    make_job(
-                        &piece.piece,
-                        Some(&piece.base.file),
-                        piece.window,
-                        work,
-                        cancel,
-                    )
+                    let base = match &piece.base {
+                        Some(base) if !base.file.is_file() => {
+                            make_job(base, None, piece.window, work, cancel)?;
+                            bases.fetch_add(1, Ordering::Relaxed);
+                            Some(base.file.as_path())
+                        }
+                        Some(base) => Some(base.file.as_path()),
+                        None => None,
+                    };
+                    make_job(&piece.piece, base, piece.window, work, cancel)
                 })();
                 match made {
                     Ok(()) => tracing::debug!(
@@ -729,6 +808,7 @@ fn make_job(
         args,
         listing: None,
         frames: window.to - window.from,
+        extra_seconds: 0.0,
     };
     let made = encode::run_plan(&plan, cancel, &mut |_| {});
     let _ = std::fs::remove_file(&listing);

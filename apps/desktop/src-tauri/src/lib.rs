@@ -5,6 +5,7 @@
 //! All of the work is the engine's (`clipkit_engine`), which knows nothing about the window.
 
 mod about;
+mod chat;
 mod commands;
 mod events;
 mod guard;
@@ -25,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(guard::keep_to_the_app())
         .manage(jobs::Jobs::default())
+        .manage(chat::Chats::default())
         .manage(updates::Updates::default())
         .setup(|app| {
             clipkit_engine::logging::log_start(
@@ -96,14 +98,27 @@ pub fn run() {
             commands::export_clips,
             commands::transcript_text,
             commands::render_preview,
+            chat::chat_status,
+            chat::chat_models,
+            chat::chat_open,
+            chat::chat_close,
+            chat::chat_stop,
+            chat::chat_set_model,
+            chat::chat_send,
+            chat::chat_undo,
+            chat::chat_redo,
+            chat::chat_apply_to_all,
+            chat::chat_undo_on_all,
             probe::ui_probe_report,
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start")
-        .run(|_app, event| {
+        .run(|app, event| {
             // What is waiting to be written goes to the file before the app is gone.
             if let tauri::RunEvent::Exit = event {
                 tracing::info!("the app is closing");
+                // A chat's Claude Code program ends with the app.
+                app.state::<chat::Chats>().close_all();
                 clipkit_engine::logging::flush();
             }
         });

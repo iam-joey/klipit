@@ -16,8 +16,10 @@ use crate::paths;
 use crate::problem::{Code, Problem};
 
 const WEIGHTS_FILE: &str = "pick-weights.json";
+const LEAN_FILE: &str = "pick-lean.json";
 const OPENING_FILE: &str = "pick-opening.json";
 const BUILT_IN_WEIGHTS: &str = include_str!("weights.json");
+const BUILT_IN_LEAN: &str = include_str!("lean.json");
 const BUILT_IN_OPENING: &str = include_str!("opening.json");
 
 /// The kinds of video there is a prompt for, and the built-in prompt of each.
@@ -102,6 +104,33 @@ pub fn weights(home: &Path, content_type: &str) -> Result<Weights> {
         })
 }
 
+/// What the code leans on after the model has scored, in points of the total (out of 10), from a study of what
+/// the most-viewed short clips have in common. Each part is small: it moves a clip past a close neighbour, not
+/// past a much better one. Anything left out counts for nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Lean {
+    /// Points for how the clip opens, by the name of the hook type.
+    pub hook_type: BTreeMap<String, f32>,
+    /// Points between the candidate whose first seconds are the flattest and the liveliest; each side gets half.
+    pub early_energy: f32,
+    /// Points (negative to take) when the liveliest second falls late in the clip: at or past `late_from`, a share of its length.
+    pub late_peak: f32,
+    pub late_from: f32,
+    /// Points (negative to take) when a clip still ends on a question or in the middle of a sentence after the check tried to mend it.
+    pub dangling_end: f32,
+    /// Points for a clip between `sweet_from` and `sweet_to` seconds long.
+    pub sweet_from: f64,
+    pub sweet_to: f64,
+    pub sweet_bonus: f32,
+}
+
+/// The lean for `content_type`: none at all for a kind the file does not mention.
+pub fn lean(home: &Path, content_type: &str) -> Result<Lean> {
+    let mut all: BTreeMap<String, Lean> = paths::setting(home, LEAN_FILE, BUILT_IN_LEAN)?;
+    Ok(all.remove(content_type).unwrap_or_default())
+}
+
 /// What makes a first sentence a poor start, for one language. Words are lower case.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,6 +145,43 @@ pub struct Opening {
     pub look_ahead: usize,
     /// What the hook score loses when no better start is found, out of 10.
     pub hook_penalty: u8,
+    /// Words that only lead into the thought ("so", "well", "okay"): a clip does not need them, and the
+    /// start is judged by what follows. An entry ending in a comma counts only when the word is written with one.
+    #[serde(default)]
+    pub lead_in: Vec<String>,
+    /// Phrases (after any lead-in) that answer or continue something said before the clip: "then", "that's why".
+    #[serde(default)]
+    pub needs_setup: Vec<String>,
+    /// A clip that ends on one of these has stopped in the middle of a sentence.
+    #[serde(default)]
+    pub dangling_end: Vec<String>,
+}
+
+/// How many of the leading `words` (as written, with punctuation) are lead-in: at most three.
+pub fn skip_lead_in(lead_in: &[String], words: &[&str]) -> usize {
+    let is_lead_in = |word: &str| {
+        let plain: String = word
+            .chars()
+            .filter(|letter| letter.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        lead_in.iter().any(|entry| {
+            entry.trim_end_matches(',') == plain
+                && (!entry.ends_with(',') || word.trim_end().ends_with(','))
+        })
+    };
+    words
+        .iter()
+        .take(3)
+        .take_while(|word| is_lead_in(word))
+        .count()
+}
+
+/// The lead-in words for `language`; none when there are no opening rules for it.
+pub fn lead_in(home: &Path, language: &str) -> Result<Vec<String>> {
+    Ok(opening(home, language)?
+        .map(|rules| rules.lead_in)
+        .unwrap_or_default())
 }
 
 /// The opening rules for `language`, or `None` when there are none for it.
@@ -141,8 +207,13 @@ mod tests {
         }
         assert_eq!(
             opening(&home, "en").unwrap().unwrap().never_start_with,
-            ["but", "and"]
+            ["but", "and", "um", "uh", "hi", "hello", "welcome"]
         );
+        // The study's leanings are for podcasts; gaming has none.
+        let lean_podcast = lean(&home, "podcast").unwrap();
+        assert!(lean_podcast.hook_type["quote"] > lean_podcast.hook_type["story"]);
+        assert!(lean_podcast.early_energy > 0.0 && lean_podcast.late_peak < 0.0);
+        assert_eq!(lean(&home, "gaming").unwrap(), Lean::default());
         assert_eq!(opening(&home, "hi").unwrap(), None);
     }
 
@@ -213,6 +284,36 @@ mod tests {
             "{}",
             problem.message
         );
+    }
+
+    #[test]
+    fn a_lean_file_in_the_home_folder_replaces_the_built_in_one_and_a_misspelt_part_is_refused() {
+        let home = scratch("pick-settings-lean");
+        std::fs::write(home.join(LEAN_FILE), r#"{"gaming": {"early_energy": 1.0}}"#).unwrap();
+        assert_eq!(lean(&home, "gaming").unwrap().early_energy, 1.0);
+        // A kind the file leaves out leans on nothing, rather than failing.
+        assert_eq!(lean(&home, "podcast").unwrap(), Lean::default());
+        std::fs::write(home.join(LEAN_FILE), r#"{"podcast": {"early_enery": 1.0}}"#).unwrap();
+        assert!(lean(&home, "podcast").is_err());
+    }
+
+    #[test]
+    fn lead_in_words_are_found_at_the_start_and_a_comma_entry_needs_its_comma() {
+        let home = scratch("pick-settings-lead-in");
+        let words = lead_in(&home, "en").unwrap();
+        assert!(words.contains(&"well".to_string()) && lead_in(&home, "hi").unwrap().is_empty());
+        assert_eq!(
+            skip_lead_in(&words, &["Well,", "so", "what", "is", "this?"]),
+            2
+        );
+        assert_eq!(
+            skip_lead_in(&words, &["Okay.", "And", "so", "well", "what"]),
+            3
+        );
+        assert_eq!(skip_lead_in(&words, &["Now,", "what?"]), 1);
+        assert_eq!(skip_lead_in(&words, &["Now", "is", "the", "time."]), 0);
+        assert_eq!(skip_lead_in(&words, &["Sofa", "well"]), 0);
+        assert_eq!(skip_lead_in(&[], &["Well,"]), 0);
     }
 
     #[test]

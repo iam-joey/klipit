@@ -330,6 +330,8 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         punchlines: Vec::new(),
         risky: false,
         opening_note: None,
+        hook_type: None,
+        share_reason: None,
         length_note: None,
     });
     if clip.score.is_none() && (clip.category.is_some() || clip.reason.is_some()) {
@@ -369,6 +371,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
             .map(|&(at, zoom)| Zoom { at, zoom })
             .collect(),
         effects: Vec::new(),
+        recipe: None,
         sounds: match &clip.sfx {
             Some(sfx) => Sounds {
                 on: false,
@@ -387,6 +390,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
                 cues: Vec::new(),
             },
         },
+        music: None,
         scorecard,
         steps: Vec::new(),
         kept,
@@ -459,6 +463,9 @@ fn parts(
                 crop,
                 speaker,
                 picked: false,
+                faces: Vec::new(),
+                backdrop: None,
+                burned: Vec::new(),
             }
         })
         .collect()
