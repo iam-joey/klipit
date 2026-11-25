@@ -1,5 +1,6 @@
 // Takes a picture of each screen and each state of it, from the front end running on its mock engine, with the same
 // code and styles as the app. Usage: node scripts/screens.mjs [folder]   (default: ../../work/screens)
+// A third argument limits it to the pictures whose name has that word in it (node scripts/screens.mjs <folder> checklist).
 // Needs Chrome: set CHROME_PATH, or have one in ~/.cache/puppeteer (npx puppeteer browsers install chrome-headless-shell).
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -70,11 +71,49 @@ const shots = [
   ["22-results-cards-dark", "scenario=cards&freeze=1&video=youtube-startup", 1500, async () => {}, "dark"],
 ];
 
+/** A find that fails the way the scenario says: the link is typed, Find clips pressed, and the failed job's screen is waited for. */
+const fails = async (page) => {
+  await type(page, "Video link", "https://youtu.be/abc");
+  await click(page, "Find clips");
+  await pause(1600);
+};
+const report = async (page) => {
+  await click(page, "Send report");
+  await pause(300);
+};
+shots.push(
+  ["23-checklist-first-launch", "scenario=all_good&screen=setup", 1250, async () => {}],
+  ["24-checklist-problems", "scenario=tools_broken&screen=setup", 1250, async () => {}],
+  ["25-checklist-low-disk", "scenario=low_disk&screen=setup", 1250, async () => {}],
+  ["26-checklist-music-folder-missing", "scenario=music_missing&screen=setup", 1250, async () => {}],
+  ["27-checklist-first-launch-dark", "scenario=all_good&screen=setup", 1250, async () => {}, "dark"],
+  ["28-settings-send-report", "scenario=ready&screen=settings", 800, async (p) => {
+    await click(p, "Send report…");
+    await pause(200);
+    await p.type('textarea[aria-label="What went wrong"]', "It stopped at writing down what is said.");
+  }],
+  ["29-report-saved", "scenario=ready&screen=settings", 800, async (p) => {
+    await click(p, "Send report…");
+    await pause(200);
+    await p.type('textarea[aria-label="What went wrong"]', "It stopped at writing down what is said.");
+    await click(p, "Make report");
+    await pause(1400);
+  }],
+  ["30-error-claude-limit", "scenario=fail_limit&screen=home", 700, fails],
+  ["31-error-claude-signed-out", "scenario=fail_signed_out&screen=home", 700, fails],
+  ["32-error-deepgram-key-missing", "scenario=fail_no_key&screen=home", 700, fails],
+  ["33-error-no-internet", "scenario=fail_offline&screen=home", 700, fails],
+  ["34-error-video-not-in-your-country", "scenario=fail_geo&screen=home", 900, fails],
+  ["35-error-disk-full", "scenario=fail_disk&screen=home", 700, fails],
+  ["36-error-render-failed", "scenario=fail_render&screen=home", 700, fails],
+);
+
 const server = await createServer({ root: join(here, ".."), server: { port: 1431, strictPort: false }, logLevel: "error" });
 await server.listen();
 const base = server.resolvedUrls.local[0];
 const browser = await puppeteer.launch({ executablePath: findChrome(), headless: true });
 for (const [name, query, height, act, scheme = "light"] of shots) {
+  if (process.argv[3] && !name.includes(process.argv[3])) continue;
   const page = await browser.newPage();
   await page.setViewport({ width: 1000, height, deviceScaleFactor: 2 });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);

@@ -13,8 +13,8 @@ use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 
 use super::{
-    age_restricted, blocked, download_failed, gone, link_key, media, no_internet, not_a_video,
-    private, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo, Want,
+    age_restricted, blocked, download_failed, geo_blocked, gone, link_key, media, no_internet,
+    not_a_video, private, rate_limited, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo, Want,
 };
 use crate::problem::{Code, Problem};
 use crate::process::{is_stall, run, run_watched, stall, Output};
@@ -734,6 +734,20 @@ pub fn classify(stderr: &str) -> Problem {
         gone("Twitch")
     } else if has("not a bot") {
         blocked(&site_name(error.unwrap_or_default()))
+    } else if has("rate-limited") || has("rate limited") || has("too many requests") || has("http error 429") {
+        rate_limited(&site_name(error.unwrap_or_default()))
+    } else if has("available in your country")
+        || has("geo restrict")
+        || has("geo-restrict")
+        || has("blocked it in your country")
+        || has("from your location")
+    {
+        geo_blocked()
+    } else if has("video unavailable") || has("has been removed") || has("been terminated") {
+        match site_name(error.unwrap_or_default()).as_str() {
+            "The site" => gone("site"),
+            site => gone(site),
+        }
     } else if has("confirm your age") || has("age-restricted") || has("age restricted") {
         age_restricted()
     } else if has("private video") || has("this video is private") || has("members-only") {
@@ -1088,7 +1102,12 @@ mod tests {
             ("ERROR: [twitch:vod] 123: vod_manifest_restricted", Code::SubscribersOnly, "This Twitch video is for subscribers only."),
             ("ERROR: [twitch:clips] Slug: This clip is no longer available", Code::NotFound, "That Twitch video is not available any more."),
             ("ERROR: [twitch:vod] 123: Video 123 does not exist", Code::NotFound, "That Twitch video is not available any more."),
-            ("WARNING: something\nERROR: [youtube] abc: Video unavailable", Code::Unexpected, "The download failed: [youtube] abc: Video unavailable"),
+            ("WARNING: something\nERROR: [youtube] abc: Video unavailable", Code::NotFound, "That YouTube video is not available any more."),
+            ("ERROR: [youtube] abc: The uploader has not made this video available in your country", Code::GeoBlocked, "This video is not available in your country."),
+            ("ERROR: [youtube] abc: Video unavailable. This video contains content from X, who has blocked it in your country on copyright grounds", Code::GeoBlocked, "This video is not available in your country."),
+            ("ERROR: [youtube] abc: This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour", Code::Busy, "YouTube is limiting downloads from this Mac for now."),
+            ("ERROR: unable to download video data: HTTP Error 429: Too Many Requests", Code::Busy, "The site is limiting downloads from this Mac for now."),
+            ("ERROR: something nobody has seen before", Code::Unexpected, "The download failed: something nobody has seen before"),
         ];
         for (stderr, code, message) in cases {
             let problem = classify(stderr);

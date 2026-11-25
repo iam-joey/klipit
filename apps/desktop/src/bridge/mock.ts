@@ -3,11 +3,15 @@
 // The scenario says where it starts: ?scenario=fresh|signed_out|at_limit|none|key_saved|downloading|paused|failed|ready
 // and, for the Home and Results screens (the videos and jobs are in mockVideos.ts):
 //   home | waiting | waiting_gaming | waiting_no_cam | cards | cards_720 | blocked
+// the checklist (a first launch): all_good | low_disk | tools_broken | music_missing | music_ok | report_fails
+// and a find that fails: fail_limit | fail_overloaded | fail_signed_out | fail_key | fail_no_key | fail_credit | fail_offline | fail_geo | fail_rate | fail_disk | fail_tool | fail_render
 // ?freeze=1 stops everything that moves by itself; ?video=<key> opens a video's Results.
 
 import { toProblem } from "../lib/problem";
 import { createAboutMock } from "./mockAbout";
 import { createChatMock } from "./mockChat";
+import { createHealthMock } from "./mockHealth";
+import { FAILURES } from "./mockProblems";
 import { createVideoMock } from "./mockVideos";
 import type {
   AppInfo,
@@ -25,10 +29,17 @@ import type {
   ThinkingState,
 } from "./types";
 
-export type Scenario = "fresh" | "signed_out" | "at_limit" | "none" | "key_saved" | "downloading" | "paused" | "failed" | "ready" | "home" | "waiting" | "waiting_gaming" | "waiting_no_cam" | "cards" | "cards_720" | "blocked" | "stalled" | "update_ready";
+export type Scenario = "fresh" | "signed_out" | "at_limit" | "none" | "key_saved" | "downloading" | "paused" | "failed" | "ready" | "home" | "waiting" | "waiting_gaming" | "waiting_no_cam" | "cards" | "cards_720" | "blocked" | "stalled" | "update_ready"
+  // The checklist (a first launch with the speech key saved): one thing wrong each, or the music folder in one state.
+  | "all_good" | "low_disk" | "tools_broken" | "music_missing" | "music_ok" | "report_fails"
+  // A find that fails the way the name says (see mockProblems.ts), on a Mac that is set up.
+  | "fail_limit" | "fail_overloaded" | "fail_signed_out" | "fail_key" | "fail_no_key" | "fail_credit" | "fail_offline" | "fail_geo" | "fail_rate" | "fail_disk" | "fail_tool" | "fail_render";
 
 /** The scenarios that start on a Mac that is already set up. */
-const SET_UP: Scenario[] = ["ready", "home", "waiting", "waiting_gaming", "waiting_no_cam", "cards", "cards_720", "blocked", "stalled", "update_ready"];
+const SET_UP: Scenario[] = [...(Object.keys(FAILURES) as Scenario[]), "ready", "home", "waiting", "waiting_gaming", "waiting_no_cam", "cards", "cards_720", "blocked", "stalled", "update_ready"];
+
+/** The checklist scenarios start on a first launch where the speech key is already saved. */
+const CHECKLIST: Scenario[] = ["all_good", "low_disk", "tools_broken", "music_missing", "music_ok", "report_fails"];
 
 const MODEL_ID = "whisper-turbo-compressed";
 const MODEL_BYTES = 574_000_000;
@@ -101,8 +112,8 @@ function thinkingFor(scenario: Scenario, claudeOk: boolean): Thinking {
 }
 
 export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false, chat = "ready" }: { freeze?: boolean; fast?: boolean; chat?: ChatAvailability["state"] } = {}): Bridge {
-  let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, music_folder: null, export_songs: "with", sounds_on: false, sounds_volume: 1, swears: "show", chat_model: null, videos_at_once: "auto" };
-  let keySaved = scenario === "key_saved" || SET_UP.includes(scenario);
+  let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, music_folder: scenario === "music_ok" ? "/Users/you/Music/Clips" : scenario === "music_missing" ? "/Volumes/Songs/Clips" : null, export_songs: "with", sounds_on: false, sounds_volume: 1, swears: "show", chat_model: null, videos_at_once: "auto" };
+  let keySaved = scenario === "key_saved" || CHECKLIST.includes(scenario) || SET_UP.includes(scenario);
   let installed = false;
   let claudeOk = false;
   let partial = scenario === "downloading" ? Math.round(MODEL_BYTES * 0.38) : scenario === "paused" || scenario === "failed" ? Math.round(MODEL_BYTES * 0.52) : 0;
@@ -145,9 +156,9 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     getSettings: async () => settings,
     musicFolderStatus: async () => ({
       folder: settings.music_folder,
-      found: settings.music_folder !== null,
-      songs: settings.music_folder ? 16 : 0,
-      by_mood: settings.music_folder ? [["hype", 10], ["inspiring", 10], ["emotional", 1], ["serious", 1], ["chill", 3], ["funny", 0]] : [["hype", 0], ["inspiring", 0], ["emotional", 0], ["serious", 0], ["chill", 0], ["funny", 0]],
+      found: settings.music_folder !== null && scenario !== "music_missing",
+      songs: settings.music_folder && scenario !== "music_missing" ? 16 : 0,
+      by_mood: settings.music_folder && scenario !== "music_missing" ? [["hype", 10], ["inspiring", 10], ["emotional", 1], ["serious", 1], ["chill", 3], ["funny", 0]] : [["hype", 0], ["inspiring", 0], ["emotional", 0], ["serious", 0], ["chill", 0], ["funny", 0]],
     }),
     saveSettings: async (next) => (settings = next),
     speechSources: async () => sources(),
@@ -214,6 +225,7 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     openUrl: async () => {},
     showInFinder: async () => {},
     ...createVideoMock({ scenario, freeze, say }),
+    ...createHealthMock(scenario, delay),
     ...createAboutMock({ ready: scenario === "update_ready", say, delay }),
     ...createChatMock({ fast, availability: chat }),
     chooseFolder: async () => "/Users/you/Desktop/Clips",

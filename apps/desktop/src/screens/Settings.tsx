@@ -273,8 +273,8 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
       </Card>
 
       <Card>
-        <Setting title="Setup" help="Add a speech key, download a model, or check the thinking model again.">
-          <Button onClick={onOpenSetup}>Open setup</Button>
+        <Setting title="Checklist" help="Checks the speech key, Claude Code, your music folder, the disk and the app’s programs, and helps you fix what is missing.">
+          <Button onClick={onOpenSetup}>Open checklist</Button>
         </Setting>
       </Card>
 

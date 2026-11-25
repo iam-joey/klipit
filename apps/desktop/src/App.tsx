@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Problem, Screen } from "./bridge/types";
-import { DownloadsProvider, useBridge, useNavigation } from "./context";
+import { DownloadsProvider, OpenSetupProvider, useBridge, useNavigation } from "./context";
+import { needsSetup } from "./lib/needsSetup";
 import { toProblem } from "./lib/problem";
 import { APP_NAME } from "./lib/steps";
 import { UpdateBanner } from "./screens/About";
@@ -8,8 +9,9 @@ import { Home, type ResultsTarget } from "./screens/Home";
 import { Results } from "./screens/Results";
 import { Library } from "./screens/Library";
 import { Settings } from "./screens/Settings";
-import { Setup } from "./screens/Setup";
-import { ErrorNotice, Spinner } from "./ui";
+import { Setup, type Intro } from "./screens/Setup";
+import { Spinner } from "./ui";
+import { ProblemPanel } from "./screens/ProblemPanel";
 
 const NAV: { screen: Exclude<Screen, "setup">; label: string; icon: ReactNode }[] = [
   {
@@ -49,16 +51,19 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
   const bridge = useBridge();
   const [screen, setScreen] = useState<Screen | null>(initial ?? null);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const [intro, setIntro] = useState<Intro>("welcome");
   // The video whose clips are open on the Home tab, or being made. A video that was being made when the app was closed
   // is picked up again here.
   const [results, setResults] = useState<ResultsTarget | null>(video ? { key: video, jobId: null } : null);
 
-  // First launch: Setup. After it, Home, and Setup is only a click away in Settings.
+  // First launch: the checklist. After it, Home, unless something the checklist needs has gone missing; it is always a click away in Settings.
   useEffect(() => {
     if (initial && initial !== "home") return;
     bridge.getSettings().then(
       async (settings) => {
-        setScreen(initial ?? (settings.setup_done ? "home" : "setup"));
+        const missing = settings.setup_done && !initial && !video && (await needsSetup(bridge));
+        if (missing) setIntro("missing");
+        setScreen(initial ?? (settings.setup_done && !missing ? "home" : "setup"));
         if (!settings.setup_done || video) return;
         const running = await bridge.currentJob().catch(() => null);
         if (running) setResults({ key: running.video_key, jobId: running.id });
@@ -68,6 +73,7 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
   }, [bridge, initial, video]);
 
   const go = (to: Screen) => {
+    if (to === "setup") setIntro("check");
     setScreen(to);
     setResults(null);
   };
@@ -87,7 +93,7 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
     return (
       <div className="main">
         <div className="page">
-          <ErrorNotice problem={problem} />
+          <ProblemPanel problem={problem} />
         </div>
       </div>
     );
@@ -101,36 +107,38 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
   }
 
   return (
-    <DownloadsProvider>
-      {screen === "setup" ? (
-        <Setup onContinue={() => void finishSetup()} />
-      ) : (
-        <div className="app">
-          <nav className="sidebar" aria-label="Screens">
-            <div className="brand">
-              <span className="brand-mark" aria-hidden>
-                <svg width="12" height="12" viewBox="0 0 12 12">
-                  <path d="M3.5 2l6 4-6 4z" fill="#fff" />
-                </svg>
-              </span>
-              {APP_NAME}
-            </div>
-            {NAV.map((item) => (
-              <button key={item.screen} type="button" className="nav-item" aria-current={screen === item.screen ? "page" : undefined} onClick={() => go(item.screen)}>
-                {item.icon}
-                {item.label}
-              </button>
-            ))}
-          </nav>
-          <main className="main">
-            <UpdateBanner />
-            {screen === "home" && !results ? <Home onOpen={setResults} /> : null}
-            {screen === "home" && results ? <Results key={results.jobId ?? results.key ?? "new"} target={results} onBack={() => setResults(null)} onRestart={setResults} /> : null}
-            {screen === "library" ? <Library onOpenSetup={() => go("setup")} /> : null}
-            {screen === "settings" ? <Settings onOpenSetup={() => go("setup")} /> : null}
-          </main>
-        </div>
-      )}
-    </DownloadsProvider>
+    <OpenSetupProvider value={() => go("setup")}>
+      <DownloadsProvider>
+        {screen === "setup" ? (
+          <Setup intro={intro} onContinue={() => void finishSetup()} />
+        ) : (
+          <div className="app">
+            <nav className="sidebar" aria-label="Screens">
+              <div className="brand">
+                <span className="brand-mark" aria-hidden>
+                  <svg width="12" height="12" viewBox="0 0 12 12">
+                    <path d="M3.5 2l6 4-6 4z" fill="#fff" />
+                  </svg>
+                </span>
+                {APP_NAME}
+              </div>
+              {NAV.map((item) => (
+                <button key={item.screen} type="button" className="nav-item" aria-current={screen === item.screen ? "page" : undefined} onClick={() => go(item.screen)}>
+                  {item.icon}
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+            <main className="main">
+              <UpdateBanner />
+              {screen === "home" && !results ? <Home onOpen={setResults} /> : null}
+              {screen === "home" && results ? <Results key={results.jobId ?? results.key ?? "new"} target={results} onBack={() => setResults(null)} onRestart={setResults} /> : null}
+              {screen === "library" ? <Library onOpenSetup={() => go("setup")} /> : null}
+              {screen === "settings" ? <Settings onOpenSetup={() => go("setup")} /> : null}
+            </main>
+          </div>
+        )}
+      </DownloadsProvider>
+    </OpenSetupProvider>
   );
 }

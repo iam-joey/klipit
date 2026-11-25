@@ -34,6 +34,14 @@ export function useEngineEvents(listener: (event: EngineEvent) => void) {
   useSubscription(useBridge().onEvent, listener);
 }
 
+const OpenSetupContext = createContext<(() => void) | null>(null);
+export const OpenSetupProvider = OpenSetupContext.Provider;
+
+/** Goes to the Setup screen, where a missing key, model or program is put right; null where there is no such screen (the tests'). */
+export function useOpenSetup(): (() => void) | null {
+  return useContext(OpenSetupContext);
+}
+
 /** A menu item asked for a screen. */
 export function useNavigation(listener: (screen: Screen) => void) {
   useSubscription(useBridge().onNavigate, listener);

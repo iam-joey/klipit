@@ -51,6 +51,16 @@ pub async fn recent_logs(app: AppHandle) -> Result<String, Problem> {
     .map_err(|error| Problem::new(Code::Unexpected, "Could not read the logs.").detail(error.to_string()))
 }
 
+/// "Send report": zips the logs, settings and recent jobs (secrets and private words taken out) and saves the file where the person
+/// can send it. See `clipkit_engine::report` for what is in it and for the one function that decides where it goes.
+#[tauri::command]
+pub async fn send_report(app: AppHandle, note: String) -> Result<clipkit_engine::report::Sent, Problem> {
+    let version = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || clipkit_engine::report::send(&version, &note).map_err(|error| Problem::of(&error)))
+        .await
+        .map_err(|error| Problem::new(Code::Unexpected, "Could not make the report.").detail(error.to_string()))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

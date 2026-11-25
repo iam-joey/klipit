@@ -89,6 +89,23 @@ pub(crate) fn age_restricted() -> Problem {
     .fix("Drop the video file in instead.")
 }
 
+pub(crate) fn geo_blocked() -> Problem {
+    Problem::new(
+        Code::GeoBlocked,
+        "This video is not available in your country.",
+    )
+    .fix("Drop the video file in instead.")
+}
+
+/// The site is turning this Mac's downloads away for a while (too many requests).
+pub(crate) fn rate_limited(site: &str) -> Problem {
+    Problem::new(
+        Code::Busy,
+        format!("{site} is limiting downloads from this Mac for now."),
+    )
+    .fix("Wait a while (up to an hour) and try again, or drop the video file in instead.")
+}
+
 pub(crate) fn no_internet() -> Problem {
     Problem::new(Code::NoInternet, "No internet connection.").fix("Check it and try again.")
 }
@@ -1025,7 +1042,7 @@ fn require_space(folder: &Path) -> Result<()> {
 }
 
 /// Free space on the disk holding `folder`, or `None` when it cannot be read.
-fn free_gb(folder: &Path) -> Option<f64> {
+pub fn free_gb(folder: &Path) -> Option<f64> {
     let mut command = Command::new("/bin/df");
     command.arg("-Pk").arg(folder);
     let out = run(&mut command, None, Duration::from_secs(10)).ok()?;

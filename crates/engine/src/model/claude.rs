@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 use super::prices::{self, Usage};
@@ -122,8 +122,14 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> 
     let workdir = paths::private_dir(&paths::home().join("tmp/model"))?;
 
     let mut command = command(&path, &workdir, schema, options.system.as_deref(), model);
-    let out =
-        run(&mut command, Some(prompt), options.timeout).context("Claude Code did not answer")?;
+    let out = run(&mut command, Some(prompt), options.timeout).map_err(|error| {
+        match error.downcast_ref::<Problem>() {
+            Some(stopped) if stopped.code == Code::TookTooLong => {
+                Problem::took_too_long("Claude Code", ID).detail(&stopped.message).into()
+            }
+            _ => error.context("Claude Code did not answer"),
+        }
+    })?;
     log_limit_hints(&out.stdout);
     // A request costs what it used, whether or not the answer is any good.
     if let Some(usage) = parse_usage(&out.stdout, model, on_plan()) {
@@ -272,7 +278,18 @@ pub fn parse_envelope(stdout: &str) -> Result<Value> {
         .unwrap_or(false)
     {
         if is_usage_limit(&envelope, text) {
-            return Err(Problem::busy("Claude Code", ID).detail(text).into());
+            let resets = limit_reset(text, crate::library::now());
+            return Err(Problem::plan_limit("Claude Code", ID, resets.as_deref()).detail(text).into());
+        }
+        if is_overloaded(&envelope, text) {
+            return Err(Problem::overloaded("Claude Code", ID).detail(text).into());
+        }
+        if is_signed_out(&envelope, text) {
+            return Err(Problem::new(Code::NotSignedIn, "Claude Code is not signed in.")
+                .fix("Sign in to Claude Code, then try again.")
+                .about(ID)
+                .detail(text)
+                .into());
         }
         let said = if text.is_empty() {
             "no details given"
@@ -308,6 +325,40 @@ fn is_usage_limit(envelope: &Value, text: &str) -> bool {
     ]
     .iter()
     .any(|phrase| text.contains(phrase))
+}
+
+/// Whether the service says it has more work than it can take (a 529, "overloaded").
+fn is_overloaded(envelope: &Value, text: &str) -> bool {
+    envelope.get("api_error_status").and_then(Value::as_u64) == Some(529)
+        || text.to_lowercase().contains("overloaded")
+}
+
+/// Whether Claude Code says nobody is signed in (or the sign-in has run out).
+fn is_signed_out(envelope: &Value, text: &str) -> bool {
+    let text = text.to_lowercase();
+    envelope.get("api_error_status").and_then(Value::as_u64) == Some(401)
+        || ["not logged in", "please run /login", "invalid api key", "authentication_error", "oauth token has expired"]
+            .iter()
+            .any(|phrase| text.contains(phrase))
+}
+
+/// When a plan's limit comes back, from what Claude Code said, as the end of "The limit resets …": "at 3pm", or "in about 2 hours"
+/// when it gave a Unix time (`…limit reached|1700000000`). `None` when it did not say.
+fn limit_reset(text: &str, now: i64) -> Option<String> {
+    if let Some(at) = text.rsplit('|').next().and_then(|tail| tail.trim().parse::<i64>().ok()) {
+        let secs = at - now;
+        return match secs {
+            ..=0 => None,
+            1..=3599 => Some(format!("in about {} minutes", (secs + 59) / 60)),
+            _ => Some(format!("in about {} hours", (secs + 1799) / 3600)),
+        };
+    }
+    let lower = text.to_lowercase();
+    let after = &text[lower.find("resets")? + "resets".len()..];
+    let when: String = after.trim_start().chars().take_while(|c| !matches!(c, '·' | '|' | '\n' | '.')).collect();
+    let when = when.trim();
+    let when = when.strip_prefix("at ").unwrap_or(when).trim();
+    (!when.is_empty() && when.len() <= 40).then(|| format!("at {when}"))
 }
 
 fn bad_reply(text: &str) -> Problem {
@@ -488,6 +539,34 @@ mod tests {
                 "{stdout}"
             );
             assert!(problem.detail.is_some());
+        }
+        let said = |stdout: &str| Problem::of(&parse_envelope(stdout).unwrap_err());
+        let plain = said(r#"{"is_error":true,"result":"You've hit your limit · resets 3pm"}"#);
+        assert_eq!(plain.message, "Your Claude Code plan has hit its usage limit.");
+        assert!(plain.fix.unwrap().contains("resets at 3pm"));
+        assert!(said(r#"{"is_error":true,"api_error_status":429,"result":"Too many"}"#).fix.unwrap().contains("within hours"));
+    }
+
+    #[test]
+    fn says_when_the_limit_comes_back_when_it_can_be_told() {
+        assert_eq!(limit_reset("Claude AI usage limit reached|1700007200", 1_700_000_000).as_deref(), Some("in about 2 hours"));
+        assert_eq!(limit_reset("limit reached|1700001000", 1_700_000_000).as_deref(), Some("in about 17 minutes"));
+        assert_eq!(limit_reset("limit reached|1699999000", 1_700_000_000), None);
+        assert_eq!(limit_reset("You've hit your limit · resets 3pm (Europe/London)", 0).as_deref(), Some("at 3pm (Europe/London)"));
+        assert_eq!(limit_reset("You've hit your limit · resets at 11:30am", 0).as_deref(), Some("at 11:30am"));
+        assert_eq!(limit_reset("Too many requests", 0), None);
+    }
+
+    #[test]
+    fn overloaded_and_signed_out_are_told_apart_from_a_refusal() {
+        let said = |stdout: &str| Problem::of(&parse_envelope(stdout).unwrap_err());
+        let busy = said(r#"{"is_error":true,"api_error_status":529,"result":"Overloaded"}"#);
+        assert_eq!((busy.code, busy.message.as_str()), (Code::ServiceDown, "Claude Code is overloaded right now."));
+        for stdout in [
+            r#"{"is_error":true,"result":"Invalid API key · Please run /login"}"#,
+            r#"{"is_error":true,"api_error_status":401,"result":"x"}"#,
+        ] {
+            assert_eq!(said(stdout).code, Code::NotSignedIn, "{stdout}");
         }
         assert_eq!(
             Problem::of(
