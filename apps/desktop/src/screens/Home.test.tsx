@@ -32,6 +32,23 @@ describe("Home", () => {
     expect(onOpen.mock.calls[0][0].jobId).toBeGreaterThan(0);
   });
 
+  it("sends the clip length and the edit style, both and mix to begin with, and only asks a podcast for them", async () => {
+    const user = userEvent.setup();
+    const { bridge, onOpen } = home();
+    const find = vi.spyOn(bridge, "findClips");
+    expect(pressed("Both")).toBe("true");
+    expect(pressed("Mix")).toBe("true");
+    await user.type(screen.getByLabelText("Video link"), "https://youtu.be/abc");
+    await user.click(screen.getByRole("button", { name: "Short" }));
+    await user.click(screen.getByRole("button", { name: "Punch" }));
+    await user.click(screen.getByRole("button", { name: "Find clips" }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalledOnce());
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ lengths: "short", edit_style: "punch" }));
+    await user.click(screen.getByRole("button", { name: "Gaming" }));
+    expect(screen.queryByRole("group", { name: "Clip length" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Edit style" })).toBeNull();
+  });
+
   it("shows a small AI cost on each past video", async () => {
     home();
     expect((await screen.findAllByText(/\$0\.42 AI \(in your plan\)/)).length).toBeGreaterThan(0);

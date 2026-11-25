@@ -24,7 +24,46 @@ use crate::clips::{
 };
 use crate::intake::Manifest;
 use crate::layouts::{self, plan::Plan, slot};
+use crate::picks::LengthKind;
 use crate::problem::{Code, Problem};
+
+/// Which style preset the clips of a new run get: one for all of them, or `Mix`, which gives each the style that goes with its length.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EditStyle {
+    /// Short clips are Podcast Punch, long ones Title-Bar Podcast.
+    #[default]
+    Mix,
+    Punch,
+    TitleBar,
+    DarkOneWord,
+}
+
+impl EditStyle {
+    pub const NAMES: [&'static str; 4] = ["mix", "punch", "title_bar", "dark_one_word"];
+
+    /// A style as a person writes it: "mix", "punch", "title_bar" or "dark_one_word".
+    pub fn parse(text: &str) -> Result<Self> {
+        match text.trim().to_lowercase().replace('-', "_").as_str() {
+            "mix" => Ok(Self::Mix),
+            "punch" => Ok(Self::Punch),
+            "title_bar" => Ok(Self::TitleBar),
+            "dark_one_word" => Ok(Self::DarkOneWord),
+            _ => Err(Problem::new(Code::BadInput, format!("There is no edit style called \"{}\".", text.trim()))
+                .fix(format!("Use one of: {}.", Self::NAMES.join(", ")))
+                .into()),
+        }
+    }
+
+    /// The preset for a clip picked as `kind`; none when a clip of no kind is left as it is.
+    pub fn preset_for(self, kind: Option<LengthKind>) -> Option<&'static str> {
+        match (self, kind) {
+            (Self::Punch, _) | (Self::Mix, Some(LengthKind::Short)) => Some("podcast_punch"),
+            (Self::TitleBar, _) | (Self::Mix, Some(LengthKind::Long)) => Some("title_bar_podcast"),
+            (Self::DarkOneWord, _) => Some("dark_one_word"),
+            (Self::Mix, None) => None,
+        }
+    }
+}
 
 /// The folder of the Clipkit home folder with a person's own presets, one JSON file each (and `openings.json` for their own openings).
 pub const PRESETS_FOLDER: &str = "style-presets";
@@ -473,13 +512,7 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, a
         let mut clip = clips::load(file)?;
         let mut changed = false;
         if let Some((recipe, chosen)) = &wanted {
-            let layout = chosen.layout.as_deref().filter(|layout| !laid_out(&clip, layout));
-            let plan = layout.map(|layout| layouts::run::replan(home, folder, manifest, &clip, layout)).transpose()?;
-            changed = apply(&mut clip, chosen, recipe.clone(), plan, &used)?;
-            if changed {
-                clips::save(file, &clip)?;
-                tracing::info!(clip = clip.id, preset = chosen.name, "style applied");
-            }
+            changed = put_on(home, folder, manifest, file, &mut clip, chosen, recipe.clone(), &used)?;
         }
         used.extend(clip.music.iter().map(|music| music.track.clone()));
         // The captions depend on the style, so they are drawn again when what they were drawn from is not this clip: whatever made the difference.
@@ -514,6 +547,38 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, a
         finished.push(report);
     }
     Ok(finished)
+}
+
+/// Puts the preset on the clip, planning its layout first when the clip is not laid out that way, and saves the clip when it changed.
+fn put_on(home: &Path, folder: &Path, manifest: &Manifest, file: &Path, clip: &mut ClipFile, chosen: &Preset, recipe: Recipe, used: &[String]) -> Result<bool> {
+    let layout = chosen.layout.as_deref().filter(|layout| !laid_out(clip, layout));
+    let plan = layout.map(|layout| layouts::run::replan(home, folder, manifest, clip, layout)).transpose()?;
+    let changed = apply(clip, chosen, recipe, plan, used)?;
+    if changed {
+        clips::save(file, clip)?;
+        tracing::info!(clip = clip.id, preset = chosen.name, "style applied");
+    }
+    Ok(changed)
+}
+
+/// Gives each clip that has no style and has never been edited the preset `style` chooses for it, by the kind it was picked as. A clip a
+/// person has styled or edited, and one of no kind under `Mix`, is left as it is. Returns how many clips were styled.
+pub fn assign(home: &Path, folder: &Path, manifest: &Manifest, clips: &mut [(PathBuf, ClipFile)], style: EditStyle) -> Result<usize> {
+    let known = openings(home)?;
+    let mut styled = 0;
+    // The tracks the run's clips have, so that the music chosen for the next one is another.
+    let mut used: Vec<String> = clips.iter().filter_map(|(_, clip)| clip.music.as_ref().map(|music| music.track.clone())).collect();
+    for (file, clip) in clips {
+        let kind = clip.scorecard.as_ref().and_then(|card| card.length_kind);
+        let Some(name) = style.preset_for(kind).filter(|_| clip.recipe.is_none() && !clip.edited()) else {
+            continue;
+        };
+        let chosen = preset(home, name)?;
+        let recipe = recipe_of(&chosen, &known, &Customise::default())?;
+        styled += usize::from(put_on(home, folder, manifest, file, clip, &chosen, recipe, &used)?);
+        used.extend(clip.music.iter().map(|music| music.track.clone()));
+    }
+    Ok(styled)
 }
 
 /// A caption style that is not there is refused, when the styles can be listed.
@@ -774,5 +839,23 @@ mod tests {
         let error = clip.edit(vec![("/recipe".into(), Some(serde_json::to_value(&bad).unwrap()))]).unwrap_err();
         assert!(Problem::of(&error).message.contains("caption words"), "{error}");
         assert_eq!(clip, made());
+    }
+
+    #[test]
+    fn mix_gives_a_short_clip_the_punch_style_and_a_long_one_the_title_bar_and_any_other_style_is_for_all() {
+        use crate::picks::LengthKind::{Long, Short};
+        assert_eq!(EditStyle::Mix.preset_for(Some(Short)), Some("podcast_punch"));
+        assert_eq!(EditStyle::Mix.preset_for(Some(Long)), Some("title_bar_podcast"));
+        assert_eq!(EditStyle::Mix.preset_for(None), None);
+        for (style, name) in [(EditStyle::Punch, "podcast_punch"), (EditStyle::TitleBar, "title_bar_podcast"), (EditStyle::DarkOneWord, "dark_one_word")] {
+            assert_eq!([Some(Short), Some(Long), None].map(|kind| style.preset_for(kind)), [Some(name); 3]);
+        }
+        for name in EditStyle::NAMES {
+            assert!(EditStyle::parse(name).is_ok());
+        }
+        assert_eq!(EditStyle::parse("Title-Bar").unwrap(), EditStyle::TitleBar);
+        for name in ["podcast_punch", "title_bar_podcast", "dark_one_word"] {
+            assert!(preset(Path::new("/no/such/home"), name).is_ok());
+        }
     }
 }

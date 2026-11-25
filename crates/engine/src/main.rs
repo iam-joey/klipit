@@ -15,7 +15,7 @@ use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 use clipkit_engine::moments;
 use clipkit_engine::music;
 use clipkit_engine::paths;
-use clipkit_engine::picks::{self, Category};
+use clipkit_engine::picks::{self, Category, LengthKind};
 use clipkit_engine::preview;
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::recipes;
@@ -104,7 +104,7 @@ enum Commands {
         /// Only these categories, separated by commas: funny, freakout, fail, discovery, first_reaction, hot_take.
         #[arg(long, value_delimiter = ',')]
         categories: Vec<String>,
-        /// The shortest and longest clip in seconds, such as 20-60 (the default).
+        /// Which clips to look for: short (15-25 s), long (35-60 s) or both (the default); or a range in seconds such as 20-60.
         #[arg(long)]
         length: Option<String>,
         /// How many clips; about one for every five minutes of video, and at least five, when not given.
@@ -261,9 +261,13 @@ enum Commands {
         /// Only these categories, separated by commas.
         #[arg(long, value_delimiter = ',')]
         categories: Vec<String>,
-        /// The shortest and longest clip in seconds, such as 20-60.
+        /// Which clips to make: short (15-25 s), long (35-60 s) or both (the default); or a range in seconds such as 20-60.
         #[arg(long)]
         length: Option<String>,
+        /// The edit style of the clips: mix (the default: short clips Podcast Punch, long ones Title-Bar Podcast), punch, title_bar or dark_one_word.
+        /// Not used when --layout or --style is given.
+        #[arg(long)]
+        edit_style: Option<String>,
         /// How many clips.
         #[arg(long)]
         count: Option<usize>,
@@ -593,7 +597,7 @@ fn run(command: Commands) -> Result<()> {
             to,
             content_type,
         } => {
-            let length = length.as_deref().map(parse_length).transpose()?;
+            let (length, lengths) = parse_length_choice(length.as_deref())?;
             let categories = categories
                 .iter()
                 .map(|name| Category::parse(name))
@@ -608,6 +612,7 @@ fn run(command: Commands) -> Result<()> {
                     instruction,
                     categories,
                     length,
+                    lengths,
                     count,
                     from,
                     to,
@@ -702,10 +707,12 @@ fn run(command: Commands) -> Result<()> {
             instruction,
             categories,
             length,
+            edit_style,
             count,
             from,
             to,
         } => {
+            let (length, lengths) = parse_length_choice(length.as_deref())?;
             let (from, to) = (
                 from.as_deref().map(parse_time).transpose()?,
                 to.as_deref().map(parse_time).transpose()?,
@@ -716,7 +723,8 @@ fn run(command: Commands) -> Result<()> {
                     .iter()
                     .map(|name| Category::parse(name))
                     .collect::<Result<Vec<_>>>()?,
-                length: length.as_deref().map(parse_length).transpose()?,
+                length,
+                lengths,
                 count,
                 from,
                 to,
@@ -729,6 +737,11 @@ fn run(command: Commands) -> Result<()> {
                 content_type: content_type.as_deref(),
                 layout: layout.as_deref(),
                 style: style.as_deref(),
+                edit_style: edit_style
+                    .as_deref()
+                    .map(recipes::EditStyle::parse)
+                    .transpose()?
+                    .unwrap_or_default(),
                 sounds_on: sounds.then_some(true),
                 swears: swears.as_deref().map(clips::SwearMode::parse).transpose()?,
                 mode: export::Mode::parse(&export.mode)?,
@@ -1126,9 +1139,11 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
             ""
         };
         println!(
-            "\n{:>2}. {:.1}  {}  {}-{} ({:.0} s, sentences {}-{}){risky}",
+            "\n{:>2}. {:.1}  {}{}  {}-{} ({:.0} s, sentences {}-{}){risky}",
             rank + 1,
             pick.total,
+            pick.length_kind
+                .map_or(String::new(), |kind| format!("{} ", kind.name())),
             pick.category.label(),
             moments::clock(pick.start),
             moments::clock(pick.end),
@@ -1769,11 +1784,7 @@ fn edit_effects(
                 done.seconds,
                 done.effects.len(),
                 if done.effects.len() == 1 { "" } else { "s" },
-                if done.redrawn {
-                    ", captions drawn again"
-                } else {
-                    ""
-                }
+                if done.redrawn { ", captions drawn again" } else { "" }
             );
             for listed in &done.effects {
                 let effect = &listed.effect;
@@ -1821,10 +1832,18 @@ fn apply_style(input: &str, clip: &str, lazy_captions: bool, action: StyleAction
             }
             recipes::Action::List
         }
-        StyleAction::Apply { preset, handle, logo, title, emoji } => {
+        StyleAction::Apply {
+            preset,
+            handle,
+            logo,
+            title,
+            emoji,
+        } => {
             custom = recipes::Customise {
                 handle: handle.clone(),
-                logo: logo.as_ref().map(|path| path.canonicalize().unwrap_or_else(|_| path.clone())),
+                logo: logo
+                    .as_ref()
+                    .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone())),
                 title: title.clone(),
                 emoji: emoji.clone(),
             };
@@ -1846,7 +1865,11 @@ fn apply_style(input: &str, clip: &str, lazy_captions: bool, action: StyleAction
                 done.id,
                 done.preset.as_deref().unwrap_or("no style"),
                 if done.changed { ", applied" } else { "" },
-                if done.redrawn { ", captions drawn again" } else { "" }
+                if done.redrawn {
+                    ", captions drawn again"
+                } else {
+                    ""
+                }
             );
         },
     )?;
@@ -2147,13 +2170,22 @@ fn parse_time(text: &str) -> Result<f64> {
     Ok(seconds)
 }
 
+/// What `--length` says: a range in seconds ("20-60"), or the kinds of clip to look for ("short", "long" or "both", which is none named).
+fn parse_length_choice(text: Option<&str>) -> Result<(Option<(f64, f64)>, Vec<LengthKind>)> {
+    match text.map(|text| text.trim().to_lowercase()).as_deref() {
+        None | Some("both") => Ok((None, Vec::new())),
+        Some(kind @ ("short" | "long")) => Ok((None, vec![LengthKind::parse(kind)?])),
+        Some(range) => Ok((Some(parse_length(range)?), Vec::new())),
+    }
+}
+
 /// "20-60" -> (20.0, 60.0)
 fn parse_length(text: &str) -> Result<(f64, f64)> {
     match parse_ranges(text) {
         Ok(ranges) if ranges.len() == 1 => Ok(ranges[0]),
         _ => Err(Problem::new(
             Code::BadInput,
-            format!("\"{text}\" is not a clip length such as 20-60."),
+            format!("\"{text}\" is not a clip length such as short, long, both or 20-60."),
         )
         .into()),
     }
@@ -2276,6 +2308,51 @@ mod tests {
         assert_eq!((from, to), (None, None));
         assert_eq!(
             Problem::of(&parse_time("soon").unwrap_err()).code,
+            Code::BadInput
+        );
+    }
+
+    #[test]
+    fn the_length_is_short_long_both_or_a_range_and_the_edit_style_is_one_there_is() {
+        use clipkit_engine::picks::LengthKind;
+        assert_eq!(parse_length_choice(None).unwrap(), (None, vec![]));
+        assert_eq!(parse_length_choice(Some("Both")).unwrap(), (None, vec![]));
+        assert_eq!(
+            parse_length_choice(Some("short")).unwrap(),
+            (None, vec![LengthKind::Short])
+        );
+        assert_eq!(
+            parse_length_choice(Some("long")).unwrap(),
+            (None, vec![LengthKind::Long])
+        );
+        assert_eq!(
+            parse_length_choice(Some("20-40")).unwrap(),
+            (Some((20.0, 40.0)), vec![])
+        );
+        assert_eq!(
+            Problem::of(&parse_length_choice(Some("medium")).unwrap_err()).code,
+            Code::BadInput
+        );
+        let Commands::Make { edit_style, .. } = Cli::try_parse_from([
+            "clipkit",
+            "make",
+            "x.mp4",
+            "--edit-style",
+            "punch",
+            "--length",
+            "short",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("not make")
+        };
+        assert_eq!(
+            recipes::EditStyle::parse(edit_style.as_deref().unwrap()).unwrap(),
+            recipes::EditStyle::Punch
+        );
+        assert_eq!(
+            Problem::of(&recipes::EditStyle::parse("fancy").unwrap_err()).code,
             Code::BadInput
         );
     }

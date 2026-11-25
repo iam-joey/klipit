@@ -60,6 +60,10 @@ pub struct Card {
     pub hook_type: Option<String>,
     /// Who would send the clip to whom, and why, when the picks say.
     pub share_reason: Option<String>,
+    /// "short" or "long", when the picks say.
+    pub length_kind: Option<String>,
+    /// The name of the style preset on the clip ("podcast_punch"), if it has one.
+    pub recipe: Option<String>,
     pub preview: Option<PathBuf>,
     /// Changes whenever the preview is made again, so that a window that has the old one in its cache asks for the new.
     pub preview_version: u64,
@@ -277,6 +281,10 @@ fn card(clip: &ClipFile, row: &ClipRow) -> Card {
             .and_then(|card| card.hook_type)
             .map(|hook| hook.name().to_string()),
         share_reason: scorecard.and_then(|card| card.share_reason.clone()),
+        length_kind: scorecard
+            .and_then(|card| card.length_kind)
+            .map(|kind| kind.name().to_string()),
+        recipe: clip.recipe.as_ref().map(|recipe| recipe.name.clone()),
         preview,
         preview_version,
         poster: row.poster.clone().filter(|file| file.is_file()),

@@ -265,7 +265,7 @@ mod tests {
     ) {
         use super::super::session::tests::chat;
         let mut chat = chat("music-mood");
-        let mut set = |chat: &mut ClipChat, args: Value| {
+        let set = |chat: &mut ClipChat, args: Value| {
             run_set_music(chat, args.as_object().unwrap()).unwrap();
             chat.clip().music.clone().unwrap()
         };

@@ -62,6 +62,10 @@ export const SCORE_LABELS: [keyof NonNullable<Card["scores"]>, string][] = [
 
 export const scoreText = (total: number) => total.toFixed(1);
 
+const RECIPE_LABELS: Record<string, string> = { podcast_punch: "Podcast Punch", title_bar_podcast: "Title-Bar Podcast", dark_one_word: "Dark One-Word" };
+/** A style preset as a person reads it: "podcast_punch" is "Podcast Punch"; one the app does not know is its name with spaces. */
+export const recipeLabel = (name: string) => RECIPE_LABELS[name] ?? name.replace(/_/g, " ");
+
 /** What each export size is, in a few plain words. */
 export const SIZE_NOTES: Record<SizeOption["id"], string> = {
   "720": "Small and quick. Good for a first look.",

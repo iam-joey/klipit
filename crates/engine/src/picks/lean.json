@@ -5,8 +5,10 @@
     "late_peak": -0.3,
     "late_from": 0.85,
     "dangling_end": -0.5,
-    "sweet_from": 30,
-    "sweet_to": 45,
+    "sweet_from": 40,
+    "sweet_to": 55,
+    "short_sweet_from": 15,
+    "short_sweet_to": 25,
     "sweet_bonus": 0.2
   },
   "gaming": {}

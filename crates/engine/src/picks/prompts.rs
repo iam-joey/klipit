@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::checks::Draft;
 use super::settings;
 use super::windows::Window;
-use super::{Category, HookType, Settled, TagKind};
+use super::{Category, HookType, LengthKind, Settled, TagKind};
 use crate::intake::VideoInfo;
 use crate::moments::{self, Moment};
 use crate::music::Mood;
@@ -22,11 +22,25 @@ use crate::speech::Transcript;
 const EXTRA: f64 = 3.0;
 const FEWEST_ASKED: usize = 3;
 
-/// How many clips to ask for from a window that is `window_seconds` long, in
-/// a part of the video that is `span` seconds long.
-pub fn asked_for(settled: &Settled, window_seconds: f64, span: f64) -> usize {
-    let share = settled.count as f64 * window_seconds / span;
-    FEWEST_ASKED.max((EXTRA * share).ceil() as usize)
+/// How many clips to ask for from a window that is `window_seconds` long, in a part of the video that is `span` seconds long:
+/// that many of each kind looked for, or all together (the kind `None`) when no kinds are.
+pub fn asked_for(
+    settled: &Settled,
+    window_seconds: f64,
+    span: f64,
+) -> Vec<(Option<LengthKind>, usize)> {
+    let of = |count: usize| {
+        let share = count as f64 * window_seconds / span;
+        FEWEST_ASKED.max((EXTRA * share).ceil() as usize)
+    };
+    if settled.lengths.is_empty() {
+        return vec![(None, of(settled.count))];
+    }
+    settled
+        .lengths
+        .iter()
+        .map(|kind| (Some(*kind), of(settled.quota(*kind))))
+        .collect()
 }
 
 /// The most clips a reply may hold for one part of the video, and for the ranking of all of them: a reply made by a transcript that
@@ -35,17 +49,33 @@ const MOST_CLIPS: u64 = 200;
 const MOST_RANKED: u64 = 5000;
 
 /// The fields of one clip in the model's reply.
-fn clip_schema(categories: &[Category]) -> Value {
+fn clip_schema(settled: &Settled) -> Value {
     let score = json!({"type": "integer", "minimum": 0, "maximum": 10});
-    let names: Vec<&str> = categories.iter().map(|category| category.name()).collect();
+    let names: Vec<&str> = settled
+        .categories
+        .iter()
+        .map(|category| category.name())
+        .collect();
+    let lengths: Vec<&str> = settled.lengths.iter().map(|kind| kind.name()).collect();
     let kinds: Vec<&str> = TagKind::ALL.iter().map(|kind| kind.name()).collect();
     let hooks: Vec<&str> = HookType::ALL.iter().map(|hook| hook.name()).collect();
     let moods: Vec<&str> = Mood::ALL.iter().map(|mood| mood.name()).collect();
-    json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["first", "last", "category", "scores", "title", "reason", "hook_type", "share_reason", "mood", "punchlines", "keywords", "sponsor_or_intro", "risky"],
-        "properties": {
+    let mut required = vec![
+        "first",
+        "last",
+        "category",
+        "scores",
+        "title",
+        "reason",
+        "hook_type",
+        "share_reason",
+        "mood",
+        "punchlines",
+        "keywords",
+        "sponsor_or_intro",
+        "risky",
+    ];
+    let mut properties = json!({
             "first": {"type": "integer", "minimum": 1},
             "last": {"type": "integer", "minimum": 1},
             "category": {"enum": names},
@@ -74,12 +104,17 @@ fn clip_schema(categories: &[Category]) -> Value {
             }},
             "sponsor_or_intro": {"type": "boolean"},
             "risky": {"type": "boolean"}
-        }
-    })
+    });
+    // Which kind of clip it is, when kinds are looked for.
+    if !lengths.is_empty() {
+        required.push("length_kind");
+        properties["length_kind"] = json!({"enum": lengths});
+    }
+    json!({"type": "object", "additionalProperties": false, "required": required, "properties": properties})
 }
 
 pub fn window_schema(settled: &Settled) -> Value {
-    json!({"type": "object", "additionalProperties": false, "required": ["clips"], "properties": {"clips": {"type": "array", "maxItems": MOST_CLIPS, "items": clip_schema(&settled.categories)}}})
+    json!({"type": "object", "additionalProperties": false, "required": ["clips"], "properties": {"clips": {"type": "array", "maxItems": MOST_CLIPS, "items": clip_schema(settled)}}})
 }
 
 /// The request for one window.
@@ -89,7 +124,7 @@ pub fn window_prompt(
     marked: &[Moment],
     settled: &Settled,
     window: &Window,
-    wanted: usize,
+    wanted: &[(Option<LengthKind>, usize)],
 ) -> String {
     let who = info
         .channel
@@ -114,13 +149,40 @@ pub fn window_prompt(
         String::new()
     };
     let lines = moments::lines_for_model(transcript, marked, window.numbers.clone());
+    let (choose, length) = match wanted {
+        [(None, count)] => (
+            format!("Choose up to {count} clips from this part, best first."),
+            format!(
+                "must be between {:.0} and {:.0} seconds long",
+                settled.shortest, settled.longest
+            ),
+        ),
+        kinds => {
+            let list: Vec<String> = kinds
+                .iter()
+                .filter_map(|(kind, count)| {
+                    let kind = (*kind)?;
+                    let (low, high) = kind.target();
+                    Some(format!(
+                        "up to {count} {} clips of {low:.0} to {high:.0} seconds (never over {:.0})",
+                        kind.name(),
+                        kind.allowed().1
+                    ))
+                })
+                .collect();
+            (
+                format!("Choose clips from this part, best first within each kind: {}. Say which kind each clip is in \"length_kind\". Look for each kind on its own: a short clip is a moment of its own, not a long clip cut down, and the two kinds may use the same part of the video.", list.join(" and ")),
+                "must be the length of its kind".to_string(),
+            )
+        }
+    };
     format!(
         "Video: \"{title}\"{who}.\n\
          You are reading the part of it from {from} to {until}.\n\n\
-         Choose up to {wanted} clips from this part, best first. {wish} \
+         {choose} {wish} \
          A later step ranks the clips of the whole video against each other, so include every stretch that could be a clip, not only the sure things. Choose fewer, or none, only when this part really has nothing worth watching.\n\
          {only}\
-         Each clip runs from the start of its first sentence to the end of its last sentence and must be between {shortest:.0} and {longest:.0} seconds long. \
+         Each clip runs from the start of its first sentence to the end of its last sentence and {length}. \
          The time on a line is when its sentence starts, so the time on the line after the last one is about where the clip ends. Check the length against the times before you answer: clips outside the range are thrown away.\n\
          Name each clip by sentence numbers (the number at the start of every line): \"first\" is its first sentence and \"last\" its last. Never write a time. \
          Start on a sentence that makes sense without the one before it, and end on the sentence that completes the thought. Clips must not overlap.\n\n\
@@ -129,8 +191,6 @@ pub fn window_prompt(
         title = info.title,
         from = moments::clock(window.from),
         until = moments::clock(window.until),
-        shortest = settled.shortest,
-        longest = settled.longest,
     )
 }
 
@@ -142,13 +202,19 @@ pub fn ranking_prompt(transcript: &Transcript, drafts: &[Draft]) -> String {
          Use the whole range: only a few clips deserve an 8 or more on any score. Return every clip, by its id.\n",
         drafts.len()
     );
+    if drafts.iter().any(|draft| draft.length_kind.is_some()) {
+        text.push_str("A short clip is judged as a short one: its hook is its first line, and it needs no build-up, only a line that lands.\n");
+    }
     for (index, draft) in drafts.iter().enumerate() {
         let spoken: Vec<&str> = (draft.first..=draft.last)
             .map(|number| transcript.sentences[number - 1].text.as_str())
             .collect();
         text.push_str(&format!(
-            "\nid {}: {} \"{}\" (opening: {}; why: {})\n{}\n",
+            "\nid {}: {}{} \"{}\" (opening: {}; why: {})\n{}\n",
             index + 1,
+            draft
+                .length_kind
+                .map_or(String::new(), |kind| format!("{} ", kind.name())),
             draft.category.label(),
             draft.title,
             draft.hook_type.map_or("unknown", |hook| hook.name()),
@@ -250,6 +316,7 @@ mod tests {
         Settled {
             instruction: None,
             categories: Category::ALL.to_vec(),
+            lengths: Vec::new(),
             shortest: 20.0,
             longest: 60.0,
             count: 5,
@@ -272,7 +339,14 @@ mod tests {
             score: 1.0,
             reasons: Vec::new(),
         };
-        let prompt = window_prompt(&info(), &transcript(), &[moment], &settled(), &window, 4);
+        let prompt = window_prompt(
+            &info(),
+            &transcript(),
+            &[moment],
+            &settled(),
+            &window,
+            &[(None, 4)],
+        );
         assert!(
             prompt.contains("Transcript:\n2 [1:02:05] >> No way!\n3 [1:02:20]    Okay.\n"),
             "{prompt}"
@@ -305,7 +379,7 @@ mod tests {
                 from: 0.0,
                 until: 10.0,
             },
-            3,
+            &[(None, 3)],
         );
         assert!(prompt.contains("\"only the funny parts\""));
         assert!(prompt.contains("Use only these categories: funny, first_reaction."));
@@ -321,7 +395,7 @@ mod tests {
     fn a_window_asks_for_its_share_of_the_clips_and_more_for_what_the_checks_drop() {
         let settled = settled();
         // One window over the whole part: three times the count.
-        assert_eq!(asked_for(&settled, 360.0, 360.0), 15);
+        assert_eq!(asked_for(&settled, 360.0, 360.0), [(None, 15)]);
         // A twelve-minute window of a two-hour video needs few, but never fewer than three.
         assert_eq!(
             asked_for(
@@ -332,9 +406,9 @@ mod tests {
                 720.0,
                 7545.0
             ),
-            8
+            [(None, 8)]
         );
-        assert_eq!(asked_for(&settled, 720.0, 7545.0), 3);
+        assert_eq!(asked_for(&settled, 720.0, 7545.0), [(None, 3)]);
     }
 
     #[test]
@@ -374,6 +448,51 @@ mod tests {
             crate::model::schema::check(&schema, &json!({"clips": [extra]}))
                 .unwrap_err()
                 .contains("not an allowed field")
+        );
+    }
+
+    #[test]
+    fn short_and_long_clips_are_asked_for_on_their_own_and_the_reply_says_which_each_is() {
+        let settled = Settled {
+            lengths: LengthKind::ALL.to_vec(),
+            shortest: 10.0,
+            longest: 60.0,
+            content_type: "podcast".into(),
+            ..settled()
+        };
+        // Five clips are three shorts and two longs; a window of the whole part asks three times as many of each.
+        let wanted = asked_for(&settled, 360.0, 360.0);
+        assert_eq!(
+            wanted,
+            [(Some(LengthKind::Short), 9), (Some(LengthKind::Long), 6)]
+        );
+        let window = Window {
+            numbers: 1..=3,
+            from: 0.0,
+            until: 10.0,
+        };
+        let prompt = window_prompt(&info(), &transcript(), &[], &settled, &window, &wanted);
+        assert!(
+            prompt.contains("up to 9 short clips of 15 to 25 seconds (never over 30)")
+                && prompt.contains("up to 6 long clips of 35 to 60 seconds (never over 60)")
+                && prompt.contains("length_kind")
+                && !prompt.contains("between 10 and 60 seconds"),
+            "{prompt}"
+        );
+        let schema = window_schema(&settled);
+        assert_eq!(
+            schema["properties"]["clips"]["items"]["properties"]["length_kind"]["enum"],
+            json!(["short", "long"])
+        );
+        assert!(schema["properties"]["clips"]["items"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("length_kind")));
+        // Without kinds there is no such field.
+        assert!(
+            window_schema(&self::settled())["properties"]["clips"]["items"]["properties"]
+                .get("length_kind")
+                .is_none()
         );
     }
 }

@@ -119,9 +119,11 @@ pub struct Lean {
     pub late_from: f32,
     /// Points (negative to take) when a clip still ends on a question or in the middle of a sentence after the check tried to mend it.
     pub dangling_end: f32,
-    /// Points for a clip between `sweet_from` and `sweet_to` seconds long.
+    /// Points for a clip between `sweet_from` and `sweet_to` seconds long (a short clip: between `short_sweet_from` and `short_sweet_to`).
     pub sweet_from: f64,
     pub sweet_to: f64,
+    pub short_sweet_from: f64,
+    pub short_sweet_to: f64,
     pub sweet_bonus: f32,
 }
 

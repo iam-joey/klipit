@@ -208,7 +208,7 @@ mod tests {
             Settings {
                 longest_pause: Some(1.2),
                 margin: 0.12,
-                shortest_clip: 20.0
+                shortest_clip: 10.0
             }
         );
         assert!(rules.is_filler("Um,") && rules.is_filler("uh") && !rules.is_filler("umbrella"));
@@ -248,7 +248,7 @@ mod tests {
             Settings {
                 longest_pause: None,
                 margin: 0.12,
-                shortest_clip: 20.0
+                shortest_clip: 10.0
             }
         );
     }
