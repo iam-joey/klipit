@@ -17,6 +17,7 @@ async function ask<T>(command: string, args?: Record<string, unknown>): Promise<
 export const tauriBridge: Bridge = {
   appInfo: () => ask("app_info"),
   getSettings: () => ask("get_settings"),
+  musicFolderStatus: () => ask("music_folder_status"),
   saveSettings: (settings) => ask("save_settings", { settings }),
   speechSources: () => ask("speech_sources"),
   checkThinking: (live) => ask("check_thinking", { live }),

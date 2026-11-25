@@ -48,8 +48,8 @@ describe("a clip card says how the clip was picked", () => {
 
 describe("a clip card with a song to add in Instagram", () => {
   const song = {
-    song: { title: "Locrian Dominant (Slowed)", artist: "Aloboi", slowed: true, start: "0:12", start_seconds: 12.4, exact: true },
-    backup: { title: "CANTO DE LUNA", artist: "h6itam", slowed: false, start: "0:30", start_seconds: 30, exact: true },
+    song: { title: "Locrian Dominant (Slowed)", artist: "Aloboi", start: "0:12", start_seconds: 12.4, exact: true },
+    backup: { title: "CANTO DE LUNA", artist: "h6itam", start: "0:30", start_seconds: 30, exact: true },
     peak: "0:20",
     start_line: "Start the song at 0:12, so its big moment lands on your strongest line (0:20 into the clip).",
     volume: 45,

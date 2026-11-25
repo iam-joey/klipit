@@ -20,7 +20,7 @@ pub enum Action<'a> {
     /// Put this track (a library id or a sound file) under the clip.
     Set(Set<'a>),
     Clear,
-    /// Choose a song for each clip by its mood (the given mood for all, or each clip's own), the clips of a run using different songs
+    /// Choose a song of the music folder for each clip by its mood (the given mood for all, or each clip's own), the clips of a run using different songs
     /// while there are enough, the song started where its drop meets the clip's peak, the bed at the mood's level.
     Auto(Option<Mood>),
     /// Find the tempo and beats of a track (a library id or a sound file), and where they fall on the clip when it has music.
@@ -113,10 +113,8 @@ pub fn run(
                 let mood = wanted.unwrap_or_else(|| select::mood_of(&clip));
                 let music =
                     select::bed_for(home, &library, &clip, mood, &used).ok_or_else(|| {
-                        bad(format!(
-                            "The music library has no track for the mood \"{}\".",
-                            mood.name()
-                        ))
+                        Problem::new(Code::BadInput, "There is no song to choose from: no music folder is set, or it has no songs.")
+                            .fix("Choose a music folder with songs in Settings.")
                     })?;
                 used.extend(music.used());
                 clip.set_music(music)?;
@@ -134,7 +132,7 @@ pub fn run(
                 .as_ref()
                 .and_then(|music| library.find(&music.track))
                 .map(|listed| listed.track.title.clone()),
-            card: card::for_clip(&clip),
+            card: card::for_clip(home, &clip),
             beats: match (&found, &clip.music) {
                 (Some(found), Some(music)) => super::beats_on_clip(found, music, clip.seconds()),
                 _ => Vec::new(),

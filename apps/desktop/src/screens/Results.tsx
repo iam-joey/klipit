@@ -45,7 +45,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => void bridge.choices().then(setChoices, () => {}), [bridge]);
-  useEffect(() => void bridge.getSettings().then((saved) => setSongs(saved.export_songs), () => {}), [bridge]);
+  const [hasMusicFolder, setHasMusicFolder] = useState(true);
+  useEffect(() => void bridge.getSettings().then((saved) => { setSongs(saved.export_songs); setHasMusicFolder(saved.music_folder !== null); }, () => {}), [bridge]);
 
   // A card that arrives is ticked or not as the engine says; after that the person's own choice stands.
   useEffect(() => {
@@ -251,6 +252,17 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
           count={chosen.length}
           folder={results.export_folder}
           songs={songs}
+          hasMusicFolder={hasMusicFolder}
+          onChooseMusicFolder={() => void (async () => {
+            try {
+              const chosen = await bridge.chooseFolder(null);
+              if (!chosen) return;
+              await bridge.saveSettings({ ...(await bridge.getSettings()), music_folder: chosen });
+              setHasMusicFolder(true);
+            } catch (thrown) {
+              setProblem(toProblem(thrown));
+            }
+          })()}
           onClose={() => setExporting(false)}
           onExport={(size, choice) => {
             setExporting(false);

@@ -79,8 +79,8 @@ impl Mode {
 
 /// Whether a final export has the clip's song under the voice.
 ///
-/// Licensing: the app ships only beds that may be redistributed (CC0) and plays what the person picked themselves; the commercial
-/// songs of the private test library are read by a development build only (`CLIPKIT_MUSIC_TEST`), so a release build can never mix one in.
+/// Licensing: the app ships only beds that may be redistributed (CC0), and never chooses one; the songs are the person's own, from the
+/// music folder they set, and are never shipped.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Songs {

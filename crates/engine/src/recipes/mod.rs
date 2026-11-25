@@ -8,8 +8,9 @@
 //! caption style, the recipe the render and the captions read (`clips::Recipe`) and the effects it puts on, which are the rules' own (`auto`).
 //! A clip with no recipe is exactly as it was.
 //!
-//! Music: a preset's `music` slot names a library family (or one track) and a level against the voice (`PresetMusic`). Applying the
-//! preset puts that bed under a clip that has no music of its own (a person's choice is left as it is); the slot is also kept on the recipe.
+//! Music: a preset's `music` slot names a level against the voice (and a family or one track, `PresetMusic`). Applying the preset puts a song of
+//! the person's music folder under a clip that has no music of its own (a person's choice is left as it is), no louder than the level; with
+//! no music folder the clip gets none. The slot is also kept on the recipe.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -186,9 +187,9 @@ pub struct Preset {
     pub music: Option<PresetMusic>,
 }
 
-/// The bed a preset suggests: a track of the library, or a track of a family (`slowed-phonk`, `hip-hop`, `pop-dance`, `piano-strings`,
-/// `cinematic`), at a level against the voice. A clip whose picking found its mood gets a track of that mood instead of the family's, started
-/// where the track's drop meets the clip's peak, and the bed is never louder than the style or the mood allows.
+/// The bed a preset suggests: a level against the voice, and either a track named or a family (`slowed-phonk`, `hip-hop`, `pop-dance`,
+/// `piano-strings`, `cinematic`) the style goes with, kept on the recipe. The song is chosen from the person's music folder by the clip's
+/// mood, started where its drop meets the clip's peak, and the bed is never louder than the style or the mood allows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresetMusic {
@@ -201,28 +202,19 @@ pub struct PresetMusic {
 }
 
 impl PresetMusic {
-    /// The bed for `clip`: the named track; else a song of the clip's mood (the usual mood when picking found none), other than those in `used`
-    /// (what the run has put on other clips) while another fits, with a track to play it by; else the first shippable track of the family.
-    pub fn bed(&self, home: &Path, library: &crate::music::Library, clip: &ClipFile, used: &[String]) -> Result<clips::Music> {
-        let mood = crate::music::select::mood_of(clip);
-        if self.track.is_none() {
-            if let Some(mut music) = crate::music::select::bed_for(home, library, clip, mood, used) {
-                music.level = music.level.min(self.level);
-                return Ok(music);
-            }
+    /// The bed for `clip`: the named track; else a song of the music folder for the clip's mood (the usual mood when picking found none), other
+    /// than those in `used` (what the run has put on other clips) while another fits. `None` when there is no song to choose from.
+    pub fn bed(&self, home: &Path, library: &crate::music::Library, clip: &ClipFile, used: &[String]) -> Option<clips::Music> {
+        if let Some(track) = &self.track {
+            let mut music = clips::Music::new(track.clone());
+            music.level = self.level;
+            return Some(music);
         }
-        let track = match (&self.track, &self.family) {
-            (Some(track), _) => track.clone(),
-            (None, Some(family)) => library
-                .shippable()
-                .find(|listed| listed.track.family == *family)
-                .map(|listed| listed.track.id.clone())
-                .ok_or_else(|| bad(format!("The music library has no track of the family \"{family}\".")))?,
-            (None, None) => return Err(bad("The music of a style needs a track or a family.")),
-        };
-        let mut music = clips::Music::new(track);
-        music.level = self.level;
-        Ok(music)
+        let mood = crate::music::select::mood_of(clip);
+        crate::music::select::bed_for(home, library, clip, mood, used).map(|mut music| {
+            music.level = music.level.min(self.level);
+            music
+        })
     }
 }
 
@@ -443,7 +435,9 @@ pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<
     if let (Some(choice), None) = (&preset.music, &clip.music) {
         let home = crate::paths::home();
         let library = crate::music::Library::open(&home)?;
-        places.push(("/music".into(), Some(json!(choice.bed(&home, &library, clip, used)?))));
+        if let Some(music) = choice.bed(&home, &library, clip, used) {
+            places.push(("/music".into(), Some(json!(music))));
+        }
     }
     let now = serde_json::to_value(&*clip)?;
     let same = places.iter().all(|(path, value)| now.pointer(path) == value.as_ref());
@@ -763,42 +757,49 @@ mod tests {
     }
 
     #[test]
-    fn a_preset_puts_its_music_bed_under_a_clip_with_none_in_the_same_edit_and_leaves_a_persons_own() {
-        // A clip picking gave no mood: the usual one (inspiring), a song of it for the card and a shipped bed of it to play, at -6 dB (the
-        // style's level against the mood's -7); and the slot is kept on the recipe as given.
-        let mut clip = made();
-        clip.scorecard.as_mut().unwrap().mood = None;
-        assert!(podcast_punch(&mut clip));
-        let music = clip.music.clone().unwrap();
-        assert_eq!((music.mood, music.level), (Some(crate::music::Mood::Inspiring), -7.0));
-        assert!(crate::music::songs::find(music.song.as_deref().unwrap()).unwrap().moods.contains(&crate::music::Mood::Inspiring));
-        assert!(crate::music::card::for_clip(&clip).is_some());
-        assert_eq!(clip.recipe.as_ref().unwrap().music, Some(json!({"track": null, "family": "slowed-phonk", "level": -6.0})));
-        // A clip with a mood gets a track of the mood instead, and the bed is never louder than the mood allows (emotional: -10 under -6).
-        for (mood, level) in [(crate::music::Mood::Funny, -6.0), (crate::music::Mood::Emotional, -10.0)] {
+    fn a_preset_puts_a_song_of_the_music_folder_under_a_clip_with_none_in_the_same_edit_and_leaves_a_persons_own() {
+        crate::process::with_home("preset-music", || {
+            // No music folder: the style still applies, and the clip has no music.
+            let mut bare = made();
+            assert!(podcast_punch(&mut bare));
+            assert!(bare.music.is_none() && bare.recipe.is_some());
+            let songs = [
+                ("calm", "Calm", Some("Ann"), "chill"),
+                ("sad", "Sad", Some("Bo"), "emotional"),
+                ("fast", "Fast", Some("Cy"), "hype"),
+                ("hope", "Hope", Some("Di"), "inspiring"),
+            ];
+            crate::music::testing::own_songs(&crate::paths::home(), "preset-music-songs", &songs);
+            // A clip picking gave no mood: the usual one (inspiring), a song of it at -7 dB (the mood's, under the style's -6); the slot is kept on the
+            // recipe as given.
+            let mut clip = made();
+            clip.scorecard.as_mut().unwrap().mood = None;
+            assert!(podcast_punch(&mut clip));
+            let music = clip.music.clone().unwrap();
+            assert_eq!((music.mood, music.level, music.track.as_str()), (Some(crate::music::Mood::Inspiring), -7.0, "hope"));
+            assert!(crate::music::card::for_clip(&crate::paths::home(), &clip).is_some());
+            assert_eq!(clip.recipe.as_ref().unwrap().music, Some(json!({"track": null, "family": "slowed-phonk", "level": -6.0})));
+            // A clip with a mood gets a song of the mood, and the bed is never louder than the mood allows (emotional: -10 under -6).
             let mut moody = made();
-            moody.scorecard.as_mut().unwrap().mood = Some(mood);
+            moody.scorecard.as_mut().unwrap().mood = Some(crate::music::Mood::Emotional);
             assert!(podcast_punch(&mut moody));
             let music = moody.music.clone().unwrap();
-            let library = crate::music::Library::open(&crate::paths::home()).unwrap();
-            assert_eq!((music.mood, music.level), (Some(mood), level));
-            assert!(library.find(&music.track).unwrap().track.moods.contains(&mood));
-            assert!(crate::music::card::for_clip(&moody).is_some());
-        }
-        let (title_bar, _) = (built_in("title_bar_podcast"), ());
-        assert_eq!(title_bar.music.unwrap().level, -9.0);
-        // A clip that has music already keeps it.
-        let mut own = made();
-        own.set_music(clips::Music::new("/some/song.m4a")).unwrap();
-        podcast_punch(&mut own);
-        assert_eq!(own.music.unwrap().track, "/some/song.m4a");
-        // A family with no track is a plain problem, and a preset that names both or neither is refused.
-        let choice = PresetMusic { track: None, family: Some("polka".into()), level: -6.0 };
-        let (home, nothing) = (Path::new("/no/such/home"), crate::music::Library::default());
-        assert!(choice.bed(home, &nothing, &clip, &[]).is_err());
-        let mut both = built_in("podcast_punch");
-        both.music = Some(PresetMusic { track: Some("a".into()), family: Some("b".into()), level: -6.0 });
-        assert!(both.check(&openings(Path::new("/no/such/home")).unwrap()).is_err());
+            assert_eq!((music.mood, music.level, music.track.as_str()), (Some(crate::music::Mood::Emotional), -10.0, "sad"));
+            let title_bar = built_in("title_bar_podcast");
+            assert_eq!(title_bar.music.unwrap().level, -9.0);
+            // A clip that has music already keeps it.
+            let mut own = made();
+            own.set_music(clips::Music::new("/some/song.m4a")).unwrap();
+            podcast_punch(&mut own);
+            assert_eq!(own.music.unwrap().track, "/some/song.m4a");
+            // A track named by the preset is used as it is; a preset that names both a track and a family, or neither, is refused.
+            let named = PresetMusic { track: Some("a".into()), family: None, level: -8.0 };
+            let (home, nothing) = (Path::new("/no/such/home"), crate::music::Library::default());
+            assert_eq!(named.bed(home, &nothing, &clip, &[]).unwrap().track, "a");
+            let mut both = built_in("podcast_punch");
+            both.music = Some(PresetMusic { track: Some("a".into()), family: Some("b".into()), level: -6.0 });
+            assert!(both.check(&openings(Path::new("/no/such/home")).unwrap()).is_err());
+        });
     }
 
     #[test]

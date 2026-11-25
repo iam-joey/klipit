@@ -84,8 +84,8 @@ const FRAME = (() => {
 })();
 
 const songCard = (song: string, artist: string, backup: string, backupArtist: string, start: string, peak: string, volume: number): SongCard => ({
-  song: { title: song, artist, slowed: /slowed/i.test(song), start, start_seconds: 0, exact: true },
-  backup: { title: backup, artist: backupArtist, slowed: false, start: "0:00", start_seconds: 0, exact: true },
+  song: { title: song, artist, start, start_seconds: 0, exact: true },
+  backup: { title: backup, artist: backupArtist, start: "0:00", start_seconds: 0, exact: true },
   peak,
   start_line: `Start the song at ${start}, so its big moment lands on your strongest line (${peak} into the clip).`,
   volume,

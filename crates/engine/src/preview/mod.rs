@@ -629,6 +629,8 @@ fn sound_for(
 ) -> Result<Sound> {
     let began = Instant::now();
     let library = Library::open(home)?;
+    let heard = crate::music::Library::open(home)?.heard(clip);
+    let clip = &heard;
     let censor = Censor::for_clip(home, clip)?;
     let moved = aligned(clip, picture);
     let voice_only = sounds::voice_only(clip, &censor);

@@ -417,6 +417,7 @@ pub fn run(
     jobs.sort_by(|a, b| score(&b.0).total_cmp(&score(&a.0)));
 
     let count = jobs.len();
+    let songs = crate::music::Library::open(home)?;
     let mut done = Vec::new();
     for (position, (clip, record, target)) in jobs.into_iter().enumerate() {
         cancel.check()?;
@@ -427,9 +428,9 @@ pub fn run(
             file: &target,
         });
         let before = record.as_ref().map(|record| record.file.clone());
-        let exported = export_one(&run, &posting(&clip, options.mode, options.songs()), record, &target, on_event)?;
+        let exported = export_one(&run, &posting(&songs.heard(&clip), options.mode, options.songs()), record, &target, on_event)?;
         if options.mode == Mode::Final {
-            song_file(&exported.file, before.as_deref(), card::for_clip(&clip))?;
+            song_file(&exported.file, before.as_deref(), card::for_clip(run.home, &clip))?;
         }
         // The file's name comes from the clip's words, so it is not logged: the clip's id and the numbers are.
         tracing::info!(
@@ -633,9 +634,9 @@ mod tests {
     #[test]
     fn a_clean_export_has_no_music_any_other_keeps_it_and_the_card_goes_next_to_the_video() {
         let mut clip = crate::clips::tests::made();
-        let mut music = crate::clips::Music::new("a-bed");
-        music.song = Some("locrian-dominant-aloboi".into());
-        clip.set_music(music).unwrap();
+        let home = scratch("export-song-home");
+        crate::music::testing::own_songs(&home, "export-song-music", &[("one", "First Song", Some("Ann"), "hype")]);
+        clip.set_music(crate::clips::Music::new("one")).unwrap();
         assert!(posting(&clip, Mode::Final, Songs::Clean).music.is_none());
         assert!(posting(&clip, Mode::Final, Songs::With).music.is_some());
         assert!(posting(&clip, Mode::Preview, Songs::With).music.is_some());
@@ -643,12 +644,12 @@ mod tests {
 
         let folder = scratch("export-song");
         let (video, renamed) = (folder.join("The title.mp4"), folder.join("A newer title.mp4"));
-        let text = card::for_clip(&clip).unwrap().text;
-        song_file(&video, None, card::for_clip(&clip)).unwrap();
+        let text = card::for_clip(&home, &clip).unwrap().text;
+        song_file(&video, None, card::for_clip(&home, &clip)).unwrap();
         let file = folder.join("The title - song.txt");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{text}\n"));
         // A renamed video takes its card with it; a clip with no card now has none.
-        song_file(&renamed, Some(&video), card::for_clip(&clip)).unwrap();
+        song_file(&renamed, Some(&video), card::for_clip(&home, &clip)).unwrap();
         assert!(!file.exists() && folder.join("A newer title - song.txt").is_file());
         song_file(&renamed, None, None).unwrap();
         assert!(!folder.join("A newer title - song.txt").exists());

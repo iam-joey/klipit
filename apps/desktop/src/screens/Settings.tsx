@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppInfo, ChatModel, Problem, Settings as SettingsData, Thinking, ThinkingOption } from "../bridge/types";
+import type { AppInfo, ChatModel, MusicFolderStatus, Problem, Settings as SettingsData, Thinking, ThinkingOption } from "../bridge/types";
 import { useBridge, useSpeechSources } from "../context";
 import { modelLine } from "../lib/cost";
 import { toProblem } from "../lib/problem";
@@ -93,6 +93,7 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
   const [thinking, setThinking] = useState<Thinking | null>(null);
   const [licences, setLicences] = useState(false);
   const [chatModels, setChatModels] = useState<ChatModel[]>([]);
+  const [music, setMusic] = useState<MusicFolderStatus | null>(null);
 
   useEffect(() => {
     const fail = (thrown: unknown) => setProblem(toProblem(thrown));
@@ -100,6 +101,11 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
     void bridge.appInfo().then(setInfo, fail);
     void bridge.checkThinking(false).then(setThinking, fail);
   }, [bridge]);
+
+  // What the music folder holds, read again whenever a change has been saved.
+  useEffect(() => {
+    void bridge.musicFolderStatus().then(setMusic, (thrown) => setProblem(toProblem(thrown)));
+  }, [bridge, saved]);
 
   if (licences) return <Licences onBack={() => setLicences(false)} />;
   if (!settings || !info) return <div className="page">{problem ? <ErrorNotice problem={problem} /> : null}</div>;
@@ -113,6 +119,15 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
     try {
       const chosen = await bridge.chooseFolder(exportFolder);
       if (chosen) update({ export_folder: chosen });
+    } catch (thrown) {
+      setProblem(toProblem(thrown));
+    }
+  }
+
+  async function chooseMusicFolder() {
+    try {
+      const chosen = await bridge.chooseFolder(settings?.music_folder ?? null);
+      if (chosen) update({ music_folder: chosen });
     } catch (thrown) {
       setProblem(toProblem(thrown));
     }
@@ -174,6 +189,14 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
           ) : null}
           <Button onClick={() => void chooseFolder()}>Choose…</Button>
         </Setting>
+        <Setting title="My music folder" help={<MusicFolderHelp folder={settings.music_folder} status={music} />}>
+          {settings.music_folder ? (
+            <Button variant="plain" onClick={() => update({ music_folder: null })}>
+              Remove
+            </Button>
+          ) : null}
+          <Button onClick={() => void chooseMusicFolder()}>Choose…</Button>
+        </Setting>
         <Setting title="Swear words" help="Nothing is censored unless you choose it. This is the starting choice for new videos; you can change it for one video in More options, or for all its clips on the Results screen.">
           <SwearSelect label="Swear words" value={settings.swears} onChange={(swears) => update({ swears })} />
         </Setting>
@@ -219,4 +242,15 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
       <AboutCard onOpenLicences={() => setLicences(true)} />
     </div>
   );
+}
+
+/** Says what the music folder holds: how many songs, and how many fit each mood; or that without one the clips have no music. */
+function MusicFolderHelp({ folder, status }: { folder: string | null; status: MusicFolderStatus | null }) {
+  if (!folder) return <span>Your own songs, for the music under the clips. No folder is chosen, so clips have no music.</span>;
+  const path = <span className="path selectable" title={folder}>{folder}</span>;
+  if (!status) return path;
+  if (!status.found) return <>{path}<br />This folder is not there. Choose it again, or plug the drive back in.</>;
+  if (status.songs === 0) return <>{path}<br />No songs found in it. Put sound files (m4a, mp3, wav) in the folder.</>;
+  const moods = status.by_mood.filter(([, count]) => count > 0).map(([mood, count]) => `${mood} ${count}`).join(", ");
+  return <>{path}<br />{status.songs === 1 ? "1 song" : `${status.songs} songs`} found: {moods}.</>;
 }

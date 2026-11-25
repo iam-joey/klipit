@@ -119,6 +119,18 @@ describe("Results with clips", () => {
     expect((await bridge.getSettings()).export_songs).toBe("clean");
   });
 
+  it("says plainly that there is no song when no music folder is set, and can choose one from the dialog", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    await screen.findAllByRole("article");
+    await user.click(exportButton());
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/No music folder is set, so these clips have no song/)).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Choose music folder…" }));
+    await waitFor(() => expect(within(dialog).queryByText(/No music folder is set/)).toBeNull());
+    expect((await bridge.getSettings()).music_folder).toBe("/Users/you/Desktop/Clips");
+  });
+
   it("offers only 720p for a small video", async () => {
     const user = userEvent.setup();
     await open("cards_720", { key: "file-lecture", jobId: null });

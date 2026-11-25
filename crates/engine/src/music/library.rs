@@ -1,13 +1,14 @@
-//! The music library: a folder of tracks with a `tracks.json` that says what each is (title, family, the moods it fits, tempo,
+//! The music library: folders of tracks with a `tracks.json` that says what each is (title, family, the moods it fits, tempo,
 //! licence, where it came from), and the choice of a track by id or by any sound file a person picks.
 //!
-//! Two folders are read: the one that ships with the app (`music` in its `Resources`; a development build also knows
-//! `sounds/music` in the repository) and the person's own, `music` in Clipkit's home folder. A track of the person's own
-//! folder with the same id wins. The app ships only tracks that may be redistributed, and each one's licence is in its entry.
+//! The clips' music is chosen from the person's music folder (the `music_folder` setting) and only from it: its audio files, those
+//! `tracks.json` lists with the moods it gives them, the others taken as songs for hype and inspiring clips under the name the file
+//! gives itself. A development build reads `CLIPKIT_MUSIC_TEST` as that folder when it is set. With no folder there is no music.
 //!
-//! A development build also reads a folder of commercial songs for private listening when `CLIPKIT_MUSIC_TEST` names it (its
-//! tracks are licensed [`PRIVATE_TEST`]). A release build never looks at that variable, the folder is outside the repository,
-//! and `check-bundle` refuses an app that holds such a track, so none of it can ship.
+//! Also known by id, for a person who names one: the beds that ship with the app (`music` in its `Resources`; a development build
+//! also knows `sounds/music` in the repository) and `music` in Clipkit's home folder. They are never chosen for a clip.
+//! The app ships only tracks that may be redistributed (`check-bundle` refuses an app that holds a private one); the
+//! person's own songs are never shipped.
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,8 @@ use super::beats::{analyse, Analysis, LISTEN_SECONDS};
 use super::dsp::{decode, mono, RATE};
 use super::mood::Mood;
 use super::songs;
-use crate::paths;
+use crate::clips::ClipFile;
+use crate::{paths, settings};
 use crate::problem::{Code, Problem};
 use crate::tools;
 
@@ -28,6 +30,10 @@ pub const TRACKS_FILE: &str = "tracks.json";
 pub const PRIVATE_TEST: &str = "private test only";
 /// The variable that names a private test library (development builds only).
 pub const TEST_ENV: &str = "CLIPKIT_MUSIC_TEST";
+/// The sound files a music folder is read for.
+const SOUND_FILES: [&str; 6] = ["m4a", "mp3", "wav", "aac", "flac", "aiff"];
+/// The licence of a song that is in the person's folder without a list entry.
+const OWN: &str = "the person's own";
 
 /// The families the study found the top reels' music falls in (what kind of music a track is; the moods it fits are separate).
 pub const FAMILIES: [&str; 5] = [
@@ -44,19 +50,28 @@ pub const FAMILIES: [&str; 5] = [
 pub struct Track {
     pub id: String,
     pub title: String,
+    /// Who made it, when known (a list may say, else the file's own tags).
+    #[serde(default)]
+    pub artist: Option<String>,
     /// One of [`FAMILIES`], or another word the person's own library uses. Older lists call it `mood`.
-    #[serde(alias = "mood")]
+    #[serde(alias = "mood", default = "unknown")]
     pub family: String,
     /// The moods of a clip the track fits (a track can fit several). A track with none is never picked by mood.
     #[serde(default)]
     pub moods: Vec<Mood>,
     pub bpm: Option<f64>,
     /// The licence the track may be used under, such as "CC0 1.0" or "CC BY 4.0 (credit the artist)".
+    #[serde(default)]
     pub licence: String,
     /// Where it came from: a link, or how it was made.
+    #[serde(default)]
     pub source: String,
     /// The sound file, in the same folder.
     pub file: String,
+}
+
+fn unknown() -> String {
+    "unknown".into()
 }
 
 impl Track {
@@ -77,6 +92,8 @@ struct Tracks {
 pub struct Listed {
     pub track: Track,
     pub path: PathBuf,
+    /// From the person's music folder: the only tracks that are chosen for a clip.
+    pub mine: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -121,47 +138,112 @@ impl Library {
             if !path.is_file() {
                 return Err(bad(format!("the file {} is not there", track.file)).into());
             }
-            library.tracks.push(Listed { track, path });
+            library.tracks.push(Listed {
+                track,
+                path,
+                mine: false,
+            });
         }
         Ok(library)
     }
 
-    /// The tracks that ship with the app, then the person's own in `home` (which replace a shipped one of the same id),
-    /// and, in a development build, the private test library `CLIPKIT_MUSIC_TEST` names.
-    pub fn open(home: &Path) -> Result<Self> {
-        // Unit tests see only the repository's own beds, whatever the shell they run from has set.
+    /// The person's music folder and whether it is the development test library: the one the settings name, or in a development
+    /// build `CLIPKIT_MUSIC_TEST` when it is set. `None`: no music.
+    pub fn music_folder(home: &Path) -> Option<(PathBuf, bool)> {
+        // Unit tests see only what they are given, whatever the shell they run from has set.
         #[cfg(debug_assertions)]
-        let test = std::env::var_os(TEST_ENV)
-            .filter(|_| !cfg!(test))
-            .map(PathBuf::from);
-        #[cfg(not(debug_assertions))]
-        let test: Option<PathBuf> = None;
-        Self::open_with(home, test.as_deref())
+        if let Some(test) = std::env::var_os(TEST_ENV).filter(|_| !cfg!(test)) {
+            return Some((PathBuf::from(test), true));
+        }
+        settings::music_folder(home).map(|folder| (folder, false))
     }
 
-    fn open_with(home: &Path, test: Option<&Path>) -> Result<Self> {
+    /// The tracks that ship with the app, the person's own in `home` (which replace a shipped one of the same id) and the music folder's
+    /// songs; only the last are `mine`, the ones chosen for a clip.
+    pub fn open(home: &Path) -> Result<Self> {
+        let folder = Self::music_folder(home);
+        Self::open_with(home, folder.as_ref().map(|(folder, test)| (folder.as_path(), *test)))
+    }
+
+    fn open_with(home: &Path, mine: Option<(&Path, bool)>) -> Result<Self> {
         let mut library = Self::default();
         let shipped = if cfg!(test) {
             dev_folder()
         } else {
             tools::shipped_file(FOLDER).or_else(dev_folder)
         };
-        for folder in shipped
-            .into_iter()
-            .chain([home.join(FOLDER)])
-            .chain(test.map(Path::to_path_buf))
-        {
-            // A commercial song of the private library is only used when the founder approved it (see `songs`).
-            for listed in Self::load(&folder)?.tracks.into_iter().filter(|listed| {
-                !listed.track.is_private() || songs::find(&listed.track.id).is_some()
-            }) {
-                library
-                    .tracks
-                    .retain(|have| have.track.id != listed.track.id);
-                library.tracks.push(listed);
-            }
+        let mut found = Vec::new();
+        for folder in shipped.into_iter().chain([home.join(FOLDER)]) {
+            found.extend(Self::load(&folder)?.tracks);
+        }
+        if let Some((folder, test)) = mine {
+            found.extend(Self::songs_in(home, folder, test)?);
+        }
+        for listed in found {
+            library
+                .tracks
+                .retain(|have| have.track.id != listed.track.id);
+            library.tracks.push(listed);
         }
         Ok(library)
+    }
+
+    /// The songs of a music folder: what its `tracks.json` lists, then each sound file it does not list, as a song for hype and inspiring
+    /// clips named by the file's own tags or its name. In the development test library, only the songs the founder approved.
+    fn songs_in(home: &Path, folder: &Path, test: bool) -> Result<Vec<Listed>> {
+        let mut songs = Self::load(folder)?.tracks;
+        let listed: Vec<String> = songs.iter().map(|listed| listed.track.file.clone()).collect();
+        if test {
+            songs.retain(|listed| !listed.track.is_private() || songs::find(&listed.track.id).is_some());
+        }
+        let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| SOUND_FILES.contains(&ext.to_lowercase().as_str()))
+            })
+            .collect();
+        files.sort();
+        for path in files {
+            let name = path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            if name.starts_with('.') || listed.contains(&name) {
+                continue;
+            }
+            let stem = path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+            let mut id = slug(&stem);
+            while songs.iter().any(|have| have.track.id == id) {
+                id.push_str("-2");
+            }
+            let tags = tags_of(home, &path);
+            songs.push(Listed {
+                track: Track {
+                    id,
+                    title: tags.title.unwrap_or_else(|| stem.replace(['-', '_'], " ")),
+                    artist: tags.artist,
+                    family: unknown(),
+                    moods: vec![Mood::Hype, Mood::Inspiring],
+                    bpm: None,
+                    licence: OWN.into(),
+                    source: folder.display().to_string(),
+                    file: name,
+                },
+                path,
+                mine: false,
+            });
+        }
+        for listed in &mut songs {
+            listed.mine = true;
+        }
+        Ok(songs)
+    }
+
+    /// The songs of the music folder, which are all that is chosen for a clip.
+    pub fn mine(&self) -> impl Iterator<Item = &Listed> {
+        self.tracks.iter().filter(|listed| listed.mine)
     }
 
     /// The tracks that may be shipped: none that are for private testing.
@@ -206,19 +288,85 @@ impl Library {
         .into())
     }
 
+    /// The clip as it is heard: without its music when the track is not to be found (the music folder was taken away or the song moved), so that
+    /// it is made with no music instead of not at all.
+    pub fn heard(&self, clip: &ClipFile) -> ClipFile {
+        let mut heard = clip.clone();
+        if heard.music.as_ref().is_some_and(|music| self.file(&music.track).is_err()) {
+            heard.music = None;
+        }
+        heard
+    }
+
     /// The file a clip's `track` setting names (an id or a full path).
     pub fn file(&self, track: &str) -> Result<PathBuf> {
         self.resolve(track).map(|(_, file)| file)
     }
 }
 
+/// A file name as an id: lower case letters and digits, one dash between the words.
+fn slug(name: &str) -> String {
+    let words: Vec<String> = name
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(String::from)
+        .collect();
+    if words.is_empty() { "song".into() } else { words.join("-") }
+}
+
+/// What a sound file says about itself.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Tags {
+    title: Option<String>,
+    artist: Option<String>,
+}
+
+/// The title and artist in a sound file's tags, read once and kept in `home` by where the file is and when it was last changed.
+fn tags_of(home: &Path, file: &Path) -> Tags {
+    use sha2::{Digest, Sha256};
+    let Ok(meta) = std::fs::metadata(file) else { return Tags::default() };
+    let changed = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+    let key = format!("{}|{}|{:?}", file.display(), meta.len(), changed);
+    let kept = home
+        .join("music-cache")
+        .join(format!("{}-tags.json", hex(&Sha256::digest(key.as_bytes())[..8])));
+    if let Some(known) = paths::read_json::<Tags>(&kept) {
+        return known;
+    }
+    let found = read_tags(file).unwrap_or_default();
+    if let Ok(text) = serde_json::to_string(&found) {
+        let _ = paths::write_atomic(&kept, &text);
+    }
+    found
+}
+
+fn read_tags(file: &Path) -> Option<Tags> {
+    let mut command = std::process::Command::new(crate::intake::media::tool("ffprobe").ok()?);
+    command
+        .args(["-v", "error", "-show_entries", "format_tags=title,artist", "-of", "json"])
+        .arg(file);
+    let output = crate::process::run(&mut command, None, std::time::Duration::from_secs(30)).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&output.stdout).ok()?;
+    let tags = json.pointer("/format/tags")?.as_object()?;
+    let tag = |name: &str| {
+        tags.iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .and_then(|(_, value)| value.as_str())
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty())
+    };
+    Some(Tags { title: tag("title"), artist: tag("artist") })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn stamp(file: &Path) -> Result<String> {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(std::fs::read(file)?);
-    Ok(digest[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex(&digest[..8]))
 }
 
 /// The beats and the drop of `file`, found once and kept in `home` by what the file holds, so a track is listened to a single time
@@ -289,30 +437,96 @@ mod tests {
     }
 
     #[test]
-    fn the_private_test_library_is_read_only_when_named_and_is_never_shippable() {
+    fn a_music_folder_gives_the_songs_it_lists_and_the_other_sound_files_as_hype_and_inspiring_songs() {
+        let (home, folder) = (scratch("music-own-home"), scratch("music-own"));
+        for file in ["a.wav", "Mixed Case_Song.MP3", ".hidden.m4a", "notes.txt"] {
+            std::fs::write(folder.join(file), b"x").unwrap();
+        }
+        let listed = entry("a", "a.wav").replace("\"chill\"", "\"chill\",\"funny\"").replace("\"title\":\"T\"", "\"title\":\"Real Title\",\"artist\":\"Ann\"");
+        std::fs::write(folder.join(TRACKS_FILE), format!(r#"{{"tracks":[{listed}]}}"#)).unwrap();
+        let library = Library::open_with(&home, Some((&folder, false))).unwrap();
+        let mine: Vec<&str> = library.mine().map(|listed| listed.track.id.as_str()).collect();
+        assert_eq!(mine, ["a", "mixed-case-song"]);
+        let a = &library.find("a").unwrap().track;
+        assert_eq!((a.title.as_str(), a.artist.as_deref(), a.moods.clone()), ("Real Title", Some("Ann"), vec![Mood::Chill, Mood::Funny]));
+        let other = &library.find("mixed-case-song").unwrap().track;
+        assert_eq!((other.title.as_str(), other.artist.as_deref(), other.family.as_str()), ("Mixed Case Song", None, "unknown"));
+        assert_eq!(other.moods, [Mood::Hype, Mood::Inspiring]);
+        // The beds that ship are known by id but are not the person's songs.
+        assert!(library.tracks.iter().any(|listed| !listed.mine));
+        assert!(library.find("dance-floor").is_some_and(|listed| !listed.mine));
+        // Without a folder there are no songs of the person's.
+        assert_eq!(Library::open_with(&home, None).unwrap().mine().count(), 0);
+    }
+
+    #[test]
+    fn a_clip_whose_song_is_gone_is_heard_without_music() {
+        let home = scratch("music-heard");
+        let folder = crate::music::testing::own_songs(&home, "music-heard-songs", &[("a", "A", None, "hype")]);
+        let mut clip = crate::clips::tests::made();
+        clip.set_music(crate::clips::Music::new("a")).unwrap();
+        let library = Library::open(&home).unwrap();
+        assert!(library.heard(&clip).music.is_some());
+        std::fs::remove_dir_all(&folder).unwrap();
+        let library = Library::open(&home).unwrap();
+        assert!(library.heard(&clip).music.is_none());
+        assert!(clip.music.is_some(), "the clip itself is not changed");
+        // A sound file of the person's own is a track too.
+        clip.set_music(crate::clips::Music::new(home.join("settings.json").to_str().unwrap())).unwrap();
+        assert!(library.heard(&clip).music.is_some());
+    }
+
+    #[test]
+    fn a_song_without_a_list_entry_is_named_by_the_tags_in_its_file_and_they_are_read_once() {
+        let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+        let (home, folder) = (scratch("music-tags-home"), scratch("music-tags"));
+        let made = std::process::Command::new(ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-metadata", "title=Tagged Title", "-metadata", "artist=Tagged Artist"])
+            .arg(folder.join("some-file.m4a"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let library = Library::open_with(&home, Some((&folder, false))).unwrap();
+        let song = &library.find("some-file").unwrap().track;
+        assert_eq!((song.title.as_str(), song.artist.as_deref()), ("Tagged Title", Some("Tagged Artist")));
+        // The tags are kept: read again, the file is not asked.
+        assert_eq!(std::fs::read_dir(home.join("music-cache")).unwrap().count(), 1);
+        assert_eq!(Library::open_with(&home, Some((&folder, false))).unwrap().find("some-file").unwrap().track, *song);
+    }
+
+    #[test]
+    fn the_folder_is_the_one_the_settings_name_and_a_folder_that_is_gone_has_no_songs() {
+        let home = scratch("music-setting");
+        assert_eq!(Library::open(&home).unwrap().mine().count(), 0);
+        let folder = crate::music::testing::own_songs(&home, "music-setting-songs", &[("a", "A", None, "hype")]);
+        assert_eq!(Library::music_folder(&home), Some((folder.clone(), false)));
+        assert_eq!(Library::open(&home).unwrap().mine().count(), 1);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(Library::open(&home).unwrap().mine().count(), 0);
+    }
+
+    #[test]
+    fn the_development_test_library_gives_only_the_songs_the_founder_liked() {
         let (home, test) = (scratch("music-home"), scratch("music-private"));
         std::fs::write(test.join("s.m4a"), b"x").unwrap();
         let private = |id: &str| entry(id, "s.m4a").replace("CC0 1.0", PRIVATE_TEST);
         std::fs::write(
             test.join(TRACKS_FILE),
-            format!(
-                r#"{{"tracks":[{},{}]}}"#,
-                private("go-style-knoa"),
-                private("experience-einaudi")
-            ),
+            format!(r#"{{"tracks":[{},{}]}}"#, private("go-style-knoa"), private("experience-einaudi")),
         )
         .unwrap();
         let without = Library::open_with(&home, None).unwrap();
         assert!(without.find("go-style-knoa").is_none());
-        let with = Library::open_with(&home, Some(&test)).unwrap();
-        // A liked song is there; a song nobody liked is left out of the library altogether.
-        assert!(with.find("go-style-knoa").is_some());
+        let with = Library::open_with(&home, Some((&test, true))).unwrap();
+        // A liked song is there; a song nobody liked is left out of the library altogether (and its file is not taken up as an unlisted one).
+        assert!(with.find("go-style-knoa").is_some_and(|listed| listed.mine));
         assert!(with.find("experience-einaudi").is_none());
         // The shipped tracks stay shippable; the private one is not among them.
-        assert!(with
-            .shippable()
-            .all(|listed| listed.track.id != "go-style-knoa"));
+        assert!(with.shippable().all(|listed| listed.track.id != "go-style-knoa"));
         assert_eq!(with.shippable().count(), without.tracks.len());
+        // A folder the person chose is theirs: nothing is left out.
+        let own = Library::open_with(&home, Some((&test, false))).unwrap();
+        assert!(own.find("experience-einaudi").is_some());
     }
 
     #[test]

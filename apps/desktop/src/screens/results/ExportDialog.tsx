@@ -10,7 +10,7 @@ const SONGS: { id: ExportSongs; label: string; note: string }[] = [
 ];
 
 /** Which size to export at, and whether the clip's song is in the video or only named on a card next to it. Only the sizes the video can really fill are offered. */
-export function ExportDialog({ sizes, count, folder, songs: first, onExport, onClose }: { sizes: SizeOption[]; count: number; folder: string; songs: ExportSongs; onExport: (size: SizeOption["id"], songs: ExportSongs) => void; onClose: () => void }) {
+export function ExportDialog({ sizes, count, folder, songs: first, hasMusicFolder, onChooseMusicFolder, onExport, onClose }: { sizes: SizeOption[]; count: number; folder: string; songs: ExportSongs; hasMusicFolder: boolean; onChooseMusicFolder: () => void; onExport: (size: SizeOption["id"], songs: ExportSongs) => void; onClose: () => void }) {
   const [songs, setSongs] = useState<ExportSongs>(first);
   const [size, setSize] = useState<SizeOption["id"]>((sizes.find((s) => s.is_default) ?? sizes[sizes.length - 1]).id);
   return (
@@ -32,6 +32,12 @@ export function ExportDialog({ sizes, count, folder, songs: first, onExport, onC
           </button>
         ))}
       </div>
+      {!hasMusicFolder ? (
+        <div className="row spread">
+          <p className="muted small">No music folder is set, so these clips have no song: they export with the voice alone. Choose a folder of your songs to put one under each clip.</p>
+          <Button onClick={onChooseMusicFolder}>Choose music folder…</Button>
+        </div>
+      ) : null}
       <p className="muted small selectable">The files go in {folder}. Next to each video is a small text file with the song, where to start it and how loud.</p>
       <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>

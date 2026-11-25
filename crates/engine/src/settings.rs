@@ -33,6 +33,9 @@ pub struct Settings {
     pub chat_model: Option<String>,
     /// Where finished videos go. `None` is `~/Movies/<the product's folder name>`.
     pub export_folder: Option<PathBuf>,
+    /// The folder of the person's own songs (audio files, and a `tracks.json` that says what each is). The clips' music is chosen
+    /// from it and only from it; `None` is no music at all.
+    pub music_folder: Option<PathBuf>,
     /// What an export is made with: the clip's song under the voice, or the voice alone with the song's card.
     pub export_songs: Songs,
     /// Sound effects on the clips: off until the person turns them on.
@@ -52,6 +55,7 @@ impl Default for Settings {
             thinking_models: BTreeMap::new(),
             chat_model: None,
             export_folder: None,
+            music_folder: None,
             export_songs: Songs::default(),
             sounds_on: false,
             sounds_volume: 1.0,
@@ -140,8 +144,24 @@ impl Settings {
                     .into(),
             );
         }
+        if self
+            .music_folder
+            .as_ref()
+            .is_some_and(|folder| !folder.is_absolute())
+        {
+            return Err(
+                Problem::new(Code::BadInput, "The music folder must be a full path.")
+                    .fix("Pick the folder with the Choose button.")
+                    .into(),
+            );
+        }
         Ok(())
     }
+}
+
+/// The music folder chosen in the settings kept in `home`, if any.
+pub fn music_folder(home: &std::path::Path) -> Option<PathBuf> {
+    paths::read_json::<Settings>(&home.join(FILE))?.music_folder
 }
 
 /// The saved settings, or the defaults.

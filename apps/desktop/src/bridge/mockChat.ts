@@ -192,7 +192,7 @@ export function createChatMock({ fast, availability = "ready" }: { fast: boolean
     },
     async chatSetModel(model): Promise<Settings> {
       chats.forEach((chat) => (chat.model = model));
-      return { setup_done: true, speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, export_songs: "with", sounds_on: false, sounds_volume: 1, swears: "show", chat_model: model };
+      return { setup_done: true, speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, music_folder: null, export_songs: "with", sounds_on: false, sounds_volume: 1, swears: "show", chat_model: model };
     },
     async onChat(listener) {
       listeners.add(listener);

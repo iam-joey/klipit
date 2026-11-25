@@ -1,7 +1,6 @@
-//! The music in the chat editor: choose the song the clip's card names, take it away, see what the library has.
-//! The final export has no music: the person adds the song in Instagram (the card says which, where to start it and how loud), and the
-//! previews play a bed so that the feel can be heard. Each change is one edit of the clip file (`ClipFile::set_music`), so it undoes
-//! with the rest of its turn.
+//! The music in the chat editor: choose a song of the person's music folder for the clip, take it away, see what the folder has.
+//! An export has the song under the voice, or the voice alone with a card that names the song to add in Instagram (the card says which,
+//! where to start it and how loud). Each change is one edit of the clip file (`ClipFile::set_music`), so it undoes with the rest of its turn.
 
 use anyhow::Result;
 use serde_json::{json, Map, Value};
@@ -10,7 +9,7 @@ use super::chips::Chip;
 use super::session::ClipChat;
 use super::tools::Tool;
 use crate::clips::Music;
-use crate::music::{card, select, songs, Library, Mood};
+use crate::music::{card, select, Library, Mood};
 use crate::paths;
 use crate::problem::{Code, Problem};
 
@@ -22,7 +21,7 @@ pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "set_music",
-            description: "Choose the clip's music. The export has none: the card names the song to add in Instagram, previews play it. song (a list_music id) or mood: hype, inspiring, emotional (sadder), serious (darker), chill (calmer), funny (lighter); neither changes the song. level: dB vs the voice; omit for the mood's.",
+            description: "Choose the clip's music from the person's music folder (there is none when no folder is set). song (a list_music id) or mood: hype, inspiring, emotional (sadder), serious (darker), chill (calmer), funny (lighter); neither changes the song. level: dB vs the voice; omit for the mood's.",
             schema: json!({
                 "type": "object",
                 "properties": {
@@ -51,7 +50,7 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "list_music",
-            description: "The songs the card can name (id, title, artist, moods), and the tracks of the music library the previews play (id, kind, moods, tempo, licence). With a mood, only those that fit it.",
+            description: "The songs of the person's music folder, which music is chosen from (id, title, artist, moods). With a mood, only those that fit it.",
             schema: json!({"type": "object", "properties": {"mood": {"enum": moods()}}, "required": [], "additionalProperties": false}),
             read_only: true,
             run: run_list_music,
@@ -94,8 +93,8 @@ fn mood_arg(args: &Map<String, Value>) -> Result<Option<Mood>> {
         .transpose()
 }
 
-/// The bed to put under the clip: the song asked for, else the track asked for (a stand-in the previews play), else a song of the mood asked
-/// for (or of the mood the clip's music was chosen for, which is "change the song"), started where its drop meets the clip's peak.
+/// The bed to put under the clip: the song asked for, else the track asked for (a bed or a sound file, named by the person), else a song of the
+/// mood asked for (or of the mood the clip's music was chosen for, which is "change the song"), started where its drop meets the clip's peak.
 fn bed_to_set(chat: &ClipChat, args: &Map<String, Value>) -> Result<Music> {
     let home = paths::home();
     let library = Library::open(&home)?;
@@ -103,19 +102,19 @@ fn bed_to_set(chat: &ClipChat, args: &Map<String, Value>) -> Result<Music> {
     let asked = mood_arg(args)?;
     let current: Vec<String> = old.iter().flat_map(Music::used).collect();
     if let Some(id) = args.get("song").and_then(Value::as_str) {
-        let song = songs::find(id).ok_or_else(|| {
+        let song = library.mine().find(|listed| listed.track.id == id).ok_or_else(|| {
             bad(format!("\"{id}\" is not one of the songs. list_music has them."))
         })?;
         // The same song again keeps the settings it had.
-        if let Some(old) = old.as_ref().filter(|old| old.song_id() == song.id) {
+        if let Some(old) = old.as_ref().filter(|old| old.track == id) {
             return Ok(old.clone());
         }
         let mood = asked
             .or(old.as_ref().and_then(|old| old.mood))
-            .filter(|mood| song.moods.contains(mood))
-            .unwrap_or(song.moods[0]);
-        return select::bed_with_song(&home, &library, chat.clip(), song, mood, &current)
-            .ok_or_else(|| bad("There is no bed in the music library to play that song's mood by."));
+            .filter(|mood| song.track.moods.contains(mood))
+            .or_else(|| song.track.moods.first().copied())
+            .unwrap_or_else(|| select::mood_of(chat.clip()));
+        return Ok(select::bed_with(&home, song, chat.clip(), mood));
     }
     if let Some(track) = args.get("track").and_then(Value::as_str) {
         let (kept, _) = library.resolve(track)?;
@@ -130,12 +129,10 @@ fn bed_to_set(chat: &ClipChat, args: &Map<String, Value>) -> Result<Music> {
         .unwrap_or_else(|| select::mood_of(chat.clip()));
     let mut music =
         select::bed_for(&home, &library, chat.clip(), mood, &current).ok_or_else(|| {
-            bad(format!(
-                "There is no song for the mood {}.",
-                mood.name()
-            ))
+            Problem::new(Code::BadInput, "There is no song to choose from: no music folder is set, or it has no songs.")
+                .fix("Choose a music folder with songs in Settings.")
         })?;
-    if current.iter().any(|used| used == music.song_id()) {
+    if current.iter().any(|used| *used == music.track) {
         return Err(bad(format!(
             "That is the only song for the mood {}: try another mood, or name a song.",
             mood.name()
@@ -158,15 +155,15 @@ fn run_set_music(chat: &mut ClipChat, args: &Map<String, Value>) -> Result<Strin
         }
     }
     let (track, level) = (music.track.clone(), music.level);
-    chat.edited(format!("music {}", music.song_id()), |clip| {
+    chat.edited(format!("music {}", music.track), |clip| {
         clip.set_music(music)
     })?;
-    let said = match card::for_clip(chat.clip()) {
+    let said = match card::for_clip(&paths::home(), chat.clip()) {
         Some(card) => format!(
-            "The card now says (the export has no music; the person adds the song in Instagram, previews play it):\n{}",
+            "The card now says (the song is under the voice in the export, or the person adds it in Instagram from the card):\n{}",
             card.text
         ),
-        None => format!("Music {track} at {level:+} dB against the voice (previews only: the export has no music)."),
+        None => format!("Music {track} at {level:+} dB against the voice."),
     };
     Ok(chat.done(said, &[]))
 }
@@ -180,57 +177,35 @@ fn run_clear_music(chat: &mut ClipChat, _: &Map<String, Value>) -> Result<String
 }
 
 fn run_list_music(_: &mut ClipChat, args: &Map<String, Value>) -> Result<String> {
-    let mut library = Library::open(&paths::home())?;
+    let library = Library::open(&paths::home())?;
     let mood = mood_arg(args)?;
-    let songs: Vec<String> = songs::all()
-        .iter()
-        .filter(|song| mood.is_none_or(|mood| song.moods.contains(&mood)))
-        .map(|song| format!("{}: {} - {}", song.id, song.title, song.artist))
-        .collect();
-    if let Some(mood) = mood {
-        library
-            .tracks
-            .retain(|listed| listed.track.moods.contains(&mood));
-    }
-    let tracks = if library.tracks.is_empty() {
-        "The music library is empty. set_music also takes the full path of a sound file.".to_string()
-    } else {
-        tracks_text(&library)
-    };
-    Ok(format!(
-        "Songs the card can name:\n{}\n\nTracks the previews play:\n{tracks}",
-        songs.join("\n")
-    ))
-}
-
-fn tracks_text(library: &Library) -> String {
-    library
-        .tracks
-        .iter()
+    let songs: Vec<String> = library
+        .mine()
+        .filter(|listed| mood.is_none_or(|mood| listed.track.moods.contains(&mood)))
         .map(|listed| {
             let track = &listed.track;
             format!(
-                "{} ({}, {}, {} BPM, {}): {}",
+                "{}: {}{} ({})",
                 track.id,
-                track.family,
-                track
-                    .moods
-                    .iter()
-                    .map(|mood| mood.name())
-                    .collect::<Vec<_>>()
-                    .join("/"),
-                track.bpm.map_or("?".to_string(), |bpm| format!("{bpm:.0}")),
-                track.licence,
-                track.title
+                track.title,
+                track.artist.as_ref().map_or(String::new(), |artist| format!(" - {artist}")),
+                track.moods.iter().map(|mood| mood.name()).collect::<Vec<_>>().join("/")
             )
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect();
+    Ok(if songs.is_empty() {
+        "There are no songs: no music folder is set in Settings, or none of its songs fits that mood. set_music also takes the full path of a sound file.".to_string()
+    } else {
+        format!("Songs of the music folder:\n{}", songs.join("\n"))
+    })
 }
 
 fn chip_set_music(args: &Map<String, Value>, _: &str) -> Option<Chip> {
     if let Some(song) = args.get("song").and_then(Value::as_str) {
-        let name = songs::find(song).map_or(song.to_string(), |song| song.title.clone());
+        let name = Library::open(&paths::home())
+            .ok()
+            .and_then(|library| library.find(song).map(|listed| listed.track.title.clone()))
+            .unwrap_or_else(|| song.to_string());
         return Some(Chip::done(format!("Song: {name}")));
     }
     let Some(track) = args.get("track").and_then(Value::as_str) else {
@@ -298,57 +273,69 @@ mod tests {
     }
 
     #[test]
-    fn a_mood_picks_a_track_of_it_at_its_level_and_changing_the_song_stays_in_the_mood_and_keeps_the_level(
-    ) {
+    fn a_mood_picks_a_song_of_it_at_its_level_and_changing_the_song_stays_in_the_mood_and_keeps_the_level() {
         use super::super::session::tests::chat;
-        let mut chat = chat("music-mood");
-        let set = |chat: &mut ClipChat, args: Value| {
-            run_set_music(chat, args.as_object().unwrap()).unwrap();
-            chat.clip().music.clone().unwrap()
-        };
-        let library = Library::open(&paths::home()).unwrap();
-        let first = set(&mut chat, json!({"mood": "emotional"}));
-        assert_eq!(
-            (first.mood, first.level),
-            (Some(Mood::Emotional), Mood::Emotional.level())
-        );
-        assert!(library
-            .find(&first.track)
-            .unwrap()
-            .track
-            .moods
-            .contains(&Mood::Emotional));
-        // "Change the song": another track of the same mood, at the level the clip has.
-        let quieter = set(&mut chat, json!({"level": -14}));
-        assert_eq!(quieter.level, -14.0);
-        let second = set(&mut chat, json!({}));
-        assert_ne!(second.track, quieter.track);
-        assert_eq!((second.mood, second.level), (Some(Mood::Emotional), -14.0));
-        // "More hype": a track of the new mood at the mood's level; a track named wins over a mood.
-        let hype = set(&mut chat, json!({"mood": "hype"}));
-        assert_eq!((hype.mood, hype.level), (Some(Mood::Hype), -6.0));
-        assert!(library
-            .find(&hype.track)
-            .unwrap()
-            .track
-            .moods
-            .contains(&Mood::Hype));
-        let named = set(&mut chat, json!({"track": "sad-piano", "mood": "hype"}));
-        assert_eq!((named.track.as_str(), named.mood), ("sad-piano", None));
-        // The card follows: another song of the mood is another card, a song named is that card, and no music is no card.
-        let song_of = |chat: &ClipChat| card::for_clip(chat.clip()).map(|card| card.song.title);
-        set(&mut chat, json!({"mood": "serious"}));
-        let first = song_of(&chat).unwrap();
-        set(&mut chat, json!({}));
-        assert_ne!(song_of(&chat).unwrap(), first);
-        let named = set(&mut chat, json!({"song": "love-me-not-ravyn-lenae"}));
-        assert_eq!(song_of(&chat).as_deref(), Some("Love Me Not"));
-        assert_eq!((named.song.as_deref(), named.mood), (Some("love-me-not-ravyn-lenae"), Some(Mood::Serious)), "a song that fits the clip's mood stays in it");
-        let said = run_set_music(&mut chat, json!({"song": "love-me-not-ravyn-lenae"}).as_object().unwrap()).unwrap();
-        assert!(said.contains("Song: Love Me Not - Ravyn Lenae") && said.contains("Music volume"));
-        assert!(run_set_music(&mut chat, json!({"song": "nope"}).as_object().unwrap()).is_err());
-        run_clear_music(&mut chat, &Map::new()).unwrap();
-        assert!(song_of(&chat).is_none());
+        crate::process::with_home("music-mood", || {
+            crate::music::testing::own_songs(
+                &paths::home(),
+                "music-mood-songs",
+                &[
+                    ("sad-1", "Sad One", Some("Ann"), "emotional"),
+                    ("sad-2", "Sad Two", Some("Bo"), "emotional"),
+                    ("fast-1", "Fast One", Some("Cy"), "hype"),
+                    ("dark", "Dark", Some("Di"), "serious"),
+                    ("dark-2", "Dark Two", Some("Ed"), "serious"),
+                ],
+            );
+            let mut chat = chat("music-mood");
+            let set = |chat: &mut ClipChat, args: Value| {
+                run_set_music(chat, args.as_object().unwrap()).unwrap();
+                chat.clip().music.clone().unwrap()
+            };
+            let first = set(&mut chat, json!({"mood": "emotional"}));
+            assert_eq!((first.mood, first.level), (Some(Mood::Emotional), Mood::Emotional.level()));
+            assert!(first.track.starts_with("sad-"));
+            // "Change the song": another song of the same mood, at the level the clip has.
+            let quieter = set(&mut chat, json!({"level": -14}));
+            assert_eq!(quieter.level, -14.0);
+            let second = set(&mut chat, json!({}));
+            assert_ne!(second.track, quieter.track);
+            assert_eq!((second.mood, second.level), (Some(Mood::Emotional), -14.0));
+            // "More hype": the song of the new mood at the mood's level; a track named wins over a mood.
+            let hype = set(&mut chat, json!({"mood": "hype"}));
+            assert_eq!((hype.mood, hype.level, hype.track.as_str()), (Some(Mood::Hype), -6.0, "fast-1"));
+            let named = set(&mut chat, json!({"track": "dance-floor", "mood": "hype"}));
+            assert_eq!((named.track.as_str(), named.mood), ("dance-floor", None));
+            // The card follows: another song of the mood is another card, a song named is that card, and no music is no card.
+            let song_of = |chat: &ClipChat| card::for_clip(&paths::home(), chat.clip()).map(|card| card.song.title);
+            assert!(song_of(&chat).is_none(), "a bed named by id is not a song to name");
+            set(&mut chat, json!({"mood": "serious"}));
+            let first = song_of(&chat).unwrap();
+            set(&mut chat, json!({}));
+            assert_ne!(song_of(&chat).unwrap(), first);
+            let named = set(&mut chat, json!({"song": "sad-1"}));
+            assert_eq!(song_of(&chat).as_deref(), Some("Sad One"));
+            assert_eq!((named.track.as_str(), named.mood), ("sad-1", Some(Mood::Emotional)));
+            let said = run_set_music(&mut chat, json!({"song": "sad-1"}).as_object().unwrap()).unwrap();
+            assert!(said.contains("Song: Sad One - Ann") && said.contains("Music volume"));
+            assert!(run_set_music(&mut chat, json!({"song": "nope"}).as_object().unwrap()).is_err());
+            let listed = run_list_music(&mut chat, json!({"mood": "serious"}).as_object().unwrap()).unwrap();
+            assert!(listed.contains("dark: Dark - Di") && !listed.contains("sad-1"));
+            run_clear_music(&mut chat, &Map::new()).unwrap();
+            assert!(song_of(&chat).is_none());
+        });
+    }
+
+    #[test]
+    fn with_no_music_folder_a_mood_gives_no_music_and_says_why() {
+        use super::super::session::tests::chat;
+        crate::process::with_home("music-none", || {
+            let mut chat = chat("music-none");
+            let problem = Problem::of(&run_set_music(&mut chat, json!({"mood": "hype"}).as_object().unwrap()).unwrap_err());
+            assert!(problem.message.contains("no music folder"), "{}", problem.message);
+            assert!(chat.clip().music.is_none());
+            assert!(run_list_music(&mut chat, &Map::new()).unwrap().contains("no music folder"));
+        });
     }
 
     #[test]

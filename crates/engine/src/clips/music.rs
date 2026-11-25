@@ -72,8 +72,8 @@ pub struct Music {
     /// The mood the track was chosen for, so that asking for another song stays in it. `None` when the person picked the track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mood: Option<Mood>,
-    /// The id of the song (`music::songs`) the clip's card tells the person to add in Instagram, when it is not the track itself: the
-    /// track is then a stand-in that lets the preview play something of the same mood. `None`: the track is the song.
+    /// Left by earlier versions, which named a song apart from the track that played it. Clips are chosen with the song as the track now, and
+    /// `None` means the track is the song.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub song: Option<String>,
 }

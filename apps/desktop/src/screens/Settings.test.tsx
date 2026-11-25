@@ -117,3 +117,17 @@ describe("Settings: usage", () => {
     expect(screen.getAllByText("Sonnet 5.5").length).toBe(3);
   });
 });
+
+describe("Settings: my music folder", () => {
+  it("says there is no music until a folder is chosen, then saves it and says how many songs it found and for which moods", async () => {
+    const user = userEvent.setup();
+    const { save } = open();
+    expect(await screen.findByText(/No folder is chosen, so clips have no music/)).toBeTruthy();
+    await user.click(within(screen.getByText("My music folder").closest(".setting") as HTMLElement).getByRole("button", { name: "Choose…" }));
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].music_folder).toBe("/Users/you/Desktop/Clips"));
+    expect(await screen.findByText(/16 songs found: hype 10, inspiring 10, emotional 1, serious 1, chill 3\./)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].music_folder).toBeNull());
+    expect(await screen.findByText(/No folder is chosen/)).toBeTruthy();
+  });
+});

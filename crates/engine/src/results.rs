@@ -309,7 +309,7 @@ fn card(clip: &ClipFile, row: &ClipRow) -> Card {
                 path: path.clone(),
             })
             .collect(),
-        song: crate::music::card::for_clip(clip),
+        song: crate::music::card::for_clip(&paths::home(), clip),
     }
 }
 
@@ -518,13 +518,14 @@ mod tests {
         let card = card(&clip, &row);
         assert_eq!(card.doubtful_words, 1);
         assert!(card.ticked && card.preview.is_none());
-        // A clip with no music has no song to add; one with a song of the catalog has its card.
+        // A clip with no music has no song to add; one with a song of the music folder has its card.
         assert!(card.song.is_none());
-        let mut music = crate::clips::Music::new("a-bed");
-        music.song = Some("love-me-not-ravyn-lenae".into());
-        clip.music = Some(music);
-        let song = super::card(&clip, &row).song.unwrap();
-        assert_eq!(song.song.title, "Love Me Not");
+        with_home("results-card-song", || {
+            crate::music::testing::own_songs(&paths::home(), "results-card-songs", &[("one", "Love Me Not", Some("Ann"), "hype")]);
+            clip.music = Some(crate::clips::Music::new("one"));
+            let song = super::card(&clip, &row).song.unwrap();
+            assert_eq!(song.song.title, "Love Me Not");
+        });
         assert!(
             card.exported.is_empty(),
             "a file that is gone is not shown as exported"

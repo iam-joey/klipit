@@ -78,6 +78,13 @@ pub fn save_settings(settings: Settings) -> Reply<Settings> {
     Ok(settings::load())
 }
 
+/// The music folder in use and how many songs it holds, in all and for each mood.
+#[tauri::command]
+pub async fn music_folder_status() -> Reply<clipkit_engine::music::FolderStatus> {
+    // Counting the songs reads the folder, so not on the window's thread.
+    blocking(|| clipkit_engine::music::folder_status(&paths::home()).map_err(problem)).await
+}
+
 /// Every way to turn speech into words, and whether each is ready (no internet needed).
 #[tauri::command]
 pub async fn speech_sources() -> Reply<Vec<Source>> {

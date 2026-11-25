@@ -70,6 +70,7 @@ pub fn run() {
             commands::app_info,
             commands::get_settings,
             commands::save_settings,
+            commands::music_folder_status,
             commands::speech_sources,
             commands::check_thinking,
             commands::save_speech_key,

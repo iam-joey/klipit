@@ -207,7 +207,7 @@ enum Commands {
         #[command(subcommand)]
         action: EffectsAction,
     },
-    /// Put a music bed under a clip (set), take it off (clear), or see the clip's music and the library (list). Music is off until you set it. The bed sits under the voice and is pulled down by it. Only previews have it: the final export is the voice alone, and the song to add in Instagram is on the clip's card (see list).
+    /// Put a music bed under a clip (set), take it off (clear), or see the clip's music and the library (list). Songs come from your music folder (the music_folder setting in settings.json); with none set there is no music. The bed sits under the voice and is pulled down by it. A final export has it, or is the voice alone with the song to add in Instagram on the clip's card (see list).
     Music {
         /// The path of the video's work folder, with its clip files already made.
         input: String,
@@ -412,7 +412,7 @@ enum EffectsAction {
 
 #[derive(Subcommand)]
 enum MusicAction {
-    /// Show the clip's music, the card it gives (the song to add in Instagram, where to start it and how loud) and the tracks of the library, with their family, moods, tempo and licence.
+    /// Show the clip's music, the card it gives (the song to add in Instagram, where to start it and how loud) and the tracks of the library (the songs of your music folder marked *), with their family, moods, tempo and licence.
     List,
     /// Put a track under the clip: the id of a library track, or the path of any sound file (WAV, MP3, M4A).
     Set {
@@ -1673,11 +1673,19 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
     )?;
     if matches!(action, music::run::Action::List) {
         let library = music::Library::open(&home)?;
-        println!("\nThe music library ({} tracks):", library.tracks.len());
+        match music::Library::music_folder(&home) {
+            Some((folder, _)) => println!(
+                "\nThe music folder {} has {} songs; the rest are beds for naming by id:",
+                folder.display(),
+                library.mine().count()
+            ),
+            None => println!("\nNo music folder is set (music_folder in settings.json): clips have no music. Beds known by id:"),
+        }
         for listed in &library.tracks {
             let track = &listed.track;
             println!(
-                "  {:22} {:14} {:>5} BPM  {}  moods: {}  [{}]  {}",
+                "{} {:22} {:14} {:>5} BPM  {}  moods: {}  [{}]  {}",
+                if listed.mine { "*" } else { " " },
                 track.id,
                 track.family,
                 track.bpm.map_or("?".to_string(), |bpm| format!("{bpm:.0}")),

@@ -21,6 +21,16 @@ export interface AppInfo {
 }
 
 /** What is done about swear words: as said, starred in the captions, or starred and the word muted or bleeped in the sound. */
+/** What the music folder holds. */
+export interface MusicFolderStatus {
+  folder: string | null;
+  /** False when a folder is set but is not there (moved or unplugged). */
+  found: boolean;
+  songs: number;
+  /** How many songs fit each mood (a song can fit several). */
+  by_mood: [string, number][];
+}
+
 export type ExportSongs = "with" | "clean";
 
 export type SwearMode = "show" | "star" | "star_mute" | "star_bleep";
@@ -35,6 +45,8 @@ export interface Settings {
   thinking_models: Record<string, string>;
   /** null: the app's default export folder. */
   export_folder: string | null;
+  /** The folder of your own songs the clips' music is chosen from; null: no music. */
+  music_folder: string | null;
   /** What an export has: the clip's song under the voice, or the voice alone with a card naming the song to add in Instagram. */
   export_songs: ExportSongs;
   sounds_on: boolean;
@@ -399,11 +411,10 @@ export interface ExportedFile {
 export interface SongPick {
   title: string;
   artist: string;
-  slowed: boolean;
   /** Where to start the song in Instagram's picker, as m:ss. */
   start: string;
   start_seconds: number;
-  /** False when the start is only close (it was measured on another cut of the song). */
+  /** False when the start is only close (Instagram may have another cut of the song than the file it was found in). */
   exact: boolean;
 }
 
@@ -667,6 +678,8 @@ export interface Bridge {
   onFileDrop(listener: (path: string) => void): Promise<() => void>;
   /** The Mac's folder picker. null when the person cancels. */
   chooseFolder(start: string | null): Promise<string | null>;
+  /** The music folder in use and how many songs it holds, in all and for each mood. */
+  musicFolderStatus(): Promise<MusicFolderStatus>;
   onEvent(listener: (event: EngineEvent) => void): Promise<() => void>;
   about(): Promise<About>;
   /** What is inside the app and under which licence. */
