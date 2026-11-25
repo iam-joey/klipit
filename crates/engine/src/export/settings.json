@@ -28,7 +28,6 @@
     "parallel": 4
   },
   "blur": { "shrink": 10, "radius": 3 },
-  "dark_copy": { "light": 0.22, "colour": 0.5 },
   "effects": {
     "zoom": { "peak": 0.3, "ease_in": 0.14, "ease_out": 0.3 },
     "push_in": { "peak": 0.16, "release": 0.25 },

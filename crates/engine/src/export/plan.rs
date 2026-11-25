@@ -396,7 +396,9 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     let size = wanted.size;
     let mut graph = Vec::new();
     match layout {
-        SPEAKER_FOCUS | BAND_ON_BLACK => {
+        // The picture whole (or the close-up) in its place on black: `full_frame_on_dark` has no copy of the picture behind it, so that the
+        // canvas under the picture, where the captions are, is plain.
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK => {
             let mut crop = crop_of(part, clip, "picture")?;
             if layout == SPEAKER_FOCUS && stretch.zoom > 1.0 {
                 let size = (f64::from(clip.video.width), f64::from(clip.video.height));
@@ -454,27 +456,6 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
                 blur.radius,
                 size.width(),
                 size.height(),
-                plain_below(y + h)
-            ));
-            graph.push(format!(
-                "[b{n}]{},scale={w}:{h}:flags={resize}[fg{n}]",
-                crop_filter(pixels(shown, scale, picture))
-            ));
-            graph.push(format!("[bg{n}][fg{n}]overlay={x}:{y},setsar=1[s{n}]"));
-        }
-        FULL_FRAME_ON_DARK => {
-            // The picture whole, and a copy of it that fills the frame, darkened and not blurred, above it; below it the canvas is plain.
-            let shown = crop_of(part, clip, "picture")?;
-            let (x, y, w, h) = placement(clip, layout, "picture", size)?;
-            let dark = &settings.dark_copy;
-            graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
-            graph.push(format!(
-                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,lutyuv=y='16+(val-16)*{:.3}':u='128+(val-128)*{:.3}':v='128+(val-128)*{:.3}'{}[bg{n}]",
-                size.width(),
-                size.height(),
-                dark.light,
-                dark.colour,
-                dark.colour,
                 plain_below(y + h)
             ));
             graph.push(format!(
@@ -1499,11 +1480,11 @@ mod tests {
     fn logos_and_pop_ups_are_patched_on_the_source_picture_before_the_layout_copies_it() {
         use crate::clips::Patch;
         let mut clip = planned();
-        clip.parts[0].layout = FULL_FRAME_ON_DARK.into();
+        clip.parts[0].layout = FULL_FRAME_ON_BLUR.into();
         clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
         clip.layout_settings.insert(
-            FULL_FRAME_ON_DARK.into(),
-            serde_json::from_value(json!({"placement": {"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}}})).unwrap(),
+            FULL_FRAME_ON_BLUR.into(),
+            serde_json::from_value(json!({"placement": {"picture": {"x": 0, "y": 576, "width": 1080, "height": 608}}})).unwrap(),
         );
         let (start, end) = (clip.kept[0].start, clip.kept[0].end);
         clip.patches = vec![
@@ -1517,7 +1498,7 @@ mod tests {
         assert!(graph.contains("delogo=x=1662:y=30:w=246:h=186"), "{graph}");
         assert!(graph.contains("delogo=x=600:y=852:w=756:h=226:enable='between(t,0.000,"), "{graph}");
         assert!(!graph.contains("delogo=x=10:"), "{graph}");
-        // Before the layout splits the picture into the band and its darkened copy, so that the copy is clean too.
+        // Before the layout splits the picture into the picture and its blurred copy, so that the copy is clean too.
         assert!(graph.find("delogo").unwrap() < graph.find("split=2").unwrap(), "{graph}");
         // A clip with nothing to patch has the graph it always had.
         clip.patches.clear();
@@ -1526,7 +1507,7 @@ mod tests {
     }
 
     #[test]
-    fn the_darkened_copy_layout_draws_the_picture_over_a_dimmed_unblurred_copy() {
+    fn the_dark_layout_draws_the_picture_on_plain_black_with_no_copy_of_it_behind() {
         let mut clip = planned();
         clip.parts[0].layout = FULL_FRAME_ON_DARK.into();
         clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
@@ -1536,11 +1517,9 @@ mod tests {
         );
         let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
-        assert!(graph.contains("lutyuv=y='16+(val-16)*0.220'"), "{graph}");
-        assert!(!graph.contains("boxblur"), "{graph}");
-        assert!(graph.contains("overlay=0:576"), "{graph}");
-        // Under the picture, where the captions sit, the copy is covered: the canvas there is plain black.
-        assert!(graph.contains("drawbox=x=0:y=1184:w=iw:h=ih-1184:color=black:t=fill"), "{graph}");
+        // The picture is padded onto black at its place; there is no darkened or blurred copy behind it, above or below.
+        assert!(graph.contains("pad=1080:1920:0:576:color=black"), "{graph}");
+        assert!(!graph.contains("lutyuv") && !graph.contains("boxblur") && !graph.contains("split=2"), "{graph}");
     }
 
     #[test]

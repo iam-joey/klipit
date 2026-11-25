@@ -74,15 +74,6 @@ pub struct Blur {
     pub radius: u32,
 }
 
-/// The darkened copy of the picture behind a picture that does not fill the frame (`full_frame_on_dark`): how much of the light it keeps,
-/// and how much of the colour, as shares from 0 to 1.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DarkCopy {
-    pub light: f64,
-    pub colour: f64,
-}
-
 /// What the check after an export accepts.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,11 +165,6 @@ fn built_in_effects() -> Effects {
     built_in("effects")
 }
 
-/// And one from before the darkened copy has none of its numbers.
-fn built_in_dark_copy() -> DarkCopy {
-    built_in("dark_copy")
-}
-
 fn built_in_draft() -> Draft {
     let built_in: serde_json::Value =
         serde_json::from_str(BUILT_IN).expect("the built-in settings read");
@@ -195,8 +181,6 @@ pub struct Settings {
     #[serde(default = "built_in_draft")]
     pub draft: Draft,
     pub blur: Blur,
-    #[serde(default = "built_in_dark_copy")]
-    pub dark_copy: DarkCopy,
     #[serde(default = "built_in_effects")]
     pub effects: Effects,
     pub checks: Checks,

@@ -1,6 +1,6 @@
-//! Full frame on dark: the whole picture in the middle, and a darkened copy of it filling the frame above and below.
-//! Where the blur layout fades the copy into the background, this one keeps it as a dim picture of the same scene, as podcast reels that
-//! stack the clip over itself do. The picture is placed the way the blur layout places it; only the render draws the copy differently.
+//! Full frame on dark: the whole picture on a plain dark canvas, with the title above it and the captions on the empty canvas below it.
+//! It used to have a darkened copy of the picture behind it; that is gone, because no picture may be behind the captions. The picture is
+//! placed the way the blur layout places it.
 
 use super::super::settings::Layouts;
 use super::super::slot::{
