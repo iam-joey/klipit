@@ -3,7 +3,7 @@
   "label": "Title-Bar Podcast",
   "description": "A longer podcast clip with the hook as a bar above the picture for the whole clip (one word in red, an emoji), the clip below it with a darkened copy of itself behind the bar, and five neon words at a time on plain black under the picture.",
   "layout": "full_frame_on_dark",
-  "captions": { "style": "neon_phrase", "mode": "phrase", "words": 5, "position": "bottom" },
+  "captions": { "style": "bold", "mode": "phrase", "words": 3, "position": "bottom" },
   "title": { "mode": "bar", "emoji": "skull" },
   "look": null,
   "opening": null,

@@ -3,7 +3,7 @@
   "label": "Dark One-Word Selfie",
   "description": "Someone talking to camera in a dark room on a black canvas, two thin white words at a time on the black canvas under the picture, and a hard cut to black at the end.",
   "layout": "band_on_black",
-  "captions": { "style": "thin_word", "mode": "word", "words": 2, "position": "bottom" },
+  "captions": { "style": "bold", "mode": "word", "words": 2, "position": "bottom" },
   "title": { "mode": "off" },
   "look": "dark",
   "opening": null,

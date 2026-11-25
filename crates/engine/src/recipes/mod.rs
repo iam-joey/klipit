@@ -734,7 +734,7 @@ mod tests {
         assert!(podcast_punch(&mut clip));
         assert_eq!(clip.steps.len(), 1, "one edit, so one undo");
         assert_eq!(clip.recipe.as_ref().unwrap().name, "podcast_punch");
-        assert_eq!(clip.captions.style, "one_word");
+        assert_eq!(clip.captions.style, "bold");
         assert_eq!((clip.parts[0].layout.as_str(), clip.parts[0].picked), ("band_on_black", true));
         assert!(clip.layout_settings.contains_key("band_on_black") && clip.layout_settings.contains_key("speaker_focus") == before.layout_settings.contains_key("speaker_focus"));
         let look = clip.effects.iter().find(|effect| effect.kind == EffectKind::Look).unwrap();
