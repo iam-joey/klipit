@@ -1,7 +1,9 @@
 //! Exporting every clip of a video: best first, only what changed, named from the hook title.
 //!
-//! A final export is the clip's voice alone, with no music bed: the song the clip's card names is added in Instagram's own music picker, so the
-//! card goes in the folder as a small text file next to the video (see [`song_file`]). A preview keeps the bed, to hear the feel of the song.
+//! A final export is made one of two ways (see [`Songs`]): with the clip's song mixed under the voice, ready to post (the default; a preview
+//! has the bed too), or clean, the voice alone, for the song to be added in Instagram's own music picker. Either way the card that names the
+//! song goes in the folder as a small text file next to the video (see [`song_file`]); a clean video's name ends in " (clean)", so that both
+//! can sit side by side.
 //!
 //! This is where the phases meet. For each clip it makes the sound track (phase 8's `mix_for_export`), finds the caption
 //! pictures (phase 7's folder) and the downloaded picture (phase 1; for a size the downloads so far are too small for, the
@@ -20,7 +22,7 @@ use serde_json::json;
 use super::check::Report;
 use super::size::{self, Size};
 use super::source::{aligned, probe, Picture};
-use super::{read_captions, render, Cancel, Inputs, Mode, Progress, Settings};
+use super::{read_captions, render, Cancel, Inputs, Mode, Progress, Settings, Songs};
 use crate::captions::CAPTIONS_FOLDER;
 use crate::clips::{self, Censor, ClipFile};
 use crate::cover;
@@ -42,6 +44,8 @@ const REACH: f64 = 0.1;
 
 pub struct Options<'a> {
     pub mode: Mode,
+    /// With the clip's song or clean; a preview always has the song.
+    pub songs: Songs,
     /// The size of the videos; 1080p when not given, or the biggest the video offers when it cannot do 1080p. A size the video
     /// does not offer is refused (see [`size::available`]).
     pub size: Option<Size>,
@@ -53,6 +57,17 @@ pub struct Options<'a> {
     pub only: &'a [String],
     /// Render again even when nothing changed.
     pub force: bool,
+}
+
+impl Options<'_> {
+    /// What the sound of the files is: only a final export can be clean.
+    fn songs(&self) -> Songs {
+        if self.mode == Mode::Final {
+            self.songs
+        } else {
+            Songs::With
+        }
+    }
 }
 
 /// What happened to one clip.
@@ -167,18 +182,15 @@ pub fn file_stem(title: &str, fallback: &str) -> String {
 fn file_name(
     dir: &Path,
     stem: &str,
-    (mode, size): (Mode, Size),
+    (mode, songs, size): (Mode, Songs, Size),
     taken: &HashSet<PathBuf>,
     own: Option<&Path>,
 ) -> PathBuf {
     let suffix = format!(
-        "{}{}",
+        "{}{}{}",
         size.name_suffix(),
-        if mode == Mode::Preview {
-            " (preview)"
-        } else {
-            ""
-        }
+        if mode == Mode::Preview { " (preview)" } else { "" },
+        if songs == Songs::Clean { " (clean)" } else { "" }
     );
     (1..)
         .map(|number| {
@@ -192,8 +204,8 @@ fn file_name(
         .expect("a name is free sometime")
 }
 
-/// Each mode and size of a clip has its own record, so that exporting at one size leaves the others as they are.
-fn record_path(folder: &Path, id: &str, (mode, size): (Mode, Size)) -> PathBuf {
+/// Each mode, music choice and size of a clip has its own record, so that exporting at one size leaves the others as they are.
+fn record_path(folder: &Path, id: &str, (mode, songs, size): (Mode, Songs, Size)) -> PathBuf {
     let size = if size == Size::default() {
         String::new()
     } else {
@@ -201,12 +213,16 @@ fn record_path(folder: &Path, id: &str, (mode, size): (Mode, Size)) -> PathBuf {
     };
     folder
         .join(EXPORTS_FOLDER)
-        .join(format!("{id}.{}{size}.json", mode.name()))
+        .join(format!(
+            "{id}.{}{}{size}.json",
+            mode.name(),
+            if songs == Songs::Clean { ".clean" } else { "" }
+        ))
 }
 
-/// The file made for a clip in a mode and size, when it was made and is still there.
-pub fn exported_file(folder: &Path, id: &str, mode: Mode, size: Size) -> Option<PathBuf> {
-    let record = paths::read_json::<Record>(&record_path(folder, id, (mode, size)))?;
+/// The file made for a clip in a mode, music choice and size, when it was made and is still there.
+pub fn exported_file(folder: &Path, id: &str, (mode, songs): (Mode, Songs), size: Size) -> Option<PathBuf> {
+    let record = paths::read_json::<Record>(&record_path(folder, id, (mode, songs, size)))?;
     record
         .file
         .metadata()
@@ -387,12 +403,12 @@ pub fn run(
     let mut taken = HashSet::new();
     let mut jobs: Vec<(ClipFile, Option<Record>, PathBuf)> = Vec::new();
     for clip in clips.drain(..) {
-        let record =
-            paths::read_json::<Record>(&record_path(folder, &clip.id, (options.mode, size)));
+        let kind = (options.mode, options.songs(), size);
+        let record = paths::read_json::<Record>(&record_path(folder, &clip.id, kind));
         let name = file_name(
             &out,
             &file_stem(&clip.hook.lines.join(" "), &clip.id),
-            (options.mode, size),
+            kind,
             &taken,
             record.as_ref().map(|record| record.file.as_path()),
         );
@@ -413,7 +429,7 @@ pub fn run(
             file: &target,
         });
         let before = record.as_ref().map(|record| record.file.clone());
-        let exported = export_one(&run, &posting(&clip, options.mode), record, &target, on_event)?;
+        let exported = export_one(&run, &posting(&clip, options.mode, options.songs()), record, &target, on_event)?;
         if options.mode == Mode::Final {
             song_file(&exported.file, before.as_deref(), card::for_clip(&clip))?;
             post_file(&exported.file, before.as_deref(), clip.post.as_deref())?;
@@ -439,11 +455,11 @@ pub fn run(
     Ok(done)
 }
 
-/// The clip as it is exported in `mode`: a final export has no music bed (the song is added in Instagram, see the card), so that its sound
-/// is the voice alone and, as every export's, at -14 LUFS; a preview has it.
-fn posting(clip: &ClipFile, mode: Mode) -> ClipFile {
+/// The clip as it is exported: a clean final export has no music bed (the song is added in Instagram, see the card), so that its sound is the
+/// voice alone; any other has the song under the voice, mixed as the preview's is. Every export's sound is at -14 LUFS.
+fn posting(clip: &ClipFile, mode: Mode, songs: Songs) -> ClipFile {
     let mut clip = clip.clone();
-    if mode == Mode::Final {
+    if mode == Mode::Final && songs == Songs::Clean {
         clip.music = None;
     }
     clip
@@ -542,7 +558,7 @@ fn export_one(
         warning,
     };
 
-    let record_file = record_path(folder, &clip.id, (options.mode, run.size));
+    let record_file = record_path(folder, &clip.id, (options.mode, options.songs(), run.size));
     if let Some(record) = record.filter(|record| {
         !options.force
             && record.fingerprint == print
@@ -644,16 +660,17 @@ mod tests {
     use crate::export::Cancel;
     use crate::process::scratch;
 
-    const FINAL: (Mode, Size) = (Mode::Final, Size::P1080);
+    const FINAL: (Mode, Songs, Size) = (Mode::Final, Songs::With, Size::P1080);
 
     #[test]
-    fn a_final_export_has_no_music_and_a_preview_keeps_it_and_the_card_goes_next_to_the_video() {
+    fn a_clean_export_has_no_music_any_other_keeps_it_and_the_card_goes_next_to_the_video() {
         let mut clip = crate::clips::tests::made();
         let mut music = crate::clips::Music::new("a-bed");
         music.song = Some("locrian-dominant-aloboi".into());
         clip.set_music(music).unwrap();
-        assert!(posting(&clip, Mode::Final).music.is_none());
-        assert!(posting(&clip, Mode::Preview).music.is_some());
+        assert!(posting(&clip, Mode::Final, Songs::Clean).music.is_none());
+        assert!(posting(&clip, Mode::Final, Songs::With).music.is_some());
+        assert!(posting(&clip, Mode::Preview, Songs::With).music.is_some());
         assert!(clip.music.is_some(), "the clip itself is not changed");
 
         let folder = scratch("export-song");
@@ -748,7 +765,7 @@ mod tests {
     fn a_clip_keeps_its_name_and_another_with_the_same_title_gets_a_number() {
         let dir = scratch("export-names");
         let mut taken = HashSet::new();
-        let first = file_name(&dir, "Same", (Mode::Final, Size::P1080), &taken, None);
+        let first = file_name(&dir, "Same", FINAL, &taken, None);
         assert_eq!(first, dir.join("Same.mp4"));
         taken.insert(first.clone());
         let second = file_name(&dir, "Same", FINAL, &taken, None);
@@ -768,7 +785,7 @@ mod tests {
             file_name(
                 &dir,
                 "Same",
-                (Mode::Preview, Size::P1080),
+                (Mode::Preview, Songs::With, Size::P1080),
                 &HashSet::new(),
                 None
             ),
@@ -778,7 +795,7 @@ mod tests {
             file_name(
                 &dir,
                 "Same",
-                (Mode::Preview, Size::P2160),
+                (Mode::Preview, Songs::With, Size::P2160),
                 &HashSet::new(),
                 None
             ),
@@ -788,11 +805,20 @@ mod tests {
             file_name(
                 &dir,
                 "Same",
-                (Mode::Final, Size::P720),
+                (Mode::Final, Songs::With, Size::P720),
                 &HashSet::new(),
                 None
             ),
             dir.join("Same (720p).mp4")
+        );
+        // A clean export is named as such, so that both can be in one folder.
+        assert_eq!(
+            file_name(&dir, "Same", (Mode::Final, Songs::Clean, Size::P1080), &HashSet::new(), None),
+            dir.join("Same (clean).mp4")
+        );
+        assert_ne!(
+            record_path(&dir, "c1", FINAL),
+            record_path(&dir, "c1", (Mode::Final, Songs::Clean, Size::P1080))
         );
     }
 
@@ -961,13 +987,14 @@ mod tests {
         )
         .unwrap();
         let out = folder.join("out");
-        for mode in [Mode::Preview, Mode::Final] {
+        for (mode, songs) in [(Mode::Preview, Songs::With), (Mode::Final, Songs::With), (Mode::Final, Songs::Clean)] {
             let done = run(
                 &home,
                 &folder,
                 &manifest,
                 &Options {
                     mode,
+                    songs,
                     size: Some(Size::P720),
                     out: Some(&out),
                     clip: None,

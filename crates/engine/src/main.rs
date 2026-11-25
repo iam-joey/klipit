@@ -502,10 +502,13 @@ enum StyleAction {
 /// What `export` and `make` both say about the finished videos.
 #[derive(clap::Args)]
 struct ExportArgs {
-    /// preview (the Mac's hardware encoder, for a quick look; it has the music bed, to hear the song) or final (x264 at a high quality; the voice alone: the song
-    /// to add in Instagram is in a text file next to each video).
+    /// preview (the Mac's hardware encoder, for a quick look; it always has the song under the voice) or final (x264 at a high quality: the file to post).
     #[arg(long, default_value = "final")]
     mode: String,
+    /// For a final export: `with` (the clip's song mixed under the voice, ready to post) or `clean` (the voice alone, to add the song in Instagram). Either way the
+    /// song to add is in a text file next to each video; a clean video's name ends in " (clean)".
+    #[arg(long, default_value = "with")]
+    music: String,
     /// The size of the videos: 720, 1080 (the usual one) or 2160 (4K). A video offers only the sizes its picture can fill (`clipkit fetch` and
     /// `clipkit export` say which); 4K is downloaded only when it is asked for.
     #[arg(long)]
@@ -772,6 +775,7 @@ fn run(command: Commands) -> Result<()> {
                 sounds_on: sounds.then_some(true),
                 swears: swears.as_deref().map(clips::SwearMode::parse).transpose()?,
                 mode: export::Mode::parse(&export.mode)?,
+                songs: export::Songs::parse(&export.music)?,
                 size: export.size.as_deref().map(Size::parse).transpose()?,
                 out: export.out.as_deref(),
                 clip: export.clip.as_deref(),
@@ -2092,6 +2096,7 @@ fn describe_export(done: &batch::Exported) -> String {
 fn export_clips(input: &str, args: &ExportArgs) -> Result<()> {
     let options = batch::Options {
         mode: export::Mode::parse(&args.mode)?,
+        songs: export::Songs::parse(&args.music)?,
         size: args.size.as_deref().map(Size::parse).transpose()?,
         out: args.out.as_deref(),
         clip: args.clip.as_deref(),

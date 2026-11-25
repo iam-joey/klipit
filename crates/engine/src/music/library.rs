@@ -129,8 +129,11 @@ impl Library {
     /// The tracks that ship with the app, then the person's own in `home` (which replace a shipped one of the same id),
     /// and, in a development build, the private test library `CLIPKIT_MUSIC_TEST` names.
     pub fn open(home: &Path) -> Result<Self> {
+        // Unit tests see only the repository's own beds, whatever the shell they run from has set.
         #[cfg(debug_assertions)]
-        let test = std::env::var_os(TEST_ENV).map(PathBuf::from);
+        let test = std::env::var_os(TEST_ENV)
+            .filter(|_| !cfg!(test))
+            .map(PathBuf::from);
         #[cfg(not(debug_assertions))]
         let test: Option<PathBuf> = None;
         Self::open_with(home, test.as_deref())
@@ -138,7 +141,11 @@ impl Library {
 
     fn open_with(home: &Path, test: Option<&Path>) -> Result<Self> {
         let mut library = Self::default();
-        let shipped = tools::shipped_file(FOLDER).or_else(dev_folder);
+        let shipped = if cfg!(test) {
+            dev_folder()
+        } else {
+            tools::shipped_file(FOLDER).or_else(dev_folder)
+        };
         for folder in shipped
             .into_iter()
             .chain([home.join(FOLDER)])

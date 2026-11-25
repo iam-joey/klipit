@@ -15,7 +15,7 @@ use crate::clips::{self, ClipFile, Rect, SwearMode};
 use crate::cover;
 use crate::export::batch;
 use crate::export::size::{self, Size};
-use crate::export::Mode;
+use crate::export::{Mode, Songs};
 use crate::intake::{self, media};
 use crate::layouts::run::clip_files;
 use crate::layouts::scan::part_for;
@@ -161,6 +161,7 @@ pub fn sync_clips(key: &str, folder: &Path) -> Result<()> {
         return Ok(());
     };
     let manifest = intake::open(folder).ok();
+    let songs = crate::settings::load().export_songs;
     let mut ids = Vec::new();
     for file in files {
         let clip = clips::load(&file)?;
@@ -175,7 +176,7 @@ pub fn sync_clips(key: &str, folder: &Path) -> Result<()> {
             TICK_FROM,
         )?;
         if let Some(preview) =
-            batch::exported_file(folder, &clip.id, Mode::Preview, Size::default())
+            batch::exported_file(folder, &clip.id, (Mode::Preview, Songs::With), Size::default())
         {
             let poster = poster_path(folder, &clip.id);
             library.set_preview(
@@ -189,7 +190,11 @@ pub fn sync_clips(key: &str, folder: &Path) -> Result<()> {
             .as_ref()
             .map_or_else(Vec::new, |manifest| size::available(&manifest.info))
         {
-            if let Some(done) = batch::exported_file(folder, &clip.id, Mode::Final, size) {
+            // The file the person's own choice (see the settings) makes, else the other one if that is the one there is.
+            let done = [songs, songs.other()]
+                .into_iter()
+                .find_map(|songs| batch::exported_file(folder, &clip.id, (Mode::Final, songs), size));
+            if let Some(done) = done {
                 library.set_exported(key, &clip.id, size.label(), &done)?;
             }
         }

@@ -1,6 +1,6 @@
 import { costLines } from "../lib/cost";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Choices, JobView, Problem, QuickLook, Rect, RestyleOptions, SizeOption } from "../bridge/types";
+import type { Choices, ExportSongs, JobView, Problem, QuickLook, Rect, RestyleOptions, SizeOption } from "../bridge/types";
 import { useBridge } from "../context";
 import { findAgainWith, lastFind } from "../lib/find";
 import { toProblem } from "../lib/problem";
@@ -32,6 +32,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const [category, setCategory] = useState("all");
   const [minScore, setMinScore] = useState(0);
   const [exporting, setExporting] = useState(false);
+  /** What the last export had (kept in the settings): the dialog starts from it. */
+  const [songs, setSongs] = useState<ExportSongs>("with");
   // The person has opened the results of a find that is still making its other clips.
   const [opened, setOpened] = useState(false);
   // The clip whose chat is open (one at a time), and the clips changed in a chat since this screen opened.
@@ -43,6 +45,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => void bridge.choices().then(setChoices, () => {}), [bridge]);
+  useEffect(() => void bridge.getSettings().then((saved) => setSongs(saved.export_songs), () => {}), [bridge]);
 
   // A card that arrives is ticked or not as the engine says; after that the person's own choice stands.
   useEffect(() => {
@@ -248,10 +251,16 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
           sizes={sizes}
           count={chosen.length}
           folder={results.export_folder}
+          songs={songs}
           onClose={() => setExporting(false)}
-          onExport={(size) => {
+          onExport={(size, choice) => {
             setExporting(false);
-            void start(() => bridge.exportClips(key, chosen.map((card) => card.id), size));
+            setSongs(choice);
+            // The choice is kept in the settings, which is where the export reads it.
+            void start(async () => {
+              await bridge.saveSettings({ ...(await bridge.getSettings()), export_songs: choice });
+              return bridge.exportClips(key, chosen.map((card) => card.id), size);
+            });
           }}
         />
       ) : null}
