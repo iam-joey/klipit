@@ -33,7 +33,7 @@ use serde_json::Value;
 
 use crate::intake::VideoInfo;
 use crate::paths;
-use crate::picks::{Category, HookType, Pick, Punchline, Scores};
+use crate::picks::{Category, HookType, LengthKind, Pick, Punchline, Scores};
 use crate::problem::{Code, Problem};
 use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::check;
@@ -322,6 +322,9 @@ pub struct Scorecard {
     /// What the first sentence is (a question, a quote...), when the picks say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_type: Option<HookType>,
+    /// Whether the clip was picked as a short or a long one, when the picks say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_kind: Option<LengthKind>,
     /// Who would send the clip to whom, and why, when the picks say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share_reason: Option<String>,
@@ -571,6 +574,7 @@ pub fn from_pick(
             risky: pick.risky,
             opening_note: pick.opening_note.clone(),
             hook_type: pick.hook_type,
+            length_kind: pick.length_kind,
             share_reason: Some(pick.share_reason.clone()).filter(|reason| !reason.is_empty()),
             length_note: (seconds < rules.settings.shortest_clip).then(|| {
                 format!(
@@ -824,6 +828,7 @@ pub(crate) mod tests {
             risky: true,
             opening_note: None,
             hook_type: Some(HookType::Quote),
+            length_kind: None,
             share_reason: "For anyone who says it is fine.".into(),
             nudge: 0.0,
             early_energy: None,
@@ -992,14 +997,14 @@ pub(crate) mod tests {
     #[test]
     fn a_clip_under_the_minimum_is_kept_and_flagged() {
         let (home, folder) = (scratch("clips-short-home"), scratch("clips-short-folder"));
-        // 3.52 s after cleanup, so the 20 s minimum flags it; with a 3 s minimum it is not flagged.
+        // 3.52 s after cleanup, so the 10 s minimum flags it; with a 3 s minimum it is not flagged.
         let made = make(&home, &folder, &info(), &transcript(), &[pick()], "podcast").unwrap();
         assert!(made.clips[0].too_short);
         let clip = load(&made.clips[0].file).unwrap();
         assert!(clip.too_short());
         assert_eq!(
             clip.scorecard.unwrap().length_note.as_deref(),
-            Some("Only 3.5 s after cleanup, under the 20 s minimum.")
+            Some("Only 3.5 s after cleanup, under the 10 s minimum.")
         );
         std::fs::write(
             home.join("clip-settings.json"),

@@ -250,7 +250,7 @@ describe("A blocked download", () => {
   it("says so in plain words and offers the file drop, then starts again with the file", async () => {
     const user = userEvent.setup();
     const bridge = createMockBridge("blocked", { fast: true, freeze: true });
-    const job = await bridge.findClips({ input: "https://youtu.be/x", content_type: "podcast", count: "auto", length: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: false, sounds_volume: 1, swears: "show" });
+    const job = await bridge.findClips({ input: "https://youtu.be/x", content_type: "podcast", count: "auto", length: null, lengths: "both", edit_style: "mix", from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: false, sounds_volume: 1, swears: "show" });
     const onRestart = vi.fn();
     render(
       <BridgeProvider bridge={bridge}>
@@ -271,7 +271,7 @@ describe("A download that stalled", () => {
   it("says so plainly and a Try again button starts the same find again", async () => {
     const user = userEvent.setup();
     const bridge = createMockBridge("stalled", { fast: true, freeze: true });
-    const options = { input: "https://youtu.be/x", content_type: "gaming" as const, count: "auto" as const, length: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
+    const options = { input: "https://youtu.be/x", content_type: "gaming" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: "mix" as const, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
     rememberFind(options);
     const job = await bridge.findClips(options);
     render(

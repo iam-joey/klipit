@@ -940,7 +940,13 @@ pub fn state_text(
         if clip.sounds.on { "on" } else { "off" },
         clip.sounds.cues.len()
     ));
+    if let Some(recipe) = &clip.recipe {
+        out.push_str(&format!("style preset: {}\n", recipe.name));
+    }
     if let Some(card) = &clip.scorecard {
+        if let Some(kind) = card.length_kind {
+            out.push_str(&format!("length: picked as a {} clip\n", kind.name()));
+        }
         if !card.punchline.is_empty() {
             let punchline: String = card.punchline.chars().take(80).collect();
             out.push_str(&format!("punchline: \"{punchline}\"\n"));

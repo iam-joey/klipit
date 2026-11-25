@@ -37,11 +37,13 @@ pub use tags::{norm, LineKeywords, Punchline, Tag, TagKind};
 pub const PICKS_FILE: &str = "picks.json";
 const KIND_FILE: &str = "pick-type.json";
 /// Raised whenever the way clips are picked changes, so that files made the old way are made again.
-const METHOD: u32 = 5;
+const METHOD: u32 = 6;
 /// The first method whose answers name the words to highlight and the punchlines. Picks made by an earlier one have neither.
 const KEYWORDS_FROM: u32 = 4;
+/// The first method that looks for short and long clips as separate finds. Picks made by an earlier one have one length for all.
+const LENGTHS_FROM: u32 = 6;
 
-/// A clip is 20 to 60 seconds long unless the person says otherwise.
+/// A clip that is not looking for short or long (a gaming video, or a range the person gave) is 20 to 60 seconds long.
 const DEFAULT_LENGTH: (f64, f64) = (20.0, 60.0);
 /// About one clip for every five minutes of video, and never fewer than five.
 const SECONDS_PER_CLIP: f64 = 300.0;
@@ -148,6 +150,59 @@ impl HookType {
     }
 }
 
+/// How long a podcast clip is meant to be, which goes with its edit style: a short is a Podcast Punch reel (one hook line and its
+/// payoff, the median reel 16 s), a long is a Title-Bar reel (a point that builds, the median 47 s).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LengthKind {
+    Short,
+    Long,
+}
+
+impl LengthKind {
+    pub const ALL: [LengthKind; 2] = [LengthKind::Short, LengthKind::Long];
+
+    /// The name used in files and in the model's reply: "short".
+    pub fn name(self) -> &'static str {
+        match self {
+            LengthKind::Short => "short",
+            LengthKind::Long => "long",
+        }
+    }
+
+    /// A kind as a person writes it: "Short", "long".
+    pub fn parse(text: &str) -> Result<Self> {
+        let wanted = text.trim().to_lowercase();
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name() == wanted)
+            .ok_or_else(|| {
+                Problem::new(
+                    Code::BadInput,
+                    format!("There is no clip length called \"{}\".", text.trim()),
+                )
+                .fix("Use short, long or both.")
+                .into()
+            })
+    }
+
+    /// The seconds the model is told to aim for.
+    pub fn target(self) -> (f64, f64) {
+        match self {
+            LengthKind::Short => (15.0, 25.0),
+            LengthKind::Long => (35.0, 60.0),
+        }
+    }
+
+    /// The seconds the checks accept: a little wider than the target, since a clip is mended and cleaned up after it is picked.
+    pub fn allowed(self) -> (f64, f64) {
+        match self {
+            LengthKind::Short => (10.0, 30.0),
+            LengthKind::Long => (30.0, 60.0),
+        }
+    }
+}
+
 /// The five scores, each a whole number from 0 to 10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scores {
@@ -171,6 +226,9 @@ pub struct Candidate {
     /// What the first sentence is. Not in the answers of an earlier method.
     #[serde(default)]
     pub hook_type: Option<HookType>,
+    /// Which kind of clip the model meant it to be. Not in the answers of an earlier method.
+    #[serde(default)]
+    pub length_kind: Option<LengthKind>,
     /// Who would send it to whom, and why.
     #[serde(default)]
     pub share_reason: String,
@@ -205,6 +263,9 @@ pub struct Pick {
     /// What the first sentence is. `None` for picks made by an earlier method.
     #[serde(default)]
     pub hook_type: Option<HookType>,
+    /// Short or long. `None` for picks made by an earlier method, a gaming video, or a length range the person gave.
+    #[serde(default)]
+    pub length_kind: Option<LengthKind>,
     /// Who would send it to whom, and why. Empty for picks made by an earlier method.
     #[serde(default)]
     pub share_reason: String,
@@ -243,8 +304,10 @@ pub struct Options {
     pub instruction: Option<String>,
     /// Only these categories. All of them when empty.
     pub categories: Vec<Category>,
-    /// The shortest and longest clip, in seconds.
+    /// The shortest and longest clip, in seconds. Looks for no particular kind of clip, and overrides `lengths`.
     pub length: Option<(f64, f64)>,
+    /// Which kinds of podcast clip to look for: both when empty. A gaming video has no kinds.
+    pub lengths: Vec<LengthKind>,
     pub count: Option<usize>,
     /// Every clip worth making rather than a number: about one for each minute of the part looked at. Overrides `count`.
     pub all: bool,
@@ -261,12 +324,35 @@ pub struct Options {
 pub struct Settled {
     pub instruction: Option<String>,
     pub categories: Vec<Category>,
+    /// The kinds of clip looked for; none when a length range was given or the video is not a podcast.
+    #[serde(default)]
+    pub lengths: Vec<LengthKind>,
+    /// The shortest and longest any clip may be: the range, or what the kinds allow between them.
     pub shortest: f64,
     pub longest: f64,
     pub count: usize,
     pub from: f64,
     pub to: f64,
     pub content_type: String,
+}
+
+impl Settled {
+    /// The shortest and longest a clip of `kind` may be.
+    pub fn range(&self, kind: Option<LengthKind>) -> (f64, f64) {
+        match kind.filter(|kind| self.lengths.contains(kind)) {
+            Some(kind) => kind.allowed(),
+            None => (self.shortest, self.longest),
+        }
+    }
+
+    /// How many clips of `kind` are the best: when both kinds are looked for the count is split between them, the shorts first.
+    pub fn quota(&self, kind: LengthKind) -> usize {
+        match (self.lengths.len(), kind) {
+            (2, LengthKind::Short) => self.count.div_ceil(2),
+            (2, LengthKind::Long) => self.count / 2,
+            _ => self.count,
+        }
+    }
 }
 
 impl Options {
@@ -301,6 +387,28 @@ impl Options {
 
     fn settle(&self, duration: f64, content_type: &str) -> Result<Settled> {
         let ((shortest, longest), (from, to)) = self.check(duration)?;
+        let lengths: Vec<LengthKind> = if content_type == "podcast" && self.length.is_none() {
+            LengthKind::ALL
+                .into_iter()
+                .filter(|kind| self.lengths.is_empty() || self.lengths.contains(kind))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // The range that covers the kinds looked for.
+        let (shortest, longest) = match lengths.as_slice() {
+            [] => (shortest, longest),
+            kinds => (
+                kinds
+                    .iter()
+                    .map(|kind| kind.allowed().0)
+                    .fold(f64::MAX, f64::min),
+                kinds
+                    .iter()
+                    .map(|kind| kind.allowed().1)
+                    .fold(0.0, f64::max),
+            ),
+        };
         // All of them when none were named; always in the same order, and once each.
         let categories: Vec<Category> = Category::ALL
             .into_iter()
@@ -313,6 +421,7 @@ impl Options {
                 .map(|text| text.trim().to_string())
                 .filter(|text| !text.is_empty()),
             categories,
+            lengths,
             shortest,
             longest,
             count: match (self.all, self.count) {
@@ -401,6 +510,10 @@ pub struct Picks {
     pub picks: Vec<Pick>,
     /// What the checks threw out.
     pub dropped: Dropped,
+    /// How many of `picks`, from the first, are the best ones: the count asked for, split between short and long clips when both
+    /// were looked for. `None` for picks made by an earlier method, where it is the count.
+    #[serde(default)]
+    chosen: Option<usize>,
 }
 
 impl Picks {
@@ -411,7 +524,14 @@ impl Picks {
 
     /// The best clips, as many as the options asked for.
     pub fn best(&self) -> &[Pick] {
-        &self.picks[..self.made_from.model.settled.count.min(self.picks.len())]
+        let count = self.chosen.unwrap_or(self.made_from.model.settled.count);
+        &self.picks[..count.min(self.picks.len())]
+    }
+
+    /// Whether these picks were made looking for short and long clips as their own finds. Picks made by an earlier version
+    /// have one length for all, and picking again is the only way to get both.
+    pub fn lengths_known(&self) -> bool {
+        self.made_from.model.method >= LENGTHS_FROM
     }
 
     /// Whether these picks say which words to highlight and where the punchlines are. Picks made by an
@@ -1152,5 +1272,87 @@ mod tests {
             assert_eq!(said, hook);
         }
         assert!(serde_json::from_value::<HookType>(json!("greeting")).is_err());
+    }
+
+    #[test]
+    fn a_podcast_looks_for_both_lengths_unless_told_and_a_range_or_a_game_looks_for_none() {
+        let both = Options::default().settle(3600.0, "podcast").unwrap();
+        assert_eq!(both.lengths, LengthKind::ALL);
+        assert_eq!((both.shortest, both.longest), (10.0, 60.0));
+        // Twelve clips: six shorts and six longs.
+        assert_eq!(
+            (
+                both.count,
+                both.quota(LengthKind::Short),
+                both.quota(LengthKind::Long)
+            ),
+            (12, 6, 6)
+        );
+        let odd = Settled {
+            count: 5,
+            ..both.clone()
+        };
+        assert_eq!(
+            (odd.quota(LengthKind::Short), odd.quota(LengthKind::Long)),
+            (3, 2)
+        );
+
+        let short = Options {
+            lengths: vec![LengthKind::Short],
+            ..Options::default()
+        }
+        .settle(3600.0, "podcast")
+        .unwrap();
+        assert_eq!(
+            (
+                short.lengths.clone(),
+                short.shortest,
+                short.longest,
+                short.quota(LengthKind::Short)
+            ),
+            (vec![LengthKind::Short], 10.0, 30.0, 12)
+        );
+        assert_eq!(short.range(Some(LengthKind::Short)), (10.0, 30.0));
+
+        let range = Options {
+            length: Some((20.0, 40.0)),
+            ..Options::default()
+        }
+        .settle(3600.0, "podcast")
+        .unwrap();
+        assert_eq!(
+            (range.lengths.is_empty(), range.shortest, range.longest),
+            (true, 20.0, 40.0)
+        );
+        let game = Options::default().settle(3600.0, "gaming").unwrap();
+        assert_eq!(
+            (game.lengths.is_empty(), game.shortest, game.longest),
+            (true, 20.0, 60.0)
+        );
+        assert_eq!(LengthKind::parse("Short").unwrap(), LengthKind::Short);
+        assert_eq!(
+            Problem::of(&LengthKind::parse("medium").unwrap_err()).code,
+            Code::BadInput
+        );
+    }
+
+    #[test]
+    fn picks_saved_before_the_lengths_were_looked_for_separately_say_so() {
+        let (home, folder) = (
+            scratch("picks-home-lengths"),
+            scratch("picks-folder-lengths"),
+        );
+        let (picks, _) = picked(&folder, &home, 6, &Fake::default(), &Options::default()).unwrap();
+        assert!(picks.lengths_known());
+        let mut old = serde_json::to_value(&picks).unwrap();
+        old["made_from"]["model"]["method"] = json!(5);
+        old["made_from"]["model"]["settled"]
+            .as_object_mut()
+            .unwrap()
+            .remove("lengths");
+        old.as_object_mut().unwrap().remove("chosen");
+        let old: Picks = serde_json::from_value(old).unwrap();
+        assert!(!old.lengths_known());
+        assert_eq!(old.best().len(), picks.best().len());
     }
 }

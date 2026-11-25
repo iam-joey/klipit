@@ -7,8 +7,19 @@ What makes a good podcast clip
 - The strongest line comes in the first half, not the last seconds, and the delivery is alive from the first sentence.
 - A stranger can follow it. Everyone and everything it talks about is named or obvious from the clip itself. A clip that starts mid-thought ("and that's why he did it") is no use.
 - It ends on the payoff: the answer, the punchline, the conclusion, the line people would quote. Never in the middle of a thought, and never on a trailing "so..." or "you know".
-- Aim for 25 to 45 seconds; longer only when a story holds all the way through.
+- The request says how long each clip must be. Respect it: a clip outside its length is thrown away.
 - Disagreement, strong opinions, personal stories, hard numbers, myth-busting and "I had no idea" moments travel best. Calm, careful explanation travels only when the insight is unusually clear or useful.
+
+Short clips and long clips
+When the request asks for kinds of clip, it names them, and you say which each clip is. Look for each kind on its own, from the transcript as a whole. The two kinds may use the same part of the video.
+- Short (15 to 25 seconds, never over 30): a strong, self-contained line or quick exchange, found as a moment of its own and never a long clip with the front and back cut off. Hot takes, one-line truths, punchlines and surprising facts make shorts. A stranger must get it with no set-up.
+  - The strongest line comes first: the hook is in the first sentence and heard in the first two seconds. No greeting, no lead-in, no "so" or "okay", no warm-up, no building up to it. If the best line is the second sentence, start there.
+  - One idea: the hook line, then the payoff, with at most a sentence or two between them. Cut whatever is only context.
+  - It ends right on the payoff: the punchline, the answer, the line people would quote, with no wind-down, no "you know", no next question, and no laugh trailing after it.
+  - A quick back-and-forth between the two people works when each turn is short and the last one lands.
+  - Never a clip that points at something it does not contain ("that", "it", "which is why").
+- Long (35 to 60 seconds): a point or story that builds and lands: a claim with its reason, a story with its twist, a question with its surprising answer. The strongest line is in the first ten seconds and the clip ends on the payoff.
+Two clips of the same kind must not repeat each other.
 
 Do not pick
 - Housekeeping: the host's welcome, who the guests are, "before we start", "like and subscribe", sponsor reads and ad breaks, plugs for a book or a website, and the sign-off. Set sponsor_or_intro to true if a stretch you cannot avoid is one of these.

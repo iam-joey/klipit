@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Card, QuickLook } from "../../bridge/types";
 import { lookSource } from "../../lib/look";
 import { useBridge } from "../../context";
-import { SCORE_LABELS, formatClock, plural, scoreText } from "../../lib/results";
+import { SCORE_LABELS, formatClock, plural, recipeLabel, scoreText } from "../../lib/results";
 import { Badge, Button, ProgressBar } from "../../ui";
 
 /** One clip: a preview to play, its hook title, score, kind and the reason it was picked. */
@@ -26,6 +26,7 @@ export function ClipCard({ card, ticked, onTick, onChat, chatting, edited, look 
             <small> / 10</small>
           </button>
           <Badge>{card.category_label}</Badge>
+          {card.length_kind ? <Badge title={card.recipe ? `Picked as a ${card.length_kind} clip, edited as ${recipeLabel(card.recipe)}` : `Picked as a ${card.length_kind} clip`}>{card.length_kind === "short" ? "Short" : "Long"}{card.recipe ? ` · ${recipeLabel(card.recipe)}` : ""}</Badge> : null}
           {card.doubtful_words > 0 ? <Badge tone="warn" title={`${plural(card.doubtful_words, "word")} the speech model was not sure of`}>Check captions</Badge> : null}
           {card.risky ? <Badge tone="warn" title="Something here a platform could take down">Check before posting</Badge> : null}
           {edited ? <Badge tone="good" title={look ? "You changed this clip in the chat. This is a quick, smaller look at it as it is now; an export is at full quality and uses your changes." : "You changed this clip in the chat. The preview here is from before; the chat shows the new one, and an export uses your changes."}>Edited in chat</Badge> : null}
