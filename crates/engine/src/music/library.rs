@@ -29,6 +29,7 @@ pub const TRACKS_FILE: &str = "tracks.json";
 /// The licence of a track that may only be listened to on the machine of the person who made the test library.
 pub const PRIVATE_TEST: &str = "private test only";
 /// The variable that names a private test library (development builds only).
+#[cfg(debug_assertions)]
 pub const TEST_ENV: &str = "CLIPKIT_MUSIC_TEST";
 /// The sound files a music folder is read for.
 const SOUND_FILES: [&str; 6] = ["m4a", "mp3", "wav", "aac", "flac", "aiff"];
