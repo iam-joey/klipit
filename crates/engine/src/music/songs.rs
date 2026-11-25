@@ -62,17 +62,7 @@ pub fn for_mood(mood: Mood) -> Vec<&'static Song> {
 /// A song that fits `mood`, other than those in `avoid` (the songs and tracks the run has used already) while there are others; `seed` (the
 /// clip's id) makes the choice stable for a clip and different between clips.
 pub fn choose(mood: Mood, seed: &str, avoid: &[String]) -> Option<&'static Song> {
-    let fitting = for_mood(mood);
-    let fresh: Vec<&Song> = fitting
-        .iter()
-        .copied()
-        .filter(|song| !avoid.contains(&song.id))
-        .collect();
-    let group = if fresh.is_empty() { fitting } else { fresh };
-    let hash = seed.bytes().fold(2166136261u32, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(16777619)
-    });
-    group.get(hash as usize % group.len().max(1)).copied()
+    super::select::pick_unused(for_mood(mood), |song| avoid.contains(&song.id), seed)
 }
 
 /// Another song for the same mood, for a person whose Instagram does not have `song` (a business account has a smaller library): the next

@@ -36,16 +36,18 @@ pub fn choose<'a>(
     seed: &str,
     avoid: &[String],
 ) -> Option<&'a Listed> {
-    let fitting: Vec<&Listed> = library
+    let fitting = library
         .tracks
         .iter()
         .filter(|listed| listed.track.moods.contains(&mood))
         .collect();
-    let fresh: Vec<&Listed> = fitting
-        .iter()
-        .copied()
-        .filter(|listed| !avoid.contains(&listed.track.id))
-        .collect();
+    pick_unused(fitting, |listed| avoid.contains(&listed.track.id), seed)
+}
+
+/// One of `fitting` that is not `used` while there is another; `seed` (the clip's id) makes the choice stable for a clip and different
+/// between clips.
+pub(super) fn pick_unused<T: Copy>(fitting: Vec<T>, used: impl Fn(&T) -> bool, seed: &str) -> Option<T> {
+    let fresh: Vec<T> = fitting.iter().copied().filter(|item| !used(item)).collect();
     let group = if fresh.is_empty() { fitting } else { fresh };
     let hash = seed.bytes().fold(2166136261u32, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(16777619)
