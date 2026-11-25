@@ -23,12 +23,8 @@ export interface Part {
   speaker?: string;
   /** The pieces of the source picture this part shows ("picture", and "focus", the face it is centred on), in pixels of the video. */
   crop?: Record<string, Rect>;
-  /** Where the faces of the people in this part land on the 1080 x 1920 frame, over the whole part (the layouts scan's boxes). */
-  faces?: Rect[];
   /** The colours of the picture on the frame through the part: for each slice of `step` seconds from `from` (source), `rrggbb` for each band of 120 px of the frame, top to bottom, `------` where there is no picture. */
   backdrop?: { from: number; step: number; slices: string[] };
-  /** Where text that is part of the picture (the show's own captions, a countdown) lands on the frame in this part. */
-  burned?: Rect[];
 }
 
 /** Something that makes the clip look edited (`crates/engine/src/clips/effects.rs`). Times are seconds of the source video. */
@@ -51,10 +47,12 @@ export interface RecipeCaptions {
   mode?: 'phrase' | 'word';
   /** The most words on screen at once. */
   words?: number;
+  /**
+   * Read for old clip files and ignored: captions always sit where the layout planned them, on empty canvas under the picture
+   * (`side` and `offset` likewise).
+   */
   position?: 'middle' | 'top' | 'bottom' | 'beside';
-  /** Which side of the picture `beside` is on. */
   side?: 'left' | 'right';
-  /** Moves `middle` up (negative) or down (positive) by this share of the picture's height. */
   offset?: number;
 }
 

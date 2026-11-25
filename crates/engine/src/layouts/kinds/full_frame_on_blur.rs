@@ -30,7 +30,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_whole_picture_is_in_the_middle_with_the_title_above_and_captions_below() {
+    fn the_whole_picture_is_in_a_stack_with_the_title_above_and_room_for_the_captions_below() {
         let settings = Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"))
             .unwrap()
             .layouts;
@@ -51,8 +51,18 @@ mod tests {
             ),
             (1920.0, 1080.0, 607.5)
         );
-        assert!((fit.placement["picture"].y - 656.25).abs() < 1e-9 && fit.enlargement < 1.0);
+        // The title (220), the picture and two lines of captions (300) are centred between the margins: the picture is above the middle.
+        assert!((fit.placement["picture"].y - 576.25).abs() < 1e-9 && fit.enlargement < 1.0);
         let zones = FullFrameOnBlur.zones(&[&fit], &settings).unwrap();
-        assert!(zones.title.bottom() < 656.25 && zones.captions.y > 656.25 + 607.5);
+        assert!(zones.title.bottom() < 576.25 && zones.captions.y > 576.25 + 607.5);
+        assert!(zones.captions.bottom() <= 1920.0 - 140.0);
+        // A picture as tall as the frame is made smaller so that the captions still have the canvas below it.
+        let tall = FullFrameOnBlur
+            .fit(&View { width: 1080.0, height: 1920.0, ..view })
+            .unwrap();
+        let shown = tall.placement["picture"];
+        let zones = FullFrameOnBlur.zones(&[&tall], &settings).unwrap();
+        assert!(shown.height < 1920.0 && zones.captions.y >= shown.bottom());
+        assert!(zones.captions.bottom() <= 1920.0 - 140.0 && zones.title.y >= 60.0);
     }
 }

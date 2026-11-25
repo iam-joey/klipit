@@ -62,75 +62,33 @@ test('the accent word is in the second colour, and the others are not', () => {
   assert.ok(colourOf(find('or')) > 0.9);
 });
 
-test('captions go where the recipe says: the middle, the top, beside the face, or where the layout had them', () => {
+test('captions sit where the layout planned them, whatever place an old recipe names', () => {
   const zone = (position: NonNullable<Recipe['captions']>['position'], extra: object = {}) => captions(withRecipe({ name: 'x', captions: { position, ...extra } }))[0]!.zone;
   const layout = fixture('podcast').layout_settings.speaker_focus!.safe_zones!.captions;
-  assert.deepEqual(zone('bottom'), layout);
-  assert.deepEqual(zone(undefined), layout);
-  const middle = zone('middle');
-  assert.ok(Math.abs(middle.y + middle.height / 2 - 960) < 1, 'the middle of the frame, for a picture that fills it');
-  const lower = zone('middle', { offset: 0.1 });
-  assert.ok(Math.abs(lower.y + lower.height / 2 - (960 + 192)) < 1);
-  assert.ok(zone('top').y < 300);
-  const left = zone('beside', { side: 'left' });
-  const right = zone('beside', { side: 'right' });
-  assert.ok(left.x + left.width < 540 && right.x > 540);
+  for (const position of ['bottom', 'middle', 'top', 'beside', undefined] as const) assert.deepEqual(zone(position, { side: 'left', offset: 0.1 }), layout, `${position}`);
 });
 
-test('captions in the middle of a letterboxed picture are centred on that picture, not on the frame', () => {
-  const clip = changed(withRecipe({ name: 'x', captions: { position: 'middle' } }), (copy) => {
+test('on a layout with a picture band, captions are on the empty canvas under it: no line of them touches the picture, faces or not', () => {
+  const picture = { x: 0, y: 576, width: 1080, height: 608 };
+  const band = changed(withRecipe({ name: 'x', captions: { position: 'middle' }, title: { mode: 'off' } }, 'neon_phrase'), (copy) => {
     copy.parts = [{ start: copy.parts[0]!.start, layout: 'band_on_black' }];
-    copy.layout_settings.band_on_black = { placement: { picture: { x: 0, y: 200, width: 1080, height: 607 } }, safe_zones: copy.layout_settings.speaker_focus!.safe_zones };
+    copy.layout_settings.band_on_black = {
+      placement: { picture },
+      safe_zones: { title: { x: 60, y: 332, width: 960, height: 220 }, captions: { x: 60, y: 1208, width: 960, height: 300 } },
+    };
   });
-  const zone = captions(clip)[0]!.zone;
-  assert.ok(Math.abs(zone.y + zone.height / 2 - (200 + 607 / 2)) < 1);
-});
-
-test('captions in the middle keep off the faces of the part: just under the chin, or over the head when there is no room below', () => {
-  const band = (faces: { x: number; y: number; width: number; height: number }[]) =>
-    changed(withRecipe({ name: 'x', captions: { position: 'middle' } }), (copy) => {
-      copy.parts = [{ start: copy.parts[0]!.start, layout: 'band_on_black', faces }];
-      copy.layout_settings.band_on_black = { placement: { picture: { x: 0, y: 656, width: 1080, height: 608 } }, safe_zones: copy.layout_settings.speaker_focus!.safe_zones };
-    });
-  const middleOf = (clip: ClipFile) => {
-    const zone = captions(clip)[0]!.zone;
-    return zone.y + zone.height / 2;
-  };
-  // Without faces: the middle of the band (960). With a head and shoulders across it: under the chin (the face ends at 947).
-  assert.ok(Math.abs(middleOf(band([])) - 960) < 1);
-  const face = { x: 380, y: 768, width: 150, height: 179 };
-  const under = middleOf(band([face]));
-  assert.ok(under - 85 >= face.y + face.height, `a line from ${under - 85} runs into the face that ends at ${face.y + face.height}`);
-  assert.ok(under < 656 + 608, 'still inside the band');
-  // Two people, the second lower: the line clears both.
-  const second = { x: 700, y: 840, width: 150, height: 190 };
-  const both = middleOf(band([face, second]));
-  assert.ok(both - 85 >= second.y + second.height);
-  // A face so low that there is no room under it: over the head instead, as near as it can.
-  const low = { x: 380, y: 1100, width: 150, height: 600 };
-  const above = middleOf(band([low]));
-  assert.ok(above + 85 <= low.y, `${above}`);
-  // A face off to the side of where the captions run is not in their way.
-  assert.ok(Math.abs(middleOf(band([{ x: 0, y: 700, width: 150, height: 500 }])) - 960) < 1);
-  // Faces that fill the frame leave no place: the line stays where it was.
-  assert.ok(Math.abs(middleOf(band([{ x: 0, y: 200, width: 1080, height: 1500 }])) - 960) < 1);
-});
-
-test('captions in the middle keep clear of text that is part of the picture, and are left out when there is no room beside it', () => {
-  const band = (burned: { x: number; y: number; width: number; height: number }[]) =>
-    changed(withRecipe({ name: 'x', captions: { position: 'middle' } }), (copy) => {
-      copy.parts = [{ start: copy.parts[0]!.start, layout: 'band_on_black', burned }];
-      copy.layout_settings.band_on_black = { placement: { picture: { x: 0, y: 656, width: 1080, height: 608 } }, safe_zones: copy.layout_settings.speaker_focus!.safe_zones };
-    });
-  // The show's own captions across the lower third of the band (1100 to 1180).
-  const own = { x: 200, y: 1100, width: 700, height: 80 };
-  const groups = captions(band([own]));
+  const scene = createScene(band, styles);
+  const groups = captions(band);
   assert.ok(groups.length > 5);
-  for (const one of groups) assert.ok(one.zone.y + one.zone.height / 2 + 85 <= own.y || one.zone.y + one.zone.height / 2 - 85 >= own.y + own.height, `a line at ${one.zone.y + one.zone.height / 2} meets the text at 1100`);
-  // Text everywhere from the top to the bottom of the frame leaves no room: our captions are left out.
-  assert.equal(captions(band([{ x: 0, y: 200, width: 1080, height: 1500 }])).length, 0);
-  // A logo in the corner is not in the way: all of the captions are still there.
-  assert.equal(captions(band([{ x: 1018, y: 900, width: 58, height: 23 }])).length, captions(band([])).length);
+  const { ctx } = canvas();
+  for (const one of groups.filter((_, index) => index % 4 === 0)) {
+    assert.ok(one.zone.y >= picture.y + picture.height, `zone at ${one.zone.y}`);
+    ctx.clearRect(0, 0, 1080, 1920);
+    scene.draw(ctx, (one.start + one.end) / 2);
+    const ink = inkBox(ctx, 16)!;
+    assert.ok(ink.y0 >= picture.y + picture.height, `ink from ${ink.y0} is over the picture that ends at ${picture.y + picture.height}`);
+    assert.ok(ink.y1 <= 1920 - 140, `ink to ${ink.y1} is in the platforms' buttons`);
+  }
 });
 
 test('what is drawn in each position stays in its zone and never meets the title bar', () => {
@@ -191,7 +149,7 @@ test('the title can be switched off, and a bar can end with an emoji', async () 
   assert.throws(() => createScene(clip, styles), /no sticker called "skull"/);
   const stickers = await loadStickers(['skull']);
   const { ctx } = canvas();
-  const short = (emoji?: string) => withRecipe({ name: 'x', captions: { position: 'top' }, title: { mode: 'bar', text: 'The brutal truth', emoji } }, 'neon_phrase');
+  const short = (emoji?: string) => withRecipe({ name: 'x', title: { mode: 'bar', text: 'The brutal truth', emoji } }, 'neon_phrase');
   const withEmoji = createScene(short('skull'), styles, { stickers });
   withEmoji.draw(ctx, 0.1);
   const a = inkBox(ctx, 100)!;

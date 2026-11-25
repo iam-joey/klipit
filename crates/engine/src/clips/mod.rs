@@ -185,7 +185,7 @@ pub struct Part {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub picked: bool,
     /// Where the faces of the people in this part land on the 1080 x 1920 frame (a box from the hair to the chin, over the
-    /// whole part), as the layouts scan saw them. The captions placed in the middle of the picture keep off these.
+    /// whole part), as the layouts scan saw them. Captions no longer need them (they sit on empty canvas under the picture); kept for editing tools.
     /// Empty until the layouts are planned, and for a layout with no one picture.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub faces: Vec<Rect>,
@@ -193,7 +193,7 @@ pub struct Part {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backdrop: Option<Backdrop>,
     /// Where text that is part of the picture (the show's own captions, a countdown, a pop-up) lands on the frame while this part
-    /// plays. Captions in the middle of the picture keep off it, and are left out when there is nowhere else for them.
+    /// plays. Captions no longer need it (they sit on empty canvas under the picture); kept for editing tools.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub burned: Vec<Rect>,
 }

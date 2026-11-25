@@ -6,7 +6,6 @@ import { CANVAS, type ClipFile, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
 import { backdropBehind, guard } from './contrast.ts';
-import { captionZone } from './position.ts';
 import { Problem } from './problem.ts';
 import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
 import { captionWords, partAt, timeline, type Timeline } from './timeline.ts';
@@ -145,13 +144,9 @@ function readable(clip: ClipFile, group: Group, zone: Rect, style: CaptionStyle,
 
 function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[]): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
-  const recipe = clip.recipe?.captions;
-  const bar = clip.recipe?.title?.mode === 'bar';
-  return groups.map((group): Item | null => {
-    const zones = zonesOf(clip, group.part);
-    const zone = captionZone(clip, group.part, zones.captions, bar ? zones.title : null, recipe);
-    // Nowhere to put them: the picture has captions of its own where these would go.
-    if (zone === null) return null;
+  return groups.map((group): Item => {
+    // Always the zone the layout planned, on empty canvas under the picture: captions are never over the video.
+    const zone = zonesOf(clip, group.part).captions;
     const keyword = style.keyword && group.words.findIndex((word) => keywords.has(norm(word.text)));
     // A word is emphasised when the middle of it is said inside one of the stretches.
     const stressed = group.words.map((word) => marks.find((mark) => (word.start + word.end) / 2 >= mark.from - EPS && (word.start + word.end) / 2 <= mark.to + EPS) ?? null);
@@ -201,7 +196,7 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
       },
       paint: (ctx, view) => text.paint(ctx, view.scale, (index) => [0, style.reveal?.dim ?? 1, 1][view.steps[index] ?? 2]!, view.marks ? (index) => view.marks![index] ?? null : undefined),
     };
-  }).filter((item): item is Item => item !== null);
+  });
 }
 
 /** The index of the longest word, for a title bar whose clip has no word marked: one word in the bar's colour is what makes it a bar. */

@@ -448,12 +448,13 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             let blur = &settings.blur;
             graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
             graph.push(format!(
-                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,boxblur={}:1,scale={}:{}:flags=bicubic[bg{n}]",
+                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,boxblur={}:1,scale={}:{}:flags=bicubic{}[bg{n}]",
                 WIDTH / blur.shrink.max(1),
                 HEIGHT / blur.shrink.max(1),
                 blur.radius,
                 size.width(),
-                size.height()
+                size.height(),
+                plain_below(y + h)
             ));
             graph.push(format!(
                 "[b{n}]{},scale={w}:{h}:flags={resize}[fg{n}]",
@@ -462,18 +463,19 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             graph.push(format!("[bg{n}][fg{n}]overlay={x}:{y},setsar=1[s{n}]"));
         }
         FULL_FRAME_ON_DARK => {
-            // The picture whole in the middle, and a copy of it that fills the frame, darkened and not blurred, above and below.
+            // The picture whole, and a copy of it that fills the frame, darkened and not blurred, above it; below it the canvas is plain.
             let shown = crop_of(part, clip, "picture")?;
             let (x, y, w, h) = placement(clip, layout, "picture", size)?;
             let dark = &settings.dark_copy;
             graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
             graph.push(format!(
-                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,lutyuv=y='16+(val-16)*{:.3}':u='128+(val-128)*{:.3}':v='128+(val-128)*{:.3}'[bg{n}]",
+                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,lutyuv=y='16+(val-16)*{:.3}':u='128+(val-128)*{:.3}':v='128+(val-128)*{:.3}'{}[bg{n}]",
                 size.width(),
                 size.height(),
                 dark.light,
                 dark.colour,
-                dark.colour
+                dark.colour,
+                plain_below(y + h)
             ));
             graph.push(format!(
                 "[b{n}]{},scale={w}:{h}:flags={resize}[fg{n}]",
@@ -484,6 +486,11 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
         other => return Err(bad_layout(clip, other).into()),
     }
     Ok(graph)
+}
+
+/// Black over the background copy from `top` down: the captions sit there, and no picture, blurred or not, is behind them.
+fn plain_below(top: u32) -> String {
+    format!(",drawbox=x=0:y={top}:w=iw:h=ih-{top}:color=black:t=fill")
 }
 
 /// The colour matrix the caption pictures are converted with, so that their colours match the picture they are laid on.
@@ -1525,13 +1532,15 @@ mod tests {
         clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
         clip.layout_settings.insert(
             FULL_FRAME_ON_DARK.into(),
-            serde_json::from_value(json!({"placement": {"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}}})).unwrap(),
+            serde_json::from_value(json!({"placement": {"picture": {"x": 0, "y": 576, "width": 1080, "height": 608}}})).unwrap(),
         );
         let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
         assert!(graph.contains("lutyuv=y='16+(val-16)*0.220'"), "{graph}");
         assert!(!graph.contains("boxblur"), "{graph}");
-        assert!(graph.contains("overlay=0:656"), "{graph}");
+        assert!(graph.contains("overlay=0:576"), "{graph}");
+        // Under the picture, where the captions sit, the copy is covered: the canvas there is plain black.
+        assert!(graph.contains("drawbox=x=0:y=1184:w=iw:h=ih-1184:color=black:t=fill"), "{graph}");
     }
 
     #[test]
@@ -1669,7 +1678,7 @@ mod tests {
             .or_default()
             .insert(
                 "placement".into(),
-                json!({"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}}),
+                json!({"picture": {"x": 0, "y": 576, "width": 1080, "height": 608}}),
             );
         let list = CaptionList {
             width: None,
@@ -1689,13 +1698,13 @@ mod tests {
         // The blur is made small as it always was, then enlarged to the frame; the sharp picture is scaled to its place.
         assert!(
             graph.contains(
-                "scale=108:192:flags=bilinear,boxblur=3:1,scale=2160:3840:flags=bicubic[bg0]"
+                "scale=108:192:flags=bilinear,boxblur=3:1,scale=2160:3840:flags=bicubic,drawbox=x=0:y=2368:w=iw:h=ih-2368:color=black:t=fill[bg0]"
             ),
             "{graph}"
         );
         assert!(
             graph.contains("scale=2160:1216:flags=bicubic")
-                && graph.contains("overlay=0:1312,setsar=1[s0]"),
+                && graph.contains("overlay=0:1152,setsar=1[s0]"),
             "{graph}"
         );
         // The caption pictures, drawn at 1080 x 1920, are scaled to the frame with their colours weighted by their opacity.

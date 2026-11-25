@@ -1,8 +1,8 @@
 //! A recipe on a clip: what a style preset put on it. The preset (`recipes`) is the data file a person can change; this is what
 //! the clip file keeps of it, so that the clip is drawn the same later and the same on another Mac.
 //!
-//! * `captions`: how many words are on screen and whether they move on with each spoken word, and where they sit (the middle of the picture,
-//!   the top, beside the face), which the captions library works out from the clip's layout;
+//! * `captions`: how many words are on screen and whether they move on with each spoken word, (they always sit on the empty canvas under the picture,
+//!   in the zone the clip's layout planned; `position`, `side` and `offset` of older clips are read and ignored);
 //! * `title`: the caption style's own title, none, or a bar for the whole clip with one word in colour and perhaps an emoji;
 //! * `opening`: how the picture comes in (the vertical open, a scale-up, a fade up from black);
 //! * `ending`: a fade to black, and an end card (a handle or a logo on black, 1 to 2.4 s).
@@ -31,11 +31,11 @@ pub enum CaptionMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Position {
-    /// Where the layout planned them: under the picture.
+    /// Where the layout planned them: under the picture. The only place captions go now.
     Bottom,
+    /// Read from older clips and presets; drawn as `Bottom` (captions are never over the picture).
     Middle,
     Top,
-    /// Beside the face: at one side of the picture.
     Beside,
 }
 
@@ -57,10 +57,10 @@ pub struct CaptionPlan {
     pub words: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
-    /// Which side of the picture `beside` is on.
+    /// Ignored: read from older clips.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<Side>,
-    /// Moves `middle` up (negative) or down by this share of the picture's height.
+    /// Ignored: read from older clips.
     #[serde(default, skip_serializing_if = "plain")]
     pub offset: f64,
 }

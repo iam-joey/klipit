@@ -229,19 +229,24 @@ pub fn find(name: &str) -> Option<&'static dyn Layout> {
 /// The safe fallback, which can show anything.
 pub const FALLBACK: &str = "full_frame_on_blur";
 
-/// The picture, whole, as large as fits the frame's width, in the middle.
+/// What the title above the picture and the captions below it need of the frame's height, besides the picture itself.
+pub fn stack_extras(zones: &settings::Zones) -> f64 {
+    f64::from(zones.title_height) + f64::from(zones.captions_height) + 2.0 * f64::from(zones.gap)
+}
+
+/// The picture, whole, as large as fits the frame's width and leaves room for the title above it and two lines of captions below it
+/// (captions are never over the picture), the three as one stack in the middle of the frame between its margins.
 pub fn whole_picture(view: &View) -> (Area, Area, f64) {
-    let scale = (CANVAS_WIDTH / view.width).min(CANVAS_HEIGHT / view.height);
+    let zones = &view.settings.zones;
+    let room = CANVAS_HEIGHT - f64::from(zones.top) - f64::from(zones.bottom);
+    let scale = (CANVAS_WIDTH / view.width).min((room - stack_extras(zones)) / view.height);
     let (width, height) = (view.width * scale, view.height * scale);
+    let stack = height + stack_extras(zones);
+    let top = f64::from(zones.top) + (room - stack) / 2.0 + f64::from(zones.title_height) + f64::from(zones.gap);
     let picture = Area::new(0.0, 0.0, view.width, view.height);
     (
         picture,
-        Area::new(
-            (CANVAS_WIDTH - width) / 2.0,
-            (CANVAS_HEIGHT - height) / 2.0,
-            width,
-            height,
-        ),
+        Area::new((CANVAS_WIDTH - width) / 2.0, top, width, height),
         scale,
     )
 }
@@ -266,8 +271,7 @@ pub fn whole_picture_zones(fits: &[&Fit], settings: &settings::Layouts) -> Optio
     ))
 }
 
-/// The title above a picture shown at `shown` and the captions below it. When the picture leaves no room
-/// they go to the top and bottom margins anyway, over the picture.
+/// The title above a picture shown at `shown` and the captions below it.
 pub fn above_and_below(shown: &Area, zones: &settings::Zones) -> Zones {
     let (side, wide) = (
         f64::from(zones.side),

@@ -817,7 +817,7 @@ mod tests {
             ("speaker_focus", 9.88, None)
         );
         let crop = part.crop["picture"];
-        assert_eq!((crop.height, crop.width), (1080, 606));
+        assert_eq!((crop.height, crop.width), (1080, 800));
         assert!(
             crop.x <= 1100 && crop.x + crop.width >= 1360,
             "the face is inside the crop: {crop:?}"
@@ -937,10 +937,10 @@ mod tests {
     fn a_picture_too_small_to_crop_falls_back_and_no_crop_is_blown_up_past_the_limit() {
         let settings = settings();
         let mut small = clip();
-        small.video.width = 1280;
-        small.video.height = 720;
-        let mut scan = scan(Vec::new(), |_| vec![face(700.0, 100.0, 0.5)]);
-        (scan.width, scan.height) = (1280, 720);
+        small.video.width = 960;
+        small.video.height = 540;
+        let mut scan = scan(Vec::new(), |_| vec![face(500.0, 50.0, 0.5)]);
+        (scan.width, scan.height) = (960, 540);
         let plan = plan(&small, &inputs(&scan, &settings, "podcast"));
         assert_eq!(plan.parts[0].layout, "full_frame_on_blur");
         assert!(
@@ -1048,7 +1048,7 @@ mod tests {
         let scan = scan(Vec::new(), |_| {
             vec![Face {
                 x: 1100.0,
-                y: 450.0,
+                y: 650.0,
                 width: 260.0,
                 height: 330.0,
                 score: 0.9,
@@ -1075,7 +1075,7 @@ mod tests {
             "the zoom is let go to leave as much room as there is"
         );
         let zones = &plan.layout_settings["speaker_focus"]["safe_zones"];
-        let face_bottom = (450.0 + 330.0) * 1080.0 / 606.0;
+        let face_bottom = (650.0 + 330.0) * 1080.0 / 800.0;
         assert!(
             (zones["title"]["y"].as_f64().unwrap()) < face_bottom
                 && (zones["captions"]["y"].as_f64().unwrap()) > face_bottom,
@@ -1090,10 +1090,12 @@ mod tests {
         let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));
         let zones = &plan.layout_settings["speaker_focus"]["safe_zones"];
         assert!(zones["title"]["y"].as_u64().unwrap() > 200, "{zones}");
+        // The picture stops above the strip of empty canvas the captions go on.
         assert_eq!(
             plan.layout_settings["speaker_focus"]["placement"]["picture"]["height"],
-            json!(1920)
+            json!(1456)
         );
+        assert!(zones["captions"]["y"].as_u64().unwrap() >= 1456, "{zones}");
     }
 
     #[test]
