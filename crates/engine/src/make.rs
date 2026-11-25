@@ -24,6 +24,7 @@ use crate::model;
 use crate::paths;
 use crate::picks;
 use crate::problem::{Code, Problem};
+use crate::recipes::{self, EditStyle};
 use crate::sounds;
 use crate::speech::{self, sources};
 
@@ -53,6 +54,9 @@ pub struct Options<'a> {
     pub layout: Option<&'a str>,
     /// Draw every clip's captions in this style.
     pub style: Option<&'a str>,
+    /// The edit style (a style preset) each new clip gets: one for all, or by its length. Left out when `layout` or `style` is
+    /// given, since the person has then chosen how the clips look.
+    pub edit_style: EditStyle,
     /// Write `style` into the clip files, so that it is theirs from now on, instead of only drawing in it this once.
     pub keep_style: bool,
     /// Turn the sounds on or off for the export. `None` leaves them as they were set (off to begin with).
@@ -355,6 +359,7 @@ fn run_phases(
     let asked = options.pick.instruction.is_some()
         || !options.pick.categories.is_empty()
         || options.pick.length.is_some()
+        || !options.pick.lengths.is_empty()
         || options.pick.count.is_some()
         || options.pick.all
         || options.pick.from.is_some()
@@ -366,6 +371,7 @@ fn run_phases(
     let (found, picked_now) = match picks::saved(&folder, &transcript) {
         Ok(found)
             if !asked
+                && found.lengths_known()
                 && options
                     .content_type
                     .is_none_or(|kind| kind == found.content_type()) =>
@@ -574,10 +580,22 @@ fn run_phases(
     }
     // Planning downloads the parts of the video the clips use, which the manifest read at the start does not list.
     let manifest = intake::open(&folder)?;
+    // The style that goes with each new clip's length. A layout or caption style chosen by the person is left to them.
+    let styled = if options.layout.is_none() && options.style.is_none() {
+        on_event(Event::Working(
+            "Giving each clip the style that goes with its length".into(),
+        ));
+        recipes::assign(&home, &folder, &manifest, &mut loaded, options.edit_style)?
+    } else {
+        0
+    };
     on_event(Event::Finished {
         number: 6,
-        reused: planned_now == 0,
-        note: format!("{planned_now} of {} clips planned now", files.len()),
+        reused: planned_now == 0 && styled == 0,
+        note: format!(
+            "{planned_now} of {} clips planned now, {styled} styled",
+            files.len()
+        ),
     });
     cancel.check()?;
 

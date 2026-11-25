@@ -14,6 +14,10 @@ made to test mixing, ducking and beat finding; they are CC0.
   dance-floor    124 BPM four on the floor, offbeat hats, stabs
   sad-piano      72 BPM  slow piano arpeggios over a soft pad
   strings-rise   60 BPM  cinematic string swells over a low drone and a slow pulse
+  dark-drone     70 BPM  a low minor drone, a slow heartbeat, a cold bell: for serious lines
+  bouncy-pluck   108 BPM light plucked tune over a swung bounce: for jokes and banter
+
+Each bed is also tagged with the moods of a clip it fits (hype, inspiring, emotional, serious, chill, funny), in MOODS below.
 """
 import json
 import math
@@ -318,6 +322,51 @@ def strings_rise():
     return m, "washed"
 
 
+def dark_drone():
+    bpm, bars = 70, 16
+    m = Mix(bpm, bars)
+    # a low minor second against the root, held for four bars at a time, with a heartbeat that comes in from the fifth bar
+    chords = [(38, 45, 50, 53), (38, 44, 50, 53), (36, 43, 48, 51), (38, 45, 50, 53)]
+    for bar in range(0, bars, 4):
+        ch = chords[(bar // 4) % 4]
+        m.put_stereo(pad(ch, m.step * 70, 2.5, 2.5, 5, 0.003), bar * 16, 0.5)
+        m.put(sub808(ch[0] - 12, m.step * 48, 1.2), bar * 16, 0.5)
+    k = kick(0.7)
+    bell = cowbell(88)
+    for bar in range(bars):
+        if bar >= 4:
+            m.put(k, bar * 16, 0.55)
+            m.put(k, bar * 16 + 3, 0.3)
+        if bar >= 8 and bar % 2 == 1:
+            m.put(bell, bar * 16 + 10, 0.12, pan=-0.3)
+        if bar >= 8:
+            m.put(k, bar * 16 + 8, 0.45)
+    return m, "washed"
+
+
+def bouncy_pluck():
+    bpm, bars = 108, 16
+    m = Mix(bpm, bars)
+    h, c, k = hat(), clap(), kick(0.7)
+    for bar in range(bars):
+        for st in (0, 8):
+            m.put(k, bar * 16 + st, 0.8)
+        m.put(c, bar * 16 + 4, 0.5)
+        m.put(c, bar * 16 + 12, 0.5)
+        for st in range(0, 16, 2):
+            # a swung hat: the off-beats a little late
+            m.put(h, bar * 16 + st + (0.35 if st % 4 else 0), 0.22, pan=0.2)
+    bass = [(0, 36, 4), (6, 36, 2), (8, 43, 4), (14, 41, 2)]
+    bass_line(m, bars, bass, lambda n, s, f: sub808(n, s, 1.4))
+    tune = [(0, 72), (2, 76), (4, 79), (6, 76), (8, 74), (10, 77), (12, 81), (14, 77)]
+    notes = {n: pluck(n, 0.5, 1.6) for _, n in tune}
+    for bar in range(bars):
+        if bar % 8 >= 1:
+            for st, n in tune:
+                m.put(notes[n], bar * 16 + st + (0.35 if st % 4 else 0), 0.2, pan=-0.15)
+    return m, None
+
+
 BEDS = [
     ("slowed-night", "Slowed Night", "slowed-phonk", 66, slowed_night),
     ("phonk-cowbell", "Cowbell Drift", "slowed-phonk", 130, phonk_cowbell),
@@ -326,14 +375,30 @@ BEDS = [
     ("dance-floor", "Dance Floor", "pop-dance", 124, dance_floor),
     ("sad-piano", "Sad Piano", "piano-strings", 72, sad_piano),
     ("strings-rise", "Strings Rise", "cinematic", 60, strings_rise),
+    ("dark-drone", "Dark Drone", "cinematic", 70, dark_drone),
+    ("bouncy-pluck", "Bouncy Pluck", "pop-dance", 108, bouncy_pluck),
 ]
+
+# The moods of a clip each bed fits. The study found love and sadness use soft piano and slow tracks, hype uses drift phonk and funk,
+# and serious lines want strings or a drone; the rest follow the feel of the bed.
+MOODS = {
+    "slowed-night": ["emotional", "chill"],
+    "phonk-cowbell": ["hype"],
+    "funk-baile": ["hype", "funny"],
+    "boom-bap-dust": ["chill", "inspiring"],
+    "dance-floor": ["inspiring", "funny"],
+    "sad-piano": ["emotional"],
+    "strings-rise": ["serious", "inspiring"],
+    "dark-drone": ["serious"],
+    "bouncy-pluck": ["funny", "inspiring"],
+}
 
 
 def main():
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     tracks = []
-    for id_, title, mood, bpm, make in BEDS:
+    for id_, title, family, bpm, make in BEDS:
         print("making", id_, flush=True)
         mix, wash = make()
         wav = out / f"{id_}.wav"
@@ -345,7 +410,7 @@ def main():
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(wav), "-af", filters + ",alimiter=limit=0.89", "-c:a", "aac", "-b:a", "128k", str(out / f"{id_}.m4a")], check=True)
         wav.unlink()
         tracks.append({
-            "id": id_, "title": title, "mood": mood, "bpm": bpm,
+            "id": id_, "title": title, "family": family, "moods": MOODS[id_], "bpm": bpm,
             "licence": "CC0 1.0 (public domain dedication)",
             "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
             "file": f"{id_}.m4a",

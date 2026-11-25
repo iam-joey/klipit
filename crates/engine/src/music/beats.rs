@@ -30,6 +30,47 @@ pub struct Analysis {
     pub beats: Vec<f64>,
     /// How long the track is, as far as it was listened to.
     pub seconds: f64,
+    /// Where its strongest section starts (the drop: the sound steps up to the loudest stretch), on a beat, in seconds. `None` for a
+    /// track that stays level, such as a loop.
+    #[serde(default)]
+    pub drop: Option<f64>,
+}
+
+/// The sound is followed in steps of this many seconds to find its drop.
+const LEVEL_STEP: f64 = 0.5;
+/// A drop compares the stretch after it with the same length before it.
+const SECTION_SECONDS: f64 = 8.0;
+/// The least a section must step up by, in dB, to be a drop.
+const DROP_DB: f64 = 3.0;
+/// A drop is not at the very start: the first seconds only have nothing before them.
+const FIRST_DROP_SECONDS: f64 = 2.0;
+
+/// Where the sound steps up the most: the start of the stretch whose level is the furthest above the stretch before it, among the stretches
+/// that are among the louder half of the track. `None` when no step is as big as [`DROP_DB`].
+fn drop_at(samples: &[f32], rate: u32) -> Option<f64> {
+    let step = (f64::from(rate) * LEVEL_STEP) as usize;
+    let levels: Vec<f64> = energy(samples, step)
+        .into_iter()
+        .map(|power| 10.0 * power.max(1e-12).log10())
+        .collect();
+    let mut sorted = levels.clone();
+    sorted.sort_by(f64::total_cmp);
+    let median = *sorted.get(sorted.len() / 2)?;
+    let (section, first) = (
+        (SECTION_SECONDS / LEVEL_STEP) as usize,
+        (FIRST_DROP_SECONDS / LEVEL_STEP) as usize,
+    );
+    let mean = |from: usize, to: usize| levels[from..to].iter().sum::<f64>() / (to - from) as f64;
+    (first..levels.len().saturating_sub(section))
+        .map(|at| {
+            (
+                at,
+                mean(at, at + section) - mean(at.saturating_sub(section), at),
+            )
+        })
+        .filter(|(at, rise)| *rise >= DROP_DB && mean(*at, at + section) > median)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(at, _)| at as f64 * LEVEL_STEP)
 }
 
 /// How much the sound rises at each step: the low band and the whole sound, in log energy, summed.
@@ -149,7 +190,7 @@ pub fn analyse(samples: &[f32], rate: u32) -> Option<Analysis> {
     let seconds = listened.len() as f64 / f64::from(rate);
     // Each beat of the grid goes to the strongest onset within SNAP of it, when there is one.
     let reach = (SNAP / HOP) as i64;
-    let beats = (0..)
+    let beats: Vec<f64> = (0..)
         .map(|k| phase + f64::from(k) * period)
         .take_while(|at| at * HOP < seconds)
         .map(|at| {
@@ -162,10 +203,13 @@ pub fn analyse(samples: &[f32], rate: u32) -> Option<Analysis> {
             (near.map_or(at * HOP, |step| step as f64 * HOP) * 1000.0).round() / 1000.0
         })
         .collect();
+    // The drop goes onto the beat next to it, so that the bar the strongest section opens on starts on a beat.
+    let drop = drop_at(listened, rate).map(|at| nearest(&beats, at).unwrap_or(at));
     Some(Analysis {
         bpm: (60.0 / (period * HOP) * 10.0).round() / 10.0,
         beats,
         seconds: (seconds * 1000.0).round() / 1000.0,
+        drop,
     })
 }
 
@@ -252,6 +296,24 @@ mod tests {
                 found.beats.len()
             );
         }
+    }
+
+    #[test]
+    fn the_drop_is_where_the_sound_steps_up_and_a_level_sound_has_none() {
+        let tone = |seconds: f64, amplitude: f32| -> Vec<f32> {
+            (0..(seconds * 48_000.0) as usize)
+                .map(|i| amplitude * (i as f32 * 0.05).sin())
+                .collect()
+        };
+        let quiet_then_loud = [tone(12.0, 0.05), tone(20.0, 0.5)].concat();
+        let at = drop_at(&quiet_then_loud, 48_000).unwrap();
+        assert!((at - 12.0).abs() <= 1.0, "{at}");
+        assert_eq!(drop_at(&tone(30.0, 0.3), 48_000), None);
+        // Loud then quiet is a fall, not a drop.
+        assert_eq!(
+            drop_at(&[tone(20.0, 0.5), tone(12.0, 0.05)].concat(), 48_000),
+            None
+        );
     }
 
     #[test]

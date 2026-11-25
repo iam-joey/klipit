@@ -3,7 +3,7 @@
 // With `freeze` nothing moves by itself, so a screenshot or a test sees exactly the state the scenario starts in.
 
 import { toProblem } from "../lib/problem";
-import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, JobKind, JobView, Problem, Rect, Results, SizeOption, StepId, StepView, SwearMode, VideoSummary } from "./types";
+import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, JobKind, JobView, Problem, Rect, Results, SizeOption, SongCard, StepId, StepView, SwearMode, VideoSummary } from "./types";
 
 type Methods = Pick<
   Bridge,
@@ -83,6 +83,22 @@ const FRAME = (() => {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 })();
 
+const songCard = (song: string, artist: string, backup: string, backupArtist: string, start: string, peak: string, volume: number): SongCard => ({
+  song: { title: song, artist, slowed: /slowed/i.test(song), start, start_seconds: 0, exact: true },
+  backup: { title: backup, artist: backupArtist, slowed: false, start: "0:00", start_seconds: 0, exact: true },
+  peak,
+  start_line: `Start the song at ${start}, so its big moment lands on your strongest line (${peak} into the clip).`,
+  volume,
+  text: `Song: ${song} - ${artist}\nBackup: ${backup} - ${backupArtist} (start at 0:00)\nStart the song at ${start}, so its big moment lands on your strongest line (${peak} into the clip).\nMusic volume: about ${volume}%. Keep the original audio at 100%.`,
+});
+
+const SONG_CARDS: SongCard[] = [
+  songCard("Locrian Dominant (Slowed)", "Aloboi", "CANTO DE LUNA", "h6itam, DYSMANE & ICEDMANE", "0:12", "0:09", 45),
+  songCard("Love Me Not", "Ravyn Lenae", "ALL I WANT IS YOU", "The Kid LAROI", "0:08", "0:09", 30),
+  songCard("On the Nature of Daylight", "Max Richter", "Interstellar - Main Theme", "Gacabe & Jecabe", "0:19", "0:10", 30),
+  songCard("FUNK TAKA (SLOWED)", "ICEDMANE & DYSMANE", "BAILA LENTO (Slowed)", "sma$her & MC DA$ILVA", "0:35", "0:12", 50),
+];
+
 const PODCAST_CLIPS: [string, number, string, string][] = [
   ["The one rule that saved the company", 9.1, "discovery", "A clear, surprising rule stated in the first five seconds."],
   ["Why nobody reads the contract", 8.6, "funny", "A real laugh lands at the end and it makes sense alone."],
@@ -129,6 +145,7 @@ function cardsFor(content: ContentType): Card[] {
     swears: "show",
     ticked: total >= 7,
     exported: [],
+    song: index < 4 ? SONG_CARDS[index] : null,
   }));
 }
 

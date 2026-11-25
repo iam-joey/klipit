@@ -7,19 +7,28 @@
 //! 3. [`make`]: at export, the bed is cut from the track, set against the finished voice and pulled down by it; the sound
 //!    module adds it to the voice before the loudness is set (see `sounds::mix`).
 //!
+//! 4. [`songs`] and [`card`]: Clipkit does not export commercial songs. A final export is the voice alone, and the clip's card names the song
+//!    to add in Instagram (from the catalog), a backup, where to start it so its drop meets the clip's peak, and how loud; the bed above
+//!    is only in previews, to hear the feel.
+//!
 //! A clip has no music until [`run`] (`clipkit music`) or the editor sets some ([`crate::clips::Music`]).
 
 mod beats;
 mod bed;
 mod dsp;
 mod library;
+mod mood;
+pub mod card;
 pub mod run;
+pub mod select;
+pub mod songs;
 pub mod suggested;
 
 pub use beats::{align, analyse, nearest, snap, Analysis};
 pub use bed::{gains, make, pieces, speech, Bed, Piece};
 pub use dsp::{decode, RATE};
-pub use library::{analysis, Library, Listed, Track, MOODS};
+pub use library::{analysis, Library, Listed, Track, FAMILIES};
+pub use mood::Mood;
 
 use crate::clips::Music;
 
@@ -50,6 +59,7 @@ mod tests {
             bpm: 120.0,
             beats: vec![0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5],
             seconds: 4.0,
+            drop: None,
         };
         let mut music = Music::new("x");
         music.offset = 2.0;

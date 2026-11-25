@@ -5,7 +5,9 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use super::card::{self, Card};
 use super::library::{analysis, Library};
+use super::{select, Mood};
 use crate::clips::{self, ClipFile, Music};
 use crate::layouts;
 use crate::problem::{Code, Problem};
@@ -18,6 +20,9 @@ pub enum Action<'a> {
     /// Put this track (a library id or a sound file) under the clip.
     Set(Set<'a>),
     Clear,
+    /// Choose a song for each clip by its mood (the given mood for all, or each clip's own), the clips of a run using different songs
+    /// while there are enough, the song started where its drop meets the clip's peak, the bed at the mood's level.
+    Auto(Option<Mood>),
     /// Find the tempo and beats of a track (a library id or a sound file), and where they fall on the clip when it has music.
     Beats(&'a str),
 }
@@ -44,9 +49,13 @@ pub struct Done {
     pub music: Option<Music>,
     /// The title of the track when it is one of the library's.
     pub title: Option<String>,
+    /// What to tell the person to add in Instagram, when the clip's music is one of the catalog's songs.
+    pub card: Option<Card>,
     /// Beats on the clip's clock, for `Action::Beats` on a clip that has music.
     pub beats: Vec<f64>,
     pub bpm: Option<f64>,
+    /// Where the track's strongest section starts, in seconds into the track, for `Action::Beats`.
+    pub drop: Option<f64>,
 }
 
 fn bad(message: impl Into<String>) -> anyhow::Error {
@@ -91,6 +100,7 @@ pub fn run(
         _ => None,
     };
     let mut done = Vec::new();
+    let mut used: Vec<String> = Vec::new();
     for file in &files {
         let mut clip = clips::load(file)?;
         let before = clip.clone();
@@ -98,6 +108,18 @@ pub fn run(
             Action::Set(wanted) => clip.set_music(set(&clip, &library, wanted)?)?,
             Action::Clear => {
                 clip.clear_music()?;
+            }
+            Action::Auto(wanted) => {
+                let mood = wanted.unwrap_or_else(|| select::mood_of(&clip));
+                let music =
+                    select::bed_for(home, &library, &clip, mood, &used).ok_or_else(|| {
+                        bad(format!(
+                            "The music library has no track for the mood \"{}\".",
+                            mood.name()
+                        ))
+                    })?;
+                used.extend(music.used());
+                clip.set_music(music)?;
             }
             Action::List | Action::Beats(_) => {}
         }
@@ -112,11 +134,13 @@ pub fn run(
                 .as_ref()
                 .and_then(|music| library.find(&music.track))
                 .map(|listed| listed.track.title.clone()),
+            card: card::for_clip(&clip),
             beats: match (&found, &clip.music) {
                 (Some(found), Some(music)) => super::beats_on_clip(found, music, clip.seconds()),
                 _ => Vec::new(),
             },
             bpm: found.as_ref().map(|found| found.bpm),
+            drop: found.as_ref().and_then(|found| found.drop),
             music: clip.music,
         };
         on_done(&report);

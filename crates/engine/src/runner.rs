@@ -25,8 +25,9 @@ use crate::intake;
 use crate::library::{now, JobRow, JobState, Library, VideoState};
 use crate::make;
 use crate::paths;
-use crate::picks;
+use crate::picks::{self, LengthKind};
 use crate::problem::{Code, Problem};
+use crate::recipes::EditStyle;
 use crate::results::{self, Results};
 use crate::speech;
 
@@ -71,6 +72,12 @@ pub struct FindOptions {
     pub count: String,
     #[serde(default)]
     pub length: Option<(f64, f64)>,
+    /// The clips to look for in a podcast: "short", "long" or "both". Ignored when `length` is given.
+    #[serde(default = "both")]
+    pub lengths: String,
+    /// The edit style of the clips: "mix", "punch", "title_bar" or "dark_one_word". Ignored when a layout or caption style is chosen.
+    #[serde(default = "mix")]
+    pub edit_style: String,
     #[serde(default)]
     pub from: Option<f64>,
     #[serde(default)]
@@ -96,6 +103,14 @@ pub struct FindOptions {
 
 fn auto() -> String {
     "auto".into()
+}
+
+fn both() -> String {
+    "both".into()
+}
+
+fn mix() -> String {
+    "mix".into()
 }
 
 fn full() -> f64 {
@@ -746,12 +761,19 @@ impl Runner {
                 )
             })?),
         };
+        // A style that is not one there is refused now, not after the video is fetched.
+        EditStyle::parse(&options.edit_style)?;
         let pick = picks::Options {
             instruction: options
                 .instruction
                 .clone()
                 .filter(|text| !text.trim().is_empty()),
             length: options.length,
+            // Always named, also for both, so that a video found again with another choice is picked again.
+            lengths: match options.lengths.as_str() {
+                "short" | "long" => vec![LengthKind::parse(&options.lengths)?],
+                _ => LengthKind::ALL.to_vec(),
+            },
             count,
             all: options.count == "all",
             from: options.from,
@@ -827,6 +849,7 @@ impl Runner {
             content_type,
             layout: look.layout.as_deref(),
             style: look.style.as_deref(),
+            edit_style: look.edit_style,
             keep_style: true,
             sounds_on: look.sounds_on,
             sounds_volume: look.sounds_volume,
@@ -886,6 +909,7 @@ fn picks_differ(before: &FindOptions, now: &FindOptions) -> bool {
     (
         &before.instruction,
         &before.length,
+        &before.lengths,
         &before.count,
         &before.from,
         &before.to,
@@ -893,6 +917,7 @@ fn picks_differ(before: &FindOptions, now: &FindOptions) -> bool {
     ) != (
         &now.instruction,
         &now.length,
+        &now.lengths,
         &now.count,
         &now.from,
         &now.to,
@@ -905,6 +930,7 @@ fn picks_differ(before: &FindOptions, now: &FindOptions) -> bool {
 struct Look {
     layout: Option<String>,
     style: Option<String>,
+    edit_style: EditStyle,
     sounds_on: Option<bool>,
     sounds_volume: Option<f64>,
     swears: Option<SwearMode>,
@@ -919,6 +945,7 @@ impl Look {
                 .clone()
                 .filter(|layout| layout != adjust::AUTO),
             style: options.style.clone(),
+            edit_style: EditStyle::parse(&options.edit_style).unwrap_or_default(),
             sounds_on: Some(options.sounds_on),
             sounds_volume: Some(options.sounds_volume),
             swears: Some(options.swears),
@@ -1371,6 +1398,8 @@ mod tests {
             content_type: "podcast".into(),
             count: "auto".into(),
             length: None,
+            lengths: "both".into(),
+            edit_style: "mix".into(),
             from: None,
             to: None,
             instruction: None,

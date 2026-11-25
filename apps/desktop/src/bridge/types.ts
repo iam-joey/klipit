@@ -263,6 +263,10 @@ export type ContentType = "podcast" | "gaming";
 /** What is cut from each clip: "auto" is by the kind of video (podcast: pauses and fillers; gaming: fillers only). */
 export type Cleanup = "auto" | "pauses_and_fillers" | "fillers_only" | "nothing";
 export type ClipCount = "auto" | "3" | "5" | "10" | "all";
+/** Which clips to look for in a podcast: short ones (15-25 s, Podcast Punch), long ones (35-60 s, Title-Bar) or both. */
+export type ClipLength = "short" | "long" | "both";
+/** The edit style the new clips get: "mix" gives each the style that goes with its length. */
+export type EditStyle = "mix" | "punch" | "title_bar" | "dark_one_word";
 
 /** Everything the Home screen sends with "Find clips". */
 export interface FindOptions {
@@ -270,8 +274,12 @@ export interface FindOptions {
   input: string;
   content_type: ContentType;
   count: ClipCount;
-  /** The shortest and longest clip, in seconds. null: the engine's 20 to 60. */
+  /** The shortest and longest clip, in seconds. null: short and long clips by `lengths` (a podcast), else 20 to 60. */
   length: [number, number] | null;
+  /** Short clips, long clips or both. Podcasts only; a length range in `length` takes its place. */
+  lengths: ClipLength;
+  /** Podcasts only; not used when `layout` or `style` is chosen. */
+  edit_style: EditStyle;
   /** The part of the video to look at, in seconds. null: from the start / to the end. */
   from: number | null;
   to: number | null;
@@ -383,6 +391,33 @@ export interface ExportedFile {
 }
 
 /** One clip card. */
+/** A song to add in Instagram, and where to start it. */
+export interface SongPick {
+  title: string;
+  artist: string;
+  slowed: boolean;
+  /** Where to start the song in Instagram's picker, as m:ss. */
+  start: string;
+  start_seconds: number;
+  /** False when the start is only close (it was measured on another cut of the song). */
+  exact: boolean;
+}
+
+/** What to do in Instagram to put music under a clip: the exported video is the voice alone. */
+export interface SongCard {
+  song: SongPick;
+  /** For an account that does not have the first song (a business account's library is smaller). */
+  backup: SongPick | null;
+  /** Where in the clip its strongest line is, as m:ss. */
+  peak: string;
+  /** How to start the song, as a sentence: where, and that its big moment lands on the strongest line (or where it lands when it cannot). */
+  start_line: string;
+  /** How loud to set the music, in percent; the clip's own audio stays at 100. */
+  volume: number;
+  /** The whole card as plain text, which is what Copy copies and what the text file next to the export holds. */
+  text: string;
+}
+
 export interface Card {
   id: string;
   /** The hook title. */
@@ -405,6 +440,10 @@ export interface Card {
   hook_type?: string | null;
   /** Who would send the clip to whom, and why. Absent for clips made before it was recorded. */
   share_reason?: string | null;
+  /** Whether it was picked as a "short" or a "long" clip. Absent for clips made before it was recorded. */
+  length_kind?: "short" | "long" | null;
+  /** The name of the style preset on the clip ("podcast_punch", "title_bar_podcast", "dark_one_word"), null when it has none. */
+  recipe?: string | null;
   /** A playable preview file (shown with `assetUrl`), null until it has been rendered. */
   preview: string | null;
   /** Changes whenever the preview is rendered again: add it to the address (`?v=`) so a cached copy is not played. */
@@ -416,6 +455,8 @@ export interface Card {
   swears: SwearMode;
   ticked: boolean;
   exported: ExportedFile[];
+  /** The song to add in Instagram; absent or null when the clip has no music. */
+  song?: SongCard | null;
 }
 
 export interface SizeOption {

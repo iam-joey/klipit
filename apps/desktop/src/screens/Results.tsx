@@ -26,7 +26,7 @@ const WORTH_RETRYING = new Set(["interrupted", "took_too_long", "no_internet", "
 /** The clips of one video: the steps while they are made, then the cards to tick, restyle and export. */
 export function Results({ target, onBack, onRestart }: { target: ResultsTarget; onBack: () => void; onRestart: (target: ResultsTarget) => void }) {
   const bridge = useBridge();
-  const { results, job, transcript, problem, setProblem, follow } = useResults(target);
+  const { results, job, transcript, problem, setProblem, follow, reload } = useResults(target);
   const [choices, setChoices] = useState<Choices | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [category, setCategory] = useState("all");
@@ -218,6 +218,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
                 onClose={() => setChatClip(null)}
                 onEdited={(clip) => {
                   setEdited((now) => new Set(now).add(clip));
+                  // The clip's file changed: the song card (another song, a new start) is read from it again.
+                  void reload(key);
                   // The chat has made this look already, so this is a join; a look that cannot be made leaves the card as it was.
                   bridge.renderPreview(key, clip).then((look) => setLooks((now) => ({ ...now, [clip]: look }))).catch(() => {});
                 }}

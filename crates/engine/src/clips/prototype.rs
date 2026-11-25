@@ -331,7 +331,10 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         risky: false,
         opening_note: None,
         hook_type: None,
+        length_kind: None,
         share_reason: None,
+        mood: None,
+        peak_at: None,
         length_note: None,
     });
     if clip.score.is_none() && (clip.category.is_some() || clip.reason.is_some()) {

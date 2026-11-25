@@ -930,17 +930,35 @@ pub fn state_text(
     }
     match &clip.music {
         Some(music) => out.push_str(&format!(
-            "music: {} at {:+} dB against the voice, from {:.1}s into the track\n",
-            music.track, music.level, music.offset
+            "music: {} at {:+} dB against the voice, from {:.1}s into the track{}\n",
+            music.track,
+            music.level,
+            music.offset,
+            music.mood.map_or(String::new(), |mood| format!(
+                ", chosen for the mood {}",
+                mood.name()
+            ))
         )),
         None => out.push_str("music: none\n"),
+    }
+    if let Some(card) = crate::music::card::for_clip(clip) {
+        out.push_str(&format!(
+            "song card (what the person adds in Instagram; the export has no music): {}\n",
+            card.text.replace('\n', " | ")
+        ));
     }
     out.push_str(&format!(
         "sounds: {}, {} cues\n",
         if clip.sounds.on { "on" } else { "off" },
         clip.sounds.cues.len()
     ));
+    if let Some(recipe) = &clip.recipe {
+        out.push_str(&format!("style preset: {}\n", recipe.name));
+    }
     if let Some(card) = &clip.scorecard {
+        if let Some(kind) = card.length_kind {
+            out.push_str(&format!("length: picked as a {} clip\n", kind.name()));
+        }
         if !card.punchline.is_empty() {
             let punchline: String = card.punchline.chars().take(80).collect();
             out.push_str(&format!("punchline: \"{punchline}\"\n"));

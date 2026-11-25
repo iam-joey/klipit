@@ -17,7 +17,7 @@ use super::checks::{self, Draft, Dropped};
 use super::cold_open;
 use super::usage::Meter;
 use super::windows::{self, Window};
-use super::{prompts, Basis, Candidate, ModelBasis, Picks, Scores, Settled};
+use super::{prompts, Basis, Candidate, LengthKind, ModelBasis, Picks, Scores, Settled};
 use crate::intake::VideoInfo;
 use crate::model::{self, AskOptions, ModelProvider};
 use crate::moments::Moment;
@@ -132,11 +132,15 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
         rank_together(job, &basis, &mut answers, &mut drafts)?;
     }
     checks::lean(&mut drafts, job.scores, sentences, &basis.lean);
-    let picks = checks::rank(drafts, sentences, &basis.weights);
+    let (picks, chosen) = checks::best_first(
+        checks::rank(drafts, sentences, &basis.weights),
+        &job.settled,
+    );
     Ok(Picks {
         windows: plan.len(),
         picks,
         dropped,
+        chosen: Some(chosen),
         made_from: basis,
     })
 }
@@ -182,7 +186,7 @@ fn read_windows(
                     let window = &plan[index];
                     let step = format!("window {} of {}", index + 1, plan.len());
                     let wanted = prompts::asked_for(&job.settled, window.until - window.from, span);
-                    let done = ask_window(job, &basis.model.prompt, window, &step, wanted)
+                    let done = ask_window(job, &basis.model.prompt, window, &step, &wanted)
                         .and_then(|clips| {
                             let mut answers = answers.lock().unwrap();
                             answers.windows.push(Answered { index, clips });
@@ -247,7 +251,7 @@ fn ask_window(
     system: &str,
     window: &Window,
     step: &str,
-    wanted: usize,
+    wanted: &[(Option<LengthKind>, usize)],
 ) -> Result<Vec<Candidate>> {
     let prompt = prompts::window_prompt(
         job.info,

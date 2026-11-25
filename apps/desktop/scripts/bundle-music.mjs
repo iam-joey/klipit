@@ -1,5 +1,5 @@
 // Puts the music beds that may be shipped into src-tauri/resources/music, where the app reads them:
-//   music/tracks.json   the list (title, mood, tempo, licence, source of each track)
+//   music/tracks.json   the list (title, family, moods, tempo, licence, source of each track)
 //   music/*.m4a         the files it names
 //   music/NOTICE.md     where they came from
 // Only tracks whose licence is CC0 are taken, and the build stops for any other: the private test songs (licence "private test

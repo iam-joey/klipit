@@ -60,6 +60,10 @@ pub struct Card {
     pub hook_type: Option<String>,
     /// Who would send the clip to whom, and why, when the picks say.
     pub share_reason: Option<String>,
+    /// "short" or "long", when the picks say.
+    pub length_kind: Option<String>,
+    /// The name of the style preset on the clip ("podcast_punch"), if it has one.
+    pub recipe: Option<String>,
     pub preview: Option<PathBuf>,
     /// Changes whenever the preview is made again, so that a window that has the old one in its cache asks for the new.
     pub preview_version: u64,
@@ -71,6 +75,8 @@ pub struct Card {
     pub swears: SwearMode,
     pub ticked: bool,
     pub exported: Vec<ExportedFile>,
+    /// The song to add in Instagram, where to start it and how loud, when the clip has music.
+    pub song: Option<crate::music::card::Card>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -277,6 +283,10 @@ fn card(clip: &ClipFile, row: &ClipRow) -> Card {
             .and_then(|card| card.hook_type)
             .map(|hook| hook.name().to_string()),
         share_reason: scorecard.and_then(|card| card.share_reason.clone()),
+        length_kind: scorecard
+            .and_then(|card| card.length_kind)
+            .map(|kind| kind.name().to_string()),
+        recipe: clip.recipe.as_ref().map(|recipe| recipe.name.clone()),
         preview,
         preview_version,
         poster: row.poster.clone().filter(|file| file.is_file()),
@@ -294,6 +304,7 @@ fn card(clip: &ClipFile, row: &ClipRow) -> Card {
                 path: path.clone(),
             })
             .collect(),
+        song: crate::music::card::for_clip(clip),
     }
 }
 
@@ -502,6 +513,13 @@ mod tests {
         let card = card(&clip, &row);
         assert_eq!(card.doubtful_words, 1);
         assert!(card.ticked && card.preview.is_none());
+        // A clip with no music has no song to add; one with a song of the catalog has its card.
+        assert!(card.song.is_none());
+        let mut music = crate::clips::Music::new("a-bed");
+        music.song = Some("love-me-not-ravyn-lenae".into());
+        clip.music = Some(music);
+        let song = super::card(&clip, &row).song.unwrap();
+        assert_eq!(song.song.title, "Love Me Not");
         assert!(
             card.exported.is_empty(),
             "a file that is gone is not shown as exported"

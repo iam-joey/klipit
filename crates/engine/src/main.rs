@@ -15,7 +15,7 @@ use clipkit_engine::model::{self, AskOptions, ProviderStatus};
 use clipkit_engine::moments;
 use clipkit_engine::music;
 use clipkit_engine::paths;
-use clipkit_engine::picks::{self, Category};
+use clipkit_engine::picks::{self, Category, LengthKind};
 use clipkit_engine::preview;
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::recipes;
@@ -104,7 +104,7 @@ enum Commands {
         /// Only these categories, separated by commas: funny, freakout, fail, discovery, first_reaction, hot_take.
         #[arg(long, value_delimiter = ',')]
         categories: Vec<String>,
-        /// The shortest and longest clip in seconds, such as 20-60 (the default).
+        /// Which clips to look for: short (15-25 s), long (35-60 s) or both (the default); or a range in seconds such as 20-60.
         #[arg(long)]
         length: Option<String>,
         /// How many clips; about one for every five minutes of video, and at least five, when not given.
@@ -207,7 +207,7 @@ enum Commands {
         #[command(subcommand)]
         action: EffectsAction,
     },
-    /// Put a music bed under a clip (set), take it off (clear), or see the clip's music and the library (list). Music is off until you set it. The bed sits under the voice, is pulled down by it, and ends on the music; the export mixes it.
+    /// Put a music bed under a clip (set), take it off (clear), or see the clip's music and the library (list). Music is off until you set it. The bed sits under the voice and is pulled down by it. Only previews have it: the final export is the voice alone, and the song to add in Instagram is on the clip's card (see list).
     Music {
         /// The path of the video's work folder, with its clip files already made.
         input: String,
@@ -261,9 +261,13 @@ enum Commands {
         /// Only these categories, separated by commas.
         #[arg(long, value_delimiter = ',')]
         categories: Vec<String>,
-        /// The shortest and longest clip in seconds, such as 20-60.
+        /// Which clips to make: short (15-25 s), long (35-60 s) or both (the default); or a range in seconds such as 20-60.
         #[arg(long)]
         length: Option<String>,
+        /// The edit style of the clips: mix (the default: short clips Podcast Punch, long ones Title-Bar Podcast), punch, title_bar or dark_one_word.
+        /// Not used when --layout or --style is given.
+        #[arg(long)]
+        edit_style: Option<String>,
         /// How many clips.
         #[arg(long)]
         count: Option<usize>,
@@ -408,7 +412,7 @@ enum EffectsAction {
 
 #[derive(Subcommand)]
 enum MusicAction {
-    /// Show the clip's music and the tracks of the library, with their mood, tempo and licence.
+    /// Show the clip's music, the card it gives (the song to add in Instagram, where to start it and how loud) and the tracks of the library, with their family, moods, tempo and licence.
     List,
     /// Put a track under the clip: the id of a library track, or the path of any sound file (WAV, MP3, M4A).
     Set {
@@ -434,6 +438,13 @@ enum MusicAction {
         /// A track shorter than the clip ends with the track instead of starting over.
         #[arg(long)]
         no_loop: bool,
+    },
+    /// Choose music for the clip (or every clip, with `all`) by its mood: a song that fits, different songs for different clips, started so its
+    /// drop lands on the clip's strongest line, the bed lower under emotional and serious clips. Moods: hype, inspiring, emotional, serious, chill, funny.
+    Auto {
+        /// Use this mood for every clip instead of each clip's own (the one picking found).
+        #[arg(long)]
+        mood: Option<String>,
     },
     /// Take the music away from the clip.
     Clear,
@@ -467,7 +478,8 @@ enum StyleAction {
 /// What `export` and `make` both say about the finished videos.
 #[derive(clap::Args)]
 struct ExportArgs {
-    /// preview (the Mac's hardware encoder, for a quick look) or final (x264 at a high quality).
+    /// preview (the Mac's hardware encoder, for a quick look; it has the music bed, to hear the song) or final (x264 at a high quality; the voice alone: the song
+    /// to add in Instagram is in a text file next to each video).
     #[arg(long, default_value = "final")]
     mode: String,
     /// The size of the videos: 720, 1080 (the usual one) or 2160 (4K). A video offers only the sizes its picture can fill (`clipkit fetch` and
@@ -586,7 +598,7 @@ fn run(command: Commands) -> Result<()> {
             to,
             content_type,
         } => {
-            let length = length.as_deref().map(parse_length).transpose()?;
+            let (length, lengths) = parse_length_choice(length.as_deref())?;
             let categories = categories
                 .iter()
                 .map(|name| Category::parse(name))
@@ -601,6 +613,7 @@ fn run(command: Commands) -> Result<()> {
                     instruction,
                     categories,
                     length,
+                    lengths,
                     count,
                     from,
                     to,
@@ -695,10 +708,12 @@ fn run(command: Commands) -> Result<()> {
             instruction,
             categories,
             length,
+            edit_style,
             count,
             from,
             to,
         } => {
+            let (length, lengths) = parse_length_choice(length.as_deref())?;
             let (from, to) = (
                 from.as_deref().map(parse_time).transpose()?,
                 to.as_deref().map(parse_time).transpose()?,
@@ -709,7 +724,8 @@ fn run(command: Commands) -> Result<()> {
                     .iter()
                     .map(|name| Category::parse(name))
                     .collect::<Result<Vec<_>>>()?,
-                length: length.as_deref().map(parse_length).transpose()?,
+                length,
+                lengths,
                 count,
                 from,
                 to,
@@ -722,6 +738,11 @@ fn run(command: Commands) -> Result<()> {
                 content_type: content_type.as_deref(),
                 layout: layout.as_deref(),
                 style: style.as_deref(),
+                edit_style: edit_style
+                    .as_deref()
+                    .map(recipes::EditStyle::parse)
+                    .transpose()?
+                    .unwrap_or_default(),
                 sounds_on: sounds.then_some(true),
                 swears: swears.as_deref().map(clips::SwearMode::parse).transpose()?,
                 mode: export::Mode::parse(&export.mode)?,
@@ -1119,9 +1140,11 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
             ""
         };
         println!(
-            "\n{:>2}. {:.1}  {}  {}-{} ({:.0} s, sentences {}-{}){risky}",
+            "\n{:>2}. {:.1}  {}{}  {}-{} ({:.0} s, sentences {}-{}){risky}",
             rank + 1,
             pick.total,
+            pick.length_kind
+                .map_or(String::new(), |kind| format!("{} ", kind.name())),
             pick.category.label(),
             moments::clock(pick.start),
             moments::clock(pick.end),
@@ -1156,6 +1179,9 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
                 hook.name(),
                 pick.share_reason
             );
+        }
+        if let Some(mood) = pick.mood {
+            println!("    mood: {} (the music is chosen by it)", mood.name());
         }
         if pick.nudge != 0.0 {
             println!("    total includes {:+.2} for the opening, the energy of the first seconds, where it peaks and its length", pick.nudge);
@@ -1579,6 +1605,17 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
             fade_out_ms: *fade_out,
             no_loop: *no_loop,
         }),
+        MusicAction::Auto { mood } => music::run::Action::Auto(
+            mood.as_deref()
+                .map(|word| {
+                    music::Mood::parse(word).ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "\"{word}\" is not a mood: use hype, inspiring, emotional, serious, chill or funny."
+                        )
+                    })
+                })
+                .transpose()?,
+        ),
         MusicAction::Clear => music::run::Action::Clear,
         MusicAction::Beats { track } => music::run::Action::Beats(track),
     };
@@ -1592,10 +1629,11 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
             match (&done.music, &done.title) {
                 (None, _) => println!("{:48} no music", done.id),
                 (Some(music), title) => println!(
-                    "{:48} {}{}: bed {:+} dB against the voice (ducks {} dB, swells {} dB), from {:.1} s, fades {}/{} ms{}",
+                    "{:48} {}{}{}: bed {:+} dB against the voice (ducks {} dB, swells {} dB), from {:.1} s, fades {}/{} ms{}",
                     done.id,
                     music.track,
                     title.as_ref().map_or(String::new(), |title| format!(" ({title})")),
+                    music.mood.map_or(String::new(), |mood| format!(" for {}", mood.name())),
                     music.level,
                     music.duck,
                     music.swell,
@@ -1605,8 +1643,18 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
                     if music.looped { ", loops" } else { ", plays once" },
                 ),
             }
+            if let Some(card) = &done.card {
+                println!("    To add in Instagram:");
+                for line in card.text.lines() {
+                    println!("      {line}");
+                }
+            }
             if let Some(bpm) = done.bpm {
                 println!("    {bpm} BPM, {} beats in the clip", done.beats.len());
+                match done.drop {
+                    Some(drop) => println!("    the strongest section starts {drop:.1} s into the track"),
+                    None => println!("    the track stays level: no drop"),
+                }
                 println!(
                     "    {}",
                     done.beats
@@ -1625,11 +1673,12 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
         for listed in &library.tracks {
             let track = &listed.track;
             println!(
-                "  {:22} {:14} {:>5} BPM  {}  [{}]  {}",
+                "  {:22} {:14} {:>5} BPM  {}  moods: {}  [{}]  {}",
                 track.id,
-                track.mood,
+                track.family,
                 track.bpm.map_or("?".to_string(), |bpm| format!("{bpm:.0}")),
                 track.title,
+                track.moods.iter().map(|mood| mood.name()).collect::<Vec<_>>().join("/"),
                 track.licence,
                 track.source
             );
@@ -1742,11 +1791,7 @@ fn edit_effects(
                 done.seconds,
                 done.effects.len(),
                 if done.effects.len() == 1 { "" } else { "s" },
-                if done.redrawn {
-                    ", captions drawn again"
-                } else {
-                    ""
-                }
+                if done.redrawn { ", captions drawn again" } else { "" }
             );
             for listed in &done.effects {
                 let effect = &listed.effect;
@@ -1794,10 +1839,18 @@ fn apply_style(input: &str, clip: &str, lazy_captions: bool, action: StyleAction
             }
             recipes::Action::List
         }
-        StyleAction::Apply { preset, handle, logo, title, emoji } => {
+        StyleAction::Apply {
+            preset,
+            handle,
+            logo,
+            title,
+            emoji,
+        } => {
             custom = recipes::Customise {
                 handle: handle.clone(),
-                logo: logo.as_ref().map(|path| path.canonicalize().unwrap_or_else(|_| path.clone())),
+                logo: logo
+                    .as_ref()
+                    .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone())),
                 title: title.clone(),
                 emoji: emoji.clone(),
             };
@@ -1819,7 +1872,11 @@ fn apply_style(input: &str, clip: &str, lazy_captions: bool, action: StyleAction
                 done.id,
                 done.preset.as_deref().unwrap_or("no style"),
                 if done.changed { ", applied" } else { "" },
-                if done.redrawn { ", captions drawn again" } else { "" }
+                if done.redrawn {
+                    ", captions drawn again"
+                } else {
+                    ""
+                }
             );
         },
     )?;
@@ -2120,13 +2177,22 @@ fn parse_time(text: &str) -> Result<f64> {
     Ok(seconds)
 }
 
+/// What `--length` says: a range in seconds ("20-60"), or the kinds of clip to look for ("short", "long" or "both", which is none named).
+fn parse_length_choice(text: Option<&str>) -> Result<(Option<(f64, f64)>, Vec<LengthKind>)> {
+    match text.map(|text| text.trim().to_lowercase()).as_deref() {
+        None | Some("both") => Ok((None, Vec::new())),
+        Some(kind @ ("short" | "long")) => Ok((None, vec![LengthKind::parse(kind)?])),
+        Some(range) => Ok((Some(parse_length(range)?), Vec::new())),
+    }
+}
+
 /// "20-60" -> (20.0, 60.0)
 fn parse_length(text: &str) -> Result<(f64, f64)> {
     match parse_ranges(text) {
         Ok(ranges) if ranges.len() == 1 => Ok(ranges[0]),
         _ => Err(Problem::new(
             Code::BadInput,
-            format!("\"{text}\" is not a clip length such as 20-60."),
+            format!("\"{text}\" is not a clip length such as short, long, both or 20-60."),
         )
         .into()),
     }
@@ -2249,6 +2315,51 @@ mod tests {
         assert_eq!((from, to), (None, None));
         assert_eq!(
             Problem::of(&parse_time("soon").unwrap_err()).code,
+            Code::BadInput
+        );
+    }
+
+    #[test]
+    fn the_length_is_short_long_both_or_a_range_and_the_edit_style_is_one_there_is() {
+        use clipkit_engine::picks::LengthKind;
+        assert_eq!(parse_length_choice(None).unwrap(), (None, vec![]));
+        assert_eq!(parse_length_choice(Some("Both")).unwrap(), (None, vec![]));
+        assert_eq!(
+            parse_length_choice(Some("short")).unwrap(),
+            (None, vec![LengthKind::Short])
+        );
+        assert_eq!(
+            parse_length_choice(Some("long")).unwrap(),
+            (None, vec![LengthKind::Long])
+        );
+        assert_eq!(
+            parse_length_choice(Some("20-40")).unwrap(),
+            (Some((20.0, 40.0)), vec![])
+        );
+        assert_eq!(
+            Problem::of(&parse_length_choice(Some("medium")).unwrap_err()).code,
+            Code::BadInput
+        );
+        let Commands::Make { edit_style, .. } = Cli::try_parse_from([
+            "clipkit",
+            "make",
+            "x.mp4",
+            "--edit-style",
+            "punch",
+            "--length",
+            "short",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("not make")
+        };
+        assert_eq!(
+            recipes::EditStyle::parse(edit_style.as_deref().unwrap()).unwrap(),
+            recipes::EditStyle::Punch
+        );
+        assert_eq!(
+            Problem::of(&recipes::EditStyle::parse("fancy").unwrap_err()).code,
             Code::BadInput
         );
     }

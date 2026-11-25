@@ -98,6 +98,21 @@ pub const CASES: &[Case] = &[
         Expect::Tool(&["add_effect", "set_look", "set_captions", "cut_range"]),
     ),
     case(
+        "music-sadder",
+        "Make the music sadder.",
+        Expect::Tool(&["set_music"]),
+    ),
+    case(
+        "music-hype",
+        "I want more hype music under it.",
+        Expect::Tool(&["set_music"]),
+    ),
+    case(
+        "music-change",
+        "Change the song.",
+        Expect::Tool(&["set_music"]),
+    ),
+    case(
         "export",
         "Okay, export it.",
         Expect::Tool(&["request_export"]),

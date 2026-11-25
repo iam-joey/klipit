@@ -4,7 +4,8 @@
 
 use super::settings::{Lean, Opening, Weights};
 use super::tags::{keywords_in, punchlines_in, Punchline};
-use super::{Candidate, Category, HookType, Pick, Scores, Settled};
+use super::{Candidate, Category, HookType, LengthKind, Pick, Scores, Settled};
+use crate::music::Mood;
 use crate::speech::{Sentence, Word};
 
 /// How many clips each check threw out, so a person can see what happened to them.
@@ -42,7 +43,9 @@ pub struct Draft {
     pub title: String,
     pub reason: String,
     pub hook_type: Option<HookType>,
+    pub length_kind: Option<LengthKind>,
     pub share_reason: String,
+    pub mood: Option<Mood>,
     pub punchlines: Vec<Punchline>,
     pub keywords: Vec<String>,
     pub risky: bool,
@@ -97,6 +100,7 @@ pub fn refine(
     let context = opening.filter(|_| settled.content_type == "podcast");
     let punctuated = punctuated(sentences);
     for clip in clips {
+        let (shortest, longest) = settled.range(clip.length_kind);
         if !numbers.contains(&clip.first) || !numbers.contains(&clip.last) || clip.first > clip.last
         {
             dropped.invalid += 1;
@@ -108,14 +112,7 @@ pub fn refine(
             // A clip that starts on the answer to a question opens on the question; the other checks are
             // for a podcast, where the clip has to stand on its own.
             let setup = context.filter(|_| punctuated).and_then(|rules| {
-                setup_start(
-                    rules,
-                    &numbers,
-                    sentences,
-                    clip.first,
-                    clip.last,
-                    settled.longest,
-                )
+                setup_start(rules, &numbers, sentences, clip.first, clip.last, longest)
             });
             let (first, penalty, start_note) = match (opening, setup) {
                 (_, Some(before)) => {
@@ -130,9 +127,14 @@ pub fn refine(
                     };
                     (before, 0, Some(note))
                 }
-                (Some(rules), None) => {
-                    better_start(rules, sentences, clip.first, clip.last, settled.shortest)
-                }
+                (Some(rules), None) => better_start(
+                    rules,
+                    sentences,
+                    clip.first,
+                    clip.last,
+                    shortest,
+                    (clip.length_kind == Some(LengthKind::Short)).then_some(SHORT_OPENING_SECONDS),
+                ),
                 (None, None) => (clip.first, 0, None),
             };
             let (last, end_note, dangling_end) = match context {
@@ -141,7 +143,7 @@ pub fn refine(
                     sentences,
                     &numbers,
                     (first, clip.last),
-                    (settled.shortest, settled.longest),
+                    (shortest, longest),
                     punctuated,
                 ),
                 None => (clip.last, None, false),
@@ -151,7 +153,7 @@ pub fn refine(
                 (one, other) => one.or(other),
             };
             let length = sentences[last - 1].end - sentences[first - 1].start;
-            if length < settled.shortest || length > settled.longest {
+            if length < shortest || length > longest {
                 dropped.length += 1;
                 continue;
             }
@@ -171,7 +173,11 @@ pub fn refine(
                 } else {
                     clip.hook_type
                 },
+                length_kind: clip
+                    .length_kind
+                    .filter(|kind| settled.lengths.contains(kind)),
                 share_reason: clip.share_reason.trim().to_string(),
+                mood: clip.mood,
                 punchlines: punchlines_in(&clip.punchlines, said),
                 keywords: keywords_in(&clip.keywords, first, last, sentences),
                 risky: clip.risky,
@@ -425,8 +431,13 @@ fn plural(count: usize) -> &'static str {
     }
 }
 
+/// The longest, in seconds, that the first sentence of a short clip may take: the hook is heard in the first two seconds,
+/// so a sentence that rambles on for longer is a poor way to start it.
+const SHORT_OPENING_SECONDS: f64 = 5.0;
+
 /// The first sentence that stands alone, looking a few sentences ahead as long
 /// as the clip stays long enough, or the same start with a penalty when there is none.
+/// A sentence that takes more than `slowest` seconds does not stand alone either, when that is given.
 /// Returns the sentence number to start on, the penalty, and a note.
 fn better_start(
     rules: &Opening,
@@ -434,8 +445,18 @@ fn better_start(
     first: usize,
     last: usize,
     shortest: f64,
+    slowest: Option<f64>,
 ) -> (usize, u8, Option<String>) {
-    let Some(fault) = opening_fault(rules, &sentences[first - 1].text) else {
+    let fault_of = |number: usize| {
+        let sentence = &sentences[number - 1];
+        opening_fault(rules, &sentence.text).or_else(|| {
+            let seconds = sentence.end - sentence.start;
+            slowest
+                .filter(|limit| seconds > *limit)
+                .map(|_| format!("takes {seconds:.0} s to get to the point"))
+        })
+    };
+    let Some(fault) = fault_of(first) else {
         return (first, 0, None);
     };
     let end = sentences[last - 1].end;
@@ -443,7 +464,7 @@ fn better_start(
         if end - sentences[number - 1].start < shortest {
             break;
         }
-        if opening_fault(rules, &sentences[number - 1].text).is_none() {
+        if fault_of(number).is_none() {
             return (
                 number,
                 0,
@@ -470,7 +491,7 @@ fn shared(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.1.min(b.1) - a.0.max(b.0)).max(0.0)
 }
 
-/// Of any two clips that overlap by more than half of the shorter one, only
+/// Of any two clips of the same kind that overlap by more than half of the shorter one, only
 /// the better one is kept.
 pub fn merge_overlaps(
     drafts: Vec<Draft>,
@@ -487,10 +508,14 @@ pub fn merge_overlaps(
     let mut kept: Vec<Draft> = Vec::new();
     for draft in best_first {
         let span = (draft.start(sentences), draft.end(sentences));
-        let repeats = kept.iter().any(|other| {
-            let other_span = (other.start(sentences), other.end(sentences));
-            shared(span, other_span) > 0.5 * (span.1 - span.0).min(other_span.1 - other_span.0)
-        });
+        // A short may be the best line of a long clip: only clips of the same kind repeat each other.
+        let repeats = kept
+            .iter()
+            .filter(|other| other.length_kind == draft.length_kind)
+            .any(|other| {
+                let other_span = (other.start(sentences), other.end(sentences));
+                shared(span, other_span) > 0.5 * (span.1 - span.0).min(other_span.1 - other_span.0)
+            });
         if repeats {
             dropped.overlap += 1;
         } else {
@@ -582,7 +607,11 @@ pub fn lean(drafts: &mut [Draft], seconds: &[f32], sentences: &[Sentence], rules
         if draft.dangling_end {
             nudge += rules.dangling_end;
         }
-        if (rules.sweet_from..=rules.sweet_to).contains(&length) {
+        let sweet = match draft.length_kind {
+            Some(LengthKind::Short) => rules.short_sweet_from..=rules.short_sweet_to,
+            _ => rules.sweet_from..=rules.sweet_to,
+        };
+        if sweet.contains(&length) {
             nudge += rules.sweet_bonus;
         }
         draft.nudge = (nudge * 100.0).round() / 100.0;
@@ -604,7 +633,9 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             title: draft.title,
             reason: draft.reason,
             hook_type: draft.hook_type,
+            length_kind: draft.length_kind,
             share_reason: draft.share_reason,
+            mood: draft.mood,
             nudge: draft.nudge,
             early_energy: draft.early_energy,
             peak_at: draft.peak_at,
@@ -621,6 +652,27 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             .then(a.first.cmp(&b.first))
     });
     picks
+}
+
+/// The picks with the best ones first, and how many those are: as many as the options ask for, and when both kinds of clip were
+/// looked for, the best of each kind as many as its share of the count. The rest follow, best first.
+pub fn best_first(picks: Vec<Pick>, settled: &Settled) -> (Vec<Pick>, usize) {
+    if settled.lengths.len() < 2 {
+        let best = settled.count.min(picks.len());
+        return (picks, best);
+    }
+    let mut taken = [0; 2];
+    let (mut best, rest): (Vec<Pick>, Vec<Pick>) = picks.into_iter().partition(|pick| {
+        let Some(kind) = pick.length_kind else {
+            return false;
+        };
+        let slot = &mut taken[kind as usize];
+        *slot += 1;
+        *slot <= settled.quota(kind)
+    });
+    let chosen = best.len();
+    best.extend(rest);
+    (best, chosen)
 }
 
 #[cfg(test)]
@@ -685,6 +737,7 @@ mod tests {
         Settled {
             instruction: None,
             categories: Category::ALL.to_vec(),
+            lengths: Vec::new(),
             shortest,
             longest,
             count: 5,
@@ -703,7 +756,9 @@ mod tests {
             title: "A title".into(),
             reason: "Because.".into(),
             hook_type: None,
+            length_kind: None,
             share_reason: String::new(),
+            mood: None,
             punchlines: Vec::new(),
             keywords: Vec::new(),
             sponsor_or_intro: false,
@@ -751,11 +806,14 @@ mod tests {
             "Kai won the game.",
             "Wow.",
         ]);
-        let (first, penalty, note) = better_start(&rules(), &sentences, 1, 7, 20.0);
+        let (first, penalty, note) = better_start(&rules(), &sentences, 1, 7, 20.0, None);
         assert_eq!((first, penalty), (3, 0));
         assert!(note.unwrap().contains("moved 2 sentences later"));
         // A good start is left alone.
-        assert_eq!(better_start(&rules(), &sentences, 3, 7, 20.0), (3, 0, None));
+        assert_eq!(
+            better_start(&rules(), &sentences, 3, 7, 20.0, None),
+            (3, 0, None)
+        );
     }
 
     #[test]
@@ -768,7 +826,7 @@ mod tests {
             "Kai won.",
         ]);
         // The only good start is the last sentence, which would leave the clip too short.
-        let (first, penalty, note) = better_start(&rules(), &sentences, 1, 5, 20.0);
+        let (first, penalty, note) = better_start(&rules(), &sentences, 1, 5, 20.0, None);
         assert_eq!((first, penalty), (1, 3));
         assert!(note.unwrap().contains("lowered by 3"));
         // The hook never goes below zero, and the total counts the lowered hook.
@@ -783,7 +841,9 @@ mod tests {
             title: String::new(),
             reason: String::new(),
             hook_type: None,
+            length_kind: None,
             share_reason: String::new(),
+            mood: None,
             punchlines: Vec::new(),
             keywords: Vec::new(),
             risky: false,
@@ -1000,6 +1060,7 @@ mod tests {
         let clip = Candidate {
             hook_type: Some(HookType::Question),
             share_reason: "  For anyone who runs.  ".into(),
+            mood: Some(Mood::Hype),
             ..clip(1, 4)
         };
         let drafts = refine(
@@ -1014,6 +1075,7 @@ mod tests {
         let picks = rank(drafts, &sentences, &weights());
         assert_eq!(picks[0].hook_type, Some(HookType::Question));
         assert_eq!(picks[0].share_reason, "For anyone who runs.");
+        assert_eq!(picks[0].mood, Some(Mood::Hype));
         assert_eq!((picks[0].nudge, picks[0].early_energy), (0.0, None));
     }
 
@@ -1027,7 +1089,9 @@ mod tests {
             title: String::new(),
             reason: String::new(),
             hook_type,
+            length_kind: None,
             share_reason: String::new(),
+            mood: None,
             punchlines: Vec::new(),
             keywords: Vec::new(),
             risky: false,
@@ -1049,6 +1113,8 @@ mod tests {
             dangling_end: -0.5,
             sweet_from: 30.0,
             sweet_to: 45.0,
+            short_sweet_from: 15.0,
+            short_sweet_to: 25.0,
             sweet_bonus: 0.2,
         }
     }
@@ -1403,5 +1469,213 @@ mod tests {
         let mut long = sentences.clone();
         long[0].text = "word ".repeat(30);
         assert_ne!(mended(clip(2, 5), &long, &podcast(5.0, 60.0))[0].first, 1);
+    }
+
+    /// Settings that look for short and long clips of a podcast.
+    fn kinds() -> Settled {
+        Settled {
+            lengths: LengthKind::ALL.to_vec(),
+            shortest: 10.0,
+            longest: 60.0,
+            content_type: "podcast".into(),
+            ..settled(10.0, 60.0)
+        }
+    }
+
+    #[test]
+    fn a_short_and_a_long_clip_are_each_held_to_the_length_of_their_kind() {
+        let sentences = said(&[
+            "Kai ran away.",
+            "Kai kept going.",
+            "Kai got far.",
+            "Kai hid well.",
+            "Kai got caught.",
+            "Kai laughed a lot.",
+            "Kai said no way.",
+            "Kai gave up.",
+            "Kai went home.",
+            "Kai slept well.",
+        ]);
+        let of = |kind, first, last| Candidate {
+            length_kind: Some(kind),
+            ..clip(first, last)
+        };
+        let clips = [
+            of(LengthKind::Short, 1, 4), // 20 s: a good short
+            of(LengthKind::Short, 1, 6), // 30 s: as long as a short may be
+            of(LengthKind::Short, 1, 7), // 35 s: too long for a short
+            of(LengthKind::Short, 1, 1), // 5 s: too short
+            of(LengthKind::Long, 1, 4),  // 20 s: too short for a long
+            of(LengthKind::Long, 1, 8),  // 40 s: a good long
+        ];
+        let mut dropped = Dropped::default();
+        let kept = refine(
+            &clips,
+            1..=10,
+            &sentences,
+            &[],
+            &kinds(),
+            None,
+            &mut dropped,
+        );
+        assert_eq!(
+            kept.iter()
+                .map(|draft| (draft.length_kind.unwrap(), draft.first, draft.last))
+                .collect::<Vec<_>>(),
+            [
+                (LengthKind::Short, 1, 4),
+                (LengthKind::Short, 1, 6),
+                (LengthKind::Long, 1, 8)
+            ]
+        );
+        assert_eq!(dropped.length, 3);
+        // A kind that was not looked for is not kept as one.
+        let only_long = Settled {
+            lengths: vec![LengthKind::Long],
+            ..kinds()
+        };
+        let kept = refine(
+            &clips[..1],
+            1..=10,
+            &sentences,
+            &[],
+            &only_long,
+            None,
+            &mut Dropped::default(),
+        );
+        assert_eq!(kept[0].length_kind, None);
+    }
+
+    #[test]
+    fn a_short_inside_a_long_clip_is_not_a_repeat_of_it_but_two_shorts_can_be() {
+        let sentences = said(&[
+            "Kai ran away.",
+            "Kai kept going.",
+            "Kai got far.",
+            "Kai hid well.",
+            "Kai got caught.",
+            "Kai laughed a lot.",
+            "Kai said no way.",
+            "Kai gave up.",
+        ]);
+        let of = |kind, first, last| Candidate {
+            length_kind: Some(kind),
+            ..clip(first, last)
+        };
+        let mut dropped = Dropped::default();
+        let drafts = refine(
+            &[
+                of(LengthKind::Long, 1, 8),
+                of(LengthKind::Short, 3, 6),
+                of(LengthKind::Short, 4, 7),
+            ],
+            1..=8,
+            &sentences,
+            &[],
+            &kinds(),
+            None,
+            &mut dropped,
+        );
+        let kept = merge_overlaps(drafts, &sentences, &weights(), &mut dropped);
+        assert_eq!(kept.len(), 2);
+        assert!(kept
+            .iter()
+            .any(|draft| draft.length_kind == Some(LengthKind::Long)));
+        assert_eq!(dropped.overlap, 1);
+    }
+
+    #[test]
+    fn the_best_clips_are_the_best_of_each_kind_in_their_share_of_the_count() {
+        let sentences = per_second(60);
+        let of = |kind, total: f32, first| {
+            let mut draft = draft_of(None, first + 19);
+            draft.first = first;
+            draft.length_kind = Some(kind);
+            draft.scores = scores(total as u8);
+            draft
+        };
+        let drafts = vec![
+            of(LengthKind::Long, 9.0, 1),
+            of(LengthKind::Long, 8.0, 2),
+            of(LengthKind::Long, 7.0, 3),
+            of(LengthKind::Short, 6.0, 4),
+            of(LengthKind::Short, 5.0, 5),
+            of(LengthKind::Short, 4.0, 6),
+        ];
+        let picks = rank(drafts, &sentences, &weights());
+        // Three clips are two shorts (the odd one goes to the shorts) and one long.
+        let settled = Settled {
+            count: 3,
+            ..kinds()
+        };
+        let (ordered, chosen) = best_first(picks.clone(), &settled);
+        assert_eq!(chosen, 3);
+        assert_eq!(
+            ordered.iter().map(|pick| pick.first).collect::<Vec<_>>(),
+            [1, 4, 5, 2, 3, 6]
+        );
+        // With one kind, or none, it is the count of the best.
+        let one = Settled {
+            lengths: vec![LengthKind::Long],
+            ..settled.clone()
+        };
+        let (same, chosen) = best_first(picks.clone(), &one);
+        assert_eq!((same, chosen), (picks, 3));
+    }
+
+    #[test]
+    fn a_short_clip_gets_the_length_bonus_at_its_own_length() {
+        let sentences = per_second(60);
+        let mut short = draft_of(None, 20);
+        short.length_kind = Some(LengthKind::Short);
+        let mut long = draft_of(None, 20);
+        long.length_kind = Some(LengthKind::Long);
+        let mut drafts = [short, long, draft_of(None, 40)];
+        lean(&mut drafts, &[], &sentences, &lean_rules());
+        // 20 s is in the short sweet spot, but not in the long one (and 40 s is).
+        let nudges: Vec<f32> = drafts.iter().map(|draft| draft.nudge).collect();
+        assert_eq!(nudges, [0.2, 0.0, 0.2]);
+    }
+
+    #[test]
+    fn a_short_that_takes_long_to_get_to_the_point_starts_on_a_quicker_sentence() {
+        // The first sentence runs 12 seconds, the second two: a short starts on the second.
+        let mut sentences = said(&[
+            "Kai said that when he was young and lived far away from town he did not think much of it.",
+            "Money is not the point.",
+            "Kai kept going.",
+            "Kai got far.",
+            "Kai hid well.",
+            "Kai got caught.",
+        ]);
+        sentences[0].end = 12.0;
+        for (at, sentence) in sentences.iter_mut().enumerate().skip(1) {
+            sentence.start = 12.0 + (at - 1) as f64 * 5.0;
+            sentence.end = sentence.start + 2.0;
+        }
+        let (first, penalty, note) = better_start(
+            &rules(),
+            &sentences,
+            1,
+            6,
+            10.0,
+            Some(SHORT_OPENING_SECONDS),
+        );
+        assert_eq!((first, penalty), (2, 0));
+        assert!(note.unwrap().contains("takes 12 s to get to the point"));
+        // A long clip, or no limit, leaves it; and with nothing quicker the hook score is lowered instead.
+        assert_eq!(
+            better_start(&rules(), &sentences, 1, 6, 10.0, None),
+            (1, 0, None)
+        );
+        let (first, penalty, _) = better_start(
+            &rules(),
+            &sentences,
+            1,
+            6,
+            28.0,
+            Some(SHORT_OPENING_SECONDS),
+        );
+        assert_eq!((first, penalty), (1, 3));
     }
 }

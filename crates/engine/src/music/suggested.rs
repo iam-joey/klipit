@@ -9,7 +9,7 @@ const LIST: &str = include_str!("../../../../sounds/music/suggested_songs.json")
 pub struct Song {
     pub song: String,
     pub artist: String,
-    /// One of [`super::MOODS`] (the family of the track, a rough label).
+    /// One of [`super::FAMILIES`] (the family of the track, a rough label).
     pub family: String,
     /// How many of the recipe's reels in the study use it.
     pub reels: u32,
@@ -60,7 +60,7 @@ mod tests {
                 && all().iter().all(|recipe| recipe
                     .suggested
                     .iter()
-                    .all(|song| super::super::MOODS.contains(&song.family.as_str())))
+                    .all(|song| super::super::FAMILIES.contains(&song.family.as_str())))
         );
         assert!(for_recipe("nope").is_none());
     }

@@ -91,5 +91,5 @@ export function useResults(target: { key: string | null; jobId: number | null })
     setProblem(null);
   }, []);
 
-  return { results, job, transcript, problem, setProblem, follow };
+  return { results, job, transcript, problem, setProblem, follow, reload };
 }

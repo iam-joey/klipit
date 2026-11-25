@@ -24,7 +24,46 @@ use crate::clips::{
 };
 use crate::intake::Manifest;
 use crate::layouts::{self, plan::Plan, slot};
+use crate::picks::LengthKind;
 use crate::problem::{Code, Problem};
+
+/// Which style preset the clips of a new run get: one for all of them, or `Mix`, which gives each the style that goes with its length.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EditStyle {
+    /// Short clips are Podcast Punch, long ones Title-Bar Podcast.
+    #[default]
+    Mix,
+    Punch,
+    TitleBar,
+    DarkOneWord,
+}
+
+impl EditStyle {
+    pub const NAMES: [&'static str; 4] = ["mix", "punch", "title_bar", "dark_one_word"];
+
+    /// A style as a person writes it: "mix", "punch", "title_bar" or "dark_one_word".
+    pub fn parse(text: &str) -> Result<Self> {
+        match text.trim().to_lowercase().replace('-', "_").as_str() {
+            "mix" => Ok(Self::Mix),
+            "punch" => Ok(Self::Punch),
+            "title_bar" => Ok(Self::TitleBar),
+            "dark_one_word" => Ok(Self::DarkOneWord),
+            _ => Err(Problem::new(Code::BadInput, format!("There is no edit style called \"{}\".", text.trim()))
+                .fix(format!("Use one of: {}.", Self::NAMES.join(", ")))
+                .into()),
+        }
+    }
+
+    /// The preset for a clip picked as `kind`; none when a clip of no kind is left as it is.
+    pub fn preset_for(self, kind: Option<LengthKind>) -> Option<&'static str> {
+        match (self, kind) {
+            (Self::Punch, _) | (Self::Mix, Some(LengthKind::Short)) => Some("podcast_punch"),
+            (Self::TitleBar, _) | (Self::Mix, Some(LengthKind::Long)) => Some("title_bar_podcast"),
+            (Self::DarkOneWord, _) => Some("dark_one_word"),
+            (Self::Mix, None) => None,
+        }
+    }
+}
 
 /// The folder of the Clipkit home folder with a person's own presets, one JSON file each (and `openings.json` for their own openings).
 pub const PRESETS_FOLDER: &str = "style-presets";
@@ -147,8 +186,9 @@ pub struct Preset {
     pub music: Option<PresetMusic>,
 }
 
-/// The bed a preset suggests: a track of the library, or the first shippable track of a family (`slowed-phonk`, `hip-hop`,
-/// `pop-dance`, `piano-strings`, `cinematic`), at a level against the voice.
+/// The bed a preset suggests: a track of the library, or a track of a family (`slowed-phonk`, `hip-hop`, `pop-dance`, `piano-strings`,
+/// `cinematic`), at a level against the voice. A clip whose picking found its mood gets a track of that mood instead of the family's, started
+/// where the track's drop meets the clip's peak, and the bed is never louder than the style or the mood allows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresetMusic {
@@ -161,13 +201,21 @@ pub struct PresetMusic {
 }
 
 impl PresetMusic {
-    /// The bed for a clip: the named track, or the first shippable track of the family.
-    pub fn bed(&self, library: &crate::music::Library) -> Result<clips::Music> {
+    /// The bed for `clip`: the named track; else a song of the clip's mood (the usual mood when picking found none), other than those in `used`
+    /// (what the run has put on other clips) while another fits, with a track to play it by; else the first shippable track of the family.
+    pub fn bed(&self, home: &Path, library: &crate::music::Library, clip: &ClipFile, used: &[String]) -> Result<clips::Music> {
+        let mood = crate::music::select::mood_of(clip);
+        if self.track.is_none() {
+            if let Some(mut music) = crate::music::select::bed_for(home, library, clip, mood, used) {
+                music.level = music.level.min(self.level);
+                return Ok(music);
+            }
+        }
         let track = match (&self.track, &self.family) {
             (Some(track), _) => track.clone(),
             (None, Some(family)) => library
                 .shippable()
-                .find(|listed| listed.track.mood == *family)
+                .find(|listed| listed.track.family == *family)
                 .map(|listed| listed.track.id.clone())
                 .ok_or_else(|| bad(format!("The music library has no track of the family \"{family}\".")))?,
             (None, None) => return Err(bad("The music of a style needs a track or a family.")),
@@ -377,7 +425,7 @@ fn effects_with(clip: &ClipFile, made: Vec<Effect>) -> Vec<Effect> {
 
 /// Puts the preset on the clip as one edit: its recipe, caption style, the layout `plan` made (when it has one) and the effects. Says
 /// whether the clip changed (a preset that is on the clip already as it is leaves it alone, with no step).
-pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>) -> Result<bool> {
+pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>, used: &[String]) -> Result<bool> {
     let mut places: Vec<(String, Option<Value>)> = vec![("/recipe".into(), Some(serde_json::to_value(&recipe)?))];
     if let Some(style) = &preset.captions.style {
         places.push(("/captions/style".into(), Some(json!(style))));
@@ -393,8 +441,9 @@ pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<
     places.push(clip.effects_place(effects_with(clip, effects_of(clip, preset)?))?);
     // The bed that goes with the style, unless the clip has music of its own.
     if let (Some(choice), None) = (&preset.music, &clip.music) {
-        let library = crate::music::Library::open(&crate::paths::home())?;
-        places.push(("/music".into(), Some(json!(choice.bed(&library)?))));
+        let home = crate::paths::home();
+        let library = crate::music::Library::open(&home)?;
+        places.push(("/music".into(), Some(json!(choice.bed(&home, &library, clip, used)?))));
     }
     let now = serde_json::to_value(&*clip)?;
     let same = places.iter().all(|(path, value)| now.pointer(path) == value.as_ref());
@@ -458,18 +507,14 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, a
     let fps = captions::fps_of(&manifest.info);
     let mut done: Vec<(Done, PathBuf, ClipFile)> = Vec::new();
     let mut stale = Vec::new();
+    let mut used: Vec<String> = Vec::new();
     for file in &files {
         let mut clip = clips::load(file)?;
         let mut changed = false;
         if let Some((recipe, chosen)) = &wanted {
-            let layout = chosen.layout.as_deref().filter(|layout| !laid_out(&clip, layout));
-            let plan = layout.map(|layout| layouts::run::replan(home, folder, manifest, &clip, layout)).transpose()?;
-            changed = apply(&mut clip, chosen, recipe.clone(), plan)?;
-            if changed {
-                clips::save(file, &clip)?;
-                tracing::info!(clip = clip.id, preset = chosen.name, "style applied");
-            }
+            changed = put_on(home, folder, manifest, file, &mut clip, chosen, recipe.clone(), &used)?;
         }
+        used.extend(clip.music.iter().flat_map(|music| music.used()));
         // The captions depend on the style, so they are drawn again when what they were drawn from is not this clip: whatever made the difference.
         let drawn = folder
             .join(captions::CAPTIONS_FOLDER)
@@ -502,6 +547,38 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, a
         finished.push(report);
     }
     Ok(finished)
+}
+
+/// Puts the preset on the clip, planning its layout first when the clip is not laid out that way, and saves the clip when it changed.
+fn put_on(home: &Path, folder: &Path, manifest: &Manifest, file: &Path, clip: &mut ClipFile, chosen: &Preset, recipe: Recipe, used: &[String]) -> Result<bool> {
+    let layout = chosen.layout.as_deref().filter(|layout| !laid_out(clip, layout));
+    let plan = layout.map(|layout| layouts::run::replan(home, folder, manifest, clip, layout)).transpose()?;
+    let changed = apply(clip, chosen, recipe, plan, used)?;
+    if changed {
+        clips::save(file, clip)?;
+        tracing::info!(clip = clip.id, preset = chosen.name, "style applied");
+    }
+    Ok(changed)
+}
+
+/// Gives each clip that has no style and has never been edited the preset `style` chooses for it, by the kind it was picked as. A clip a
+/// person has styled or edited, and one of no kind under `Mix`, is left as it is. Returns how many clips were styled.
+pub fn assign(home: &Path, folder: &Path, manifest: &Manifest, clips: &mut [(PathBuf, ClipFile)], style: EditStyle) -> Result<usize> {
+    let known = openings(home)?;
+    let mut styled = 0;
+    // The tracks the run's clips have, so that the music chosen for the next one is another.
+    let mut used: Vec<String> = clips.iter().flat_map(|(_, clip)| clip.music.iter().flat_map(|music| music.used())).collect();
+    for (file, clip) in clips {
+        let kind = clip.scorecard.as_ref().and_then(|card| card.length_kind);
+        let Some(name) = style.preset_for(kind).filter(|_| clip.recipe.is_none() && !clip.edited()) else {
+            continue;
+        };
+        let chosen = preset(home, name)?;
+        let recipe = recipe_of(&chosen, &known, &Customise::default())?;
+        styled += usize::from(put_on(home, folder, manifest, file, clip, &chosen, recipe, &used)?);
+        used.extend(clip.music.iter().flat_map(|music| music.used()));
+    }
+    Ok(styled)
 }
 
 /// A caption style that is not there is refused, when the styles can be listed.
@@ -647,7 +724,7 @@ mod tests {
     fn podcast_punch(clip: &mut ClipFile) -> bool {
         let chosen = built_in("podcast_punch");
         let made = recipe("podcast_punch", &Customise { handle: Some("@me".into()), ..Customise::default() }).unwrap();
-        apply(clip, &chosen, made, Some(plan("band_on_black"))).unwrap()
+        apply(clip, &chosen, made, Some(plan("band_on_black")), &[]).unwrap()
     }
 
     #[test]
@@ -685,12 +762,27 @@ mod tests {
 
     #[test]
     fn a_preset_puts_its_music_bed_under_a_clip_with_none_in_the_same_edit_and_leaves_a_persons_own() {
+        // A clip picking gave no mood: the usual one (inspiring), a song of it for the card and a shipped bed of it to play, at -6 dB (the
+        // style's level against the mood's -7); and the slot is kept on the recipe as given.
         let mut clip = made();
+        clip.scorecard.as_mut().unwrap().mood = None;
         assert!(podcast_punch(&mut clip));
-        // Podcast Punch: the first shippable slowed/phonk track, at -6 dB; and the slot is kept on the recipe as given.
         let music = clip.music.clone().unwrap();
-        assert_eq!((music.track.as_str(), music.level), ("slowed-night", -6.0));
+        assert_eq!((music.mood, music.level), (Some(crate::music::Mood::Inspiring), -7.0));
+        assert!(crate::music::songs::find(music.song.as_deref().unwrap()).unwrap().moods.contains(&crate::music::Mood::Inspiring));
+        assert!(crate::music::card::for_clip(&clip).is_some());
         assert_eq!(clip.recipe.as_ref().unwrap().music, Some(json!({"track": null, "family": "slowed-phonk", "level": -6.0})));
+        // A clip with a mood gets a track of the mood instead, and the bed is never louder than the mood allows (emotional: -10 under -6).
+        for (mood, level) in [(crate::music::Mood::Funny, -6.0), (crate::music::Mood::Emotional, -10.0)] {
+            let mut moody = made();
+            moody.scorecard.as_mut().unwrap().mood = Some(mood);
+            assert!(podcast_punch(&mut moody));
+            let music = moody.music.clone().unwrap();
+            let library = crate::music::Library::open(&crate::paths::home()).unwrap();
+            assert_eq!((music.mood, music.level), (Some(mood), level));
+            assert!(library.find(&music.track).unwrap().track.moods.contains(&mood));
+            assert!(crate::music::card::for_clip(&moody).is_some());
+        }
         let (title_bar, _) = (built_in("title_bar_podcast"), ());
         assert_eq!(title_bar.music.unwrap().level, -9.0);
         // A clip that has music already keeps it.
@@ -700,7 +792,8 @@ mod tests {
         assert_eq!(own.music.unwrap().track, "/some/song.m4a");
         // A family with no track is a plain problem, and a preset that names both or neither is refused.
         let choice = PresetMusic { track: None, family: Some("polka".into()), level: -6.0 };
-        assert!(choice.bed(&crate::music::Library::default()).is_err());
+        let (home, nothing) = (Path::new("/no/such/home"), crate::music::Library::default());
+        assert!(choice.bed(home, &nothing, &clip, &[]).is_err());
         let mut both = built_in("podcast_punch");
         both.music = Some(PresetMusic { track: Some("a".into()), family: Some("b".into()), level: -6.0 });
         assert!(both.check(&openings(Path::new("/no/such/home")).unwrap()).is_err());
@@ -732,7 +825,7 @@ mod tests {
         ];
         let mut clip = made();
         let made_recipe = recipe_of(&chosen, &openings(Path::new("/x")).unwrap(), &Customise::default()).unwrap();
-        apply(&mut clip, &chosen, made_recipe, None).unwrap();
+        apply(&mut clip, &chosen, made_recipe, None, &[]).unwrap();
         let flash = clip.effects.iter().find(|effect| effect.kind == EffectKind::Flash).unwrap();
         // One second into the clip: 0.54 s of the first kept part, then 0.46 s into the second, which starts at 10.88.
         assert!((flash.start - 11.34).abs() < 1e-6, "{flash:?}");
@@ -750,5 +843,23 @@ mod tests {
         let error = clip.edit(vec![("/recipe".into(), Some(serde_json::to_value(&bad).unwrap()))]).unwrap_err();
         assert!(Problem::of(&error).message.contains("caption words"), "{error}");
         assert_eq!(clip, made());
+    }
+
+    #[test]
+    fn mix_gives_a_short_clip_the_punch_style_and_a_long_one_the_title_bar_and_any_other_style_is_for_all() {
+        use crate::picks::LengthKind::{Long, Short};
+        assert_eq!(EditStyle::Mix.preset_for(Some(Short)), Some("podcast_punch"));
+        assert_eq!(EditStyle::Mix.preset_for(Some(Long)), Some("title_bar_podcast"));
+        assert_eq!(EditStyle::Mix.preset_for(None), None);
+        for (style, name) in [(EditStyle::Punch, "podcast_punch"), (EditStyle::TitleBar, "title_bar_podcast"), (EditStyle::DarkOneWord, "dark_one_word")] {
+            assert_eq!([Some(Short), Some(Long), None].map(|kind| style.preset_for(kind)), [Some(name); 3]);
+        }
+        for name in EditStyle::NAMES {
+            assert!(EditStyle::parse(name).is_ok());
+        }
+        assert_eq!(EditStyle::parse("Title-Bar").unwrap(), EditStyle::TitleBar);
+        for name in ["podcast_punch", "title_bar_podcast", "dark_one_word"] {
+            assert!(preset(Path::new("/no/such/home"), name).is_ok());
+        }
     }
 }
