@@ -1009,6 +1009,55 @@ input[type="range"] {
   opacity: 0.8;
 }
 
+/* The Instagram post of a clip, on its card: the cover and the caption. */
+.post {
+  background: var(--surface-sunken);
+  border-radius: var(--radius-s);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.post-body {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.post .cover {
+  flex: none;
+  width: 72px;
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius-s);
+  overflow: hidden;
+  background: #000;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 11px;
+  text-align: center;
+}
+
+.post .cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.post-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.post-text.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 /* The song to add in Instagram, on a clip card. */
 .song {
   background: var(--surface-sunken);

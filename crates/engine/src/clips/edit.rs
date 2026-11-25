@@ -83,6 +83,16 @@ fn put(document: &mut Value, path: &str, value: Option<Value>) -> Result<Option<
 }
 
 impl ClipFile {
+    /// Puts `text` as the Instagram post caption, as one edit that can be undone. Says whether it changed anything.
+    pub fn set_post(&mut self, text: &str) -> Result<bool> {
+        let text = text.trim();
+        if self.post.as_deref() == Some(text) {
+            return Ok(false);
+        }
+        self.edit(vec![("/post".into(), Some(Value::String(text.to_string())))])?;
+        Ok(true)
+    }
+
     /// The file with `changes` made, in order, to the places they name; the
     /// file itself when they leave it broken is not touched.
     fn with(

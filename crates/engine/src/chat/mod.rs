@@ -8,6 +8,7 @@ pub mod guard;
 pub mod mcp;
 pub mod more;
 pub mod music;
+pub mod post;
 pub mod preview;
 pub mod session;
 pub mod spread;

@@ -227,6 +227,48 @@ fn draw(
     Ok(done)
 }
 
+/// Draws the Instagram cover `out` (a JPEG) from `picture`, the lower part of it, and the clip's hook: the fade and the hook's big capitals are
+/// drawn by the same program and fonts as the captions (see `cover.ts` there). `accent` is the hook word to colour; one is chosen when `None`.
+pub fn draw_cover(
+    picture: &Path,
+    hook: &str,
+    accent: Option<&str>,
+    out: &Path,
+) -> Result<()> {
+    let missing = || {
+        Problem::new(Code::NotInstalled, "The program that draws captions is not set up yet.")
+            .fix("Reinstall Clipkit. (In development: run `npm install` in packages/captions.)")
+            .about("captions")
+    };
+    let dir = tools::captions_dir()
+        .filter(|dir| dir.join("node_modules").is_dir())
+        .ok_or_else(missing)?;
+    let script = tools::captions_script(&dir).ok_or_else(missing)?;
+    let node = tools::find("node").ok_or_else(|| Problem::not_installed("Node.js", "node"))?;
+    let (pictures, covers) = (
+        picture.parent().unwrap_or(Path::new(".")),
+        out.parent().unwrap_or(Path::new(".")),
+    );
+    let mut command = Command::new(&node);
+    if tools::bundled("node").as_deref() == Some(node.as_path()) {
+        command.args(sandbox(&[&dir, pictures], covers));
+    }
+    command.arg(script).arg("cover");
+    // `--name=value`: a hook that starts with a dash is still a value.
+    command.arg(format!("--picture={}", picture.display()));
+    command.arg(format!("--hook={hook}"));
+    if let Some(accent) = accent {
+        command.arg(format!("--accent={accent}"));
+    }
+    command.arg(format!("--out={}", out.display()));
+    let output = process::run(&mut command, None, LIMIT)?;
+    if output.success {
+        Ok(())
+    } else {
+        Err(failure(&output).into())
+    }
+}
+
 /// Node's own permission switches: the program may read `readable` and write `writable`, and (with no other permission given)
 /// cannot start a program, make a worker or open any other file. The drawing library is a native add-on, which is allowed.
 fn sandbox(readable: &[&Path], writable: &Path) -> Vec<String> {

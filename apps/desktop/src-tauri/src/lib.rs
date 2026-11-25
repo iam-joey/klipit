@@ -98,6 +98,8 @@ pub fn run() {
             commands::export_clips,
             commands::transcript_text,
             commands::render_preview,
+            commands::make_cover,
+            commands::save_cover,
             chat::chat_status,
             chat::chat_models,
             chat::chat_open,

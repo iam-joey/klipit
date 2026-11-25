@@ -85,3 +85,49 @@ describe("a clip card with a song to add in Instagram", () => {
     expect(screen.queryByText("Add in Instagram")).toBeNull();
   });
 });
+
+describe("a clip card with an Instagram post", () => {
+  const post = "Walking like you're late = as effective as Zoloft? 🚶\n\nSave this. 🔖\n\n🎙 Dr. Daniel Amen on The Raj Shamani Show\n\n#walking #podcastclips";
+
+  function showPost(bridge = createMockBridge("cards", { fast: true, freeze: true }), shown: Card = { ...card, post, cover: "/v/covers/3-people.jpg", cover_version: 7 }) {
+    render(
+      <BridgeProvider bridge={bridge}>
+        <ClipCard card={shown} videoKey="youtube-abc" ticked onTick={() => {}} />
+      </BridgeProvider>,
+    );
+    return bridge;
+  }
+
+  it("shows the cover and the caption, copies the caption and saves the cover", async () => {
+    const bridge = createMockBridge("cards", { fast: true, freeze: true });
+    const copy = vi.spyOn(bridge, "copyText").mockResolvedValue();
+    const save = vi.spyOn(bridge, "saveCover").mockResolvedValue(true);
+    const made = vi.spyOn(bridge, "makeCover");
+    showPost(bridge);
+    expect(screen.getByAltText("Cover for People change").getAttribute("src")).toBe("/v/covers/3-people.jpg?v=7");
+    expect(screen.getByText(/Save this\./)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Copy the caption for People change"));
+    expect(copy).toHaveBeenCalledWith(post);
+    fireEvent.click(screen.getByLabelText("Save the cover for People change"));
+    expect(save).toHaveBeenCalledWith("youtube-abc", "3-people", "People change - cover.jpg");
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    // A cover that is made already is not made again.
+    expect(made).not.toHaveBeenCalled();
+  });
+
+  it("makes the cover when the card has none, and shows it when it is ready", async () => {
+    const bridge = createMockBridge("cards", { fast: true, freeze: true });
+    const made = vi.spyOn(bridge, "makeCover").mockResolvedValue("/v/covers/new.jpg");
+    showPost(bridge, { ...card, post, cover: null });
+    expect(screen.getByText("Making the cover…")).toBeTruthy();
+    expect((screen.getByLabelText("Save the cover for People change") as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByAltText("Cover for People change")).getAttribute("src")).toContain("/v/covers/new.jpg");
+    expect(made).toHaveBeenCalledWith("youtube-abc", "3-people");
+  });
+
+  it("says so when a clip has no caption yet, and does not offer to copy one", () => {
+    showPost(undefined, { ...card, post: null, cover: "/v/covers/3-people.jpg" });
+    expect(screen.getByText(/No caption yet/)).toBeTruthy();
+    expect(screen.queryByLabelText("Copy the caption for People change")).toBeNull();
+  });
+});

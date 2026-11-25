@@ -52,6 +52,7 @@ pub(super) fn broken(clip: &ClipFile) -> Option<String> {
         .or_else(|| words_fault(clip))
         .or_else(|| hook_fault(clip))
         .or_else(|| parts_fault(clip))
+        .or_else(|| post_fault(clip))
         .or_else(|| extras_fault(clip))
         .or_else(|| steps_fault(clip))
 }
@@ -150,6 +151,17 @@ fn hook_fault(clip: &ClipFile) -> Option<String> {
     seen.sort_unstable();
     seen.dedup();
     (seen.len() != hook.highlight.len()).then(|| "the hook highlights the same word twice".into())
+}
+
+/// The most characters Instagram takes in a caption.
+pub const POST_MOST: usize = 2200;
+
+fn post_fault(clip: &ClipFile) -> Option<String> {
+    let post = clip.post.as_deref()?;
+    if post.trim().is_empty() {
+        return Some("the post caption is empty, which is no caption at all".into());
+    }
+    (post.chars().count() > POST_MOST).then(|| format!("the post caption is over {POST_MOST} characters, which Instagram does not take"))
 }
 
 fn parts_fault(clip: &ClipFile) -> Option<String> {

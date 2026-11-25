@@ -202,6 +202,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
                 <ClipCard
                   key={card.id}
                   card={card}
+                  videoKey={key ?? undefined}
                   ticked={ticked.has(card.id)}
                   onTick={(on) => tick(card.id, on)}
                   onChat={active ? undefined : () => setChatClip(card.id === chatClip ? null : card.id)}

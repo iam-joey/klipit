@@ -7,7 +7,7 @@ import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAs
 
 type Methods = Pick<
   Bridge,
-  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "assetUrl" | "chooseFile" | "onFileDrop"
+  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "onFileDrop"
 >;
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -78,6 +78,14 @@ const poster = (hue: number): string => {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 };
 
+const POSTS = [
+  "One hour before bed changes your whole next day. 📵😴\n\nKill the blue light, put the phone down, and fix your sleep. Everything else gets easier.\n\nWhat time do you put your phone away? 👇\n\n🎙 Dr. Daniel Amen on The Raj Shamani Show\n\n#sleep #brainhealth #healthyhabits #productivity #podcastclips",
+  "\"Don't care about money\" is the worst advice you'll ever get. 💸\n\nMoney is a resource. You're fighting a war. Go in without resources and you lose.\n\nAgree or disagree? 👇\n\n🎙 Udit Chawla on The Raj Shamani Show\n\n#money #business #entrepreneur #mindset #podcastclips",
+  "Your real investor isn't a VC. It's your customer. 💡\n\nGo behind your consumer. 🎯\n\n🎙 Udit Chawla on The Raj Shamani Show\n\n#business #startup #founder #podcastclips",
+  "Same tank. Same blast. Two completely different outcomes. 🧠\n\nTake care of your brain before life tests it.\n\n🎙 Dr. Daniel Amen on The Raj Shamani Show\n\n#brainhealth #resilience #podcastclips",
+  "What you call a problem might actually be your solution. 🔄\n\nSave this. 🔖\n\n🎙 Dr. K on Healthy Gamer\n\n#mindset #mentalhealth #podcastclips",
+];
+
 const FRAME = (() => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b2f5a"/><stop offset="1" stop-color="#7a3f6e"/></linearGradient></defs><rect width="1280" height="720" fill="url(#g)"/><rect x="60" y="80" width="760" height="420" rx="10" fill="rgba(255,255,255,0.12)"/><circle cx="1040" cy="560" r="60" fill="rgba(255,255,255,0.35)"/><rect x="980" y="620" width="120" height="100" rx="30" fill="rgba(255,255,255,0.3)"/></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
@@ -146,6 +154,8 @@ function cardsFor(content: ContentType): Card[] {
     ticked: total >= 7,
     exported: [],
     song: index < 4 ? SONG_CARDS[index] : null,
+    cover: null,
+    post: index < 5 ? POSTS[index] : null,
   }));
 }
 
@@ -443,6 +453,8 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
       unchanged: false,
       timings: { captions: 0, sound: 0, pieces: 0.4, join: 0.1, total: 0.6 },
     }),
+    makeCover: async (_key, clip) => poster(clip.length * 37),
+    saveCover: async () => true,
     assetUrl: (path) => path,
     chooseFile: async () => "/Users/you/Movies/My video.mp4",
     onFileDrop: async () => () => {},
