@@ -941,6 +941,12 @@ pub fn state_text(
         )),
         None => out.push_str("music: none\n"),
     }
+    if let Some(card) = crate::music::card::for_clip(clip) {
+        out.push_str(&format!(
+            "song card (what the person adds in Instagram; the export has no music): {}\n",
+            card.text.replace('\n', " | ")
+        ));
+    }
     out.push_str(&format!(
         "sounds: {}, {} cues\n",
         if clip.sounds.on { "on" } else { "off" },

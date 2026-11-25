@@ -207,7 +207,7 @@ enum Commands {
         #[command(subcommand)]
         action: EffectsAction,
     },
-    /// Put a music bed under a clip (set), take it off (clear), or see the clip's music and the library (list). Music is off until you set it. The bed sits under the voice, is pulled down by it, and ends on the music; the export mixes it.
+    /// Put a music bed under a clip (set), take it off (clear), or see the clip's music and the library (list). Music is off until you set it. The bed sits under the voice and is pulled down by it. Only previews have it: the final export is the voice alone, and the song to add in Instagram is on the clip's card (see list).
     Music {
         /// The path of the video's work folder, with its clip files already made.
         input: String,
@@ -412,7 +412,7 @@ enum EffectsAction {
 
 #[derive(Subcommand)]
 enum MusicAction {
-    /// Show the clip's music and the tracks of the library, with their family, moods, tempo and licence.
+    /// Show the clip's music, the card it gives (the song to add in Instagram, where to start it and how loud) and the tracks of the library, with their family, moods, tempo and licence.
     List,
     /// Put a track under the clip: the id of a library track, or the path of any sound file (WAV, MP3, M4A).
     Set {
@@ -439,7 +439,7 @@ enum MusicAction {
         #[arg(long)]
         no_loop: bool,
     },
-    /// Choose music for the clip (or every clip, with `all`) by its mood: a track that fits, different tracks for different clips, started so its
+    /// Choose music for the clip (or every clip, with `all`) by its mood: a song that fits, different songs for different clips, started so its
     /// drop lands on the clip's strongest line, the bed lower under emotional and serious clips. Moods: hype, inspiring, emotional, serious, chill, funny.
     Auto {
         /// Use this mood for every clip instead of each clip's own (the one picking found).
@@ -478,7 +478,8 @@ enum StyleAction {
 /// What `export` and `make` both say about the finished videos.
 #[derive(clap::Args)]
 struct ExportArgs {
-    /// preview (the Mac's hardware encoder, for a quick look) or final (x264 at a high quality).
+    /// preview (the Mac's hardware encoder, for a quick look; it has the music bed, to hear the song) or final (x264 at a high quality; the voice alone: the song
+    /// to add in Instagram is in a text file next to each video).
     #[arg(long, default_value = "final")]
     mode: String,
     /// The size of the videos: 720, 1080 (the usual one) or 2160 (4K). A video offers only the sizes its picture can fill (`clipkit fetch` and
@@ -1641,6 +1642,12 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
                     music.fade_out_ms,
                     if music.looped { ", loops" } else { ", plays once" },
                 ),
+            }
+            if let Some(card) = &done.card {
+                println!("    To add in Instagram:");
+                for line in card.text.lines() {
+                    println!("      {line}");
+                }
             }
             if let Some(bpm) = done.bpm {
                 println!("    {bpm} BPM, {} beats in the clip", done.beats.len());

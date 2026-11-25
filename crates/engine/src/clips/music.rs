@@ -72,6 +72,10 @@ pub struct Music {
     /// The mood the track was chosen for, so that asking for another song stays in it. `None` when the person picked the track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mood: Option<Mood>,
+    /// The id of the song (`music::songs`) the clip's card tells the person to add in Instagram, when it is not the track itself: the
+    /// track is then a stand-in that lets the preview play something of the same mood. `None`: the track is the song.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song: Option<String>,
 }
 
 impl Music {
@@ -86,7 +90,18 @@ impl Music {
             fade_out_ms: FADE_OUT_MS,
             looped: true,
             mood: None,
+            song: None,
         }
+    }
+
+    /// The id of the song the clip's card names: the song set, else the track (a song of the catalog whose audio is the track).
+    pub fn song_id(&self) -> &str {
+        self.song.as_deref().unwrap_or(&self.track)
+    }
+
+    /// What a run of clips has used of the music so far (the track and the song), so that the next clip is given another.
+    pub fn used(&self) -> impl Iterator<Item = String> + '_ {
+        std::iter::once(self.track.clone()).chain(self.song.clone())
     }
 
     /// What is wrong with the settings, if anything.

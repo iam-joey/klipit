@@ -391,6 +391,33 @@ export interface ExportedFile {
 }
 
 /** One clip card. */
+/** A song to add in Instagram, and where to start it. */
+export interface SongPick {
+  title: string;
+  artist: string;
+  slowed: boolean;
+  /** Where to start the song in Instagram's picker, as m:ss. */
+  start: string;
+  start_seconds: number;
+  /** False when the start is only close (it was measured on another cut of the song). */
+  exact: boolean;
+}
+
+/** What to do in Instagram to put music under a clip: the exported video is the voice alone. */
+export interface SongCard {
+  song: SongPick;
+  /** For an account that does not have the first song (a business account's library is smaller). */
+  backup: SongPick | null;
+  /** Where in the clip its strongest line is, as m:ss. */
+  peak: string;
+  /** How to start the song, as a sentence: where, and that its big moment lands on the strongest line (or where it lands when it cannot). */
+  start_line: string;
+  /** How loud to set the music, in percent; the clip's own audio stays at 100. */
+  volume: number;
+  /** The whole card as plain text, which is what Copy copies and what the text file next to the export holds. */
+  text: string;
+}
+
 export interface Card {
   id: string;
   /** The hook title. */
@@ -428,6 +455,8 @@ export interface Card {
   swears: SwearMode;
   ticked: boolean;
   exported: ExportedFile[];
+  /** The song to add in Instagram; absent or null when the clip has no music. */
+  song?: SongCard | null;
 }
 
 export interface SizeOption {

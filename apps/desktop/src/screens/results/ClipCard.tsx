@@ -1,9 +1,43 @@
-import { useState } from "react";
-import type { Card, QuickLook } from "../../bridge/types";
+import { useEffect, useRef, useState } from "react";
+import type { Card, QuickLook, SongCard } from "../../bridge/types";
 import { lookSource } from "../../lib/look";
 import { useBridge } from "../../context";
 import { SCORE_LABELS, formatClock, plural, recipeLabel, scoreText } from "../../lib/results";
 import { Badge, Button, ProgressBar } from "../../ui";
+
+/** The song to add in Instagram, where to start it and how loud; the exported video is the voice alone, and the preview plays the song. */
+function Song({ song, title }: { song: SongCard; title: string }) {
+  const bridge = useBridge();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <div className="song" role="group" aria-label={`Song to add in Instagram for ${title}`}>
+      <div className="row spread">
+        <strong className="small">Add in Instagram</strong>
+        <Button
+          variant="plain"
+          aria-label={`Copy the song for ${title}`}
+          onClick={() =>
+            bridge.copyText(song.text).then(() => {
+              setCopied(true);
+              clearTimeout(timer.current);
+              timer.current = setTimeout(() => setCopied(false), 2000);
+            }, () => {})
+          }
+        >
+          {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+      <p className="small">
+        <strong>{song.song.title}</strong> · {song.song.artist}
+      </p>
+      {song.backup ? <p className="muted small">Backup: {song.backup.title} · {song.backup.artist} (start at {song.backup.start})</p> : null}
+      <p className="muted small">{song.start_line}</p>
+      <p className="muted small">Music volume about {song.volume}%; keep the original audio at 100%.</p>
+    </div>
+  );
+}
 
 /** One clip: a preview to play, its hook title, score, kind and the reason it was picked. */
 export function ClipCard({ card, ticked, onTick, onChat, chatting, edited, look }: { card: Card; ticked: boolean; onTick: (on: boolean) => void; onChat?: () => void; chatting?: boolean; edited?: boolean; look?: QuickLook }) {
@@ -37,6 +71,7 @@ export function ClipCard({ card, ticked, onTick, onChat, chatting, edited, look 
           ))}
         </div>
         <p className="muted small">{card.reason}</p>
+        {card.song ? <Song song={card.song} title={card.title} /> : null}
         {card.length_note ? <p className="small" style={{ color: "var(--warn)" }}>{card.length_note}</p> : null}
         {open && card.scores ? (
           <div className="score-bars" aria-label="The five scores">

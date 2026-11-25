@@ -5,6 +5,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use super::card::{self, Card};
 use super::library::{analysis, Library};
 use super::{select, Mood};
 use crate::clips::{self, ClipFile, Music};
@@ -19,8 +20,8 @@ pub enum Action<'a> {
     /// Put this track (a library id or a sound file) under the clip.
     Set(Set<'a>),
     Clear,
-    /// Choose a track for each clip by its mood (the given mood for all, or each clip's own), the clips of a run using different tracks
-    /// while there are enough, the track started where its drop meets the clip's peak, the bed at the mood's level.
+    /// Choose a song for each clip by its mood (the given mood for all, or each clip's own), the clips of a run using different songs
+    /// while there are enough, the song started where its drop meets the clip's peak, the bed at the mood's level.
     Auto(Option<Mood>),
     /// Find the tempo and beats of a track (a library id or a sound file), and where they fall on the clip when it has music.
     Beats(&'a str),
@@ -48,6 +49,8 @@ pub struct Done {
     pub music: Option<Music>,
     /// The title of the track when it is one of the library's.
     pub title: Option<String>,
+    /// What to tell the person to add in Instagram, when the clip's music is one of the catalog's songs.
+    pub card: Option<Card>,
     /// Beats on the clip's clock, for `Action::Beats` on a clip that has music.
     pub beats: Vec<f64>,
     pub bpm: Option<f64>,
@@ -115,7 +118,7 @@ pub fn run(
                             mood.name()
                         ))
                     })?;
-                used.push(music.track.clone());
+                used.extend(music.used());
                 clip.set_music(music)?;
             }
             Action::List | Action::Beats(_) => {}
@@ -131,6 +134,7 @@ pub fn run(
                 .as_ref()
                 .and_then(|music| library.find(&music.track))
                 .map(|listed| listed.track.title.clone()),
+            card: card::for_clip(&clip),
             beats: match (&found, &clip.music) {
                 (Some(found), Some(music)) => super::beats_on_clip(found, music, clip.seconds()),
                 _ => Vec::new(),

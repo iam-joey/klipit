@@ -19,6 +19,7 @@ export function ExportDialog({ sizes, count, folder, onExport, onClose }: { size
         ))}
       </div>
       <p className="muted small selectable">The files go in {folder}.</p>
+      <p className="muted small">The videos have no music. Next to each is a small text file with the song to add in Instagram, where to start it and how loud.</p>
       <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="primary" onClick={() => onExport(size)}>

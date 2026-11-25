@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { createMockBridge } from "../../bridge/mock";
 import type { Card, QuickLook } from "../../bridge/types";
 import { BridgeProvider } from "../../context";
@@ -43,5 +43,45 @@ describe("a clip card says how the clip was picked", () => {
   it("has no badge for a clip made before the length was recorded", () => {
     show({});
     expect(screen.queryByText(/^(Short|Long)/)).toBeNull();
+  });
+});
+
+describe("a clip card with a song to add in Instagram", () => {
+  const song = {
+    song: { title: "Locrian Dominant (Slowed)", artist: "Aloboi", slowed: true, start: "0:12", start_seconds: 12.4, exact: true },
+    backup: { title: "CANTO DE LUNA", artist: "h6itam", slowed: false, start: "0:30", start_seconds: 30, exact: true },
+    peak: "0:20",
+    start_line: "Start the song at 0:12, so its big moment lands on your strongest line (0:20 into the clip).",
+    volume: 45,
+    text: "Song: Locrian Dominant (Slowed) - Aloboi",
+  };
+
+  it("names the song, the backup, where to start it and the volume, and copies the card", async () => {
+    const bridge = createMockBridge("cards", { fast: true, freeze: true });
+    const copy = vi.spyOn(bridge, "copyText").mockResolvedValue();
+    render(
+      <BridgeProvider bridge={bridge}>
+        <ClipCard card={{ ...card, song }} ticked onTick={() => {}} />
+      </BridgeProvider>,
+    );
+    expect(screen.getByText("Locrian Dominant (Slowed)")).toBeTruthy();
+    expect(screen.getByText(/Backup: CANTO DE LUNA · h6itam \(start at 0:30\)/)).toBeTruthy();
+    expect(screen.getByText("Start the song at 0:12, so its big moment lands on your strongest line (0:20 into the clip).")).toBeTruthy();
+    expect(screen.getByText("Music volume about 45%; keep the original audio at 100%.")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Copy the song for People change"));
+    expect(copy).toHaveBeenCalledWith("Song: Locrian Dominant (Slowed) - Aloboi");
+    expect(await screen.findByText("Copied")).toBeTruthy();
+  });
+
+  it("says plainly where the big moment lands when it cannot be on the strongest line, and has no backup line without a backup", () => {
+    const line = "Start the song at 0:00. Its big moment then lands at 0:22 into the clip, before your strongest line (0:34).";
+    show({}, { ...card, song: { ...song, backup: null, start_line: line } });
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(screen.queryByText(/Backup/)).toBeNull();
+  });
+
+  it("has no song section for a clip with no music", () => {
+    show({});
+    expect(screen.queryByText("Add in Instagram")).toBeNull();
   });
 });

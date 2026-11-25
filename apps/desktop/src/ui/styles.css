@@ -1009,6 +1009,20 @@ input[type="range"] {
   opacity: 0.8;
 }
 
+/* The song to add in Instagram, on a clip card. */
+.song {
+  background: var(--surface-sunken);
+  border-radius: var(--radius-s);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.song p {
+  margin: 0;
+}
+
 .score-bars {
   display: grid;
   grid-template-columns: auto 1fr auto;

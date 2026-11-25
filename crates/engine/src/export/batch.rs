@@ -1,5 +1,8 @@
 //! Exporting every clip of a video: best first, only what changed, named from the hook title.
 //!
+//! A final export is the clip's voice alone, with no music bed: the song the clip's card names is added in Instagram's own music picker, so the
+//! card goes in the folder as a small text file next to the video (see [`song_file`]). A preview keeps the bed, to hear the feel of the song.
+//!
 //! This is where the phases meet. For each clip it makes the sound track (phase 8's `mix_for_export`), finds the caption
 //! pictures (phase 7's folder) and the downloaded picture (phase 1; for a size the downloads so far are too small for, the
 //! picture is downloaded first: 4K is fetched only when 4K is asked for), and hands them to [`super::render`]. What was exported
@@ -23,6 +26,7 @@ use crate::clips::{self, Censor, ClipFile};
 use crate::intake::{self, fnv1a, Manifest};
 use crate::layouts::run::{clip_files, select_clips};
 use crate::layouts::scan::part_for;
+use crate::music::card;
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::sounds::{mix_for_export, source_audio, Library};
@@ -406,7 +410,11 @@ pub fn run(
             id: &clip.id,
             file: &target,
         });
-        let exported = export_one(&run, &clip, record, &target, on_event)?;
+        let before = record.as_ref().map(|record| record.file.clone());
+        let exported = export_one(&run, &posting(&clip, options.mode), record, &target, on_event)?;
+        if options.mode == Mode::Final {
+            song_file(&exported.file, before.as_deref(), card::for_clip(&clip))?;
+        }
         // The file's name comes from the clip's words, so it is not logged: the clip's id and the numbers are.
         tracing::info!(
             clip = exported.id,
@@ -425,6 +433,38 @@ pub fn run(
         done.push(exported);
     }
     Ok(done)
+}
+
+/// The clip as it is exported in `mode`: a final export has no music bed (the song is added in Instagram, see the card), so that its sound
+/// is the voice alone and, as every export's, at -14 LUFS; a preview has it.
+fn posting(clip: &ClipFile, mode: Mode) -> ClipFile {
+    let mut clip = clip.clone();
+    if mode == Mode::Final {
+        clip.music = None;
+    }
+    clip
+}
+
+/// Where the card of the video `video` is written: next to it, named after it.
+fn song_path(video: &Path) -> PathBuf {
+    let stem = video.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    video.with_file_name(format!("{stem} - song.txt"))
+}
+
+/// Writes the music card (what to add in Instagram) next to `video`, or takes the old one away when the clip has no card now; the card of the
+/// file `was` (the video's name before it was renamed to the new hook title) goes too.
+fn song_file(video: &Path, was: Option<&Path>, card: Option<card::Card>) -> Result<()> {
+    if let Some(old) = was.filter(|old| *old != video) {
+        let _ = std::fs::remove_file(song_path(old));
+    }
+    let file = song_path(video);
+    match card {
+        Some(card) => paths::write_atomic(&file, &format!("{}\n", card.text))?,
+        None => {
+            let _ = std::fs::remove_file(&file);
+        }
+    }
+    Ok(())
 }
 
 /// What to tell when the picture is smaller than `size` needs.
@@ -573,6 +613,29 @@ mod tests {
     use crate::process::scratch;
 
     const FINAL: (Mode, Size) = (Mode::Final, Size::P1080);
+
+    #[test]
+    fn a_final_export_has_no_music_and_a_preview_keeps_it_and_the_card_goes_next_to_the_video() {
+        let mut clip = crate::clips::tests::made();
+        let mut music = crate::clips::Music::new("a-bed");
+        music.song = Some("locrian-dominant-aloboi".into());
+        clip.set_music(music).unwrap();
+        assert!(posting(&clip, Mode::Final).music.is_none());
+        assert!(posting(&clip, Mode::Preview).music.is_some());
+        assert!(clip.music.is_some(), "the clip itself is not changed");
+
+        let folder = scratch("export-song");
+        let (video, renamed) = (folder.join("The title.mp4"), folder.join("A newer title.mp4"));
+        let text = card::for_clip(&clip).unwrap().text;
+        song_file(&video, None, card::for_clip(&clip)).unwrap();
+        let file = folder.join("The title - song.txt");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{text}\n"));
+        // A renamed video takes its card with it; a clip with no card now has none.
+        song_file(&renamed, Some(&video), card::for_clip(&clip)).unwrap();
+        assert!(!file.exists() && folder.join("A newer title - song.txt").is_file());
+        song_file(&renamed, None, None).unwrap();
+        assert!(!folder.join("A newer title - song.txt").exists());
+    }
 
     #[test]
     fn a_picture_too_small_for_the_size_is_a_plain_warning_not_a_refusal() {
