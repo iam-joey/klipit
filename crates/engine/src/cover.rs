@@ -2,7 +2,9 @@
 //!
 //! Made from the full-size source video (not the rendered clip), so that the face is sharp. About twenty frames are taken across the clip;
 //! the camera is mostly on whoever talks most, so the frames of the most common shot are kept, and of those the one with the biggest face
-//! and the sharpest picture is used. ffmpeg crops it round the face to fill the lower picture area (y 800 to 1920) and lifts it a little
+//! and the sharpest picture is used. When the clip has been scanned for its layouts, the face is the one of whoever talks in the frame (the
+//! voice that talks most in the clip, in a group), and a frame where the show's own pop-up (a "Subscribe" card) or burned-in text covers
+//! the part of the picture the cover shows is passed over for one without. ffmpeg crops it round the face to fill the lower picture area (y 800 to 1920) and lifts it a little
 //! when it is dark; the captions program draws the fade and the hook over it, with the captions' own font (see `packages/captions/src/cover.ts`).
 //! Nothing in the source picture is blurred or covered.
 
@@ -18,16 +20,18 @@ use crate::clips::{ClipFile, Span};
 use crate::intake::{fnv1a, media, Manifest};
 use crate::layouts::faces::Faces;
 use crate::layouts::frames::Rgb;
-use crate::layouts::scan::{part_for, Part};
+use crate::layouts::scan::{part_for, Part, Scan, SCANS_FOLDER};
 use crate::layouts::settings::Settings;
+use crate::layouts::talker::{self, Talker};
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::process;
+use crate::speech::speakers::{self, Voice};
 
 /// The folder of a video's work folder that holds the covers, `<clip id>.jpg` each, with a `.print` of what it was made from.
 pub const COVERS_FOLDER: &str = "covers";
 /// Changes whenever a change to the engine would change the covers it makes, so that old ones are made again.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// How many frames are looked at, and how wide they are made for that (the sharpest is taken again at full size).
 const FRAMES: usize = 20;
@@ -84,7 +88,11 @@ pub fn ensure(home: &Path, folder: &Path, manifest: &Manifest, clip: &ClipFile) 
         return Ok(file);
     }
     let file = path(folder, &clip.id);
-    make(home, &source_part(folder, manifest, clip)?, clip, &file)?;
+    let seen = Seen {
+        scan: paths::read_json(&folder.join(SCANS_FOLDER).join(format!("{}.json", clip.id))),
+        voices: speakers::read(folder),
+    };
+    make(home, &source_part(folder, manifest, clip)?, clip, &seen, &file)?;
     paths::write_atomic(&file.with_extension("print"), &fingerprint(clip))?;
     Ok(file)
 }
@@ -200,22 +208,97 @@ fn main_shot(frames: &[Frame]) -> Vec<usize> {
 }
 
 /// Where the face is in a frame, as shares of the picture: its middle across and the top of it down, and how much of the picture it takes.
+#[derive(Clone, Copy)]
 struct Face {
     across: f64,
     top: f64,
     area: f64,
 }
 
-fn biggest_face(faces: &mut Faces, rules: &Settings, frame: &Frame) -> Option<Face> {
-    let found = faces.detect(&frame.picture(), &rules.scan, true).ok()?;
-    let face = found.iter().max_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))?;
+/// Every face in a frame.
+fn faces_in(faces: &mut Faces, rules: &Settings, frame: &Frame) -> Vec<Face> {
+    let Ok(found) = faces.detect(&frame.picture(), &rules.scan, true) else {
+        return Vec::new();
+    };
     let (w, h) = (frame.width as f64, frame.height as f64);
-    Some(Face {
-        across: f64::from(face.x + face.width / 2.0) / w,
-        // The planner's box reaches above the forehead; the top of the face itself is a tenth of its height lower.
-        top: f64::from(face.y + face.height * 0.1) / h,
-        area: f64::from(face.width * face.height) / (w * h),
-    })
+    found
+        .iter()
+        .map(|face| Face {
+            across: f64::from(face.x + face.width / 2.0) / w,
+            // The planner's box reaches above the forehead; the top of the face itself is a tenth of its height lower.
+            top: f64::from(face.y + face.height * 0.1) / h,
+            area: f64::from(face.width * face.height) / (w * h),
+        })
+        .collect()
+}
+
+/// What the clip's scan knows, when it has been scanned.
+struct Seen {
+    scan: Option<Scan>,
+    voices: Vec<Voice>,
+}
+
+/// A frame the cover cannot use as it is gets its score cut to this share when a pop-up is on it, and to that when burned-in text is over
+/// the part the cover shows.
+const POPUP_SHARE: f64 = 0.05;
+const TEXT_SHARE: f64 = 0.25;
+/// A frame not of the voice that talks most in the clip counts for this share.
+const OTHER_VOICE_SHARE: f64 = 0.3;
+/// A pop-up is on from a little before it is found to a little after, and text is taken from the look nearest to the frame within this.
+const POPUP_MARGIN: f64 = 0.3;
+const TEXT_WITHIN: f64 = 0.6;
+
+/// How much of a frame's score is left after what the show itself has laid over the part the cover shows (`crop`, shares of the frame)
+/// at `at` seconds: a pop-up card anywhere in the picture spoils it, burned-in text only where the cover is.
+fn clear_share(scan: &Scan, at: f64, (left, top, width, height): (f64, f64, f64, f64)) -> f64 {
+    let popup = scan.overlays.iter().any(|overlay| match (overlay.from, overlay.to) {
+        (Some(from), Some(to)) => from - POPUP_MARGIN <= at && at <= to + POPUP_MARGIN,
+        _ => false,
+    });
+    if popup {
+        return POPUP_SHARE;
+    }
+    let (w, h) = (f64::from(scan.width), f64::from(scan.height));
+    let shown = (left * w, top * h, (left + width) * w, (top + height) * h);
+    let texts = scan
+        .samples
+        .iter()
+        .filter(|sample| sample.texts.is_some() && (sample.t - at).abs() <= TEXT_WITHIN)
+        .min_by(|a, b| (a.t - at).abs().total_cmp(&(b.t - at).abs()))
+        .and_then(|sample| sample.texts.as_ref());
+    let covered = texts.is_some_and(|texts| {
+        texts.iter().any(|text| {
+            let (x, y) = (f64::from(text.x), f64::from(text.y));
+            x < shown.2 && x + f64::from(text.width) > shown.0 && y < shown.3 && y + f64::from(text.height) > shown.1
+        })
+    });
+    if covered { TEXT_SHARE } else { 1.0 }
+}
+
+/// The voice that talks most (in seconds of words) in the clip, when the voices are known.
+fn main_voice(clip: &ClipFile, voices: &[Voice]) -> Option<u32> {
+    let mut seconds: Vec<(u32, f64)> = Vec::new();
+    for word in &clip.words {
+        let Some(voice) = speakers::voice_at(voices, (word.start + word.end) / 2.0) else { continue };
+        match seconds.iter_mut().find(|(known, _)| *known == voice) {
+            Some((_, total)) => *total += word.end - word.start,
+            None => seconds.push((voice, word.end - word.start)),
+        }
+    }
+    seconds.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|(voice, _)| voice)
+}
+
+/// Which of the `faces` of a frame is the talker's: the one nearest to where the scan saw them (`talker`, in pixels of the scanned picture).
+fn talkers_face(faces: Vec<Face>, talker: &Talker, scan: &Scan) -> Option<Face> {
+    let (x, y) = talker.face.centre();
+    let (across, down) = (x / f64::from(scan.width), y / f64::from(scan.height));
+    let reach = talker.face.height / f64::from(scan.height);
+    faces
+        .into_iter()
+        .map(|face| ((face.across - across).hypot(face.top - down), face))
+        .filter(|(distance, _)| *distance <= reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, face)| face)
 }
 
 /// The part of a frame the cover shows, as shares of the frame: left, top, width, height. It has the cover's shape and is as tall as the
@@ -260,16 +343,37 @@ fn finish_filter((left, top, width, height): (f64, f64, f64, f64), light: f32) -
 }
 
 /// Makes the cover of `clip` from `part` and writes it as `out`.
-fn make(home: &Path, part: &Part, clip: &ClipFile, out: &Path) -> Result<()> {
+fn make(home: &Path, part: &Part, clip: &ClipFile, seen: &Seen, out: &Path) -> Result<()> {
     let rules = Settings::load(home)?;
     let times = sample_times(&clip.kept);
     let frames: Vec<Frame> = times.iter().map(|&at| look_at(part, at)).collect::<Result<_>>()?;
     let mut faces = Faces::new(rules.scan.face_finder);
+    // Who talks in each frame, where the clip was scanned: the cover shows the voice that talks most.
+    let talkers: Vec<Option<Talker>> = match &seen.scan {
+        Some(scan) => talker::at(clip, scan, &seen.voices, &rules, &times),
+        None => vec![None; times.len()],
+    };
+    let wanted = main_voice(clip, &seen.voices);
+    let following = talkers.iter().any(Option::is_some);
+    let shot = main_shot(&frames);
     // The most face and the most detail win; a frame with no face counts as a very small one, so it is used only when no frame has a face.
     let mut best: Option<(usize, Option<Face>, f64)> = None;
-    for index in main_shot(&frames) {
-        let face = biggest_face(&mut faces, &rules, &frames[index]);
-        let score = face.as_ref().map_or(0.0002, |face| face.area) * f64::from(frames[index].sharpness()).sqrt();
+    for index in (0..frames.len()).filter(|index| if following { talkers[*index].is_some() } else { shot.contains(index) }) {
+        let found = faces_in(&mut faces, &rules, &frames[index]);
+        let face = match (&talkers[index], &seen.scan) {
+            (Some(talker), Some(scan)) => talkers_face(found, talker, scan),
+            _ => found.into_iter().max_by(|a, b| a.area.total_cmp(&b.area)),
+        };
+        let mut score = face.as_ref().map_or(0.0002, |face| face.area) * f64::from(frames[index].sharpness()).sqrt();
+        if let (Some(wanted), Some(talker)) = (wanted, &talkers[index]) {
+            if talker.voice != Some(wanted) {
+                score *= OTHER_VOICE_SHARE;
+            }
+        }
+        if let Some(scan) = &seen.scan {
+            let crop = crop_for(frames[index].width as f64 / frames[index].height as f64, face.as_ref());
+            score *= clear_share(scan, times[index], crop);
+        }
         if best.as_ref().is_none_or(|(_, _, top)| score > *top) {
             best = Some((index, face, score));
         }
@@ -355,6 +459,63 @@ mod tests {
         assert!(finish_filter(crop, 50.0).contains("rr=1.400"));
         assert!(!finish_filter(crop, 90.0).contains("colorchannelmixer"));
         assert!(finish_filter(crop, 90.0).contains("scale=1080:1120:flags=lanczos"));
+    }
+
+    fn scanned(overlays: Vec<crate::layouts::overlays::Overlay>, texts: Option<Vec<crate::layouts::scan::TextBox>>) -> Scan {
+        use crate::layouts::scan::{Key, Sample};
+        Scan {
+            key: Key { version: 1, file: String::new(), from: 0.0, to: 0.0, settings: 0 },
+            from: 0.0,
+            to: 10.0,
+            width: 1920,
+            height: 1080,
+            cuts: Vec::new(),
+            samples: vec![Sample { t: 5.0, faces: Vec::new(), tone: String::new(), texts }],
+            overlays,
+        }
+    }
+
+    #[test]
+    fn a_frame_with_the_shows_pop_up_on_it_or_its_text_over_the_cover_is_scored_down() {
+        use crate::layouts::overlays::Overlay;
+        use crate::layouts::scan::TextBox;
+        let crop = (0.3, 0.0, 0.4, 1.0);
+        let card = Overlay { x: 100.0, y: 900.0, width: 500.0, height: 120.0, from: Some(4.0), to: Some(8.0) };
+        let logo = Overlay { from: None, to: None, ..card };
+        // A card is on from before it holds to after it goes, wherever it is; a logo, which is always there, does not count.
+        assert_eq!(clear_share(&scanned(vec![card], None), 3.8, crop), POPUP_SHARE);
+        assert_eq!(clear_share(&scanned(vec![card], None), 8.2, crop), POPUP_SHARE);
+        assert_eq!(clear_share(&scanned(vec![card], None), 9.0, crop), 1.0);
+        assert_eq!(clear_share(&scanned(vec![logo], None), 5.0, crop), 1.0);
+        // Text counts where the cover is (pixels 576 to 1344 across), and not off to the side.
+        let text = |x: f32| TextBox { x, y: 900.0, width: 300.0, height: 60.0, words: 3 };
+        assert_eq!(clear_share(&scanned(Vec::new(), Some(vec![text(700.0)])), 5.0, crop), TEXT_SHARE);
+        assert_eq!(clear_share(&scanned(Vec::new(), Some(vec![text(100.0)])), 5.0, crop), 1.0);
+        assert_eq!(clear_share(&scanned(Vec::new(), None), 5.0, crop), 1.0);
+    }
+
+    #[test]
+    fn the_cover_shows_the_voice_that_talks_most_and_the_face_where_the_scan_saw_them() {
+        use crate::layouts::slot::Area;
+        let mut clip = made();
+        clip.words.truncate(2);
+        let (first, second) = (clip.words[0].clone(), clip.words[1].clone());
+        // The second word is said by voice 5 and is much the longer.
+        clip.words[1].end = second.start + 5.0;
+        let voices = [
+            Voice { start: first.start - 0.1, end: first.end + 0.1, speaker: 3 },
+            Voice { start: second.start - 0.1, end: second.start + 5.1, speaker: 5 },
+        ];
+        assert_eq!(main_voice(&clip, &voices), Some(5));
+        assert_eq!(main_voice(&clip, &[]), None);
+        let scan = scanned(Vec::new(), None);
+        let talker = Talker { face: Area::new(1200.0, 200.0, 200.0, 250.0), voice: Some(5) };
+        let near = Face { across: 1300.0 / 1920.0, top: 300.0 / 1080.0, area: 0.02 };
+        let far = Face { across: 400.0 / 1920.0, top: 300.0 / 1080.0, area: 0.05 };
+        let picked = talkers_face(vec![far, near], &talker, &scan).unwrap();
+        assert!((picked.across - near.across).abs() < 1e-9);
+        let nobody = Talker { face: Area::new(1700.0, 700.0, 100.0, 100.0), ..talker };
+        assert!(talkers_face(vec![near], &nobody, &scan).is_none());
     }
 
     #[test]

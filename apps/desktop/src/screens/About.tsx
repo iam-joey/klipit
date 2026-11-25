@@ -4,6 +4,7 @@ import { useBridge, useEngineEvents } from "../context";
 import { percent } from "../lib/format";
 import { toProblem } from "../lib/problem";
 import { Button, Card, ErrorNotice, PageHeader, ProgressBar, Setting } from "../ui";
+import { SendReport } from "./SendReport";
 
 /** Where the app's own update stands: asked once, then kept up to date by the engine's `update` events. */
 export function useUpdate() {
@@ -112,6 +113,9 @@ export function AboutCard({ onOpenLicences }: { onOpenLicences: () => void }) {
       </Setting>
       <Setting title="Copy my stats" help="How long each step took and how many clips there were, for testers to paste in a message. Never a video's name or link, or any of its words.">
         <Button onClick={() => void copy("stats", bridge.statsText)}>{copied === "stats" ? "Copied" : "Copy my stats"}</Button>
+      </Setting>
+      <Setting title="Send report" help="Something went wrong? This saves one file on your Desktop with the recent log, your settings and how your last videos went, to send to the Clipkit team. Keys, what is said in your videos and your name are left out.">
+        <SendReport variant="secondary" label="Send report…" />
       </Setting>
       <Setting title="Logs" help="A plain-text log of what the app did and what went wrong, kept for a week on this Mac. Open the folder to look at it.">
         <Button onClick={() => void bridge.openLogsFolder().catch(fail)}>Open logs folder</Button>

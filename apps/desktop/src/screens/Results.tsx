@@ -3,10 +3,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Choices, ExportSongs, JobView, Problem, QuickLook, Rect, RestyleOptions, SizeOption } from "../bridge/types";
 import { useBridge } from "../context";
 import { findAgainWith, lastFind } from "../lib/find";
+import { fixesFor } from "../lib/fixes";
 import { toProblem } from "../lib/problem";
 import { tookText } from "../lib/format";
 import { categoriesOf, formatClock, isActive, isWaiting, plural, visibleCards } from "../lib/results";
 import { Button, Card, ErrorNotice } from "../ui";
+import { ProblemPanel } from "./ProblemPanel";
 import type { ResultsTarget } from "./Home";
 import { FileDrop } from "./home/FileDrop";
 import { ChatPanel } from "./results/ChatPanel";
@@ -20,9 +22,6 @@ import { Transcript } from "./results/Transcript";
 import { useResults } from "./results/useResults";
 
 const MIN_SCORES = [0, 6, 7, 8, 9];
-
-/** Problems that a second try can get past: the connection or the site, not the video. */
-const WORTH_RETRYING = new Set(["interrupted", "took_too_long", "no_internet", "service_down", "busy"]);
 
 /** The clips of one video: the steps while they are made, then the cards to tick, restyle and export. */
 export function Results({ target, onBack, onRestart }: { target: ResultsTarget; onBack: () => void; onRestart: (target: ResultsTarget) => void }) {
@@ -101,8 +100,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const chatCard = chatClip ? cards.find((card) => card.id === chatClip) ?? null : null;
 
   const failed: Problem | null = job?.state === "failed" ? (job.problem ?? { code: "unexpected", message: "Something went wrong.", fix: "Try again.", subject: null, detail: null }) : null;
-  // A find that failed for want of a connection can be started again with the same choices.
-  const retry = failed && job?.kind === "find" && WORTH_RETRYING.has(failed.code) ? lastFind() : null;
+  // A find that failed can be started again with the same choices (whether that helps is up to `fixesFor`).
+  const retry = failed && job?.kind === "find" ? lastFind() : null;
   const title = results?.video.title ?? job?.title ?? "Your video";
   const meta = results ? [formatClock(results.video.duration), results.video.content_type === "gaming" ? "Gaming" : "Podcast", results.picked_with ? `Picked with ${results.picked_with}` : null].filter(Boolean).join(" · ") : "";
   const exportedNow = job?.kind === "export" && job.state === "done";
@@ -125,15 +124,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
       {problem ? <ErrorNotice problem={problem} /> : null}
       {failed ? (
         <>
-          <ErrorNotice problem={failed} />
-          {retry ? (
-            <div>
-              <Button variant="primary" onClick={() => void start(() => bridge.findClips(retry))}>
-                Try again
-              </Button>
-            </div>
-          ) : null}
-          {failed.code === "blocked" ? (
+          <ProblemPanel problem={failed} onRetry={retry ? () => void start(() => bridge.findClips(retry)) : undefined} />
+          {fixesFor(failed).includes("file") ? (
             <Card>
               <div className="stack">
                 <h2>Use the video file instead</h2>

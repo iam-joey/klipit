@@ -1564,3 +1564,16 @@ input[type="range"] {
     max-height: none;
   }
 }
+
+/* The rest of the first-launch checklist: one line each, with what it found and the button that puts it right. */
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.check-row:first-child {
+  border-top: 0;
+}

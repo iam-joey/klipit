@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use super::active::{self, Said, Who};
+use super::kinds::band_on_black::BandOnBlack;
+use super::kinds::speaker_focus::SpeakerFocus;
+use super::kinds::two_up::TwoUp;
 use super::{backdrop, burned};
 use super::frames::median;
 use super::kinds::full_frame_on_blur::FullFrameOnBlur;
@@ -20,9 +24,9 @@ use super::settings::Settings;
 use super::slot::{
     self, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH, FALLBACK,
 };
-use super::speaker;
 use super::tracks::{self, Person, Point};
 use crate::clips::{ClipFile, Part, Rect, Zoom};
+use crate::speech::speakers::Voice;
 use crate::problem::{Code, Problem};
 
 /// The name the facecam layout goes by in clip files.
@@ -83,6 +87,8 @@ pub struct Inputs<'a> {
     pub layout: Option<&'a str>,
     /// Whether a camera is needed: when it is and none is given, the plan asks for one.
     pub wants_camera: bool,
+    /// Who talks when, as the speech service told the voices apart; empty when it did not.
+    pub voices: &'a [Voice],
 }
 
 /// A stretch of the clip in one camera shot.
@@ -107,6 +113,7 @@ struct Stretch {
 #[derive(Clone, Copy)]
 struct Shown {
     focus: Option<Area>,
+    partner: Option<Area>,
     camera: Option<Camera>,
 }
 
@@ -119,11 +126,7 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
         .camera
         .map(|camera| camera_in(scan, Area::from(camera.rect).scaled(1.0 / to_video)));
     let mut report = Report::default();
-    let words: Vec<speaker::Spoken> = clip
-        .words
-        .iter()
-        .map(|word| (word.start, word.end))
-        .collect();
+    let said = active::said(&clip.words, inputs.voices);
     let mut people: BTreeMap<usize, Vec<Person>> = BTreeMap::new();
     let mut stretches: Vec<Stretch> = Vec::new();
     for atom in atoms(clip, scan) {
@@ -133,9 +136,16 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
         });
         let wanted = preferred(clip, inputs, atom.start, camera.is_some());
         let made = match slot::find(&wanted) {
-            Some(layout) => {
-                stretches_of(layout, &atom, people, &words, size, camera, inputs.settings)
-            }
+            Some(layout) => stretches_of(
+                layout,
+                &atom,
+                people,
+                &said,
+                size,
+                camera,
+                inputs.settings,
+                &mut report.fallbacks,
+            ),
             None => Err(format!("there is no layout called \"{wanted}\"")),
         };
         match made {
@@ -263,26 +273,35 @@ fn camera_in(scan: &Scan, border: Area) -> Camera {
     Camera { border, face }
 }
 
-/// The stretches `layout` makes of `atom`, or why it cannot.
+/// The stretches `layout` makes of `atom`, or why it cannot. Where several people are in the shot, who is shown (one, two, the whole
+/// group) is decided beat by beat ([`active::beats`]); a beat that cannot be shown as wanted is shown wide, and noted in `notes`.
+#[allow(clippy::too_many_arguments)]
 fn stretches_of(
     layout: &'static dyn Layout,
     atom: &Atom,
     people: &[Person],
-    words: &[speaker::Spoken],
+    said: &[Said],
     size: (f64, f64),
     camera: Option<Camera>,
     settings: &Settings,
+    notes: &mut Vec<Fallback>,
 ) -> Result<Vec<Stretch>, String> {
-    let show = |start: f64,
+    let show = |layout: &'static dyn Layout,
+                start: f64,
                 end: f64,
-                focus: Option<Area>,
+                (focus, partner): (Option<Area>, Option<Area>),
                 speaker: Option<String>|
      -> Result<Stretch, Reason> {
-        let view = Shown { focus, camera };
+        let view = Shown {
+            focus,
+            partner,
+            camera,
+        };
         let fit = layout.fit(&View {
             width: size.0,
             height: size.1,
             focus,
+            partner,
             camera,
             allow_zoom: true,
             settings: &settings.layouts,
@@ -297,42 +316,182 @@ fn stretches_of(
             speaker,
         })
     };
+    // A layout that shows the whole picture still frames who is talking when the shot holds a group.
+    let framing_people = if layout.follows_person() {
+        people.len() >= 2
+    } else {
+        layout.frames_groups() && people.len() >= GROUP_FROM
+    };
     let result = (|| -> Result<Vec<Stretch>, Reason> {
-        if !layout.follows_person() {
-            return Ok(vec![show(atom.start, atom.end, None, None)?]);
+        if layout.follows_person() && people.is_empty() {
+            return Err(Reason::NoFace);
         }
-        let turns = match people.len() {
-            0 => return Err(Reason::NoFace),
-            1 => vec![speaker::Turn {
+        if !framing_people && !layout.follows_person() {
+            return Ok(vec![show(layout, atom.start, atom.end, (None, None), None)?]);
+        }
+        let beats = if framing_people {
+            active::beats(
+                people,
+                said,
+                (atom.start, atom.end),
+                &settings.speaker,
+            )
+        } else {
+            vec![active::Beat {
                 start: atom.start,
                 end: atom.end,
-                person: 0,
-            }],
-            _ => {
-                let said: Vec<speaker::Spoken> = words
-                    .iter()
-                    .copied()
-                    .filter(|&(start, end)| end > atom.start && start < atom.end)
-                    .collect();
-                speaker::turns(people, &said, (atom.start, atom.end), &settings.speaker)
-                    .ok_or(Reason::Unsure)?
-            }
+                who: Who::One(0),
+            }]
         };
+        let face_fit = settings.layouts.speaker_focus.face_fit;
+        let wide_layout: &'static dyn Layout = if layout.follows_person() { &BandOnBlack } else { layout };
         let mut made = Vec::new();
-        for turn in turns {
-            let label = (people.len() > 1).then(|| position_name(turn.person, people.len()));
-            made.extend(follow(
-                &people[turn.person],
-                (turn.start, turn.end),
-                label,
-                &show,
-                settings.layouts.speaker_focus.face_fit,
-            )?);
+        for beat in beats {
+            let (start, end) = (beat.start, beat.end);
+            let label = |person: usize| (people.len() > 1).then(|| position_name(person, people.len()));
+            // A layout that follows people crops tall; one that shows the picture in a band crops the band's shape, so that the title
+            // and the captions stay where they are through the clip.
+            let close = |person: usize| {
+                follow(
+                    &people[person],
+                    (start, end),
+                    label(person),
+                    &|start, end, face, label| {
+                        if layout.follows_person() {
+                            show(&SpeakerFocus, start, end, (face, None), label)
+                        } else {
+                            let part = face.map(|face| band_crop(&face, size, settings));
+                            show(layout, start, end, (part, None), label)
+                        }
+                    },
+                    face_fit,
+                )
+            };
+            let wide = || {
+                let focus = (people.len() >= settings.speaker.group)
+                    .then(|| cluster(people, (start, end), size, settings))
+                    .flatten();
+                show(wide_layout, start, end, (focus, None), None)
+            };
+            let shown = match beat.who {
+                Who::One(person) => close(person),
+                Who::Pair(top, bottom) => match (
+                    people[top].usual(start, end),
+                    people[bottom].usual(start, end),
+                ) {
+                    (Some(first), Some(second)) => show(
+                        &TwoUp,
+                        start,
+                        end,
+                        (Some(box_of(&first)), Some(box_of(&second))),
+                        Some(format!(
+                            "{} and {}",
+                            position_name(top, people.len()),
+                            position_name(bottom, people.len())
+                        )),
+                    )
+                    .map(|stretch| vec![stretch])
+                    .or_else(|_| close(top)),
+                    _ => close(top),
+                },
+                Who::Everyone => wide().map(|stretch| vec![stretch]),
+            };
+            match shown {
+                Ok(stretches) => made.extend(stretches),
+                // A beat that cannot be shown the way it was wanted is shown wide, which shows everyone; the whole atom fails only
+                // when even that cannot be done.
+                Err(reason) if framing_people => {
+                    notes.push(Fallback {
+                        at: start,
+                        wanted: layout.name().to_string(),
+                        reason: reason.to_string(),
+                    });
+                    made.push(wide()?);
+                }
+                Err(reason) => return Err(reason),
+            }
         }
         Ok(made)
     })();
     result.map_err(|reason| reason.to_string())
 }
+
+/// From this many people a shot is a group, for a layout that shows the whole picture.
+const GROUP_FROM: usize = 3;
+
+/// The face of `point` as a box, in pixels of the picture.
+fn box_of(point: &Point) -> Area {
+    let (x, y, width, height) = point.bounds();
+    Area::new(x, y, width, height)
+}
+
+/// The part of the picture that shows the people who are active over `span`, with room around them and the shape of a band, when that
+/// is clearly less than the whole picture; `None` when it is not.
+fn cluster(
+    people: &[Person],
+    (start, end): (f64, f64),
+    size: (f64, f64),
+    settings: &Settings,
+) -> Option<Area> {
+    let moving: Vec<&Person> = people
+        .iter()
+        .filter(|person| person.motion(start, end) >= settings.speaker.least_active / 2.0)
+        .collect();
+    let chosen: Vec<&Person> = if moving.is_empty() { people.iter().collect() } else { moving };
+    let faces: Vec<Area> = chosen
+        .iter()
+        .filter_map(|person| person.usual(start, end))
+        .map(|point| box_of(&point))
+        .collect();
+    let left = faces.iter().map(|face| face.x).fold(f64::MAX, f64::min);
+    let right = faces.iter().map(Area::right).fold(f64::MIN, f64::max);
+    let top = faces.iter().map(|face| face.y).fold(f64::MAX, f64::min);
+    let bottom = faces.iter().map(Area::bottom).fold(f64::MIN, f64::max);
+    if faces.is_empty() {
+        return None;
+    }
+    let face = faces.iter().map(|face| face.height).fold(0.0, f64::max);
+    // The faces with a face's width either side, the head's room above them and the shoulders below, in the shape of the band.
+    let wanted = (right - left + 2.0 * face).max((bottom - top + 3.0 * face) * CLUSTER_SHAPE);
+    let height = (wanted.max(size.0 * CLUSTER_NARROWEST) / CLUSTER_SHAPE).min(size.1);
+    let width = height * CLUSTER_SHAPE;
+    if width >= size.0 * CLUSTER_WIDEST {
+        return None;
+    }
+    let (cx, cy) = ((left + right) / 2.0, top + (bottom - top) / 2.0 + face);
+    Some(Area::new(
+        (cx - width / 2.0).clamp(0.0, size.0 - width).floor(),
+        (cy - height / 2.0).clamp(0.0, size.1 - height).floor(),
+        (width / 2.0).floor() * 2.0,
+        (height / 2.0).floor() * 2.0,
+    ))
+}
+
+/// The part of the picture a band shows of one person: in the band's shape, as tall as makes the face `BAND_FACE_SHARE` of it, no
+/// closer than a face's `max_close` allows, with the face a little above the middle.
+fn band_crop(face: &Area, size: (f64, f64), settings: &Settings) -> Area {
+    let narrowest = size.0 / settings.layouts.speaker_focus.max_close;
+    let wide = (face.height / BAND_FACE_SHARE * CLUSTER_SHAPE).max(narrowest);
+    let tall = (wide / CLUSTER_SHAPE).min(size.1);
+    let wide = (tall * CLUSTER_SHAPE).min(size.0);
+    let tall = wide / CLUSTER_SHAPE;
+    let (cx, cy) = face.centre();
+    Area::new(
+        (cx - wide / 2.0).clamp(0.0, size.0 - wide).floor(),
+        (cy - 0.45 * tall).clamp(0.0, size.1 - tall).floor(),
+        (wide / 2.0).floor() * 2.0,
+        (tall / 2.0).floor() * 2.0,
+    )
+}
+
+/// How much of a band's height a face is when one person is shown in it.
+const BAND_FACE_SHARE: f64 = 0.4;
+
+/// The shape of the part of a wide shot that shows a cluster (width over height), the narrowest it is made (of the picture's width) and
+/// the widest, from which it is the whole picture all the same.
+const CLUSTER_SHAPE: f64 = 16.0 / 9.0;
+const CLUSTER_NARROWEST: f64 = 0.4;
+const CLUSTER_WIDEST: f64 = 0.85;
 
 /// The stretches that show one person from `start` to `end`: one crop, moved on only if the face drifts out of it.
 fn follow(
@@ -349,22 +508,13 @@ fn follow(
             .usual(from, end)
             .or_else(|| person.usual(f64::MIN, f64::MAX))
             .ok_or(Reason::NoFace)?;
-        let (x, y, width, height) = usual.bounds();
-        let first = show(
-            from,
-            end,
-            Some(Area::new(x, y, width, height)),
-            label.clone(),
-        )?;
+        let first = show(from, end, Some(box_of(&usual)), label.clone())?;
         let crop = first.fit.crops["picture"];
         let left = person
             .track
             .iter()
             .filter(|point| point.t >= from + LEAST_STRETCH && point.t < end)
-            .find(|point| {
-                let (x, y, width, height) = point.bounds();
-                crop.holds(&Area::new(x, y, width, height)) < face_fit
-            });
+            .find(|point| crop.holds(&box_of(point)) < face_fit);
         match left {
             Some(point) => {
                 made.push(Stretch {
@@ -396,6 +546,7 @@ pub fn position_name(index: usize, count: usize) -> String {
 fn whole(atom: &Atom, size: (f64, f64), settings: &Settings) -> Stretch {
     let view = Shown {
         focus: None,
+        partner: None,
         camera: None,
     };
     Stretch {
@@ -415,6 +566,7 @@ fn blur_fit(size: (f64, f64), settings: &Settings) -> Fit {
             width: size.0,
             height: size.1,
             focus: None,
+            partner: None,
             camera: None,
             allow_zoom: false,
             settings: &settings.layouts,
@@ -436,6 +588,7 @@ fn settle(stretches: &mut [Stretch], size: (f64, f64), settings: &Settings, repo
             width: size.0,
             height: size.1,
             focus: stretch.view.focus,
+            partner: stretch.view.partner,
             camera: stretch.view.camera,
             allow_zoom: false,
             settings: &settings.layouts,
@@ -800,6 +953,7 @@ mod tests {
             camera: None,
             layout: None,
             wants_camera: content_type == "gaming",
+            voices: &[],
         }
     }
 
@@ -902,8 +1056,61 @@ mod tests {
         assert!(plan.parts[0].crop["picture"].x < 400 && plan.parts[1].crop["picture"].x > 1000);
     }
 
+    /// Three people across a 1920 x 1080 shot, the middle one's mouth moving (`talking`) and the others' still.
+    fn three_across(talking: usize) -> impl Fn(f64) -> Vec<Face> {
+        move |_| {
+            [400.0, 960.0, 1500.0]
+                .iter()
+                .enumerate()
+                .map(|(person, &x)| face(x, 200.0, if person == talking { 0.9 } else { 0.1 }))
+                .collect()
+        }
+    }
+
     #[test]
-    fn two_people_and_no_clear_speaker_falls_back_to_the_whole_picture_on_blur_with_the_reason() {
+    fn a_band_layout_crops_the_talker_in_a_group_in_the_shape_of_the_band_and_keeps_the_title_where_it_is() {
+        let settings = settings();
+        let scan = scan(Vec::new(), three_across(1));
+        let mut asked = inputs(&scan, &settings, "podcast");
+        asked.layout = Some("band_on_black");
+        let plan = plan(&clip(), &asked);
+        assert!(plan.parts.iter().all(|part| part.layout == "band_on_black"));
+        let crop = plan.parts[0].crop["picture"];
+        // Tighter than the whole picture, in the band's shape (16 : 9), round the middle person.
+        assert!(crop.width < 1700 && (f64::from(crop.width) / f64::from(crop.height) - 16.0 / 9.0).abs() < 0.02);
+        assert!(crop.x < 960 && crop.x + crop.width > 960);
+        assert_eq!(plan.parts[0].speaker.as_deref(), Some("middle"));
+        // The same band for every stretch of the clip: the title and the captions do not move.
+        assert_eq!(plan.layout_settings.len(), 1);
+        // With only two in the shot, a band layout shows the whole picture as before.
+        let two = scan_of_two();
+        let whole = plan_of(&two, &settings, "band_on_black");
+        assert_eq!(whole.parts[0].crop["picture"].width, 1920);
+    }
+
+    fn scan_of_two() -> Scan {
+        scan(Vec::new(), |_| vec![face(400.0, 200.0, 0.9), face(1300.0, 200.0, 0.1)])
+    }
+
+    fn plan_of(scan: &Scan, settings: &Settings, layout: &str) -> Plan {
+        let mut asked = inputs(scan, settings, "podcast");
+        asked.layout = Some(layout);
+        plan(&clip(), &asked)
+    }
+
+    #[test]
+    fn three_people_and_nobody_clearly_talking_are_shown_whole_on_a_band_not_as_a_wrong_face() {
+        let settings = settings();
+        let scan = scan(Vec::new(), |_| {
+            vec![face(400.0, 200.0, 0.5), face(960.0, 200.0, 0.5), face(1500.0, 200.0, 0.5)]
+        });
+        let plan = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+        assert!(plan.parts.iter().all(|part| part.layout == "band_on_black"), "{:?}", plan.parts);
+        assert_eq!(plan.parts[0].crop["picture"].width, 1920);
+    }
+
+    #[test]
+    fn two_people_and_no_clear_speaker_are_shown_together_wide_on_a_band() {
         let settings = settings();
         let scan = scan(Vec::new(), |_| {
             vec![face(400.0, 200.0, 0.5), face(1300.0, 200.0, 0.52)]
@@ -914,7 +1121,7 @@ mod tests {
                 .iter()
                 .map(|part| part.layout.as_str())
                 .collect::<Vec<_>>(),
-            ["full_frame_on_blur"]
+            ["band_on_black"]
         );
         assert_eq!(
             plan.parts[0].crop["picture"],
@@ -925,11 +1132,7 @@ mod tests {
                 height: 1080
             }
         );
-        assert!(
-            plan.report.fallbacks[0].reason.contains("who is talking"),
-            "{:?}",
-            plan.report.fallbacks
-        );
+        assert!(plan.report.fallbacks.is_empty(), "{:?}", plan.report.fallbacks);
         assert!(plan.zooms.is_empty());
     }
 

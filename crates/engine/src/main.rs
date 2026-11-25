@@ -44,6 +44,15 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Save a report to send to the team (logs, settings, recent jobs: no keys, no video words) on the Desktop.
+    Report {
+        /// What went wrong, in your words.
+        #[arg(long, default_value = "")]
+        note: String,
+        /// Write the zip here instead of delivering it to the Desktop.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Bring a video in from a link or a file: its details and its sound.
     Fetch {
         /// A video link, or the path of a video file.
@@ -572,6 +581,22 @@ fn main() {
     }
 }
 
+/// Saves the report for the team, on the Desktop or at `out`.
+fn report(note: &str, out: Option<PathBuf>) -> Result<()> {
+    let version = env!("CARGO_PKG_VERSION");
+    match out {
+        Some(path) => {
+            clipkit_engine::report::build(version, note, &path)?;
+            println!("Report saved: {}", path.display());
+        }
+        None => {
+            let sent = clipkit_engine::report::send(version, note)?;
+            println!("Report saved: {}\nSend this file to the Clipkit team.", sent.path.display());
+        }
+    }
+    Ok(())
+}
+
 /// The command that puts a problem right, when there is one.
 fn hint(problem: &Problem) -> Option<String> {
     let subject = problem.subject.as_deref()?;
@@ -587,6 +612,7 @@ fn hint(problem: &Problem) -> Option<String> {
 fn run(command: Commands) -> Result<()> {
     match command {
         Commands::Doctor { json } => doctor(json),
+        Commands::Report { note, out } => report(&note, out),
         Commands::Fetch {
             input,
             sections,

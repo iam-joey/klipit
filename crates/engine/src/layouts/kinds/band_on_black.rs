@@ -12,6 +12,10 @@ impl Layout for BandOnBlack {
         "band_on_black"
     }
 
+    fn frames_groups(&self) -> bool {
+        true
+    }
+
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
         let most = view.settings.band_on_black.max_enlargement;
         let fit = whole_picture_fit(view);
@@ -43,6 +47,7 @@ mod tests {
             width,
             height,
             focus: None,
+            partner: None,
             camera: None,
             allow_zoom: false,
             settings: &settings,

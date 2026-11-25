@@ -94,6 +94,39 @@ pub struct Speaker {
     pub least_sure: f64,
     /// The picture moves to the next speaker this many seconds before their first word.
     pub lead: f64,
+    /// Among several people, a shot of one of them is never shorter than this many seconds, so that the picture does not jump about.
+    #[serde(default = "Speaker::default_min_shot")]
+    pub min_shot: f64,
+    /// A mouth whose lips and jaw move less than this, together, is not talking (see `Person::motion`).
+    #[serde(default = "Speaker::default_least_active")]
+    pub least_active: f64,
+    /// Words nobody could be given to, for this many seconds, are crosstalk: everyone is shown.
+    #[serde(default = "Speaker::default_crowd")]
+    pub crowd: f64,
+    /// Turns this short, three or more in a row between the same two people, are a quick back and forth: both are shown.
+    #[serde(default = "Speaker::default_quick_turn")]
+    pub quick_turn: f64,
+    /// From this many faces in a shot it is a group: it takes longer to move on to the next speaker.
+    #[serde(default = "Speaker::default_group")]
+    pub group: usize,
+}
+
+impl Speaker {
+    fn default_min_shot() -> f64 {
+        2.0
+    }
+    fn default_least_active() -> f64 {
+        0.12
+    }
+    fn default_crowd() -> f64 {
+        1.5
+    }
+    fn default_quick_turn() -> f64 {
+        4.0
+    }
+    fn default_group() -> usize {
+        8
+    }
 }
 
 /// How the streamer's camera is found in a gaming clip.
@@ -147,6 +180,27 @@ pub struct SpeakerFocus {
     pub jump_zoom: f64,
     /// This share of the face must be inside the crop.
     pub face_fit: f64,
+    /// A face that would land shorter than this many pixels of the 1080 x 1920 frame is shown closer, as far as `max_close` allows.
+    #[serde(default = "SpeakerFocus::default_min_face")]
+    pub min_face: f64,
+    /// The closest a crop is made for a small face: no crop is shown at more than this many times its size in the source.
+    #[serde(default = "SpeakerFocus::default_max_close")]
+    pub max_close: f64,
+    /// A face that would still land shorter than this on the frame is not shown close at all.
+    #[serde(default = "SpeakerFocus::default_smallest_face")]
+    pub smallest_face: f64,
+}
+
+impl SpeakerFocus {
+    fn default_min_face() -> f64 {
+        170.0
+    }
+    fn default_max_close() -> f64 {
+        2.2
+    }
+    fn default_smallest_face() -> f64 {
+        90.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

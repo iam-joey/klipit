@@ -46,11 +46,11 @@ pub fn run_plan(plan: &Plan, cancel: &Cancel, on_frame: &mut dyn FnMut(i64)) -> 
         }
     })?;
     if !out.success {
-        return Err(
-            Problem::new(Code::Unexpected, "ffmpeg could not make the video.")
-                .detail(out.last_error_line())
-                .into(),
-        );
+        // The disk running out is the one cause worth its own words (see `Problem::of`).
+        return Err(Problem::new(Code::Unexpected, "The video could not be made.")
+            .fix("Try again. If it keeps happening, send a report from Settings.")
+            .detail(format!("ffmpeg: {}", out.last_error_line()))
+            .into());
     }
     Ok(())
 }

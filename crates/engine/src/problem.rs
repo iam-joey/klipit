@@ -22,6 +22,8 @@ pub enum Code {
     /// A live stream, which cannot be clipped yet.
     LiveStream,
     AgeRestricted,
+    /// The video is not shown in the country this Mac is in.
+    GeoBlocked,
     NotAVideo,
     NotFound,
     NoSpace,
@@ -119,8 +121,9 @@ impl Problem {
     /// This is where an error becomes what a person is shown, so it is also where the log gets the whole story: the error's
     /// full chain, which the person's message leaves out. A stop the person asked for is not a fault and is logged quietly.
     pub fn of(error: &anyhow::Error) -> Self {
-        let problem =
-            Self::find(error).unwrap_or_else(|| Self::new(Code::Unexpected, format!("{error:#}")));
+        let problem = Self::find(error)
+            .unwrap_or_else(|| Self::new(Code::Unexpected, format!("{error:#}")))
+            .or_disk_full();
         // What a model or service answered that could not be read may quote the transcript, so only its size is logged.
         let detail = problem.detail.as_deref().map(|text| match problem.code {
             Code::BadReply => format!("{} characters, not logged", text.chars().count()),
@@ -132,6 +135,19 @@ impl Problem {
         } else {
             tracing::warn!(code, subject, detail, "{error:#}");
         }
+        problem
+    }
+
+    /// A failure that was not given a code, whose own words say the disk is full (a write failing, or ffmpeg saying so).
+    fn or_disk_full(self) -> Self {
+        let says = |text: &str| text.contains("No space left on device") || text.contains("os error 28");
+        let full = self.code == Code::Unexpected
+            && (says(&self.message) || self.detail.as_deref().is_some_and(says));
+        if !full {
+            return self;
+        }
+        let mut problem = Self::disk_full();
+        problem.detail = self.detail.or(Some(self.message));
         problem
     }
 
@@ -152,9 +168,35 @@ impl Problem {
         Self::new(Code::Cancelled, "Stopped.")
     }
 
-    /// A program the engine runs is missing. `label` is how people know it.
+    /// A program the engine runs is missing. `label` is how people know it. A program that ships inside the app is a damaged
+    /// app, and the fix is to put it back.
     pub fn not_installed(label: &str, id: &str) -> Self {
-        Self::new(Code::NotInstalled, format!("{label} is not installed.")).about(id)
+        let problem = Self::new(Code::NotInstalled, format!("{label} is not installed.")).about(id);
+        if crate::tools::SHIPPED.contains(&id) {
+            problem.fix("A part of the app is missing. Download the app again and replace this copy, then try again.")
+        } else {
+            problem
+        }
+    }
+
+    /// The disk has no room left for what was being written.
+    pub fn disk_full() -> Self {
+        Self::new(Code::NoSpace, "This Mac's disk is full.")
+            .fix("Free some space (empty the Trash, delete big files), then try again.")
+    }
+
+    /// Claude Code's plan has run out of what it allows for now. `resets` is when it comes back, in the words Claude Code used.
+    pub fn plan_limit(label: &str, id: &str, resets: Option<&str>) -> Self {
+        let fix = match resets {
+            Some(when) => format!("The limit resets {when}. Try again then, or press Try again after that."),
+            None => "Wait a while (the limit usually resets within hours) and try again.".to_string(),
+        };
+        Self::new(
+            Code::Busy,
+            format!("Your {label} plan has hit its usage limit."),
+        )
+        .fix(fix)
+        .about(id)
     }
 
     /// There is nothing said to work from. `message` says in what way.
@@ -201,6 +243,13 @@ impl Problem {
 
     pub fn busy(label: &str, id: &str) -> Self {
         Self::new(Code::Busy, format!("{label} is not taking more requests right now.")).fix(format!("Wait a minute and try again. If it keeps happening, check the limits on the {label} account.")).about(id)
+    }
+
+    /// The service is up but has more work than it can take right now.
+    pub fn overloaded(label: &str, id: &str) -> Self {
+        Self::new(Code::ServiceDown, format!("{label} is overloaded right now."))
+            .fix("This passes. Wait a few minutes and try again.")
+            .about(id)
     }
 
     pub fn took_too_long(label: &str, id: &str) -> Self {
@@ -320,8 +369,8 @@ mod tests {
             (Code::NoCredit, Some("deepgram"))
         );
         assert_eq!(
-            Problem::not_installed("ffmpeg", "ffmpeg").to_string(),
-            "ffmpeg is not installed."
+            Problem::not_installed("Claude Code", "claude").to_string(),
+            "Claude Code is not installed."
         );
     }
 
@@ -341,6 +390,33 @@ mod tests {
             "{}",
             problem.message
         );
+    }
+
+    #[test]
+    fn a_full_disk_is_said_plainly_wherever_it_was_noticed() {
+        let write = std::io::Error::from_raw_os_error(28);
+        let from_a_write = anyhow::Error::new(write).context("could not save the clip");
+        let from_ffmpeg = anyhow::Error::new(
+            Problem::new(Code::Unexpected, "The video could not be made.")
+                .detail("ffmpeg: av_interleaved_write_frame(): No space left on device"),
+        );
+        for error in [from_a_write, from_ffmpeg] {
+            let problem = Problem::of(&error);
+            assert_eq!(
+                (problem.code, problem.message.as_str()),
+                (Code::NoSpace, "This Mac's disk is full.")
+            );
+            assert!(problem.fix.is_some() && problem.detail.is_some());
+        }
+        // A problem that has a code of its own is left as it is.
+        let other = anyhow::Error::new(Problem::new(Code::Busy, "Busy.").detail("No space left on device"));
+        assert_eq!(Problem::of(&other).code, Code::Busy);
+    }
+
+    #[test]
+    fn a_program_missing_from_the_app_says_to_reinstall_it() {
+        let ffmpeg = Problem::not_installed("ffmpeg", "ffmpeg");
+        assert!(ffmpeg.fix.as_deref().unwrap().contains("Download the app again"));
     }
 
     #[test]

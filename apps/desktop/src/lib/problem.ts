@@ -13,5 +13,5 @@ export function toProblem(thrown: unknown): Problem {
     };
   }
   const detail = thrown instanceof Error ? thrown.message : String(thrown);
-  return { code: "unexpected", message: "Something went wrong.", fix: "Try again. If it keeps happening, open Details and send them to us.", subject: null, detail };
+  return { code: "unexpected", message: "Something went wrong.", fix: "Try again. If it keeps happening, press Send report.", subject: null, detail };
 }

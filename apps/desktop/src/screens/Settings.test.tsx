@@ -175,3 +175,23 @@ describe("Settings: videos made at the same time", () => {
     expect(document.querySelector(".notice")).toBeNull();
   });
 });
+
+describe("Settings: checklist and report", () => {
+  it("opens the checklist, and has a Send report button that says what the file is for", async () => {
+    const user = userEvent.setup();
+    const bridge = createMockBridge("ready", { fast: true, freeze: true });
+    const onOpenSetup = vi.fn();
+    render(
+      <BridgeProvider bridge={bridge}>
+        <DownloadsProvider>
+          <Settings onOpenSetup={onOpenSetup} />
+        </DownloadsProvider>
+      </BridgeProvider>,
+    );
+    await user.click(await screen.findByRole("button", { name: "Open checklist" }));
+    expect(onOpenSetup).toHaveBeenCalledOnce();
+    expect(screen.getByText(/saves one file on your Desktop with the recent log/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Send report…" }));
+    expect(screen.getByRole("dialog", { name: "Send a report" })).toBeTruthy();
+  });
+});

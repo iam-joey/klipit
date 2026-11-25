@@ -5,3 +5,4 @@ pub mod facecam_above_gameplay;
 pub mod full_frame_on_blur;
 pub mod full_frame_on_dark;
 pub mod speaker_focus;
+pub mod two_up;

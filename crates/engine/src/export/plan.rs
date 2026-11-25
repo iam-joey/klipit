@@ -34,6 +34,7 @@ const FACECAM_ABOVE_GAMEPLAY: &str = "facecam_above_gameplay";
 const FULL_FRAME_ON_BLUR: &str = "full_frame_on_blur";
 const BAND_ON_BLACK: &str = "band_on_black";
 const FULL_FRAME_ON_DARK: &str = "full_frame_on_dark";
+const TWO_UP: &str = "two_up";
 
 /// One stretch of the picture that is drawn one way.
 #[derive(Debug, Clone, PartialEq)]
@@ -442,6 +443,30 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             graph.push(format!(
                 "[f{n}][g{n}]overlay={}:{},setsar=1[s{n}]",
                 game_at.0, game_at.1
+            ));
+        }
+        // Two people, one band above the other on black: the top band is placed on the canvas, the bottom one over it.
+        TWO_UP => {
+            let (top, bottom) = (crop_of(part, clip, "top")?, crop_of(part, clip, "bottom")?);
+            let (top_at, bottom_at) = (
+                placement(clip, layout, "top", size)?,
+                placement(clip, layout, "bottom", size)?,
+            );
+            graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
+            graph.push(format!(
+                "[a{n}]{},{}[f{n}]",
+                crop_filter(pixels(top, scale, picture)),
+                place_filter(top_at, resize, size)
+            ));
+            graph.push(format!(
+                "[b{n}]{},scale={}:{}:flags={resize}[g{n}]",
+                crop_filter(pixels(bottom, scale, picture)),
+                bottom_at.2,
+                bottom_at.3
+            ));
+            graph.push(format!(
+                "[f{n}][g{n}]overlay={}:{},setsar=1[s{n}]",
+                bottom_at.0, bottom_at.1
             ));
         }
         FULL_FRAME_ON_BLUR => {

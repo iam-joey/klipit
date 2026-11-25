@@ -7,6 +7,13 @@ use super::look::Look;
 use super::scan::{Face, Scan};
 use super::settings;
 
+/// How much a jaw that opens counts against lips that part (see [`Person::motion`]).
+const JAW_WEIGHT: f64 = 2.0;
+/// Looks further apart than this (a face lost for a moment) are not compared.
+const LONGEST_STEP: f64 = 0.3;
+/// How much a talking mouth's own pixels count against the lips: they move with the head as well.
+const MOUTH_WEIGHT: f64 = 0.25;
+
 /// One person in a shot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Person {
@@ -66,6 +73,31 @@ impl Person {
             .collect();
         (!seen.is_empty()).then(|| seen.iter().sum::<f64>() / seen.len() as f64)
     }
+
+    /// How much this person's mouth moved around `from` to `to`, from the lips and the jaw when they were read, with the change of the
+    /// mouth's pixels added in small part; 0 when nothing was seen there.
+    pub fn motion(&self, from: f64, to: f64) -> f64 {
+        let mut moved = Vec::new();
+        for pair in self.looks.windows(2) {
+            let ((before, old, old_blend), (after, new, new_blend)) = (
+                (pair[0].0.t, pair[0].1, pair[0].2),
+                (pair[1].0.t, pair[1].1, pair[1].2),
+            );
+            if after < from || after > to || after - before > LONGEST_STEP {
+                continue;
+            }
+            let jaw = old_blend
+                .zip(new_blend)
+                .map_or(0.0, |(old, new)| f64::from((new.jaw_open - old.jaw_open).abs()));
+            moved.push(f64::from((new.open - old.open).abs()) + JAW_WEIGHT * jaw);
+        }
+        let lips = if moved.is_empty() {
+            0.0
+        } else {
+            moved.iter().sum::<f64>() / moved.len() as f64
+        };
+        lips + MOUTH_WEIGHT * self.mouth_between(from, to).unwrap_or(0.0)
+    }
 }
 
 /// The people in the shot that runs from `from` to `to`, left to right.
@@ -79,7 +111,13 @@ pub fn people(scan: &Scan, from: f64, to: f64, rules: &settings::People) -> Vec<
     if looks.is_empty() {
         return Vec::new();
     }
-    let smallest = rules.smallest * f64::from(scan.height);
+    // A shot of a whole group is made of small faces; they are people all the same when they are as big as the biggest are.
+    let biggest = looks
+        .iter()
+        .flat_map(|(_, faces)| faces.iter())
+        .map(|face| f64::from(face.height))
+        .fold(0.0, f64::max);
+    let smallest = (rules.smallest * f64::from(scan.height)).min(biggest / 2.0);
     let mut groups: Vec<Vec<(usize, Face)>> = Vec::new();
     let mut every: Vec<(usize, Face)> = looks
         .iter()

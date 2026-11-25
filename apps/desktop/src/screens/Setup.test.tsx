@@ -109,4 +109,59 @@ describe("Setup", () => {
     await screen.findByRole("button", { name: "Resume" });
     expect(screen.getByText(/of 574 MB saved/)).toBeTruthy();
   });
+
+  it("also checks the app's programs, the disk, the music folder and this Mac, and ticks Continue when the rest is fine", async () => {
+    const user = userEvent.setup();
+    const { bridge } = setup("all_good");
+    await screen.findByText("All of them start.");
+    expect(screen.getByText("215 GB free.")).toBeTruthy();
+    expect(screen.getByText("MacBook Air · 24 GB · 8 cores")).toBeTruthy();
+    // No music folder is not a stop: the clips just have no music.
+    expect(screen.getByText(/No folder chosen, so clips have no music/)).toBeTruthy();
+    await waitFor(() => expect(continueButton().hasAttribute("disabled")).toBe(false));
+    // Choosing one is one button, and says what was found.
+    const save = vi.spyOn(bridge, "saveSettings");
+    await user.click(screen.getByRole("button", { name: "Choose folder" }));
+    await screen.findByText(/16 songs found: hype 10, inspiring 10/);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ music_folder: "/Users/you/Desktop/Clips" }));
+  });
+
+  it("warns about little disk room but does not stop Continue", async () => {
+    setup("low_disk");
+    await screen.findByText(/Only 6.2 GB is free/);
+    await waitFor(() => expect(continueButton().hasAttribute("disabled")).toBe(false));
+  });
+
+  it("stops Continue when a program of the app will not start, and says part of the app is missing", async () => {
+    setup("tools_broken");
+    await screen.findByText(/ffmpeg will not start/);
+    expect(screen.getByText(/download the app again and replace this copy/)).toBeTruthy();
+    expect(continueButton().hasAttribute("disabled")).toBe(true);
+  });
+
+  it("says a music folder that is gone is not there, as a warning only", async () => {
+    setup("music_missing");
+    await screen.findByText(/This folder is not there. Plug the drive back in/);
+    await waitFor(() => expect(continueButton().hasAttribute("disabled")).toBe(false));
+  });
+
+  it("opens with its own words when something has gone missing, and from Settings", async () => {
+    const bridge = createMockBridge("all_good", { fast: true, freeze: true });
+    const { rerender } = render(
+      <BridgeProvider bridge={bridge}>
+        <DownloadsProvider>
+          <Setup onContinue={() => {}} intro="missing" />
+        </DownloadsProvider>
+      </BridgeProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("One thing needs fixing");
+    rerender(
+      <BridgeProvider bridge={bridge}>
+        <DownloadsProvider>
+          <Setup onContinue={() => {}} intro="check" />
+        </DownloadsProvider>
+      </BridgeProvider>,
+    );
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Checklist");
+  });
 });
