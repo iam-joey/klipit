@@ -40,6 +40,31 @@ pub struct Preview {
     pub resize: String,
 }
 
+/// Draft: the quick look while editing (`preview`). Small, cheap to encode, made in short pieces that are kept and joined.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Draft {
+    /// x264 when the ffmpeg in use has it (a fast preset makes pieces in a fraction of the time they play for); the Mac's
+    /// hardware encoder when it has not.
+    pub encoder: String,
+    pub preset: String,
+    pub crf: u32,
+    /// The quality of the base of a piece, which is only made from again (see `plan::Stage`): high, so that the look made from it is as if
+    /// it were made from the source.
+    pub base_crf: u32,
+    /// The bitrates of the hardware encoder when there is no x264, for a 540 x 960 frame: the look, and the base of a piece.
+    pub fallback_video_kbps: u32,
+    pub base_fallback_video_kbps: u32,
+    pub audio_kbps: u32,
+    pub resize: String,
+    /// How long, at most, one kept piece of the video is. A change only makes the pieces it touches again.
+    pub piece_seconds: f64,
+    /// A piece shorter than this many seconds is joined to its neighbour instead of being made alone.
+    pub shortest_piece_seconds: f64,
+    /// How many pieces are made at once.
+    pub parallel: usize,
+}
+
 /// The blurred picture behind a picture that does not fill the frame.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -154,12 +179,21 @@ fn built_in_dark_copy() -> DarkCopy {
     built_in("dark_copy")
 }
 
+fn built_in_draft() -> Draft {
+    let built_in: serde_json::Value =
+        serde_json::from_str(BUILT_IN).expect("the built-in settings read");
+    serde_json::from_value(built_in["draft"].clone()).expect("the built-in draft reads")
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     #[serde(rename = "final")]
     pub finished: Final,
     pub preview: Preview,
+    /// A settings file from before there was a draft gets the built-in one.
+    #[serde(default = "built_in_draft")]
+    pub draft: Draft,
     pub blur: Blur,
     #[serde(default = "built_in_dark_copy")]
     pub dark_copy: DarkCopy,
@@ -183,6 +217,7 @@ impl Settings {
         match mode {
             Mode::Final => &self.finished.resize,
             Mode::Preview => &self.preview.resize,
+            Mode::Draft => &self.draft.resize,
         }
     }
 
@@ -190,6 +225,7 @@ impl Settings {
         match mode {
             Mode::Final => self.finished.audio_kbps,
             Mode::Preview => self.preview.audio_kbps,
+            Mode::Draft => self.draft.audio_kbps,
         }
     }
 
@@ -213,7 +249,20 @@ mod tests {
             ),
             ("libx264", "h264_videotoolbox")
         );
+        // The draft is small and cheap; its pieces are a few seconds, so that an edit makes again only a few.
+        assert_eq!(settings.draft.encoder, "libx264");
+        assert!(settings.draft.piece_seconds >= 1.0 && settings.draft.parallel >= 1);
         // The check holds the sound to what the sound mix aims for.
         assert_eq!(settings.checks.loudness_target, crate::sounds::TARGET_LUFS);
+    }
+
+    #[test]
+    fn a_settings_file_from_before_the_draft_gets_the_built_in_draft() {
+        let home = crate::process::scratch("export-settings-old");
+        let mut old: serde_json::Value = serde_json::from_str(BUILT_IN).unwrap();
+        old.as_object_mut().unwrap().remove("draft");
+        std::fs::write(home.join(FILE), old.to_string()).unwrap();
+        let loaded = Settings::load(&home).unwrap();
+        assert_eq!(loaded.draft, built_in_draft());
     }
 }

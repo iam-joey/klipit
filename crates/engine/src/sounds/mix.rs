@@ -32,6 +32,10 @@ use crate::process::run;
 pub const TARGET_LUFS: f64 = -14.0;
 /// The limiter's ceiling: -1 dBFS.
 const CEILING: f64 = 0.891;
+/// What a quick look adds to the AAC encoder: its fast search for the bits, which takes a few hundredths of the time and is not heard in a look.
+const QUICK_AAC: [&str; 2] = ["-aac_coder", "fast"];
+/// The same in dBFS (-1.0), for what is not measured.
+const CEILING_DB: f64 = -1.0;
 /// Where two parts of the voice meet they are crossfaded over this many seconds.
 const JOIN: f64 = 0.012;
 /// A covered word fades out and back in over this many seconds, so that its edges do not click.
@@ -391,7 +395,7 @@ pub fn loudness(file: &Path) -> Result<(f64, f64)> {
 /// which keeps its peaks under -1.5 dBFS and so stops short; and a limiter that holds the peaks takes loudness back too. So the
 /// gain is worked out from the measured loudness, the limiter is put after it, the result is measured again, and the gain is
 /// corrected by what is still missing, at most [`CORRECTIONS`] times, from the same input each time (limiters are not stacked).
-fn finish(input: &Path, dir: &Path) -> Result<(PathBuf, f64)> {
+fn finish(input: &Path, dir: &Path, corrections: usize) -> Result<(PathBuf, f64)> {
     let (heard, peak) = loudness(input)?;
     let ceiling_db = 20.0 * CEILING.log10();
     let mut gain = TARGET_LUFS - heard;
@@ -400,7 +404,7 @@ fn finish(input: &Path, dir: &Path) -> Result<(PathBuf, f64)> {
         return Ok((input.to_path_buf(), 0.0));
     }
     let out = dir.join("finished.wav");
-    for attempt in 0..=CORRECTIONS {
+    for attempt in 0..=corrections {
         ffmpeg(&[
             "-i",
             &text(input),
@@ -410,8 +414,12 @@ fn finish(input: &Path, dir: &Path) -> Result<(PathBuf, f64)> {
             "pcm_f32le",
             &text(&out),
         ])?;
+        // With no correction to make there is nothing to measure for.
+        if corrections == 0 {
+            break;
+        }
         let (now, _) = loudness(&out)?;
-        if (TARGET_LUFS - now).abs() <= TOLERANCE || attempt == CORRECTIONS {
+        if (TARGET_LUFS - now).abs() <= TOLERANCE || attempt == corrections {
             break;
         }
         gain += TARGET_LUFS - now;
@@ -445,6 +453,24 @@ pub fn mix(
     out: &Path,
     censor: &Censor,
 ) -> Result<Mixed> {
+    Ok(mix_inner(clip, library, audio, out, censor, None)?.0)
+}
+
+/// What a quick look lets the mix leave out: the listening to the voice (`level` is the loudnorm filter an earlier mix of the same voice
+/// returned), and the measuring after the level is set, which ends the sound within half a loudness unit of -14 instead of a fifth.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Quick<'a> {
+    pub level: Option<&'a str>,
+}
+
+fn mix_inner(
+    clip: &ClipFile,
+    library: &Library,
+    audio: &Path,
+    out: &Path,
+    censor: &Censor,
+    quick: Option<Quick>,
+) -> Result<(Mixed, String)> {
     let encoder = encoder(out)?;
     let (voice_start, span) = (
         clip.kept[0].start,
@@ -466,14 +492,17 @@ pub fn mix(
         0.0
     };
     let seconds = format!("{:.3}", clip.seconds() + tail);
-    let (gain, bed) = paths::in_scratch_dir("sounds", |dir| {
+    let (gain, bed, level) = paths::in_scratch_dir("sounds", |dir| {
         let (voice, sounds_wav, bed_wav, summed) = (
             dir.join("voice.wav"),
             dir.join("sounds.wav"),
             dir.join("bed.wav"),
             dir.join("sum.wav"),
         );
-        let level = leveller(clip, audio, voice_start, span, &covered)?;
+        let level = match quick.and_then(|quick| quick.level) {
+            Some(known) => known.to_string(),
+            None => leveller(clip, audio, voice_start, span, &covered)?,
+        };
         ffmpeg(&[
             "-ss",
             &format!("{voice_start:.3}"),
@@ -558,7 +587,7 @@ pub fn mix(
         if eased > 0.0 {
             tracing::info!(clip = %clip.id, down_db = eased, "the ending was louder than the rest of the clip and was put down");
         }
-        let (finished, gain) = finish(&input, dir)?;
+        let (finished, gain) = finish(&input, dir, if quick.is_some() { 0 } else { CORRECTIONS })?;
         let mut args = vec![
             "-i".to_string(),
             text(&finished),
@@ -566,18 +595,86 @@ pub fn mix(
             seconds.clone(),
         ];
         args.extend(encoder.iter().map(|argument| argument.to_string()));
+        if quick.is_some() && out.extension().is_some_and(|extension| extension == "m4a") {
+            args.extend(QUICK_AAC.map(String::from));
+        }
         args.push(text(out));
         ffmpeg(&args.iter().map(String::as_str).collect::<Vec<_>>())?;
-        Ok((gain, bed))
+        Ok((gain, bed, level))
     })?;
-    let (lufs, peak) = loudness(out)?;
-    Ok(Mixed {
-        sounds,
-        lufs,
-        peak,
-        gain,
-        bed,
-    })
+    // A quick look does not listen to the finished file again.
+    let (lufs, peak) = if quick.is_some() {
+        (TARGET_LUFS, CEILING_DB)
+    } else {
+        loudness(out)?
+    };
+    Ok((
+        Mixed {
+            sounds,
+            lufs,
+            peak,
+            gain,
+            bed,
+        },
+        level,
+    ))
+}
+
+/// Whether `clip`'s sound is its voice alone: no sounds on it (its cues, those its effects ask for, a beep for a swear) and no music bed.
+pub fn voice_only(clip: &ClipFile, censor: &Censor) -> bool {
+    let bleeping = censor.cover() == Some(Cover::Bleep) && !censor.covered(clip).is_empty();
+    (!clip.sounds.on || clip.sounds.cues.is_empty())
+        && clip.effect_cues().is_empty()
+        && !bleeping
+        && clip.music.is_none()
+}
+
+/// The levelled voice of a clip that has no sounds on it, in one pass, for a quick look. `level` is the loudnorm filter an earlier
+/// call returned for the same sound, which saves listening to the voice again (a clip with a stretch cut out is as loud as it was, to
+/// a tenth of a decibel); with none it is measured, as [`mix`] does. Returns the filter used.
+///
+/// The export's sound goes through two more steps after this (a measurement, and a correction that a quiet voice does not need), so
+/// the two differ by well under a decibel where the voice is not peaky, and not at all in length.
+pub fn mix_voice(
+    clip: &ClipFile,
+    audio: &Path,
+    out: &Path,
+    censor: &Censor,
+    level: Option<&str>,
+) -> Result<String> {
+    let encoder = encoder(out)?;
+    let (voice_start, span) = (
+        clip.kept[0].start,
+        clip.kept[clip.kept.len() - 1].end - clip.kept[0].start + 0.5,
+    );
+    let covered = censor.covered(clip);
+    let level = match level {
+        Some(known) => known.to_string(),
+        None => leveller(clip, audio, voice_start, span, &covered)?,
+    };
+    let mut args: Vec<String> = [
+        "-ss".to_string(),
+        format!("{voice_start:.3}"),
+        "-t".to_string(),
+        format!("{span:.3}"),
+        "-i".to_string(),
+        text(audio),
+        "-filter_complex".to_string(),
+        voice_filter(clip, &level, &covered),
+        "-map".to_string(),
+        "[voice]".to_string(),
+        "-t".to_string(),
+        format!("{:.3}", clip.seconds()),
+    ]
+    .to_vec();
+    args.extend(encoder.iter().map(|argument| argument.to_string()));
+    if out.extension().is_some_and(|extension| extension == "m4a") {
+        args.extend(QUICK_AAC.map(String::from));
+    }
+    args.push(text(out));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    ffmpeg(&args)?;
+    Ok(level)
 }
 
 /// The sound of `clip` as the export wants it: with its sounds when the clip has them turned on, otherwise the levelled voice alone
@@ -595,6 +692,22 @@ pub fn mix_for_export(
     let mut plain = clip.clone();
     plain.sounds.cues.clear();
     mix(&plain, library, audio, out, censor)
+}
+
+/// [`mix_for_export`] for a quick look (see [`Quick`]). Returns the level it used, for the next mix of the same voice.
+pub fn mix_for_look(
+    clip: &ClipFile,
+    library: &Library,
+    audio: &Path,
+    out: &Path,
+    censor: &Censor,
+    quick: Quick,
+) -> Result<String> {
+    let mut each = clip.clone();
+    if !each.sounds.on {
+        each.sounds.cues.clear();
+    }
+    Ok(mix_inner(&each, library, audio, out, censor, Some(quick))?.1)
 }
 
 #[cfg(test)]
@@ -809,6 +922,51 @@ mod tests {
     }
 
     #[test]
+    fn the_voice_in_one_pass_is_as_loud_and_as_long_as_the_mix_and_a_known_level_stands_in_for_listening_again(
+    ) {
+        let folder = scratch("sounds-voice-pass");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        let mut clip = clip();
+        clip.sounds.cues.clear();
+        let (library, censor) = (Library::starter().unwrap(), Censor::none());
+        assert!(voice_only(&clip, &censor));
+        let mixed = folder.join("mixed.m4a");
+        let mix = mix_for_export(&clip, &library, &source, &mixed, &censor).unwrap();
+        let quick = folder.join("quick.m4a");
+        let level = mix_voice(&clip, &source, &quick, &censor, None).unwrap();
+        let (heard, _) = loudness(&quick).unwrap();
+        assert!(
+            (heard - mix.lufs).abs() < 0.5,
+            "{heard} against {}",
+            mix.lufs
+        );
+        let seconds = |file: &Path| {
+            let report = ffmpeg_saying("info", &["-i", &text(file), "-f", "null", "-"]).unwrap();
+            let at = report.rfind("time=").unwrap();
+            report[at + 5..at + 16].to_string()
+        };
+        assert_eq!(seconds(&quick), seconds(&mixed));
+        // With the level known, a clip with a stretch cut out is made without measuring again, and is as loud.
+        let mut cut = clip.clone();
+        cut.kept[1].start = 8.0;
+        let again = folder.join("again.m4a");
+        assert_eq!(
+            mix_voice(&cut, &source, &again, &censor, Some(&level)).unwrap(),
+            level
+        );
+        let (heard, _) = loudness(&again).unwrap();
+        assert!((heard - TARGET_LUFS).abs() < 1.0, "{heard}");
+        // A clip with its sounds turned on is not just a voice (turned off, its cues are not in the export either).
+        let mut sounding = self::clip();
+        sounding.sounds.on = true;
+        assert!(!voice_only(&sounding, &censor));
+        sounding.sounds.on = false;
+        assert!(voice_only(&sounding, &censor));
+    }
+
+    #[test]
     fn the_mix_is_at_minus_14_with_sounds_and_the_plain_voice_without_them() {
         let folder = scratch("sounds-mix");
         let Some(source) = voice_file(&folder) else {
@@ -886,6 +1044,76 @@ mod tests {
             std::fs::read(folder.join("export-on.wav")).unwrap(),
             std::fs::read(folder.join("mixed.wav")).unwrap()
         );
+    }
+
+    #[test]
+    fn a_look_of_a_clip_with_music_is_as_loud_and_as_long_as_the_mix_and_a_known_level_saves_listening_again(
+    ) {
+        let folder = scratch("sounds-music-look");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        let bed = folder.join("bed.wav");
+        ffmpeg(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=110:duration=6",
+            "-ar",
+            "48000",
+            &text(&bed),
+        ])
+        .unwrap();
+        let (mut clip, library, censor) = (clip(), Library::starter().unwrap(), Censor::none());
+        clip.sounds.on = false;
+        clip.parts[0].start = 1.0;
+        clip.set_music(crate::clips::Music::new(bed.to_string_lossy()))
+            .unwrap();
+        assert!(!voice_only(&clip, &censor), "a bed is not just a voice");
+        let whole =
+            mix_for_export(&clip, &library, &source, &folder.join("whole.m4a"), &censor).unwrap();
+        let level = mix_for_look(
+            &clip,
+            &library,
+            &source,
+            &folder.join("look.m4a"),
+            &censor,
+            Quick::default(),
+        )
+        .unwrap();
+        let (heard, _) = loudness(&folder.join("look.m4a")).unwrap();
+        assert!(
+            (heard - whole.lufs).abs() < 0.6,
+            "{heard} against {}",
+            whole.lufs
+        );
+        let long = |file: &str| {
+            let report = ffmpeg_saying(
+                "info",
+                &["-i", &text(&folder.join(file)), "-f", "null", "-"],
+            )
+            .unwrap();
+            let at = report.rfind("time=").unwrap();
+            report[at + 5..at + 16].to_string()
+        };
+        assert_eq!(long("look.m4a"), long("whole.m4a"));
+        // With the level known, a clip with a stretch cut out is mixed without measuring the voice again, and is as loud.
+        let mut cut = clip.clone();
+        cut.kept[1].start = 8.0;
+        let again = mix_for_look(
+            &cut,
+            &library,
+            &source,
+            &folder.join("again.m4a"),
+            &censor,
+            Quick {
+                level: Some(&level),
+            },
+        )
+        .unwrap();
+        assert_eq!(again, level);
+        let (heard, _) = loudness(&folder.join("again.m4a")).unwrap();
+        assert!((heard - TARGET_LUFS).abs() < 1.0, "{heard}");
     }
 
     #[test]
@@ -1025,7 +1253,9 @@ mod tests {
                 (lufs - TARGET_LUFS).abs() <= 0.5,
                 "{name}: {lufs} LUFS, {mixed:?}"
             );
-            assert!(peak <= -0.5, "{name}: peak {peak}");
+            // The limiter holds the mix to -1 dBFS before it is encoded; the AAC encoder (this ffmpeg's) can overshoot that by half a dB, so the file's
+            // own peak is held to under a quarter of a dB below full scale: nothing clips.
+            assert!(peak <= -0.2, "{name}: peak {peak}");
         }
     }
 

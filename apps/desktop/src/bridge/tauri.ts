@@ -45,6 +45,7 @@ export const tauriBridge: Bridge = {
   setCamera: (key, box) => ask("set_camera", { key, rect: box }),
   exportClips: (key, ids, size) => ask("export_clips", { key, ids, size }),
   transcriptText: (key) => ask("transcript_text", { key }),
+  renderPreview: (key, clip, size) => ask("render_preview", { key, clip, size: size ?? null }),
   about: () => ask("about"),
   licences: () => ask("licences"),
   statsText: () => ask("stats_text"),

@@ -22,6 +22,7 @@ pub mod music;
 pub mod notices;
 pub mod paths;
 pub mod picks;
+pub mod preview;
 pub mod problem;
 pub mod process;
 pub mod recipes;

@@ -63,6 +63,10 @@ pub struct Plan {
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct CaptionList {
     pub frames: Vec<CaptionFrame>,
+    /// The width the pictures were drawn at; 1080 when the list does not say. Pictures drawn at the size of the frame are laid on
+    /// as they are, the others are scaled to it.
+    #[serde(default)]
+    pub width: Option<u32>,
     /// The picture of the end card's text, when the clip has one: a transparent 1080 x 1920 picture in the same folder.
     #[serde(default)]
     pub endcard: Option<String>,
@@ -81,11 +85,38 @@ pub struct Encoders {
     pub x264: bool,
 }
 
+/// A stretch of the finished clip, as frames: `from` up to, not including, `to`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub from: i64,
+    pub to: i64,
+}
+
+/// Which part of a job is made. The draft makes each piece in two: the picture first (cut, cropped, scaled and placed), then the rest
+/// (effects, captions, the encoder for the look) from that, so that a change to an effect, a look or the captions does not decode and
+/// scale the source again, which is most of the work.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Stage {
+    /// All of it, from the source to the finished file.
+    #[default]
+    Whole,
+    /// The picture of the stretch, as a file to make the rest from: no effects, no captions, no sound.
+    Base,
+    /// Everything after the picture, made from [`Wanted::base`].
+    Finish,
+}
+
 pub struct Wanted<'a> {
     pub clip: &'a ClipFile,
     pub picture: &'a Picture,
     pub captions: Option<(&'a Path, &'a CaptionList)>,
-    pub sound: &'a Path,
+    /// The clip's sound track; with none, the video has no sound (a piece of a draft, which is given its sound when joined).
+    pub sound: Option<&'a Path>,
+    /// Only this stretch of the clip is made, on a clock of its own that starts at 0 (see [`Window`]).
+    pub window: Option<Window>,
+    pub stage: Stage,
+    /// For [`Stage::Finish`]: the file [`Stage::Base`] made for the same window.
+    pub base: Option<&'a Path>,
     /// Where ffmpeg writes (a partial file, finished by the caller).
     pub out: &'a Path,
     /// Where the caption list is written, when there are captions.
@@ -167,6 +198,62 @@ pub fn stretches(clip: &ClipFile, spans: &[FrameSpan], fps: f64) -> Vec<Stretch>
         all.extend(these);
     }
     all
+}
+
+/// The part of `all` that falls in the window, cut to its edges.
+fn within(all: Vec<Stretch>, window: Window) -> Vec<Stretch> {
+    let mut at = 0;
+    let mut kept = Vec::new();
+    for stretch in all {
+        let (from, to) = (at.max(window.from), (at + stretch.frames).min(window.to));
+        if to > from {
+            kept.push(Stretch {
+                first: stretch.first + (from - at),
+                frames: to - from,
+                ..stretch
+            });
+        }
+        at += stretch.frames;
+    }
+    kept
+}
+
+/// The caption pictures that show over the window, on its own clock, which starts at 0. Each frame of the window is given the
+/// picture that the whole clip's list shows at it (a picture comes on at the frame nearest its time, as `fps` places it in the
+/// export), so a window's list is the same whatever the clip's clock is before it. Frames after the last picture have none.
+pub fn captions_in(list: &CaptionList, fps: f64, window: Window) -> CaptionList {
+    let mut at = 0.0;
+    let begins: Vec<i64> = list
+        .frames
+        .iter()
+        .map(|frame| {
+            let begin = (at * fps).round() as i64;
+            at += (frame.end - frame.start).max(0.001);
+            begin
+        })
+        .collect();
+    let ends = (at * fps).round() as i64;
+    let mut frames: Vec<CaptionFrame> = Vec::new();
+    for n in window.from..window.to.min(ends) {
+        let index = begins
+            .partition_point(|begin| *begin <= n)
+            .saturating_sub(1);
+        let file = &list.frames[index].file;
+        let seconds = |frame: i64| (frame - window.from) as f64 / fps;
+        match frames.last_mut() {
+            Some(last) if last.file == *file => last.end = seconds(n + 1),
+            _ => frames.push(CaptionFrame {
+                start: seconds(n),
+                end: seconds(n + 1),
+                file: file.clone(),
+            }),
+        }
+    }
+    CaptionList {
+        frames,
+        width: list.width,
+        endcard: list.endcard.clone(),
+    }
 }
 
 /// A rectangle of the clip's video in pixels of the picture file, on even numbers and inside the picture.
@@ -392,6 +479,23 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     let mut add = |items: &[&str]| args.extend(items.iter().map(|item| item.to_string()));
     match wanted.mode {
+        Mode::Draft if wanted.encoders.x264 => {
+            let crf = if wanted.stage == Stage::Base {
+                settings.draft.base_crf
+            } else {
+                settings.draft.crf
+            };
+            add(&[
+                "-c:v",
+                &settings.draft.encoder,
+                "-preset",
+                &settings.draft.preset,
+                "-crf",
+                &crf.to_string(),
+                "-g",
+                &(fps * 4.0).round().to_string(),
+            ]);
+        }
         Mode::Final if wanted.encoders.x264 => {
             let keyframes = (settings.finished.keyframe_seconds * fps).round().max(1.0);
             add(&[
@@ -409,10 +513,13 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
         }
         mode => {
             // The bitrates are for 1080 x 1920; a size with more or fewer pixels gets more or less.
-            let kbps = f64::from(if mode == Mode::Final {
-                settings.finished.fallback_video_kbps
-            } else {
-                settings.preview.video_kbps
+            let kbps = f64::from(match mode {
+                Mode::Final => settings.finished.fallback_video_kbps,
+                Mode::Preview => settings.preview.video_kbps,
+                Mode::Draft if wanted.stage == Stage::Base => {
+                    settings.draft.base_fallback_video_kbps
+                }
+                Mode::Draft => settings.draft.fallback_video_kbps,
             }) * wanted.size.scale().powi(2);
             add(&[
                 "-c:v",
@@ -424,6 +531,10 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
                 "-allow_sw",
                 "1",
             ]);
+            if mode == Mode::Draft {
+                // A piece has no pictures reordered, so that pieces join with nothing before or after the picture.
+                add(&["-bf", "0"]);
+            }
         }
     }
     let audio = settings.audio_kbps(wanted.mode);
@@ -448,20 +559,55 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
         "-tag:v",
         "avc1",
     ]);
-    add(&[
-        "-c:a",
-        "aac",
-        "-b:a",
-        &format!("{audio}k"),
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-    ]);
+    if wanted.sound.is_some() {
+        add(&[
+            "-c:a",
+            "aac",
+            "-b:a",
+            &format!("{audio}k"),
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+        ]);
+    } else {
+        add(&["-an"]);
+    }
     args
 }
 
-/// The ffmpeg job for one clip.
+/// What a clip's recipe asks of the frames around its ends: how many frames at the start hold the opening and the fade up, how many at
+/// the end hold the fade to black, and how many the end card adds after the clip. A piece of a draft must hold each whole.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RecipeFrames {
+    pub opening: i64,
+    pub closing: i64,
+    pub card: i64,
+}
+
+pub fn recipe_frames(clip: &ClipFile, fps: f64) -> RecipeFrames {
+    let Some(recipe) = &clip.recipe else {
+        return RecipeFrames::default();
+    };
+    let frames = |seconds: f64| (seconds * fps).round() as i64;
+    RecipeFrames {
+        opening: recipe.opening.as_ref().map_or(0, |open| match open.kind {
+            OpeningKind::FadeUp => frames(open.seconds) + 1,
+            _ => frames(open.lead + open.seconds).max(1) + 1,
+        }),
+        closing: recipe
+            .ending
+            .fade_out
+            .map_or(0, |seconds| frames(seconds) + 1),
+        card: recipe
+            .ending
+            .card
+            .as_ref()
+            .map_or(0, |card| frames(card.seconds).max(1)),
+    }
+}
+
+/// The ffmpeg job for one clip, or for a window of it (see [`Window`] and [`Stage`]).
 pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let (clip, picture) = (wanted.clip, wanted.picture);
     let fps = picture.fps_value();
@@ -478,13 +624,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         .about(clip.id.clone())
         .into());
     }
-    let shown: Vec<Stretch> = stretches(clip, &spans, fps);
-    let reading = Reading::new(spans[0].first, fps);
-    let last_frame = spans
-        .iter()
-        .map(|span| span.first + span.count)
-        .max()
-        .unwrap_or(0);
+    let all = stretches(clip, &spans, fps);
     let clip_frames = total_frames(&spans);
     let fps_text = picture.fps_text();
     let canvas = reveal::Canvas {
@@ -492,15 +632,86 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         fps,
         fps_text: &fps_text,
     };
-    let (opening, tail, card_image) = finishing(wanted, canvas, clip_frames as f64 / fps)?;
-    let frames = clip_frames + tail.as_ref().map_or(0, reveal::Tail::card_frames);
+    let (opening, whole_tail, card_image) = finishing(wanted, canvas, clip_frames as f64 / fps)?;
+    let card_frames = whole_tail.as_ref().map_or(0, reveal::Tail::card_frames);
+    // A window is cut from the whole clip's stretches, so that what it shows is the same whatever is around it.
+    let total = clip_frames + card_frames;
+    let window = wanted.window.map(|window| Window {
+        from: window.from.clamp(0, total),
+        to: window.to.clamp(0, total),
+    });
+    if window.is_some_and(|window| window.from < clip_frames && window.to > clip_frames) {
+        return Err(Problem::new(
+            Code::BadInput,
+            "A stretch of the clip cannot run from the clip into its end card.",
+        )
+        .about(clip.id.clone())
+        .into());
+    }
+    // The end card is a stretch of its own: black, with its picture faded in. It reads nothing of the clip's picture.
+    if window.is_some_and(|window| window.from >= clip_frames && window.to > window.from) {
+        return card_job(
+            wanted,
+            canvas,
+            whole_tail.as_ref(),
+            card_image.as_deref(),
+            settings,
+        );
+    }
+    let stage = wanted.stage;
+    let shown = match window {
+        Some(window) => within(all, window),
+        None => all,
+    };
+    let Some(first_shown) = shown.first() else {
+        return Err(Problem::new(
+            Code::BadInput,
+            "That stretch of the clip has no frames in it.",
+        )
+        .about(clip.id.clone())
+        .into());
+    };
+    let reading = Reading::new(first_shown.first, fps);
+    let last_frame = shown
+        .iter()
+        .map(|stretch| stretch.first + stretch.frames)
+        .max()
+        .unwrap_or(0);
+    let frames: i64 = match window {
+        Some(_) => shown.iter().map(|stretch| stretch.frames).sum(),
+        None => total,
+    };
     let seconds = frames as f64 / fps;
+    let offset = window.map_or(0, |window| window.from);
+    // What goes over the finished picture: the fades (of the stretch, on its clock) and, for the whole clip, the end card.
+    let tail = match window {
+        Some(window) => whole_tail
+            .as_ref()
+            .map(|tail| {
+                tail.within(
+                    offset as f64 / fps,
+                    (window.to - window.from) as f64 / fps,
+                    clip_frames as f64 / fps,
+                )
+            })
+            .filter(|tail| !tail.chain.is_empty()),
+        None => whole_tail,
+    }
+    .filter(|_| stage != Stage::Base);
+    // The opening is at the start of the clip: only the stretch that starts there has it (it holds all of the opening: see `preview`).
+    let opening = opening.filter(|_| window.is_none_or(|window| window.from == 0));
 
-    let count = shown.len();
+    // The stretches are drawn from the source, unless that was done already and kept as the base.
+    let drawn = if stage == Stage::Finish {
+        &[][..]
+    } else {
+        &shown[..]
+    };
+    let count = drawn.len();
     let mut graph: Vec<String> = Vec::new();
     if count == 1 {
         graph.push("[0:v]null[v0]".into());
-    } else {
+    } else if count > 1 {
         graph.push(format!(
             "[0:v]split={count}{}",
             (0..count).map(|n| format!("[v{n}]")).collect::<String>()
@@ -509,7 +720,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     // The frames of the finished clip before the stretch being drawn, and where the stand-ins for one-frame stretches fall.
     let mut before = 0;
     let mut stand_ins: Vec<i64> = Vec::new();
-    for (n, stretch) in shown.iter().enumerate() {
+    for (n, stretch) in drawn.iter().enumerate() {
         let from = reading.edge(stretch.first, fps);
         // `concat` takes how long a stretch is from the spacing of its frames, so a stretch of one frame would have no length and the
         // next would start on top of it, and `fps` would drop one of the two. Such a stretch is cut with the frame after it, which
@@ -541,26 +752,43 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         })
         .collect();
     let joined: String = (0..count).map(|n| format!("[s{n}]")).collect();
-    let fx = effects::build(
-        clip,
-        &effects::Clock::new(&spans, fps),
-        effects::Frame {
-            size: wanted.size,
-            fps,
-        },
-        &settings.effects,
-        matrix(&picture.colour),
-    );
+    let fx = if stage == Stage::Base {
+        effects::Built::default()
+    } else {
+        effects::build(
+            clip,
+            &effects::Clock::new(&spans, fps),
+            effects::Frame {
+                size: wanted.size,
+                fps,
+            },
+            &settings.effects,
+            matrix(&picture.colour),
+            window.map(|_| effects::Window {
+                shift: offset as f64 / fps,
+                seconds,
+            }),
+        )
+    };
+    let windowed_captions = match (window, wanted.captions) {
+        (Some(window), Some((folder, list))) => Some((folder, captions_in(list, fps, window))),
+        _ => None,
+    };
+    let captions: Option<(&Path, &CaptionList)> = match (&windowed_captions, wanted.captions) {
+        (Some((folder, list)), _) => Some((*folder, list)),
+        (None, Some(whole)) if window.is_none() => Some(whole),
+        _ => None,
+    }
+    .filter(|(_, list)| stage != Stage::Base && !list.frames.is_empty());
     // The progress bar goes over the captions, so it comes last of the picture's own; the fades and the end card go over all of it.
     let last = if tail.is_some() { "comp" } else { "vout" };
     let finished = if fx.bar.is_some() { "plain" } else { last };
-    let opened = if wanted.captions.is_some() {
-        "base"
-    } else {
-        finished
-    };
+    let opened = if captions.is_some() { "base" } else { finished };
     // An opening that uncovers the picture works on the picture before the captions are laid over it.
-    let opens = opening.as_ref().and_then(|(open, area)| reveal::opening(open, *area, canvas, "raw", opened));
+    let opens = opening
+        .as_ref()
+        .filter(|_| stage != Stage::Base)
+        .and_then(|(open, area)| reveal::opening(open, *area, canvas, "raw", opened));
     let joined_into = if opens.is_some() { "raw" } else { opened };
     let join = if count == 1 {
         String::new()
@@ -572,16 +800,26 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     } else {
         format!(",{},format=yuv420p", fx.chain)
     };
+    let source = if stage == Stage::Finish {
+        "[0:v]setpts=PTS-STARTPTS,".to_string()
+    } else {
+        format!("{joined}{join}{stand_ins}")
+    };
     graph.push(format!(
-        "{joined}{join}{stand_ins}fps={},format=yuv420p{effects_chain}[{joined_into}]",
-        picture.fps_text()
+        "{source}fps={},format=yuv420p{effects_chain}[{}]",
+        picture.fps_text(),
+        if stage == Stage::Base {
+            "vout"
+        } else {
+            joined_into
+        }
     ));
     graph.extend(opens.into_iter().flatten());
     let mut listing = None;
-    if let Some((folder, list)) = wanted.captions {
-        // The pictures are 1080 x 1920. For another size they are scaled with their colours weighted by their opacity, so that the edge of a
-        // letter does not take on the black of the clear pixels around it.
-        let resize = if wanted.size == Size::default() {
+    if let Some((folder, list)) = captions {
+        // The pictures are 1080 x 1920 unless they were drawn at the size asked for. For another size they are scaled with their colours
+        // weighted by their opacity, so that the edge of a letter does not take on the black of the clear pixels around it.
+        let resize = if list.width.unwrap_or(WIDTH) == wanted.size.width() {
             String::new()
         } else {
             format!("format=gbrap,premultiply=inplace=1,scale={}:{}:flags=lanczos,unpremultiply=inplace=1,", wanted.size.width(), wanted.size.height())
@@ -597,33 +835,27 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         graph.push(bar.source.clone());
         graph.push(format!("[track][bar]{},format=yuv420p[{last}]", bar.overlay));
     }
-    // The inputs are the picture, the captions when there are any, and the sound; the end card's picture comes after them.
-    let card_input = if listing.is_some() { 3 } else { 2 };
+    // The inputs are the picture, the captions when there are any, the sound when there is any; the end card's picture comes after them.
+    let card_input = 1 + usize::from(listing.is_some()) + usize::from(wanted.sound.is_some());
+    let card_image = card_image.filter(|_| window.is_none());
     if let Some(tail) = &tail {
         graph.extend(reveal::finish(tail, canvas, "comp", "vout", card_image.as_ref().map(|_| card_input), matrix(&picture.colour)));
     }
 
-    let mut args: Vec<String> = [
-        "-hide_banner",
-        "-nostdin",
-        "-y",
-        "-v",
-        "error",
-        "-nostats",
-        "-progress",
-        "pipe:1",
-    ]
-    .map(String::from)
-    .to_vec();
-    if let Some(seek) = reading.seek {
-        args.extend(["-ss".into(), format!("{seek:.6}")]);
+    let mut args = job_header();
+    if let (Stage::Finish, Some(base)) = (stage, wanted.base) {
+        args.extend(["-i".into(), base.display().to_string()]);
+    } else {
+        if let Some(seek) = reading.seek {
+            args.extend(["-ss".into(), format!("{seek:.6}")]);
+        }
+        args.extend([
+            "-t".into(),
+            format!("{:.6}", (last_frame - reading.base + 2) as f64 / fps),
+            "-i".into(),
+            picture.file.display().to_string(),
+        ]);
     }
-    args.extend([
-        "-t".into(),
-        format!("{:.6}", (last_frame - reading.base + 2) as f64 / fps),
-        "-i".into(),
-        picture.file.display().to_string(),
-    ]);
     if listing.is_some() {
         args.extend([
             "-f".into(),
@@ -634,7 +866,9 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             wanted.listing_path.display().to_string(),
         ]);
     }
-    args.extend(["-i".into(), wanted.sound.display().to_string()]);
+    if let Some(sound) = wanted.sound {
+        args.extend(["-i".into(), sound.display().to_string()]);
+    }
     if let (Some(image), Some(tail)) = (&card_image, &tail) {
         // A still, repeated for as long as the card is on.
         args.extend([
@@ -651,31 +885,99 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     // The picture and the sound came from a download: they may open files, and nothing on the network.
     args = guard_inputs(&args);
     args.extend(["-filter_complex".into(), graph.join(";")]);
-    args.extend([
-        "-map".into(),
-        "[vout]".into(),
-        "-map".into(),
-        format!("{}:a", if listing.is_some() { 2 } else { 1 }),
-    ]);
+    args.extend(["-map".into(), "[vout]".into()]);
+    if wanted.sound.is_some() {
+        args.extend([
+            "-map".into(),
+            format!("{}:a", if listing.is_some() { 2 } else { 1 }),
+        ]);
+    }
     args.extend(encoder_args(wanted, settings));
     // The sound is as long as the clip: after it the end card is silent.
-    if tail.as_ref().is_some_and(|tail| tail.card_frames() > 0) {
+    if wanted.sound.is_some() && tail.as_ref().is_some_and(|tail| tail.card_frames() > 0) {
         args.extend(["-af".into(), "apad".into()]);
     }
+    args.extend(["-t".into(), format!("{seconds:.6}")]);
+    // A piece of a draft is joined to others and is not played as it is: it has no use for its index at the front.
+    if window.is_none() {
+        args.extend(["-movflags".into(), "+faststart".into()]);
+    }
+    args.extend(["-f".into(), "mp4".into(), wanted.out.display().to_string()]);
+    Ok(Plan {
+        args,
+        listing,
+        frames,
+        extra_seconds: tail
+            .as_ref()
+            .map_or(0.0, |tail| tail.card_frames() as f64 / fps),
+    })
+}
+
+fn job_header() -> Vec<String> {
+    [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-v",
+        "error",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// The end card as a stretch of its own (a draft's last piece): black, with the card's picture faded in, as long as the card.
+fn card_job(
+    wanted: &Wanted,
+    canvas: reveal::Canvas,
+    tail: Option<&reveal::Tail>,
+    image: Option<&Path>,
+    settings: &Settings,
+) -> Result<Plan> {
+    let fps = wanted.picture.fps_value();
+    let Some(tail) = tail.filter(|tail| tail.card.is_some()) else {
+        return Err(Problem::new(Code::BadInput, "The clip has no end card.").into());
+    };
+    let mut graph = reveal::card(
+        tail,
+        canvas,
+        "vout",
+        image.map(|_| 0),
+        matrix(&wanted.picture.colour),
+    )
+    .unwrap_or_default();
+    graph.push("[voutc]null[vout]".into());
+    let mut args = job_header();
+    if let Some(image) = image {
+        args.extend([
+            "-loop".into(),
+            "1".into(),
+            "-framerate".into(),
+            canvas.fps_text.to_string(),
+            "-t".into(),
+            format!("{:.3}", tail.card_frames() as f64 / fps + 1.0),
+            "-i".into(),
+            image.display().to_string(),
+        ]);
+    }
+    args = guard_inputs(&args);
+    args.extend(["-filter_complex".into(), graph.join(";")]);
+    args.extend(["-map".into(), "[vout]".into()]);
+    args.extend(encoder_args(wanted, settings));
     args.extend([
         "-t".into(),
-        format!("{seconds:.6}"),
-        "-movflags".into(),
-        "+faststart".into(),
+        format!("{:.6}", tail.card_frames() as f64 / fps),
         "-f".into(),
         "mp4".into(),
         wanted.out.display().to_string(),
     ]);
     Ok(Plan {
         args,
-        listing,
-        frames,
-        extra_seconds: tail.as_ref().map_or(0.0, |tail| tail.card_frames() as f64 / fps),
+        listing: None,
+        frames: tail.card_frames(),
+        extra_seconds: tail.card_frames() as f64 / fps,
     })
 }
 
@@ -841,7 +1143,10 @@ mod tests {
             clip,
             picture,
             captions: None,
-            sound: Path::new("/tmp/sound.wav"),
+            sound: Some(Path::new("/tmp/sound.wav")),
+            window: None,
+            stage: Stage::Whole,
+            base: None,
             out: Path::new("/tmp/out.part"),
             listing_path: Path::new("/tmp/list.txt"),
             mode,
@@ -1014,6 +1319,7 @@ mod tests {
     fn the_caption_pictures_go_over_the_picture_with_the_times_they_were_made_for() {
         let (clip, picture) = (planned(), picture());
         let list = CaptionList {
+            width: None,
             frames: vec![
                 CaptionFrame {
                     start: 0.0,
@@ -1061,7 +1367,12 @@ mod tests {
         assert!(!graph_of(&plain).contains("color=c=black") && plain.extra_seconds == 0.0);
         let clip = with_recipe(json!({"name": "x", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}));
         let list = CaptionList {
-            frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "blank.png".into() }],
+            width: None,
+            frames: vec![CaptionFrame {
+                start: 0.0,
+                end: 1.0,
+                file: "blank.png".into(),
+            }],
             endcard: None,
         };
         let mut job = wanted(&clip, &picture, Mode::Final);
@@ -1081,7 +1392,12 @@ mod tests {
         let picture = picture();
         let clip = with_recipe(json!({"name": "x", "ending": {"fade_out": 0.3, "card": {"seconds": 2.0, "text": "@me"}}}));
         let list = CaptionList {
-            frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "blank.png".into() }],
+            width: None,
+            frames: vec![CaptionFrame {
+                start: 0.0,
+                end: 1.0,
+                file: "blank.png".into(),
+            }],
             endcard: Some("endcard.png".into()),
         };
         let folder = crate::process::scratch("plan-endcard");
@@ -1104,7 +1420,11 @@ mod tests {
         assert!(plan.args.iter().any(|arg| arg == "5.520000"), "{total:?} {:?}", plan.args);
         // Text that was never drawn is a plain problem, and so is a logo that is not there.
         let mut undrawn = wanted(&clip, &picture, Mode::Final);
-        let without = CaptionList { frames: list.frames.clone(), endcard: None };
+        let without = CaptionList {
+            width: None,
+            frames: list.frames.clone(),
+            endcard: None,
+        };
         undrawn.captions = Some((&folder, &without));
         assert_eq!(Problem::of(&build(&undrawn, &settings()).unwrap_err()).code, Code::NoCaptions);
         let logo = with_recipe(json!({"name": "x", "ending": {"card": {"seconds": 1.0, "image": "/nowhere/logo.png"}}}));
@@ -1131,6 +1451,7 @@ mod tests {
     fn a_picture_name_with_a_line_break_cannot_add_a_line_to_the_concat_list() {
         let (clip, picture) = (planned(), picture());
         let list = CaptionList {
+            width: None,
             frames: vec![CaptionFrame {
                 start: 0.0,
                 end: 0.5,
@@ -1142,6 +1463,7 @@ mod tests {
         job.captions = Some((Path::new("/c"), &list));
         assert!(build(&job, &settings()).is_err());
         let fine = CaptionList {
+            width: None,
             frames: vec![CaptionFrame {
                 start: 0.0,
                 end: 0.5,
@@ -1263,6 +1585,7 @@ mod tests {
                 json!({"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}}),
             );
         let list = CaptionList {
+            width: None,
             frames: vec![CaptionFrame {
                 start: 0.0,
                 end: 1.0,

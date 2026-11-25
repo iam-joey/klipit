@@ -1,6 +1,6 @@
 import { costLines } from "../lib/cost";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Choices, JobView, Problem, Rect, RestyleOptions, SizeOption } from "../bridge/types";
+import type { Choices, JobView, Problem, QuickLook, Rect, RestyleOptions, SizeOption } from "../bridge/types";
 import { useBridge } from "../context";
 import { findAgainWith, lastFind } from "../lib/find";
 import { toProblem } from "../lib/problem";
@@ -37,6 +37,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   // The clip whose chat is open (one at a time), and the clips changed in a chat since this screen opened.
   const [chatClip, setChatClip] = useState<string | null>(null);
   const [edited, setEdited] = useState<Set<string>>(new Set());
+  /** The quick look of each clip the chat has changed: the card plays it instead of the preview from before the edits. */
+  const [looks, setLooks] = useState<Record<string, QuickLook>>({});
   const seen = useRef(new Set<string>());
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -205,6 +207,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
                   onChat={active ? undefined : () => setChatClip(card.id === chatClip ? null : card.id)}
                   chatting={card.id === chatClip}
                   edited={edited.has(card.id)}
+                  look={looks[card.id]}
                 />
               ))}
             </div>
@@ -213,7 +216,11 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
                 videoKey={key}
                 card={chatCard}
                 onClose={() => setChatClip(null)}
-                onEdited={(clip) => setEdited((now) => new Set(now).add(clip))}
+                onEdited={(clip) => {
+                  setEdited((now) => new Set(now).add(clip));
+                  // The chat has made this look already, so this is a join; a look that cannot be made leaves the card as it was.
+                  bridge.renderPreview(key, clip).then((look) => setLooks((now) => ({ ...now, [clip]: look }))).catch(() => {});
+                }}
                 onExport={(clip) => void start(() => bridge.exportClips(key, [clip], (sizes.find((size) => size.is_default) ?? sizes[0])?.id ?? "1080"))}
               />
             ) : null}

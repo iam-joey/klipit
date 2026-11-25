@@ -7,7 +7,7 @@ import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAs
 
 type Methods = Pick<
   Bridge,
-  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "assetUrl" | "chooseFile" | "onFileDrop"
+  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "assetUrl" | "chooseFile" | "onFileDrop"
 >;
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -204,6 +204,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
   const videos = new Map([podcast, gaming, small, ...past].map((v) => [v.summary.key, v]));
   const inLibrary = (v: Video) => past.includes(v) || v.shown > 0 || runs.some((r) => r.video === v);
   let ticks: Record<string, string[]> = {};
+  let looks = 0;
   const runs: Run[] = [];
   let lastId = 0;
   const written = new Map<string, number>();
@@ -410,6 +411,21 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     setCamera: async (key, box) => start("camera", key, { options: { box } }),
     exportClips: async (key, ids, size) => start("export", key, { ids, size }),
     transcriptText: async (key) => SENTENCES.slice(0, written.get(key) ?? 0).join(" ") + " ",
+    renderPreview: async (key, clip, size = 540) => ({
+      clip,
+      file: `/mock/${key}/drafts/${clip}/draft.mp4`,
+      version: `${key}-${clip}-${(looks += 1)}`,
+      seconds: 42.3,
+      width: size,
+      height: (size / 9) * 16,
+      pieces: 16,
+      made: 1,
+      bases_made: 0,
+      captions_redrawn: false,
+      sound_kept: true,
+      unchanged: false,
+      timings: { captions: 0, sound: 0, pieces: 0.4, join: 0.1, total: 0.6 },
+    }),
     assetUrl: (path) => path,
     chooseFile: async () => "/Users/you/Movies/My video.mp4",
     onFileDrop: async () => () => {},

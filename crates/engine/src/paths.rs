@@ -90,7 +90,13 @@ pub fn in_scratch_dir<T>(label: &str, work: impl FnOnce(&Path) -> Result<T>) -> 
         .duration_since(UNIX_EPOCH)
         .map(|since| since.as_nanos())
         .unwrap_or_default();
-    let dir = std::env::temp_dir().join(format!("clipkit-{label}-{}-{stamp}", std::process::id()));
+    // Two calls in the same microsecond (a Mac's clock is no finer) from two threads are told apart by their number.
+    static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "clipkit-{label}-{}-{stamp}-{number}",
+        std::process::id()
+    ));
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(&dir)

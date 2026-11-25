@@ -208,7 +208,7 @@ pub fn exported_file(folder: &Path, id: &str, mode: Mode, size: Size) -> Option<
         .then_some(record.file)
 }
 
-fn file_stamp(path: &Path) -> String {
+pub(crate) fn file_stamp(path: &Path) -> String {
     let meta = path.metadata().ok();
     let stamp = meta
         .as_ref()
@@ -223,7 +223,7 @@ fn file_stamp(path: &Path) -> String {
 }
 
 /// The stretch of the video a clip's picture has to hold, with a little slack.
-fn reach(clip: &ClipFile, duration: f64) -> (f64, f64) {
+pub(crate) fn reach(clip: &ClipFile, duration: f64) -> (f64, f64) {
     (
         (clip.kept[0].start - REACH).max(0.0),
         (clip.kept[clip.kept.len() - 1].end + REACH).min(duration),
@@ -244,6 +244,34 @@ struct Run<'a> {
     cancel: &'a Cancel,
 }
 
+/// What the sound track of a clip is made from, besides the voice: the sounds on it, by their audio, and their levels.
+pub(crate) fn sounds_fingerprint(library: &Library, clip: &ClipFile) -> Result<serde_json::Value> {
+    if !clip.sounds.on {
+        return Ok(json!(null));
+    }
+    let used: Result<Vec<_>> = clip
+        .sounds
+        .cues
+        .iter()
+        .map(|cue| {
+            let sound = library.get(&cue.name)?;
+            let samples: Vec<u8> = sound
+                .samples
+                .iter()
+                .flat_map(|sample| sample.to_le_bytes())
+                .collect();
+            Ok(json!([
+                cue.at,
+                cue.name,
+                cue.volume,
+                sound.loudness,
+                fnv1a(&samples)
+            ]))
+        })
+        .collect();
+    Ok(json!({"volume": clip.sounds.volume, "cues": used?}))
+}
+
 /// Everything the exported file is made from, boiled down to a number: a clip whose number is as it was need not be made again.
 /// The pictures are told apart by their size and time of writing, which is enough since they are only ever written whole.
 fn fingerprint(
@@ -253,31 +281,7 @@ fn fingerprint(
     (picture, source_start): (&Path, f64),
     captions: &Path,
 ) -> Result<String> {
-    let sounds = if clip.sounds.on {
-        let used: Result<Vec<_>> = clip
-            .sounds
-            .cues
-            .iter()
-            .map(|cue| {
-                let sound = run.library.get(&cue.name)?;
-                let samples: Vec<u8> = sound
-                    .samples
-                    .iter()
-                    .flat_map(|sample| sample.to_le_bytes())
-                    .collect();
-                Ok(json!([
-                    cue.at,
-                    cue.name,
-                    cue.volume,
-                    sound.loudness,
-                    fnv1a(&samples)
-                ]))
-            })
-            .collect();
-        json!({"volume": clip.sounds.volume, "cues": used?})
-    } else {
-        json!(null)
-    };
+    let sounds = sounds_fingerprint(&run.library, clip)?;
     let list = read_captions(captions)?;
     let mut pictures: Vec<&str> = list
         .frames

@@ -151,6 +151,9 @@ pub struct Tail {
     /// Filters on the whole picture, in order, with commas between them: the fade up and the fade to black. Empty when there are none.
     pub chain: String,
     pub card: Option<Card>,
+    /// How long the fade up is, and the fade to black; the clip's length they are for.
+    fade_up: Option<f64>,
+    fade_out: Option<f64>,
 }
 
 /// The card on black after the clip.
@@ -178,26 +181,61 @@ pub fn tail(
     seconds: f64,
     canvas: Canvas,
 ) -> Option<Tail> {
-    let mut chain = Vec::new();
-    if let Some(length) = fade_up {
-        chain.push(format!("fade=t=in:st=0:d={length:.4}:color=black"));
-    }
-    if let Some(length) = fade_out {
-        let start = (seconds - length).max(0.0);
-        chain.push(format!("fade=t=out:st={start:.4}:d={length:.4}:color=black"));
-    }
     let card = card.map(|(card, content)| Card {
         frames: canvas.frames(card.seconds).max(1),
         fade_in: card.fade_in,
         content,
     });
+    let chain = fades(fade_up, fade_out, 0.0, seconds, seconds);
     (!chain.is_empty() || card.is_some()).then(|| Tail {
-        chain: chain.join(","),
+        chain,
         card,
+        fade_up,
+        fade_out,
     })
 }
 
+/// The fades on a stretch of a clip that is `clip_seconds` long: the stretch starts `shift` seconds into it and is `length` long, and the
+/// filters are on the stretch's own clock. Only a fade that reaches the stretch is in them.
+fn fades(
+    fade_up: Option<f64>,
+    fade_out: Option<f64>,
+    shift: f64,
+    length: f64,
+    clip_seconds: f64,
+) -> String {
+    let mut chain = Vec::new();
+    if let Some(d) = fade_up.filter(|d| shift < *d) {
+        let st = if shift == 0.0 {
+            "0".to_string()
+        } else {
+            format!("{:.4}", 0.0 - shift)
+        };
+        chain.push(format!("fade=t=in:st={st}:d={d:.4}:color=black"));
+    }
+    if let Some(d) = fade_out {
+        let start = (clip_seconds - d).max(0.0);
+        if shift + length > start {
+            chain.push(format!(
+                "fade=t=out:st={:.4}:d={d:.4}:color=black",
+                start - shift
+            ));
+        }
+    }
+    chain.join(",")
+}
+
 impl Tail {
+    /// The fades of the stretch that starts `shift` seconds into the clip and is `length` long, on its own clock, with no card.
+    pub fn within(&self, shift: f64, length: f64, clip_seconds: f64) -> Tail {
+        Tail {
+            chain: fades(self.fade_up, self.fade_out, shift, length, clip_seconds),
+            card: None,
+            fade_up: self.fade_up,
+            fade_out: self.fade_out,
+        }
+    }
+
     /// How many frames the card adds.
     pub fn card_frames(&self) -> i64 {
         self.card.as_ref().map_or(0, |card| card.frames)
@@ -217,9 +255,25 @@ pub fn finish(tail: &Tail, canvas: Canvas, input: &str, output: &str, image: Opt
     if !tail.chain.is_empty() {
         graph.push(format!("[{input}]{},format=yuv420p[{faded}]", tail.chain));
     }
-    let Some(card) = &tail.card else {
+    let Some(card_graph) = card(tail, canvas, output, image, matrix) else {
         return graph;
     };
+    graph.extend(card_graph);
+    graph.push(format!("[{faded}][{output}c]concat=n=2:v=1:a=0[{output}]"));
+    graph
+}
+
+/// The graph lines that make the card as `[<output>c]`: black for its length, with its picture faded in. `image` is the number of the
+/// ffmpeg input that holds the card's picture, when it has one. `None` when the tail has no card.
+pub fn card(
+    tail: &Tail,
+    canvas: Canvas,
+    output: &str,
+    image: Option<usize>,
+    matrix: &str,
+) -> Option<Vec<String>> {
+    let card = tail.card.as_ref()?;
+    let mut graph = Vec::new();
     let (width, height) = (canvas.width(), canvas.height());
     let seconds = card.frames as f64 / canvas.fps;
     match (&card.content, image) {
@@ -243,8 +297,7 @@ pub fn finish(tail: &Tail, canvas: Canvas, input: &str, output: &str, image: Opt
         }
         _ => graph.push(format!("{}[{output}c]", canvas.black(seconds))),
     }
-    graph.push(format!("[{faded}][{output}c]concat=n=2:v=1:a=0[{output}]"));
-    graph
+    Some(graph)
 }
 
 #[cfg(test)]

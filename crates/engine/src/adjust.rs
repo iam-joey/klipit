@@ -279,6 +279,15 @@ pub fn drop_clips_except(folder: &Path, keep: &[String]) -> Vec<String> {
         let _ = std::fs::remove_file(folder.join(clips::CLIPS_FOLDER).join(format!("{id}.json")));
         let _ = std::fs::remove_dir_all(captions.join(id));
         let _ = std::fs::remove_file(captions.join(".clips").join(format!("{id}.json")));
+        // What the quick look while editing made for the clip.
+        let _ = std::fs::remove_dir_all(folder.join(captions::DRAFT_FOLDER).join(id));
+        let _ = std::fs::remove_file(
+            folder
+                .join(captions::DRAFT_FOLDER)
+                .join(".clips")
+                .join(format!("{id}.json")),
+        );
+        let _ = std::fs::remove_dir_all(folder.join(crate::preview::DRAFTS_FOLDER).join(id));
         let _ = std::fs::remove_file(
             folder
                 .join(results::POSTERS_FOLDER)

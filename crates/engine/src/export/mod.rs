@@ -16,8 +16,8 @@
 pub mod batch;
 pub mod check;
 mod effects;
-mod encode;
-mod plan;
+pub(crate) mod encode;
+pub(crate) mod plan;
 mod reveal;
 mod settings;
 pub mod size;
@@ -50,6 +50,8 @@ pub enum Mode {
     /// x264 at a high quality: the file to post.
     #[default]
     Final,
+    /// Small and cheap, for the quick look while editing: never a file to post (see [`crate::preview`]).
+    Draft,
 }
 
 impl Mode {
@@ -57,6 +59,7 @@ impl Mode {
         match self {
             Mode::Preview => "preview",
             Mode::Final => "final",
+            Mode::Draft => "draft",
         }
     }
 
@@ -165,7 +168,10 @@ pub fn render(
             clip: inputs.clip,
             picture: inputs.picture,
             captions: list.as_ref().map(|(folder, list)| (*folder, list)),
-            sound: inputs.sound,
+            sound: Some(inputs.sound),
+            window: None,
+            stage: plan::Stage::Whole,
+            base: None,
             out: &partial,
             listing_path: &listing,
             mode: inputs.mode,
@@ -207,7 +213,7 @@ pub fn render(
     })
 }
 
-pub(super) fn read_captions(folder: &Path) -> Result<CaptionList> {
+pub(crate) fn read_captions(folder: &Path) -> Result<CaptionList> {
     let missing = || {
         Problem::new(
             Code::NoCaptions,

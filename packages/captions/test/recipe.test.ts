@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createScene, type ClipFile, type Recipe } from '../src/index.ts';
+import { loadImage } from '@napi-rs/canvas';
 import { loadStickers, renderClip } from '../src/node.ts';
 import { canvas, changed, fixture, inkBox, styles } from './helpers.ts';
 
@@ -217,5 +218,21 @@ test('the end card text is drawn into its own picture, and a card with a logo or
     const none = await renderClip(card(extra), styles, folder);
     assert.equal(none.endcard, undefined);
     assert.ok(!existsSync(join(folder, 'endcard.png')));
+  }
+});
+
+test('a style drawn small for the quick look is the same pictures at half size, end card included', async () => {
+  const [big, small] = [mkdtempSync(join(tmpdir(), 'captions-big-')), mkdtempSync(join(tmpdir(), 'captions-small-'))];
+  const clip = changed(withRecipe({ name: 'x', captions: { words: 1 }, ending: { card: { seconds: 1.85, text: '@clipkit' } } }), (copy) => {
+    copy.kept = [{ start: 121.13, end: 126 }];
+    copy.words = copy.words.filter((word) => word.end < 126);
+  });
+  const whole = await renderClip(clip, styles, big);
+  const half = await renderClip(clip, styles, small, { scale: 0.5 });
+  assert.deepEqual(half.frames, whole.frames, 'the same words at the same times');
+  assert.equal(half.endcard, 'endcard.png');
+  for (const file of ['endcard.png', half.frames.find((frame) => frame.file !== 'blank.png')!.file]) {
+    const picture = await loadImage(join(small, file));
+    assert.deepEqual([picture.width, picture.height], [540, 960], file);
   }
 });

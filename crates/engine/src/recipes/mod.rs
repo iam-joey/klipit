@@ -426,6 +426,8 @@ pub enum Action<'a> {
 pub struct Options<'a> {
     /// Only the clip whose name starts with this.
     pub clip: Option<&'a str>,
+    /// Leave the usual caption pictures stale (see `effects::Options::lazy_captions`).
+    pub lazy_captions: bool,
 }
 
 /// One clip, after the action.
@@ -469,8 +471,16 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, a
             }
         }
         // The captions depend on the style, so they are drawn again when what they were drawn from is not this clip: whatever made the difference.
-        let drawn = folder.join(captions::CAPTIONS_FOLDER).join(&clip.id).join("list.json").is_file();
-        if drawn && wanted.is_some() && !captions::current(folder, &clip, None, Some(fps)) {
+        let drawn = folder
+            .join(captions::CAPTIONS_FOLDER)
+            .join(&clip.id)
+            .join("list.json")
+            .is_file();
+        if drawn
+            && !options.lazy_captions
+            && wanted.is_some()
+            && !captions::current(folder, &clip, None, Some(fps))
+        {
             stale.push(file.clone());
         }
         done.push((

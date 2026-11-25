@@ -1,6 +1,6 @@
 // The headless program: clip files in, caption pictures and times out.
 //
-//   node src/cli.ts --out <folder> [--style <name>] [--fps <n>] [--styles <folder>]... <clip file>...
+//   node src/cli.ts --out <folder> [--style <name>] [--fps <n>] [--scale <share>] [--styles <folder>]... <clip file>...
 //
 // For each clip file it writes <folder>/<clip id>/ with a transparent PNG for each time the text on screen
 // changes and `list.json` with when each is on screen, and prints one line of JSON about it on stdout.
@@ -31,14 +31,17 @@ async function main(): Promise<void> {
       out: { type: 'string' },
       style: { type: 'string' },
       fps: { type: 'string' },
+      scale: { type: 'string' },
       styles: { type: 'string', multiple: true },
     },
   });
   if (!values.out || positionals.length === 0) {
-    throw new Problem('bad_input', 'Usage: cli.ts --out <folder> [--style <name>] [--fps <n>] [--styles <folder>]... <clip file>...');
+    throw new Problem('bad_input', 'Usage: cli.ts --out <folder> [--style <name>] [--fps <n>] [--scale <share>] [--styles <folder>]... <clip file>...');
   }
   const fps = values.fps === undefined ? undefined : Number(values.fps);
   if (fps !== undefined && !(fps >= 1 && fps <= 120)) throw new Problem('bad_input', `"${values.fps}" is not a number of frames per second.`);
+  const scale = values.scale === undefined ? undefined : Number(values.scale);
+  if (scale !== undefined && !(scale >= 0.25 && scale <= 1)) throw new Problem('bad_input', `"${values.scale}" is not a size for the pictures: use a share of the usual from 0.25 to 1.`);
   registerFonts();
   const styles = loadStyles(STYLES_DIR, ...(values.styles ?? []));
   for (const file of positionals) {
@@ -47,7 +50,7 @@ async function main(): Promise<void> {
     drawing = `drawing the clip ${clip.id}`;
     const started = performance.now();
     const folder = join(resolve(values.out), clip.id);
-    const rendered = await renderClip(clip, styles, folder, { style: values.style, fps });
+    const rendered = await renderClip(clip, styles, folder, { style: values.style, fps, scale });
     console.log(JSON.stringify({ clip: clip.id, folder, style: rendered.style, seconds: rendered.duration, images: rendered.images, changes: rendered.frames.length, ms: Math.round(performance.now() - started) }));
   }
 }

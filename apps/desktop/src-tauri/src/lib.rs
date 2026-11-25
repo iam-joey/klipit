@@ -97,6 +97,7 @@ pub fn run() {
             commands::set_camera,
             commands::export_clips,
             commands::transcript_text,
+            commands::render_preview,
             chat::chat_status,
             chat::chat_models,
             chat::chat_open,

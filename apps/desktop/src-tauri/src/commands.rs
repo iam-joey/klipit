@@ -377,3 +377,23 @@ pub fn export_clips(
 pub async fn transcript_text(key: String) -> Reply<String> {
     blocking(move || results::transcript_text(&key).map_err(problem)).await
 }
+
+/// A quick look at one clip as it is now (a small video made in a second or two, from the clip file; see the engine's `preview`):
+/// for the editing loop. Asked for again after every edit, it makes again only what the edit touched. `size` is 540, 720 or 1080.
+#[tauri::command]
+pub async fn render_preview(
+    key: String,
+    clip: String,
+    size: Option<u32>,
+) -> Reply<clipkit_engine::preview::Preview> {
+    blocking(move || {
+        clipkit_engine::preview::render_for_video(
+            &key,
+            &clip,
+            size.map(|size| size.to_string()).as_deref(),
+            &clipkit_engine::export::Cancel::default(),
+        )
+        .map_err(problem)
+    })
+    .await
+}

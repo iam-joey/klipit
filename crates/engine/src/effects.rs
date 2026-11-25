@@ -58,6 +58,9 @@ pub struct Options<'a> {
     pub clip: Option<&'a str>,
     /// The times are seconds of the source video, not of the clip.
     pub source_clock: bool,
+    /// Leave the pictures over the video as they are even when the edit made them stale, for an editor that looks at the clip with
+    /// `preview` (which draws what it needs, small and fast). They are drawn the next time a video is made.
+    pub lazy_captions: bool,
 }
 
 /// One effect of a clip, as listed to a person.
@@ -259,6 +262,7 @@ pub fn run(
             .join("list.json")
             .is_file();
         if drawn
+            && !options.lazy_captions
             && !matches!(action, Action::List)
             && !captions::current(folder, &clip, None, Some(fps))
         {
@@ -415,6 +419,7 @@ mod tests {
                 &Options {
                     clip: Some("1-"),
                     source_clock,
+                    ..Default::default()
                 },
                 &action,
                 &mut |_| {},
@@ -482,6 +487,7 @@ mod tests {
             &Options {
                 clip: Some("1-"),
                 source_clock: false,
+                ..Default::default()
             },
             &Action::Undo,
             &mut |_| {},
@@ -557,6 +563,7 @@ mod tests {
                 &Options {
                     clip: Some("1-"),
                     source_clock: true,
+                    ..Default::default()
                 },
                 &action,
                 &mut |_| {},

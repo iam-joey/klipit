@@ -12,6 +12,7 @@ use crate::clips::ClipFile;
 use crate::effects;
 use crate::export::{self, batch, Cancel, Size};
 use crate::intake::Manifest;
+use crate::preview;
 use crate::problem::{Code, Problem};
 
 /// Everything a previewer needs to know about the clip it is to show.
@@ -40,9 +41,41 @@ pub trait Previewer: Send {
     fn render(&self, request: &Request) -> Result<Preview>;
 }
 
-/// The previewer a chat starts with: the one place to change when a faster way of making the picture is ready.
+/// The previewer a chat starts with: the quick look (see [`crate::preview`]), a second or two after an edit.
 pub fn default_previewer() -> Box<dyn Previewer> {
-    Box::new(Standard)
+    Box::new(Quick)
+}
+
+/// The quick look of the clip: small, made in pieces of which only those the edit touched are made again.
+pub struct Quick;
+
+impl Previewer for Quick {
+    fn render(&self, request: &Request) -> Result<Preview> {
+        let look = preview::render_file(
+            request.home,
+            request.folder,
+            request.manifest,
+            request.file,
+            &preview::Options::default(),
+            &Cancel::default(),
+        )?;
+        std::fs::create_dir_all(request.out)?;
+        // The look is one file that is made again at each edit; a chat keeps a file for each revision, so that the window that still shows an
+        // older one (and an undo) is not changed under it. A link costs nothing, and the next look replaces the name, not the file.
+        let file = request.out.join(format!("rev-{:03}.mp4", request.rev));
+        let _ = std::fs::remove_file(&file);
+        if std::fs::hard_link(&look.file, &file).is_err() {
+            std::fs::copy(&look.file, &file)?;
+        }
+        let timings = look.timings;
+        Ok(Preview {
+            file,
+            timing: Some((
+                Duration::from_secs_f64(timings.captions),
+                Duration::from_secs_f64((timings.total - timings.captions).max(0.0)),
+            )),
+        })
+    }
 }
 
 /// The whole clip at 720p, as an export would make it.

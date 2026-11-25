@@ -23,6 +23,10 @@ use crate::tools;
 
 /// The folder of a video's work folder that holds the caption pictures, one folder for each clip.
 pub const CAPTIONS_FOLDER: &str = "captions";
+/// The folder of a video's work folder that holds the pictures drawn for the quick look while editing: smaller, one folder for each clip.
+pub const DRAFT_FOLDER: &str = "captions-draft";
+/// How big the draft's pictures are, against the usual 1080 x 1920: they are drawn at 540 x 960.
+pub const DRAFT_SCALE: f64 = 0.5;
 /// Inside the captions folder: the clip files as the captions are drawn from them, with the swear words as the person chose to show them.
 const DRAWN_FROM_FOLDER: &str = ".clips";
 /// The folder of the Clipkit home folder with a person's own caption styles, one JSON file each.
@@ -50,7 +54,7 @@ pub fn fps_of(info: &VideoInfo) -> u32 {
 
 /// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
 /// are planned after it and change the clip file, which must not make the captions be drawn again.
-fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> String {
+fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: bool) -> String {
     let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
     // Emphasis and stickers are drawn with the captions; a clip without them is drawn from what it always was.
     let drawn = clip.caption_effects();
@@ -62,16 +66,36 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> String 
         let card = recipe.ending.card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
         whole["recipe"] = json!({"captions": recipe.captions, "title": recipe.title, "card": card});
     }
+    // Pictures drawn small are not the usual ones, so each has its own print.
+    if draft {
+        whole["scale"] = json!(DRAFT_SCALE);
+    }
     format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
 }
 
 /// Whether the clip's caption pictures are there and were drawn from the clip as it is now (in `style`, at `fps`). Every drawing
 /// leaves its fingerprint, so a clip that changed since, in any way and by whatever made the change, is found out here.
 pub fn current(folder: &Path, clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> bool {
-    let at = folder.join(CAPTIONS_FOLDER).join(&clip.id);
+    is_current(folder, CAPTIONS_FOLDER, clip, style, fps, false)
+}
+
+/// The same for the draft's pictures (see [`run_draft`]).
+pub fn draft_current(folder: &Path, clip: &ClipFile, fps: Option<u32>) -> bool {
+    is_current(folder, DRAFT_FOLDER, clip, None, fps, true)
+}
+
+fn is_current(
+    folder: &Path,
+    kind: &str,
+    clip: &ClipFile,
+    style: Option<&str>,
+    fps: Option<u32>,
+    draft: bool,
+) -> bool {
+    let at = folder.join(kind).join(&clip.id);
     at.join("list.json").is_file()
         && std::fs::read_to_string(at.join(DRAWN_FROM_FILE))
-            .is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps))
+            .is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps, draft))
 }
 
 /// What was drawn for one clip.
@@ -97,6 +121,29 @@ pub fn run(
     options: &Options,
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
+    draw(home, folder, files, options, false, on_done)
+}
+
+/// The same, drawn small (540 x 960) into the draft folder for the quick look while editing: several times faster, since the
+/// pictures are not drawn big and shrunk after. The usual pictures are left as they are.
+pub fn run_draft(
+    home: &Path,
+    folder: &Path,
+    files: &[PathBuf],
+    options: &Options,
+) -> Result<Vec<Done>> {
+    draw(home, folder, files, options, true, &mut |_| {})
+}
+
+fn draw(
+    home: &Path,
+    folder: &Path,
+    files: &[PathBuf],
+    options: &Options,
+    draft: bool,
+    on_done: &mut dyn FnMut(&Done),
+) -> Result<Vec<Done>> {
+    let kind = if draft { DRAFT_FOLDER } else { CAPTIONS_FOLDER };
     let mut inputs = Vec::new();
     let mut prints = Vec::new();
     for file in files {
@@ -105,10 +152,10 @@ pub fn run(
             return Err(Problem::new(Code::NoLayouts, format!("The clip {} has no room planned for its captions: its layout \"{layout}\" has no safe zones.", clip.id)).fix("Plan the layouts first.").about(clip.id).into());
         }
         replace_placeholder(file, &mut clip, options.content_type)?;
-        inputs.push(write_view(home, folder, file, &clip)?);
+        inputs.push(write_view(home, folder, kind, file, &clip)?);
         prints.push((
             clip.id.clone(),
-            drawn_from(&clip, options.style, options.fps),
+            drawn_from(&clip, options.style, options.fps, draft),
         ));
     }
     let missing = || {
@@ -125,9 +172,11 @@ pub fn run(
     let script = tools::captions_script(&dir).ok_or_else(missing)?;
     let node = tools::find("node").ok_or_else(|| Problem::not_installed("Node.js", "node"))?;
     let own_styles = home.join(STYLES_FOLDER);
-    let out = folder.join(CAPTIONS_FOLDER);
+    let out = folder.join(kind);
     std::fs::create_dir_all(&out)?;
     let mut command = Command::new(&node);
+    // Encoding the pictures is most of the time, and runs on node's pool of threads, which is four unless it is told more.
+    command.env("UV_THREADPOOL_SIZE", "8");
     // The program that draws text someone else wrote (a hook title, a transcript's words) may read its own files, the clip files
     // it is given and the person's own styles, and write only the pictures: it cannot start a program or touch anything else.
     if tools::bundled("node").as_deref() == Some(node.as_path()) {
@@ -139,6 +188,9 @@ pub fn run(
     }
     if let Some(fps) = options.fps {
         command.args(["--fps", &fps.to_string()]);
+    }
+    if draft {
+        command.args(["--scale", &DRAFT_SCALE.to_string()]);
     }
     if own_styles.is_dir() {
         command.arg("--styles").arg(own_styles);
@@ -216,10 +268,16 @@ fn unplanned(clip: &ClipFile) -> Option<&str> {
 }
 
 /// The clip file as its captions are drawn from it: swear words starred or not as the clip says. The clip file itself is not changed.
-fn write_view(home: &Path, folder: &Path, file: &Path, clip: &ClipFile) -> Result<PathBuf> {
+fn write_view(
+    home: &Path,
+    folder: &Path,
+    kind: &str,
+    file: &Path,
+    clip: &ClipFile,
+) -> Result<PathBuf> {
     let view = Censor::for_clip(home, clip)?.caption_view(clip);
     let path = folder
-        .join(CAPTIONS_FOLDER)
+        .join(kind)
         .join(DRAWN_FROM_FOLDER)
         .join(file.file_name().unwrap_or_default());
     paths::write_atomic(&path, &serde_json::to_string(&view)?)?;
@@ -381,7 +439,14 @@ pub(crate) mod tests {
 
     /// What the swear in the test clip (its fifth word) says in the captions drawn from `file`.
     fn drawn_as(home: &Path, folder: &Path, file: &Path) -> String {
-        let view = write_view(home, folder, file, &clips::load(file).unwrap()).unwrap();
+        let view = write_view(
+            home,
+            folder,
+            CAPTIONS_FOLDER,
+            file,
+            &clips::load(file).unwrap(),
+        )
+        .unwrap();
         clips::caption(&clips::load(&view).unwrap().words[4])
             .unwrap()
             .to_string()
@@ -461,15 +526,15 @@ pub(crate) mod tests {
     #[test]
     fn captions_are_drawn_again_only_when_what_they_are_drawn_from_changes() {
         let mut clip = made();
-        let before = drawn_from(&clip, None, Some(25));
+        let before = drawn_from(&clip, None, Some(25), false);
         // Sounds are planned after the captions and rewrite the clip file; the captions do not care.
         clip.sounds.on = true;
         clip.scorecard = None;
-        assert_eq!(drawn_from(&clip, None, Some(25)), before);
-        assert_ne!(drawn_from(&clip, Some("glow"), Some(25)), before);
-        assert_ne!(drawn_from(&clip, None, Some(30)), before);
+        assert_eq!(drawn_from(&clip, None, Some(25), false), before);
+        assert_ne!(drawn_from(&clip, Some("glow"), Some(25), false), before);
+        assert_ne!(drawn_from(&clip, None, Some(30), false), before);
         clip.hook.lines = vec!["Another title".into()];
-        assert_ne!(drawn_from(&clip, None, Some(25)), before);
+        assert_ne!(drawn_from(&clip, None, Some(25), false), before);
         // Emphasis and stickers are drawn with the captions, and only those: taking them off is a change too, back to what it was.
         let mut effects = made();
         effects
@@ -478,21 +543,21 @@ pub(crate) mod tests {
                     .with("emoji", json!("fire")),
             )
             .unwrap();
-        let stickered = drawn_from(&effects, None, Some(25));
+        let stickered = drawn_from(&effects, None, Some(25), false);
         assert_ne!(stickered, before);
         effects
             .add_effect(clips::Effect::new(clips::EffectKind::Zoom, 11.0, 12.0))
             .unwrap();
-        assert_eq!(drawn_from(&effects, None, Some(25)), stickered);
+        assert_eq!(drawn_from(&effects, None, Some(25), false), stickered);
         effects.replace_effects(Vec::new()).unwrap();
-        assert_eq!(drawn_from(&effects, None, Some(25)), before);
+        assert_eq!(drawn_from(&effects, None, Some(25), false), before);
         // Starring the swears changes the pictures; the sound choices among the star modes do not.
         let mut starred = made();
         starred.captions.swears = SwearMode::Star;
-        assert_ne!(drawn_from(&starred, None, Some(25)), before);
+        assert_ne!(drawn_from(&starred, None, Some(25), false), before);
         starred.captions.swears = SwearMode::StarBleep;
         assert_eq!(
-            drawn_from(&starred, None, Some(25)),
+            drawn_from(&starred, None, Some(25), false),
             drawn_from(
                 &{
                     let mut mute = made();
@@ -500,7 +565,8 @@ pub(crate) mod tests {
                     mute
                 },
                 None,
-                Some(25)
+                Some(25),
+                false
             )
         );
     }
