@@ -279,6 +279,26 @@ pub fn tail(text: &str, count: usize) -> String {
         .join(" | ")
 }
 
+/// Gives the whole test run a subscriber of its own that takes every event at debug and writes none, once. Without one, a call site (the
+/// place in the code that logs) that is first reached while the only subscribers alive belong to other tests, which filter by level (the
+/// tests of the log's levels), is remembered by the tracing library as one nobody wants, and a test that logs there later and asks for
+/// it by `capture` sees nothing. A subscriber that wants everything, for good, keeps that from happening.
+#[cfg(test)]
+fn keep_events_enabled() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(
+            tracing_subscriber::fmt()
+                .with_writer(std::io::sink)
+                .with_max_level(tracing::Level::DEBUG)
+                .finish(),
+        );
+    });
+}
+
+#[cfg(not(test))]
+fn keep_events_enabled() {}
+
 /// Runs `body` with a log that goes to a string, for a test of what gets logged (in this crate and in the app's). Everything
 /// is kept, at debug, and the text is redacted like the real log.
 #[doc(hidden)]
@@ -313,6 +333,7 @@ pub fn capture(body: impl FnOnce()) -> String {
             Each(self.clone())
         }
     }
+    keep_events_enabled();
     let memory = Memory::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(memory.clone())
