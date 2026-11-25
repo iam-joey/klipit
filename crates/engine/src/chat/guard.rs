@@ -70,6 +70,8 @@ const EDITING: &[&str] = &[
     "sounds",
     "highlight",
     "highlights",
+    "hashtag",
+    "hashtags",
     "bold",
     "style",
     "export",

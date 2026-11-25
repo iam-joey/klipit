@@ -472,6 +472,12 @@ export interface Card {
   exported: ExportedFile[];
   /** The song to add in Instagram; absent or null when the clip has no music. */
   song?: SongCard | null;
+  /** The Instagram cover (a JPG, shown with `assetUrl`), when it is made and is of the clip as it is now; null until then. */
+  cover?: string | null;
+  /** Changes whenever the cover is made again: add it to the address (`?v=`) so a cached copy is not shown. */
+  cover_version?: number;
+  /** The Instagram post caption, ready to paste; absent or null for a clip made before captions were written. */
+  post?: string | null;
 }
 
 export interface SizeOption {
@@ -670,6 +676,10 @@ export interface Bridge {
   transcriptText(key: string): Promise<string>;
   /** A quick look at one clip as it is now: a small video made in a second or two, for the editing loop. Ask again after every edit; only what the edit touched is made again. `size` is 540 (the default), 720 or 1080. */
   renderPreview(key: string, clip: string, size?: number): Promise<QuickLook>;
+  /** The Instagram cover of a clip, made now when it is not made yet or the clip changed since (a few seconds). Returns the picture's file (shown with `assetUrl`). */
+  makeCover(key: string, clip: string): Promise<string>;
+  /** Asks where to save the cover and saves it there; false when the person closes the dialog. */
+  saveCover(key: string, clip: string, suggestedName: string): Promise<boolean>;
   /** An address the window can play or show for a file on this Mac (a preview, a picture). */
   assetUrl(path: string): string;
   /** The Mac's file picker for a video file. null when the person cancels. */

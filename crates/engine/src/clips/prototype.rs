@@ -396,6 +396,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         },
         music: None,
         scorecard,
+        post: None,
         steps: Vec::new(),
         kept,
     };

@@ -385,6 +385,24 @@ pub async fn transcript_text(key: String) -> Reply<String> {
     blocking(move || results::transcript_text(&key).map_err(problem)).await
 }
 
+/// The Instagram cover of one clip, made now when it is not yet (a few seconds) or the clip changed since. Returns where the picture is.
+/// One at a time: a screen of clips asks for all of theirs together, and each looks at twenty frames of the video.
+#[tauri::command]
+pub async fn make_cover(key: String, clip: String) -> Reply<PathBuf> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    blocking(move || {
+        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|taken| taken.into_inner());
+        results::make_cover(&key, &clip).map_err(problem)
+    })
+    .await
+}
+
+/// Saves the cover of one clip as the file `dest`, which the person chose in the save dialog.
+#[tauri::command]
+pub async fn save_cover(key: String, clip: String, dest: PathBuf) -> Reply<()> {
+    blocking(move || results::save_cover(&key, &clip, &dest).map_err(problem)).await
+}
+
 /// A quick look at one clip as it is now (a small video made in a second or two, from the clip file; see the engine's `preview`):
 /// for the editing loop. Asked for again after every edit, it makes again only what the edit touched. `size` is 540, 720 or 1080.
 #[tauri::command]

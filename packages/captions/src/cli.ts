@@ -1,6 +1,7 @@
 // The headless program: clip files in, caption pictures and times out.
 //
 //   node src/cli.ts --out <folder> [--style <name>] [--fps <n>] [--scale <share>] [--styles <folder>]... <clip file>...
+//   node src/cli.ts cover --picture <file> --hook <text> [--accent <word>]... --out <file.jpg>
 //
 // For each clip file it writes <folder>/<clip id>/ with a transparent PNG for each time the text on screen
 // changes and `list.json` with when each is on screen, and prints one line of JSON about it on stdout.
@@ -11,6 +12,7 @@
 
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { drawCover } from './cover.ts';
 import { loadStyles, readClipFileAt, registerFonts, renderClip, STYLES_DIR } from './node.ts';
 import { Problem } from './problem.ts';
 
@@ -24,7 +26,18 @@ function whereItFailed(error: unknown): string[] {
   return [`captions failed while ${drawing} (${kind})`, ...places.map((line) => line.trim())];
 }
 
+/** `cover`: the Instagram cover of a clip, from the picture the engine made (see cover.ts). */
+async function cover(args: string[]): Promise<void> {
+  const { values } = parseArgs({ args, options: { picture: { type: 'string' }, hook: { type: 'string' }, accent: { type: 'string', multiple: true }, out: { type: 'string' } } });
+  if (!values.picture || !values.hook || !values.out) throw new Problem('bad_input', 'Usage: cli.ts cover --picture <file> --hook <text> [--accent <word>]... --out <file.jpg>');
+  registerFonts();
+  drawing = 'drawing a cover';
+  const set = await drawCover({ picture: values.picture, hook: values.hook, accent: values.accent, out: values.out });
+  console.log(JSON.stringify({ cover: values.out, size: set.size, lines: set.lines.length }));
+}
+
 async function main(): Promise<void> {
+  if (process.argv[2] === 'cover') return cover(process.argv.slice(3));
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {

@@ -25,11 +25,13 @@ use super::source::{aligned, probe, Picture};
 use super::{read_captions, render, Cancel, Inputs, Mode, Progress, Settings, Songs};
 use crate::captions::CAPTIONS_FOLDER;
 use crate::clips::{self, Censor, ClipFile};
+use crate::cover;
 use crate::intake::{self, fnv1a, Manifest};
 use crate::layouts::run::{clip_files, select_clips};
 use crate::layouts::scan::part_for;
 use crate::music::card;
 use crate::paths;
+use crate::post;
 use crate::problem::{Code, Problem};
 use crate::sounds::{mix_for_export, source_audio, Library};
 
@@ -431,6 +433,8 @@ pub fn run(
         let exported = export_one(&run, &posting(&songs.heard(&clip), options.mode, options.songs()), record, &target, on_event)?;
         if options.mode == Mode::Final {
             song_file(&exported.file, before.as_deref(), card::for_clip(run.home, &clip))?;
+            post_file(&exported.file, before.as_deref(), clip.post.as_deref())?;
+            cover_file(&run, &exported.file, before.as_deref(), &clip);
         }
         // The file's name comes from the clip's words, so it is not logged: the clip's id and the numbers are.
         tracing::info!(
@@ -482,6 +486,34 @@ fn song_file(video: &Path, was: Option<&Path>, card: Option<card::Card>) -> Resu
         }
     }
     Ok(())
+}
+
+/// Writes the Instagram caption next to `video`, or takes the old one away when the clip has none; the caption of the file `was` goes too.
+fn post_file(video: &Path, was: Option<&Path>, post: Option<&str>) -> Result<()> {
+    if let Some(old) = was.filter(|old| *old != video) {
+        let _ = std::fs::remove_file(post::file_path(old));
+    }
+    let file = post::file_path(video);
+    match post {
+        Some(text) => paths::write_atomic(&file, &format!("{}\n", text.trim()))?,
+        None => {
+            let _ = std::fs::remove_file(&file);
+        }
+    }
+    Ok(())
+}
+
+/// Puts the clip's cover next to `video` (made now when it is not made yet); the cover of the file `was` goes too. A cover that cannot be made is
+/// logged and the clip is exported all the same: the video is what was asked for.
+fn cover_file(run: &Run, video: &Path, was: Option<&Path>, clip: &ClipFile) {
+    if let Some(old) = was.filter(|old| *old != video) {
+        let _ = std::fs::remove_file(cover::file_path(old));
+    }
+    let made = cover::ensure(run.home, run.folder, run.manifest, clip)
+        .and_then(|file| Ok(std::fs::copy(file, cover::file_path(video))?));
+    if let Err(error) = made {
+        tracing::warn!(clip = clip.id, "the cover was not made: {error:#}");
+    }
 }
 
 /// What to tell when the picture is smaller than `size` needs.

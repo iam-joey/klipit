@@ -98,6 +98,16 @@ pub const CASES: &[Case] = &[
         Expect::Tool(&["add_effect", "set_look", "set_captions", "cut_range"]),
     ),
     case(
+        "caption-shorter",
+        "Make the Instagram caption shorter.",
+        Expect::Tool(&["set_post"]),
+    ),
+    case(
+        "more-hashtags",
+        "Add more hashtags to the post.",
+        Expect::Tool(&["set_post"]),
+    ),
+    case(
         "music-sadder",
         "Make the music sadder.",
         Expect::Tool(&["set_music"]),

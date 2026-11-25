@@ -37,7 +37,7 @@ use crate::paths;
 use crate::picks::{Category, HookType, LengthKind, Pick, Punchline, Scores};
 use crate::problem::{Code, Problem};
 use crate::speech::{in_order, plain, Transcript, Word};
-pub use check::check;
+pub use check::{check, is_plain_name, POST_MOST};
 pub use edit::{Change, Session, Step};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
 pub use music::Music;
@@ -419,6 +419,9 @@ pub struct ClipFile {
     pub music: Option<Music>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scorecard: Option<Scorecard>,
+    /// The Instagram post caption (see [`crate::post`]): none until the model has written one or a person has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post: Option<String>,
     /// Every change made since the clip was made, oldest first.
     pub steps: Vec<Step>,
 }
@@ -608,6 +611,7 @@ pub fn from_pick(
                 )
             }),
         }),
+        post: None,
         steps: Vec::new(),
     };
     Ok(Drafted {

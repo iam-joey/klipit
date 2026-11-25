@@ -30,7 +30,7 @@ pub const CHATS_FOLDER: &str = "chat";
 /// How many previews are kept in a chat's folder (each is about 20 MB).
 const KEEP_PREVIEWS: usize = 3;
 /// What the state note may hold, in characters (about 4 to a token): a test holds it to this for a long clip.
-pub const STATE_BUDGET: usize = 3600;
+pub const STATE_BUDGET: usize = 4000;
 /// What the transcript part of the state note may hold; the rest of the note is a few hundred characters.
 const TRANSCRIPT_BUDGET: usize = 2200;
 /// The most words `get_transcript` gives at once.
@@ -946,6 +946,9 @@ pub fn state_text(
             "song card (what the person adds in Instagram; the export has no music): {}\n",
             card.text.replace('\n', " | ")
         ));
+    }
+    if let Some(post) = &clip.post {
+        out.push_str(&format!("post caption (Instagram; set_post changes it): {}\n", post.replace('\n', " | ")));
     }
     out.push_str(&format!(
         "sounds: {}, {} cues\n",

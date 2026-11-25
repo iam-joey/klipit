@@ -6,6 +6,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use clipkit_engine::captions;
 use clipkit_engine::clips;
+use clipkit_engine::cover;
 use clipkit_engine::effects;
 use clipkit_engine::export::{self, batch, Cancel, Size};
 use clipkit_engine::intake;
@@ -16,6 +17,7 @@ use clipkit_engine::moments;
 use clipkit_engine::music;
 use clipkit_engine::paths;
 use clipkit_engine::picks::{self, Category, LengthKind};
+use clipkit_engine::post;
 use clipkit_engine::preview;
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::recipes;
@@ -284,6 +286,28 @@ enum Commands {
         input: String,
         #[command(flatten)]
         export: ExportArgs,
+    },
+    /// The Instagram cover of each clip (1080 x 1920 JPG: the hook in big capitals over the speaker's face, from a sharp frame of the source video), written to the video's `covers` folder, or to --out. `export` makes them too, next to each video.
+    Cover {
+        /// A video link, the path of a video file, or the path of the video's work folder, with its clips planned.
+        input: String,
+        /// Only the clip whose name starts with this.
+        #[arg(long)]
+        clip: Option<String>,
+        /// The folder for the covers, named after each clip's hook title; the video's `covers` folder when not given.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Writes the Instagram post caption of each clip that has none (hook line, what it says, a call to action, the credit and hashtags), in one request to your model. `export` writes each next to its video.
+    Post {
+        /// A video link, the path of a video file, or the path of the video's work folder, with its clips made.
+        input: String,
+        /// Only the clip whose name starts with this.
+        #[arg(long)]
+        clip: Option<String>,
+        /// Write the caption again for clips that have one.
+        #[arg(long)]
+        force: bool,
     },
     /// A quick look at a clip as it is now: a small video made in a second or two from the clip file (after layouts), for the editing loop. Pieces that an edit did not touch are kept and joined again, so only what changed is made. `export` makes the finished video.
     Preview {
@@ -680,6 +704,8 @@ fn run(command: Commands) -> Result<()> {
             size,
             json,
         } => quick_look(&input, &clip, &size, json),
+        Commands::Cover { input, clip, out } => make_covers(&input, clip.as_deref(), out.as_deref()),
+        Commands::Post { input, clip, force } => write_posts(&input, clip.as_deref(), force),
         Commands::Effects {
             input,
             clip,
@@ -1584,6 +1610,46 @@ fn video_folder(input: &str) -> Result<(PathBuf, intake::Manifest)> {
         return Ok((path.to_path_buf(), intake::open(path)?));
     }
     intake::fetch(input, &mut |_| {})
+}
+
+/// `clipkit cover`: the cover of each clip, in the work folder or copied to `out`.
+fn make_covers(input: &str, clip: Option<&str>, out: Option<&std::path::Path>) -> Result<()> {
+    let (folder, manifest) = video_folder(input)?;
+    let home = paths::home();
+    let files = layouts::run::select_clips(layouts::run::clip_files(&folder)?, clip)?;
+    if let Some(out) = out {
+        std::fs::create_dir_all(out)?;
+    }
+    for file in files {
+        let clip = clips::load(&file)?;
+        let began = Instant::now();
+        let made = cover::ensure(&home, &folder, &manifest, &clip)?;
+        let shown = match out {
+            Some(out) => {
+                let target = out.join(format!("{} - cover.jpg", export::batch::file_stem(&clip.hook.lines.join(" "), &clip.id)));
+                std::fs::copy(&made, &target)?;
+                target
+            }
+            None => made,
+        };
+        println!("{:48} {} ({:.1} s)", clip.id, shown.display(), began.elapsed().as_secs_f64());
+    }
+    Ok(())
+}
+
+/// `clipkit post`: the Instagram caption of each clip, printed.
+fn write_posts(input: &str, clip: Option<&str>, force: bool) -> Result<()> {
+    let (folder, manifest) = video_folder(input)?;
+    let provider = model::default_provider()?;
+    let made = post::fill(&folder, &manifest.info, provider.as_ref(), force, clip)?;
+    println!("{made} captions written.");
+    for file in layouts::run::select_clips(layouts::run::clip_files(&folder)?, clip)? {
+        let clip = clips::load(&file)?;
+        if let Some(text) = &clip.post {
+            println!("\n== {} ==\n{text}", clip.id);
+        }
+    }
+    Ok(())
 }
 
 fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {

@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::adjust::{self, capitalised, Choice};
 use crate::clips::{self, ClipFile, Rect, SwearMode};
+use crate::cover;
 use crate::export::batch;
 use crate::export::size::{self, Size};
 use crate::export::{Mode, Songs};
@@ -77,6 +78,12 @@ pub struct Card {
     pub exported: Vec<ExportedFile>,
     /// The song to add in Instagram, where to start it and how loud, when the clip has music.
     pub song: Option<crate::music::card::Card>,
+    /// The Instagram cover (a JPG), when it is made and is of the clip as it is now.
+    pub cover: Option<PathBuf>,
+    /// Changes whenever the cover is made again, so that a window that has the old one in its cache asks for the new.
+    pub cover_version: u64,
+    /// The Instagram post caption, when the clip has one.
+    pub post: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -230,6 +237,34 @@ pub fn make_poster(folder: &Path, id: &str, preview: &Path) -> Result<PathBuf> {
     Ok(poster)
 }
 
+/// The clip `id` of the video `key`, from its clip file.
+fn clip_of(key: &str, id: &str) -> Result<ClipFile> {
+    if !crate::clips::is_plain_name(id) {
+        return Err(Problem::new(Code::BadInput, "That is not the name of a clip.").into());
+    }
+    clips::load(&folder_of(key).join(clips::CLIPS_FOLDER).join(format!("{id}.json")))
+}
+
+/// Makes the Instagram cover of a clip when it is not made yet or the clip changed since (see [`cover`]). Returns where it is.
+pub fn make_cover(key: &str, id: &str) -> Result<PathBuf> {
+    let folder = folder_of(key);
+    cover::ensure(&paths::home(), &folder, &intake::open(&folder)?, &clip_of(key, id)?)
+}
+
+/// Copies the cover of a clip to `dest`, which a person chose in a save dialog. Only a picture file is written.
+pub fn save_cover(key: &str, id: &str, dest: &Path) -> Result<()> {
+    let is_picture = dest
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "jpg" | "jpeg"));
+    if !is_picture || dest.is_dir() {
+        return Err(Problem::new(Code::BadInput, "A cover is saved as a .jpg file.").fix("Choose a file name that ends in .jpg.").into());
+    }
+    let made = make_cover(key, id)?;
+    std::fs::copy(made, dest)?;
+    Ok(())
+}
+
 fn layout_of(clip: &ClipFile) -> String {
     let mut names: Vec<&str> = clip.parts.iter().map(|part| part.layout.as_str()).collect();
     names.dedup();
@@ -254,21 +289,21 @@ fn doubtful_words(clip: &ClipFile) -> usize {
         .count()
 }
 
-fn card(clip: &ClipFile, row: &ClipRow) -> Card {
+fn card(clip: &ClipFile, row: &ClipRow, folder: &Path) -> Card {
     let scorecard = clip.scorecard.as_ref();
     let category = scorecard.and_then(|card| card.category);
     let preview = row.preview.clone().filter(|file| file.is_file());
-    let preview_version = preview
-        .as_ref()
-        .and_then(|file| {
-            file.metadata()
-                .ok()?
-                .modified()
-                .ok()?
-                .duration_since(UNIX_EPOCH)
-                .ok()
-        })
-        .map_or(0, |since| since.as_millis() as u64);
+    let version = |file: &PathBuf| {
+        file.metadata()
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|since| since.as_millis() as u64)
+    };
+    let preview_version = preview.as_ref().and_then(version).unwrap_or(0);
+    let cover = cover::current(folder, clip);
     Card {
         id: clip.id.clone(),
         title: clip.hook.lines.join(" "),
@@ -310,6 +345,9 @@ fn card(clip: &ClipFile, row: &ClipRow) -> Card {
             })
             .collect(),
         song: crate::music::card::for_clip(&paths::home(), clip),
+        cover_version: cover.as_ref().and_then(version).unwrap_or(0),
+        cover,
+        post: clip.post.clone(),
     }
 }
 
@@ -398,7 +436,7 @@ fn cards_of(library: &Library, key: &str, folder: &Path) -> Result<Vec<Card>> {
         ) else {
             continue;
         };
-        cards.push(card(&clip, &row));
+        cards.push(card(&clip, &row, folder));
     }
     Ok(cards)
 }
@@ -515,7 +553,7 @@ mod tests {
             poster: None,
             exported: vec![("1080p".into(), "/no/such/file.mp4".into())],
         };
-        let card = card(&clip, &row);
+        let card = card(&clip, &row, Path::new("/nowhere"));
         assert_eq!(card.doubtful_words, 1);
         assert!(card.ticked && card.preview.is_none());
         // A clip with no music has no song to add; one with a song of the music folder has its card.
@@ -523,7 +561,7 @@ mod tests {
         with_home("results-card-song", || {
             crate::music::testing::own_songs(&paths::home(), "results-card-songs", &[("one", "Love Me Not", Some("Ann"), "hype")]);
             clip.music = Some(crate::clips::Music::new("one"));
-            let song = super::card(&clip, &row).song.unwrap();
+            let song = super::card(&clip, &row, Path::new("/nowhere")).song.unwrap();
             assert_eq!(song.song.title, "Love Me Not");
         });
         assert!(

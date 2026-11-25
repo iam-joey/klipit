@@ -23,6 +23,7 @@ use crate::layouts::{
 use crate::model;
 use crate::paths;
 use crate::picks;
+use crate::post;
 use crate::problem::{Code, Problem};
 use crate::recipes::{self, EditStyle};
 use crate::sounds;
@@ -466,6 +467,8 @@ fn run_phases(
             adjust::drop_clips_except(&folder, &keep);
         }
     }
+    // Each clip's Instagram caption is written, in one request, for the clips that have none.
+    post::fill_quietly(&folder, &manifest.info);
     let mut files = select_clips(clip_files(&folder)?, options.clip)?;
     if !options.only.is_empty() {
         files.retain(|file| {

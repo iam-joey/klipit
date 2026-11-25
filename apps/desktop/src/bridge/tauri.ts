@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { toProblem } from "../lib/problem";
 import type { Bridge, ChatMessage, EngineEvent, Screen } from "./types";
 
@@ -46,6 +46,13 @@ export const tauriBridge: Bridge = {
   setCamera: (key, box) => ask("set_camera", { key, rect: box }),
   exportClips: (key, ids, size) => ask("export_clips", { key, ids, size }),
   transcriptText: (key) => ask("transcript_text", { key }),
+  makeCover: (key, clip) => ask("make_cover", { key, clip }),
+  async saveCover(key, clip, suggestedName) {
+    const chosen = await save({ title: "Save the cover", defaultPath: suggestedName, filters: [{ name: "Picture", extensions: ["jpg"] }] });
+    if (!chosen) return false;
+    await ask("save_cover", { key, clip, dest: chosen });
+    return true;
+  },
   renderPreview: (key, clip, size) => ask("render_preview", { key, clip, size: size ?? null }),
   about: () => ask("about"),
   licences: () => ask("licences"),

@@ -3,6 +3,7 @@
 pub mod adjust;
 pub mod brand;
 pub mod captions;
+pub mod cover;
 pub mod chat;
 pub mod clips;
 pub mod costs;
@@ -22,6 +23,7 @@ pub mod music;
 pub mod notices;
 pub mod paths;
 pub mod picks;
+pub mod post;
 pub mod preview;
 pub mod problem;
 pub mod process;
