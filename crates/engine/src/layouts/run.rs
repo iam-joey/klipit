@@ -21,6 +21,7 @@ use super::slot::{self, Area};
 use crate::clips::{self, ClipFile, Rect};
 use crate::intake::{self, Progress};
 use crate::problem::{Code, Problem};
+use crate::speech::speakers;
 
 /// How often the caller is told it is still planning.
 const WAITING_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
@@ -329,6 +330,7 @@ fn plan_clip(
             camera,
             layout: options.layout,
             wants_camera: wants_camera(options),
+            voices: &speakers::read(folder),
         },
     );
     clip.parts = made.parts;
@@ -383,6 +385,7 @@ pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &Cl
             camera: None,
             layout: Some(layout),
             wants_camera: false,
+            voices: &speakers::read(folder),
         },
     ))
 }

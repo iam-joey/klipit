@@ -112,8 +112,11 @@ pub struct View<'a> {
     /// The size of the picture, in pixels.
     pub width: f64,
     pub height: f64,
-    /// The face to show: whoever is talking, or the only one there.
+    /// The face to show: whoever is talking, or the only one there. A layout that does not follow a person is given the part of the picture
+    /// to show (a group in a wide shot) instead of the whole picture, if there is one.
     pub focus: Option<Area>,
+    /// The face of the other person, for a layout that shows two.
+    pub partner: Option<Area>,
     pub camera: Option<Camera>,
     /// Whether the layout may leave room to zoom in on jump cuts.
     pub allow_zoom: bool,
@@ -136,8 +139,10 @@ pub enum Reason {
     NoRoom,
     /// The picture is too small to lay out.
     TooSmall,
-    /// Two or more people are in the picture and it cannot be told which one is talking.
-    Unsure,
+    /// The face is so small in the picture that even a close crop leaves it this many pixels tall on the frame.
+    FaceSmall {
+        landing: f64,
+    },
 }
 
 impl std::fmt::Display for Reason {
@@ -155,7 +160,10 @@ impl std::fmt::Display for Reason {
                 "no room for the title and captions without covering a face"
             ),
             Reason::TooSmall => write!(f, "the picture is too small"),
-            Reason::Unsure => write!(f, "it could not be told who is talking"),
+            Reason::FaceSmall { landing } => write!(
+                f,
+                "the face would be only {landing:.0} pixels tall even in a close crop"
+            ),
         }
     }
 }
@@ -192,6 +200,12 @@ pub trait Layout: Sync {
         false
     }
 
+    /// Whether a layout that shows the whole picture should show who is talking instead (a close crop, two people, a part of the picture
+    /// with the active ones) when the shot holds a group of people.
+    fn frames_groups(&self) -> bool {
+        false
+    }
+
     /// How the layout shows `view`, or why it cannot.
     fn fit(&self, view: &View) -> Result<Fit, Reason>;
 
@@ -207,11 +221,11 @@ pub trait Layout: Sync {
 }
 
 /// Every layout the engine has.
-pub fn all() -> [&'static dyn Layout; 5] {
+pub fn all() -> [&'static dyn Layout; 6] {
     use super::kinds::{
         band_on_black::BandOnBlack, facecam_above_gameplay::FacecamAboveGameplay,
         full_frame_on_blur::FullFrameOnBlur, full_frame_on_dark::FullFrameOnDark,
-        speaker_focus::SpeakerFocus,
+        speaker_focus::SpeakerFocus, two_up::TwoUp,
     };
     [
         &SpeakerFocus,
@@ -219,6 +233,7 @@ pub fn all() -> [&'static dyn Layout; 5] {
         &FacecamAboveGameplay,
         &FullFrameOnBlur,
         &FullFrameOnDark,
+        &TwoUp,
     ]
 }
 
@@ -234,16 +249,19 @@ pub fn stack_extras(zones: &settings::Zones) -> f64 {
     f64::from(zones.title_height) + f64::from(zones.captions_height) + 2.0 * f64::from(zones.gap)
 }
 
-/// The picture, whole, as large as fits the frame's width and leaves room for the title above it and two lines of captions below it
-/// (captions are never over the picture), the three as one stack in the middle of the frame between its margins.
+/// The picture, whole (or the part of it in `view.focus`), as large as fits the frame's width and leaves room for the title above it and
+/// two lines of captions below it (captions are never over the picture), the three as one stack in the middle of the frame between its
+/// margins.
 pub fn whole_picture(view: &View) -> (Area, Area, f64) {
     let zones = &view.settings.zones;
     let room = CANVAS_HEIGHT - f64::from(zones.top) - f64::from(zones.bottom);
-    let scale = (CANVAS_WIDTH / view.width).min((room - stack_extras(zones)) / view.height);
-    let (width, height) = (view.width * scale, view.height * scale);
+    let picture = view
+        .focus
+        .unwrap_or_else(|| Area::new(0.0, 0.0, view.width, view.height));
+    let scale = (CANVAS_WIDTH / picture.width).min((room - stack_extras(zones)) / picture.height);
+    let (width, height) = (picture.width * scale, picture.height * scale);
     let stack = height + stack_extras(zones);
     let top = f64::from(zones.top) + (room - stack) / 2.0 + f64::from(zones.title_height) + f64::from(zones.gap);
-    let picture = Area::new(0.0, 0.0, view.width, view.height);
     (
         picture,
         Area::new((CANVAS_WIDTH - width) / 2.0, top, width, height),
@@ -328,7 +346,8 @@ mod tests {
                 "band_on_black",
                 "facecam_above_gameplay",
                 "full_frame_on_blur",
-                "full_frame_on_dark"
+                "full_frame_on_dark",
+                "two_up"
             ]
         );
         assert!(find(FALLBACK).is_some() && find("nothing").is_none());

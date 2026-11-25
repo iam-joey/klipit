@@ -38,6 +38,7 @@ mod tests {
             width: 1920.0,
             height: 1080.0,
             focus: None,
+            partner: None,
             camera: None,
             allow_zoom: false,
             settings: &settings,

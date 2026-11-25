@@ -30,9 +30,25 @@ impl Layout for SpeakerFocus {
             .height
             .min(view.width * shown_height / CANVAS_WIDTH)
             .floor();
-        let width = ((height * CANVAS_WIDTH / shown_height) / 2.0).floor() * 2.0;
+        let mut width = ((height * CANVAS_WIDTH / shown_height) / 2.0).floor() * 2.0;
+        let mut height = height;
         if width < 2.0 {
             return Err(Reason::TooSmall);
+        }
+        // A small face (a wide shot of a group) is shown closer, or not close at all when even that leaves it tiny.
+        let landing = focus.height * CANVAS_WIDTH / width;
+        if landing < rules.min_face {
+            let closer = (CANVAS_WIDTH / (rules.min_face / focus.height).min(rules.max_close) / 2.0)
+                .floor()
+                * 2.0;
+            if closer < width {
+                width = closer;
+                height = (width * shown_height / CANVAS_WIDTH).floor();
+            }
+            let landing = focus.height * CANVAS_WIDTH / width;
+            if landing < rules.smallest_face {
+                return Err(Reason::FaceSmall { landing });
+            }
         }
         let enlargement = CANVAS_WIDTH / width;
         if enlargement > rules.max_enlargement {
@@ -165,6 +181,7 @@ mod tests {
             width,
             height,
             focus,
+            partner: None,
             camera: None,
             allow_zoom: true,
             settings,

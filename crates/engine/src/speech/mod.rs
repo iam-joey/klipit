@@ -10,6 +10,7 @@ pub mod deepgram;
 pub mod models;
 pub mod services;
 pub mod sources;
+pub mod speakers;
 pub mod whisper_cpp;
 
 use std::path::{Path, PathBuf};

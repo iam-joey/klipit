@@ -15,6 +15,10 @@ impl Layout for FullFrameOnDark {
     }
 
     /// Never refuses, like the blur layout it is a variant of.
+    fn frames_groups(&self) -> bool {
+        true
+    }
+
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
         Ok(whole_picture_fit(view))
     }
@@ -38,6 +42,7 @@ mod tests {
             width: 1920.0,
             height: 1080.0,
             focus: None,
+            partner: None,
             camera: None,
             allow_zoom: false,
             settings: &settings,

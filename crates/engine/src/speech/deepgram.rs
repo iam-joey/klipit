@@ -12,6 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::services::{with_upload_copy, Counted, ServiceSpec};
+use super::speakers::{self, Voice};
 use super::{ms, Heard, SpeechModel, Word};
 use crate::intake::media;
 use crate::problem::{Code, Problem};
@@ -77,7 +78,9 @@ impl Deepgram {
             .set("Content-Length", &size.to_string())
             .query("model", MODEL)
             // Full stops, commas and capitals, with still one entry for each word said.
-            .query("punctuate", "true");
+            .query("punctuate", "true")
+            // Which voice says each word, for the layouts to tell who is talking.
+            .query("diarize", "true");
         request = match language {
             Some(language) => request.query("language", language),
             None => request.query("detect_language", "true"),
@@ -121,7 +124,13 @@ impl Deepgram {
 
     /// Reads the words and the language out of Deepgram's reply. `asked` is
     /// the language the request named, if it named one.
+    #[cfg(test)]
     fn parse_reply(&self, json: &str, asked: Option<&str>) -> Result<Heard> {
+        Ok(self.parse(json, asked)?.0)
+    }
+
+    /// The words, the language and the stretches of each voice.
+    fn parse(&self, json: &str, asked: Option<&str>) -> Result<(Heard, Vec<Voice>)> {
         let reply: Reply = serde_json::from_str(json)
             .map_err(|error| self.bad_reply().detail(error.to_string()))?;
         let Some(channel) = reply.results.channels.into_iter().next() else {
@@ -136,12 +145,18 @@ impl Deepgram {
             .and_then(|code| code.split('-').next())
             .ok_or_else(|| self.bad_reply().detail("no language in the reply"))?
             .to_string();
-        let words = channel
+        let spoken_words = channel
             .alternatives
             .into_iter()
             .next()
             .map(|best| best.words)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let voices = speakers::voices(
+            spoken_words
+                .iter()
+                .map(|spoken| (spoken.start, spoken.end, spoken.speaker)),
+        );
+        let words = spoken_words
             .into_iter()
             .map(|spoken| Word {
                 text: spoken.punctuated_word.unwrap_or(spoken.word),
@@ -150,7 +165,7 @@ impl Deepgram {
                 confidence: spoken.confidence,
             })
             .collect();
-        Ok(Heard { language, words })
+        Ok((Heard { language, words }, voices))
     }
 
     fn bad_reply(&self) -> Problem {
@@ -211,7 +226,14 @@ impl SpeechModel for Deepgram {
         let reply = with_upload_copy(audio, |upload| {
             self.listen(&key, upload, language, on_progress)
         })?;
-        self.parse_reply(&reply, language)
+        let (heard, voices) = self.parse(&reply, language)?;
+        // The voices are kept next to the sound; not having them only costs the layouts a clue.
+        if let Some(folder) = audio.parent() {
+            if let Err(error) = speakers::save(folder, &voices) {
+                tracing::warn!("the voices could not be saved: {error}");
+            }
+        }
+        Ok(heard)
     }
 }
 
@@ -244,6 +266,8 @@ struct Spoken {
     start: f64,
     end: f64,
     confidence: f32,
+    /// The voice that says it, when the request asked for voices to be told apart.
+    speaker: Option<u32>,
 }
 
 #[cfg(test)]
@@ -341,6 +365,21 @@ mod tests {
     }
 
     #[test]
+    fn the_voices_of_a_reply_become_stretches_and_a_reply_without_them_has_none() {
+        let reply = r#"{"results":{"channels":[{"detected_language":"en","alternatives":[{"words":[
+            {"word":"hi","start":0.1,"end":0.3,"confidence":0.9,"speaker":0},
+            {"word":"there","start":0.4,"end":0.8,"confidence":0.9,"speaker":0},
+            {"word":"yes","start":1.0,"end":1.3,"confidence":0.9,"speaker":2}]}]}]}}"#;
+        let (heard, voices) = offline().parse(reply, None).unwrap();
+        assert_eq!(heard.words.len(), 3);
+        assert_eq!(
+            voices.iter().map(|voice| (voice.start, voice.end, voice.speaker)).collect::<Vec<_>>(),
+            [(0.1, 0.8, 0), (1.0, 1.3, 2)]
+        );
+        assert!(offline().parse(REPLY, None).unwrap().1.is_empty());
+    }
+
+    #[test]
     fn sends_the_sound_with_the_key_and_reports_progress() {
         let (deepgram, server) = stand_in("200 OK", REPLY);
         let mut progress = Vec::new();
@@ -354,7 +393,7 @@ mod tests {
         let request = server.join().unwrap();
         assert!(
             request
-                .starts_with("POST /v1/listen?model=nova-3&punctuate=true&detect_language=true "),
+                .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&detect_language=true "),
             "{request}"
         );
         assert!(
@@ -381,7 +420,7 @@ mod tests {
         assert!(server
             .join()
             .unwrap()
-            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&language=hi "));
+            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&language=hi "));
     }
 
     #[test]
