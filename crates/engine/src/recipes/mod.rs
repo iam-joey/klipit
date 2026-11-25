@@ -211,7 +211,7 @@ impl PresetMusic {
             return Some(music);
         }
         let mood = crate::music::select::mood_of(clip);
-        crate::music::select::bed_for(home, library, clip, mood, used).map(|mut music| {
+        crate::music::select::bed_for_run(home, library, clip, mood, used).map(|mut music| {
             music.level = music.level.min(self.level);
             music
         })

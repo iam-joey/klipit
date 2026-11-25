@@ -140,6 +140,7 @@ function cardsFor(content: ContentType): Card[] {
     category_label: CHOICES.categories.find((c) => c.id === category)?.label ?? category,
     reason,
     scores: { hook: Math.min(10, Math.round(total + 1)), moment: Math.round(total), stands_alone: Math.max(3, Math.round(total - 1)), energy: Math.min(10, Math.round(total + (index % 2))), share: Math.round(total - (index % 3)) },
+    adjustments: index % 3 === 2 ? [] : [{ points: 0.4, reason: "Opens with a quote, which did well in hit podcast reels" }, { points: index % 2 ? -0.3 : 0.2, reason: index % 2 ? "The liveliest moment comes only at the very end" : "Its length is the one that did best for a long clip" }],
     seconds: 28 + index * 4,
     risky: title.includes("printer"),
     doubtful_words: title.includes("reaction") ? 3 : 0,

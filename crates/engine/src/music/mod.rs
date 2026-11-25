@@ -118,6 +118,22 @@ pub(crate) mod testing {
 
     use crate::process::scratch;
 
+    /// [`own_songs`] for songs with any number of moods: (id, title, artist, moods).
+    pub fn own_library(home: &Path, label: &str, songs: &[(&str, &str, Option<&str>, &[&str])]) -> PathBuf {
+        let folder = scratch(label);
+        let tracks: Vec<_> = songs
+            .iter()
+            .map(|(id, title, artist, moods)| {
+                std::fs::write(folder.join(format!("{id}.m4a")), b"not really sound").unwrap();
+                serde_json::json!({"id": id, "title": title, "artist": artist, "family": "hip-hop", "moods": moods,
+                    "bpm": null, "licence": "own", "source": "test", "file": format!("{id}.m4a")})
+            })
+            .collect();
+        std::fs::write(folder.join("tracks.json"), serde_json::json!({ "tracks": tracks }).to_string()).unwrap();
+        std::fs::write(home.join("settings.json"), serde_json::json!({ "music_folder": folder }).to_string()).unwrap();
+        folder
+    }
+
     /// Makes a music folder of `songs` (id, title, artist, mood; the file is `<id>.m4a`, not real sound) and sets it as the music folder in the
     /// settings of `home`. Returns the folder.
     pub fn own_songs(home: &Path, label: &str, songs: &[(&str, &str, Option<&str>, &str)]) -> PathBuf {

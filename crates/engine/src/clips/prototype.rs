@@ -335,6 +335,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         share_reason: None,
         mood: None,
         peak_at: None,
+        adjustments: Vec::new(),
         length_note: None,
     });
     if clip.score.is_none() && (clip.category.is_some() || clip.reason.is_some()) {

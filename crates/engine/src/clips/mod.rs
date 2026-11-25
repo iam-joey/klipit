@@ -347,6 +347,9 @@ pub struct Scorecard {
     /// Where the clip's liveliest stretch falls, from 0 (its start) to 1 (its end), when it has one: where the music's drop should land.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peak_at: Option<f32>,
+    /// What moved the total for what the study of hit reels leans on (the points and a plain reason each), when the picks say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adjustments: Vec<crate::picks::Adjustment>,
     /// Set when the clip is shorter than the minimum once cleaned up. The clip is kept, but a person should look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_note: Option<String>,
@@ -604,6 +607,7 @@ pub fn from_pick(
             share_reason: Some(pick.share_reason.clone()).filter(|reason| !reason.is_empty()),
             mood: pick.mood,
             peak_at: pick.peak_at,
+            adjustments: pick.adjustments.clone(),
             length_note: (seconds < rules.settings.shortest_clip).then(|| {
                 format!(
                     "Only {seconds:.1} s after cleanup, under the {} s minimum.",
@@ -863,6 +867,7 @@ pub(crate) mod tests {
             nudge: 0.0,
             early_energy: None,
             peak_at: Some(0.4),
+            adjustments: Vec::new(),
         }
     }
 
