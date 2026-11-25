@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::Scores;
 use crate::paths;
 use crate::problem::{Code, Problem};
+use crate::speech::Word;
 
 const WEIGHTS_FILE: &str = "pick-weights.json";
 const LEAN_FILE: &str = "pick-lean.json";
@@ -119,6 +120,13 @@ pub struct Lean {
     pub late_from: f32,
     /// Points (negative to take) when a clip still ends on a question or in the middle of a sentence after the check tried to mend it.
     pub dangling_end: f32,
+    /// Points (negative to take) for a clip that opens on a lead-in ("so", "yeah") that could not be cut off, and for one that ends on a reply with no payoff ("yeah", "exactly").
+    pub filler_start: f32,
+    pub filler_end: f32,
+    /// Extra points for a short clip, per point of its hook score above or below 5: a short lives on its first line.
+    pub short_hook: f32,
+    /// Points for a clip's fit with what the person asked for, per point of the model's 0 to 10 score above or below 5.
+    pub topic: f32,
     /// Points for a clip between `sweet_from` and `sweet_to` seconds long (a short clip: between `short_sweet_from` and `short_sweet_to`).
     pub sweet_from: f64,
     pub sweet_to: f64,
@@ -157,6 +165,18 @@ pub struct Opening {
     /// A clip that ends on one of these has stopped in the middle of a sentence.
     #[serde(default)]
     pub dangling_end: Vec<String>,
+    /// Phrases that mark a sentence as a saying or a quote ("people say", "famously said"): a clip that opens on one opens on a quote.
+    #[serde(default)]
+    pub quote_markers: Vec<String>,
+    /// What a short command starts with ("stop", "don't", "you need to"): a clip that opens on one opens on a command.
+    #[serde(default)]
+    pub command_starts: Vec<String>,
+    /// Questions that ask nothing a viewer wants answered ("you know what I mean?"): not a hook.
+    #[serde(default)]
+    pub empty_questions: Vec<String>,
+    /// Words of a reply that is no payoff ("yeah", "exactly", "wow"): a short sentence made only of them is a dead end for a clip.
+    #[serde(default)]
+    pub reply_words: Vec<String>,
 }
 
 /// How many of the leading `words` (as written, with punctuation) are lead-in: at most three.
@@ -177,6 +197,26 @@ pub fn skip_lead_in(lead_in: &[String], words: &[&str]) -> usize {
         .take(3)
         .take_while(|word| is_lead_in(word))
         .count()
+}
+
+/// A lead-in ("so", "well") is cut from the start only when this many seconds of silence separate it from the next word.
+/// Said straight into the next word, the two run together in the sound: a cut between them clips the start of the word or leaves
+/// the tail of the lead-in, and the clip opens on a fragment ("head to head against...") that the sentence start would have carried.
+const LEAD_IN_GAP: f64 = 0.15;
+
+/// How many of the words that open a sentence are lead-in that can be cut off: none unless at least two words are left and the
+/// silence after the lead-in is long enough to cut in.
+pub fn lead_in_to_cut(lead_in: &[String], opening: &[&Word]) -> usize {
+    let texts: Vec<&str> = opening.iter().map(|word| word.text.as_str()).collect();
+    let lead = skip_lead_in(lead_in, &texts);
+    if lead > 0
+        && opening.len() - lead >= 2
+        && opening[lead].start - opening[lead - 1].end >= LEAD_IN_GAP
+    {
+        lead
+    } else {
+        0
+    }
 }
 
 /// The lead-in words for `language`; none when there are no opening rules for it.
@@ -211,11 +251,22 @@ mod tests {
             opening(&home, "en").unwrap().unwrap().never_start_with,
             ["but", "and", "um", "uh", "hi", "hello", "welcome"]
         );
-        // The study's leanings are for podcasts; gaming has none.
+        // The study's leanings are for podcasts; gaming has only the weight of what the person asked for.
         let lean_podcast = lean(&home, "podcast").unwrap();
         assert!(lean_podcast.hook_type["quote"] > lean_podcast.hook_type["story"]);
         assert!(lean_podcast.early_energy > 0.0 && lean_podcast.late_peak < 0.0);
-        assert_eq!(lean(&home, "gaming").unwrap(), Lean::default());
+        assert_eq!(
+            lean(&home, "gaming").unwrap(),
+            Lean {
+                topic: lean_podcast.topic,
+                ..Lean::default()
+            }
+        );
+        assert!(
+            lean_podcast.filler_start < 0.0
+                && lean_podcast.filler_end < 0.0
+                && lean_podcast.topic > 0.0
+        );
         assert_eq!(opening(&home, "hi").unwrap(), None);
     }
 
@@ -325,6 +376,44 @@ mod tests {
         assert_eq!(
             (problem.code, problem.fix.as_deref()),
             (Code::BadInput, Some("Use one of: podcast, gaming."))
+        );
+    }
+
+    #[test]
+    fn a_lead_in_is_cut_only_with_a_pause_after_it_and_two_words_left() {
+        let word = |text: &str, start: f64, end: f64| Word {
+            text: text.into(),
+            start,
+            end,
+            confidence: 1.0,
+        };
+        let lead_in: Vec<String> = ["so", "well"].map(String::from).to_vec();
+        let cut = |words: &[Word]| lead_in_to_cut(&lead_in, &words.iter().collect::<Vec<_>>());
+        // A pause of 0.3 s: cut. Said straight into the next word, or nothing left but one word: kept.
+        assert_eq!(
+            cut(&[
+                word("So", 0.0, 0.2),
+                word("go", 0.5, 0.7),
+                word("now", 0.7, 0.9)
+            ]),
+            1
+        );
+        assert_eq!(
+            cut(&[
+                word("So", 0.0, 0.2),
+                word("go", 0.25, 0.5),
+                word("now", 0.5, 0.9)
+            ]),
+            0
+        );
+        assert_eq!(cut(&[word("So", 0.0, 0.2), word("go", 0.5, 0.7)]), 0);
+        assert_eq!(
+            cut(&[
+                word("Kai", 0.0, 0.2),
+                word("go", 0.5, 0.7),
+                word("now", 0.7, 0.9)
+            ]),
+            0
         );
     }
 }

@@ -52,6 +52,11 @@ pub struct Draft {
     /// Points added to or taken from the total by [`lean`]; zero until it has run.
     /// Still ends on a question or in the middle of a thought, after the check tried to mend it.
     pub dangling_end: bool,
+    /// Opens on a lead-in ("so", "yeah") that the cut cannot take off, or ends on a reply with no payoff ("yeah", "exactly").
+    pub opens_on_filler: bool,
+    pub ends_on_reply: bool,
+    /// How well the clip fits what the person asked for, 0 to 10; `None` when they asked for nothing in particular.
+    pub on_topic: Option<u8>,
     pub nudge: f32,
     /// What the nudge is made of, as [`lean`] worked it out.
     pub adjustments: Vec<Adjustment>,
@@ -135,7 +140,14 @@ pub fn refine(
                     clip.first,
                     clip.last,
                     shortest,
-                    (clip.length_kind == Some(LengthKind::Short)).then_some(SHORT_OPENING_SECONDS),
+                    (clip.length_kind == Some(LengthKind::Short)).then(|| ShortStart {
+                        floor: LengthKind::Short.target().0,
+                        has_hook: matches!(
+                            clip.hook_type,
+                            Some(HookType::Question | HookType::Quote | HookType::Command)
+                        ),
+                        words,
+                    }),
                 ),
                 (None, None) => (clip.first, 0, None),
             };
@@ -163,6 +175,13 @@ pub fn refine(
             let said = words
                 .get(starts.first_word..ends.first_word + ends.word_count)
                 .unwrap_or_default();
+            let moved = first != clip.first;
+            let (opens_on_filler, ends_on_reply) = context.map_or((false, false), |rules| {
+                (
+                    cannot_cut_lead_in(rules, words, starts),
+                    is_reply(rules, &ends.text),
+                )
+            });
             drafts.push(Draft {
                 first,
                 last,
@@ -170,10 +189,10 @@ pub fn refine(
                 scores: clip.scores,
                 title: clip.title.trim().to_string(),
                 reason: clip.reason.trim().to_string(),
-                hook_type: if asks_something(&sentences[first - 1].text) && setup.is_some() {
-                    Some(HookType::Question)
-                } else {
-                    clip.hook_type
+                // The model named the type of the sentence it chose; a start that was moved is named again from its words.
+                hook_type: match opening.filter(|_| moved) {
+                    Some(rules) => strong_hook(rules, &starts.text).or(Some(HookType::Other)),
+                    None => clip.hook_type,
                 },
                 length_kind: clip
                     .length_kind
@@ -184,6 +203,9 @@ pub fn refine(
                 keywords: keywords_in(&clip.keywords, first, last, sentences),
                 risky: clip.risky,
                 dangling_end,
+                opens_on_filler,
+                ends_on_reply,
+                on_topic: clip.on_topic,
                 nudge: 0.0,
                 adjustments: Vec::new(),
                 early_energy: None,
@@ -253,10 +275,88 @@ fn depends_on_before(rules: &Opening, words: &[&str], first: &str) -> Option<Str
         .map(|word| spoken(word))
         .collect();
     rules.needs_setup.iter().find_map(|phrase| {
-        let wanted: Vec<&str> = phrase.split(' ').collect();
-        (rest.len() >= wanted.len() && rest.iter().zip(&wanted).all(|(said, want)| said == want))
+        starts_with_phrase(&rest, phrase)
             .then(|| format!("starts with \"{phrase}\", which depends on what was said before"))
     })
+}
+
+/// Whether the spoken `words` begin with the words of `phrase`.
+fn starts_with_phrase(words: &[String], phrase: &str) -> bool {
+    let wanted: Vec<&str> = phrase.split_whitespace().collect();
+    words.len() >= wanted.len() && words.iter().zip(&wanted).all(|(said, want)| said == want)
+}
+
+/// The words of `text` as they are compared with the word lists, those with nothing left in them dropped.
+fn spoken_words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(spoken)
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// What kind of strong opening `text` is, if it is one: a question, a saying or quote, or a short command. Those are the
+/// openers that did best in hit podcast reels. Anything else ("I was driving home", a number, a plain claim) is not.
+fn strong_hook(rules: &Opening, text: &str) -> Option<HookType> {
+    let written: Vec<&str> = text.split_whitespace().collect();
+    let said: Vec<String> = written.iter().map(|word| spoken(word)).collect();
+    let plain = said.join(" ");
+    if asks_something(text) {
+        // "You know what I mean?" and "Does that make sense?" ask nothing a viewer wants answered.
+        return (!rules.empty_questions.contains(&plain)).then_some(HookType::Question);
+    }
+    if rules
+        .quote_markers
+        .iter()
+        .any(|marker| plain.contains(marker.as_str()))
+    {
+        return Some(HookType::Quote);
+    }
+    let rest = &said[super::skip_lead_in(&rules.lead_in, &written)..];
+    (written.len() <= COMMAND_WORDS
+        && rules
+            .command_starts
+            .iter()
+            .any(|start| starts_with_phrase(rest, start)))
+    .then_some(HookType::Command)
+}
+
+/// The most words a command may have: a longer sentence that starts like one is an explanation.
+const COMMAND_WORDS: usize = 14;
+
+/// Whether a strong opening can start a clip without the sentence before it: a question that points at something ("Why is it?")
+/// cannot, unless it is long enough to say what it is about.
+fn stands_alone(rules: &Opening, text: &str) -> bool {
+    let words = spoken_words(text);
+    words.len() >= 5
+        || (words.len() >= 3 && !words.iter().any(|word| rules.needs_a_name.contains(word)))
+}
+
+/// Whether the sentence is only a reply to what was just said ("Yeah.", "Exactly, right.", "Wow."): a clip that ends on one has
+/// run past its payoff.
+fn is_reply(rules: &Opening, text: &str) -> bool {
+    // Most sentences are far longer than a reply: they are told apart by their first few words, before anything is normalised.
+    if text.split_whitespace().nth(REPLY_WORDS + 1).is_some() {
+        return false;
+    }
+    let words = spoken_words(text);
+    !words.is_empty()
+        && words.len() <= REPLY_WORDS
+        && words.iter().all(|word| rules.reply_words.contains(word))
+}
+
+/// The most words a reply may have.
+const REPLY_WORDS: usize = 4;
+
+/// Whether the sentence opens on a lead-in ("so", "yeah") that the cut cannot take off.
+fn cannot_cut_lead_in(rules: &Opening, words: &[Word], sentence: &Sentence) -> bool {
+    let opening: Vec<&Word> = words
+        .get(sentence.first_word..sentence.first_word + sentence.word_count)
+        .unwrap_or_default()
+        .iter()
+        .collect();
+    let texts: Vec<&str> = opening.iter().map(|word| word.text.as_str()).collect();
+    super::skip_lead_in(&rules.lead_in, &texts) > 0
+        && super::lead_in_to_cut(&rules.lead_in, &opening) == 0
 }
 
 /// A word as it is compared with the word lists: lower case, letters, digits and apostrophes.
@@ -276,7 +376,7 @@ const SETUP_SECONDS: f64 = 12.0;
 const NEAR: f64 = 4.0;
 /// The length, in seconds, that a clip is kept within when its end is moved, as long as the end can be mended that way.
 const PREFERRED_LONGEST: f64 = 45.0;
-/// How many sentences a start is moved back or an end moved either way.
+/// How many sentences a start is moved back, an end moved either way, or a start moved later to leave a lead-in behind.
 const MOST_MOVED: usize = 2;
 
 /// Whether `text` asks something: it ends on a question mark.
@@ -341,6 +441,9 @@ fn setup_start(
 /// What is wrong with ending a clip on `text`, if anything: it ends on a question, or on a thought that is not finished.
 fn ending_fault(rules: &Opening, text: &str, punctuated: bool) -> Option<String> {
     let text = text.trim_end_matches(['"', '”', '’', ')', ' ']);
+    if is_reply(rules, text) {
+        return Some("ends on a reply with no payoff".into());
+    }
     if punctuated {
         if asks_something(text) {
             return Some("ends on a question".into());
@@ -377,8 +480,13 @@ fn better_end(
     let start = sentences[first - 1].start;
     let mended =
         |number: usize| ending_fault(rules, &sentences[number - 1].text, punctuated).is_none();
+    // A reply with no payoff is never finished by more talk: the clip goes back to the line before it.
+    let dead_end = is_reply(rules, &sentences[last - 1].text);
     // On to the sentence that completes the thought, if it is near and the clip stays within `limit` seconds.
     let later = |limit: f64| {
+        if dead_end {
+            return None;
+        }
         for number in last + 1..=last + MOST_MOVED {
             if !numbers.contains(&number)
                 || sentences[number - 1].start - sentences[number - 2].end > NEAR
@@ -422,7 +530,7 @@ fn better_end(
     (
         last,
         Some(format!("the clip {fault} and could not be mended")),
-        true,
+        !dead_end,
     )
 }
 
@@ -438,9 +546,20 @@ fn plural(count: usize) -> &'static str {
 /// so a sentence that rambles on for longer is a poor way to start it.
 const SHORT_OPENING_SECONDS: f64 = 5.0;
 
-/// The first sentence that stands alone, looking a few sentences ahead as long
-/// as the clip stays long enough, or the same start with a penalty when there is none.
-/// A sentence that takes more than `slowest` seconds does not stand alone either, when that is given.
+/// What a short clip asks of its start that a long one does not.
+struct ShortStart<'a> {
+    /// The least a clip may have left when its start is moved later to open on a hook, in seconds.
+    floor: f64,
+    /// The model already said the clip opens on a question, a quote or a command.
+    has_hook: bool,
+    /// The words of the transcript, for telling whether a lead-in can be cut off.
+    words: &'a [Word],
+}
+
+/// The first sentence that stands alone, looking a few sentences ahead as long as the clip stays long enough, or the
+/// same start with a penalty when there is none. A short clip must open on its strongest line: a plain first sentence gives
+/// way to a question, a quote or a command a few sentences in, when that stands alone and leaves the clip long enough,
+/// and a sentence that takes more than `SHORT_OPENING_SECONDS` to get to the point does not stand alone.
 /// Returns the sentence number to start on, the penalty, and a note.
 fn better_start(
     rules: &Opening,
@@ -448,21 +567,70 @@ fn better_start(
     first: usize,
     last: usize,
     shortest: f64,
-    slowest: Option<f64>,
+    short: Option<ShortStart>,
 ) -> (usize, u8, Option<String>) {
     let fault_of = |number: usize| {
         let sentence = &sentences[number - 1];
         opening_fault(rules, &sentence.text).or_else(|| {
             let seconds = sentence.end - sentence.start;
-            slowest
-                .filter(|limit| seconds > *limit)
-                .map(|_| format!("takes {seconds:.0} s to get to the point"))
+            (short.is_some() && seconds > SHORT_OPENING_SECONDS)
+                .then(|| format!("takes {seconds:.0} s to get to the point"))
         })
     };
-    let Some(fault) = fault_of(first) else {
+    let fault = fault_of(first);
+    let end = sentences[last - 1].end;
+    let moved = |number: usize, why: String| {
+        let by = number - first;
+        format!(
+            "the start was moved {by} sentence{} later {why}",
+            if by == 1 { "" } else { "s" }
+        )
+    };
+    let first_is_hook = fault.is_none()
+        && short.as_ref().is_some_and(|short| {
+            short.has_hook || strong_hook(rules, &sentences[first - 1].text).is_some()
+        });
+    if let Some(short) = short.as_ref().filter(|_| !first_is_hook) {
+        // A short that does not open on a hook takes the first line further in that is one and can start the clip on its own.
+        let found = (first + 1..=(first + rules.look_ahead).min(last.saturating_sub(1))).find_map(
+            |number| {
+                let text = &sentences[number - 1].text;
+                (end - sentences[number - 1].start >= short.floor
+                    && fault_of(number).is_none()
+                    && stands_alone(rules, text))
+                .then(|| strong_hook(rules, text))
+                .flatten()
+                .map(|hook| (number, hook))
+            },
+        );
+        if let Some((number, hook)) = found {
+            return (
+                number,
+                0,
+                Some(moved(number, format!("to open on {}", hook.phrase()))),
+            );
+        }
+    }
+    // A lead-in that the cut cannot take off ("So" said straight into the next word) is left behind for the next line that stands alone.
+    if let (None, Some(short)) = (&fault, &short) {
+        if cannot_cut_lead_in(rules, short.words, &sentences[first - 1]) {
+            let clean =
+                (first + 1..=(first + MOST_MOVED).min(last.saturating_sub(1))).find(|&number| {
+                    let next = &sentences[number - 1];
+                    end - next.start >= short.floor
+                        && fault_of(number).is_none()
+                        && stands_alone(rules, &next.text)
+                        && !cannot_cut_lead_in(rules, short.words, next)
+                });
+            if let Some(number) = clean {
+                let why = "to leave out a lead-in that could not be cut off".into();
+                return (number, 0, Some(moved(number, why)));
+            }
+        }
+    }
+    let Some(fault) = fault else {
         return (first, 0, None);
     };
-    let end = sentences[last - 1].end;
     for number in first + 1..=(first + rules.look_ahead).min(last) {
         if end - sentences[number - 1].start < shortest {
             break;
@@ -471,11 +639,7 @@ fn better_start(
             return (
                 number,
                 0,
-                Some(format!(
-                    "the start was moved {} sentence{} later because it {fault}",
-                    number - first,
-                    if number - first == 1 { "" } else { "s" }
-                )),
+                Some(moved(number, format!("because it {fault}"))),
             );
         }
     }
@@ -613,32 +777,75 @@ pub fn lean(drafts: &mut [Draft], seconds: &[f32], sentences: &[Sentence], rules
             );
         }
         if draft.peak_at.is_some_and(|at| at >= rules.late_from) {
-            give(rules.late_peak, "The liveliest moment comes only at the very end".into());
+            give(
+                rules.late_peak,
+                "The liveliest moment comes only at the very end".into(),
+            );
         }
-        if let Some((hook, points)) = draft.hook_type.and_then(|hook| rules.hook_type.get(hook.name()).map(|points| (hook, *points))) {
-            let opens = match hook {
-                HookType::Question => "a question",
-                HookType::Quote => "a quote",
-                HookType::Command => "a command",
-                HookType::BoldClaim => "a bold claim",
-                HookType::OpenLoop => "a teaser",
-                HookType::Story => "a story",
-                HookType::Number => "a bare number",
-                HookType::Other => "its first sentence",
-            };
-            give(points, format!("Opens with {opens}, which {} in hit podcast reels", if points > 0.0 { "did well" } else { "did worse" }));
+        if let Some((hook, points)) = draft.hook_type.and_then(|hook| {
+            rules
+                .hook_type
+                .get(hook.name())
+                .map(|points| (hook, *points))
+        }) {
+            give(
+                points,
+                format!(
+                    "Opens with {}, which {} in hit podcast reels",
+                    hook.phrase(),
+                    if points > 0.0 {
+                        "did well"
+                    } else {
+                        "did worse"
+                    }
+                ),
+            );
+        }
+        if draft.length_kind == Some(LengthKind::Short) {
+            let hook = draft.counted().hook;
+            let points = (f32::from(hook) - 5.0) * rules.short_hook;
+            let fit = if points > 0.0 { "a strong" } else { "a weak" };
+            give(points, format!("A short lives on its first line, and this one has {fit} one (hook {hook} of 10)"));
+        }
+        if draft.opens_on_filler {
+            give(
+                rules.filler_start,
+                "Opens on a lead-in (\"so\", \"yeah\") that could not be cut off".into(),
+            );
         }
         if draft.dangling_end {
-            give(rules.dangling_end, "Ends on a question or in the middle of a thought".into());
+            give(
+                rules.dangling_end,
+                "Ends on a question or in the middle of a thought".into(),
+            );
+        }
+        if draft.ends_on_reply {
+            give(
+                rules.filler_end,
+                "Ends on a reply with no payoff (\"yeah\", \"exactly\")".into(),
+            );
+        }
+        if let Some(topic) = draft.on_topic {
+            let points = (f32::from(topic) - 5.0) * rules.topic;
+            let fit = if points > 0.0 {
+                "About"
+            } else {
+                "Not much about"
+            };
+            give(points, format!("{fit} what was asked for ({topic} of 10)"));
         }
         let (sweet, kind) = match draft.length_kind {
             Some(LengthKind::Short) => (rules.short_sweet_from..=rules.short_sweet_to, "short"),
             _ => (rules.sweet_from..=rules.sweet_to, "long"),
         };
         if sweet.contains(&length) {
-            give(rules.sweet_bonus, format!("Its length is the one that did best for a {kind} clip"));
+            give(
+                rules.sweet_bonus,
+                format!("Its length is the one that did best for a {kind} clip"),
+            );
         }
-        draft.nudge = (adjustments.iter().map(|found| found.points).sum::<f32>() * 100.0).round() / 100.0;
+        draft.nudge =
+            (adjustments.iter().map(|found| found.points).sum::<f32>() * 100.0).round() / 100.0;
         draft.adjustments = adjustments;
     }
 }
@@ -721,7 +928,22 @@ mod tests {
             dangling_end: ["and", "but", "because", "to", "the"]
                 .map(String::from)
                 .to_vec(),
+            quote_markers: ["people say", "famously said"].map(String::from).to_vec(),
+            command_starts: ["stop", "don't", "you need to"].map(String::from).to_vec(),
+            empty_questions: ["you know what i mean"].map(String::from).to_vec(),
+            reply_words: ["yeah", "right", "exactly", "wow", "so", "i", "know"]
+                .map(String::from)
+                .to_vec(),
         }
+    }
+
+    /// What a short clip asks of its start, with no hook named by the model.
+    fn short() -> Option<ShortStart<'static>> {
+        Some(ShortStart {
+            floor: 15.0,
+            has_hook: false,
+            words: &[],
+        })
     }
 
     fn weights() -> Weights {
@@ -784,6 +1006,7 @@ mod tests {
             hook_type: None,
             length_kind: None,
             share_reason: String::new(),
+            on_topic: None,
             mood: None,
             punchlines: Vec::new(),
             keywords: Vec::new(),
@@ -874,6 +1097,9 @@ mod tests {
             keywords: Vec::new(),
             risky: false,
             dangling_end: false,
+            opens_on_filler: false,
+            ends_on_reply: false,
+            on_topic: None,
             nudge: 0.0,
             adjustments: Vec::new(),
             early_energy: None,
@@ -1123,6 +1349,9 @@ mod tests {
             keywords: Vec::new(),
             risky: false,
             dangling_end: false,
+            opens_on_filler: false,
+            ends_on_reply: false,
+            on_topic: None,
             nudge: 0.0,
             adjustments: Vec::new(),
             early_energy: None,
@@ -1139,6 +1368,10 @@ mod tests {
             late_peak: -0.3,
             late_from: 0.85,
             dangling_end: -0.5,
+            filler_start: -0.4,
+            filler_end: -0.6,
+            short_hook: 0.25,
+            topic: 0.3,
             sweet_from: 30.0,
             sweet_to: 45.0,
             short_sweet_from: 15.0,
@@ -1244,12 +1477,39 @@ mod tests {
         let nudges: Vec<f32> = drafts.iter().map(|draft| draft.nudge).collect();
         assert_eq!(nudges, [0.6, -0.1, 0.0, 0.0]);
         // Each thing that moved a total is kept with its points and a plain reason, so that the card can say how the score came about.
-        let quote: Vec<(f32, &str)> = drafts[0].adjustments.iter().map(|found| (found.points, found.reason.as_str())).collect();
-        assert_eq!(quote, [(0.4, "Opens with a quote, which did well in hit podcast reels"), (0.2, "Its length is the one that did best for a long clip")]);
-        assert_eq!(drafts[1].adjustments.iter().map(|found| found.points).collect::<Vec<_>>(), [-0.3, 0.2]);
+        let quote: Vec<(f32, &str)> = drafts[0]
+            .adjustments
+            .iter()
+            .map(|found| (found.points, found.reason.as_str()))
+            .collect();
+        assert_eq!(
+            quote,
+            [
+                (
+                    0.4,
+                    "Opens with a quote, which did well in hit podcast reels"
+                ),
+                (0.2, "Its length is the one that did best for a long clip")
+            ]
+        );
+        assert_eq!(
+            drafts[1]
+                .adjustments
+                .iter()
+                .map(|found| found.points)
+                .collect::<Vec<_>>(),
+            [-0.3, 0.2]
+        );
         // A clip nothing moved has none, and the sum of what is kept is the nudge.
         assert!(drafts[3].adjustments.is_empty());
-        assert!(drafts.iter().all(|draft| (draft.adjustments.iter().map(|found| found.points).sum::<f32>() - draft.nudge).abs() < 0.001));
+        assert!(drafts.iter().all(|draft| (draft
+            .adjustments
+            .iter()
+            .map(|found| found.points)
+            .sum::<f32>()
+            - draft.nudge)
+            .abs()
+            < 0.001));
         // A total stays between 0 and 10, and is counted with the nudge.
         let mut top = draft_of(Some(HookType::Quote), 40);
         top.scores = scores(10);
@@ -1481,7 +1741,11 @@ mod tests {
             "Kai won the day.",
         ]);
         let drafts = mended(clip(2, 5), &sentences, &podcast(5.0, 60.0));
-        assert_eq!((drafts[0].first, drafts[0].hook_type), (1, None));
+        // A start that was moved is named again from its own words, not by what the model said of the one it chose.
+        assert_eq!(
+            (drafts[0].first, drafts[0].hook_type),
+            (1, Some(HookType::Other))
+        );
         assert_eq!(
             drafts[0].note.as_deref(),
             Some("the start was moved back 1 sentence to include what it answers")
@@ -1688,14 +1952,7 @@ mod tests {
             sentence.start = 12.0 + (at - 1) as f64 * 5.0;
             sentence.end = sentence.start + 2.0;
         }
-        let (first, penalty, note) = better_start(
-            &rules(),
-            &sentences,
-            1,
-            6,
-            10.0,
-            Some(SHORT_OPENING_SECONDS),
-        );
+        let (first, penalty, note) = better_start(&rules(), &sentences, 1, 6, 10.0, short());
         assert_eq!((first, penalty), (2, 0));
         assert!(note.unwrap().contains("takes 12 s to get to the point"));
         // A long clip, or no limit, leaves it; and with nothing quicker the hook score is lowered instead.
@@ -1703,14 +1960,308 @@ mod tests {
             better_start(&rules(), &sentences, 1, 6, 10.0, None),
             (1, 0, None)
         );
-        let (first, penalty, _) = better_start(
-            &rules(),
-            &sentences,
-            1,
-            6,
-            28.0,
-            Some(SHORT_OPENING_SECONDS),
-        );
+        let (first, penalty, _) = better_start(&rules(), &sentences, 1, 6, 28.0, short());
         assert_eq!((first, penalty), (1, 3));
+    }
+
+    #[test]
+    fn a_question_a_saying_or_a_short_command_is_a_strong_opening_and_a_plain_statement_is_not() {
+        let kind = |text| strong_hook(&rules(), text);
+        assert_eq!(kind("Is love enough?"), Some(HookType::Question));
+        assert_eq!(
+            kind("There's a reason why people say pressure is a privilege."),
+            Some(HookType::Quote)
+        );
+        assert_eq!(
+            kind("Stop comparing yourself to other people."),
+            Some(HookType::Command)
+        );
+        assert_eq!(
+            kind("So, don't fall in love too fast."),
+            Some(HookType::Command)
+        );
+        assert_eq!(
+            kind("You need to be your partner's biggest fan."),
+            Some(HookType::Command)
+        );
+        // A tag question checks a point; a statement, a story and a long explanation that starts like a command do not open strongly.
+        assert_eq!(kind("That is the whole thing, right?"), None);
+        assert_eq!(kind("You know what I mean?"), None);
+        assert_eq!(kind("I was driving home when it happened."), None);
+        assert_eq!(kind("Your real investor is your consumer."), None);
+        assert_eq!(kind("Stop and think about how many of the people you know have ever really asked themselves that."), None);
+        // A question that points at something unsaid cannot start a clip, however strong; a longer one says what it is about.
+        assert!(!stands_alone(&rules(), "Why is it?"));
+        assert!(stands_alone(&rules(), "Is love enough?"));
+        assert!(stands_alone(
+            &rules(),
+            "Do you know why that happens to everyone?"
+        ));
+    }
+
+    #[test]
+    fn a_short_reply_is_no_payoff_to_end_on_but_a_sentence_with_something_to_say_is() {
+        for reply in [
+            "Yeah.",
+            "Right.",
+            "Exactly.",
+            "Wow.",
+            "Yeah, exactly.",
+            "So, yeah, right.",
+        ] {
+            assert!(is_reply(&rules(), reply), "{reply}");
+        }
+        assert!(!is_reply(&rules(), "Yeah, that is how Kai won the game."));
+        assert!(!is_reply(&rules(), "You are losing your credibility."));
+        assert!(!is_reply(&rules(), ""));
+    }
+
+    #[test]
+    fn a_short_that_opens_on_a_plain_line_starts_on_the_question_a_few_sentences_in() {
+        // Seconds are five a sentence. The question is the third sentence, and what is left of the clip is 20 seconds.
+        let sentences = said(&[
+            "Kai opened a small shop in town.",
+            "The shop did well for years.",
+            "What would you do with ten million dollars?",
+            "Kai gave it all away to strangers.",
+            "Kai slept better than ever.",
+        ]);
+        let (first, penalty, note) = better_start(&rules(), &sentences, 1, 5, 10.0, short());
+        assert_eq!((first, penalty), (3, 0));
+        assert_eq!(
+            note.as_deref(),
+            Some("the start was moved 2 sentences later to open on a question")
+        );
+        // A first sentence that is already a hook stays, and so does one the model named a hook.
+        let mut hooked = sentences.clone();
+        hooked[0].text = "Stop opening small shops.".into();
+        assert_eq!(
+            better_start(&rules(), &hooked, 1, 5, 10.0, short()),
+            (1, 0, None)
+        );
+        let named = Some(ShortStart {
+            floor: 15.0,
+            has_hook: true,
+            words: &[],
+        });
+        assert_eq!(
+            better_start(&rules(), &sentences, 1, 5, 10.0, named),
+            (1, 0, None)
+        );
+        // A long clip is not moved, nor is a short that would be left under 15 seconds, nor one that would start on a pointing question.
+        assert_eq!(
+            better_start(&rules(), &sentences, 1, 5, 10.0, None),
+            (1, 0, None)
+        );
+        assert_eq!(
+            better_start(&rules(), &sentences, 1, 4, 10.0, short()),
+            (1, 0, None)
+        );
+        let mut pointing = sentences.clone();
+        pointing[2].text = "Why is it?".into();
+        assert_eq!(
+            better_start(&rules(), &pointing, 1, 5, 10.0, short()),
+            (1, 0, None)
+        );
+    }
+
+    #[test]
+    fn the_hook_a_short_opens_on_is_named_again_when_its_start_moved() {
+        let sentences = said(&[
+            "Kai opened a small shop in town.",
+            "The shop did well for years.",
+            "What would you do with ten million dollars?",
+            "Kai gave it all away to strangers.",
+            "Kai slept better than ever.",
+            "Kai kept the shop.",
+        ]);
+        let mut clip = clip(1, 6);
+        clip.length_kind = Some(LengthKind::Short);
+        clip.hook_type = Some(HookType::BoldClaim);
+        let settled = Settled {
+            lengths: LengthKind::ALL.to_vec(),
+            ..podcast(10.0, 60.0)
+        };
+        let moved = mended(clip.clone(), &sentences, &settled);
+        assert_eq!(
+            (moved[0].first, moved[0].hook_type),
+            (3, Some(HookType::Question))
+        );
+        // Left where it was, what the model said stands.
+        clip.first = 3;
+        let kept = mended(clip, &sentences, &settled);
+        assert_eq!(
+            (kept[0].first, kept[0].hook_type),
+            (3, Some(HookType::BoldClaim))
+        );
+    }
+
+    #[test]
+    fn a_clip_that_ends_on_a_reply_goes_back_to_the_payoff_and_is_marked_when_it_cannot() {
+        let sentences = said(&[
+            "Kai made a plan.",
+            "The plan was to give everything away.",
+            "That is how Kai got rich.",
+            "Yeah.",
+            "Right.",
+            "Kai kept going and going.",
+        ]);
+        // Two replies after the payoff: the clip goes back past both of them, and is not stretched on to more talk.
+        let drafts = mended(clip(1, 5), &sentences, &podcast(10.0, 60.0));
+        assert_eq!(drafts[0].last, 3);
+        assert!(!drafts[0].ends_on_reply && !drafts[0].dangling_end);
+        assert!(drafts[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("ends on a reply with no payoff"));
+        // When going back would leave the clip too short, it stays and is marked, so the score loses points for it.
+        let drafts = mended(clip(1, 5), &sentences, &podcast(20.0, 60.0));
+        assert_eq!(
+            (
+                drafts[0].last,
+                drafts[0].ends_on_reply,
+                drafts[0].dangling_end
+            ),
+            (5, true, false)
+        );
+        // A reply in the middle is no fault.
+        let drafts = mended(clip(1, 3), &sentences, &podcast(10.0, 60.0));
+        assert!(!drafts[0].ends_on_reply && drafts[0].note.is_none());
+    }
+
+    #[test]
+    fn a_lead_in_the_cut_cannot_take_off_is_marked_so_that_the_clip_loses_points() {
+        let word = |text: &str, start: f64, end: f64| Word {
+            text: text.into(),
+            start,
+            end,
+            confidence: 1.0,
+        };
+        // "So" runs straight into the next word, so it stays; "Yeah," is followed by a pause, so it goes.
+        let words = vec![
+            word("So", 0.0, 0.2),
+            word("let's", 0.2, 0.5),
+            word("go", 0.5, 0.9),
+            word("Yeah,", 5.0, 5.3),
+            word("what", 5.6, 5.9),
+            word("now?", 5.9, 6.2),
+        ];
+        let mut sentences = said(&["So let's go.", "Yeah, what now?"]);
+        sentences[0].word_count = 3;
+        sentences[1].first_word = 3;
+        sentences[1].word_count = 3;
+        let drafts = refine(
+            &[clip(1, 2)],
+            1..=2,
+            &sentences,
+            &words,
+            &podcast(5.0, 60.0),
+            Some(&rules()),
+            &mut Dropped::default(),
+        );
+        assert!(drafts[0].opens_on_filler);
+        let drafts = refine(
+            &[clip(2, 2)],
+            1..=2,
+            &sentences,
+            &words,
+            &podcast(2.0, 60.0),
+            Some(&Opening {
+                lead_in: vec!["yeah".into()],
+                ..rules()
+            }),
+            &mut Dropped::default(),
+        );
+        assert!(!drafts[0].opens_on_filler);
+    }
+
+    #[test]
+    fn a_filler_open_a_reply_end_and_the_topic_each_move_the_total_with_a_reason() {
+        let sentences = per_second(60);
+        let rules = Lean {
+            early_energy: 0.0,
+            late_peak: 0.0,
+            sweet_bonus: 0.0,
+            ..lean_rules()
+        };
+        let mut weak = draft_of(None, 40);
+        weak.opens_on_filler = true;
+        weak.ends_on_reply = true;
+        let mut on = draft_of(None, 40);
+        on.on_topic = Some(9);
+        let mut off = draft_of(None, 40);
+        off.on_topic = Some(1);
+        let mut middling = draft_of(None, 40);
+        middling.on_topic = Some(5);
+        let mut drafts = [weak, on, off, middling, draft_of(None, 40)];
+        lean(&mut drafts, &[], &sentences, &rules);
+        let nudges: Vec<f32> = drafts.iter().map(|draft| draft.nudge).collect();
+        assert_eq!(nudges, [-1.0, 1.2, -1.2, 0.0, 0.0]);
+        assert_eq!(
+            drafts[1].adjustments[0].reason,
+            "About what was asked for (9 of 10)"
+        );
+        assert_eq!(
+            drafts[2].adjustments[0].reason,
+            "Not much about what was asked for (1 of 10)"
+        );
+        assert!(drafts[0]
+            .adjustments
+            .iter()
+            .any(|found| found.reason.starts_with("Opens on a lead-in")));
+        assert!(drafts[0]
+            .adjustments
+            .iter()
+            .any(|found| found.reason.starts_with("Ends on a reply")));
+        // The topic moves a clip past a close neighbour: the same scores rank the one on the topic first.
+        let ranked = rank(drafts.to_vec(), &sentences, &weights());
+        assert_eq!(ranked[0].adjustments[0].points, 1.2);
+    }
+
+    #[test]
+    fn a_short_leaves_behind_a_lead_in_the_cut_cannot_take_off_when_the_next_line_stands_alone() {
+        // Sentences of five seconds, each said with no pause between its words, so no lead-in can be cut.
+        let texts = [
+            "So the shop did well for years.",
+            "Kai gave ten million dollars to strangers.",
+            "Kai slept better than ever.",
+            "Kai kept the shop open.",
+            "Kai never regretted it.",
+        ];
+        let mut words = Vec::new();
+        let mut sentences = said(&texts);
+        for (at, sentence) in sentences.iter_mut().enumerate() {
+            sentence.first_word = words.len();
+            for (n, text) in sentence.text.split(' ').enumerate() {
+                let start = at as f64 * 5.0 + n as f64 * 0.3;
+                words.push(Word {
+                    text: text.into(),
+                    start,
+                    end: start + 0.3,
+                    confidence: 1.0,
+                });
+            }
+            sentence.word_count = words.len() - sentence.first_word;
+        }
+        let start = |words: &[Word]| {
+            let short = ShortStart {
+                floor: 15.0,
+                has_hook: false,
+                words,
+            };
+            better_start(&rules(), &sentences, 1, 5, 10.0, Some(short))
+        };
+        let (first, penalty, note) = start(&words);
+        assert_eq!((first, penalty), (2, 0));
+        assert!(note
+            .unwrap()
+            .contains("to leave out a lead-in that could not be cut off"));
+        // With a pause after the "So" the cut takes it off, and the start stays.
+        for word in words.iter_mut().skip(1).take(5) {
+            word.start += 0.4;
+            word.end += 0.4;
+        }
+        assert_eq!(start(&words), (1, 0, None));
     }
 }

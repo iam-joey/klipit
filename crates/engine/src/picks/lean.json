@@ -1,15 +1,19 @@
 {
   "podcast": {
-    "hook_type": { "quote": 0.4, "question": 0.2, "command": 0.1, "bold_claim": -0.1, "story": -0.3, "number": -0.4 },
+    "hook_type": { "quote": 0.4, "question": 0.2, "command": 0.1, "bold_claim": -0.1, "story": -0.3, "number": -0.4, "other": -0.2 },
     "early_energy": 0.6,
     "late_peak": -0.3,
     "late_from": 0.85,
     "dangling_end": -0.5,
+    "filler_start": -0.4,
+    "filler_end": -0.6,
+    "short_hook": 0.35,
+    "topic": 0.2,
     "sweet_from": 40,
     "sweet_to": 55,
     "short_sweet_from": 15,
     "short_sweet_to": 25,
     "sweet_bonus": 0.2
   },
-  "gaming": {}
+  "gaming": { "topic": 0.2 }
 }

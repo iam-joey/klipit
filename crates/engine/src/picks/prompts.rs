@@ -75,6 +75,7 @@ fn clip_schema(settled: &Settled) -> Value {
         "sponsor_or_intro",
         "risky",
     ];
+    let topic = settled.instruction.is_some();
     let mut properties = json!({
             "first": {"type": "integer", "minimum": 1},
             "last": {"type": "integer", "minimum": 1},
@@ -105,6 +106,11 @@ fn clip_schema(settled: &Settled) -> Value {
             "sponsor_or_intro": {"type": "boolean"},
             "risky": {"type": "boolean"}
     });
+    // How well it fits what the person asked for, when they asked for something.
+    if topic {
+        required.push("on_topic");
+        properties["on_topic"] = score.clone();
+    }
     // Which kind of clip it is, when kinds are looked for.
     if !lengths.is_empty() {
         required.push("length_kind");
@@ -132,7 +138,7 @@ pub fn window_prompt(
         .map(|channel| format!(" by {channel}"))
         .unwrap_or_default();
     let wish = match &settled.instruction {
-        Some(instruction) => format!("The person who asked for these clips wants this: \"{instruction}\". Pick only what fits it."),
+        Some(instruction) => format!("The person who asked for these clips wants this: \"{instruction}\". Look for clips that are about it, and for each of them say in \"on_topic\" how well it fits, from 0 (nothing to do with it) to 10 (exactly it). Clips on that topic come first: return every good one in this part, even when a clip on another subject is a little stronger, and leave a clip off the topic out unless this part has too few good ones on it. Among clips on the topic, the usual rules for a good clip still decide."),
         None => "Pick the best moments of any kind.".to_string(),
     };
     let only = if settled.categories.len() < Category::ALL.len() {
@@ -195,7 +201,11 @@ pub fn window_prompt(
 }
 
 /// The request that scores every candidate again, together, on one scale.
-pub fn ranking_prompt(transcript: &Transcript, drafts: &[Draft]) -> String {
+pub fn ranking_prompt(
+    transcript: &Transcript,
+    drafts: &[Draft],
+    instruction: Option<&str>,
+) -> String {
     let mut text = format!(
         "Below are {} candidate clips from different parts of one long video. Each was scored by someone who read only its own part, so their scores cannot be compared with each other. \
          Read them all, then score every clip again, all five scores, on one common scale. The same quality must get the same score wherever the clip came from. \
@@ -203,14 +213,17 @@ pub fn ranking_prompt(transcript: &Transcript, drafts: &[Draft]) -> String {
         drafts.len()
     );
     if drafts.iter().any(|draft| draft.length_kind.is_some()) {
-        text.push_str("A short clip is judged as a short one: its hook is its first line, and it needs no build-up, only a line that lands.\n");
+        text.push_str("A short clip is judged as a short one: its hook is its first line, and it needs no build-up, only a line that lands. Judge its hook by its first sentence alone: a question, a quote or saying, or a short command is a hook (7 to 10); a short bold or contrarian statement is a 4 to 6; a plain statement, a story that starts \"I was\", a bare number or a warm-up is 3 or less. Score its stands_alone down when it ends on a reply (\"yeah\", \"right\", \"exactly\") or a reaction instead of the payoff.\n");
+    }
+    if let Some(instruction) = instruction {
+        text.push_str(&format!("The person who asked for these clips wants this: \"{instruction}\". For each clip also give \"on_topic\", from 0 (nothing to do with it) to 10 (exactly it), on one scale for all of them.\n"));
     }
     for (index, draft) in drafts.iter().enumerate() {
         let spoken: Vec<&str> = (draft.first..=draft.last)
             .map(|number| transcript.sentences[number - 1].text.as_str())
             .collect();
         text.push_str(&format!(
-            "\nid {}: {}{} \"{}\" (opening: {}; why: {})\n{}\n",
+            "\nid {}: {}{} \"{}\" (opening: {}; why: {})\n",
             index + 1,
             draft
                 .length_kind
@@ -219,14 +232,28 @@ pub fn ranking_prompt(transcript: &Transcript, drafts: &[Draft]) -> String {
             draft.title,
             draft.hook_type.map_or("unknown", |hook| hook.name()),
             draft.reason,
-            spoken.join(" ")
         ));
+        // A short stands on its first and last line, so they are shown on their own as well.
+        if draft.length_kind == Some(LengthKind::Short) {
+            text.push_str(&format!(
+                "first line: \"{}\"\nlast line: \"{}\"\n",
+                spoken[0],
+                spoken[spoken.len() - 1]
+            ));
+        }
+        text.push_str(&format!("{}\n", spoken.join(" ")));
     }
     text
 }
 
-pub fn ranking_schema() -> Value {
+pub fn ranking_schema(topic: bool) -> Value {
     let score = json!({"type": "integer", "minimum": 0, "maximum": 10});
+    let mut required = vec!["id", "hook", "moment", "stands_alone", "energy", "share"];
+    let mut properties = json!({"id": {"type": "integer", "minimum": 1}, "hook": score, "moment": score, "stands_alone": score, "energy": score, "share": score});
+    if topic {
+        required.push("on_topic");
+        properties["on_topic"] = score;
+    }
     json!({
         "type": "object",
         "additionalProperties": false,
@@ -234,8 +261,8 @@ pub fn ranking_schema() -> Value {
         "properties": {"clips": {"type": "array", "maxItems": MOST_RANKED, "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "hook", "moment", "stands_alone", "energy", "share"],
-            "properties": {"id": {"type": "integer", "minimum": 1}, "hook": score, "moment": score, "stands_alone": score, "energy": score, "share": score}
+            "required": required,
+            "properties": properties
         }}}
     })
 }
@@ -494,5 +521,54 @@ mod tests {
                 .get("length_kind")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_topic_is_asked_to_be_scored_in_the_windows_and_in_the_ranking() {
+        let mut settled = settled();
+        let schema =
+            |settled: &Settled| window_schema(settled)["properties"]["clips"]["items"].clone();
+        assert!(schema(&settled)["properties"].get("on_topic").is_none());
+        settled.instruction = Some("money".into());
+        let items = schema(&settled);
+        assert!(items["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("on_topic")));
+        // Without the topic score a reply is refused, with it the reply is read.
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "keywords": [], "sponsor_or_intro": false, "risky": false});
+        let reply = |clip: &Value| {
+            crate::model::schema::check(&window_schema(&settled), &json!({"clips": [clip]}))
+        };
+        assert!(reply(&clip).unwrap_err().contains("on_topic"));
+        let mut with = clip.clone();
+        with["on_topic"] = json!(8);
+        assert_eq!(reply(&with), Ok(()));
+        let window = Window {
+            numbers: 1..=3,
+            from: 0.0,
+            until: 10.0,
+        };
+        let prompt = window_prompt(&info(), &transcript(), &[], &settled, &window, &[(None, 3)]);
+        assert!(
+            prompt.contains("\"money\"")
+                && prompt.contains("\"on_topic\"")
+                && prompt.contains("Clips on that topic come first"),
+            "{prompt}"
+        );
+        // The ranking scores it again on one scale only when a topic was asked for.
+        assert!(
+            ranking_schema(false)["properties"]["clips"]["items"]["properties"]
+                .get("on_topic")
+                .is_none()
+        );
+        assert!(
+            ranking_schema(true)["properties"]["clips"]["items"]["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("on_topic"))
+        );
+        assert!(ranking_prompt(&transcript(), &[], Some("money")).contains("\"on_topic\""));
+        assert!(!ranking_prompt(&transcript(), &[], None).contains("on_topic"));
     }
 }

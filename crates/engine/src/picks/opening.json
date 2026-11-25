@@ -5,8 +5,12 @@
     "fewest_words": 2,
     "look_ahead": 4,
     "hook_penalty": 3,
-    "lead_in": ["and", "but", "so", "well", "okay", "alright", "now,"],
+    "lead_in": ["and", "but", "so", "well", "okay", "alright", "now,", "yeah", "yes,", "right,", "like,"],
     "needs_setup": ["then", "that's why", "that is why", "which is why", "which means", "because", "the next one", "next one", "now the next"],
-    "dangling_end": ["and", "but", "so", "because", "which", "that", "to", "the", "a", "of", "or", "if", "with", "as"]
+    "dangling_end": ["and", "but", "so", "because", "which", "that", "to", "the", "a", "of", "or", "if", "with", "as"],
+    "quote_markers": ["people say", "they say", "as they say", "the saying", "as the saying", "once said", "famously said", "always say", "always said", "the quote", "there's a quote", "there is a quote", "there's a saying", "there is a saying", "somebody said", "someone said"],
+    "command_starts": ["stop", "don't", "do not", "never", "start", "imagine", "remember", "ask", "try", "listen", "forget", "focus", "learn", "choose", "stay", "keep", "become", "be", "give", "write", "you need to", "you have to", "you must", "you should", "you gotta", "you got to", "pick", "say"],
+    "empty_questions": ["you know", "do you know", "you know what i mean", "know what i mean", "does that make sense", "make sense", "you see", "right", "okay", "really", "isn't that right", "do you understand", "you understand", "what do you mean", "what does that mean", "why is that", "how so", "is that right", "is that true"],
+    "reply_words": ["yeah", "yes", "yep", "yup", "right", "exactly", "mhmm", "mm-hmm", "mm", "uh-huh", "huh", "okay", "ok", "wow", "oh", "true", "sure", "absolutely", "totally", "definitely", "really", "interesting", "amazing", "incredible", "crazy", "insane", "nice", "cool", "great", "correct", "indeed", "no", "i", "know", "my", "god", "that's", "it's", "so", "just"]
   }
 }

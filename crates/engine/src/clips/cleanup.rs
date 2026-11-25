@@ -7,14 +7,10 @@
 //! around it. Everything works from the word times in the transcript.
 
 use super::{Cut, CutReason, Hide, Rules, Span};
-use crate::speech::{ms, Sentence, Transcript};
+use crate::speech::{ms, Sentence, Transcript, Word};
 
 /// A cut shorter than this many seconds is not worth making.
 const SHORTEST_CUT: f64 = 0.05;
-/// A lead-in ("so", "well") is dropped from the start only when this many seconds of silence separate it from the next word.
-/// Said straight into the next word, the two run together in the sound: a cut between them clips the start of the word or leaves
-/// the tail of the lead-in, and the clip opens on a fragment ("head to head against...") that the sentence start would have carried.
-const LEAD_IN_GAP: f64 = 0.15;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cleaned {
@@ -83,18 +79,12 @@ pub fn clean(
     // at least two words of the sentence are left.
     let first_ends =
         transcript.sentences[first - 1].first_word + transcript.sentences[first - 1].word_count;
-    let opening: Vec<&str> = spoken
+    let opening: Vec<&Word> = spoken
         .iter()
         .take_while(|&&index| index < first_ends)
-        .map(|&index| words[index].text.as_str())
+        .map(|&index| &words[index])
         .collect();
-    let lead = crate::picks::skip_lead_in(&rules.lead_in, &opening);
-    if lead > 0
-        && opening.len() - lead >= 2
-        && words[spoken[lead]].start - words[spoken[lead - 1]].end >= LEAD_IN_GAP
-    {
-        spoken.drain(..lead);
-    }
+    spoken.drain(..crate::picks::lead_in_to_cut(&rules.lead_in, &opening));
     let (head, tail) = match (spoken.first(), spoken.last()) {
         (Some(&head), Some(&tail)) => (head, tail),
         _ => (from, after - 1),

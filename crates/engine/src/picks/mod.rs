@@ -31,14 +31,14 @@ use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::speech::Transcript;
 pub use checks::Dropped;
-pub use settings::{lead_in, skip_lead_in};
+pub use settings::{lead_in, lead_in_to_cut, skip_lead_in};
 use settings::{Lean, Opening, Weights};
 pub use tags::{norm, LineKeywords, Punchline, Tag, TagKind};
 
 pub const PICKS_FILE: &str = "picks.json";
 const KIND_FILE: &str = "pick-type.json";
 /// Raised whenever the way clips are picked changes, so that files made the old way are made again.
-const METHOD: u32 = 6;
+const METHOD: u32 = 7;
 /// The first method whose answers name the words to highlight and the punchlines. Picks made by an earlier one have neither.
 const KEYWORDS_FROM: u32 = 4;
 /// The first method that looks for short and long clips as separate finds. Picks made by an earlier one have one length for all.
@@ -144,6 +144,20 @@ impl HookType {
         HookType::Other,
     ];
 
+    /// How a person says what a clip opens with: "a bold claim".
+    pub fn phrase(self) -> &'static str {
+        match self {
+            HookType::Question => "a question",
+            HookType::Quote => "a quote",
+            HookType::Command => "a command",
+            HookType::BoldClaim => "a bold claim",
+            HookType::OpenLoop => "a teaser",
+            HookType::Story => "a story",
+            HookType::Number => "a bare number",
+            HookType::Other => "a plain first sentence",
+        }
+    }
+
     /// The name used in files and in the model's reply: "bold_claim".
     pub fn name(self) -> &'static str {
         match self {
@@ -241,6 +255,9 @@ pub struct Candidate {
     /// Who would send it to whom, and why.
     #[serde(default)]
     pub share_reason: String,
+    /// How well the clip fits what the person asked for, 0 to 10. Only in the answers to a request that asked for something in particular.
+    #[serde(default)]
+    pub on_topic: Option<u8>,
     /// What the clip feels like, for choosing its music. Not in the answers of an earlier method.
     #[serde(default)]
     pub mood: Option<Mood>,
@@ -825,7 +842,15 @@ mod tests {
                 ("kind".to_string(), json!({"content_type": "gaming"}))
             } else if prompt.starts_with("Below are") {
                 let ids = prompt.matches("\nid ").count();
-                let clips: Vec<Value> = (1..=ids).map(|id| json!({"id": id, "hook": 5 + id % 5, "moment": 6, "stands_alone": 7, "energy": 8, "share": 6})).collect();
+                let clips: Vec<Value> = (1..=ids)
+                    .map(|id| {
+                        let mut clip = json!({"id": id, "hook": 5 + id % 5, "moment": 6, "stands_alone": 7, "energy": 8, "share": 6});
+                        if prompt.contains("\"on_topic\"") {
+                            clip["on_topic"] = json!(2);
+                        }
+                        clip
+                    })
+                    .collect();
                 ("ranking".to_string(), json!({"clips": clips}))
             } else {
                 let lines = prompt.split("Transcript:\n").nth(1).unwrap();
@@ -835,6 +860,10 @@ mod tests {
                     "scores": {"hook": 5 + first / 120 % 5, "moment": 7, "stands_alone": 7, "energy": 7, "share": 7},
                     "title": format!("Clip after {first}"), "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "mood": "funny", "punchlines": [{"kind": "punchline", "words": "thing"}], "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
                 });
+                let mut clip = clip;
+                if prompt.contains("\"on_topic\"") {
+                    clip["on_topic"] = json!(8);
+                }
                 (format!("window {first}"), json!({"clips": [clip]}))
             };
             if Some(call) == self.fail_on {

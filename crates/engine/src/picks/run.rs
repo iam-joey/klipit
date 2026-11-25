@@ -54,13 +54,21 @@ struct Answered {
     clips: Vec<Candidate>,
 }
 
+/// The scores the model gave a clip when it scored all of them together.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Rescored {
+    scores: Scores,
+    /// How well it fits what the person asked for, when they asked for something in particular.
+    on_topic: Option<u8>,
+}
+
 /// What the model said when it scored the clips of all the windows together.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Ranking {
     /// The clips it was shown, in the order of its ids.
     clips: Vec<(usize, usize)>,
     /// The new scores of each; `None` for a clip it left out.
-    scores: Vec<Option<Scores>>,
+    scores: Vec<Option<Rescored>>,
 }
 
 /// Everything the model has said about this video so far, saved as it arrives.
@@ -310,19 +318,22 @@ fn rank_together(
         }
     };
     for (draft, rescored) in drafts.iter_mut().zip(scores) {
-        if let Some(scores) = rescored {
-            draft.scores = scores;
+        if let Some(rescored) = rescored {
+            draft.scores = rescored.scores;
+            draft.on_topic = rescored.on_topic.or(draft.on_topic);
         }
     }
     Ok(())
 }
 
-fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<Scores>>> {
+fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<Rescored>>> {
     #[derive(Deserialize)]
-    struct Rescored {
+    struct Answer {
         id: usize,
         #[serde(flatten)]
         scores: Scores,
+        #[serde(default)]
+        on_topic: Option<u8>,
     }
     let options = AskOptions {
         system: Some(system.to_string()),
@@ -330,20 +341,23 @@ fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<S
     };
     let reply = model::ask_json(
         &job.meter.step(job.provider, "ranking"),
-        &prompts::ranking_prompt(job.transcript, drafts),
-        &prompts::ranking_schema(),
+        &prompts::ranking_prompt(job.transcript, drafts, job.settled.instruction.as_deref()),
+        &prompts::ranking_schema(job.settled.instruction.is_some()),
         &options,
     )?;
-    let rescored: Vec<Rescored> = reply_clips(job.provider, &reply)?;
+    let answers: Vec<Answer> = reply_clips(job.provider, &reply)?;
     let mut scores = vec![None; drafts.len()];
     // An id the model made up is ignored.
-    for clip in rescored {
+    for clip in answers {
         if let Some(slot) = clip
             .id
             .checked_sub(1)
             .and_then(|index| scores.get_mut(index))
         {
-            *slot = Some(clip.scores);
+            *slot = Some(Rescored {
+                scores: clip.scores,
+                on_topic: clip.on_topic,
+            });
         }
     }
     Ok(scores)
