@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::beats::{analyse, Analysis, LISTEN_SECONDS};
 use super::dsp::{decode, mono, RATE};
 use super::mood::Mood;
+use super::songs;
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::tools;
@@ -143,7 +144,10 @@ impl Library {
             .chain([home.join(FOLDER)])
             .chain(test.map(Path::to_path_buf))
         {
-            for listed in Self::load(&folder)?.tracks {
+            // A commercial song of the private library is only used when the founder approved it (see `songs`).
+            for listed in Self::load(&folder)?.tracks.into_iter().filter(|listed| {
+                !listed.track.is_private() || songs::find(&listed.track.id).is_some()
+            }) {
                 library
                     .tracks
                     .retain(|have| have.track.id != listed.track.id);
@@ -281,20 +285,26 @@ mod tests {
     fn the_private_test_library_is_read_only_when_named_and_is_never_shippable() {
         let (home, test) = (scratch("music-home"), scratch("music-private"));
         std::fs::write(test.join("s.m4a"), b"x").unwrap();
-        let private = entry("some-song", "s.m4a").replace("CC0 1.0", PRIVATE_TEST);
+        let private = |id: &str| entry(id, "s.m4a").replace("CC0 1.0", PRIVATE_TEST);
         std::fs::write(
             test.join(TRACKS_FILE),
-            format!(r#"{{"tracks":[{private}]}}"#),
+            format!(
+                r#"{{"tracks":[{},{}]}}"#,
+                private("go-style-knoa"),
+                private("experience-einaudi")
+            ),
         )
         .unwrap();
         let without = Library::open_with(&home, None).unwrap();
-        assert!(without.find("some-song").is_none());
+        assert!(without.find("go-style-knoa").is_none());
         let with = Library::open_with(&home, Some(&test)).unwrap();
-        assert!(with.find("some-song").is_some());
+        // A liked song is there; a song nobody liked is left out of the library altogether.
+        assert!(with.find("go-style-knoa").is_some());
+        assert!(with.find("experience-einaudi").is_none());
         // The shipped tracks stay shippable; the private one is not among them.
         assert!(with
             .shippable()
-            .all(|listed| listed.track.id != "some-song"));
+            .all(|listed| listed.track.id != "go-style-knoa"));
         assert_eq!(with.shippable().count(), without.tracks.len());
     }
 

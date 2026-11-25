@@ -343,7 +343,7 @@ mod tests {
         assert_ne!(song_of(&chat).unwrap(), first);
         let named = set(&mut chat, json!({"song": "love-me-not-ravyn-lenae"}));
         assert_eq!(song_of(&chat).as_deref(), Some("Love Me Not"));
-        assert_eq!((named.song.as_deref(), named.mood), (Some("love-me-not-ravyn-lenae"), Some(Mood::Emotional)));
+        assert_eq!((named.song.as_deref(), named.mood), (Some("love-me-not-ravyn-lenae"), Some(Mood::Serious)), "a song that fits the clip's mood stays in it");
         let said = run_set_music(&mut chat, json!({"song": "love-me-not-ravyn-lenae"}).as_object().unwrap()).unwrap();
         assert!(said.contains("Song: Love Me Not - Ravyn Lenae") && said.contains("Music volume"));
         assert!(run_set_music(&mut chat, json!({"song": "nope"}).as_object().unwrap()).is_err());

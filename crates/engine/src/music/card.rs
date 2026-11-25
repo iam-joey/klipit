@@ -216,7 +216,7 @@ mod tests {
         // A song that stays level has no big moment to place: just the start. A start measured on another cut is only "about".
         let level = for_clip(&clip_with("akuran-180db-super-slowed", 0.3, -6.0)).unwrap();
         assert!(level.text.contains("Start the song at 0:00.") && !level.text.contains("big moment"));
-        let near = for_clip(&clip_with("experience-einaudi", 0.3, -6.0)).unwrap();
+        let near = for_clip(&clip_with("bloody-brazil-slowed", 0.3, -6.0)).unwrap();
         assert!(!near.song.exact && near.text.contains("at about "));
     }
 

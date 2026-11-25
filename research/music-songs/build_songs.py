@@ -6,7 +6,10 @@
 #       cargo run --example song_drops -- <music-test folder> <scratch home> > drops.jsonl
 #   - the reel study's library.sqlite (read only), for how many reels use each song
 #
-#   python3 -I build_songs.py <music-test folder> <drops.jsonl> <library.sqlite> <out songs.json>
+#   python3 -I build_songs.py <music-test folder> <drops.jsonl> <library.sqlite> <out songs.json> <votes.json>
+#
+# votes.json is the founder's vote ({"liked": [ids]}): only liked songs are `approved`, and only approved songs are ever chosen. The votes left
+# funny, emotional and serious thin, so FALLBACK_MOODS adds those moods to liked songs that fit them (the closest liked mood).
 #
 # The title and artist are the ones the study's identification (Shazam) gave the song on the reels, which is how Instagram names it.
 # `exact` is false where the audio the drop was measured on is another upload or cut of that song than the reels' one, so a start time
@@ -14,7 +17,13 @@
 import json, re, sqlite3, sys
 from pathlib import Path
 
-folder, drops_file, db_file, out_file = sys.argv[1:5]
+folder, drops_file, db_file, out_file, votes_file = sys.argv[1:6]
+liked = set(json.loads(Path(votes_file).read_text())["liked"])
+FALLBACK_MOODS = {
+    "go-style-knoa": ["funny"], "we-on-go-danny-ruiz": ["funny"],
+    "all-the-stars-kendrick-sza": ["emotional"], "interstellar-main-theme-gacabe": ["emotional"], "raya-slowed-zericxxn": ["emotional"],
+    "love-me-not-ravyn-lenae": ["serious"],
+}
 tracks = {t["id"]: t for t in json.loads((Path(folder) / "tracks.json").read_text())["tracks"]}
 drops = {d["id"]: d for d in map(json.loads, Path(drops_file).read_text().splitlines())}
 db = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
@@ -66,9 +75,10 @@ for id_, (title, artist, likes, exact) in SONGS.items():
     drop = drops[id_]
     out.append({
         "id": id_,
+        "approved": id_ in liked,
         "title": title,
         "artist": artist,
-        "moods": tracks[id_]["moods"],
+        "moods": tracks[id_]["moods"] + [m for m in FALLBACK_MOODS.get(id_, []) if id_ in liked and m not in tracks[id_]["moods"]],
         "version": "slowed" if re.search(r"slow", title, re.I) else "original",
         "reels": reels,
         "drop": drop["drop"],

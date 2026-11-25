@@ -15,6 +15,8 @@ const LIST: &str = include_str!("../../../../sounds/music/songs.json");
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Song {
     pub id: String,
+    /// The founder's vote: only an approved song is ever chosen, named on a card or played in a preview.
+    pub approved: bool,
     /// As Instagram names it.
     pub title: String,
     pub artist: String,
@@ -37,12 +39,12 @@ struct List {
     songs: Vec<Song>,
 }
 
-/// Every song, the most used on the study's reels first.
+/// Every approved song, the most used on the study's reels first. The others stay in the list but are never offered.
 pub fn all() -> &'static [Song] {
     static SONGS: OnceLock<Vec<Song>> = OnceLock::new();
     SONGS.get_or_init(|| {
         serde_json::from_str::<List>(LIST)
-            .map(|list| list.songs)
+            .map(|list| list.songs.into_iter().filter(|song| song.approved).collect())
             .unwrap_or_default()
     })
 }
@@ -82,10 +84,10 @@ mod tests {
 
     #[test]
     fn the_catalog_covers_every_mood_with_at_least_a_song_and_its_backup_and_names_no_audio() {
-        assert!(all().len() >= 20);
+        assert!(all().len() >= 16);
         for mood in Mood::ALL {
             let songs = for_mood(mood);
-            assert!(songs.len() >= 3, "{} has few songs", mood.name());
+            assert!(songs.len() >= 2, "{} has few songs", mood.name());
             let first = songs[0];
             let backup = backup(first, mood).unwrap();
             assert!(backup.id != first.id && backup.artist != first.artist);
@@ -101,6 +103,27 @@ mod tests {
             );
         }
         assert!(find(&all()[0].id).is_some() && find("nope").is_none());
+    }
+
+    #[test]
+    fn only_the_songs_the_founder_liked_are_ever_offered() {
+        // Disliked and unvoted songs stay in the file for the record, but are neither found nor chosen.
+        assert!(all().iter().all(|song| song.approved));
+        assert!(find("experience-einaudi").is_none());
+        assert!(find("september-wallerstedt").is_none());
+        for liked in ["love-me-not-ravyn-lenae", "interstellar-main-theme-gacabe", "go-style-knoa"] {
+            assert!(find(liked).is_some(), "{liked}");
+        }
+        for mood in Mood::ALL {
+            for clip in 0..20 {
+                let song = choose(mood, &format!("clip-{clip}"), &[]).unwrap();
+                assert!(song.approved && song.moods.contains(&mood));
+            }
+        }
+        // The moods the votes left thin fall back to the closest liked songs.
+        assert!(for_mood(Mood::Emotional).iter().any(|song| song.id == "love-me-not-ravyn-lenae"));
+        assert!(for_mood(Mood::Serious).iter().any(|song| song.id == "interstellar-main-theme-gacabe"));
+        assert!(for_mood(Mood::Funny).iter().all(|song| song.moods.contains(&Mood::Hype)));
     }
 
     #[test]
