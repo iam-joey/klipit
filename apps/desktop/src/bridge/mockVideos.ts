@@ -2,6 +2,7 @@
 // along by timers like the real one: the steps advance, the transcript is written, the cards arrive one by one, best first.
 // With `freeze` nothing moves by itself, so a screenshot or a test sees exactly the state the scenario starts in.
 
+import { FAILURES } from "./mockProblems";
 import { toProblem } from "../lib/problem";
 import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, FindOptions, JobKind, JobView, Problem, Rect, Results, SizeOption, SongCard, StepId, StepView, SwearMode, VideoSummary } from "./types";
 
@@ -440,7 +441,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
         return run.job;
       }
       // "stalled" fails the first link only: the second try (the Try again button) goes through.
-      const refused = scenario === "blocked" ? BLOCKED : scenario === "stalled" && !stalledOnce ? STALLED : null;
+      const refused = scenario === "blocked" ? BLOCKED : FAILURES[scenario] ?? (scenario === "stalled" && !stalledOnce ? STALLED : null);
       if (refused && /^https?:/.test(options.input)) {
         stalledOnce = scenario === "stalled";
         const run = newRun("find", null, 0.02);

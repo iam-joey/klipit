@@ -211,12 +211,35 @@ pub fn recent(lines: usize) -> String {
 }
 
 fn recent_in(folder: &Path, lines: usize) -> String {
-    // Pasted in a message, the lines should not say whose Mac they are from: the home folder is written as `~`.
+    let mut kept: Vec<String> = Vec::new();
+    for file in log_files(folder).iter().rev() {
+        let text = read_end(file, READ_AT_MOST);
+        let mut earlier: Vec<String> = text.lines().map(tidy).collect();
+        earlier.append(&mut kept);
+        kept = earlier;
+        if kept.len() >= lines {
+            break;
+        }
+    }
+    let from = kept.len().saturating_sub(lines);
+    kept[from..].join("\n")
+}
+
+/// Text as it may leave this Mac: secrets taken out ([`redact`]) and the home folder written as `~`, so that a pasted line or a
+/// report does not say whose Mac it is from. Any other `/Users/<name>` is made `~` too.
+pub fn tidy(text: &str) -> String {
+    static USERS: OnceLock<regex::Regex> = OnceLock::new();
     let home = crate::paths::user_home().display().to_string();
-    let tidy = |line: &str| match home.as_str() {
-        "" | "/" => redact(line),
-        home => redact(line).replace(home, "~"),
+    let text = match home.as_str() {
+        "" | "/" => redact(text),
+        home => redact(text).replace(home, "~"),
     };
+    let users = USERS.get_or_init(|| regex::Regex::new(r#"/Users/[^/\s"'<>]+"#).expect("users rule"));
+    users.replace_all(&text, "~").into_owned()
+}
+
+/// The log files in `folder`, oldest first (the date is in the name, so the names sort in time order).
+fn log_files(folder: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
@@ -228,20 +251,26 @@ fn recent_in(folder: &Path, lines: usize) -> String {
                 .is_some_and(|name| name.starts_with(prefix()) && name.ends_with(".log"))
         })
         .collect();
-    // The date is in the name, so the names sort in time order.
     files.sort();
-    let mut kept: Vec<String> = Vec::new();
-    for file in files.iter().rev() {
-        let text = read_end(file, READ_AT_MOST);
-        let mut earlier: Vec<String> = text.lines().map(tidy).collect();
-        earlier.append(&mut kept);
-        kept = earlier;
-        if kept.len() >= lines {
+    files
+}
+
+/// The last `days` days' log files as `(file name, text)`, newest last, each [`tidy`]; at most `most` bytes of text in all, taken
+/// from the newest, so that a report cannot grow without end.
+pub fn recent_days(days: usize, most: usize) -> Vec<(String, String)> {
+    let mut left = most;
+    let mut kept = Vec::new();
+    for file in log_files(&dir()).iter().rev().take(days) {
+        if left == 0 {
             break;
         }
+        let text = tidy(&read_end(file, left.min(READ_AT_MOST as usize) as u64));
+        left = left.saturating_sub(text.len());
+        let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        kept.push((name, text));
     }
-    let from = kept.len().saturating_sub(lines);
-    kept[from..].join("\n")
+    kept.reverse();
+    kept
 }
 
 /// The last `most` bytes of a file as text (starting at a whole line).

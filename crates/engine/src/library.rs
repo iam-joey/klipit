@@ -451,6 +451,11 @@ impl Library {
             .next())
     }
 
+    /// The last `count` jobs started, newest first.
+    pub fn recent_jobs(&self, count: usize) -> Result<Vec<JobRow>> {
+        self.jobs_where("ORDER BY id DESC LIMIT ?1", params![count as i64])
+    }
+
     /// Jobs that were queued or running when the app last stopped, oldest first.
     pub fn unfinished_jobs(&self) -> Result<Vec<JobRow>> {
         self.jobs_where("WHERE state IN ('queued', 'running') ORDER BY id", [])

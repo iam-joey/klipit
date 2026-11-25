@@ -20,6 +20,8 @@ use std::time::Duration;
 use crate::paths;
 use crate::process;
 
+/// The programs that ship inside the app.
+pub const SHIPPED: [&str; 5] = ["node", "ffmpeg", "ffprobe", "whisper-cli", "yt-dlp"];
 /// The folder inside `Resources` that holds the programs.
 const TOOLS: &str = "tools";
 /// The folder inside `Resources` that holds the caption drawing program, with its fonts and styles.
@@ -118,18 +120,19 @@ pub fn captions_script(dir: &Path) -> Option<PathBuf> {
 }
 
 /// One program of the app, looked for and started.
-struct Checked {
-    name: &'static str,
+pub(crate) struct Checked {
+    pub(crate) name: &'static str,
     /// "app", "NOT the app's" or "NOT FOUND".
-    place: &'static str,
+    pub(crate) place: &'static str,
     path: String,
     /// The first line it printed when asked for its version.
-    first_line: String,
-    ran: bool,
+    pub(crate) first_line: String,
+    /// It was found and started.
+    pub(crate) ran: bool,
 }
 
 /// Looks for each program, and starts it to see that it runs.
-fn check_programs() -> Vec<Checked> {
+pub(crate) fn check_programs() -> Vec<Checked> {
     [
         ("node", "--version"),
         ("ffmpeg", "-version"),

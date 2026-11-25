@@ -4,7 +4,8 @@ import { useBridge } from "../context";
 import { buildOptions, emptyForm, rememberFind, type FindForm } from "../lib/find";
 import { toProblem } from "../lib/problem";
 import { APP_NAME } from "../lib/steps";
-import { Button, Card, ErrorNotice, PageHeader } from "../ui";
+import { Button, Card, PageHeader } from "../ui";
+import { ProblemPanel } from "./ProblemPanel";
 import { FileDrop } from "./home/FileDrop";
 import { MoreOptions } from "./home/MoreOptions";
 import { JobList, useJobLine } from "./home/JobList";
@@ -134,7 +135,7 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
             </button>
           </div>
           {more ? <MoreOptions form={form} set={set} choices={choices} /> : null}
-          {problem ? <ErrorNotice problem={problem} /> : null}
+          {problem ? <ProblemPanel problem={problem} /> : null}
           <div className="row">
             <Button variant="primary" large busy={busy} disabled={!form.input.trim()} onClick={() => void find()}>
               Find clips

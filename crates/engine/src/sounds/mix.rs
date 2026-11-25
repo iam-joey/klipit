@@ -93,8 +93,9 @@ fn ffmpeg_saying(level: &str, args: &[&str]) -> Result<String> {
     let output = run(&mut command, None, LIMIT)?;
     if !output.success {
         return Err(
-            Problem::new(Code::Unexpected, "ffmpeg could not make the sound track.")
-                .detail(output.last_error_line())
+            Problem::new(Code::Unexpected, "The sound of the clip could not be made.")
+                .fix("Try again. If it keeps happening, send a report from Settings.")
+                .detail(format!("ffmpeg: {}", output.last_error_line()))
                 .into(),
         );
     }

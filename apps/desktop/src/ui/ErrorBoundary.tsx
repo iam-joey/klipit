@@ -2,12 +2,12 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { useBridge } from "../context";
 import type { Bridge, Problem } from "../bridge/types";
 import { logRenderError } from "../lib/log";
-import { ErrorNotice } from ".";
+import { ProblemPanel } from "../screens/ProblemPanel";
 
 const BROKEN: Problem = {
   code: "unexpected",
   message: "Something went wrong in the window.",
-  fix: "Close the app and open it again. If it keeps happening, copy the recent logs in Settings and send them.",
+  fix: "Close the app and open it again. If it keeps happening, press Send report.",
   subject: null,
   detail: null,
 };
@@ -27,7 +27,7 @@ class Boundary extends Component<{ bridge: Bridge; children: ReactNode }, { brok
     return this.state.broken ? (
       <div className="main">
         <div className="page">
-          <ErrorNotice problem={BROKEN} />
+          <ProblemPanel problem={BROKEN} />
         </div>
       </div>
     ) : (

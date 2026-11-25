@@ -85,6 +85,12 @@ pub async fn music_folder_status() -> Reply<clipkit_engine::music::FolderStatus>
     blocking(|| clipkit_engine::music::folder_status(&paths::home()).map_err(problem)).await
 }
 
+/// The checklist's disk room and whether each program inside the app starts (a few seconds the first time).
+#[tauri::command]
+pub async fn health_check() -> Reply<clipkit_engine::health::Health> {
+    blocking(|| Ok(clipkit_engine::health::check())).await
+}
+
 /// Every way to turn speech into words, and whether each is ready (no internet needed).
 #[tauri::command]
 pub async fn speech_sources() -> Reply<Vec<Source>> {

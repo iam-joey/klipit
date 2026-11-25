@@ -654,6 +654,19 @@ export type ChatMessage =
   | { type: "done"; key: string; clip: string; turn: ChatTurn; can_undo: boolean; can_redo: boolean }
   | { type: "failed"; key: string; clip: string; problem: Problem };
 
+/** What only the engine can say for the first-launch checklist (crates/engine/src/health.rs). */
+export interface Health {
+  disk: { free_gb: number | null; /** Under 10 GB. */ low: boolean };
+  /** Each program inside the app (and the caption program), and whether it started. */
+  tools: { name: string; ok: boolean; version: string }[];
+}
+
+/** What "Send report" did (crates/engine/src/report.rs): the zip is `path`. `how` is "saved" until there is a server to send it to. */
+export interface ReportSent {
+  path: string;
+  how: "saved" | "uploaded";
+}
+
 export type LogLevel = "error" | "warn" | "info" | "debug";
 /** What a window log line is about: an uncaught error, an unhandled promise rejection, the React error boundary, or a pressed button. */
 export type LogSource = "error" | "rejection" | "react" | "action";
@@ -741,6 +754,10 @@ export interface Bridge {
   recentLogs(): Promise<string>;
   /** The thinking model's use (tokens and API-price cost) over the last day, the last week and all time. */
   usageReport(): Promise<UsageReport>;
+  /** The checklist's disk room and whether each program inside the app starts. */
+  healthCheck(): Promise<Health>;
+  /** Makes the report zip (logs, settings, recent jobs; secrets and private words taken out) and hands it over, with the person's note. */
+  sendReport(note: string): Promise<ReportSent>;
   /** Puts text on the Mac's clipboard. */
   copyText(text: string): Promise<void>;
   updateStatus(): Promise<UpdateStatus>;
