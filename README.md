@@ -34,8 +34,8 @@ cargo build --release
 ./target/release/clipkit sounds <link or file>       # plan each clip's sound effects (after clips); --mix <folder> writes tracks to listen to
 ./target/release/clipkit effects <link, file or video folder> <clip> add zoom 12.3 13.1   # effects on a clip (after clips; off until added): zoom push_in shake flash whip emphasis sticker progress_bar look; also cut, list, remove, undo, apply <file.json>
 ./target/release/clipkit music <link, file or video folder> <clip> set slowed-night --level -6   # a music bed under the voice (off until set): ducked by the voice, ends on the music; also clear, list (also prints each clip's song card), beats <track>; any sound file works as the track; only previews have the bed
-./target/release/clipkit music <video folder> all auto   # music for every clip by its mood (hype, inspiring, emotional, serious, chill, funny): a song of the catalog (sounds/music/songs.json) for each, different songs for different clips, its drop on the clip's strongest line, the bed lower under emotional and serious lines; `--mood emotional` forces one. A final export is the voice alone (-14 LUFS) with a `<title> - song.txt` next to it saying which song to add in Instagram, where to start it and how loud; a preview export has the bed so you can hear it
-./target/release/clipkit export <link or file>       # the finished MP4 of each clip, best first (after captions); --mode preview|final, --size 720|1080|2160, --out <folder>
+./target/release/clipkit music <video folder> all auto   # music for every clip by its mood (hype, inspiring, emotional, serious, chill, funny): a song of the catalog (sounds/music/songs.json) for each, different songs for different clips, its drop on the clip's strongest line, the bed lower under emotional and serious lines; `--mood emotional` forces one. A final export has the song under the voice (`--music with`, the default; -14 LUFS) or, with `--music clean`, is the voice alone and has " (clean)" at the end of its name; either way a `<title> - song.txt` next to it says which song to add in Instagram, where to start it and how loud. A preview export always has the bed
+./target/release/clipkit export <link or file>       # the finished MP4 of each clip, best first (after captions); --mode preview|final, --music with|clean, --size 720|1080|2160, --out <folder>
 ./target/release/clipkit make <link or file>         # everything above in order, from a link to finished clips; carries on from where it stopped
 ./target/release/clipkit keys set deepgram           # save your own cloud speech key
 ./target/release/clipkit transcribe <link or file> --model deepgram
@@ -129,7 +129,7 @@ encoder (about 3 to 8 times faster than playback, for a quick look); `--mode fin
 the `slow` preset and 256 kbit/s sound. The numbers live in `crates/engine/src/export/settings.json`; `export-settings.json`
 in `CLIPKIT_HOME` replaces it. An ffmpeg without x264 (an LGPL build) makes Final with VideoToolbox at 24 Mbit/s instead.
 The clips are made best score first, each named from its hook title in `--out` (`~/Movies/Clipkit/<the video's title>` when
-not given; `(preview)` is added to a preview's name, and a number to a title another clip already has). What each file was
+not given; `(preview)` is added to a preview's name, `(clean)` to a clean export's, and a number to a title another clip already has). What each file was
 made from (clip file, caption pictures, sounds, picture, settings) is fingerprinted in the video's `exports` folder, so
 running it again renders only the clips that changed, and a clip whose only change is its title is renamed. After every
 render the file is measured and the result recorded: 1080 x 1920, the source frame rate, the number of frames and the length

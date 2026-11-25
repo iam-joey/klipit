@@ -93,12 +93,30 @@ describe("Results with clips", () => {
     expect(save.mock.calls[0][1]).not.toContain("3-he-quit-on-live-tv");
     await user.click(exportButton());
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getAllByRole("radio").map((r) => r.querySelector("strong")?.textContent)).toEqual(["720p", "1080p", "4K"]);
-    expect(within(dialog).getByRole("radio", { name: /1080p/ }).getAttribute("aria-checked")).toBe("true");
-    await user.click(within(dialog).getByRole("radio", { name: /4K/ }));
+    const sizes = within(within(dialog).getByRole("radiogroup", { name: "Export size" }));
+    expect(sizes.getAllByRole("radio").map((r) => r.querySelector("strong")?.textContent)).toEqual(["720p", "1080p", "4K"]);
+    expect(sizes.getByRole("radio", { name: /1080p/ }).getAttribute("aria-checked")).toBe("true");
+    await user.click(sizes.getByRole("radio", { name: /4K/ }));
     await user.click(within(dialog).getByRole("button", { name: "Export" }));
     expect(exporting).toHaveBeenCalledWith("youtube-startup", expect.any(Array), "2160");
     expect(exporting.mock.calls[0][1]).toHaveLength(5);
+  });
+
+  it("exports with the song by default, and a clean export is remembered as a setting", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const save = vi.spyOn(bridge, "saveSettings");
+    const exporting = vi.spyOn(bridge, "exportClips");
+    await screen.findAllByRole("article");
+    await user.click(exportButton());
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getAllByRole("radio", { name: /song/ }).map((r) => r.querySelector("strong")?.textContent)).toEqual(["With song", "Clean + song card"]);
+    expect(within(dialog).getByRole("radio", { name: /With song/ }).getAttribute("aria-checked")).toBe("true");
+    await user.click(within(dialog).getByRole("radio", { name: /Clean/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Export" }));
+    await waitFor(() => expect(exporting).toHaveBeenCalled());
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ export_songs: "clean" }));
+    expect((await bridge.getSettings()).export_songs).toBe("clean");
   });
 
   it("offers only 720p for a small video", async () => {
@@ -106,7 +124,7 @@ describe("Results with clips", () => {
     await open("cards_720", { key: "file-lecture", jobId: null });
     await screen.findAllByRole("article");
     await user.click(exportButton());
-    expect(within(screen.getByRole("dialog")).getAllByRole("radio")).toHaveLength(1);
+    expect(within(screen.getByRole("radiogroup", { name: "Export size" })).getAllByRole("radio")).toHaveLength(1);
   });
 
   it("sends only what changed when the look of all clips is changed", async () => {

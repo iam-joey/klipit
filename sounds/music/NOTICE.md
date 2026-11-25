@@ -28,7 +28,9 @@ each and how loud the music sat against the voice. It is names only (song and ar
 `songs.json` is the catalog the music card draws from: for each song its title and artist as Instagram names them (the study's song
 identification), the moods it fits, how many of the study's reels use it, where its drop is (seconds from the start of the song) and
 whether the copy it was measured on is the very version the reels use (`exact`). Names and numbers only: no audio is here or in the
-app, and Clipkit exports clips without music: the person adds the song in Instagram's own music picker, under Instagram's licence.
+app. An export is made "with song" (the clip's track mixed under the voice; in the shipped app that is a CC0 bed here or a sound file the person
+picked themselves) or "clean" (the voice alone), and either way the card names the song the person adds in Instagram's own music picker,
+under Instagram's licence.
 Built by `research/music-songs/build_songs.py` from the private test library's drops (`cargo run --example song_drops`).
 A song with a track of the same id in the library (the private test library in a development build) is played by the preview;
 otherwise the preview plays a shipped CC0 bed of the mood.

@@ -21,6 +21,8 @@ export interface AppInfo {
 }
 
 /** What is done about swear words: as said, starred in the captions, or starred and the word muted or bleeped in the sound. */
+export type ExportSongs = "with" | "clean";
+
 export type SwearMode = "show" | "star" | "star_mute" | "star_bleep";
 
 export interface Settings {
@@ -33,6 +35,8 @@ export interface Settings {
   thinking_models: Record<string, string>;
   /** null: the app's default export folder. */
   export_folder: string | null;
+  /** What an export has: the clip's song under the voice, or the voice alone with a card naming the song to add in Instagram. */
+  export_songs: ExportSongs;
   sounds_on: boolean;
   /** 1 is as the sound library labels it; 0 to 2. */
   sounds_volume: number;
@@ -403,7 +407,7 @@ export interface SongPick {
   exact: boolean;
 }
 
-/** What to do in Instagram to put music under a clip: the exported video is the voice alone. */
+/** What to do in Instagram to put music under a clip (a clean export is the voice alone; a with-song one already has a bed). */
 export interface SongCard {
   song: SongPick;
   /** For an account that does not have the first song (a business account's library is smaller). */

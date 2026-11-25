@@ -1,11 +1,17 @@
 import { useState } from "react";
-import type { SizeOption } from "../../bridge/types";
+import type { ExportSongs, SizeOption } from "../../bridge/types";
 import { SIZE_NOTES, plural } from "../../lib/results";
 import { Button } from "../../ui";
 import { Dialog } from "../../ui/Dialog";
 
-/** Which size to export at. Only the sizes the video can really fill are offered. */
-export function ExportDialog({ sizes, count, folder, onExport, onClose }: { sizes: SizeOption[]; count: number; folder: string; onExport: (size: SizeOption["id"]) => void; onClose: () => void }) {
+const SONGS: { id: ExportSongs; label: string; note: string }[] = [
+  { id: "with", label: "With song", note: "The clip's song is mixed under the voice. Ready to post." },
+  { id: "clean", label: "Clean + song card", note: "Voice only. Add the song in Instagram." },
+];
+
+/** Which size to export at, and whether the clip's song is in the video or only named on a card next to it. Only the sizes the video can really fill are offered. */
+export function ExportDialog({ sizes, count, folder, songs: first, onExport, onClose }: { sizes: SizeOption[]; count: number; folder: string; songs: ExportSongs; onExport: (size: SizeOption["id"], songs: ExportSongs) => void; onClose: () => void }) {
+  const [songs, setSongs] = useState<ExportSongs>(first);
   const [size, setSize] = useState<SizeOption["id"]>((sizes.find((s) => s.is_default) ?? sizes[sizes.length - 1]).id);
   return (
     <Dialog title={`Export ${plural(count, "clip")}`} onClose={onClose}>
@@ -18,11 +24,18 @@ export function ExportDialog({ sizes, count, folder, onExport, onClose }: { size
           </button>
         ))}
       </div>
-      <p className="muted small selectable">The files go in {folder}.</p>
-      <p className="muted small">The videos have no music. Next to each is a small text file with the song to add in Instagram, where to start it and how loud.</p>
+      <div className="sizes" role="radiogroup" aria-label="Music">
+        {SONGS.map((option) => (
+          <button key={option.id} type="button" role="radio" aria-checked={songs === option.id} className="size" onClick={() => setSongs(option.id)}>
+            <strong>{option.label}</strong>
+            <span className="muted small">{option.note}</span>
+          </button>
+        ))}
+      </div>
+      <p className="muted small selectable">The files go in {folder}. Next to each video is a small text file with the song, where to start it and how loud.</p>
       <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" onClick={() => onExport(size)}>
+        <Button variant="primary" onClick={() => onExport(size, songs)}>
           Export
         </Button>
       </div>

@@ -14,7 +14,7 @@ use crate::adjust;
 use crate::captions;
 use crate::clips::{self, Cleanup, ClipFile, SwearMode};
 use crate::export::batch::{self, Exported};
-use crate::export::{self, Cancel, Mode, Size};
+use crate::export::{self, Cancel, Mode, Size, Songs};
 use crate::intake;
 use crate::layouts::{
     self,
@@ -68,6 +68,8 @@ pub struct Options<'a> {
     /// What to cut from each clip when the clip files are made.
     pub cleanup: Cleanup,
     pub mode: Mode,
+    /// With the song under the voice or clean; see [`batch::Options::songs`].
+    pub songs: Songs,
     /// The size of the videos; see [`batch::Options::size`].
     pub size: Option<Size>,
     pub out: Option<&'a Path>,
@@ -666,6 +668,7 @@ fn run_phases(
     let work_out = options.out_in_work_folder.map(|name| folder.join(name));
     let export_options = batch::Options {
         mode: options.mode,
+        songs: options.songs,
         size: options.size,
         out: options.out.or(work_out.as_deref()),
         clip: options.clip,

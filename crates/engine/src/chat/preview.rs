@@ -101,6 +101,7 @@ impl Previewer for Standard {
             request.manifest,
             &batch::Options {
                 mode: export::Mode::Preview,
+                songs: export::Songs::With,
                 size: Some(Size::P720),
                 out: Some(request.out),
                 clip: Some(&request.clip.id),

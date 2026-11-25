@@ -5,7 +5,7 @@ import { useBridge } from "../../context";
 import { SCORE_LABELS, formatClock, plural, recipeLabel, scoreText } from "../../lib/results";
 import { Badge, Button, ProgressBar } from "../../ui";
 
-/** The song to add in Instagram, where to start it and how loud; the exported video is the voice alone, and the preview plays the song. */
+/** The song to add in Instagram, where to start it and how loud; a clean export is the voice alone, and the preview plays the song. */
 function Song({ song, title }: { song: SongCard; title: string }) {
   const bridge = useBridge();
   const [copied, setCopied] = useState(false);

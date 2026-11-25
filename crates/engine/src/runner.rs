@@ -886,6 +886,7 @@ impl Runner {
         tracker.folder = Some(folder.clone());
         let options = batch::Options {
             mode: Mode::Final,
+            songs: crate::settings::load().export_songs,
             size: Some(size),
             out: None,
             clip: None,

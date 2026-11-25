@@ -11,7 +11,8 @@
 //! * [`check`] measures what came out: size, frame rate, length, sound, loudness.
 //!
 //! Two modes: [`Mode::Preview`] uses the Mac's hardware encoder for a quick look; [`Mode::Final`] uses x264 at a high
-//! quality, keeping the source's frame rate and colour tags and giving the sound a high bitrate.
+//! quality, keeping the source's frame rate and colour tags and giving the sound a high bitrate. A final export is
+//! made [`Songs::With`] the clip's song under the voice (the default) or [`Songs::Clean`].
 
 pub mod batch;
 pub mod check;
@@ -72,6 +73,41 @@ impl Mode {
                     .fix("Use preview or final.")
                     .into(),
             ),
+        }
+    }
+}
+
+/// Whether a final export has the clip's song under the voice.
+///
+/// Licensing: the app ships only beds that may be redistributed (CC0) and plays what the person picked themselves; the commercial
+/// songs of the private test library are read by a development build only (`CLIPKIT_MUSIC_TEST`), so a release build can never mix one in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Songs {
+    /// The clip's chosen song mixed under the voice (ducked, its drop on the strongest line, at the mood's level), ready to post.
+    #[default]
+    With,
+    /// The voice alone: the song is added in Instagram, as the card next to the video says.
+    Clean,
+}
+
+impl Songs {
+    pub fn parse(text: &str) -> Result<Self> {
+        match text {
+            "with" => Ok(Songs::With),
+            "clean" => Ok(Songs::Clean),
+            _ => Err(
+                Problem::new(Code::BadInput, format!("\"{text}\" is not a music choice."))
+                    .fix("Use with or clean.")
+                    .into(),
+            ),
+        }
+    }
+
+    pub fn other(self) -> Self {
+        match self {
+            Songs::With => Songs::Clean,
+            Songs::Clean => Songs::With,
         }
     }
 }
@@ -655,5 +691,7 @@ mod tests {
             Problem::of(&Mode::parse("best").unwrap_err()).code,
             Code::BadInput
         );
+        assert_eq!((Songs::default(), Songs::parse("clean").unwrap()), (Songs::With, Songs::Clean));
+        assert_eq!(Problem::of(&Songs::parse("some").unwrap_err()).code, Code::BadInput);
     }
 }

@@ -10,6 +10,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::clips::SwearMode;
+use crate::export::Songs;
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::sounds::controls::LOUDEST;
@@ -32,6 +33,8 @@ pub struct Settings {
     pub chat_model: Option<String>,
     /// Where finished videos go. `None` is `~/Movies/<the product's folder name>`.
     pub export_folder: Option<PathBuf>,
+    /// What an export is made with: the clip's song under the voice, or the voice alone with the song's card.
+    pub export_songs: Songs,
     /// Sound effects on the clips: off until the person turns them on.
     pub sounds_on: bool,
     /// One volume for all the sounds: 1 is as the library labels them.
@@ -49,6 +52,7 @@ impl Default for Settings {
             thinking_models: BTreeMap::new(),
             chat_model: None,
             export_folder: None,
+            export_songs: Songs::default(),
             sounds_on: false,
             sounds_volume: 1.0,
             swears: SwearMode::Show,
@@ -196,6 +200,7 @@ mod tests {
                 SwearMode::Show,
                 "nothing is censored unless the person chooses it"
             );
+            assert_eq!(settings.export_songs, Songs::With, "exports have the song unless the person asks for clean");
             assert!(settings
                 .export_folder()
                 .ends_with(format!("Movies/{}", crate::brand::folder())));
@@ -212,6 +217,7 @@ mod tests {
                 sounds_on: true,
                 sounds_volume: 0.5,
                 swears: SwearMode::StarBleep,
+                export_songs: Songs::Clean,
                 ..Default::default()
             };
             save(&chosen).unwrap();
