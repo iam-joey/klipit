@@ -13,13 +13,16 @@ mod beats;
 mod bed;
 mod dsp;
 mod library;
+mod mood;
 pub mod run;
+pub mod select;
 pub mod suggested;
 
 pub use beats::{align, analyse, nearest, snap, Analysis};
 pub use bed::{gains, make, pieces, speech, Bed, Piece};
 pub use dsp::{decode, RATE};
-pub use library::{analysis, Library, Listed, Track, MOODS};
+pub use library::{analysis, Library, Listed, Track, FAMILIES};
+pub use mood::Mood;
 
 use crate::clips::Music;
 
@@ -50,6 +53,7 @@ mod tests {
             bpm: 120.0,
             beats: vec![0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5],
             seconds: 4.0,
+            drop: None,
         };
         let mut music = Music::new("x");
         music.offset = 2.0;

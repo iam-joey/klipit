@@ -930,8 +930,14 @@ pub fn state_text(
     }
     match &clip.music {
         Some(music) => out.push_str(&format!(
-            "music: {} at {:+} dB against the voice, from {:.1}s into the track\n",
-            music.track, music.level, music.offset
+            "music: {} at {:+} dB against the voice, from {:.1}s into the track{}\n",
+            music.track,
+            music.level,
+            music.offset,
+            music.mood.map_or(String::new(), |mood| format!(
+                ", chosen for the mood {}",
+                mood.name()
+            ))
         )),
         None => out.push_str("music: none\n"),
     }

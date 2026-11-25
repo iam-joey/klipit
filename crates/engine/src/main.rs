@@ -408,7 +408,7 @@ enum EffectsAction {
 
 #[derive(Subcommand)]
 enum MusicAction {
-    /// Show the clip's music and the tracks of the library, with their mood, tempo and licence.
+    /// Show the clip's music and the tracks of the library, with their family, moods, tempo and licence.
     List,
     /// Put a track under the clip: the id of a library track, or the path of any sound file (WAV, MP3, M4A).
     Set {
@@ -434,6 +434,13 @@ enum MusicAction {
         /// A track shorter than the clip ends with the track instead of starting over.
         #[arg(long)]
         no_loop: bool,
+    },
+    /// Choose music for the clip (or every clip, with `all`) by its mood: a track that fits, different tracks for different clips, started so its
+    /// drop lands on the clip's strongest line, the bed lower under emotional and serious clips. Moods: hype, inspiring, emotional, serious, chill, funny.
+    Auto {
+        /// Use this mood for every clip instead of each clip's own (the one picking found).
+        #[arg(long)]
+        mood: Option<String>,
     },
     /// Take the music away from the clip.
     Clear,
@@ -1157,6 +1164,9 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
                 pick.share_reason
             );
         }
+        if let Some(mood) = pick.mood {
+            println!("    mood: {} (the music is chosen by it)", mood.name());
+        }
         if pick.nudge != 0.0 {
             println!("    total includes {:+.2} for the opening, the energy of the first seconds, where it peaks and its length", pick.nudge);
         }
@@ -1579,6 +1589,17 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
             fade_out_ms: *fade_out,
             no_loop: *no_loop,
         }),
+        MusicAction::Auto { mood } => music::run::Action::Auto(
+            mood.as_deref()
+                .map(|word| {
+                    music::Mood::parse(word).ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "\"{word}\" is not a mood: use hype, inspiring, emotional, serious, chill or funny."
+                        )
+                    })
+                })
+                .transpose()?,
+        ),
         MusicAction::Clear => music::run::Action::Clear,
         MusicAction::Beats { track } => music::run::Action::Beats(track),
     };
@@ -1592,10 +1613,11 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
             match (&done.music, &done.title) {
                 (None, _) => println!("{:48} no music", done.id),
                 (Some(music), title) => println!(
-                    "{:48} {}{}: bed {:+} dB against the voice (ducks {} dB, swells {} dB), from {:.1} s, fades {}/{} ms{}",
+                    "{:48} {}{}{}: bed {:+} dB against the voice (ducks {} dB, swells {} dB), from {:.1} s, fades {}/{} ms{}",
                     done.id,
                     music.track,
                     title.as_ref().map_or(String::new(), |title| format!(" ({title})")),
+                    music.mood.map_or(String::new(), |mood| format!(" for {}", mood.name())),
                     music.level,
                     music.duck,
                     music.swell,
@@ -1607,6 +1629,10 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
             }
             if let Some(bpm) = done.bpm {
                 println!("    {bpm} BPM, {} beats in the clip", done.beats.len());
+                match done.drop {
+                    Some(drop) => println!("    the strongest section starts {drop:.1} s into the track"),
+                    None => println!("    the track stays level: no drop"),
+                }
                 println!(
                     "    {}",
                     done.beats
@@ -1625,11 +1651,12 @@ fn edit_music(input: &str, clip: &str, action: MusicAction) -> Result<()> {
         for listed in &library.tracks {
             let track = &listed.track;
             println!(
-                "  {:22} {:14} {:>5} BPM  {}  [{}]  {}",
+                "  {:22} {:14} {:>5} BPM  {}  moods: {}  [{}]  {}",
                 track.id,
-                track.mood,
+                track.family,
                 track.bpm.map_or("?".to_string(), |bpm| format!("{bpm:.0}")),
                 track.title,
+                track.moods.iter().map(|mood| mood.name()).collect::<Vec<_>>().join("/"),
                 track.licence,
                 track.source
             );

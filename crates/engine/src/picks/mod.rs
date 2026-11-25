@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::intake::VideoInfo;
 use crate::model::{self, AskOptions, ModelProvider};
 use crate::moments::{self, Moment};
+use crate::music::Mood;
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::speech::Transcript;
@@ -174,6 +175,9 @@ pub struct Candidate {
     /// Who would send it to whom, and why.
     #[serde(default)]
     pub share_reason: String,
+    /// What the clip feels like, for choosing its music. Not in the answers of an earlier method.
+    #[serde(default)]
+    pub mood: Option<Mood>,
     /// Where the laughs and payoffs land, as the model marked them.
     #[serde(default)]
     pub punchlines: Vec<Tag>,
@@ -208,6 +212,9 @@ pub struct Pick {
     /// Who would send it to whom, and why. Empty for picks made by an earlier method.
     #[serde(default)]
     pub share_reason: String,
+    /// What the clip feels like, which its music is chosen by. `None` for picks made by an earlier method.
+    #[serde(default)]
+    pub mood: Option<Mood>,
     /// Points added to or taken from the total for what the model cannot tell: how alive the sound is in the
     /// first seconds, where the clip peaks, its opening and its length. Zero for picks made by an earlier method.
     #[serde(default)]
@@ -695,7 +702,7 @@ mod tests {
                 let clip = json!({
                     "first": first + 1, "last": first + 8, "category": "funny",
                     "scores": {"hook": 5 + first / 120 % 5, "moment": 7, "stands_alone": 7, "energy": 7, "share": 7},
-                    "title": format!("Clip after {first}"), "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "punchlines": [{"kind": "punchline", "words": "thing"}], "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
+                    "title": format!("Clip after {first}"), "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "mood": "funny", "punchlines": [{"kind": "punchline", "words": "thing"}], "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
                 });
                 (format!("window {first}"), json!({"clips": [clip]}))
             };

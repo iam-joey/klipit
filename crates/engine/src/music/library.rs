@@ -1,4 +1,4 @@
-//! The music library: a folder of tracks with a `tracks.json` that says what each is (title, mood family, tempo,
+//! The music library: a folder of tracks with a `tracks.json` that says what each is (title, family, the moods it fits, tempo,
 //! licence, where it came from), and the choice of a track by id or by any sound file a person picks.
 //!
 //! Two folders are read: the one that ships with the app (`music` in its `Resources`; a development build also knows
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::beats::{analyse, Analysis, LISTEN_SECONDS};
 use super::dsp::{decode, mono, RATE};
+use super::mood::Mood;
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::tools;
@@ -27,8 +28,8 @@ pub const PRIVATE_TEST: &str = "private test only";
 /// The variable that names a private test library (development builds only).
 pub const TEST_ENV: &str = "CLIPKIT_MUSIC_TEST";
 
-/// The families the study found the top reels' music falls in.
-pub const MOODS: [&str; 5] = [
+/// The families the study found the top reels' music falls in (what kind of music a track is; the moods it fits are separate).
+pub const FAMILIES: [&str; 5] = [
     "slowed-phonk",
     "hip-hop",
     "pop-dance",
@@ -42,8 +43,12 @@ pub const MOODS: [&str; 5] = [
 pub struct Track {
     pub id: String,
     pub title: String,
-    /// One of [`MOODS`], or another word the person's own library uses.
-    pub mood: String,
+    /// One of [`FAMILIES`], or another word the person's own library uses. Older lists call it `mood`.
+    #[serde(alias = "mood")]
+    pub family: String,
+    /// The moods of a clip the track fits (a track can fit several). A track with none is never picked by mood.
+    #[serde(default)]
+    pub moods: Vec<Mood>,
     pub bpm: Option<f64>,
     /// The licence the track may be used under, such as "CC0 1.0" or "CC BY 4.0 (credit the artist)".
     pub licence: String,
@@ -51,6 +56,13 @@ pub struct Track {
     pub source: String,
     /// The sound file, in the same folder.
     pub file: String,
+}
+
+impl Track {
+    /// Whether this is a commercial song of a private test library, which is only for listening on the Mac that has it.
+    pub fn is_private(&self) -> bool {
+        self.licence.starts_with(PRIVATE_TEST)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -90,7 +102,7 @@ impl Library {
                 Code::BadFile,
                 format!("The music list {} could not be read.", file.display()),
             )
-            .fix("Each track needs an id, title, mood, bpm (or null), licence, source and file.")
+            .fix("Each track needs an id, title, family, moods (hype, inspiring, emotional, serious, chill, funny), bpm (or null), licence, source and file.")
             .detail(error)
         };
         let text = std::fs::read_to_string(&file).map_err(|error| bad(error.to_string()))?;
@@ -145,7 +157,7 @@ impl Library {
     pub fn shippable(&self) -> impl Iterator<Item = &Listed> {
         self.tracks
             .iter()
-            .filter(|listed| !listed.track.licence.starts_with(PRIVATE_TEST))
+            .filter(|listed| !listed.track.is_private())
     }
 
     pub fn find(&self, id: &str) -> Option<&Listed> {
@@ -198,12 +210,12 @@ fn stamp(file: &Path) -> Result<String> {
         .collect())
 }
 
-/// The beats of `file`, found once and kept in `home` by what the file holds, so a track is listened to a single time
+/// The beats and the drop of `file`, found once and kept in `home` by what the file holds, so a track is listened to a single time
 /// whether it is one of the library's or one the person picked.
 pub fn analysis(home: &Path, file: &Path) -> Result<Analysis> {
     let cached = home
         .join("music-cache")
-        .join(format!("{}.json", stamp(file)?));
+        .join(format!("{}-v2.json", stamp(file)?));
     if let Some(known) = paths::read_json::<Analysis>(&cached) {
         return Ok(known);
     }
@@ -237,7 +249,7 @@ mod tests {
 
     fn entry(id: &str, file: &str) -> String {
         format!(
-            r#"{{"id":"{id}","title":"T","mood":"hip-hop","bpm":90,"licence":"CC0 1.0","source":"made here","file":"{file}"}}"#
+            r#"{{"id":"{id}","title":"T","family":"hip-hop","moods":["chill"],"bpm":90,"licence":"CC0 1.0","source":"made here","file":"{file}"}}"#
         )
     }
 
@@ -323,19 +335,29 @@ mod tests {
                 track.licence
             );
             assert!(
-                !track.source.is_empty() && MOODS.contains(&track.mood.as_str()),
+                !track.source.is_empty()
+                    && FAMILIES.contains(&track.family.as_str())
+                    && !track.moods.is_empty(),
                 "{track:?}"
             );
         }
-        // The study's families are all there.
-        for mood in MOODS {
+        // The study's families are all there, and every mood has a track (and more than one, so a run of clips can vary).
+        for family in FAMILIES {
             assert!(
                 library
                     .tracks
                     .iter()
-                    .any(|listed| listed.track.mood == mood),
-                "{mood}"
+                    .any(|listed| listed.track.family == family),
+                "{family}"
             );
+        }
+        for mood in Mood::ALL {
+            let fitting = library
+                .tracks
+                .iter()
+                .filter(|listed| listed.track.moods.contains(&mood))
+                .count();
+            assert!(fitting >= 2, "{mood:?} has {fitting} track(s)");
         }
     }
 

@@ -3,7 +3,11 @@
     {
       "id": "slowed-night",
       "title": "Slowed Night",
-      "mood": "slowed-phonk",
+      "family": "slowed-phonk",
+      "moods": [
+        "emotional",
+        "chill"
+      ],
       "bpm": 66,
       "licence": "CC0 1.0 (public domain dedication)",
       "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
@@ -12,7 +16,10 @@
     {
       "id": "phonk-cowbell",
       "title": "Cowbell Drift",
-      "mood": "slowed-phonk",
+      "family": "slowed-phonk",
+      "moods": [
+        "hype"
+      ],
       "bpm": 130,
       "licence": "CC0 1.0 (public domain dedication)",
       "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
@@ -21,7 +28,11 @@
     {
       "id": "funk-baile",
       "title": "Baile Beat",
-      "mood": "slowed-phonk",
+      "family": "slowed-phonk",
+      "moods": [
+        "hype",
+        "funny"
+      ],
       "bpm": 130,
       "licence": "CC0 1.0 (public domain dedication)",
       "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
@@ -30,7 +41,11 @@
     {
       "id": "boom-bap-dust",
       "title": "Dusty Boom Bap",
-      "mood": "hip-hop",
+      "family": "hip-hop",
+      "moods": [
+        "chill",
+        "inspiring"
+      ],
       "bpm": 88,
       "licence": "CC0 1.0 (public domain dedication)",
       "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
@@ -39,7 +54,11 @@
     {
       "id": "dance-floor",
       "title": "Dance Floor",
-      "mood": "pop-dance",
+      "family": "pop-dance",
+      "moods": [
+        "inspiring",
+        "funny"
+      ],
       "bpm": 124,
       "licence": "CC0 1.0 (public domain dedication)",
       "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
@@ -48,7 +67,10 @@
     {
       "id": "sad-piano",
       "title": "Sad Piano",
-      "mood": "piano-strings",
+      "family": "piano-strings",
+      "moods": [
+        "emotional"
+      ],
       "bpm": 72,
       "licence": "CC0 1.0 (public domain dedication)",
       "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
@@ -57,11 +79,40 @@
     {
       "id": "strings-rise",
       "title": "Strings Rise",
-      "mood": "cinematic",
+      "family": "cinematic",
+      "moods": [
+        "serious",
+        "inspiring"
+      ],
       "bpm": 60,
       "licence": "CC0 1.0 (public domain dedication)",
       "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
       "file": "strings-rise.m4a"
+    },
+    {
+      "id": "dark-drone",
+      "title": "Dark Drone",
+      "family": "cinematic",
+      "moods": [
+        "serious"
+      ],
+      "bpm": 70,
+      "licence": "CC0 1.0 (public domain dedication)",
+      "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
+      "file": "dark-drone.m4a"
+    },
+    {
+      "id": "bouncy-pluck",
+      "title": "Bouncy Pluck",
+      "family": "pop-dance",
+      "moods": [
+        "funny",
+        "inspiring"
+      ],
+      "bpm": 108,
+      "licence": "CC0 1.0 (public domain dedication)",
+      "source": "Synthesised for Clipkit by sounds/make_music.py: no samples or recordings",
+      "file": "bouncy-pluck.m4a"
     }
   ]
 }

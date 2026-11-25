@@ -5,6 +5,7 @@
 use super::settings::{Lean, Opening, Weights};
 use super::tags::{keywords_in, punchlines_in, Punchline};
 use super::{Candidate, Category, HookType, Pick, Scores, Settled};
+use crate::music::Mood;
 use crate::speech::{Sentence, Word};
 
 /// How many clips each check threw out, so a person can see what happened to them.
@@ -43,6 +44,7 @@ pub struct Draft {
     pub reason: String,
     pub hook_type: Option<HookType>,
     pub share_reason: String,
+    pub mood: Option<Mood>,
     pub punchlines: Vec<Punchline>,
     pub keywords: Vec<String>,
     pub risky: bool,
@@ -172,6 +174,7 @@ pub fn refine(
                     clip.hook_type
                 },
                 share_reason: clip.share_reason.trim().to_string(),
+                mood: clip.mood,
                 punchlines: punchlines_in(&clip.punchlines, said),
                 keywords: keywords_in(&clip.keywords, first, last, sentences),
                 risky: clip.risky,
@@ -605,6 +608,7 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             reason: draft.reason,
             hook_type: draft.hook_type,
             share_reason: draft.share_reason,
+            mood: draft.mood,
             nudge: draft.nudge,
             early_energy: draft.early_energy,
             peak_at: draft.peak_at,
@@ -704,6 +708,7 @@ mod tests {
             reason: "Because.".into(),
             hook_type: None,
             share_reason: String::new(),
+            mood: None,
             punchlines: Vec::new(),
             keywords: Vec::new(),
             sponsor_or_intro: false,
@@ -784,6 +789,7 @@ mod tests {
             reason: String::new(),
             hook_type: None,
             share_reason: String::new(),
+            mood: None,
             punchlines: Vec::new(),
             keywords: Vec::new(),
             risky: false,
@@ -1000,6 +1006,7 @@ mod tests {
         let clip = Candidate {
             hook_type: Some(HookType::Question),
             share_reason: "  For anyone who runs.  ".into(),
+            mood: Some(Mood::Hype),
             ..clip(1, 4)
         };
         let drafts = refine(
@@ -1014,6 +1021,7 @@ mod tests {
         let picks = rank(drafts, &sentences, &weights());
         assert_eq!(picks[0].hook_type, Some(HookType::Question));
         assert_eq!(picks[0].share_reason, "For anyone who runs.");
+        assert_eq!(picks[0].mood, Some(Mood::Hype));
         assert_eq!((picks[0].nudge, picks[0].early_energy), (0.0, None));
     }
 
@@ -1028,6 +1036,7 @@ mod tests {
             reason: String::new(),
             hook_type,
             share_reason: String::new(),
+            mood: None,
             punchlines: Vec::new(),
             keywords: Vec::new(),
             risky: false,

@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::intake::VideoInfo;
+use crate::music::Mood;
 use crate::paths;
 use crate::picks::{Category, HookType, Pick, Punchline, Scores};
 use crate::problem::{Code, Problem};
@@ -325,6 +326,12 @@ pub struct Scorecard {
     /// Who would send the clip to whom, and why, when the picks say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share_reason: Option<String>,
+    /// What the clip feels like (hype, emotional...), which its music is chosen by, when the picks say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mood: Option<Mood>,
+    /// Where the clip's liveliest stretch falls, from 0 (its start) to 1 (its end), when it has one: where the music's drop should land.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_at: Option<f32>,
     /// Set when the clip is shorter than the minimum once cleaned up. The clip is kept, but a person should look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_note: Option<String>,
@@ -572,6 +579,8 @@ pub fn from_pick(
             opening_note: pick.opening_note.clone(),
             hook_type: pick.hook_type,
             share_reason: Some(pick.share_reason.clone()).filter(|reason| !reason.is_empty()),
+            mood: pick.mood,
+            peak_at: pick.peak_at,
             length_note: (seconds < rules.settings.shortest_clip).then(|| {
                 format!(
                     "Only {seconds:.1} s after cleanup, under the {} s minimum.",
@@ -825,9 +834,10 @@ pub(crate) mod tests {
             opening_note: None,
             hook_type: Some(HookType::Quote),
             share_reason: "For anyone who says it is fine.".into(),
+            mood: Some(Mood::Funny),
             nudge: 0.0,
             early_energy: None,
-            peak_at: None,
+            peak_at: Some(0.4),
         }
     }
 

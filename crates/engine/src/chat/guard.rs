@@ -298,6 +298,10 @@ mod tests {
             "add a title that says homework hacks",
             "Export it",
             "turn the music down",
+            "make it sadder",
+            "more hype",
+            "change the song",
+            "something more serious under it",
         ] {
             assert_eq!(check(text), Verdict::Allow, "should be let through: {text}");
         }

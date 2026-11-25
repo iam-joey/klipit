@@ -34,6 +34,7 @@ cargo build --release
 ./target/release/clipkit sounds <link or file>       # plan each clip's sound effects (after clips); --mix <folder> writes tracks to listen to
 ./target/release/clipkit effects <link, file or video folder> <clip> add zoom 12.3 13.1   # effects on a clip (after clips; off until added): zoom push_in shake flash whip emphasis sticker progress_bar look; also cut, list, remove, undo, apply <file.json>
 ./target/release/clipkit music <link, file or video folder> <clip> set slowed-night --level -6   # a music bed under the voice (off until set): ducked by the voice, ends on the music; also clear, list, beats <track>; any sound file works as the track
+./target/release/clipkit music <video folder> all auto   # music for every clip by its mood (hype, inspiring, emotional, serious, chill, funny): different tracks for different clips, the track's drop on the clip's strongest line, the bed lower under emotional and serious lines; `--mood emotional` forces one
 ./target/release/clipkit export <link or file>       # the finished MP4 of each clip, best first (after captions); --mode preview|final, --size 720|1080|2160, --out <folder>
 ./target/release/clipkit make <link or file>         # everything above in order, from a link to finished clips; carries on from where it stopped
 ./target/release/clipkit keys set deepgram           # save your own cloud speech key

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::ClipFile;
+use crate::music::Mood;
 use crate::problem::{Code, Problem};
 
 /// Where the bed sits against the voice while the voice speaks, in dB: clearly under it (the study's median bed).
@@ -68,6 +69,9 @@ pub struct Music {
     /// A track shorter than the clip starts over (with a short crossfade); otherwise the bed ends with the track.
     #[serde(default = "yes", rename = "loop")]
     pub looped: bool,
+    /// The mood the track was chosen for, so that asking for another song stays in it. `None` when the person picked the track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mood: Option<Mood>,
 }
 
 impl Music {
@@ -81,6 +85,7 @@ impl Music {
             fade_in_ms: FADE_IN_MS,
             fade_out_ms: FADE_OUT_MS,
             looped: true,
+            mood: None,
         }
     }
 

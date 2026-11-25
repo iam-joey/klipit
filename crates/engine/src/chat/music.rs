@@ -8,23 +8,28 @@ use super::chips::Chip;
 use super::session::ClipChat;
 use super::tools::Tool;
 use crate::clips::Music;
-use crate::music::Library;
+use crate::music::{select, Library, Mood};
 use crate::paths;
 use crate::problem::{Code, Problem};
+
+fn moods() -> Vec<&'static str> {
+    Mood::ALL.iter().map(|mood| mood.name()).collect()
+}
 
 pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "set_music",
-            description: "Put a music bed under the clip (one of list_music, or the full path of a sound file the person gave). level is dB against the voice while it speaks: -6 is the usual (clearly under it), 0 as loud. The voice ducks it; it swells in pauses and at the end. Off until set.",
+            description: "Put music under the clip: a track (list_music id or sound file path), or a mood to have one chosen: hype (more energy), inspiring, emotional (sadder, softer), serious (darker), chill (calmer), funny (lighter). Neither: change the song (same mood). level: dB against the voice, -6 usual; omit for the mood's own.",
             schema: json!({
                 "type": "object",
                 "properties": {
                     "track": {"type": "string"},
+                    "mood": {"enum": moods()},
                     "level": {"type": "number", "minimum": -40, "maximum": 6},
                     "offset": {"type": "number", "minimum": 0, "description": "seconds into the track where the clip starts"}
                 },
-                "required": ["track"],
+                "required": [],
                 "additionalProperties": false
             }),
             read_only: false,
@@ -43,8 +48,8 @@ pub fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "list_music",
-            description: "The tracks of the music library: id, mood, tempo, licence.",
-            schema: json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false}),
+            description: "The tracks of the music library: id, kind, moods, tempo, licence. With a mood, only the tracks that fit it.",
+            schema: json!({"type": "object", "properties": {"mood": {"enum": moods()}}, "required": [], "additionalProperties": false}),
             read_only: true,
             run: run_list_music,
             chip: no_chip,
@@ -72,17 +77,62 @@ fn bad(message: impl Into<String>) -> anyhow::Error {
     Problem::new(Code::BadInput, message).into()
 }
 
-fn run_set_music(chat: &mut ClipChat, args: &Map<String, Value>) -> Result<String> {
-    let track = args
-        .get("track")
+fn mood_arg(args: &Map<String, Value>) -> Result<Option<Mood>> {
+    args.get("mood")
         .and_then(Value::as_str)
-        .unwrap_or_default();
-    let (kept, _) = Library::open(&paths::home())?.resolve(track)?;
-    // The same track again keeps the settings it had.
-    let mut music = match &chat.clip().music {
-        Some(old) if old.track == kept => old.clone(),
-        _ => Music::new(kept),
-    };
+        .map(|word| {
+            Mood::parse(word).ok_or_else(|| {
+                bad(format!(
+                    "\"{word}\" is not a mood. Use one of: {}.",
+                    moods().join(", ")
+                ))
+            })
+        })
+        .transpose()
+}
+
+/// The bed to put under the clip: the track asked for, else a track of the mood asked for (or of the mood the clip's music was chosen
+/// for, which is "change the song"), started where its drop meets the clip's peak.
+fn bed_to_set(chat: &ClipChat, args: &Map<String, Value>) -> Result<Music> {
+    let home = paths::home();
+    let library = Library::open(&home)?;
+    let old = chat.clip().music.clone();
+    if let Some(track) = args.get("track").and_then(Value::as_str) {
+        let (kept, _) = library.resolve(track)?;
+        // The same track again keeps the settings it had.
+        return Ok(match old {
+            Some(old) if old.track == kept => old,
+            _ => Music::new(kept),
+        });
+    }
+    let asked = mood_arg(args)?;
+    let mood = asked
+        .or(old.as_ref().and_then(|old| old.mood))
+        .unwrap_or_else(|| select::mood_of(chat.clip()));
+    let current: Vec<String> = old.iter().map(|old| old.track.clone()).collect();
+    let mut music =
+        select::bed_for(&home, &library, chat.clip(), mood, &current).ok_or_else(|| {
+            bad(format!(
+                "The music library has no track for the mood {}.",
+                mood.name()
+            ))
+        })?;
+    if current.contains(&music.track) {
+        return Err(bad(format!(
+            "{} is the only track for the mood {}: try another mood, or give a sound file.",
+            music.track,
+            mood.name()
+        )));
+    }
+    // Changing the song keeps how loud the person has the bed; a new mood sets the mood's level.
+    if let (None, Some(old)) = (asked, &old) {
+        music.level = old.level;
+    }
+    Ok(music)
+}
+
+fn run_set_music(chat: &mut ClipChat, args: &Map<String, Value>) -> Result<String> {
+    let mut music = bed_to_set(chat, args)?;
     for (name, field) in [("level", &mut music.level), ("offset", &mut music.offset)] {
         if let Some(value) = args.get(name) {
             *field = value
@@ -108,8 +158,13 @@ fn run_clear_music(chat: &mut ClipChat, _: &Map<String, Value>) -> Result<String
     Ok(chat.done("Took the music off.".into(), &[]))
 }
 
-fn run_list_music(_: &mut ClipChat, _: &Map<String, Value>) -> Result<String> {
-    let library = Library::open(&paths::home())?;
+fn run_list_music(_: &mut ClipChat, args: &Map<String, Value>) -> Result<String> {
+    let mut library = Library::open(&paths::home())?;
+    if let Some(mood) = mood_arg(args)? {
+        library
+            .tracks
+            .retain(|listed| listed.track.moods.contains(&mood));
+    }
     if library.tracks.is_empty() {
         return Ok(
             "The music library is empty. set_music also takes the full path of a sound file."
@@ -122,9 +177,15 @@ fn run_list_music(_: &mut ClipChat, _: &Map<String, Value>) -> Result<String> {
         .map(|listed| {
             let track = &listed.track;
             format!(
-                "{} ({}, {} BPM, {}): {}",
+                "{} ({}, {}, {} BPM, {}): {}",
                 track.id,
-                track.mood,
+                track.family,
+                track
+                    .moods
+                    .iter()
+                    .map(|mood| mood.name())
+                    .collect::<Vec<_>>()
+                    .join("/"),
                 track.bpm.map_or("?".to_string(), |bpm| format!("{bpm:.0}")),
                 track.licence,
                 track.title
@@ -135,7 +196,12 @@ fn run_list_music(_: &mut ClipChat, _: &Map<String, Value>) -> Result<String> {
 }
 
 fn chip_set_music(args: &Map<String, Value>, _: &str) -> Option<Chip> {
-    let track = args.get("track")?.as_str()?;
+    let Some(track) = args.get("track").and_then(Value::as_str) else {
+        return Some(Chip::done(match args.get("mood").and_then(Value::as_str) {
+            Some(mood) => format!("Music: {mood}"),
+            None => "Music: another song".to_string(),
+        }));
+    };
     let name = std::path::Path::new(track)
         .file_name()
         .map_or(track.to_string(), |name| {
@@ -174,5 +240,72 @@ mod tests {
             all.contains_key("track") && all.contains_key("level") && !all.contains_key("offset")
         );
         assert!(tools[2].read_only && tools[2].all_clips.is_none());
+        // Nothing is required: a track, a mood, or neither (change the song). The moods are the fixed set.
+        assert_eq!(tools[0].schema["required"], json!([]));
+        assert_eq!(
+            tools[0].schema["properties"]["mood"]["enum"],
+            json!([
+                "hype",
+                "inspiring",
+                "emotional",
+                "serious",
+                "chill",
+                "funny"
+            ])
+        );
+        // A mood goes on to every other clip and each picks its own track; the offset still does not.
+        let mood: Map<String, Value> =
+            serde_json::from_value(json!({"mood": "emotional", "offset": 3.0})).unwrap();
+        let all = (tools[0].all_clips.unwrap())(&mood).unwrap();
+        assert!(all.contains_key("mood") && !all.contains_key("offset"));
+    }
+
+    #[test]
+    fn a_mood_picks_a_track_of_it_at_its_level_and_changing_the_song_stays_in_the_mood_and_keeps_the_level(
+    ) {
+        use super::super::session::tests::chat;
+        let mut chat = chat("music-mood");
+        let mut set = |chat: &mut ClipChat, args: Value| {
+            run_set_music(chat, args.as_object().unwrap()).unwrap();
+            chat.clip().music.clone().unwrap()
+        };
+        let library = Library::open(&paths::home()).unwrap();
+        let first = set(&mut chat, json!({"mood": "emotional"}));
+        assert_eq!(
+            (first.mood, first.level),
+            (Some(Mood::Emotional), Mood::Emotional.level())
+        );
+        assert!(library
+            .find(&first.track)
+            .unwrap()
+            .track
+            .moods
+            .contains(&Mood::Emotional));
+        // "Change the song": another track of the same mood, at the level the clip has.
+        let quieter = set(&mut chat, json!({"level": -14}));
+        assert_eq!(quieter.level, -14.0);
+        let second = set(&mut chat, json!({}));
+        assert_ne!(second.track, quieter.track);
+        assert_eq!((second.mood, second.level), (Some(Mood::Emotional), -14.0));
+        // "More hype": a track of the new mood at the mood's level; a track named wins over a mood.
+        let hype = set(&mut chat, json!({"mood": "hype"}));
+        assert_eq!((hype.mood, hype.level), (Some(Mood::Hype), -6.0));
+        assert!(library
+            .find(&hype.track)
+            .unwrap()
+            .track
+            .moods
+            .contains(&Mood::Hype));
+        let named = set(&mut chat, json!({"track": "sad-piano", "mood": "hype"}));
+        assert_eq!((named.track.as_str(), named.mood), ("sad-piano", None));
+    }
+
+    #[test]
+    fn a_mood_that_is_not_one_is_named_in_the_refusal() {
+        let args: Map<String, Value> = serde_json::from_value(json!({"mood": "sad"})).unwrap();
+        let problem = Problem::of(&mood_arg(&args).unwrap_err());
+        assert_eq!(problem.code, Code::BadInput);
+        assert!(problem.message.contains("hype") && problem.message.contains("funny"));
+        assert_eq!(mood_arg(&Map::new()).unwrap(), None);
     }
 }

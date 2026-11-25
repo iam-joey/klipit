@@ -13,6 +13,7 @@ use super::windows::Window;
 use super::{Category, HookType, Settled, TagKind};
 use crate::intake::VideoInfo;
 use crate::moments::{self, Moment};
+use crate::music::Mood;
 use crate::speech::Transcript;
 
 /// A window is asked for this many times the clips its share of the video
@@ -39,10 +40,11 @@ fn clip_schema(categories: &[Category]) -> Value {
     let names: Vec<&str> = categories.iter().map(|category| category.name()).collect();
     let kinds: Vec<&str> = TagKind::ALL.iter().map(|kind| kind.name()).collect();
     let hooks: Vec<&str> = HookType::ALL.iter().map(|hook| hook.name()).collect();
+    let moods: Vec<&str> = Mood::ALL.iter().map(|mood| mood.name()).collect();
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["first", "last", "category", "scores", "title", "reason", "hook_type", "share_reason", "punchlines", "keywords", "sponsor_or_intro", "risky"],
+        "required": ["first", "last", "category", "scores", "title", "reason", "hook_type", "share_reason", "mood", "punchlines", "keywords", "sponsor_or_intro", "risky"],
         "properties": {
             "first": {"type": "integer", "minimum": 1},
             "last": {"type": "integer", "minimum": 1},
@@ -57,6 +59,7 @@ fn clip_schema(categories: &[Category]) -> Value {
             "reason": {"type": "string", "minLength": 1, "maxLength": 300},
             "hook_type": {"enum": hooks},
             "share_reason": {"type": "string", "minLength": 1, "maxLength": 160},
+            "mood": {"enum": moods},
             "punchlines": {"type": "array", "maxItems": 3, "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -336,7 +339,7 @@ mod tests {
 
     #[test]
     fn replies_are_checked_against_the_schema() {
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "punchlines": [{"kind": "bust", "words": "no way"}], "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [{"kind": "bust", "words": "no way"}], "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
         let schema = window_schema(&settled());
         assert_eq!(
             crate::model::schema::check(&schema, &json!({"clips": [clip.clone()]})),
