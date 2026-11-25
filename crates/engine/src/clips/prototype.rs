@@ -349,6 +349,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         id: id.clone(),
         video,
         parts: parts(&clip, gaming.as_ref(), &layout, first.start, last.end),
+        patches: Vec::new(),
         cuts,
         words: clip_words(&words, &changed),
         hook: Hook { lines, highlight },

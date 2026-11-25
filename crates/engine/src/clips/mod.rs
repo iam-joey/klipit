@@ -153,6 +153,18 @@ pub struct Rect {
     pub height: u32,
 }
 
+/// A graphic the source show lays over its own picture (a channel logo, a "Subscribe" pop-up), which the render patches over. `rect` is in
+/// pixels of the source video; a pop-up is covered only from `from` to `to` (seconds of the source video), a logo for all of the clip.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Patch {
+    pub rect: Rect,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<f64>,
+}
+
 /// How one part of the clip is shown. It holds from `start` until the next part starts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -378,6 +390,9 @@ pub struct ClipFile {
     pub hook: Hook,
     /// At least one. Each holds until the next starts.
     pub parts: Vec<Part>,
+    /// The source show's own logos and pop-ups that the render patches over, found when the layouts were planned.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patches: Vec<Patch>,
     /// What each layout needs besides its crops, by layout name. Empty until a later phase fills it.
     pub layout_settings: BTreeMap<String, BTreeMap<String, Value>>,
     pub captions: Captions,
@@ -541,6 +556,7 @@ pub fn from_pick(
             lines: vec![pick.title.clone()],
             highlight: Vec::new(),
         },
+        patches: Vec::new(),
         layout_settings: BTreeMap::new(),
         captions: Captions {
             style: default_style(content_type).into(),

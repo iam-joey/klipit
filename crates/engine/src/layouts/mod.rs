@@ -19,6 +19,7 @@ pub mod faces;
 pub mod frames;
 pub mod kinds;
 pub mod look;
+pub mod overlays;
 pub mod plan;
 pub mod run;
 pub mod scan;

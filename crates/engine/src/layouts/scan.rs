@@ -19,6 +19,7 @@ use super::cuts::{self, THUMB_HEIGHT, THUMB_LEN, THUMB_WIDTH};
 use super::faces::{Detection, Faces};
 use super::frames::{self, Rgb};
 use super::look::Look;
+use super::overlays::{self, Overlay, Watcher};
 use super::settings::Settings;
 use crate::export::size::picture_for;
 use crate::intake::{media, Manifest, Section};
@@ -31,7 +32,7 @@ use crate::process::stream_chunks;
 /// The folder of a video's work folder that holds the saved scans.
 pub const SCANS_FOLDER: &str = "layout-scans";
 /// Goes up when the scan changes in a way that makes saved ones stale.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 /// How long a scan of one clip may take.
 pub(super) const SCAN_TIME: Duration = Duration::from_secs(1800);
 /// The grid a mouth is compared on.
@@ -112,6 +113,9 @@ pub struct Scan {
     /// The time of the first frame of each camera shot after the first.
     pub cuts: Vec<f64>,
     pub samples: Vec<Sample>,
+    /// The show's own logos and pop-ups laid over the picture, in pixels of the video.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlays: Vec<Overlay>,
 }
 
 impl Scan {
@@ -235,7 +239,7 @@ pub fn scan(
         &settings.scan,
     );
     let began = Instant::now();
-    let samples = look_for_faces(&part, to - from, (width, height), settings, faces)?;
+    let (samples, overlays, overlays_secs) = look_for_faces(&part, to - from, (width, height), &shots, settings, faces)?;
     tracing::info!(
         clip = name,
         frames = times.len(),
@@ -243,6 +247,7 @@ pub fn scan(
         cuts_secs,
         face_looks = samples.len(),
         faces_secs = crate::logging::secs(began.elapsed()),
+        overlays_secs,
         vision = faces.uses_vision(),
         "clip part scanned"
     );
@@ -254,6 +259,7 @@ pub fn scan(
         height,
         cuts: shots,
         samples,
+        overlays,
     };
     paths::write_atomic(&saved, &serde_json::to_string(&done)?)?;
     Ok(done)
@@ -354,9 +360,10 @@ fn look_for_faces(
     part: &Part,
     length: f64,
     (width, height): (u32, u32),
+    cuts: &[f64],
     settings: &Settings,
     faces_of: &mut Faces,
-) -> Result<Vec<Sample>> {
+) -> Result<(Vec<Sample>, Vec<Overlay>, f64)> {
     let rules = &settings.scan;
     let (wide, high) = frames::even_grid(rules.face_width, width, height);
     let filter = format!(
@@ -373,6 +380,8 @@ fn look_for_faces(
     let text_every = rules.face_fps.round().max(1.0) as usize;
     let mut samples: Vec<Sample> = Vec::new();
     let mut before: Vec<Seen> = Vec::new();
+    let mut watcher = Watcher::new(wide, high);
+    let mut watching = Duration::ZERO;
     // The faces the expression networks are to read, until there are enough to read together: the look, the face of it, the crop.
     let mut asked: Vec<(usize, usize, Prepared)> = Vec::new();
     let out = stream_chunks(
@@ -386,6 +395,9 @@ fn look_for_faces(
                 data: chunk,
             };
             let look_number = samples.len();
+            let began = Instant::now();
+            watcher.look(&picture);
+            watching += began.elapsed();
             let mut seen = Vec::new();
             let mut faces = Vec::new();
             // Where a face was a moment ago, or nothing has been seen yet, no face is easy to believe.
@@ -473,7 +485,24 @@ fn look_for_faces(
             .unwrap_or(part.file_from + index as f64 / rules.face_fps)
             + part.source_start;
     }
-    Ok(samples)
+    // Graphics laid over the picture, from all the looks, in pixels of the video.
+    let began = Instant::now();
+    let scale = to_source as f32;
+    let looked: Vec<_> = samples.iter().map(|sample| overlays::face_boxes(&sample.faces, scale)).collect();
+    let moments: Vec<f64> = samples.iter().map(|sample| sample.t).collect();
+    let overlays = watcher
+        .finish(&moments, cuts, &looked)
+        .into_iter()
+        .map(|found| Overlay {
+            x: found.x * scale,
+            y: found.y * scale,
+            width: found.width * scale,
+            height: found.height * scale,
+            ..found
+        })
+        .collect();
+    let watching = crate::logging::secs(watching + began.elapsed());
+    Ok((samples, overlays, watching))
 }
 
 /// Puts the expressions of the `asked` faces (the look and the face of it, with the crop of the face) into the `samples`, reading
@@ -551,6 +580,7 @@ mod tests {
             height: 1080,
             cuts: vec![15.0, 25.0],
             samples: Vec::new(),
+            overlays: Vec::new(),
         };
         assert_eq!(
             (scan.shot_at(12.0), scan.shot_at(15.0), scan.shot_at(30.0)),

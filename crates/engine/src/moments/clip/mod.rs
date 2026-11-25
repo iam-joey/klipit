@@ -718,6 +718,7 @@ mod tests {
             height: 1080,
             cuts: Vec::new(),
             samples,
+            overlays: Vec::new(),
         }
     }
 

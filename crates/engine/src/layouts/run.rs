@@ -14,6 +14,7 @@ use anyhow::Result;
 
 use super::facecam;
 use super::faces::Faces;
+use super::overlays;
 use super::plan::{self, CameraBox, Inputs, Report, FACECAM_LAYOUT};
 use super::scan;
 use super::settings::Settings;
@@ -334,6 +335,12 @@ fn plan_clip(
     clip.parts = made.parts;
     clip.zooms = made.zooms;
     clip.layout_settings = made.layout_settings;
+    // The show's own logos and pop-ups are patched over by the render; a gaming clip's HUD is part of the game, so it is left.
+    clip.patches = if wants_camera(options) {
+        Vec::new()
+    } else {
+        overlays::patches(&scan.overlays, scan.width, clip.video.width)
+    };
     clips::save(file, &clip)?;
     tracing::info!(
         clip = clip.id,

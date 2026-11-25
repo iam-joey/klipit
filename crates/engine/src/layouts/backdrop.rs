@@ -206,6 +206,7 @@ mod tests {
                     texts: None,
                 })
                 .collect(),
+            overlays: Vec::new(),
         }
     }
 

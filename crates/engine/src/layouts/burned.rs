@@ -96,6 +96,7 @@ mod tests {
                     texts,
                 })
                 .collect(),
+            overlays: Vec::new(),
         }
     }
 

@@ -329,6 +329,60 @@ fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str, size: Size) ->
     }
 }
 
+/// A pop-up patch this big (pixels of the picture) is smoothed after `delogo`, which leaves streaks over a wide area. A logo is small, and
+/// the smoothing copies the whole picture for every frame, so it is left out for logos.
+const SMOOTH_FROM: u32 = 30_000;
+
+/// The filters that patch over the show's own logos and pop-ups on the source picture of one stretch, from `[u{n}]` to `[t{n}]`: `delogo`
+/// fills a box from the pixels round it, and a pop-up is patched only for the seconds it is on. None when the stretch has nothing to
+/// patch over. The patches are in pixels of the video; the layouts then crop this picture, so the dark copy behind a band is clean too.
+fn patches(n: usize, stretch: &Stretch, wanted: &Wanted) -> Vec<String> {
+    let (clip, picture) = (wanted.clip, wanted.picture);
+    let fps = picture.fps_value();
+    let start = picture.source_start + picture.first_frame_at + stretch.first as f64 / fps;
+    let end = start + stretch.frames as f64 / fps;
+    let scale = (
+        f64::from(picture.width) / f64::from(clip.video.width),
+        f64::from(picture.height) / f64::from(clip.video.height),
+    );
+    // Each box that is on during the stretch: its place in the picture and when it is on, on the stretch's clock.
+    let boxes: Vec<_> = clip
+        .patches
+        .iter()
+        .filter(|patch| patch.from.is_none_or(|from| from < end) && patch.to.is_none_or(|to| to > start))
+        .filter_map(|patch| {
+            let (x, y, w, h) = pixels(patch.rect, scale, picture);
+            // `delogo` wants the box strictly inside the picture.
+            let (x, y) = (x.max(2), y.max(2));
+            let (w, h) = (w.min(picture.width.saturating_sub(x + 2)), h.min(picture.height.saturating_sub(y + 2)));
+            let enable = match (patch.from, patch.to) {
+                (None, None) => String::new(),
+                (from, to) => format!(
+                    ":enable='between(t,{:.3},{:.3})'",
+                    from.map_or(0.0, |from| (from - start).max(0.0)),
+                    to.map_or(1e9, |to| to - start)
+                ),
+            };
+            (w >= 4 && h >= 4).then_some((x, y, w, h, enable))
+        })
+        .collect();
+    let mut graph = Vec::new();
+    for (k, (x, y, w, h, enable)) in boxes.iter().enumerate() {
+        let timed = !enable.is_empty();
+        let input = if k == 0 { format!("u{n}") } else { format!("c{n}_{}", k - 1) };
+        let output = if k + 1 == boxes.len() { format!("t{n}") } else { format!("c{n}_{k}") };
+        let blur = (w.min(h) / 4).saturating_sub(1).min(24);
+        graph.push(if timed && w * h >= SMOOTH_FROM && blur >= 1 {
+            format!(
+                "[{input}]delogo=x={x}:y={y}:w={w}:h={h}{enable},split[p{n}_{k}][q{n}_{k}];[q{n}_{k}]crop={w}:{h}:{x}:{y},boxblur={blur}:3[r{n}_{k}];[p{n}_{k}][r{n}_{k}]overlay={x}:{y}{enable}[{output}]"
+            )
+        } else {
+            format!("[{input}]delogo=x={x}:y={y}:w={w}:h={h}{enable}[{output}]")
+        });
+    }
+    graph
+}
+
 /// The filters that draw one stretch, from the label `[t{n}]` to `[s{n}]`.
 fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Result<Vec<String>> {
     let (clip, picture) = (wanted.clip, wanted.picture);
@@ -734,9 +788,12 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
                 "PTS-STARTPTS",
             )
         };
+        let covered = patches(n, stretch, wanted);
         graph.push(format!(
-            "[v{n}]trim=start={from:.6}:end={to:.6},setpts={set}[t{n}]"
+            "[v{n}]trim=start={from:.6}:end={to:.6},setpts={set}[{}{n}]",
+            if covered.is_empty() { 't' } else { 'u' }
         ));
+        graph.extend(covered);
         graph.extend(draw(n, stretch, wanted, settings)?);
         before += stretch.frames;
     }
@@ -1429,6 +1486,36 @@ mod tests {
         assert_eq!(Problem::of(&build(&undrawn, &settings()).unwrap_err()).code, Code::NoCaptions);
         let logo = with_recipe(json!({"name": "x", "ending": {"card": {"seconds": 1.0, "image": "/nowhere/logo.png"}}}));
         assert_eq!(Problem::of(&build(&wanted(&logo, &picture, Mode::Final), &settings()).unwrap_err()).code, Code::BadInput);
+    }
+
+    #[test]
+    fn logos_and_pop_ups_are_patched_on_the_source_picture_before_the_layout_copies_it() {
+        use crate::clips::Patch;
+        let mut clip = planned();
+        clip.parts[0].layout = FULL_FRAME_ON_DARK.into();
+        clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
+        clip.layout_settings.insert(
+            FULL_FRAME_ON_DARK.into(),
+            serde_json::from_value(json!({"placement": {"picture": {"x": 0, "y": 656, "width": 1080, "height": 608}}})).unwrap(),
+        );
+        let (start, end) = (clip.kept[0].start, clip.kept[0].end);
+        clip.patches = vec![
+            Patch { rect: rect(1662, 30, 246, 186), from: None, to: None },
+            Patch { rect: rect(600, 852, 756, 228), from: Some(start - 1.0), to: Some(end + 1.0) },
+            // On long after the clip: nothing is drawn for it.
+            Patch { rect: rect(10, 10, 100, 100), from: Some(end + 100.0), to: Some(end + 104.0) },
+        ];
+        let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(graph.contains("delogo=x=1662:y=30:w=246:h=186"), "{graph}");
+        assert!(graph.contains("delogo=x=600:y=852:w=756:h=226:enable='between(t,0.000,"), "{graph}");
+        assert!(!graph.contains("delogo=x=10:"), "{graph}");
+        // Before the layout splits the picture into the band and its darkened copy, so that the copy is clean too.
+        assert!(graph.find("delogo").unwrap() < graph.find("split=2").unwrap(), "{graph}");
+        // A clip with nothing to patch has the graph it always had.
+        clip.patches.clear();
+        let plain = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        assert!(!graph_of(&plain).contains("delogo"));
     }
 
     #[test]
