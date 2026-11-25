@@ -43,10 +43,14 @@ pub fn run() {
             let stats =
                 clipkit_engine::stats::Collector::new(&app.package_info().version.to_string());
             app.manage(clipkit_engine::runner::Runner::start(move |event| {
-                events::send(&handle, &event);
-                notify::ready(&handle, &event);
-                // Last: writing the log of a finished job must not hold up telling the window it is done.
+                // First: a finished job's numbers (and the Run details of its video) are written before the window hears that it is
+                // done, so that the screen finds them. It is a few lines of text.
                 stats.observe(&event);
+                // The phases are only for the stats: the window has the job's steps.
+                if !matches!(event, clipkit_engine::runner::Event::Phase { .. }) {
+                    events::send(&handle, &event);
+                    notify::ready(&handle, &event);
+                }
             })?);
             menu::install(app.handle())?;
             probe::start(app.handle());
@@ -91,6 +95,9 @@ pub fn run() {
             commands::open_video,
             commands::current_job,
             commands::get_job,
+            commands::job_line,
+            commands::this_mac,
+            commands::run_details,
             commands::cancel_job,
             commands::set_ticks,
             commands::restyle,

@@ -31,5 +31,5 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "objc2", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSError", "NSObject", "NSValue", "NSGeometry"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSArray", "NSDictionary", "NSError", "NSObject", "NSValue", "NSGeometry"] }
 objc2-vision = { version = "0.3", default-features = false, features = ["std", "VNRequest", "VNRequestHandler", "VNObservation", "VNDetectFaceRectanglesRequest", "VNDetectFaceLandmarksRequest", "VNRecognizeTextRequest", "VNRequestRevisionProviding", "VNFaceLandmarks", "VNTypes", "VNFaceObservationAccepting", "objc2-core-video", "objc2-core-foundation"] }

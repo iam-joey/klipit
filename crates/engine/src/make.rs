@@ -83,6 +83,13 @@ pub struct Options<'a> {
     pub only: &'a [String],
     /// Export again even what has not changed.
     pub force: bool,
+    /// Stop once this phase (counting from 1) is done: the app's runner runs the first two phases (the download and the
+    /// transcript) and then the first four (also the picks) of a video apart from the rest, so that the next video can be
+    /// fetched and picked while another is being made. A later run finds those phases done.
+    pub stop_after: Option<usize>,
+    /// The picks saved for the video are taken as they are, without asking for new ones; the flag says whether they were made
+    /// just now (by an earlier run of the same job), so that the clips are made afresh for them.
+    pub picked: Option<bool>,
 }
 
 /// What is happening, for a screen to show.
@@ -356,6 +363,12 @@ fn run_phases(
         ),
     });
     cancel.check()?;
+    if options.stop_after == Some(2) {
+        return Ok(Made {
+            folder,
+            exported: Vec::new(),
+        });
+    }
 
     // 3 and 4. moments and pick. Picking finds the moments itself, once it knows the kind of video.
     on_event(Event::Starting { number: 3 });
@@ -373,11 +386,12 @@ fn run_phases(
     }
     let (found, picked_now) = match picks::saved(&folder, &transcript) {
         Ok(found)
-            if !asked
-                && found.lengths_known()
-                && options
-                    .content_type
-                    .is_none_or(|kind| kind == found.content_type()) =>
+            if options.picked.is_some()
+                || (!asked
+                    && found.lengths_known()
+                    && options
+                        .content_type
+                        .is_none_or(|kind| kind == found.content_type())) =>
         {
             on_event(Event::Finished {
                 number: 3,
@@ -394,8 +408,10 @@ fn run_phases(
                     found.content_type()
                 ),
             });
-            (found, false)
+            (found, options.picked.unwrap_or(false))
         }
+        // Picks that were just made and cannot be found are a failure, not a reason to pick again without the person's choices.
+        Err(error) if options.picked.is_some() => return Err(error),
         _ => {
             let provider = model::default_provider()?;
             on_event(Event::Starting { number: 4 });
@@ -445,6 +461,12 @@ fn run_phases(
         content_type: &content_type,
     });
     cancel.check()?;
+    if options.stop_after == Some(4) {
+        return Ok(Made {
+            folder,
+            exported: Vec::new(),
+        });
+    }
 
     // 5. clips
     on_event(Event::Starting { number: 5 });

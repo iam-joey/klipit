@@ -131,3 +131,47 @@ describe("Settings: my music folder", () => {
     expect(await screen.findByText(/No folder is chosen/)).toBeTruthy();
   });
 });
+
+describe("Settings: videos made at the same time", () => {
+  const choice = (name: string) => screen.getByRole("button", { name });
+
+  it("starts on Auto, says what this Mac is and what Auto means, and shows no warning", async () => {
+    open();
+    await screen.findByText(/MacBook Air · 24 GB · 8 cores/);
+    expect(choice("Auto").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/Auto means 1 here\. No fan, so Auto makes one video at a time\./)).toBeTruthy();
+    expect(screen.getByText(/This only limits how many videos are being rendered at once\./)).toBeTruthy();
+    expect(screen.queryByText(/Your MacBook Air has no fan/)).toBeNull();
+  });
+
+  it("saves the choice, and warns only while 2 is chosen", async () => {
+    const user = userEvent.setup();
+    const { save } = open();
+    await screen.findByText(/MacBook Air/);
+    await user.click(choice("2"));
+    expect(await screen.findByText(/Your MacBook Air has no fan: two at once/)).toBeTruthy();
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].videos_at_once).toBe("2"));
+    await user.click(choice("1"));
+    expect(screen.queryByText(/Your MacBook Air has no fan/)).toBeNull();
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].videos_at_once).toBe("1"));
+    await user.click(choice("Auto"));
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].videos_at_once).toBe("auto"));
+  });
+
+  it("shows no warning for 2 when the Mac does not give one", async () => {
+    const user = userEvent.setup();
+    const bridge = createMockBridge("ready", { fast: true, freeze: true });
+    bridge.thisMac = async () => ({ line: "Mac Studio · 64 GB · 24 cores", auto: 2, auto_why: "Plenty of room, so Auto makes two at a time.", warn_two: null });
+    render(
+      <BridgeProvider bridge={bridge}>
+        <DownloadsProvider>
+          <Settings onOpenSetup={vi.fn()} />
+        </DownloadsProvider>
+      </BridgeProvider>,
+    );
+    await screen.findByText(/Mac Studio/);
+    await user.click(choice("2"));
+    expect(choice("2").getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector(".notice")).toBeNull();
+  });
+});

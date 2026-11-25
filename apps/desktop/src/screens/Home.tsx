@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Choices, ContentType, JobView, Problem, VideoSummary } from "../bridge/types";
 import { useBridge } from "../context";
 import { buildOptions, emptyForm, rememberFind, type FindForm } from "../lib/find";
@@ -7,6 +7,7 @@ import { APP_NAME } from "../lib/steps";
 import { Button, Card, ErrorNotice, PageHeader } from "../ui";
 import { FileDrop } from "./home/FileDrop";
 import { MoreOptions } from "./home/MoreOptions";
+import { JobList, useJobLine } from "./home/JobList";
 import { PastVideos } from "./home/PastVideos";
 
 export interface ResultsTarget {
@@ -27,20 +28,20 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
   const [form, setForm] = useState<FindForm>(emptyForm());
   const [choices, setChoices] = useState<Choices | null>(null);
   const [videos, setVideos] = useState<VideoSummary[] | null>(null);
-  const [running, setRunning] = useState<JobView | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   // Once the person has chosen Podcast or Gaming themselves, the app's guess stops changing it.
   const touchedType = useRef(false);
   const set = (patch: Partial<FindForm>) => setForm((now) => ({ ...now, ...patch }));
+  const reloadVideos = useCallback(() => void bridge.listVideos().then(setVideos, () => {}), [bridge]);
+  const jobs = useJobLine(setProblem, reloadVideos);
 
   useEffect(() => {
     const fail = (thrown: unknown) => setProblem(toProblem(thrown));
     void bridge.getSettings().then((s) => set({ soundsOn: s.sounds_on, soundsVolume: s.sounds_volume, swears: s.swears }), fail);
     void bridge.choices().then(setChoices, fail);
     void bridge.listVideos().then(setVideos, fail);
-    void bridge.currentJob().then(setRunning, fail);
   }, [bridge]);
 
   useEffect(() => {
@@ -73,17 +74,7 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
   return (
     <div className="page wide">
       <PageHeader title="Home">Paste a video link, press one button, and {APP_NAME} finds the clips worth posting.</PageHeader>
-      {running ? (
-        <Card>
-          <div className="row spread">
-            <div className="stack" style={{ gap: 2 }}>
-              <strong>A video is being made</strong>
-              <span className="muted small">{running.title ?? "It is getting started"}</span>
-            </div>
-            <Button variant="primary" onClick={() => onOpen(targetOf(running))}>See progress</Button>
-          </div>
-        </Card>
-      ) : null}
+      <JobList jobs={jobs} onOpen={(job) => onOpen(targetOf(job))} />
       <Card>
         <div className="stack" style={{ gap: 16 }}>
           <label className="labelled">
@@ -153,7 +144,7 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
       </Card>
       <section className="stack">
         <h2>Past videos</h2>
-        {videos ? <PastVideos videos={videos} onOpen={(key) => onOpen({ key, jobId: null })} /> : null}
+        {videos ? <PastVideos videos={videos.filter((video) => !jobs.some((job) => job.video_key === video.key))} onOpen={(key) => onOpen({ key, jobId: null })} /> : null}
       </section>
     </div>
   );

@@ -403,6 +403,22 @@ pub fn fetch(input: &str, on_progress: &mut dyn FnMut(Progress)) -> Result<(Path
     }
 }
 
+/// A video's title without bringing it in: a file's name, the title of a video already fetched, or else what the site says (one
+/// quick request). `None` when it cannot be told.
+pub fn peek_title(input: &str) -> Option<String> {
+    match parse_source(input).ok()? {
+        Source::File(path) => path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned()),
+        Source::Link(url) => links()
+            .get(&url)
+            .and_then(|key| load(&paths::videos_dir().join(key)))
+            .map(|manifest| manifest.info.title)
+            .or_else(|| downloader_for(&url).info(&url).ok().map(|info| info.title)),
+    }
+    .filter(|title| !title.trim().is_empty())
+}
+
 fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Manifest)> {
     let meta = path.metadata()?;
     let stamp = meta

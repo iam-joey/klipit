@@ -1,11 +1,17 @@
-//! The job runner: runs one video at a time, reports how it is going, can be stopped, and carries on after the app has been
-//! closed and opened again.
+//! The job runner: makes the clips of a few videos at once without doing the same kind of work twice at a time, reports how
+//! each is going, can stop any of them, and carries on after the app has been closed and opened again.
 //!
 //! Everything the app does that takes time is a job: finding the clips of a video (all nine phases), giving every clip a new
 //! look, showing more clips, setting a gaming video's camera, and exporting the ticked clips. A job is written to the library
 //! when it is asked for and again when it ends, so one that was running when the app was closed is run again on the next
-//! start, and `make::run` carries on from the step it had got to (everything finished is kept). Jobs wait in a line and run
-//! on one thread, one at a time. The runner knows nothing of windows: it tells whoever started it with [`Event`]s.
+//! start, and `make::run` carries on from the step it had got to (everything finished is kept).
+//!
+//! There are two lines, each worked by its own thread, one job at a time. The *fetch* line gets a video and writes down what is
+//! said (the download and the transcript: network and speech, no model); the *make* line does the rest (picking, layouts,
+//! rendering, and every job on a video that is already there). A find goes through the fetch line and then joins the make
+//! line, so while one video is being made the next is already being fetched, and when the first is done the next goes straight
+//! to picking. Two downloads, two transcripts or two renders never run together. The runner knows nothing of windows: it tells
+//! whoever started it with [`Event`]s.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -23,6 +29,7 @@ use crate::export::size::Size;
 use crate::export::{Cancel, Mode};
 use crate::intake;
 use crate::library::{now, JobRow, JobState, Library, VideoState};
+use crate::machine;
 use crate::make;
 use crate::paths;
 use crate::picks::{self, LengthKind};
@@ -263,6 +270,9 @@ pub struct JobView {
     pub results_ready: bool,
     pub started_at: i64,
     pub finished_at: Option<i64>,
+    /// Set while the job waits for its turn in a line (a find that has been fetched waits for the make line with its first two
+    /// steps done).
+    pub waiting: Option<Waiting>,
 }
 
 impl JobView {
@@ -298,8 +308,18 @@ impl JobView {
             results_ready: kind != JobKind::Find,
             started_at,
             finished_at: None,
+            waiting: None,
         }
     }
+}
+
+/// Where a job that is waiting for its turn stands.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Waiting {
+    /// Counting the job being worked on as 1st: the first to wait is 2nd.
+    pub place: usize,
+    /// The job just ahead: its title, or its link while the title is not known.
+    pub behind: String,
 }
 
 /// What the runner tells whoever started it.
@@ -314,21 +334,112 @@ pub enum Event {
     Transcript { video_key: String, text: String },
     /// The camera picture of a gaming video is ready, or the box changed.
     Camera { video_key: String },
+    /// A phase (`make::PHASES`, counting from 1) of a job began or ended: for the stats, which time and measure it.
+    Phase { job_id: i64, number: usize, running: bool },
 }
 
 type Sink = Arc<dyn Fn(Event) + Send + Sync>;
 
-struct State {
+/// The three lines a find goes through, each worked by its own threads. A job on a video that is already there (a new look, more
+/// clips, the camera, an export) joins the last one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// The download and the transcript: network and speech, no model.
+    Fetch,
+    /// Picking the clips with the thinking model (Claude): a cloud wait, limited so that the person's usage is not burned fast.
+    Pick,
+    /// Everything after: the clips, layouts, captions, sounds and renders. The heavy work on this Mac.
+    Make,
+}
+
+/// At most this many videos pick their clips at once.
+const PICKS_AT_ONCE: usize = 2;
+/// A line that cannot take a job (full, or the setting changed) looks again this often.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+
+impl Stage {
+    const ALL: [Stage; 3] = [Stage::Fetch, Stage::Pick, Stage::Make];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Stage::Fetch => "fetch",
+            Stage::Pick => "pick",
+            Stage::Make => "make",
+        }
+    }
+
+    /// How many jobs the line works on at once. The make line follows the "Videos made at the same time" setting.
+    fn capacity(self) -> usize {
+        match self {
+            Stage::Fetch => 1,
+            Stage::Pick => PICKS_AT_ONCE,
+            Stage::Make => machine::videos_at_once(),
+        }
+    }
+
+    /// The line a find joins when this one is done with it.
+    fn next(self) -> Option<Stage> {
+        match self {
+            Stage::Fetch => Some(Stage::Pick),
+            Stage::Pick => Some(Stage::Make),
+            Stage::Make => None,
+        }
+    }
+
+    /// How many of the four steps a find has finished when it leaves this line.
+    fn steps_done(self) -> usize {
+        match self {
+            Stage::Fetch => 2,
+            Stage::Pick => 3,
+            Stage::Make => 4,
+        }
+    }
+
+    /// The last phase of `make::PHASES` (counting from 1) this line runs for a find; none for the last line.
+    fn stops_after(self) -> Option<usize> {
+        match self {
+            Stage::Fetch => Some(2),
+            Stage::Pick => Some(4),
+            Stage::Make => None,
+        }
+    }
+}
+
+/// One line: the jobs waiting, and the ones being worked on.
+#[derive(Default)]
+struct Lane {
     queue: VecDeque<i64>,
+    running: Vec<(i64, Cancel)>,
+}
+
+#[derive(Default)]
+struct State {
+    lanes: [Lane; 3],
+    /// Every job that has not ended, in any line.
     requests: HashMap<i64, Request>,
     views: HashMap<i64, JobView>,
-    running: Option<(i64, Cancel)>,
+    /// How long a find has been worked on in the lines it has left, for the time its whole making took.
+    worked: HashMap<i64, Duration>,
+    /// Whether picking really asked the model (the clips are then made afresh), for a find that has left the pick line.
+    picked_now: HashMap<i64, bool>,
 }
+
+impl State {
+    fn lane(&mut self, stage: Stage) -> &mut Lane {
+        &mut self.lanes[stage as usize]
+    }
+}
+
+/// What the tests run in place of the real work of a job: see [`Runner::start_with`].
+#[cfg(test)]
+type Fake = Arc<dyn Fn(i64, &Request, Stage, &Cancel) -> Result<()> + Send + Sync>;
 
 struct Shared {
     state: Mutex<State>,
     wake: Condvar,
     sink: Sink,
+    #[cfg(test)]
+    fake: Option<Fake>,
 }
 
 /// A handle on the runner. Clones share it.
@@ -342,15 +453,22 @@ fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
 impl Runner {
     /// Starts the runner and puts back in the line every job that was waiting or running when the app was last closed.
     pub fn start(sink: impl Fn(Event) + Send + Sync + 'static) -> Result<Self> {
+        Self::start_shared(Arc::new(sink), #[cfg(test)] None)
+    }
+
+    /// Starts a runner whose jobs run `fake` instead of the real work (the tests of the lines).
+    #[cfg(test)]
+    fn start_with(sink: impl Fn(Event) + Send + Sync + 'static, fake: Fake) -> Result<Self> {
+        Self::start_shared(Arc::new(sink), Some(fake))
+    }
+
+    fn start_shared(sink: Sink, #[cfg(test)] fake: Option<Fake>) -> Result<Self> {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State {
-                queue: VecDeque::new(),
-                requests: HashMap::new(),
-                views: HashMap::new(),
-                running: None,
-            }),
+            state: Mutex::new(State::default()),
             wake: Condvar::new(),
-            sink: Arc::new(sink),
+            sink,
+            #[cfg(test)]
+            fake,
         });
         let runner = Runner(shared);
         let library = Library::open()?;
@@ -363,7 +481,6 @@ impl Runner {
                         "job picked up again from the last run"
                     );
                     library.set_job(row.id, JobState::Queued, None, None)?;
-                    let mut state = runner.lock();
                     let mut view = JobView::new(
                         row.id,
                         request.kind(),
@@ -377,10 +494,10 @@ impl Runner {
                         .video_key
                         .as_deref()
                         .and_then(|key| library.video(key).ok().flatten())
-                        .map(|video| video.title);
-                    state.views.insert(row.id, view);
-                    state.requests.insert(row.id, request);
-                    state.queue.push_back(row.id);
+                        .map(|video| video.title)
+                        .or_else(|| placeholder_title(&request));
+                    // A find starts again from the first line: the phases it had finished are found done there, in no time.
+                    runner.enqueue(row.id, request, view);
                 }
                 Err(error) => library.set_job(
                     row.id,
@@ -396,10 +513,21 @@ impl Runner {
                 )?,
             }
         }
-        let worker = runner.clone();
-        std::thread::Builder::new()
-            .name("job-runner".into())
-            .spawn(move || worker.work())?;
+        runner.refresh_line();
+        // A thread for every place in a line; a line with fewer places for the moment leaves the others waiting.
+        for stage in Stage::ALL {
+            let places = match stage {
+                Stage::Fetch => 1,
+                Stage::Pick => PICKS_AT_ONCE,
+                Stage::Make => machine::MOST_AT_ONCE,
+            };
+            for place in 1..=places {
+                let worker = runner.clone();
+                std::thread::Builder::new()
+                    .name(format!("job-{}-{place}", stage.name()))
+                    .spawn(move || worker.work(stage))?;
+            }
+        }
         Ok(runner)
     }
 
@@ -414,7 +542,19 @@ impl Runner {
         (self.0.sink)(event);
     }
 
-    /// Asks for a job. It runs when the ones before it are done; the view says where it stands.
+    /// Puts a job at the end of its first line: a find starts by being fetched, every other job is made.
+    fn enqueue(&self, id: i64, request: Request, view: JobView) {
+        let mut state = self.lock();
+        let stage = match request {
+            Request::Find(_) => Stage::Fetch,
+            _ => Stage::Make,
+        };
+        state.lane(stage).queue.push_back(id);
+        state.views.insert(id, view);
+        state.requests.insert(id, request);
+    }
+
+    /// Asks for a job. It runs when its turn comes in each line it goes through; the view says where it stands.
     pub fn submit(&self, request: Request) -> Result<JobView> {
         let library = Library::open()?;
         self.check(&request, &library)?;
@@ -428,20 +568,104 @@ impl Runner {
         view.title = video
             .as_deref()
             .and_then(|key| library.video(key).ok().flatten())
-            .map(|video| video.title);
+            .map(|video| video.title)
+            .or_else(|| placeholder_title(&request));
         tracing::info!(id, video, request = request.for_log(), "job queued");
-        {
-            let mut state = self.lock();
-            state.views.insert(id, view.clone());
-            state.requests.insert(id, request);
-            state.queue.push_back(id);
-        }
+        self.enqueue(id, request.clone(), view);
         self.0.wake.notify_all();
+        self.refresh_line();
+        let view = self.lock().views.get(&id).cloned().expect("just added");
         self.send(Event::Job { job: view.clone() });
+        // A link that has to wait shows its title as soon as the site says it, not only once its turn comes.
+        if let (Request::Find(options), Some(_)) = (&request, &view.waiting) {
+            self.peek_title(id, options.input.trim().to_string());
+        }
         Ok(view)
     }
 
-    /// Refuses what cannot be done before it takes a place in the line.
+    /// Looks up a waiting link's title in the background and puts it on the job's view, unless the job has found it by itself.
+    fn peek_title(&self, id: i64, input: String) {
+        if !input.contains("://") {
+            return;
+        }
+        let runner = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("peek-title".into())
+            .spawn(move || {
+                let Some(title) = intake::peek_title(&input) else {
+                    return;
+                };
+                let view = {
+                    let mut state = runner.lock();
+                    state.views.get_mut(&id).and_then(|view| {
+                        (view.title.as_deref() == Some(input.as_str()) && !view.state.is_finished())
+                            .then(|| {
+                                view.title = Some(title);
+                                view.clone()
+                            })
+                    })
+                };
+                if let Some(view) = view {
+                    runner.send(Event::Job { job: view });
+                    runner.refresh_line();
+                }
+            });
+    }
+
+    /// Works out where every waiting job stands in its line, and tells the window about those that moved. A job waits when every
+    /// place in its line is taken: it starts when the job `capacity` places ahead of it is done.
+    fn refresh_line(&self) {
+        let capacity = Stage::ALL.map(Stage::capacity);
+        let changed: Vec<JobView> = {
+            let mut state = self.lock();
+            let mut waiting: HashMap<i64, Waiting> = HashMap::new();
+            for stage in Stage::ALL {
+                let lane = &state.lanes[stage as usize];
+                let ahead: Vec<i64> = lane
+                    .running
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .chain(lane.queue.iter().copied())
+                    .collect();
+                for index in capacity[stage as usize]..ahead.len() {
+                    let behind = state
+                        .views
+                        .get(&ahead[index - capacity[stage as usize]])
+                        .and_then(|view| view.title.clone())
+                        .unwrap_or_else(|| "another video".into());
+                    waiting.insert(
+                        ahead[index],
+                        Waiting {
+                            place: index + 1,
+                            behind,
+                        },
+                    );
+                }
+            }
+            let queued: Vec<i64> = state
+                .lanes
+                .iter()
+                .flat_map(|lane| lane.queue.iter().copied())
+                .collect();
+            let mut changed = Vec::new();
+            for id in queued {
+                let now = waiting.remove(&id);
+                if let Some(view) = state.views.get_mut(&id) {
+                    if view.waiting != now {
+                        view.waiting = now;
+                        changed.push(view.clone());
+                    }
+                }
+            }
+            changed
+        };
+        for job in changed {
+            self.send(Event::Job { job });
+        }
+    }
+
+    /// Refuses what cannot be done before it takes a place in the line. Two jobs never work on one video together: a video that
+    /// is being fetched, picked or made is refused (whatever the job) until that is over.
     fn check(&self, request: &Request, library: &Library) -> Result<()> {
         if let Request::Find(options) = request {
             if options.input.trim().is_empty() {
@@ -452,22 +676,11 @@ impl Runner {
             }
         }
         let state = self.lock();
-        let waiting = state
-            .queue
-            .iter()
-            .copied()
-            .chain(state.running.as_ref().map(|(id, _)| *id));
-        for id in waiting {
-            let same = match (state.requests.get(&id), request) {
-                (Some(Request::Find(had)), Request::Find(asked)) => {
-                    had.input.trim() == asked.input.trim()
-                }
-                (Some(had), asked) => {
-                    matches!((had.video(), asked.video()), (Some(had), Some(asked)) if had == asked)
-                }
-                _ => false,
-            };
-            if same {
+        let asked = source_of(request, library);
+        for had in state.requests.values() {
+            let same_key = matches!((had.video(), request.video()), (Some(had), Some(asked)) if had == asked);
+            let same_source = asked.is_some() && source_of(had, library) == asked;
+            if same_key || same_source {
                 return Err(bad(
                     "That video is already being worked on.",
                     "Wait for it to finish, or stop it first.",
@@ -485,28 +698,40 @@ impl Runner {
         Ok(())
     }
 
-    /// Stops a job: one waiting is taken out of the line, one running is stopped at the next safe moment.
+    /// Stops a job, in whichever line it is: one waiting is taken out of the line, one being worked on is stopped at the next
+    /// safe moment.
     pub fn cancel(&self, id: i64) -> bool {
         tracing::info!(id, "job stop asked for");
         let waiting = {
             let mut state = self.lock();
-            if let Some((running, cancel)) = &state.running {
-                if *running == id {
-                    cancel.cancel();
-                    return true;
-                }
+            if let Some((_, cancel)) = state
+                .lanes
+                .iter()
+                .flat_map(|lane| lane.running.iter())
+                .find(|(running, _)| *running == id)
+            {
+                cancel.cancel();
+                return true;
             }
-            let before = state.queue.len();
-            state.queue.retain(|queued| *queued != id);
-            state.queue.len() != before
+            let removed = state.lanes.iter_mut().any(|lane| {
+                let before = lane.queue.len();
+                lane.queue.retain(|queued| *queued != id);
+                lane.queue.len() != before
+            });
+            removed.then(|| state.requests.get(&id).cloned()).flatten()
         };
-        if waiting {
-            if let Ok(library) = Library::open() {
-                let _ = library.set_job(id, JobState::Cancelled, None, None);
-            }
-            self.finish_view(id, |view| view.state = JobState::Cancelled);
-        }
-        waiting
+        let Some(request) = waiting else {
+            return false;
+        };
+        self.finish(
+            id,
+            &request,
+            Err(Problem::cancelled().into()),
+            None,
+            Instant::now(),
+        );
+        self.refresh_line();
+        true
     }
 
     fn finish_view(&self, id: i64, change: impl FnOnce(&mut JobView)) {
@@ -516,21 +741,38 @@ impl Runner {
                 return;
             };
             change(view);
+            view.waiting = None;
             view.finished_at = Some(now());
             view.clone()
         };
         self.send(Event::Job { job: view });
     }
 
-    /// The job running now, or else the next in the line.
+    /// The job being worked on now (the last line first), or else the next waiting in a line.
     pub fn current(&self) -> Option<JobView> {
         let state = self.lock();
-        let id = state
-            .running
-            .as_ref()
-            .map(|(id, _)| *id)
-            .or_else(|| state.queue.front().copied())?;
+        let id = [Stage::Make, Stage::Pick, Stage::Fetch]
+            .iter()
+            .find_map(|stage| state.lanes[*stage as usize].running.first().map(|(id, _)| *id))
+            .or_else(|| {
+                [Stage::Make, Stage::Pick, Stage::Fetch]
+                    .iter()
+                    .find_map(|stage| state.lanes[*stage as usize].queue.front().copied())
+            })?;
         state.views.get(&id).cloned()
+    }
+
+    /// Every job that has not ended (being worked on or waiting), oldest first.
+    pub fn line(&self) -> Vec<JobView> {
+        let state = self.lock();
+        let mut views: Vec<JobView> = state
+            .views
+            .values()
+            .filter(|view| !view.state.is_finished())
+            .cloned()
+            .collect();
+        views.sort_by_key(|view| view.id);
+        views
     }
 
     /// One job by its number: the one in memory, else what the library remembers of it.
@@ -566,34 +808,55 @@ impl Runner {
         results::open(key, self.job_for(key))
     }
 
-    fn work(&self) {
+    /// One place in one line: takes the next job when the line has a place free, works on it, and looks again. A find leaves the
+    /// fetch and pick lines for the next one; every other job ends in the make line.
+    fn work(&self, stage: Stage) {
         loop {
-            let (id, request, cancel) = {
+            let capacity = stage.capacity();
+            let taken = {
                 let mut state = self.lock();
-                let id = loop {
-                    if let Some(id) = state.queue.pop_front() {
-                        break id;
-                    }
-                    state = self
-                        .0
-                        .wake
-                        .wait(state)
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let lane = state.lane(stage);
+                let id = if lane.running.len() < capacity {
+                    lane.queue.pop_front()
+                } else {
+                    None
                 };
-                let cancel = Cancel::default();
-                state.running = Some((id, cancel.clone()));
-                (id, state.requests.get(&id).cloned(), cancel)
+                match id {
+                    Some(id) => {
+                        let cancel = Cancel::default();
+                        state.lane(stage).running.push((id, cancel.clone()));
+                        Some((id, state.requests.get(&id).cloned(), cancel))
+                    }
+                    None => {
+                        drop(
+                            self.0
+                                .wake
+                                .wait_timeout(state, LOOK_AGAIN)
+                                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                        );
+                        None
+                    }
+                }
             };
+            let Some((id, request, cancel)) = taken else {
+                continue;
+            };
+            self.refresh_line();
             if let Some(request) = request {
-                self.run_job(id, &request, &cancel);
+                self.run_job(id, &request, &cancel, stage);
             }
-            let mut state = self.lock();
-            state.running = None;
-            state.requests.remove(&id);
+            self.lock()
+                .lane(stage)
+                .running
+                .retain(|(running, _)| *running != id);
+            // A place is free: the jobs waiting for it, here and in the line behind, move up.
+            self.0.wake.notify_all();
+            self.refresh_line();
         }
     }
 
-    fn run_job(&self, id: i64, request: &Request, cancel: &Cancel) {
+    /// Runs a job in a line. A find runs only the phases of that line and goes on to the next line when they are done.
+    fn run_job(&self, id: i64, request: &Request, cancel: &Cancel, stage: Stage) {
         // Every line logged while the job runs carries its number, and its video once that is known.
         let _span = tracing::info_span!(
             "job",
@@ -602,8 +865,11 @@ impl Runner {
             video = request.video()
         )
         .entered();
-        let began = Instant::now();
-        tracing::info!(request = request.for_log(), "job started");
+        let earlier = self.lock().worked.get(&id).copied().unwrap_or_default();
+        let began = Instant::now()
+            .checked_sub(earlier)
+            .unwrap_or_else(Instant::now);
+        tracing::info!(request = request.for_log(), line = stage.name(), "job started");
         let library = match Library::open() {
             Ok(library) => library,
             Err(error) => return self.finish(id, request, Err(error), None, began),
@@ -621,12 +887,75 @@ impl Runner {
                 )
             });
             view.state = JobState::Running;
+            view.waiting = None;
             view.clone()
         };
-        let mut tracker = Tracker::new(self.clone(), view, request.kind() == JobKind::Find);
+        let find = request.kind() == JobKind::Find;
+        let mut tracker = Tracker::new(self.clone(), view, find);
+        if find && stage != Stage::Fetch {
+            // The steps the earlier lines did are done and stay as they are.
+            tracker.resume_at(match stage {
+                Stage::Pick => 2,
+                _ => 3,
+            });
+        }
         tracker.send(true);
-        let result = self.execute(request, cancel, &mut tracker);
+        #[cfg(test)]
+        let result = match &self.0.fake {
+            Some(fake) => fake(id, request, stage, cancel),
+            None => self.execute(request, cancel, &mut tracker, stage),
+        };
+        #[cfg(not(test))]
+        let result = self.execute(request, cancel, &mut tracker, stage);
+        let result = match result {
+            Ok(()) if cancel.is_cancelled() => Err(Problem::cancelled().into()),
+            other => other,
+        };
+        if find && result.is_ok() && stage.next().is_some() {
+            if let Err(tracker) = self.hand_on(id, tracker, cancel, began, stage) {
+                self.finish(
+                    id,
+                    request,
+                    Err(Problem::cancelled().into()),
+                    Some(tracker),
+                    began,
+                );
+            }
+            return;
+        }
         self.finish(id, request, result, Some(tracker), began);
+    }
+
+    /// A find is done with a line: it takes its place at the end of the next one. Gives the tracker back when the job was stopped
+    /// just now and must end instead.
+    fn hand_on(
+        &self,
+        id: i64,
+        mut tracker: Tracker,
+        cancel: &Cancel,
+        began: Instant,
+        from: Stage,
+    ) -> std::result::Result<(), Tracker> {
+        tracker.done_before(from.steps_done());
+        tracker.send(true);
+        let next = from.next().expect("a line follows");
+        {
+            let mut state = self.lock();
+            if cancel.is_cancelled() {
+                return Err(tracker);
+            }
+            // In one go, so that a stop asked for now finds the job in a line or being worked on.
+            state.lane(from).running.retain(|(running, _)| *running != id);
+            state.worked.insert(id, began.elapsed());
+            if let Some(now) = tracker.picked_now.take() {
+                state.picked_now.insert(id, now);
+            }
+            state.lane(next).queue.push_back(id);
+        }
+        tracing::info!(line = next.name(), "done here; waiting for the next line");
+        self.0.wake.notify_all();
+        self.refresh_line();
+        Ok(())
     }
 
     fn finish(
@@ -641,6 +970,12 @@ impl Runner {
         let key = tracker
             .as_ref()
             .and_then(|tracker| tracker.view.video_key.clone())
+            .or_else(|| {
+                self.lock()
+                    .views
+                    .get(&id)
+                    .and_then(|view| view.video_key.clone())
+            })
             .or_else(|| request.video().map(str::to_string));
         let problem = result.err().map(|error| Problem::of(&error));
         let state = match &problem {
@@ -685,6 +1020,12 @@ impl Runner {
         if let Some(library) = &library {
             let _ = library.set_job(id, state, key.as_deref(), problem.as_ref());
         }
+        {
+            let mut state = self.lock();
+            state.requests.remove(&id);
+            state.worked.remove(&id);
+            state.picked_now.remove(&id);
+        }
         self.finish_view(id, |view| {
             view.state = state;
             view.problem = problem.clone();
@@ -700,10 +1041,16 @@ impl Runner {
         });
     }
 
-    fn execute(&self, request: &Request, cancel: &Cancel, tracker: &mut Tracker) -> Result<()> {
+    fn execute(
+        &self,
+        request: &Request,
+        cancel: &Cancel,
+        tracker: &mut Tracker,
+        stage: Stage,
+    ) -> Result<()> {
         let home = paths::home();
         match request {
-            Request::Find(options) => self.find(options, cancel, tracker),
+            Request::Find(options) => self.find(options, cancel, tracker, stage),
             Request::Restyle { video, change } => {
                 let folder = results::folder_of(video);
                 let layout = adjust::restyle(&folder, &home, change)?;
@@ -750,8 +1097,14 @@ impl Runner {
         }
     }
 
-    /// Finds the clips of a video: every phase, from the link to the previews.
-    fn find(&self, options: &FindOptions, cancel: &Cancel, tracker: &mut Tracker) -> Result<()> {
+    /// Finds the clips of a video: the phases of one line (all of them in the last), from the link to the previews.
+    fn find(
+        &self,
+        options: &FindOptions,
+        cancel: &Cancel,
+        tracker: &mut Tracker,
+        stage: Stage,
+    ) -> Result<()> {
         let count = match options.count.as_str() {
             "auto" | "all" | "" => None,
             number => Some(number.parse::<usize>().map_err(|_| {
@@ -780,27 +1133,41 @@ impl Runner {
             to: options.to,
             ..Default::default()
         };
-        tracker.on_video = Some(Box::new({
-            let options = options.clone();
-            move |folder| {
-                // A video found again with other choices starts its clips afresh: the ones of the last time are not its clips now.
-                if adjust::remembered_find::<FindOptions>(folder)
-                    .is_some_and(|before| picks_differ(&before, &options))
-                {
-                    adjust::drop_clips_except(folder, &[]);
-                    if let Some(key) = folder.file_name().and_then(|name| name.to_str()) {
-                        let _ = Library::open().and_then(|library| library.forget_clips(key));
+        // The last line takes the saved picks as they are (the pick line made them), and is the one that touches the clips: the
+        // earlier lines only write what the video itself needs.
+        let part = Part {
+            stop_after: stage.stops_after(),
+            picked: (stage == Stage::Make)
+                .then(|| self.lock().picked_now.remove(&tracker.view.id).unwrap_or(false)),
+        };
+        if stage == Stage::Make {
+            tracker.on_video = Some(Box::new({
+                let options = options.clone();
+                move |folder| {
+                    // A video found again with other choices starts its clips afresh: the ones of the last time are not its clips now.
+                    if adjust::remembered_find::<FindOptions>(folder)
+                        .is_some_and(|before| picks_differ(&before, &options))
+                    {
+                        adjust::drop_clips_except(folder, &[]);
+                        if let Some(key) = folder.file_name().and_then(|name| name.to_str()) {
+                            let _ = Library::open().and_then(|library| library.forget_clips(key));
+                        }
                     }
+                    let _ = adjust::remember_find(folder, &options);
                 }
-                let _ = adjust::remember_find(folder, &options);
-            }
-        }));
+            }));
+        }
         self.run_make(
             &options.input,
-            pick,
-            Some(&options.content_type),
+            if stage == Stage::Make {
+                picks::Options::default()
+            } else {
+                pick
+            },
+            (stage != Stage::Make).then_some(options.content_type.as_str()),
             &Look::of(options),
             &[],
+            part,
             cancel,
             tracker,
         )
@@ -829,11 +1196,13 @@ impl Runner {
             None,
             look,
             only,
+            Part::default(),
             cancel,
             tracker,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_make(
         &self,
         input: &str,
@@ -841,10 +1210,13 @@ impl Runner {
         content_type: Option<&str>,
         look: &Look,
         only: &[String],
+        part: Part,
         cancel: &Cancel,
         tracker: &mut Tracker,
     ) -> Result<()> {
         let options = make::Options {
+            stop_after: part.stop_after,
+            picked: part.picked,
             pick,
             content_type,
             layout: look.layout.as_deref(),
@@ -903,6 +1275,44 @@ impl Runner {
         )?;
         Ok(())
     }
+}
+
+/// Which of the phases a run covers: where it stops, and whether the picks are already made (see `make::Options`).
+#[derive(Default)]
+struct Part {
+    stop_after: Option<usize>,
+    picked: Option<bool>,
+}
+
+/// What a request is about, as a link or a full path: a find's own, and the origin of the video of every other job.
+fn source_of(request: &Request, library: &Library) -> Option<String> {
+    match request {
+        Request::Find(options) => Some(match intake::parse_source(&options.input) {
+            Ok(intake::Source::Link(url)) => url,
+            Ok(intake::Source::File(path)) => path.display().to_string(),
+            Err(_) => options.input.trim().to_string(),
+        }),
+        other => other
+            .video()
+            .and_then(|key| library.video(key).ok().flatten())
+            .map(|video| video.origin),
+    }
+}
+
+/// What a find is called until its title is known: the link, or the file's name.
+fn placeholder_title(request: &Request) -> Option<String> {
+    let Request::Find(options) = request else {
+        return None;
+    };
+    let input = options.input.trim();
+    if input.contains("://") {
+        return Some(input.to_string());
+    }
+    Some(
+        std::path::Path::new(input)
+            .file_stem()
+            .map_or_else(|| input.to_string(), |stem| stem.to_string_lossy().into_owned()),
+    )
 }
 
 /// Whether two finds ask the model for different picks (anything else about them only changes the look).
@@ -988,8 +1398,12 @@ struct Tracker {
     runner: Runner,
     view: JobView,
     folder: Option<PathBuf>,
-    /// Only a find shows the steps before the rendering one; the other jobs start with them done.
-    quiet_early: bool,
+    find: bool,
+    /// The steps before this one are not drawn: a find shows all four in the fetch line, and carries on from where the earlier lines
+    /// left it in the later ones; the other jobs start with the first three done.
+    quiet_steps: usize,
+    /// Set once picking has ended: whether it asked the model (the clips are then made afresh).
+    picked_now: Option<bool>,
     /// Where in the rendering step the export falls: from this fraction, this much of it.
     export_span: (f64, f64),
     /// Set for the export of finished files: the size they are made at.
@@ -1019,7 +1433,9 @@ impl Tracker {
             runner,
             view,
             folder: None,
-            quiet_early: !find,
+            find,
+            quiet_steps: if find { 0 } else { 3 },
+            picked_now: None,
             export_span: (BEFORE_EXPORT, 1.0 - BEFORE_EXPORT),
             final_size: None,
             fetch_span: None,
@@ -1048,6 +1464,23 @@ impl Tracker {
         let view = self.view.clone();
         self.runner.lock().views.insert(view.id, view.clone());
         self.runner.send(Event::Job { job: view });
+    }
+
+    /// A find carries on from step `at`: the ones before it were done by an earlier line and are not drawn again.
+    fn resume_at(&mut self, at: usize) {
+        self.quiet_steps = at;
+        self.begin_step(at);
+    }
+
+    /// Marks the steps before `at` done, and leaves the rest as they are.
+    fn done_before(&mut self, at: usize) {
+        for step in self.view.steps.iter_mut().take(at) {
+            step.state = StepState::Done;
+            step.fraction = Some(1.0);
+            step.minutes_left = None;
+            step.note = None;
+        }
+        self.view.note = None;
     }
 
     /// Makes step `at` the one being worked on and the ones before it done.
@@ -1169,13 +1602,13 @@ impl Tracker {
     fn on_make(&mut self, event: &make::Event) {
         match event {
             make::Event::Starting { number } => {
-                let at = match number {
-                    1 => 0,
-                    2 => 1,
-                    3 | 4 => 2,
-                    _ => 3,
-                };
-                if !(self.quiet_early && at < 3) {
+                self.runner.send(Event::Phase {
+                    job_id: self.view.id,
+                    number: *number,
+                    running: true,
+                });
+                let at = step_of(*number);
+                if at >= self.quiet_steps {
                     self.begin_step(at);
                     self.note(match number {
                         1 => "Getting the video",
@@ -1199,7 +1632,7 @@ impl Tracker {
                 // steps before it are only shown by a find (the other jobs start with them done).
                 if *number >= 5 {
                     self.set_fraction(before_export(*number, *fraction));
-                } else if !self.quiet_early {
+                } else if step_of(*number) >= self.quiet_steps {
                     if *number == 2 && self.cloud_speech {
                         self.cloud_transcript_progress(*fraction);
                     } else {
@@ -1226,7 +1659,7 @@ impl Tracker {
                         info.channel.as_deref(),
                         (info.duration, info.width, info.height),
                     );
-                    if !self.quiet_early {
+                    if self.find {
                         let _ = library.set_video_state(&info.key, VideoState::Working, None);
                     }
                     let _ = library.set_job(self.view.id, JobState::Running, Some(&info.key), None);
@@ -1238,7 +1671,8 @@ impl Tracker {
             }
             make::Event::Transcribing { cloud } => self.cloud_speech = *cloud,
             make::Event::Transcript(transcript) => {
-                if let (Some(key), false) = (self.view.video_key.clone(), self.quiet_early) {
+                // Only the fetch line writes it down, and it is shown once.
+                if let (Some(key), true) = (self.view.video_key.clone(), self.find && self.quiet_steps <= 1) {
                     send_transcript(&self.runner, &key, transcript);
                 }
             }
@@ -1247,7 +1681,15 @@ impl Tracker {
                     let _ = library.set_content_type(key, content_type);
                 }
             }
-            make::Event::Finished { number, .. } => {
+            make::Event::Finished { number, reused, .. } => {
+                self.runner.send(Event::Phase {
+                    job_id: self.view.id,
+                    number: *number,
+                    running: false,
+                });
+                if *number == 4 {
+                    self.picked_now = Some(!reused);
+                }
                 // A phase that had little or nothing to do still leaves the bar at its end.
                 if (5..=8).contains(number) {
                     self.set_fraction(before_export(*number, 1.0));
@@ -1361,6 +1803,16 @@ impl Tracker {
                 self.send(true);
             }
         }
+    }
+}
+
+/// The step (counting from 0) that phase `number` (from 1) of `make::PHASES` belongs to.
+fn step_of(number: usize) -> usize {
+    match number {
+        1 => 0,
+        2 => 1,
+        3 | 4 => 2,
+        _ => 3,
     }
 }
 
@@ -2145,5 +2597,424 @@ mod tests {
             assert_steady(&rendering, "the clips");
             assert!(*rendering.last().unwrap() > 0.95, "{rendering:?}");
         });
+    }
+
+    // ---- The lines: fetch (1), pick (2) and make (the setting), with a fake in place of the work.
+
+    use crate::machine::VideosAtOnce;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// What a fake job did: its number, the line, when it began and ended (milliseconds since the test began).
+    type Log = Arc<Mutex<Vec<(i64, Stage, u128, u128)>>>;
+
+    fn at_once(setting: VideosAtOnce) {
+        crate::settings::save(&crate::settings::Settings {
+            videos_at_once: setting,
+            ..Default::default()
+        })
+        .unwrap();
+    }
+
+    /// Runners whose jobs take `lasts` in each line, and record when.
+    fn timed(lasts: [u64; 3]) -> (Runner, Log, Arc<Mutex<Vec<Event>>>) {
+        let (seen, sink) = collect();
+        let log: Log = Arc::default();
+        let began = Instant::now();
+        let record = log.clone();
+        let runner = Runner::start_with(
+            sink,
+            Arc::new(move |id, _, stage, cancel| {
+                let start = began.elapsed().as_millis();
+                let end_at = Instant::now() + Duration::from_millis(lasts[stage as usize]);
+                while Instant::now() < end_at {
+                    cancel.check()?;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                record
+                    .lock()
+                    .unwrap()
+                    .push((id, stage, start, began.elapsed().as_millis()));
+                Ok(())
+            }),
+        )
+        .unwrap();
+        (runner, log, seen)
+    }
+
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        for _ in 0..600 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    fn ended(runner: &Runner, id: i64) -> bool {
+        runner.job(id).is_some_and(|view| view.state.is_finished())
+    }
+
+    /// The most jobs that were in one line at once.
+    fn most_together(log: &Log, stage: Stage) -> usize {
+        let log = log.lock().unwrap();
+        let spans: Vec<(u128, u128)> = log
+            .iter()
+            .filter(|entry| entry.1 == stage)
+            .map(|entry| (entry.2, entry.3))
+            .collect();
+        spans
+            .iter()
+            .map(|(start, _)| spans.iter().filter(|(s, e)| s <= start && start < e).count())
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn span_of(log: &Log, id: i64, stage: Stage) -> (u128, u128) {
+        let log = log.lock().unwrap();
+        let entry = log
+            .iter()
+            .find(|entry| entry.0 == id && entry.1 == stage)
+            .expect("the job ran in that line");
+        (entry.2, entry.3)
+    }
+
+    #[test]
+    fn the_next_video_is_fetched_and_picked_while_the_one_before_is_made_and_goes_straight_on_when_it_is_done() {
+        with_home("runner-overlap", || {
+            at_once(VideosAtOnce::One);
+            let (runner, log, _) = timed([100, 100, 500]);
+            let first = runner.submit(find("https://a.example/1")).unwrap().id;
+            let second = runner.submit(find("https://a.example/2")).unwrap().id;
+            wait_until("both to end", || ended(&runner, first) && ended(&runner, second));
+            for id in [first, second] {
+                assert_eq!(runner.job(id).unwrap().state, JobState::Done);
+            }
+            let (first_made_from, first_made_to) = span_of(&log, first, Stage::Make);
+            let (_, second_fetched_to) = span_of(&log, second, Stage::Fetch);
+            let (_, second_picked_to) = span_of(&log, second, Stage::Pick);
+            let (second_made_from, _) = span_of(&log, second, Stage::Make);
+            // The second was fetched and picked while the first was being made...
+            assert!(second_fetched_to <= first_made_to, "{:?}", log.lock().unwrap());
+            assert!(second_picked_to <= first_made_to + 20, "{:?}", log.lock().unwrap());
+            assert!(second_fetched_to > first_made_from || second_picked_to > first_made_from);
+            // ...and its making begins when the first one's ends, not before and not much after.
+            assert!(second_made_from >= first_made_to, "{:?}", log.lock().unwrap());
+            assert!(second_made_from < first_made_to + 150, "{:?}", log.lock().unwrap());
+            assert_eq!(most_together(&log, Stage::Make), 1);
+        });
+    }
+
+    #[test]
+    fn at_most_one_fetch_two_picks_and_the_chosen_number_of_makes_run_together() {
+        with_home("runner-caps", || {
+            at_once(VideosAtOnce::Two);
+            let (runner, log, _) = timed([120, 200, 300]);
+            let ids: Vec<i64> = (1..=5)
+                .map(|n| runner.submit(find(&format!("https://a.example/{n}"))).unwrap().id)
+                .collect();
+            wait_until("all to end", || ids.iter().all(|id| ended(&runner, *id)));
+            assert_eq!(most_together(&log, Stage::Fetch), 1);
+            assert_eq!(most_together(&log, Stage::Pick), 2);
+            assert_eq!(most_together(&log, Stage::Make), 2, "two at once was chosen");
+        });
+        with_home("runner-caps-one", || {
+            at_once(VideosAtOnce::One);
+            let (runner, log, _) = timed([20, 20, 150]);
+            let ids: Vec<i64> = (1..=3)
+                .map(|n| runner.submit(find(&format!("https://a.example/{n}"))).unwrap().id)
+                .collect();
+            wait_until("all to end", || ids.iter().all(|id| ended(&runner, *id)));
+            assert_eq!(most_together(&log, Stage::Make), 1);
+        });
+    }
+
+    #[test]
+    fn a_job_that_waits_says_where_in_line_and_behind_which_video_and_moves_up_when_one_is_taken_out() {
+        with_home("runner-waiting", || {
+            at_once(VideosAtOnce::One);
+            let gate = Arc::new(AtomicBool::new(false));
+            let held = gate.clone();
+            let (seen, sink) = collect();
+            let runner = Runner::start_with(
+                sink,
+                Arc::new(move |_, _, _, cancel| {
+                    while !held.load(Ordering::Relaxed) {
+                        cancel.check()?;
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(())
+                }),
+            )
+            .unwrap();
+            let a = runner.submit(find("https://a.example/1")).unwrap();
+            wait_until("the first to be fetched", || {
+                runner.job(a.id).is_some_and(|view| view.state == JobState::Running)
+            });
+            let b = runner.submit(find("https://a.example/2")).unwrap();
+            let c = runner.submit(find("https://a.example/3")).unwrap();
+            assert_eq!(b.state, JobState::Queued);
+            // The title is the link until it is known, and the job says whom it waits behind.
+            assert_eq!(b.title.as_deref(), Some("https://a.example/2"));
+            assert_eq!(
+                b.waiting,
+                Some(Waiting { place: 2, behind: "https://a.example/1".into() })
+            );
+            assert_eq!(
+                runner.job(c.id).unwrap().waiting,
+                Some(Waiting { place: 3, behind: "https://a.example/2".into() })
+            );
+            assert_eq!(runner.line().iter().map(|view| view.id).collect::<Vec<_>>(), [a.id, b.id, c.id]);
+            // Taking the one in the middle out of the line moves the last one up, and says so.
+            assert!(runner.cancel(b.id));
+            assert_eq!(runner.job(b.id).unwrap().state, JobState::Cancelled);
+            assert_eq!(
+                runner.job(c.id).unwrap().waiting,
+                Some(Waiting { place: 2, behind: "https://a.example/1".into() })
+            );
+            assert!(seen.lock().unwrap().iter().any(|event| matches!(event,
+                Event::Job { job } if job.id == c.id && job.waiting.as_ref().is_some_and(|w| w.place == 2))));
+            assert!(!runner.cancel(b.id), "it is out of the line already");
+            gate.store(true, Ordering::Relaxed);
+            wait_until("the rest to end", || ended(&runner, a.id) && ended(&runner, c.id));
+            assert_eq!(runner.job(c.id).unwrap().state, JobState::Done);
+            assert_eq!(runner.job(c.id).unwrap().waiting, None);
+            assert!(runner.line().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_video_that_waits_between_lines_shows_its_finished_steps_and_where_it_is_in_line() {
+        with_home("runner-between", || {
+            at_once(VideosAtOnce::One);
+            let gate = Arc::new(AtomicBool::new(false));
+            let held = gate.clone();
+            let (_, sink) = collect();
+            let runner = Runner::start_with(
+                sink,
+                Arc::new(move |_, _, stage, cancel| {
+                    // Only the make line is held.
+                    while stage == Stage::Make && !held.load(Ordering::Relaxed) {
+                        cancel.check()?;
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(())
+                }),
+            )
+            .unwrap();
+            let a = runner.submit(find("https://a.example/1")).unwrap();
+            let b = runner.submit(find("https://a.example/2")).unwrap();
+            wait_until("the second to wait for the make line", || {
+                runner
+                    .job(b.id)
+                    .is_some_and(|view| view.steps[2].state == StepState::Done && view.waiting.is_some())
+            });
+            let waiting = runner.job(b.id).unwrap();
+            assert_eq!(waiting.state, JobState::Running, "it has begun: only its last steps wait");
+            let states: Vec<StepState> = waiting.steps.iter().map(|step| step.state).collect();
+            assert_eq!(states, [StepState::Done, StepState::Done, StepState::Done, StepState::Waiting]);
+            assert_eq!(waiting.waiting.map(|w| w.place), Some(2));
+            // It can be taken out of the line there, with its steps done.
+            assert!(runner.cancel(b.id));
+            assert_eq!(runner.job(b.id).unwrap().state, JobState::Cancelled);
+            assert_eq!(Library::open().unwrap().job(b.id).unwrap().unwrap().state, JobState::Cancelled);
+            gate.store(true, Ordering::Relaxed);
+            wait_until("the first to end", || ended(&runner, a.id));
+            assert_eq!(runner.job(a.id).unwrap().state, JobState::Done);
+        });
+    }
+
+    #[test]
+    fn a_job_can_be_stopped_in_each_line() {
+        for held_line in [Stage::Fetch, Stage::Pick, Stage::Make] {
+            with_home(&format!("runner-stop-{}", held_line.name()), || {
+                at_once(VideosAtOnce::One);
+                let (_, sink) = collect();
+                let inside = Arc::new(AtomicBool::new(false));
+                let entered = inside.clone();
+                let runner = Runner::start_with(
+                    sink,
+                    Arc::new(move |_, _, stage, cancel| {
+                        // The line under test never lets go until it is stopped.
+                        while stage == held_line {
+                            entered.store(true, Ordering::Relaxed);
+                            cancel.check()?;
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Ok(())
+                    }),
+                )
+                .unwrap();
+                let job = runner.submit(find("https://a.example/1")).unwrap();
+                wait_until("it to be in the line", || inside.load(Ordering::Relaxed));
+                assert!(runner.cancel(job.id), "stopped in the {} line", held_line.name());
+                wait_until("it to end", || ended(&runner, job.id));
+                let view = runner.job(job.id).unwrap();
+                assert_eq!(view.state, JobState::Cancelled, "{}", held_line.name());
+                assert_eq!(view.problem.map(|p| p.code), Some(Code::Cancelled));
+                assert!(runner.line().is_empty());
+                // And a new job is taken after it: nothing is left stuck.
+                let again = runner.submit(find("https://a.example/1")).unwrap();
+                assert!(runner.cancel(again.id) || ended(&runner, again.id));
+            });
+        }
+    }
+
+    #[test]
+    fn after_a_restart_every_job_that_was_not_finished_goes_through_the_lines_again_in_order() {
+        with_home("runner-restart", || {
+            at_once(VideosAtOnce::One);
+            let library = Library::open().unwrap();
+            let add = |request: &Request, state: JobState| {
+                let id = library
+                    .add_job(request.kind().name(), request.video(), &serde_json::to_string(request).unwrap())
+                    .unwrap();
+                library.set_job(id, state, None, None).unwrap();
+                id
+            };
+            // One was being made when the app closed, one was waiting, one was already done, and a new look was asked for.
+            library.upsert_video("youtube-r", "https://a.example/r", "R", None, (60.0, 1920, 1080)).unwrap();
+            let making = add(&find("https://a.example/1"), JobState::Running);
+            let waiting = add(&find("https://a.example/2"), JobState::Queued);
+            let done = add(&find("https://a.example/3"), JobState::Done);
+            let restyle = add(
+                &Request::Restyle { video: "youtube-r".into(), change: Restyle::default() },
+                JobState::Queued,
+            );
+            drop(library);
+            // Starting the runner is the restart: it takes the jobs up again.
+            let (runner, log, _) = timed([30, 30, 60]);
+            wait_until("all to end", || [making, waiting, restyle].iter().all(|id| ended(&runner, *id)));
+            for id in [making, waiting, restyle] {
+                assert_eq!(runner.job(id).unwrap().state, JobState::Done, "{id}");
+                assert_eq!(Library::open().unwrap().job(id).unwrap().unwrap().state, JobState::Done);
+            }
+            assert_eq!(Library::open().unwrap().job(done).unwrap().unwrap().state, JobState::Done);
+            // The finds went through the fetch line, then picking, then making, in the order they were asked for; the new look only made.
+            assert!(span_of(&log, making, Stage::Fetch).0 < span_of(&log, waiting, Stage::Fetch).0);
+            assert!(span_of(&log, making, Stage::Make).0 < span_of(&log, waiting, Stage::Make).0);
+            assert!(log.lock().unwrap().iter().all(|entry| entry.0 != restyle || entry.1 == Stage::Make));
+            assert!(log.lock().unwrap().iter().all(|entry| entry.0 != done));
+            assert!(Library::open().unwrap().unfinished_jobs().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn two_jobs_never_work_on_one_video_whatever_the_line_they_are_in() {
+        with_home("runner-same-video", || {
+            at_once(VideosAtOnce::One);
+            let gate = Arc::new(AtomicBool::new(false));
+            let held = gate.clone();
+            let (_, sink) = collect();
+            let runner = Runner::start_with(
+                sink,
+                Arc::new(move |_, _, _, cancel| {
+                    while !held.load(Ordering::Relaxed) {
+                        cancel.check()?;
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(())
+                }),
+            )
+            .unwrap();
+            Library::open()
+                .unwrap()
+                .upsert_video("youtube-same", "https://a.example/same", "Same", None, (60.0, 1920, 1080))
+                .unwrap();
+            let first = runner.submit(find("https://a.example/same")).unwrap();
+            let refused = |result: Result<JobView>| Problem::of(&result.unwrap_err()).code == Code::BadInput;
+            // The same link again, and a job on the video that the link is.
+            assert!(refused(runner.submit(find(" https://a.example/same "))));
+            assert!(refused(runner.submit(Request::More { video: "youtube-same".into() })));
+            assert!(runner.cancel(first.id));
+            wait_until("it to end", || ended(&runner, first.id));
+            // Once it is over the video can be worked on again; and then the link is refused while that runs.
+            let more = runner.submit(Request::More { video: "youtube-same".into() }).unwrap();
+            assert!(refused(runner.submit(find("https://a.example/same"))));
+            assert!(refused(runner.submit(Request::More { video: "youtube-same".into() })));
+            gate.store(true, Ordering::Relaxed);
+            wait_until("it to end", || ended(&runner, more.id));
+        });
+    }
+
+    /// A real run of the lines on a clone of a home that has the tools and the speech model, with short local video files:
+    /// `QUEUE_HOME=<home> QUEUE_FILES="a.mp4,b.mp4,c.mp4" QUEUE_MODE=run|crash|resume cargo test -p clipkit-engine --lib
+    /// real_lines -- --ignored --nocapture --test-threads=1`. It prints when each job entered each step.
+    #[test]
+    #[ignore = "a real run: needs QUEUE_HOME and QUEUE_FILES, makes real calls to the thinking model"]
+    fn real_lines() {
+        let home = std::env::var("QUEUE_HOME").expect("QUEUE_HOME");
+        let files: Vec<String> = std::env::var("QUEUE_FILES")
+            .expect("QUEUE_FILES")
+            .split(',')
+            .map(str::to_string)
+            .collect();
+        let mode = std::env::var("QUEUE_MODE").unwrap_or_else(|_| "run".into());
+        std::env::set_var("CLIPKIT_HOME", &home);
+        let began = Instant::now();
+        let last: Arc<Mutex<HashMap<i64, String>>> = Arc::default();
+        let log: Arc<Mutex<Vec<(i64, f64, String)>>> = Arc::default();
+        let (seen, remember) = (last.clone(), log.clone());
+        let runner = Runner::start(move |event| {
+            let Event::Job { job } = event else { return };
+            let step = job
+                .steps
+                .iter()
+                .find(|step| step.state == StepState::Running)
+                .map_or("-", |step| step.label);
+            let said = match (&job.waiting, job.state) {
+                (Some(w), _) => format!("waiting, {} in line behind \"{}\", steps done: {}", w.place, w.behind.rsplit('/').next().unwrap_or(""), job.steps.iter().filter(|s| s.state == StepState::Done).count()),
+                (None, state) => format!("{} {step}", state.name()),
+            };
+            if seen.lock().unwrap().insert(job.id, said.clone()) != Some(said.clone()) {
+                let at = began.elapsed().as_secs_f64();
+                println!("[{at:7.1}s] job {} ({}): {said}", job.id, job.title.as_deref().unwrap_or("?").rsplit('/').next().unwrap_or("?"));
+                remember.lock().unwrap().push((job.id, at, said));
+            }
+        })
+        .unwrap();
+        println!("mode {mode}: {} job(s) taken up again from the last run", runner.line().len());
+        let mut ids = Vec::new();
+        if mode != "resume" {
+            for file in &files {
+                let mut request = find(file);
+                if let Request::Find(options) = &mut request {
+                    options.count = "3".into();
+                }
+                ids.push(runner.submit(request).unwrap().id);
+            }
+        } else {
+            ids = runner.line().iter().map(|view| view.id).collect();
+        }
+        if mode == "crash" {
+            // Close the app (without any goodbye) once the first video is being made and the next has been fetched.
+            wait_until_long("the first to be rendering and the second to wait", || {
+                let log = log.lock().unwrap();
+                log.iter().any(|(id, _, said)| *id == ids[0] && said.contains("Rendering"))
+                    && log.iter().any(|(id, _, said)| *id == ids[1] && said.starts_with("waiting") && said.contains("steps done: 3"))
+            });
+            println!("[{:7.1}s] the app is closed here, with jobs in every state", began.elapsed().as_secs_f64());
+            std::process::exit(0);
+        }
+        if mode == "run" && ids.len() > 2 {
+            // The third is still waiting: take it out of the line.
+            wait_until_long("the third to wait", || runner.job(ids[2]).is_some_and(|view| view.waiting.is_some()));
+            println!("[{:7.1}s] taking job {} out of the line: {}", began.elapsed().as_secs_f64(), ids[2], runner.cancel(ids[2]));
+        }
+        wait_until_long("all to end", || ids.iter().all(|id| ended(&runner, *id)));
+        for id in &ids {
+            let view = runner.job(*id).unwrap();
+            println!("job {id}: {:?}, {} clips ready, problem {:?}", view.state, view.clips_done, view.problem.map(|p| p.message));
+        }
+    }
+
+    fn wait_until_long(what: &str, mut done: impl FnMut() -> bool) {
+        for _ in 0..(60 * 40) {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        panic!("timed out waiting for {what}");
     }
 }

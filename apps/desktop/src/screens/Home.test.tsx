@@ -1,8 +1,10 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createMockBridge, type Scenario } from "../bridge/mock";
+import type { EngineEvent } from "../bridge/types";
 import { BridgeProvider } from "../context";
+import { jobView, steps } from "../test-jobs";
 import { Home } from "./Home";
 
 function home(scenario: Scenario = "home", bridge = createMockBridge(scenario, { fast: true, freeze: true })) {
@@ -129,10 +131,56 @@ describe("Home", () => {
     expect(onOpen).toHaveBeenCalledWith({ key: "youtube-speed", jobId: null });
   });
 
-  it("offers a way back to a video that is being made", async () => {
+  it("lists a video that is being made, with the step it is on, and opens it", async () => {
+    const user = userEvent.setup();
     const { onOpen } = home("waiting");
-    const button = await screen.findByRole("button", { name: "See progress" });
-    button.click();
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ key: "youtube-startup" }));
+    const row = await screen.findByRole("button", { name: /How to Build a Startup/ });
+    expect(row.textContent).toContain("Making · Transcript");
+    await user.click(row);
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ key: "youtube-startup", jobId: 1 }));
+    // It is in the list above, so it is not repeated under Past videos.
+    expect(screen.getAllByRole("button", { name: /How to Build a Startup/ })).toHaveLength(1);
+  });
+
+  it("lists a second video as waiting in line, by its link", async () => {
+    const user = userEvent.setup();
+    const bridge = createMockBridge("home", { fast: true, freeze: true });
+    const options = { input: "https://youtu.be/second", content_type: "podcast" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: "mix" as const, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
+    await bridge.findClips({ ...options, input: "https://youtu.be/first" });
+    const queued = await bridge.findClips(options);
+    expect(queued.state).toBe("queued");
+    expect(queued.waiting).toEqual({ place: 2, behind: "How to Build a Startup in 2026: The Full Interview" });
+    const { onOpen } = home("home", bridge);
+    const row = await screen.findByRole("button", { name: /youtu\.be\/second/ });
+    expect(row.textContent).toContain("Waiting · 2nd in line");
+    expect(screen.getByRole("button", { name: /How to Build a Startup/ }).textContent).toContain("Making · Download");
+    await user.click(row);
+    expect(onOpen).toHaveBeenCalledWith({ key: null, jobId: queued.id });
+  });
+
+  it("keeps the list live: waiting, then making, then done; a cancelled job goes", async () => {
+    const bridge = createMockBridge("home", { fast: true, freeze: true });
+    let send: (event: EngineEvent) => void = () => {};
+    bridge.onEvent = async (listener) => {
+      send = listener;
+      return () => {};
+    };
+    home("home", bridge);
+    const list = () => screen.queryByRole("region", { name: "Videos in progress" });
+    const push = (job: Parameters<typeof jobView>[0]) => act(() => send({ type: "job", job: jobView(job) }));
+    expect(list()).toBeNull();
+    push({ id: 5, state: "queued", title: "https://youtu.be/new", steps: steps(0, true), waiting: null });
+    expect((await screen.findByRole("button", { name: /youtu\.be\/new/ })).textContent).toContain("Waiting to start");
+    push({ id: 5, state: "running", title: "https://youtu.be/new", steps: steps(2, true), waiting: { place: 2, behind: "Other" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /youtu\.be\/new/ }).textContent).toContain("Waiting · 2nd in line"));
+    push({ id: 5, state: "running", title: "Real title", video_key: "k", steps: steps(3), clips_done: 2, clips_total: 8 });
+    await waitFor(() => expect(screen.getByRole("button", { name: /Real title/ }).textContent).toContain("Making · Rendering"));
+    expect(screen.getByRole("button", { name: /Real title/ }).textContent).toContain("2 of 8 clips");
+    push({ id: 5, state: "done", title: "Real title", video_key: "k", steps: steps(4) });
+    await waitFor(() => expect(within(list()!).getByRole("button", { name: /Real title/ }).textContent).toContain("Done"));
+    push({ id: 6, state: "failed", title: "Bad one" });
+    await waitFor(() => expect(screen.getByRole("button", { name: /Bad one/ }).textContent).toContain("Stopped"));
+    push({ id: 6, state: "cancelled", title: "Bad one" });
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Bad one/ })).toBeNull());
   });
 });

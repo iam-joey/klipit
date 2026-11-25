@@ -1,12 +1,44 @@
 // Small helpers for the Home and Results screens: what is shown, in plain words.
 
-import type { Card, JobView, RestyleOptions, SizeOption, SwearMode } from "../bridge/types";
+import type { Card, JobView, RestyleOptions, SizeOption, StepId, SwearMode } from "../bridge/types";
+import { ordinal } from "./format";
 
 /** Clips at this score or above start ticked. The engine decides; this is only for telling the person why. */
 
 export function isActive(job: JobView | null | undefined): boolean {
   return job?.state === "queued" || job?.state === "running";
 }
+
+/** The first step of a job that is not done, or null when they all are. */
+export function firstUndone(job: JobView): StepId | null {
+  return job.steps.find((step) => step.state !== "done")?.id ?? null;
+}
+
+/** Whether a job is sitting in a line: not started yet, or between two of its steps. */
+export function isWaiting(job: JobView): boolean {
+  return job.state === "queued" || (job.state === "running" && job.waiting !== null);
+}
+
+/** What a waiting job says about its wait, in plain words; null when it is not waiting. */
+export function waitingText(job: JobView): string | null {
+  if (!isWaiting(job)) return null;
+  if (!job.waiting) return "Waiting to start.";
+  const { place, behind } = job.waiting;
+  const turn = `(${ordinal(place)} in line)`;
+  if (job.kind !== "find") return `Waiting in line — starts when “${behind}” finishes ${turn}.`;
+  switch (firstUndone(job)) {
+    case "picking":
+      return `Downloaded and written down. Waiting to pick clips — starts when “${behind}” finishes picking ${turn}.`;
+    case "rendering":
+      return `Clips picked. Waiting to make them — starts when “${behind}” finishes ${turn}.`;
+    default:
+      return `Waiting in line — starts when “${behind}” finishes getting its video and transcript ${turn}.`;
+  }
+}
+
+/** The short name of the step a job is on, for the Home list. */
+const STEP_NAMES: Record<StepId, string> = { download: "Download", transcript: "Transcript", picking: "Picking clips", rendering: "Rendering" };
+export const stepName = (job: JobView): string => STEP_NAMES[firstUndone(job) ?? "rendering"];
 
 /** "4:07", "1:02:30": a length in seconds. */
 export function formatClock(seconds: number): string {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppInfo, ChatModel, MusicFolderStatus, Problem, Settings as SettingsData, Thinking, ThinkingOption } from "../bridge/types";
+import type { AppInfo, ChatModel, MusicFolderStatus, Problem, Settings as SettingsData, Thinking, ThinkingOption, ThisMac, VideosAtOnce } from "../bridge/types";
 import { useBridge, useSpeechSources } from "../context";
 import { modelLine } from "../lib/cost";
 import { toProblem } from "../lib/problem";
@@ -84,6 +84,39 @@ function ModelSetting({ option, saved, onChange }: { option: ThinkingOption; sav
   );
 }
 
+const AT_ONCE: [VideosAtOnce, string][] = [["auto", "Auto"], ["1", "1"], ["2", "2"]];
+
+/** How many videos are rendered at once, what this Mac is, and what Auto means on it. Choosing 2 on a Mac where Auto is 1 says why that may be slower. */
+function AtOnceSetting({ value, mac, onChange }: { value: VideosAtOnce; mac: ThisMac | null; onChange: (next: VideosAtOnce) => void }) {
+  return (
+    <>
+      <Setting
+        title="Videos made at the same time"
+        help={
+          <>
+            {mac ? <>{mac.line}<br /></> : null}
+            {value === "auto" && mac ? <>Auto means {mac.auto} here. {mac.auto_why}<br /></> : null}
+            Downloading, writing down what is said and picking clips already overlap. This only limits how many videos are being rendered at once.
+          </>
+        }
+      >
+        <div className="segmented" role="group" aria-label="Videos made at the same time">
+          {AT_ONCE.map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </Setting>
+      {value === "2" && mac?.warn_two ? (
+        <div className="notice">
+          <div>{mac.warn_two}</div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
   const bridge = useBridge();
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -94,12 +127,14 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
   const [licences, setLicences] = useState(false);
   const [chatModels, setChatModels] = useState<ChatModel[]>([]);
   const [music, setMusic] = useState<MusicFolderStatus | null>(null);
+  const [mac, setMac] = useState<ThisMac | null>(null);
 
   useEffect(() => {
     const fail = (thrown: unknown) => setProblem(toProblem(thrown));
     void bridge.chatModels().then(setChatModels, fail);
     void bridge.appInfo().then(setInfo, fail);
     void bridge.checkThinking(false).then(setThinking, fail);
+    void bridge.thisMac().then(setMac, fail);
   }, [bridge]);
 
   // What the music folder holds, read again whenever a change has been saved.
@@ -216,6 +251,10 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
             onChange={(event) => update({ sounds_volume: Number(event.target.value) })}
           />
         </Setting>
+      </Card>
+
+      <Card>
+        <AtOnceSetting value={settings.videos_at_once} mac={mac} onChange={(videos_at_once) => update({ videos_at_once })} />
       </Card>
 
       <UsageCard />

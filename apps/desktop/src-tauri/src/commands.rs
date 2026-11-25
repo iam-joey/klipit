@@ -321,6 +321,27 @@ pub fn current_job(runner: State<Runner>) -> Option<JobView> {
     runner.current()
 }
 
+/// Every job that has not ended, being worked on or waiting in a line, oldest first: the list on Home.
+#[tauri::command]
+pub fn job_line(runner: State<Runner>) -> Vec<JobView> {
+    runner.line()
+}
+
+/// This Mac in a line, and what "Videos made at the same time: Auto" means on it.
+#[tauri::command]
+pub async fn this_mac() -> clipkit_engine::machine::ThisMac {
+    // The first asking looks the Mac up, which takes a moment: not on the window's thread.
+    tauri::async_runtime::spawn_blocking(clipkit_engine::machine::describe)
+        .await
+        .expect("the Mac can be described")
+}
+
+/// How each phase of a video's last job went (time, memory, heat), as lines of plain text; none when it was not measured.
+#[tauri::command]
+pub fn run_details(key: String) -> Vec<String> {
+    clipkit_engine::stats::run_details(&key)
+}
+
 #[tauri::command]
 pub fn get_job(runner: State<Runner>, id: i64) -> Option<JobView> {
     runner.job(id)

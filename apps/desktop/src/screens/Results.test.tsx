@@ -6,7 +6,8 @@ import type { ResultsTarget } from "./Home";
 import { BridgeProvider } from "../context";
 import { Results } from "./Results";
 import { rememberFind } from "../lib/find";
-import { progressText } from "./results/JobPanel";
+import { JobPanel, progressText } from "./results/JobPanel";
+import { jobView, steps } from "../test-jobs";
 
 async function open(scenario: Scenario, target: ResultsTarget = { key: "youtube-startup", jobId: null }, freeze = true) {
   const bridge = createMockBridge(scenario, { fast: true, freeze });
@@ -324,5 +325,88 @@ describe("the percentage of a step", () => {
     expect(progressText({ fraction: 1, minutes_left: null })).toBe("99%");
     expect(progressText({ fraction: null, minutes_left: 3 })).toBe("About 3 minutes left");
     expect(progressText({ fraction: null, minutes_left: null })).toBe("Starting…");
+  });
+});
+
+describe("A video waiting in line", () => {
+  const panel = (job: Parameters<typeof jobView>[0]) => {
+    const onCancel = vi.fn();
+    render(<JobPanel job={jobView(job)} onCancel={onCancel} />);
+    return onCancel;
+  };
+
+  it("says what it waits for above the steps, with no spinner on a step that is not running", () => {
+    panel({ state: "running", steps: steps(2, true), waiting: { place: 3, behind: "Big interview" } });
+    const banner = screen.getByRole("status");
+    expect(banner.textContent).toBe("Downloaded and written down. Waiting to pick clips — starts when “Big interview” finishes picking (3rd in line).");
+    const items = within(screen.getByRole("list", { name: "Steps" })).getAllByRole("listitem");
+    expect(items.map((li) => li.getAttribute("data-state"))).toEqual(["done", "done", "waiting", "waiting"]);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(banner.compareDocumentPosition(screen.getByRole("list", { name: "Steps" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows even a step the engine calls running as waiting while the job is in line", () => {
+    panel({ state: "running", steps: steps(1), waiting: { place: 2, behind: "Big interview" } });
+    expect(screen.getByRole("status").textContent).toContain("Waiting in line");
+    expect(screen.queryByLabelText("Checking")).toBeNull();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("says Waiting to start for a job that is about to begin", () => {
+    panel({ state: "queued", steps: steps(0, true), waiting: null });
+    expect(screen.getByRole("status").textContent).toBe("Waiting to start.");
+  });
+
+  it("offers Remove from line instead of Cancel, and a job that is working still says Cancel", async () => {
+    const user = userEvent.setup();
+    const onCancel = panel({ state: "queued", steps: steps(0, true), waiting: { place: 2, behind: "Big interview" } });
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Remove from line" }));
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+
+  it("has no banner and says Cancel for a job that is working", () => {
+    panel({ steps: steps(1) });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("shows on the Results screen under the link, and removing it cancels the job", async () => {
+    const user = userEvent.setup();
+    const bridge = createMockBridge("home", { fast: true, freeze: true });
+    const options = { input: "https://youtu.be/first", content_type: "podcast" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: "mix" as const, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
+    await bridge.findClips(options);
+    const queued = await bridge.findClips({ ...options, input: "https://youtu.be/second" });
+    render(
+      <BridgeProvider bridge={bridge}>
+        <Results target={{ key: null, jobId: queued.id }} onBack={() => {}} onRestart={() => {}} />
+      </BridgeProvider>,
+    );
+    await screen.findByRole("heading", { level: 1, name: "https://youtu.be/second" });
+    expect((await screen.findByRole("status")).textContent).toContain("starts when “How to Build a Startup in 2026: The Full Interview” finishes getting its video and transcript (2nd in line).");
+    const cancel = vi.spyOn(bridge, "cancelJob");
+    await user.click(screen.getByRole("button", { name: "Remove from line" }));
+    expect(cancel).toHaveBeenCalledWith(queued.id);
+    await screen.findByText("Stopped. Nothing more is being made.");
+  });
+});
+
+describe("Run details", () => {
+  it("lists the lines the engine words, for a video that has finished", async () => {
+    await open("cards");
+    const details = (await screen.findByText("Run details")).closest("details")!;
+    expect(within(details).getByText("Rendering 4m 12s · peak 3.1 GB · Mac stayed cool")).toBeTruthy();
+  });
+
+  it("shows nothing when there are none, and nothing while the video is being made", async () => {
+    await open("cards", { key: "youtube-speed", jobId: null });
+    await screen.findAllByRole("article");
+    expect(screen.queryByText("Run details")).toBeNull();
+  });
+
+  it("is not shown while a job is active", async () => {
+    await open("waiting", { key: "youtube-startup", jobId: 1 });
+    await screen.findByRole("list", { name: "Steps" });
+    expect(screen.queryByText("Run details")).toBeNull();
   });
 });

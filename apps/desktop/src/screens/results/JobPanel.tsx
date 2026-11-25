@@ -1,6 +1,6 @@
 import type { JobView, StepView } from "../../bridge/types";
 import { minutesLeftText } from "../../lib/format";
-import { isActive } from "../../lib/results";
+import { isActive, isWaiting, waitingText } from "../../lib/results";
 import { Button, Card, ProgressBar, Tick } from "../../ui";
 
 /** "97% · About 2 minutes left": the percentage when the engine knows it, the time left when it can tell. */
@@ -19,6 +19,9 @@ const TITLES = { find: "Finding your clips", restyle: "Changing the look of your
 export function JobPanel({ job, onCancel, background = false }: { job: JobView; onCancel: () => void; background?: boolean }) {
   const showAll = job.kind === "find" && !background;
   const steps = showAll ? job.steps : job.steps.filter((step) => step.id === "rendering");
+  const waiting = waitingText(job);
+  // A job in line has nothing running: its steps that are not done wait quietly, with no spinner.
+  const idle = isWaiting(job);
   return (
     <Card>
       <div className="stack" style={{ gap: 14 }}>
@@ -30,25 +33,33 @@ export function JobPanel({ job, onCancel, background = false }: { job: JobView; 
             </span>
           ) : null}
         </div>
+        {waiting ? (
+          <div className="notice" role="status" style={{ background: "var(--surface-sunken)", borderColor: "var(--border)" }}>
+            <div className="notice-title">{waiting}</div>
+          </div>
+        ) : null}
         <ol className="steps" aria-label="Steps">
-          {steps.map((step) => (
-            <li key={step.id} className={`job-step ${step.state}`} data-step={step.id} data-state={step.state}>
-              <Tick state={step.state === "done" ? "done" : step.state === "running" ? "working" : "todo"} />
-              <span className="step-label">
-                <strong>{step.label}</strong>
-                {step.state === "running" && step.note ? <span className="muted small step-note">{step.note}</span> : null}
-              </span>
-              <span className="muted small step-progress">{step.state === "done" ? "Done" : step.state === "running" ? progressText(step) : ""}</span>
-              {step.state === "running" && step.fraction !== null ? <ProgressBar value={step.fraction * 100} label={step.label} /> : null}
-            </li>
-          ))}
+          {steps.map((item) => {
+            const step = idle && item.state !== "done" ? { ...item, state: "waiting" as const } : item;
+            return (
+              <li key={step.id} className={`job-step ${step.state}`} data-step={step.id} data-state={step.state}>
+                <Tick state={step.state === "done" ? "done" : step.state === "running" ? "working" : "todo"} />
+                <span className="step-label">
+                  <strong>{step.label}</strong>
+                  {step.state === "running" && step.note ? <span className="muted small step-note">{step.note}</span> : null}
+                </span>
+                <span className="muted small step-progress">{step.state === "done" ? "Done" : step.state === "running" ? progressText(step) : ""}</span>
+                {step.state === "running" && step.fraction !== null ? <ProgressBar value={step.fraction * 100} label={step.label} /> : null}
+              </li>
+            );
+          })}
         </ol>
         {isActive(job) ? (
           <div className="row spread">
             <span className="muted small">
               {background ? "They appear below as they are ready. " : ""}You can leave this running. If you close the app, it carries on from the same step when you open it again.
             </span>
-            <Button onClick={onCancel}>Cancel</Button>
+            <Button onClick={onCancel}>{idle ? "Remove from line" : "Cancel"}</Button>
           </div>
         ) : null}
       </div>

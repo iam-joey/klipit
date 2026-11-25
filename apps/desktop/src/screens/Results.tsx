@@ -5,7 +5,7 @@ import { useBridge } from "../context";
 import { findAgainWith, lastFind } from "../lib/find";
 import { toProblem } from "../lib/problem";
 import { tookText } from "../lib/format";
-import { categoriesOf, formatClock, isActive, plural, visibleCards } from "../lib/results";
+import { categoriesOf, formatClock, isActive, isWaiting, plural, visibleCards } from "../lib/results";
 import { Button, Card, ErrorNotice } from "../ui";
 import type { ResultsTarget } from "./Home";
 import { FileDrop } from "./home/FileDrop";
@@ -15,6 +15,7 @@ import { ExportDialog } from "./results/ExportDialog";
 import { FacecamBlock } from "./results/FacecamBlock";
 import { JobPanel } from "./results/JobPanel";
 import { RestyleBar } from "./results/RestyleBar";
+import { RunDetails } from "./results/RunDetails";
 import { Transcript } from "./results/Transcript";
 import { useResults } from "./results/useResults";
 
@@ -118,6 +119,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
         {results?.video.took_secs != null && !active ? <p className="muted small took-line">{tookText(results.video.took_secs)}</p> : null}
         {results?.picked_with?.startsWith("Opus") ? <p className="muted small">Opus uses your plan fastest.</p> : null}
         {results ? costLines(results.cost, cards.length).map((line) => <p key={line} className="muted small cost-line">{line}</p>) : null}
+        {results && !active ? <RunDetails videoKey={results.video.key} /> : null}
       </header>
 
       {problem ? <ErrorNotice problem={problem} /> : null}
@@ -161,7 +163,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
         <FacecamBlock ask={results.facecam} startOpen={active || cards.length === 0} onBox={(box: Rect) => void start(() => bridge.setCamera(key, box))} onBlur={() => void start(() => bridge.setCamera(key, null))} />
       ) : null}
 
-      {waitingForBest ? <Transcript text={transcript} /> : null}
+      {waitingForBest && !(job && isWaiting(job) && !transcript) ? <Transcript text={transcript} /> : null}
 
       {exportedNow && results ? (
         <div className="notice" style={{ background: "var(--good-soft)", borderColor: "var(--good)" }} role="status">

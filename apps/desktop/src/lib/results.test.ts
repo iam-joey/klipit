@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card } from "../bridge/types";
-import { categoriesOf, formatClock, parseClock, relativeDate, restyleChanges, visibleCards } from "./results";
+import { jobView, steps } from "../test-jobs";
+import { categoriesOf, formatClock, isWaiting, parseClock, relativeDate, restyleChanges, stepName, visibleCards, waitingText } from "./results";
 
 const card = (id: string, total: number, category: string): Card => ({
   id, title: id, total, category, category_label: category, reason: "", scores: null, seconds: 30, risky: false, doubtful_words: 0, length_note: null,
@@ -37,5 +38,27 @@ describe("results helpers", () => {
     expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, swears: "show" }, was)).toEqual({});
     expect(restyleChanges({ layout: "auto", style: "glow", soundsOn: true, volume: 1, swears: "show" }, was)).toEqual({ layout: "auto", style: "glow", sounds_on: true });
     expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, swears: "star_bleep" }, was)).toEqual({ swears: "star_bleep" });
+  });
+});
+
+describe("waitingText", () => {
+  const behind = { place: 2, behind: "Big interview" };
+
+  it("says what a find is waiting for, by the first step that is not done", () => {
+    expect(waitingText(jobView({ state: "queued", steps: steps(0, true), waiting: behind }))).toBe("Waiting in line — starts when “Big interview” finishes getting its video and transcript (2nd in line).");
+    expect(waitingText(jobView({ steps: steps(2, true), waiting: { place: 3, behind: "Big interview" } }))).toBe("Downloaded and written down. Waiting to pick clips — starts when “Big interview” finishes picking (3rd in line).");
+    expect(waitingText(jobView({ steps: steps(3, true), waiting: behind }))).toBe("Clips picked. Waiting to make them — starts when “Big interview” finishes (2nd in line).");
+  });
+
+  it("is plainer for the jobs that only render, and for a job about to start", () => {
+    expect(waitingText(jobView({ kind: "restyle", state: "queued", waiting: behind }))).toBe("Waiting in line — starts when “Big interview” finishes (2nd in line).");
+    expect(waitingText(jobView({ state: "queued", waiting: null }))).toBe("Waiting to start.");
+  });
+
+  it("is nothing for a job that is working or has ended", () => {
+    expect(waitingText(jobView())).toBeNull();
+    expect(waitingText(jobView({ state: "done", waiting: null }))).toBeNull();
+    expect(isWaiting(jobView({ waiting: behind }))).toBe(true);
+    expect(stepName(jobView({ steps: steps(2) }))).toBe("Picking clips");
   });
 });

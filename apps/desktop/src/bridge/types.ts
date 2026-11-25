@@ -56,6 +56,22 @@ export interface Settings {
   swears: SwearMode;
   /** The model the chat editor runs on, by full id (`chatModels()`); null is Sonnet. */
   chat_model: string | null;
+  /** How many videos are rendered at once: "auto" lets the engine decide from this Mac (see `thisMac()`). */
+  videos_at_once: VideosAtOnce;
+}
+
+export type VideosAtOnce = "auto" | "1" | "2";
+
+/** What the engine knows about this Mac, for the "Videos made at the same time" setting. */
+export interface ThisMac {
+  /** "MacBook Air · 24 GB · 8 cores". */
+  line: string;
+  /** What Auto means now: 1 or 2. */
+  auto: number;
+  /** A plain sentence about why Auto is what it is. */
+  auto_why: string;
+  /** The warning to show when the person chooses 2 and `auto` is 1; null when Auto is already 2. */
+  warn_two: string | null;
 }
 
 export interface SpeechSource {
@@ -361,6 +377,12 @@ export interface JobView {
    * first, while the job goes on); the other jobs work on clips that are there already, so it is always true for them.
    */
   results_ready: boolean;
+  /**
+   * Set while the job waits for its turn in a line: state "queued" (not started at all), or state "running" with some steps done
+   * (fetched or picked, waiting for the next line). `place` counts the video being worked on as 1st, so the first to wait is 2nd.
+   * `behind` is the title (or the link, until the title is known) of the video just ahead. null when the job is not waiting.
+   */
+  waiting: { place: number; behind: string } | null;
   started_at: number;
   finished_at: number | null;
 }
@@ -659,6 +681,12 @@ export interface Bridge {
   openVideo(key: string): Promise<Results>;
   /** The job running or waiting now, if any; asked once when the app opens, to carry on showing it. */
   currentJob(): Promise<JobView | null>;
+  /** Every job that has not ended, oldest first: the one being worked on and the ones waiting in line. */
+  jobLine(): Promise<JobView[]>;
+  /** What the engine knows about this Mac and what "Auto" means on it. */
+  thisMac(): Promise<ThisMac>;
+  /** Plain-text lines about how a finished video was made (time, memory, heat), already worded by the engine. Empty when there are none. */
+  runDetails(key: string): Promise<string[]>;
   /** One job by number, as it is now (also after it has finished). null when there is no such job. */
   getJob(id: number): Promise<JobView | null>;
   cancelJob(id: number): Promise<boolean>;

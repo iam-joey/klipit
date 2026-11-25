@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSample, approxSize, formatBytes, minutesLeft, minutesLeftText, percent, tookText } from "./format";
+import { addSample, approxSize, formatBytes, minutesLeft, minutesLeftText, ordinal, percent, tookText } from "./format";
 
 describe("sizes", () => {
   it("writes bytes the way people read them", () => {
@@ -60,5 +60,11 @@ describe("how long finding the clips took", () => {
     expect(tookText(754)).toBe("Took 13 min");
     expect(tookText(3600)).toBe("Took 1 h");
     expect(tookText(3900)).toBe("Took 1 h 5 min");
+  });
+});
+
+describe("ordinal", () => {
+  it("writes a place in line the way people say it", () => {
+    expect([1, 2, 3, 4, 10, 11, 12, 13, 21, 22, 23, 101, 111].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "10th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st", "111th"]);
   });
 });

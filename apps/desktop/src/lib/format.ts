@@ -58,3 +58,10 @@ export function tookText(seconds: number): string {
   const rest = minutes % 60;
   return rest === 0 ? `Took ${Math.floor(minutes / 60)} h` : `Took ${Math.floor(minutes / 60)} h ${rest} min`;
 }
+
+/** "2nd", "3rd", "4th", "11th", "21st": a place in line. */
+export function ordinal(n: number): string {
+  const lastTwo = n % 100;
+  if (lastTwo >= 11 && lastTwo <= 13) return `${n}th`;
+  return `${n}${({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th"}`;
+}

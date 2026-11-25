@@ -3,11 +3,11 @@
 // With `freeze` nothing moves by itself, so a screenshot or a test sees exactly the state the scenario starts in.
 
 import { toProblem } from "../lib/problem";
-import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, JobKind, JobView, Problem, Rect, Results, SizeOption, SongCard, StepId, StepView, SwearMode, VideoSummary } from "./types";
+import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, FindOptions, JobKind, JobView, Problem, Rect, Results, SizeOption, SongCard, StepId, StepView, SwearMode, VideoSummary } from "./types";
 
 type Methods = Pick<
   Bridge,
-  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "onFileDrop"
+  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "onFileDrop"
 >;
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -250,7 +250,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
 
   function newRun(kind: JobKind, video: Video | null, p = 0, extra: Partial<Run> = {}): Run {
     const run: Run = {
-      job: { id: ++lastId, kind, video_key: video?.summary.key ?? null, title: video?.summary.title ?? null, state: "running", steps: stepsAt(kind, p), note: null, problem: null, clips_done: 0, clips_total: null, results_ready: kind !== "find", started_at: NOW, finished_at: null },
+      job: { id: ++lastId, kind, video_key: video?.summary.key ?? null, title: video?.summary.title ?? null, state: "running", steps: stepsAt(kind, p), note: null, problem: null, clips_done: 0, clips_total: null, results_ready: kind !== "find", waiting: null, started_at: NOW, finished_at: null },
       p,
       video,
       ids: [],
@@ -329,6 +329,40 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     }
     emit(run);
     if (video) say({ type: "clip", video_key: video.summary.key, clip_id: "" });
+    if (run.job.kind === "find") startNext();
+  }
+
+  /** The finds that wait, in order, each behind the one just ahead of it (the first behind the one being worked on). */
+  function renumber() {
+    let ahead = runs.find((r) => r.job.kind === "find" && r.job.state === "running");
+    let place = 2;
+    for (const run of runs) {
+      if (run.job.state !== "queued") continue;
+      const waiting = ahead ? { place: place++, behind: ahead.job.title ?? "the video ahead" } : null;
+      if (waiting?.place !== run.job.waiting?.place || waiting?.behind !== run.job.waiting?.behind) {
+        run.job = { ...run.job, waiting };
+        say({ type: "job", job: run.job });
+      }
+      ahead = run;
+    }
+  }
+
+  /** When no find is running, the first queued one starts, as the engine's line does. */
+  function startNext() {
+    if (runs.some((r) => r.job.kind === "find" && r.job.state === "running")) return renumber();
+    const run = runs.find((r) => r.job.kind === "find" && r.job.state === "queued");
+    if (!run) return;
+    const options = run.options as unknown as FindOptions;
+    const video = options.content_type === "gaming" ? gaming : podcast;
+    show(video, 0);
+    video.summary = { ...video.summary, state: "working" };
+    video.facecam = null;
+    written.set(video.summary.key, 0);
+    run.video = video;
+    run.p = 0.01;
+    run.job = { ...run.job, state: "running", video_key: video.summary.key, title: video.summary.title, waiting: null };
+    emit(run);
+    renumber();
   }
 
   if (!freeze) setInterval(() => runs.forEach(advance), 450);
@@ -395,7 +429,15 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     guessType: async (input) => (/game|play|stream|elden|minecraft|fortnite|gta/i.test(input) ? "gaming" : "podcast"),
     async findClips(options) {
       if (!options.input.trim()) throw toProblem(problemOf("bad_input", "There is no video link yet.", "Paste a video link, or choose a video file."));
-      if (runs.some((r) => r.job.state === "running" && r.job.kind === "find")) throw toProblem(problemOf("bad_input", "A video is already being made.", "Wait for it to finish, or cancel it first."));
+      // A second video waits in line behind the one being made, and starts when it finishes.
+      const ahead = [...runs].reverse().find((r) => r.job.kind === "find" && (r.job.state === "running" || r.job.state === "queued"));
+      if (ahead) {
+        const waits = runs.filter((r) => r.job.state === "queued").length;
+        const run = newRun("find", null, 0, { options: { ...options } });
+        run.job = { ...run.job, state: "queued", title: options.input.trim(), waiting: { place: waits + 2, behind: ahead.job.title ?? ahead.job.video_key ?? "the video ahead" } };
+        emit(run);
+        return run.job;
+      }
       // "stalled" fails the first link only: the second try (the Try again button) goes through.
       const refused = scenario === "blocked" ? BLOCKED : scenario === "stalled" && !stalledOnce ? STALLED : null;
       if (refused && /^https?:/.test(options.input)) {
@@ -421,13 +463,25 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     async currentJob() {
       return runs.find((r) => r.job.state === "running" || r.job.state === "queued")?.job ?? null;
     },
+    jobLine: async () => runs.filter((r) => r.job.state === "running" || r.job.state === "queued").map((r) => r.job),
+    thisMac: async () => ({
+      line: "MacBook Air · 24 GB · 8 cores",
+      auto: 1,
+      auto_why: "No fan, so Auto makes one video at a time.",
+      warn_two: "Your MacBook Air has no fan: two at once makes each one slower and the Mac warm. One at a time finishes sooner.",
+    }),
+    runDetails: async (key) => {
+      const run = lastRun(find(key));
+      return run?.job.kind === "find" && run.job.state === "done" ? ["Rendering 4m 12s · peak 3.1 GB · Mac stayed cool", "Picking clips 1m 5s"] : [];
+    },
     getJob: async (id) => runs.find((r) => r.job.id === id)?.job ?? null,
     async cancelJob(id) {
       const run = runs.find((r) => r.job.id === id);
-      if (!run || run.job.state !== "running") return false;
-      run.job = { ...run.job, state: "cancelled", finished_at: NOW };
+      if (!run || (run.job.state !== "running" && run.job.state !== "queued")) return false;
+      run.job = { ...run.job, state: "cancelled", finished_at: NOW, waiting: null };
       if (run.video) run.video.summary = { ...run.video.summary, state: run.video.shown > 0 ? "ready" : "cancelled" };
       say({ type: "job", job: run.job });
+      if (run.job.kind === "find") startNext();
       return true;
     },
     async setTicks(key, ids) {

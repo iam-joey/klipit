@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clips::SwearMode;
 use crate::export::Songs;
+use crate::machine::VideosAtOnce;
 use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::sounds::controls::LOUDEST;
@@ -44,6 +45,8 @@ pub struct Settings {
     pub sounds_volume: f64,
     /// What to do about swear words in new clips: as said until the person chooses otherwise.
     pub swears: SwearMode,
+    /// How many videos are rendered at the same time: Auto, 1 or 2 (see `machine`).
+    pub videos_at_once: VideosAtOnce,
 }
 
 impl Default for Settings {
@@ -60,6 +63,7 @@ impl Default for Settings {
             sounds_on: false,
             sounds_volume: 1.0,
             swears: SwearMode::Show,
+            videos_at_once: VideosAtOnce::Auto,
         }
     }
 }
