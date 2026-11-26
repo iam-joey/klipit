@@ -165,7 +165,7 @@ impl Deepgram {
         let words = spoken_words
             .into_iter()
             .map(|spoken| Word {
-                text: spoken.punctuated_word.unwrap_or(spoken.word),
+                text: tidy(spoken.punctuated_word.unwrap_or(spoken.word)),
                 start: ms(spoken.start),
                 end: ms(spoken.end),
                 confidence: spoken.confidence,
@@ -244,6 +244,15 @@ impl SpeechModel for Deepgram {
             }
         }
         Ok(heard)
+    }
+}
+
+/// A word Deepgram wrote as "Goa,." (a comma and a full stop, when the person is cut off by the other voice) ends on the
+/// full stop alone.
+fn tidy(word: String) -> String {
+    match word.strip_suffix(",.") {
+        Some(bare) => format!("{bare}."),
+        None => word,
     }
 }
 
@@ -345,6 +354,16 @@ mod tests {
             deepgram.parse_reply(REPLY, Some("hi")).unwrap().language,
             "hi"
         );
+    }
+
+    #[test]
+    fn a_comma_and_a_full_stop_on_one_word_are_a_full_stop() {
+        assert_eq!(tidy("Goa,.".into()), "Goa.");
+        assert_eq!(tidy("Goa,".into()), "Goa,");
+        assert_eq!(tidy("...".into()), "...");
+        let reply = r#"{"results":{"channels":[{"detected_language":"en","alternatives":[{"words":[
+            {"word":"goa","start":0.1,"end":0.5,"confidence":0.8,"punctuated_word":"Goa,."}]}]}]}}"#;
+        assert_eq!(offline().parse_reply(reply, None).unwrap().words[0].text, "Goa.");
     }
 
     #[test]
