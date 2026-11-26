@@ -2,6 +2,7 @@
 //! it can name a sentence that is not there, run a clip too long, start on a
 //! half-thought or pick an advertisement, and none of that reaches a person.
 
+use super::endings;
 use super::settings::{Lean, Opening, Weights};
 use super::tags::{keywords_in, punchlines_in, Punchline};
 use super::{Adjustment, Candidate, Category, HookType, LengthKind, Pick, Scores, Settled};
@@ -24,11 +25,20 @@ pub struct Dropped {
     /// Starting in the show's own cold open (a teaser at the start, said again later).
     #[serde(default)]
     pub cold_open: usize,
+    /// Cut off in the middle of a point (its set-up or what explains it was left out) and no end nearby finishes it.
+    #[serde(default)]
+    pub ending: usize,
 }
 
 impl Dropped {
     pub fn total(&self) -> usize {
-        self.invalid + self.sponsor + self.length + self.category + self.overlap + self.cold_open
+        self.invalid
+            + self.sponsor
+            + self.length
+            + self.category
+            + self.overlap
+            + self.cold_open
+            + self.ending
     }
 }
 
@@ -151,23 +161,37 @@ pub fn refine(
                 ),
                 (None, None) => (clip.first, 0, None),
             };
-            let (last, end_note, dangling_end) = match context {
+            // A short or a long clip of the kinds that were asked for may run past its length to finish its point.
+            let stretch = clip
+                .length_kind
+                .filter(|kind| settled.lengths.contains(kind))
+                .map(|kind| longest + kind.stretch());
+            let end = match context {
                 Some(rules) => better_end(
                     rules,
                     sentences,
                     &numbers,
                     (first, clip.last),
-                    (shortest, longest),
+                    (shortest, longest, stretch),
                     punctuated,
                 ),
-                None => (clip.last, None, false),
+                None => End::kept(clip.last),
             };
+            if end.broken {
+                dropped.ending += 1;
+                continue;
+            }
+            let (last, end_note, dangling_end) = (end.last, end.note, end.dangling);
             let note = match (start_note, end_note) {
                 (Some(start), Some(end)) => Some(format!("{start}; {end}")),
                 (one, other) => one.or(other),
             };
             let length = sentences[last - 1].end - sentences[first - 1].start;
-            if length < shortest || length > longest {
+            let most = match stretch {
+                Some(stretched) if end.stretched => stretched,
+                _ => longest,
+            };
+            if length < shortest || length > most {
                 dropped.length += 1;
                 continue;
             }
@@ -463,23 +487,86 @@ fn ending_fault(rules: &Opening, text: &str, punctuated: bool) -> Option<String>
         .then(|| format!("ends on \"{last}\""))
 }
 
-/// Where a clip that ends on sentence `last` should end: one more or two sentences on when that completes it (a
-/// question gets its answer), else one or two back, else where it is. Returns the end, a note when it moved or
-/// could not be mended, and whether it is still unfinished.
+/// How badly a clip that ends on a sentence is unfinished, and so what is done when no finished end is near.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// It ends on a question, a reply or a half sentence: it is marked and scored down.
+    Text,
+    /// It is cut off in the middle of a point: it is thrown out.
+    Midway,
+    /// The speaker is still going: the end is moved on when a finished one is near, and left as it is otherwise.
+    Flowing,
+}
+
+/// What is wrong with ending a clip on sentence `number`, if anything: the sentence itself, or what is said right after it.
+fn end_fault(
+    rules: &Opening,
+    sentences: &[Sentence],
+    number: usize,
+    punctuated: bool,
+) -> Option<(Kind, String)> {
+    ending_fault(rules, &sentences[number - 1].text, punctuated)
+        .map(|why| (Kind::Text, why))
+        .or_else(|| {
+            endings::unfinished(sentences, number).map(|(cut, why)| {
+                let kind = match cut {
+                    endings::Cut::Midway => Kind::Midway,
+                    endings::Cut::Flowing => Kind::Flowing,
+                };
+                (kind, why)
+            })
+        })
+}
+
+/// Where a clip ends, and what was done to get it there.
+struct End {
+    last: usize,
+    note: Option<String>,
+    /// Still ends on a question or half a thought after the check tried to mend it.
+    dangling: bool,
+    /// Cut off in the middle of a point and nothing near it finishes it: the clip is not worth making.
+    broken: bool,
+    /// It was moved later past the clip's length, which the kinds of clip allow to finish a point.
+    stretched: bool,
+}
+
+impl End {
+    fn kept(last: usize) -> Self {
+        Self {
+            last,
+            note: None,
+            dangling: false,
+            broken: false,
+            stretched: false,
+        }
+    }
+}
+
+/// The most sentences an end is moved later: one more than a start or an end moved back, since a reply ("Right?") may stand between
+/// the clip and the sentence that finishes it.
+const MOST_LATER: usize = MOST_MOVED + 1;
+
+/// Where a clip that ends on sentence `last` should end: on when that finishes it (a question gets its answer, a "because" its
+/// reason), else one or two back, else where it is. `stretch` is the longest it may run to finish its point, when the kind of clip
+/// allows it. A clip that is cut off in the middle of a point and cannot be ended anywhere better is `broken`.
 fn better_end(
     rules: &Opening,
     sentences: &[Sentence],
     numbers: &std::ops::RangeInclusive<usize>,
     (first, last): (usize, usize),
-    (shortest, longest): (f64, f64),
+    (shortest, longest, stretch): (f64, f64, Option<f64>),
     punctuated: bool,
-) -> (usize, Option<String>, bool) {
-    let Some(fault) = ending_fault(rules, &sentences[last - 1].text, punctuated) else {
-        return (last, None, false);
+) -> End {
+    let Some((kind, fault)) = end_fault(rules, sentences, last, punctuated) else {
+        return End::kept(last);
     };
     let start = sentences[first - 1].start;
-    let mended =
-        |number: usize| ending_fault(rules, &sentences[number - 1].text, punctuated).is_none();
+    // A sentence that finishes it. When the clip is only cut off in the speaker's flow, only a clean end will do; when it stops on a
+    // question, a reply or in the middle of a point, an end that the speaker merely runs on from is good enough.
+    let mended = |number: usize| match end_fault(rules, sentences, number, punctuated) {
+        None => true,
+        Some((found, _)) => found == Kind::Flowing && kind != Kind::Flowing,
+    };
     // A reply with no payoff is never finished by more talk: the clip goes back to the line before it.
     let dead_end = is_reply(rules, &sentences[last - 1].text);
     // On to the sentence that completes the thought, if it is near and the clip stays within `limit` seconds.
@@ -487,7 +574,7 @@ fn better_end(
         if dead_end {
             return None;
         }
-        for number in last + 1..=last + MOST_MOVED {
+        for number in last + 1..=last + MOST_LATER {
             if !numbers.contains(&number)
                 || sentences[number - 1].start - sentences[number - 2].end > NEAR
                 || sentences[number - 1].end - start > limit
@@ -507,31 +594,71 @@ fn better_end(
         }
         None
     };
-    // A clip does best at 45 seconds or less, so a way to finish it within that is taken first, then going back, then a longer one.
-    if let Some((end, note)) = later(PREFERRED_LONGEST.min(longest)) {
-        return (end, Some(note), false);
-    }
-    for number in (last.saturating_sub(MOST_MOVED).max(first)..last).rev() {
-        if sentences[number - 1].end - start < shortest {
-            break;
-        }
-        if mended(number) {
-            let note = format!(
-                "the end was moved {} sentence{} earlier because it {fault}",
-                last - number,
-                plural(last - number)
-            );
-            return (number, Some(note), false);
-        }
-    }
-    if let Some((end, note)) = later(longest) {
-        return (end, Some(note), false);
-    }
-    (
+    let moved = |(last, note): (usize, String), stretched: bool| End {
         last,
-        Some(format!("the clip {fault} and could not be mended")),
-        !dead_end,
-    )
+        note: Some(note),
+        dangling: false,
+        broken: false,
+        stretched,
+    };
+    // Back to a sentence that is finished, one or two before, as long as the clip stays long enough.
+    let earlier = || {
+        for number in (last.saturating_sub(MOST_MOVED).max(first)..last).rev() {
+            if sentences[number - 1].end - start < shortest {
+                break;
+            }
+            if mended(number) {
+                let note = format!(
+                    "the end was moved {} sentence{} earlier because it {fault}",
+                    last - number,
+                    plural(last - number)
+                );
+                return Some((number, note));
+            }
+        }
+        None
+    };
+    // A clip does best at 45 seconds or less, so a way to finish it within that is taken first.
+    if let Some(found) = later(PREFERRED_LONGEST.min(longest)) {
+        return moved(found, false);
+    }
+    if kind == Kind::Flowing {
+        // The speaker only goes on: a finished end within the length is better, and none is no reason to touch the clip.
+        return later(longest).map_or(End::kept(last), |found| moved(found, false));
+    }
+    if kind == Kind::Text {
+        // A clip that stopped on a question or a reply goes back before it reaches for more length.
+        if let Some(found) = earlier() {
+            return moved(found, false);
+        }
+        if let Some(found) = later(longest) {
+            return moved(found, false);
+        }
+    } else {
+        // A clip cut off in the middle of a point keeps the point: it runs on to finish it, even past its length,
+        // before it falls back to an earlier sentence that was a point of its own.
+        if let Some(found) = later(longest) {
+            return moved(found, false);
+        }
+    }
+    if let Some(found) = stretch.and_then(later) {
+        return moved(found, true);
+    }
+    if kind == Kind::Midway {
+        if let Some(found) = earlier() {
+            return moved(found, false);
+        }
+        return End {
+            note: Some(format!("the clip {fault} and could not be mended")),
+            broken: true,
+            ..End::kept(last)
+        };
+    }
+    End {
+        note: Some(format!("the clip {fault} and could not be mended")),
+        dangling: !dead_end,
+        ..End::kept(last)
+    }
 }
 
 fn plural(count: usize) -> &'static str {
@@ -1168,7 +1295,8 @@ mod tests {
                 length: 1,
                 category: 1,
                 overlap: 0,
-                cold_open: 0
+                cold_open: 0,
+                ending: 0
             }
         );
     }
@@ -2263,5 +2391,124 @@ mod tests {
             word.end += 0.4;
         }
         assert_eq!(start(&words), (1, 0, None));
+    }
+
+    #[test]
+    fn a_clip_that_stops_before_its_explanation_runs_on_to_it() {
+        let sentences = said(&[
+            "Kai ran away.",
+            "Kai hid.",
+            "Kai got far.",
+            "Because he was afraid.",
+            "Kai went home.",
+        ]);
+        let drafts = mended(clip(1, 3), &sentences, &podcast(5.0, 60.0));
+        assert_eq!(drafts[0].last, 4);
+        assert!(drafts[0]
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("followed by a sentence that goes on with \"because\""));
+    }
+
+    #[test]
+    fn a_clip_that_is_cut_before_the_speakers_own_tag_goes_past_it_to_a_finished_sentence() {
+        let sentences = said(&["Kai said it.", "Right?", "Then Kai left."]);
+        let drafts = mended(clip(1, 1), &sentences, &podcast(1.0, 60.0));
+        assert_eq!(drafts[0].last, 3);
+        assert!(drafts[0].note.as_deref().unwrap().contains("own \"Right?\""));
+        assert!(!drafts[0].dangling_end);
+    }
+
+    #[test]
+    fn a_short_runs_up_to_five_seconds_past_its_length_to_finish_its_point_and_a_set_range_does_not() {
+        // Six sentences make 30 seconds; "Because ..." makes 35.
+        let texts = [
+            "Kai ran away.",
+            "Kai kept going.",
+            "Kai got far.",
+            "Kai hid well.",
+            "Kai slept.",
+            "Kai woke up late.",
+            "Because he was afraid.",
+            "Kai went home.",
+        ];
+        let sentences = said(&texts);
+        let short = Settled {
+            lengths: vec![LengthKind::Short],
+            ..podcast(10.0, 30.0)
+        };
+        let candidate = Candidate {
+            length_kind: Some(LengthKind::Short),
+            ..clip(1, 6)
+        };
+        let drafts = mended(candidate, &sentences, &short);
+        assert_eq!(drafts[0].last, 7);
+        assert!(drafts[0].note.as_deref().unwrap().contains("later"));
+        // Three sentences more would pass the stretch: the clip falls back to a sentence that finished before.
+        let drafts = mended(clip(1, 6), &sentences, &podcast(10.0, 30.0));
+        assert_eq!(drafts[0].last, 5);
+        assert!(drafts[0].note.as_deref().unwrap().contains("earlier"));
+    }
+
+    #[test]
+    fn a_clip_cut_off_in_the_middle_of_a_point_with_no_end_that_finishes_it_is_thrown_out() {
+        let sentences = said(&["Kai ran away.", "Kai hid.", "Because he was afraid."]);
+        let mut dropped = Dropped::default();
+        let drafts = refine(
+            &[clip(1, 2)],
+            1..=3,
+            &sentences,
+            &[],
+            &podcast(10.0, 10.0),
+            Some(&rules()),
+            &mut dropped,
+        );
+        assert!(drafts.is_empty());
+        assert_eq!((dropped.ending, dropped.total()), (1, 1));
+        // The same clip in a game is left as the model chose it.
+        let drafts = mended(clip(1, 2), &sentences, &settled(10.0, 10.0));
+        assert_eq!(drafts[0].last, 2);
+    }
+
+    #[test]
+    fn the_clip_that_stopped_on_understand_it_before_the_tag_and_the_conclusion_now_ends_on_the_conclusion() {
+        // Sentences 277 to 288 of a real podcast, with their real times: the clip that ended on "...you'll understand it." at 741.8
+        // and left "Right?" (said in the same breath) and "So they do it really well." out.
+        let lines = [
+            ("And then they will sell it back to you.", 729.7, 731.0),
+            ("Yeah.", 731.0, 731.2),
+            ("Like, Ashwakandha is a thing.", 731.2, 732.6),
+            ("Now today, Shilajit is a big thing in US.", 732.6, 735.2),
+            ("Yes.", 735.2, 735.4),
+            ("Like, it's...", 735.4, 736.6),
+            ("So you would just read new ingredients.", 736.6, 738.6),
+            ("You go to US, they'll give some fancy name, and you'll understand it.", 738.6, 741.8),
+            ("Right?", 741.8, 741.9),
+            ("So they do it really well.", 743.0, 744.7),
+            ("Mhmm.", 744.7, 745.1),
+            ("And now a lot of Indian entrepreneurs Mhmm.", 745.1, 748.5),
+        ];
+        let sentences: Vec<Sentence> = lines
+            .iter()
+            .map(|&(text, start, end)| Sentence {
+                text: text.into(),
+                start,
+                end,
+                first_word: 0,
+                word_count: 1,
+            })
+            .collect();
+        let short = Settled {
+            lengths: vec![LengthKind::Short],
+            ..podcast(10.0, 30.0)
+        };
+        let candidate = Candidate {
+            length_kind: Some(LengthKind::Short),
+            ..clip(1, 8)
+        };
+        let drafts = mended(candidate, &sentences, &short);
+        assert_eq!(sentences[drafts[0].last - 1].text, "So they do it really well.");
+        assert!(!drafts[0].dangling_end);
     }
 }

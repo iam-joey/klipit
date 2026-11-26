@@ -11,7 +11,9 @@
 mod checks;
 mod cold_open;
 mod curve;
+mod endings;
 mod prompts;
+mod replay;
 mod run;
 mod settings;
 mod tags;
@@ -216,6 +218,14 @@ impl LengthKind {
         match self {
             LengthKind::Short => (15.0, 25.0),
             LengthKind::Long => (35.0, 60.0),
+        }
+    }
+
+    /// How many seconds past what the checks accept a clip may run to finish its point instead of stopping in the middle of it.
+    pub fn stretch(self) -> f64 {
+        match self {
+            LengthKind::Short => 5.0,
+            LengthKind::Long => 10.0,
         }
     }
 

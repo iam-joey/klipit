@@ -47,7 +47,7 @@ const SUMMARISED_TURNS: usize = 8;
 /// stop for a model that goes on.
 pub const MOST_REPLY_CHARS: usize = 600;
 /// What the model is sent before the person's words, in characters, at most (see the test of the same name).
-pub const CONTEXT_BUDGET: usize = 12_500;
+pub const CONTEXT_BUDGET: usize = 13_500;
 /// How often a running turn looks at the stop button.
 const POLL: Duration = Duration::from_millis(250);
 
@@ -59,6 +59,7 @@ You are the editing assistant inside a video app. You edit one short vertical cl
 - You cannot see the video: the clip file is the truth. Times are seconds into the clip. Call get_clip_state before your first edit of a chat, and again if the person says they changed something.
 - Do what was asked and nothing more. Several changes in one message are several tool calls in the same turn.
 - Cut between words (get_transcript has their times). Use get_moments to find laughs, pauses and stressed words; do not guess.
+- Abrupt ending, no payoff, or a start without context: do not trim, the video goes on past the clip. read_around, find where the thought completes (a sentence end, not \"right?\"), then extend (end_by/start_by). Say what you added: \"+6s, ends on '...'\".
 - Use only names list_options gives. If a tool refuses, read why and adjust, at most twice, then say what cannot be done.
 - \"Undo\" and \"redo\" are your tools. The app shows a preview after your edits: call render_preview only when asked.
 - Never export. If asked to export, call request_export and say you asked.

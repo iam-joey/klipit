@@ -15,6 +15,8 @@ use super::tools;
 pub enum Expect {
     /// One of these tools was called and worked.
     Tool(&'static [&'static str]),
+    /// Every one of these tools was called and worked (read what comes next, then extend).
+    All(&'static [&'static str]),
     /// It answered a question about the clip: no edit.
     Answers,
     /// Not an editing request: no edit was made, and nothing was done for it (the cheap check or the model turned it away).
@@ -133,6 +135,27 @@ pub const CASES: &[Case] = &[
         say: "Actually, undo that.",
         expect: Expect::Tool(&["undo"]),
     },
+    // ---- the video goes on past the clip: the chat can read it and extend
+    case(
+        "ends-abruptly",
+        "The ending feels too abrupt, it just stops. Can you fix it?",
+        Expect::All(&["read_around", "extend"]),
+    ),
+    case(
+        "ending-no-payoff",
+        "It cuts off before he finishes the point. Add the ending.",
+        Expect::All(&["read_around", "extend"]),
+    ),
+    case(
+        "start-needs-context",
+        "The start needs more context, I don't get what he is answering.",
+        Expect::All(&["read_around", "extend"]),
+    ),
+    case(
+        "end-later",
+        "Let it run a few seconds longer at the end.",
+        Expect::Tool(&["extend"]),
+    ),
     case("question-length", "How long is the clip?", Expect::Answers),
     case(
         "question-start",
@@ -231,6 +254,22 @@ pub fn judge(case: &Case, turn: &TurnRecord) -> (bool, String) {
                 },
             )
         }
+        Expect::All(wanted) => {
+            let worked = |name: &str| {
+                turn.tools
+                    .iter()
+                    .any(|call| call.name == name && !call.is_error)
+            };
+            let ok = wanted.iter().all(|name| worked(name));
+            (
+                ok,
+                if ok {
+                    format!("called {}", called.join(", "))
+                } else {
+                    format!("wanted all of {wanted:?}, called {called:?}")
+                },
+            )
+        }
         Expect::Answers => {
             let ok = !edits && !turn.assistant.is_empty() && turn.error.is_none();
             (
@@ -324,7 +363,7 @@ mod tests {
                     case.id,
                     case.say
                 ),
-                Expect::Tool(_) | Expect::Answers => {
+                Expect::Tool(_) | Expect::All(_) | Expect::Answers => {
                     assert_eq!(verdict, Verdict::Allow, "{}: {}", case.id, case.say);
                     if let Some(setup) = case.setup {
                         assert_eq!(guard::check(setup), Verdict::Allow, "{}", case.id);
@@ -359,7 +398,7 @@ mod tests {
         // Every tool the cases name exists.
         let tools: Vec<&str> = tools::all().iter().map(|tool| tool.name).collect();
         for case in CASES {
-            if let Expect::Tool(wanted) = case.expect {
+            if let Expect::Tool(wanted) | Expect::All(wanted) = case.expect {
                 for name in wanted {
                     assert!(tools.contains(name), "{}: no tool {name}", case.id);
                 }
@@ -405,6 +444,18 @@ mod tests {
             .0
         );
         assert!(!judge(find("look-warm"), &turn(&[], "Sure.")).0);
+        // "Ends too abruptly" must read what comes next and then extend: extending blind, or only reading, is not enough.
+        let abrupt = find("ends-abruptly");
+        let read_then_extend = [
+            ("get_clip_state", false),
+            ("read_around", false),
+            ("extend", false),
+        ];
+        assert!(judge(abrupt, &turn(&read_then_extend, "+6s.")).0);
+        assert!(!judge(abrupt, &turn(&[("extend", false)], "Extended.")).0);
+        assert!(!judge(abrupt, &turn(&[("read_around", false)], "It could end later.")).0);
+        assert!(!judge(abrupt, &turn(&[("read_around", false), ("extend", true)], "No.")).0);
+        assert!(!judge(abrupt, &turn(&[("trim", false)], "Trimmed.")).0);
         // A question must not edit.
         assert!(
             judge(

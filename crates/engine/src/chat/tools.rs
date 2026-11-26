@@ -18,7 +18,7 @@ use crate::clips::{EffectKind, LOOKS};
 use crate::problem::Problem;
 
 /// The most characters the tool list may take (about 4 a token). A test holds the list to it.
-pub const LIST_BUDGET: usize = 7000;
+pub const LIST_BUDGET: usize = 7600;
 
 /// What a tool does with the arguments it was called with (already checked against its schema).
 pub type Run = fn(&mut ClipChat, &Map<String, Value>) -> Result<String>;
@@ -115,7 +115,7 @@ fn core() -> Vec<Tool> {
         },
         Tool {
             name: "trim",
-            description: "Keep only the stretch from start to end; everything outside it is cut. It can only shorten the clip.",
+            description: "Keep only the stretch from start to end; everything outside it is cut. It can only shorten the clip: to lengthen it use extend.",
             schema: object(json!({"start": number("seconds into the clip"), "end": number("seconds into the clip")}), &["start", "end"]),
             read_only: false,
             run: run_trim,
@@ -371,6 +371,8 @@ pub fn activity(name: &str) -> &'static str {
         "get_transcript" => "Reading the transcript",
         "get_moments" => "Finding the moments",
         "list_options" => "Checking what is available",
+        "read_around" => "Reading what comes around the clip",
+        "extend" => "Extending the clip",
         "render_preview" => "Making a preview",
         "set_layout" => "Laying the clip out",
         _ => "Editing",
