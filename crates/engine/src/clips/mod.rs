@@ -16,6 +16,7 @@ mod check;
 pub mod cleanup;
 mod edit;
 mod effects;
+mod extend;
 mod music;
 pub mod prototype;
 mod recipe;
@@ -39,6 +40,7 @@ use crate::problem::{Code, Problem};
 use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::{check, is_plain_name, POST_MOST};
 pub use edit::{Change, Session, Step};
+pub use extend::{around, Around, Extended, Near, LONGEST as EXTEND_LONGEST, MOST_PER_EDGE as EXTEND_MOST};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
 pub use music::Music;
 pub use recipe::{CaptionMode, CaptionPlan, Ease, EndCard, Ending, Opening, OpeningKind, Position, Recipe, Side, Title};
@@ -789,7 +791,7 @@ pub(crate) mod tests {
     }
 
     /// Two sentences with a filler, a swear and a long pause in them.
-    pub(super) fn transcript() -> Transcript {
+    pub(crate) fn transcript() -> Transcript {
         let said = [
             ("Honestly,", 10.0, 10.3),
             ("um", 10.5, 10.8),
@@ -834,7 +836,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(super) fn pick() -> Pick {
+    pub(crate) fn pick() -> Pick {
         Pick {
             first: 1,
             last: 2,
@@ -872,7 +874,7 @@ pub(crate) mod tests {
     }
 
     /// The built-in rules: there is no settings file where this looks.
-    pub(super) fn rules() -> Rules {
+    pub(crate) fn rules() -> Rules {
         Rules::load(
             &std::env::temp_dir().join("clipkit-test-no-settings-here"),
             "en",

@@ -4,6 +4,7 @@ pub mod chips;
 pub mod claude;
 pub mod driver;
 pub mod evals;
+pub mod extend;
 pub mod guard;
 pub mod mcp;
 pub mod more;

@@ -109,6 +109,13 @@ const EDITING: &[&str] = &[
     "volume",
     "shorter",
     "longer",
+    "abrupt",
+    "abruptly",
+    "extend",
+    "payoff",
+    "context",
+    "finish",
+    "cut-off",
 ];
 
 /// What no editing request says, whatever else it says: attempts at the assistant itself, the computer and its files.

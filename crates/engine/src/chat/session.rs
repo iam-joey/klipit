@@ -136,6 +136,15 @@ impl ClipChat {
         &self.dir
     }
 
+    /// The Clipkit home and the video's work folder, for the tools that read the video's own transcript.
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
+    }
+
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// Changes whenever the clip does (an edit, an undo, a redo): the chat tells the model when it moved without it.
     pub fn rev(&self) -> u64 {
         self.ledger.rev
