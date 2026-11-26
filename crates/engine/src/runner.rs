@@ -3006,23 +3006,27 @@ mod tests {
             .unwrap();
             let a = runner.submit(find("https://a.example/1")).unwrap();
             let b = runner.submit(find("https://a.example/2")).unwrap();
-            wait_until("the second to wait for the make line", || {
+            // Two videos pick at once, so whichever is picked first takes the make line and the other waits for it: it is not always
+            // the one asked for first.
+            let waits = |id: i64| {
                 runner
-                    .job(b.id)
+                    .job(id)
                     .is_some_and(|view| view.steps[2].state == StepState::Done && view.waiting.is_some())
-            });
-            let waiting = runner.job(b.id).unwrap();
+            };
+            wait_until("one of them to wait for the make line", || waits(a.id) || waits(b.id));
+            let (waiter, holder) = if waits(a.id) { (a.id, b.id) } else { (b.id, a.id) };
+            let waiting = runner.job(waiter).unwrap();
             assert_eq!(waiting.state, JobState::Running, "it has begun: only its last steps wait");
             let states: Vec<StepState> = waiting.steps.iter().map(|step| step.state).collect();
             assert_eq!(states, [StepState::Done, StepState::Done, StepState::Done, StepState::Waiting]);
             assert_eq!(waiting.waiting.map(|w| w.place), Some(2));
             // It can be taken out of the line there, with its steps done.
-            assert!(runner.cancel(b.id));
-            assert_eq!(runner.job(b.id).unwrap().state, JobState::Cancelled);
-            assert_eq!(Library::open().unwrap().job(b.id).unwrap().unwrap().state, JobState::Cancelled);
+            assert!(runner.cancel(waiter));
+            assert_eq!(runner.job(waiter).unwrap().state, JobState::Cancelled);
+            assert_eq!(Library::open().unwrap().job(waiter).unwrap().unwrap().state, JobState::Cancelled);
             gate.store(true, Ordering::Relaxed);
-            wait_until("the first to end", || ended(&runner, a.id));
-            assert_eq!(runner.job(a.id).unwrap().state, JobState::Done);
+            wait_until("the other to end", || ended(&runner, holder));
+            assert_eq!(runner.job(holder).unwrap().state, JobState::Done);
         });
     }
 
