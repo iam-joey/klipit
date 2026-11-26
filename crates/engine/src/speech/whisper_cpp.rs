@@ -150,15 +150,22 @@ impl WhisperCpp {
         if !out.success {
             return Err(stopped().detail(out.last_error_line()).into());
         }
-        let json = std::fs::read_to_string(output.with_extension("json"))
+        let json = std::fs::read(output.with_extension("json"))
             .map_err(|_| stopped().detail("it finished without writing the words"))?;
-        let words = parse_words(&json)?;
+        let words = parse_words(&readable(&json))?;
         Ok(if language == "en" {
             without_echo(words, ENGLISH_STYLE)
         } else {
             words
         })
     }
+}
+
+/// The text of Whisper's file. Where a stretch of speech runs out in the middle of a Hindi letter, Whisper writes the first
+/// bytes of that letter and no more, which is not text; the half letter is dropped, as nothing can be made of it, instead of
+/// the whole file being refused (a recording of ten minutes of Hindi has several).
+fn readable(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace('\u{FFFD}', "")
 }
 
 /// Removes the style hint where Whisper wrote it back as if it had been said,
@@ -355,6 +362,25 @@ mod tests {
         assert_eq!(
             words.iter().map(|word| word.confidence).collect::<Vec<_>>(),
             [0.5, 0.99, 0.99, 0.97]
+        );
+    }
+
+    #[test]
+    fn half_a_hindi_letter_at_the_end_of_a_stretch_is_dropped_and_the_rest_is_read() {
+        // "\u{92e}\u{947}\u{902}" is मेंं; the next piece is the first two bytes of a letter, cut off.
+        let mut json = output(&[
+            segment(" \u{92e}\u{947}\u{902}", 1000, &[(" \u{92e}", 0.9, 90), ("\u{947}", 0.9, 95), ("\u{902}", 0.9, 100)]),
+            segment(" X", 1000, &[(" X", 0.9, 101)]),
+            segment(" visit", 1500, &[(" visit", 0.9, 150)]),
+        ])
+        .into_bytes();
+        let at = json.windows(2).position(|pair| pair == b" X").unwrap() + 1;
+        json.splice(at..at + 1, [0xE0, 0xA4]);
+        assert!(String::from_utf8(json.clone()).is_err());
+        let words = parse_words(&readable(&json)).unwrap();
+        assert_eq!(
+            words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            ["\u{92e}\u{947}\u{902}", "visit"]
         );
     }
 
