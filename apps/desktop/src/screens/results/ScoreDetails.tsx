@@ -31,9 +31,10 @@ export function ScoreDetails({ card }: { card: Card }) {
   }, [pinned]);
   return (
     <span className="score-holder" ref={holder} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-      <button type="button" className="score" aria-expanded={open} aria-controls={id} aria-label={`Score ${scoreText(card.total)} out of 10. How it was worked out`} onClick={() => setPinned(!pinned)}>
-        {scoreText(card.total)}
+      <button type="button" className="score" aria-expanded={open} aria-controls={id} aria-label={`Score ${scoreText(card.shown)} out of 10, ${card.label}. How it was worked out`} onClick={() => setPinned(!pinned)}>
+        {scoreText(card.shown)}
         <small> / 10</small>
+        <small className="score-label"> · {card.label}</small>
       </button>
       {open ? (
         <div id={id} className="score-pop" role="group" aria-label={`How the score of ${card.title} was worked out`}>
@@ -64,7 +65,8 @@ export function ScoreDetails({ card }: { card: Card }) {
               </ul>
             </>
           ) : null}
-          <p className="muted small">The score says how well the clip follows what worked in hit podcast reels. Views also depend a lot on your page and audience.</p>
+          <p className="muted small">Claude's judgment of the clip's hook, whether it stands alone, the moment, how shareable it is and its energy. It is not real views, which depend a lot on your page and audience.</p>
+          <p className="muted small">Weak under 5 · Good 5–6.9 · Strong 7–7.9 · Banger 8 and up. The ratings are averaged, then stretched so a really good clip reads 8 or more.</p>
         </div>
       ) : null}
     </span>

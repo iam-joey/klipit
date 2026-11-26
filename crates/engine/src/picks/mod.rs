@@ -10,6 +10,7 @@
 
 mod checks;
 mod cold_open;
+mod curve;
 mod prompts;
 mod run;
 mod settings;
@@ -31,6 +32,7 @@ use crate::paths;
 use crate::problem::{Code, Problem};
 use crate::speech::Transcript;
 pub use checks::Dropped;
+pub use curve::{label as score_label, look as score_look};
 pub use settings::{lead_in, lead_in_to_cut, skip_lead_in};
 use settings::{Lean, Opening, Weights};
 pub use tags::{norm, LineKeywords, Punchline, Tag, TagKind};

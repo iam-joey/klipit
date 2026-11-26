@@ -7,7 +7,7 @@ import type { Card, QuickLook } from "../../bridge/types";
 import { BridgeProvider } from "../../context";
 import { ClipCard } from "./ClipCard";
 
-const card = { id: "3-people", title: "People change", total: 8, category: "funny", category_label: "Funny", reason: "x", scores: null, seconds: 42, preview: "/v/previews/3.mp4", preview_version: 3, poster: null, exported: [], doubtful_words: 0, risky: false, length_note: null } as unknown as Card;
+const card = { id: "3-people", title: "People change", total: 5.6, shown: 8, label: "Banger", category: "funny", category_label: "Funny", reason: "x", scores: null, seconds: 42, preview: "/v/previews/3.mp4", preview_version: 3, poster: null, exported: [], doubtful_words: 0, risky: false, length_note: null } as unknown as Card;
 const look: QuickLook = { clip: "3-people", file: "/v/drafts/3-people/draft.mp4", version: "abc", seconds: 42, width: 540, height: 960, pieces: 16, made: 1, bases_made: 0, captions_redrawn: false, sound_kept: true, unchanged: false, timings: { captions: 0, sound: 0, pieces: 0.2, join: 0.1, total: 0.4 } };
 
 function show(extra: { edited?: boolean; look?: QuickLook }, shown: Card = card) {
@@ -223,7 +223,9 @@ describe("the preview of a clip shows the whole upright picture", () => {
 describe("the score of a clip says how it came about", () => {
   const scored = {
     ...card,
-    total: 6.6,
+    total: 5.0,
+    shown: 6.6,
+    label: "Good",
     scores: { hook: 7, moment: 8, stands_alone: 6, energy: 5, share: 6 },
     adjustments: [
       { points: 0.4, reason: "Opens with a quote, which did well in hit podcast reels" },
@@ -240,7 +242,8 @@ describe("the score of a clip says how it came about", () => {
     expect(within(pop).getAllByRole("progressbar")).toHaveLength(5);
     const moves = within(within(pop).getByLabelText("What moved the score")).getAllByRole("listitem").map((item) => item.textContent);
     expect(moves).toEqual(["+0.4Opens with a quote, which did well in hit podcast reels", "−0.3The liveliest moment comes only at the very end"]);
-    expect(pop.textContent).toContain("The score says how well the clip follows what worked in hit podcast reels. Views also depend a lot on your page and audience.");
+    expect(pop.textContent).toContain("Claude's judgment of the clip's hook, whether it stands alone, the moment, how shareable it is and its energy. It is not real views, which depend a lot on your page and audience.");
+    expect(pop.textContent).toContain("Weak under 5 · Good 5–6.9 · Strong 7–7.9 · Banger 8 and up.");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("group", { name: "How the score of People change was worked out" })).toBeNull();
   });
@@ -253,7 +256,14 @@ describe("the score of a clip says how it came about", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Score 6\.6 out of 10/ }));
     show({}, { ...scored, scores: null, adjustments: undefined });
     fireEvent.click(screen.getAllByRole("button", { name: /^Score 6\.6 out of 10/ })[1]);
-    expect(screen.getAllByText(/Views also depend a lot on your page and audience/)).toHaveLength(1);
+    expect(screen.getAllByText(/It is not real views, which depend a lot on your page and audience/)).toHaveLength(1);
+  });
+
+  it("shows the label beside the score that is shown, not the raw total", () => {
+    show({}, scored);
+    const chip = screen.getByRole("button", { name: /^Score 6\.6 out of 10, Good/ });
+    expect(chip.textContent).toBe("6.6 / 10 · Good");
+    expect(screen.queryByText(/5\.0/)).toBeNull();
   });
 
   it("opens on pointing at the chip too", () => {

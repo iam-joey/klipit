@@ -71,9 +71,9 @@ export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-/** The cards to show: one category (or all) and a minimum score, best first. */
+/** The cards to show: one category (or all) and a minimum shown score, best first (by the raw total, which the engine ranks by). */
 export function visibleCards(cards: Card[], category: string, minScore: number): Card[] {
-  return cards.filter((card) => (category === "all" || card.category === category) && card.total >= minScore).sort((a, b) => b.total - a.total);
+  return cards.filter((card) => (category === "all" || card.category === category) && card.shown >= minScore).sort((a, b) => b.total - a.total);
 }
 
 /** The categories that the cards have, in the order first seen. */
@@ -92,7 +92,7 @@ export const SCORE_LABELS: [keyof NonNullable<Card["scores"]>, string][] = [
   ["share", "Worth sharing"],
 ];
 
-export const scoreText = (total: number) => total.toFixed(1);
+export const scoreText = (shown: number) => shown.toFixed(1);
 
 const RECIPE_LABELS: Record<string, string> = { podcast_punch: "Podcast Punch", title_bar_podcast: "Title-Bar Podcast", dark_one_word: "Dark One-Word" };
 /** A style preset as a person reads it: "podcast_punch" is "Podcast Punch"; one the app does not know is its name with spaces. */

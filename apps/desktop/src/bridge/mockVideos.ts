@@ -137,6 +137,9 @@ function cardsFor(content: ContentType): Card[] {
     id: `${index + 1}-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24)}`,
     title,
     total,
+    // The mock rows are written as the score a person sees, so the raw total is the same number here.
+    shown: total,
+    label: total < 5 ? "Weak" : total < 7 ? "Good" : total < 8 ? "Strong" : "Banger",
     category,
     category_label: CHOICES.categories.find((c) => c.id === category)?.label ?? category,
     reason,

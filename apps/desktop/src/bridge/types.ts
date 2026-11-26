@@ -465,8 +465,12 @@ export interface Card {
   id: string;
   /** The hook title. */
   title: string;
-  /** Out of 10. */
+  /** The raw total the engine ranks clips by. It sits between about 3 and 7, so it is not what a person is shown; see `shown`. */
   total: number;
+  /** Out of 10: the score a person sees, the raw total on the engine's fixed curve. A really good clip reads 8 or more. */
+  shown: number;
+  /** The word beside it: "Weak" (under 5), "Good", "Strong" (7 or more) or "Banger" (8 or more). */
+  label: string;
   /** "funny", "first_reaction"... */
   category: string;
   category_label: string;

@@ -47,7 +47,12 @@ pub struct ExportedFile {
 pub struct Card {
     pub id: String,
     pub title: String,
+    /// The raw total the clips are ranked by.
     pub total: f64,
+    /// What the card shows: the total on the fixed curve of `picks/curve.json`, out of 10. Never ranks differently from `total`.
+    pub shown: f64,
+    /// The word beside it: "Weak" under 5, "Good", "Strong" from 7, "Banger" from 8.
+    pub label: String,
     pub category: String,
     pub category_label: String,
     pub reason: String,
@@ -306,10 +311,14 @@ fn card(clip: &ClipFile, row: &ClipRow, folder: &Path) -> Card {
     };
     let preview_version = preview.as_ref().and_then(version).unwrap_or(0);
     let cover = cover::current(folder, clip);
+    let total = scorecard.map_or(0.0, |card| card.total);
+    let (shown, label) = crate::picks::score_look(&paths::home(), total);
     Card {
         id: clip.id.clone(),
         title: clip.hook.lines.join(" "),
-        total: scorecard.map_or(0.0, |card| f64::from(card.total)),
+        total: f64::from(total),
+        shown: f64::from(shown),
+        label: label.to_string(),
         category: category.map_or_else(String::new, |category| category.name().to_string()),
         category_label: category
             .map_or_else(String::new, |category| capitalised(&category.label())),
@@ -558,6 +567,9 @@ mod tests {
         };
         let card = card(&clip, &row, Path::new("/nowhere"));
         assert_eq!(card.doubtful_words, 1);
+        // The card keeps the raw total the clips are ranked by, and shows it on the curve with its word.
+        assert_eq!(card.total, 7.8_f32 as f64);
+        assert_eq!((card.shown, card.label.as_str()), (9.5, "Banger"));
         assert!(card.ticked && card.preview.is_none());
         // A clip with no music has no song to add; one with a song of the music folder has its card.
         assert!(card.song.is_none());

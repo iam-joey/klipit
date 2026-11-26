@@ -1,0 +1,15 @@
+{
+  "about": "How a clip's raw total (what clips are ranked by) reads on the score a person sees. Fitted on the 1037 distinct podcast picks of 9 videos in the saved runs on this Mac, made with the current prompt (picks method 5 and 6): raw p2 3.0, p10 3.6, p25 4.2, p50 4.9, p75 5.6, p90 6.2, p98 7.1, max 8.0. Raw totals sit between 3 and 7 and so read 5 or 6; this stretches them so the middle clip reads 6, the best tenth 8 or more, the best fiftieth 9 or more and the weakest tenth 4 or less. Ranking is never changed: the curve only rises. The same raw total reads the same on every video.",
+  "anchors": [
+    [0.0, 0.0],
+    [3.0, 3.0],
+    [3.6, 4.0],
+    [4.2, 5.0],
+    [4.9, 6.0],
+    [5.6, 7.0],
+    [6.2, 8.0],
+    [7.1, 9.0],
+    [8.0, 9.7],
+    [10.0, 10.0]
+  ]
+}

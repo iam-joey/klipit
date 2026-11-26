@@ -1043,6 +1043,10 @@ input[type="range"] {
   opacity: 0.8;
 }
 
+.score .score-label {
+  opacity: 1;
+}
+
 .score:focus-visible,
 .chip-button:focus-visible,
 .tabs button:focus-visible {

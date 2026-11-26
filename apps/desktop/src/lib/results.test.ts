@@ -4,7 +4,7 @@ import { jobView, steps } from "../test-jobs";
 import { categoriesOf, formatClock, isWaiting, parseClock, relativeDate, restyleChanges, stepName, visibleCards, waitingText } from "./results";
 
 const card = (id: string, total: number, category: string): Card => ({
-  id, title: id, total, category, category_label: category, reason: "", scores: null, seconds: 30, risky: false, doubtful_words: 0, length_note: null,
+  id, title: id, total, shown: total, label: "", category, category_label: category, reason: "", scores: null, seconds: 30, risky: false, doubtful_words: 0, length_note: null,
   preview: null, preview_version: 0, poster: null, layout: "auto", style: "bold", sounds_on: false, swears: "show", ticked: total >= 7, exported: [],
 });
 
@@ -30,6 +30,10 @@ describe("results helpers", () => {
     const cards = [card("a", 6.1, "funny"), card("b", 8.4, "fail"), card("c", 7.2, "funny")];
     expect(visibleCards(cards, "all", 0).map((c) => c.id)).toEqual(["b", "c", "a"]);
     expect(visibleCards(cards, "funny", 7).map((c) => c.id)).toEqual(["c"]);
+    // The minimum is on the score that is shown; the order is the raw total's, which the engine ranks by.
+    const stretched = [{ ...card("x", 5.0, "funny"), shown: 6.1 }, { ...card("y", 5.6, "funny"), shown: 7.0 }];
+    expect(visibleCards(stretched, "all", 7).map((c) => c.id)).toEqual(["y"]);
+    expect(visibleCards(stretched, "all", 6).map((c) => c.id)).toEqual(["y", "x"]);
     expect(categoriesOf(cards).map((c) => c.id)).toEqual(["funny", "fail"]);
   });
 

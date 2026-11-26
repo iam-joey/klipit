@@ -1195,8 +1195,9 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
         } else {
             ""
         };
+        let (shown, label) = picks::score_look(&paths::home(), pick.total);
         println!(
-            "\n{:>2}. {:.1}  {}{}  {}-{} ({:.0} s, sentences {}-{}){risky}",
+            "\n{:>2}. {shown:.1} {label} (raw {:.1})  {}{}  {}-{} ({:.0} s, sentences {}-{}){risky}",
             rank + 1,
             pick.total,
             pick.length_kind
