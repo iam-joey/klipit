@@ -106,6 +106,19 @@ pub struct FindOptions {
     /// What to do about swear words: as said unless the person chooses otherwise.
     #[serde(default)]
     pub swears: SwearMode,
+    /// The language spoken, as a two-letter code ("en", "hi" for Hindi and Hinglish). Found from the sound when not given or "auto".
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+impl FindOptions {
+    /// The language to hear the video in as a lower-case code, or `None` to find it from the sound ("auto", empty or not given).
+    fn spoken_language(&self) -> Option<String> {
+        self.language
+            .as_deref()
+            .map(|language| language.trim().to_lowercase())
+            .filter(|language| !language.is_empty() && language != "auto")
+    }
 }
 
 fn auto() -> String {
@@ -1227,6 +1240,7 @@ impl Runner {
             sounds_volume: look.sounds_volume,
             swears: look.swears,
             cleanup: look.cleanup,
+            language: look.language.as_deref(),
             only,
             mode: Mode::Preview,
             out_in_work_folder: Some(results::PREVIEWS_FOLDER),
@@ -1325,6 +1339,7 @@ fn picks_differ(before: &FindOptions, now: &FindOptions) -> bool {
         &before.from,
         &before.to,
         &before.content_type,
+        &before.spoken_language(),
     ) != (
         &now.instruction,
         &now.length,
@@ -1333,6 +1348,7 @@ fn picks_differ(before: &FindOptions, now: &FindOptions) -> bool {
         &now.from,
         &now.to,
         &now.content_type,
+        &now.spoken_language(),
     )
 }
 
@@ -1346,6 +1362,8 @@ struct Look {
     sounds_volume: Option<f64>,
     swears: Option<SwearMode>,
     cleanup: Cleanup,
+    /// The language to hear the video in; found from the sound when `None`.
+    language: Option<String>,
 }
 
 impl Look {
@@ -1361,6 +1379,7 @@ impl Look {
             sounds_volume: Some(options.sounds_volume),
             swears: Some(options.swears),
             cleanup: options.cleanup,
+            language: options.spoken_language(),
         }
     }
 }
@@ -1862,7 +1881,28 @@ mod tests {
             sounds_on: false,
             sounds_volume: 1.0,
             swears: SwearMode::Show,
+            language: None,
         })
+    }
+
+    #[test]
+    fn the_language_is_found_from_the_sound_unless_one_is_chosen_and_a_new_one_makes_new_picks() {
+        let Request::Find(options) = find("https://youtu.be/a") else { unreachable!() };
+        assert_eq!(Look::of(&options).language, None);
+        for said in [Some("auto"), Some(" Auto "), Some("")] {
+            let asked = FindOptions { language: said.map(String::from), ..options.clone() };
+            assert_eq!(Look::of(&asked).language, None, "{said:?}");
+            assert!(!picks_differ(&options, &asked), "{said:?}");
+        }
+        let hindi = FindOptions { language: Some(" HI ".into()), ..options.clone() };
+        assert_eq!(Look::of(&hindi).language.as_deref(), Some("hi"));
+        // The transcript is made again in another language, so the picks and clips of the last time do not stand.
+        assert!(picks_differ(&options, &hindi));
+        assert!(!picks_differ(&hindi, &FindOptions { language: Some("hi".into()), sounds_on: true, ..hindi.clone() }));
+        // A find saved before there was a language is read as Auto.
+        let mut old = serde_json::to_value(&options).unwrap();
+        old.as_object_mut().unwrap().remove("language");
+        assert_eq!(serde_json::from_value::<FindOptions>(old).unwrap().language, None);
     }
 
     #[test]

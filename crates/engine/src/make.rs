@@ -319,9 +319,13 @@ fn run_phases(
 
     // 2. transcript
     on_event(Event::Starting { number: 2 });
-    let saved = speech::saved(&folder)
+    let mut saved = speech::saved(&folder)
         .ok()
         .filter(|_| options.speech_model.is_none() && options.language.is_none());
+    // A transcript of Hindi made before it was written in Roman letters is written so now.
+    if let Some(transcript) = saved.as_mut() {
+        speech::roman::ensure(&folder, transcript)?;
+    }
     let reused = saved.is_some();
     let transcript = match saved {
         Some(transcript) => transcript,

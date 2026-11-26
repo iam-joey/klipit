@@ -1,5 +1,5 @@
 import type { Choices } from "../../bridge/types";
-import type { FindForm } from "../../lib/find";
+import { languageChoices, type FindForm } from "../../lib/find";
 import { SwearSelect } from "../../lib/swears";
 import { Switch } from "../../ui";
 
@@ -52,6 +52,14 @@ export function MoreOptions({ form, set, choices }: { form: FindForm; set: (patc
           <option value="pauses_and_fillers">Cut long pauses and “um”s</option>
           <option value="fillers_only">Cut only “um”s</option>
           <option value="nothing">Keep everything</option>
+        </select>
+      </label>
+      <label>
+        <span>Spoken language</span>
+        <select className="field" value={form.language} onChange={(e) => set({ language: e.target.value as FindForm["language"] })} aria-label="Spoken language">
+          {languageChoices.map((c) => (
+            <option key={c.id} value={c.id}>{c.label}</option>
+          ))}
         </select>
       </label>
       <label>

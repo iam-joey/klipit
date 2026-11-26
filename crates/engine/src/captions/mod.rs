@@ -14,7 +14,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::clips::{self, Censor, ClipFile};
+use crate::clips::{self, Censor, ClipFile, Fix};
 use crate::intake::{fnv1a, VideoInfo};
 use crate::paths;
 use crate::problem::{Code, Problem};
@@ -256,9 +256,9 @@ pub fn draw_cover(
     command.arg(script).arg("cover");
     // `--name=value`: a hook that starts with a dash is still a value.
     command.arg(format!("--picture={}", picture.display()));
-    command.arg(format!("--hook={hook}"));
+    command.arg(format!("--hook={}", crate::speech::roman::transliterate_text(hook)));
     if let Some(accent) = accent {
-        command.arg(format!("--accent={accent}"));
+        command.arg(format!("--accent={}", crate::speech::roman::transliterate_text(accent)));
     }
     command.arg(format!("--out={}", out.display()));
     let output = process::run(&mut command, None, LIMIT)?;
@@ -317,13 +317,30 @@ fn write_view(
     file: &Path,
     clip: &ClipFile,
 ) -> Result<PathBuf> {
-    let view = Censor::for_clip(home, clip)?.caption_view(clip);
+    let view = in_roman_letters(Censor::for_clip(home, clip)?.caption_view(clip));
     let path = folder
         .join(kind)
         .join(DRAWN_FROM_FOLDER)
         .join(file.file_name().unwrap_or_default());
     paths::write_atomic(&path, &serde_json::to_string(&view)?)?;
     Ok(path)
+}
+
+/// The clip with any Devanagari in what its captions draw (the words as said or as a person changed them, the key words and the
+/// title) written in Roman letters. The caption fonts have no Devanagari, so it would be drawn as boxes; speech is written in Roman
+/// letters as it is heard (see `speech::roman`), so this is only for what slipped in after: a word typed by hand, an old clip file.
+fn in_roman_letters(mut view: ClipFile) -> ClipFile {
+    use crate::speech::roman::transliterate_text as roman;
+    for word in &mut view.words {
+        word.text = roman(&word.text);
+        if let Some(Fix::Text { text }) = &mut word.fix {
+            *text = roman(text);
+        }
+    }
+    for text in view.captions.keywords.iter_mut().chain(&mut view.hook.lines) {
+        *text = roman(text);
+    }
+    view
 }
 
 /// A clip file made before there were styles says "house". It gets the style of its kind of video.
@@ -521,6 +538,25 @@ pub(crate) mod tests {
                 "the clip file keeps the word as it was said"
             );
         }
+    }
+
+    #[test]
+    fn devanagari_that_reaches_the_captions_or_the_title_is_drawn_in_roman_letters_and_the_clip_file_keeps_it() {
+        let (home, folder) = (scratch("captions-roman-home"), scratch("captions-roman"));
+        let file = folder.join("clip.json");
+        let mut clip = planned();
+        clip.words[0].text = "नहीं,".into();
+        clip.words[1].fix = Some(Fix::Text { text: "बहुत".into() });
+        clip.captions.keywords = vec!["पैसा".into(), "money".into()];
+        clip.hook.lines = vec!["पैसा कमाना easy है".into()];
+        clips::save(&file, &clip).unwrap();
+        let view = clips::load(&write_view(&home, &folder, CAPTIONS_FOLDER, &file, &clips::load(&file).unwrap()).unwrap()).unwrap();
+        assert_eq!(view.words[0].text, "nahi,");
+        assert_eq!(clips::caption(&view.words[1]), Some("bahut"));
+        assert_eq!(view.captions.keywords, ["paisa", "money"]);
+        assert_eq!(view.hook.lines, ["paisa kamaana easy hai"]);
+        assert_eq!(view.words[2].text, clip.words[2].text, "words with no Devanagari are as they were");
+        assert_eq!(clips::load(&file).unwrap().words[0].text, "नहीं,", "the clip file is left alone");
     }
 
     #[test]

@@ -123,6 +123,20 @@ pub fn window_schema(settled: &Settled) -> Value {
     json!({"type": "object", "additionalProperties": false, "required": ["clips"], "properties": {"clips": {"type": "array", "maxItems": MOST_CLIPS, "items": clip_schema(settled)}}})
 }
 
+/// What the model is told when the speech is Hindi or Hinglish, whose rules the English prompt does not spell out: the
+/// transcript has been written in Roman letters (see `speech::roman`), and titles are written the way the captions are.
+/// Empty for any other language.
+pub fn language_note(language: &str) -> &'static str {
+    if language != crate::speech::hindi::HINDI {
+        return "";
+    }
+    "The speech is Hindi or Hinglish (Hindi with English words in it), written in Roman letters the way people type it: \"yeh bahut important hai\". \
+     Choose clips by what is said and what it means, not by English cues, and apply the same rules to Hindi:\n\
+     - A hook is a question (kya, kyun, kaise, kaun, kitna: but \"samjhe?\" and \"hai na?\" ask nothing), a saying (\"log kehte hain ki...\", \"ek kahawat hai...\"), or a short command (\"mat...\", \"kabhi ... mat\", \"suno...\", \"socho...\", \"yaad rakho...\").\n\
+     - A clip never starts on a word that only continues the thought (\"aur\", \"lekin\", \"toh\", \"phir\", \"isliye\", \"kyunki\", \"matlab\") or on a greeting, and never ends on a reply or a reaction (\"haan\", \"achha\", \"bilkul\", \"sahi\", \"hmm\", \"ji\", \"arre waah\") or a laugh. A Hindi sentence ends on its verb (\"hai\", \"tha\", \"karo\"): one that stops on \"ki\", \"ke\", \"ka\", \"ko\", \"mein\", \"se\" or \"aur\" is cut short.\n\
+     - Write every title, reason, share_reason and mood in English or in Roman Hinglish (\"Paisa kamana easy hai, bachana mushkil\"), never in Devanagari. A title is at most 70 characters and says the surprising thing in the words the speaker would use. Copy keywords and punchline words exactly as the transcript spells them.\n\n"
+}
+
 /// The request for one window.
 pub fn window_prompt(
     info: &VideoInfo,
@@ -192,9 +206,10 @@ pub fn window_prompt(
          The time on a line is when its sentence starts, so the time on the line after the last one is about where the clip ends. Check the length against the times before you answer: clips outside the range are thrown away.\n\
          Name each clip by sentence numbers (the number at the start of every line): \"first\" is its first sentence and \"last\" its last. Never write a time. \
          Start on a sentence that makes sense without the one before it, and end on the sentence that completes the thought. Clips must not overlap.\n\n\
-         Lines marked >> fall in a stretch that a program found loud or lively, so someone is often reacting there even when the words are few (game noise, shouting, laughter). Look closely at those stretches. They are only a hint, though: read all of the transcript, because a good quiet moment is as welcome as a loud one, and a loud moment with nothing behind it is not a clip.\n\n\
+         Lines marked >> fall in a stretch that a program found loud or lively, so someone is often reacting there even when the words are few (game noise, shouting, laughter). Look closely at those stretches. They are only a hint, though: read all of the transcript, because a good quiet moment is as welcome as a loud one, and a loud moment with nothing behind it is not a clip.\n\n{note}\
          Transcript:\n{lines}",
         title = info.title,
+        note = language_note(&transcript.language),
         from = moments::clock(window.from),
         until = moments::clock(window.until),
     )
@@ -215,6 +230,7 @@ pub fn ranking_prompt(
     if drafts.iter().any(|draft| draft.length_kind.is_some()) {
         text.push_str("A short clip is judged as a short one: its hook is its first line, and it needs no build-up, only a line that lands. Judge its hook by its first sentence alone: a question, a quote or saying, or a short command is a hook (7 to 10); a short bold or contrarian statement is a 4 to 6; a plain statement, a story that starts \"I was\", a bare number or a warm-up is 3 or less. Score its stands_alone down when it ends on a reply (\"yeah\", \"right\", \"exactly\") or a reaction instead of the payoff.\n");
     }
+    text.push_str(language_note(&transcript.language));
     if let Some(instruction) = instruction {
         text.push_str(&format!("The person who asked for these clips wants this: \"{instruction}\". For each clip also give \"on_topic\", from 0 (nothing to do with it) to 10 (exactly it), on one scale for all of them.\n"));
     }
@@ -389,6 +405,25 @@ mod tests {
                 && !prompt.contains("Use only these categories")
         );
         assert!(prompt.contains("from 1:02:05 to 1:02:21"));
+    }
+
+    #[test]
+    fn hindi_speech_gets_a_note_on_hinglish_hooks_replies_and_roman_titles_and_other_languages_get_none() {
+        let note = language_note("hi");
+        for wanted in ["Roman letters", "kabhi ... mat", "aur", "haan", "never in Devanagari", "exactly as the transcript spells"] {
+            assert!(note.contains(wanted), "{wanted}");
+        }
+        assert_eq!(language_note("en"), "");
+        let window = Window { numbers: 2..=3, from: 3725.0, until: 3741.0 };
+        let mut hindi = transcript();
+        hindi.language = "hi".into();
+        let prompt = window_prompt(&info(), &hindi, &[], &settled(), &window, &[(None, 4)]);
+        assert!(prompt.contains(note) && prompt.contains(&format!("{note}Transcript:\n2 [")), "{prompt}");
+        let english = window_prompt(&info(), &transcript(), &[], &settled(), &window, &[(None, 4)]);
+        assert!(!english.contains("Hinglish"));
+        // The ranking that follows is told the same.
+        assert!(ranking_prompt(&hindi, &[], None).contains("Hinglish"));
+        assert!(!ranking_prompt(&transcript(), &[], None).contains("Hinglish"));
     }
 
     #[test]

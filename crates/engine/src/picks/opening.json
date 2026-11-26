@@ -12,5 +12,19 @@
     "command_starts": ["stop", "don't", "do not", "never", "start", "imagine", "remember", "ask", "try", "listen", "forget", "focus", "learn", "choose", "stay", "keep", "become", "be", "give", "write", "you need to", "you have to", "you must", "you should", "you gotta", "you got to", "pick", "say"],
     "empty_questions": ["you know", "do you know", "you know what i mean", "know what i mean", "does that make sense", "make sense", "you see", "right", "okay", "really", "isn't that right", "do you understand", "you understand", "what do you mean", "what does that mean", "why is that", "how so", "is that right", "is that true"],
     "reply_words": ["yeah", "yes", "yep", "yup", "right", "exactly", "mhmm", "mm-hmm", "mm", "uh-huh", "huh", "okay", "ok", "wow", "oh", "true", "sure", "absolutely", "totally", "definitely", "really", "interesting", "amazing", "incredible", "crazy", "insane", "nice", "cool", "great", "correct", "indeed", "no", "i", "know", "my", "god", "that's", "it's", "so", "just"]
+  },
+  "hi": {
+    "never_start_with": ["aur", "lekin", "magar", "um", "umm", "uh", "uhh", "hmm", "hi", "hello", "namaste", "namaskar", "pranam", "swagat", "welcome"],
+    "needs_a_name": ["woh", "wo", "vo", "ve", "usne", "usko", "uska", "uski", "uske", "unhone", "unka", "unki", "unke", "unko", "iska", "iski", "iske", "isne", "isko", "yeh", "ye", "it", "that", "those", "these", "he", "she", "they"],
+    "fewest_words": 2,
+    "look_ahead": 4,
+    "hook_penalty": 3,
+    "lead_in": ["matlab", "mtlb", "toh", "to", "aur", "haan", "han", "na", "yaar", "basically", "actually", "like", "umm", "um", "uh", "uhh", "hmm", "achha", "accha", "acha", "arre", "so", "well", "okay", "ok", "now,", "yeah", "right,"],
+    "needs_setup": ["phir", "fir", "tab", "tabhi", "isliye", "isi liye", "is wajah se", "isi wajah se", "kyunki", "kyuki", "yaani", "yani", "iska matlab", "matlab yeh", "uske baad", "uske bad", "agla", "agli", "agla wala", "dusra", "doosra", "ek aur", "then", "because", "that's why"],
+    "dangling_end": ["aur", "ya", "ki", "ke", "ka", "ko", "se", "mein", "par", "toh", "lekin", "magar", "kyunki", "agar", "jab", "jo", "isliye", "phir", "tab", "tak", "liye", "wala", "wale", "and", "but", "so", "because", "the", "to", "of"],
+    "quote_markers": ["log kehte hain", "log bolte hain", "kehte hain ki", "bolte hain ki", "kaha jata hai", "kahawat hai", "ek kahawat", "ek quote hai", "ek line hai", "kisi ne kaha", "kisi ne bola", "kaha tha", "kehte the", "bolte the", "sahi kaha hai", "people say", "they say", "famously said"],
+    "command_starts": ["mat", "kabhi mat", "ruko", "ruk jao", "suno", "dekho", "dekhiye", "socho", "sochiye", "yaad rakho", "chhodo", "chodo", "karo", "seekho", "sikho", "banao", "bolo", "samjho", "dhyan do", "band karo", "bandh karo", "shuru karo", "ab se", "stop", "don't", "never", "start", "imagine", "remember", "listen", "focus"],
+    "empty_questions": ["samajh rahe ho", "samajh rahe hain", "samjhe", "samjhe na", "samajh aaya", "samajh aa raha hai", "hai na", "hain na", "sahi hai na", "theek hai", "theek hai na", "pata hai", "pata hai na", "dekha", "na", "kya", "kyun", "kaise", "achha", "accha", "sach mein", "kya matlab", "you know", "right", "okay", "really"],
+    "reply_words": ["haan", "han", "ji", "jee", "bilkul", "sahi", "theek", "hai", "toh", "na", "yaar", "bhai", "achha", "accha", "acha", "hmm", "mm", "mhm", "wow", "oh", "oho", "arre", "waah", "wah", "sach", "mein", "kya", "baat", "kamaal", "zabardast", "badhiya", "mast", "really", "exactly", "right", "yes", "yeah", "okay", "ok", "nice", "true"]
   }
 }
