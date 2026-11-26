@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde::Deserialize;
 
+use super::hindi;
 use super::models::ModelSpec;
 use super::{longest_word, ms, plain, Heard, SpeechModel, Word};
 use crate::paths;
@@ -55,10 +56,34 @@ impl SpeechModel for WhisperCpp {
 }
 
 impl WhisperCpp {
-    /// The language spoken in `audio`, as a two-letter code.
+    /// The language spoken in `audio`, as a two-letter code. Whisper only listens to half a minute when asked, and a start with
+    /// music or an English greeting says little of a Hinglish talk, so a long recording is listened to at three places and the
+    /// language most of them found is the answer.
     fn language(&self, audio: &Path) -> Result<String> {
+        let seconds = crate::intake::media::probe(audio).map_or(0.0, |probe| probe.duration);
+        let mut votes = Vec::new();
+        let mut failure = None;
+        for (start, length) in hindi::listening_windows(seconds) {
+            match self.language_in(audio, start, length) {
+                Ok(code) => votes.push(code),
+                Err(error) => failure = Some(error),
+            }
+        }
+        match (hindi::pick_language(&votes), failure) {
+            (Some(code), _) => Ok(code),
+            (None, Some(error)) => Err(error),
+            (None, None) => Err(Problem::new(Code::Unexpected, "Whisper could not tell which language is spoken.")
+                .fix("Choose the language yourself and try again.")
+                .into()),
+        }
+    }
+
+    /// What Whisper makes of the language of the `length` seconds of `audio` from `start`.
+    fn language_in(&self, audio: &Path, start: f64, length: f64) -> Result<String> {
         let mut command = self.command(audio)?;
         command.args(["--language", "auto", "--detect-language"]);
+        command.args(["--offset-t", &format!("{}", (start * 1000.0) as u64)]);
+        command.args(["--duration", &format!("{}", (length * 1000.0) as u64)]);
         let out = run(&mut command, None, Duration::from_secs(300))?;
         parse_detected(&out.stderr).ok_or_else(|| {
             Problem::new(

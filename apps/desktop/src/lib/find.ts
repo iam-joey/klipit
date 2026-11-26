@@ -1,7 +1,7 @@
 // What the Home screen sends with "Find clips", and the last thing it sent (so that a blocked download can be started
 // again with a file and the same choices).
 
-import type { Cleanup, ClipCount, ClipLength, ContentType, EditStyle, FindOptions, Problem, SwearMode } from "../bridge/types";
+import type { Cleanup, ClipCount, ClipLength, ContentType, EditStyle, FindOptions, Problem, SpokenLanguage, SwearMode } from "../bridge/types";
 import { parseClock } from "./results";
 
 export interface FindForm {
@@ -21,10 +21,19 @@ export interface FindForm {
   soundsOn: boolean;
   soundsVolume: number;
   swears: SwearMode;
+  /** "" is Auto: the language is found from the sound. */
+  language: SpokenLanguage | "";
 }
 
+/** What "Spoken language" in More options offers: Auto (found from the sound), English, and Hindi / Hinglish. */
+export const languageChoices: { id: SpokenLanguage | ""; label: string }[] = [
+  { id: "", label: "Auto" },
+  { id: "en", label: "English" },
+  { id: "hi", label: "Hindi / Hinglish" },
+];
+
 export const emptyForm = (soundsOn = false, soundsVolume = 1): FindForm => ({
-  input: "", contentType: "podcast", count: "auto", lengths: "both", editStyle: "mix", minLength: "", maxLength: "", from: "", to: "", instruction: "", layout: "", style: "", cleanup: "auto", soundsOn, soundsVolume, swears: "show",
+  input: "", contentType: "podcast", count: "auto", lengths: "both", editStyle: "mix", minLength: "", maxLength: "", from: "", to: "", instruction: "", layout: "", style: "", cleanup: "auto", soundsOn, soundsVolume, swears: "show", language: "",
 });
 
 const bad = (message: string, fix: string): Problem => ({ code: "bad_input", message, fix, subject: null, detail: null });
@@ -44,7 +53,7 @@ export function buildOptions(form: FindForm): { options: FindOptions } | { probl
     options: {
       input, content_type: form.contentType, count: form.count, length, lengths: form.lengths, edit_style: form.editStyle, from, to,
       instruction: form.instruction.trim() || null, layout: form.layout || null, style: form.style || null,
-      cleanup: form.cleanup, sounds_on: form.soundsOn, sounds_volume: form.soundsVolume, swears: form.swears,
+      cleanup: form.cleanup, sounds_on: form.soundsOn, sounds_volume: form.soundsVolume, swears: form.swears, language: form.language || null,
     },
   };
 }

@@ -113,6 +113,31 @@ describe("Home", () => {
     expect(find).toHaveBeenCalledWith(expect.objectContaining({ swears: "star" }));
   });
 
+  it("finds the language from the sound unless Hindi / Hinglish or English is chosen in More options", async () => {
+    const user = userEvent.setup();
+    const { bridge, onOpen } = home();
+    const find = vi.spyOn(bridge, "findClips");
+    await user.type(screen.getByLabelText("Video link"), "https://youtu.be/abc");
+    await user.click(screen.getByRole("button", { name: "More options" }));
+    const language = screen.getByLabelText("Spoken language") as HTMLSelectElement;
+    expect(language.value).toBe("");
+    expect(Array.from(language.options).map((option) => option.textContent)).toEqual(["Auto", "English", "Hindi / Hinglish"]);
+    await user.selectOptions(language, "hi");
+    await user.click(screen.getByRole("button", { name: "Find clips" }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalled());
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ language: "hi" }));
+  });
+
+  it("sends no language when it is left on Auto", async () => {
+    const user = userEvent.setup();
+    const { bridge, onOpen } = home();
+    const find = vi.spyOn(bridge, "findClips");
+    await user.type(screen.getByLabelText("Video link"), "https://youtu.be/abc");
+    await user.click(screen.getByRole("button", { name: "Find clips" }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalled());
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ language: null }));
+  });
+
   it("starts on the swear words choice saved in Settings", async () => {
     const user = userEvent.setup();
     const bridge = createMockBridge("home", { fast: true, freeze: true });
@@ -145,7 +170,7 @@ describe("Home", () => {
   it("lists a second video as waiting in line, by its link", async () => {
     const user = userEvent.setup();
     const bridge = createMockBridge("home", { fast: true, freeze: true });
-    const options = { input: "https://youtu.be/second", content_type: "podcast" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: "mix" as const, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
+    const options = { input: "https://youtu.be/second", content_type: "podcast" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: "mix" as const, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const, language: null };
     await bridge.findClips({ ...options, input: "https://youtu.be/first" });
     const queued = await bridge.findClips(options);
     expect(queued.state).toBe("queued");

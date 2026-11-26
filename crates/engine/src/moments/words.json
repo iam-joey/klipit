@@ -42,5 +42,59 @@
       "run it back",
       "one more"
     ]
+  },
+  "hi": {
+    "all": [
+      "arre",
+      "arre yaar",
+      "arre baap re",
+      "are baap re",
+      "kya baat hai",
+      "nahi yaar",
+      "kya bol raha hai",
+      "kya bol rahe ho",
+      "sach mein",
+      "pagal hai",
+      "pagal ho gaya hai",
+      "oh my god",
+      "omg",
+      "wait what",
+      "yeh kya",
+      "hey bhagwan",
+      "ruk ruk ruk",
+      "ruko ruko",
+      "bakwas",
+      "jhooth",
+      "maza aa gaya",
+      "are you serious"
+    ],
+    "podcast": [
+      "mujhe pata nahi tha",
+      "dimaag ghoom gaya",
+      "kamaal hai",
+      "sach bolu toh",
+      "sach kahu toh",
+      "sabse badi baat",
+      "asli baat yeh hai",
+      "yeh sach hai",
+      "haqeeqat yeh hai",
+      "that's crazy",
+      "that's insane",
+      "i had no idea"
+    ],
+    "gaming": [
+      "chal chal chal",
+      "let's go",
+      "lets go",
+      "gaya gaya",
+      "bhai bhai bhai",
+      "clutch",
+      "insane",
+      "bruh",
+      "gg",
+      "ek aur",
+      "he's cracked",
+      "i'm dead"
+    ]
   }
 }

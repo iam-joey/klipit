@@ -7,7 +7,9 @@
 
 pub mod captions;
 pub mod deepgram;
+pub mod hindi;
 pub mod models;
+pub mod roman;
 pub mod services;
 pub mod sources;
 pub mod speakers;
@@ -97,6 +99,7 @@ pub struct Transcript {
 }
 
 /// What a speech model made of a sound file.
+#[derive(Debug, Clone)]
 pub struct Heard {
     /// The language spoken, as a two-letter code.
     pub language: String,
@@ -181,13 +184,15 @@ pub fn transcribe(
     on_progress: &mut dyn FnMut(f64),
 ) -> Result<(PathBuf, Transcript)> {
     let file = folder.join(TRANSCRIPT_FILE);
-    if let Ok(saved) = saved(folder) {
+    if let Ok(mut saved) = saved(folder) {
         if saved.model == model.id() && language.is_none_or(|language| language == saved.language) {
             tracing::debug!(
                 speech = model.id(),
                 words = saved.words.len(),
                 "transcript already made"
             );
+            // One made before Hindi was written in Roman letters is written so now.
+            roman::ensure(folder, &mut saved)?;
             return Ok((file, saved));
         }
     }
@@ -200,12 +205,17 @@ pub fn transcribe(
         requested_language = language,
         "transcription started"
     );
+    let mut heard = model.hear(&audio, language, &mut |done| {
+        on_progress(done * FIRST_LISTEN)
+    })?;
+    if language.is_none() {
+        let seconds = intake::media::probe(&audio).ok().map(|probe| probe.duration);
+        heard = hear_again_if_hindi(model, &audio, heard, seconds);
+    }
     let Heard {
         language,
         mut words,
-    } = model.hear(&audio, language, &mut |done| {
-        on_progress(done * FIRST_LISTEN)
-    })?;
+    } = heard;
     put_in_order(&mut words);
     // A stretch where the model got stuck is heard again on its own, so that
     // nothing said before it can lead the model astray a second time.
@@ -220,7 +230,6 @@ pub fn transcribe(
     // Hearing a stretch again can bring a word that starts before the one the stretch is joined to.
     put_in_order(&mut words);
     share_time(&mut words);
-    on_progress(1.0);
     tracing::info!(
         speech = model.id(),
         language,
@@ -228,7 +237,39 @@ pub fn transcribe(
         secs = crate::logging::secs(began.elapsed()),
         "transcription done"
     );
-    save(file, language, model.id(), words)
+    let (file, mut transcript) = save(file, language, model.id(), words)?;
+    // Hindi comes back in Devanagari: written in Roman letters, which is how captions are made for it.
+    roman::ensure(folder, &mut transcript)?;
+    on_progress(1.0);
+    Ok((file, transcript))
+}
+
+/// A language the model found by itself is doubted when it is Urdu, when the words are Hindi ones (Hinglish heard as English),
+/// or when there are hardly any words for the sound: the sound is then heard again with the language said to be Hindi, and
+/// that is kept unless it lost many of the words. Hinglish is often called English, with one word written for a whole reel.
+fn hear_again_if_hindi(
+    model: &dyn SpeechModel,
+    audio: &Path,
+    heard: Heard,
+    seconds: Option<f64>,
+) -> Heard {
+    if !hindi::worth_hearing_as_hindi(&heard.language, &heard.words, seconds) {
+        return heard;
+    }
+    tracing::info!(
+        speech = model.id(),
+        found = heard.language,
+        words = heard.words.len(),
+        "the language may be Hindi: hearing it again as Hindi"
+    );
+    match model.hear(audio, Some(hindi::HINDI), &mut |_| {}) {
+        Ok(forced) if hindi::keep_forced(&heard.words, &forced.words) => forced,
+        Ok(_) => heard,
+        Err(error) => {
+            tracing::warn!("hearing it again as Hindi failed, so the first transcript is kept: {error:#}");
+            heard
+        }
+    }
 }
 
 fn save(
@@ -928,6 +969,133 @@ mod tests {
             self.runs.borrow_mut().push("redo");
             Ok(said("hey"))
         }
+    }
+
+    /// Hears a different thing when it is asked for Hindi than when it finds the language itself.
+    struct Hinglish {
+        found: Heard,
+        forced: Vec<Word>,
+        asked: RefCell<Vec<Option<String>>>,
+    }
+
+    impl SpeechModel for Hinglish {
+        fn id(&self) -> &str {
+            "hinglish"
+        }
+        fn ready(&self) -> Result<()> {
+            Ok(())
+        }
+        fn hear(
+            &self,
+            _audio: &Path,
+            language: Option<&str>,
+            _on_progress: &mut dyn FnMut(f64),
+        ) -> Result<Heard> {
+            self.asked.borrow_mut().push(language.map(str::to_string));
+            Ok(match language {
+                Some(language) => Heard {
+                    language: language.to_string(),
+                    words: self.forced.clone(),
+                },
+                None => Heard {
+                    language: self.found.language.clone(),
+                    words: self.found.words.clone(),
+                },
+            })
+        }
+    }
+
+    fn hinglish(found: &str, heard: &str, forced: &str) -> Hinglish {
+        Hinglish {
+            found: Heard {
+                language: found.into(),
+                words: said(heard),
+            },
+            forced: said(forced),
+            asked: RefCell::new(Vec::new()),
+        }
+    }
+
+    const LONG_HINGLISH: &str = "yeh bahut important hai kyunki aap log ko samajh nahi aata ki paisa kaise kamate hain aur kya karna chahiye";
+
+    #[test]
+    fn a_reel_the_model_calls_english_with_one_word_is_heard_again_as_hindi() {
+        // What happened to a real Hinglish reel: one word found, and 57 once Hindi was asked for.
+        let model = hinglish("en", "Yes", &"word ".repeat(57));
+        let heard = hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), Some(23.0));
+        assert_eq!((heard.language.as_str(), heard.words.len()), ("hi", 57));
+        assert_eq!(*model.asked.borrow(), [Some("hi".to_string())]);
+    }
+
+    #[test]
+    fn hinglish_the_model_wrote_in_latin_letters_as_english_is_heard_again_as_hindi() {
+        let model = hinglish("en", LONG_HINGLISH, &format!("{LONG_HINGLISH} aur"));
+        let heard = hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), None);
+        assert_eq!(heard.language, "hi");
+        // Urdu is what Hindi speech is also taken for.
+        let model = hinglish("ur", "x y z", "यह है और");
+        assert_eq!(hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), None).language, "hi");
+    }
+
+    #[test]
+    fn english_is_not_heard_again_and_a_hindi_listen_that_lost_the_words_is_not_kept() {
+        let english = "the main thing to me is that we make the show for people who like to listen to it every week";
+        let model = hinglish("en", english, "x");
+        let heard = hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), Some(10.0));
+        assert_eq!((heard.language.as_str(), model.asked.borrow().len()), ("en", 0));
+        // Words that look Hindi, but Hindi made far fewer of them: the first listen stands.
+        let model = hinglish("en", LONG_HINGLISH, "kya");
+        let heard = hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), None);
+        assert_eq!((heard.language.as_str(), model.asked.borrow().len()), ("en", 1));
+        assert_eq!(heard.words.len(), LONG_HINGLISH.split(' ').count());
+    }
+
+    #[test]
+    fn hindi_found_by_the_model_is_not_doubted_and_a_failed_second_listen_keeps_the_first() {
+        let model = hinglish("hi", "Yes", "x");
+        assert_eq!(hear_again_if_hindi(&model, Path::new("x.wav"), model.found.clone(), Some(60.0)).language, "hi");
+        assert!(model.asked.borrow().is_empty());
+
+        struct Refuses;
+        impl SpeechModel for Refuses {
+            fn id(&self) -> &str {
+                "refuses"
+            }
+            fn ready(&self) -> Result<()> {
+                Ok(())
+            }
+            fn hear(&self, _: &Path, _: Option<&str>, _: &mut dyn FnMut(f64)) -> Result<Heard> {
+                Err(Problem::new(Code::BadInput, "No Hindi.").into())
+            }
+        }
+        let first = Heard { language: "en".into(), words: said("Yes") };
+        let heard = hear_again_if_hindi(&Refuses, Path::new("x.wav"), first, Some(60.0));
+        assert_eq!((heard.language.as_str(), heard.words.len()), ("en", 1));
+    }
+
+    #[test]
+    fn hindi_is_saved_in_roman_letters_with_the_words_as_heard_kept_beside_it() {
+        let folder = with_sound("transcript-roman");
+        let mut transcript = Transcript {
+            language: "hi".into(),
+            model: "fake".into(),
+            sentences: Vec::new(),
+            words: said("मैं नहीं जानता important है।"),
+        };
+        transcript.sentences = sentences(&transcript.words);
+        save(folder.join(TRANSCRIPT_FILE), "hi".into(), "fake", transcript.words.clone()).unwrap();
+        roman::ensure_with(&folder, &mut transcript, || None).unwrap();
+        let reread = saved(&folder).unwrap();
+        assert_eq!(
+            reread.words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            ["main", "nahi", "jaanta", "important", "hai."]
+        );
+        assert_eq!(reread.sentences.len(), 1);
+        assert!(folder.join(roman::NATIVE_FILE).is_file());
+        // Written once: with nothing left in Devanagari there is nothing to do the second time.
+        let mut again = reread.clone();
+        roman::ensure_with(&folder, &mut again, || panic!("no model is needed")).unwrap();
+        assert_eq!(again, reread);
     }
 
     /// A work folder with a stand-in for the video's sound in it.

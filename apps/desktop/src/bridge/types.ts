@@ -326,7 +326,12 @@ export interface FindOptions {
   /** 1 is as the sound library labels it; 0 to 2. */
   sounds_volume: number;
   swears: SwearMode;
+  /** The language spoken: "en" (English) or "hi" (Hindi and Hinglish; captions are written in Roman letters). null or left out: found from the sound. */
+  language?: SpokenLanguage | null;
 }
+
+/** The languages the Home screen offers; any other two-letter code the engine knows can be sent too. */
+export type SpokenLanguage = "en" | "hi";
 
 export interface Choice {
   id: string;
