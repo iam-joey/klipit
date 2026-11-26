@@ -14,7 +14,7 @@
 
 pub mod clip;
 mod settings;
-mod sound;
+pub(crate) mod sound;
 mod words;
 
 use std::path::{Path, PathBuf};

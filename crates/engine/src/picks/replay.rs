@@ -5,7 +5,7 @@
 
 #[cfg(test)]
 mod tests {
-    use super::super::checks::{refine, Dropped};
+    use super::super::checks::{refine_with, Dropped};
     use super::super::{settings, windows, Candidate, Settled};
     use crate::speech::Transcript;
     use serde_json::{json, Value};
@@ -33,6 +33,8 @@ mod tests {
             let settled: Settled =
                 serde_json::from_value(saved["made_from"]["settled"].clone()).unwrap();
             let sentences = &transcript.sentences;
+            // Who says each sentence, when the video's voices were told apart.
+            let talkers = crate::speech::speakers::of_sentences(&crate::speech::speakers::read(&folder), sentences);
             let plan = windows::plan(sentences, settled.from, settled.to);
             let opening = settings::opening(&nowhere, &transcript.language).unwrap();
             for window in saved["windows"].as_array().unwrap() {
@@ -43,11 +45,12 @@ mod tests {
                     serde_json::from_value(window["clips"].clone()).unwrap();
                 for clip in &clips {
                     let mut dropped = Dropped::default();
-                    let drafts = refine(
+                    let drafts = refine_with(
                         std::slice::from_ref(clip),
                         numbers.clone(),
                         sentences,
                         &transcript.words,
+                        if std::env::var_os("CLIPKIT_REPLAY_NO_VOICES").is_some() { &[] } else { &talkers },
                         &settled,
                         opening.as_ref(),
                         &mut dropped,

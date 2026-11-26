@@ -8,7 +8,9 @@
 pub mod captions;
 pub mod deepgram;
 pub mod hindi;
+pub mod keyterms;
 pub mod models;
+pub mod proofread;
 pub mod roman;
 pub mod services;
 pub mod sources;
@@ -121,6 +123,10 @@ pub trait SpeechModel {
         false
     }
 
+    /// Names and subjects of the video (its guests, its show, its places) for a model that can be told what to listen for: it then
+    /// writes them as they are spelled here. Most models cannot, and this does nothing.
+    fn listen_for(&self, _terms: &[String]) {}
+
     /// Listens to `audio`. `language` is the spoken language as a two-letter
     /// code, or `None` for the model to work it out. `on_progress` gets how
     /// much of the work is done, from 0 to 1.
@@ -198,14 +204,22 @@ pub fn transcribe(
                 words = saved.words.len(),
                 "transcript already made"
             );
-            // One made before Hindi was written in Roman letters is written so now.
+            // One made before Hindi was written in Roman letters is written so now, and names are proofread once.
             roman::ensure(folder, &mut saved)?;
+            proofread::ensure(folder, &mut saved, intake::open(folder).ok().map(|manifest| manifest.info).as_ref())?;
             return Ok((file, saved));
         }
     }
     let audio = intake::speech_file(folder)?;
     // A missing model or a refused key is found out now, not after minutes of work.
     model.ready()?;
+    // What the site says about the video: the names in it are given to a model that can listen for them, and to the proofreading.
+    let info = intake::open(folder).ok().map(|manifest| manifest.info);
+    if let Some(info) = &info {
+        let terms = keyterms::from_info(info);
+        tracing::info!(terms = terms.len(), "names of the video to listen for");
+        model.listen_for(&terms);
+    }
     let began = std::time::Instant::now();
     tracing::info!(
         speech = model.id(),
@@ -224,6 +238,13 @@ pub fn transcribe(
     })?;
     if language.is_none() {
         heard = hear_again_if_hindi(model, &audio, heard, seconds);
+        // Heard as English, Hindi said somewhere the few listens did not reach is still left out: listen to where talk has no words
+        // (only English: it is what Hinglish is taken for, and other languages do not get the extra listens).
+        if heard.language == "en" && model.keeps_mixed_languages() {
+            if let Some(loudness) = seconds.and_then(|seconds| loudness_of(&audio, seconds)) {
+                heard = hear_hindi_left_out(model, &audio, heard, &loudness);
+            }
+        }
     }
     let Heard {
         language,
@@ -253,6 +274,8 @@ pub fn transcribe(
     let (file, mut transcript) = save(file, language, model.id(), words)?;
     // Hindi comes back in Devanagari: written in Roman letters, which is how captions are made for it.
     roman::ensure(folder, &mut transcript)?;
+    // The names and words it heard wrongly are fixed by the person's own model, one word for each word.
+    proofread::ensure(folder, &mut transcript, info.as_ref())?;
     on_progress(1.0);
     Ok((file, transcript))
 }
@@ -275,6 +298,45 @@ fn hindi_among_english(model: &dyn SpeechModel, audio: &Path, seconds: Option<f6
     let hindi = hindi::has_hindi_in_it(&heard);
     tracing::info!(speech = model.id(), words = heard.len(), hindi, "listened for Hindi among the English");
     hindi
+}
+
+/// How loud each second of `audio` is next to the rest of it (0 to 1); `None` when the sound could not be read.
+fn loudness_of(audio: &Path, seconds: f64) -> Option<Vec<f32>> {
+    match crate::moments::sound::measure(audio, seconds) {
+        Ok(sound) => Some(sound.loudness_rank),
+        Err(error) => {
+            tracing::warn!("the loudness of the sound could not be measured to look for Hindi: {error:#}");
+            None
+        }
+    }
+}
+
+/// Hindi that a listen with the language left to the model (which found English) did not write: wherever someone talks (`loudness`)
+/// and the transcript has hardly a word, that stretch is heard again with the mix of languages, and what it hears takes the place of
+/// what was there when it has Hindi in it. English alone, or nothing, changes nothing. The language becomes Hindi when the Hindi found
+/// is enough to call the speech Hinglish.
+fn hear_hindi_left_out(model: &dyn SpeechModel, audio: &Path, heard: Heard, loudness: &[f32]) -> Heard {
+    let stretches = hindi::unheard_stretches(&heard.words, loudness);
+    if stretches.is_empty() {
+        return heard;
+    }
+    let Heard { mut language, mut words } = heard;
+    let mut taken = 0;
+    for &range in &stretches {
+        match model.hear_between(audio, hindi::HINDI, range) {
+            Ok(found) if hindi::found_hindi(&found) => {
+                words = hindi::replace_between(words, found, range);
+                taken += 1;
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!("a stretch with no words could not be listened to for Hindi: {error:#}"),
+        }
+    }
+    if hindi::has_hindi_in_it(&words) {
+        language = hindi::HINDI.to_string();
+    }
+    tracing::info!(stretches = stretches.len(), with_hindi = taken, language, "listened again where talk had no words");
+    Heard { language, words }
 }
 
 /// A language the model found by itself is doubted when it is Urdu, when the words are Hindi ones (Hinglish heard as English),
@@ -1184,6 +1246,58 @@ mod tests {
         transcribe(&with_sound("transcript-said-english"), &model, Some("en"), &mut |_| {}).unwrap();
         assert_eq!(*model.asked.borrow(), [Some("en".to_string())]);
         assert!(model.stretches.borrow().is_empty());
+    }
+
+    #[test]
+    fn hindi_the_english_listen_left_out_is_heard_again_where_talk_has_no_words_and_takes_the_place_of_what_was_there() {
+        // 60 seconds of talk: words to second 20, two words in 20 to 40 (a Hindi stretch left out), words again after.
+        let loud = vec![0.7f32; 60];
+        let mut words: Vec<Word> = (0..20).chain(40..60).map(|second| at_word(&format!("w{second}"), second as f64, second as f64 + 0.5)).collect();
+        words.push(at_word("Yes", 25.0, 25.5));
+        put_in_order(&mut words);
+        let heard = Heard { language: "en".into(), words };
+        // What the listen again hears, timed inside the gap on the recording's own clock.
+        let hindi_words: Vec<Word> = "मैं यह बात कहूंगा कि हमारा देश बहुत बड़ा है और इसकी history बहुत पुरानी है and that is why we study it"
+            .split(' ')
+            .enumerate()
+            .map(|(at, text)| at_word(text, 22.0 + at as f64 * 0.6, 22.0 + at as f64 * 0.6 + 0.4))
+            .collect();
+        let model = mixed(true, Ok(hindi_words));
+        let found = hear_hindi_left_out(&model, Path::new("x.wav"), heard, &loud);
+        // Only the stretch was heard again, as Hindi, and what it heard is in the words now, in time order.
+        let stretches = model.stretches.borrow();
+        assert!(!stretches.is_empty() && stretches.iter().all(|(language, (from, until))| language == "hi" && *from >= 10.0 && *until <= 50.0), "{stretches:?}");
+        assert!(found.words.iter().any(|word| word.text == "बात"), "{:?}", found.words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>());
+        assert!(found.words.windows(2).all(|pair| pair[0].start <= pair[1].start));
+        assert!(found.words.iter().any(|word| word.text == "w0") && found.words.iter().any(|word| word.text == "w59"));
+    }
+
+    #[test]
+    fn english_with_a_quiet_stretch_a_laugh_or_a_listen_with_no_hindi_in_it_is_left_exactly_as_it_was() {
+        let loud = vec![0.7f32; 60];
+        let words: Vec<Word> = (0..20).chain(40..60).map(|second| at_word(&format!("w{second}"), second as f64, second as f64 + 0.5)).collect();
+        let before: Vec<(String, f64)> = words.iter().map(|word| (word.text.clone(), word.start)).collect();
+        let after = |heard: Heard| heard.words.iter().map(|word| (word.text.clone(), word.start)).collect::<Vec<_>>();
+        // The stretch is heard again and is English (or nothing): nothing changes, and the language stays.
+        for stretch in [Ok(said("so that is the point of all this talk here in the middle of it")), Ok(Vec::new()), Err("no")] {
+            let model = mixed(true, stretch);
+            let heard = hear_hindi_left_out(&model, Path::new("x.wav"), Heard { language: "en".into(), words: words.clone() }, &loud);
+            assert_eq!(heard.language, "en");
+            assert_eq!(after(heard), before);
+            assert!(!model.stretches.borrow().is_empty());
+        }
+        // A quiet stretch is a pause: nothing is heard again at all.
+        let mut quiet = vec![0.7f32; 60];
+        for rank in &mut quiet[20..40] {
+            *rank = 0.02;
+        }
+        let model = mixed(true, Ok(said(HINGLISH_MIXED)));
+        let heard = hear_hindi_left_out(&model, Path::new("x.wav"), Heard { language: "en".into(), words }, &quiet);
+        assert!(model.stretches.borrow().is_empty() && heard.language == "en");
+    }
+
+    fn at_word(text: &str, start: f64, end: f64) -> Word {
+        Word { text: text.to_string(), start, end, confidence: 0.9 }
     }
 
     #[test]

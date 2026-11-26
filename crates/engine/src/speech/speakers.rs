@@ -54,6 +54,14 @@ pub fn voice_at(voices: &[Voice], t: f64) -> Option<u32> {
         .map(|voice| voice.speaker)
 }
 
+/// Who says each sentence (the voice at its middle), in the order of `sentences`; empty when there are no voices to go by.
+pub fn of_sentences(voices: &[Voice], sentences: &[super::Sentence]) -> Vec<Option<u32>> {
+    if voices.is_empty() {
+        return Vec::new();
+    }
+    sentences.iter().map(|sentence| voice_at(voices, (sentence.start + sentence.end) / 2.0)).collect()
+}
+
 /// Saves the voices in `folder`; nothing is saved when there are none, so that a file left by an earlier run does not outlive its transcript.
 pub fn save(folder: &Path, voices: &[Voice]) -> anyhow::Result<()> {
     let file = folder.join(SPEAKERS_FILE);

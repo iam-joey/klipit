@@ -231,6 +231,9 @@ pub struct VideoInfo {
     pub chapters: Vec<Chapter>,
     pub has_captions: bool,
     pub language: Option<String>,
+    /// What the site says the video is about, cut short: names and subjects for the speech model to listen for, and for proofreading.
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 impl VideoInfo {
@@ -484,6 +487,7 @@ fn fetch_file(path: &Path, on_progress: &mut dyn FnMut(Progress)) -> Result<(Pat
             fps: probe.fps,
             chapters: Vec::new(),
             has_captions: false,
+            description: None,
             language: None,
         },
         audio: None,
@@ -1122,6 +1126,7 @@ mod tests {
                 fps: 30.0,
                 chapters: Vec::new(),
                 has_captions: false,
+                description: None,
                 language: None,
             },
             audio: None,
@@ -1161,6 +1166,7 @@ mod tests {
                 fps: 24.0,
                 chapters: Vec::new(),
                 has_captions: false,
+                description: None,
                 language: None,
             },
             audio: None,
@@ -1226,6 +1232,7 @@ mod tests {
                 fps: 30.0,
                 chapters: Vec::new(),
                 has_captions: false,
+                description: None,
                 language: None,
             },
             audio: None,
@@ -1473,6 +1480,7 @@ mod tests {
                 fps: 30.0,
                 chapters: vec![],
                 has_captions: true,
+                description: None,
                 language: Some("en".into()),
             },
             audio: Some("audio.m4a".into()),

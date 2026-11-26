@@ -606,6 +606,7 @@ mod tests {
             fps: 30.0,
             chapters: Vec::new(),
             has_captions: false,
+            description: None,
             language: None,
         };
         let folder = crate::process::scratch("scan-part");
@@ -702,6 +703,7 @@ mod tests {
                 fps: 24.0,
                 chapters: Vec::new(),
                 has_captions: false,
+                description: None,
                 language: None,
             },
             audio: None,

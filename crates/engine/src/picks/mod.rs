@@ -921,6 +921,7 @@ mod tests {
             fps: 30.0,
             chapters: Vec::new(),
             has_captions: false,
+            description: None,
             language: Some("en".into()),
         }
     }

@@ -104,11 +104,28 @@ impl Draft {
 /// The clips of one window that pass: named sentences that exist in that
 /// window, not an advertisement, a good start and end, and the right length.
 /// `numbers` are the window's sentences, and `words` all the words of the transcript.
+#[cfg(test)]
 pub fn refine(
     clips: &[Candidate],
     numbers: std::ops::RangeInclusive<usize>,
     sentences: &[Sentence],
     words: &[Word],
+    settled: &Settled,
+    opening: Option<&Opening>,
+    dropped: &mut Dropped,
+) -> Vec<Draft> {
+    refine_with(clips, numbers, sentences, words, &[], settled, opening, dropped)
+}
+
+/// [`refine`] with who says each sentence (`talkers`, by sentence number minus one; empty when the voices were not told apart): a
+/// clip then does not end on a short line of a voice that is not the clip's own, the host cutting in.
+#[allow(clippy::too_many_arguments)]
+pub fn refine_with(
+    clips: &[Candidate],
+    numbers: std::ops::RangeInclusive<usize>,
+    sentences: &[Sentence],
+    words: &[Word],
+    talkers: &[Option<u32>],
     settled: &Settled,
     opening: Option<&Opening>,
     dropped: &mut Dropped,
@@ -170,6 +187,7 @@ pub fn refine(
                 Some(rules) => better_end(
                     rules,
                     sentences,
+                    talkers,
                     &numbers,
                     (first, clip.last),
                     (shortest, longest, stretch),
@@ -487,11 +505,72 @@ fn ending_fault(rules: &Opening, text: &str, punctuated: bool) -> Option<String>
         .then(|| format!("ends on \"{last}\""))
 }
 
+/// Words a host calls a guest by ("sir"), at the end of a short line.
+const ADDRESS: &[&str] = &["sir", "sahab", "sahib", "madam", "maam", "ma'am"];
+/// What a host's line starts with when it steers the talk back or on ("back to the story", "chalo agla sawal").
+const STEERING: &[&str] = &["back to", "coming back to", "going back to", "chalo", "moving on", "next question", "agla sawal", "let's move on", "let me ask you"];
+/// The most words of such a line.
+const HOST_LINE_WORDS: usize = 7;
+/// A line that is not the clip's voice: at most this many words, and the other voice at most this share of the clip's time.
+const CUT_IN_WORDS: usize = 8;
+const CUT_IN_SHARE: f64 = 0.3;
+
+/// Whether `text` is a short line that a host says to a guest: it ends on "sir", or steers the talk ("back to the storyline").
+/// Such a line ends a clip on the host, whatever the guest said before.
+fn is_host_line(text: &str) -> bool {
+    if text.split_whitespace().nth(HOST_LINE_WORDS).is_some() {
+        return false;
+    }
+    let words = spoken_words(text);
+    let plain = words.join(" ");
+    words.len() >= 2
+        && (words.last().is_some_and(|last| ADDRESS.contains(&last.as_str()))
+            || STEERING.iter().any(|start| plain == *start || plain.starts_with(&format!("{start} "))))
+}
+
+/// What is wrong with ending on `text`, sentence `number`, when it is the host's: a line to the guest or to steer the talk, or a short line
+/// of another voice than the clip's own.
+fn host_fault(text: &str, sentences: &[Sentence], talkers: &[Option<u32>], first: usize, number: usize) -> Option<String> {
+    let text = text.trim_end_matches(['"', '”', '’', ')', ' ']);
+    if is_host_line(text) {
+        return Some("ends on a line the host says to the guest, not the point".into());
+    }
+    cut_in(sentences, talkers, first, number)
+}
+
+/// Whether sentence `number`, the end of a clip that starts on sentence `first`, is a short line of another voice than the clip's own
+/// (the voice that talks most of the clip's time): the host cutting in, or a listener's word. `None` when the voices are not known.
+fn cut_in(sentences: &[Sentence], talkers: &[Option<u32>], first: usize, number: usize) -> Option<String> {
+    if number <= first || talkers.len() < sentences.len() {
+        return None;
+    }
+    let last = (*talkers.get(number - 1)?)?;
+    if sentences[number - 1].text.split_whitespace().count() > CUT_IN_WORDS {
+        return None;
+    }
+    // Who talks the clip before its last sentence, and for how long.
+    let mut time: Vec<(u32, f64)> = Vec::new();
+    for at in first..number {
+        let Some(talker) = talkers[at - 1] else { continue };
+        let seconds = sentences[at - 1].end - sentences[at - 1].start;
+        match time.iter_mut().find(|(who, _)| *who == talker) {
+            Some((_, total)) => *total += seconds,
+            None => time.push((talker, seconds)),
+        }
+    }
+    let all: f64 = time.iter().map(|(_, seconds)| seconds).sum();
+    let (main, _) = time.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let others: f64 = time.iter().filter(|(who, _)| *who == last).map(|(_, seconds)| seconds).sum();
+    (last != main && all > 0.0 && others / all <= CUT_IN_SHARE).then(|| "ends on a short line of the other voice cutting in".into())
+}
+
 /// How badly a clip that ends on a sentence is unfinished, and so what is done when no finished end is near.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     /// It ends on a question, a reply or a half sentence: it is marked and scored down.
     Text,
+    /// It ends on a line of the host (to the guest, or cutting in): it goes back before it, and stays when there is no sentence to go back to.
+    Host,
     /// It is cut off in the middle of a point: it is thrown out.
     Midway,
     /// The speaker is still going: the end is moved on when a finished one is near, and left as it is otherwise.
@@ -502,11 +581,13 @@ enum Kind {
 fn end_fault(
     rules: &Opening,
     sentences: &[Sentence],
+    (talkers, first): (&[Option<u32>], usize),
     number: usize,
     punctuated: bool,
 ) -> Option<(Kind, String)> {
     ending_fault(rules, &sentences[number - 1].text, punctuated)
         .map(|why| (Kind::Text, why))
+        .or_else(|| host_fault(&sentences[number - 1].text, sentences, talkers, first, number).map(|why| (Kind::Host, why)))
         .or_else(|| {
             endings::unfinished(sentences, number).map(|(cut, why)| {
                 let kind = match cut {
@@ -552,18 +633,19 @@ const MOST_LATER: usize = MOST_MOVED + 1;
 fn better_end(
     rules: &Opening,
     sentences: &[Sentence],
+    talkers: &[Option<u32>],
     numbers: &std::ops::RangeInclusive<usize>,
     (first, last): (usize, usize),
     (shortest, longest, stretch): (f64, f64, Option<f64>),
     punctuated: bool,
 ) -> End {
-    let Some((kind, fault)) = end_fault(rules, sentences, last, punctuated) else {
+    let Some((kind, fault)) = end_fault(rules, sentences, (talkers, first), last, punctuated) else {
         return End::kept(last);
     };
     let start = sentences[first - 1].start;
     // A sentence that finishes it. When the clip is only cut off in the speaker's flow, only a clean end will do; when it stops on a
     // question, a reply or in the middle of a point, an end that the speaker merely runs on from is good enough.
-    let mended = |number: usize| match end_fault(rules, sentences, number, punctuated) {
+    let mended = |number: usize| match end_fault(rules, sentences, (talkers, first), number, punctuated) {
         None => true,
         Some((found, _)) => found == Kind::Flowing && kind != Kind::Flowing,
     };
@@ -618,6 +700,10 @@ fn better_end(
         }
         None
     };
+    // What the host said ends nothing the guest was saying: more talk does not finish it, only going back before it does.
+    if kind == Kind::Host {
+        return earlier().map_or(End::kept(last), |found| moved(found, false));
+    }
     // A clip does best at 45 seconds or less, so a way to finish it within that is taken first.
     if let Some(found) = later(PREFERRED_LONGEST.min(longest)) {
         return moved(found, false);
@@ -2256,6 +2342,72 @@ mod tests {
         // A reply in the middle is no fault.
         let drafts = mended(clip(1, 3), &sentences, &podcast(10.0, 60.0));
         assert!(!drafts[0].ends_on_reply && drafts[0].note.is_none());
+    }
+
+    /// The built-in opening rules for Hinglish, as the engine uses them.
+    fn hinglish_rules() -> Opening {
+        crate::picks::settings::opening(&crate::process::scratch("checks-hinglish"), "hi").unwrap().expect("a list for Hindi")
+    }
+
+    fn mended_hinglish(clip: Candidate, sentences: &[Sentence], talkers: &[Option<u32>], settled: &Settled) -> Vec<Draft> {
+        refine_with(&[clip], 1..=sentences.len(), sentences, &[], talkers, settled, Some(&hinglish_rules()), &mut Dropped::default())
+    }
+
+    #[test]
+    fn a_hinglish_clip_does_not_end_on_a_listeners_hmm_or_a_got_it() {
+        for backchannel in ["Mhmm.", "Mhmm, got it.", "Hmmm.", "Achha achha.", "Haan ji."] {
+            let sentences = said(&["Yeh poora system ek jaal hai.", "Jo bhi isme fasta hai woh nikal nahi pata.", "Aur isliye log darte hain.", backchannel, "Phir aage kya hua."]);
+            let drafts = mended_hinglish(clip(1, 4), &sentences, &[], &podcast(10.0, 60.0));
+            assert_eq!(drafts[0].last, 3, "{backchannel}");
+            assert!(drafts[0].note.as_deref().unwrap().contains("reply"), "{backchannel}");
+        }
+    }
+
+    #[test]
+    fn a_hinglish_clip_does_not_end_on_the_host_steering_the_talk_or_calling_the_guest_sir() {
+        for host in ["Back to storyline sir.", "Chalo agla sawal.", "Coming back to Nvidia.", "Yes sir."] {
+            let sentences = said(&["Yeh poora system ek jaal hai.", "Jo bhi isme fasta hai woh nikal nahi pata.", "Aur isliye log darte hain.", host, "Yeh AI ki baatein ho rahi hain."]);
+            let drafts = mended_hinglish(clip(1, 4), &sentences, &[], &podcast(10.0, 60.0));
+            assert_eq!(drafts[0].last, 3, "{host}");
+        }
+        // A long sentence that only ends on "sir" is the guest's own words.
+        let sentences = said(&["Yeh poora system ek jaal hai.", "Jo bhi isme fasta hai woh nikal nahi pata.", "Maine apne kutte ko theek kar liya usne kaha sir.", "Woh baat alag hai."]);
+        assert_eq!(mended_hinglish(clip(1, 3), &sentences, &[], &podcast(10.0, 60.0))[0].last, 3);
+    }
+
+    #[test]
+    fn a_hinglish_sentence_that_stops_on_a_small_word_or_in_the_middle_of_a_phrase_is_mended() {
+        for unfinished in [
+            "Aapko ekdum taza dikhna padega kyunki Gurudev baithe hain wahan bahut saare bade bade.",
+            "Hamari yeh baat tab tak nahi samajh aayegi jab tak jo.",
+            "Isme sabse badi dikkat jo hai woh jise.",
+            "Hum us din ek aise insaan se mile jinke.",
+        ] {
+            let sentences = said(&["Aap ekdum taza dikhna padega.", "Yeh poora system ek jaal hai.", unfinished, "Chaitanya matlab?"]);
+            let drafts = mended_hinglish(clip(1, 3), &sentences, &[], &podcast(10.0, 60.0));
+            assert_eq!(drafts[0].last, 2, "{unfinished}: {:?}", drafts[0].note);
+        }
+        // "US" the country, "yeh" and "woh" can finish a sentence.
+        for finished in ["Wahan sabse zyada log US.", "Atom bomb se bhi zabardast cheez hai yeh.", "Bhai main sunkar ekdum hansta hoon woh."] {
+            let sentences = said(&["Aap ekdum taza dikhna padega.", "Yeh poora system ek jaal hai.", finished, "Chaitanya matlab?"]);
+            assert_eq!(mended_hinglish(clip(1, 3), &sentences, &[], &podcast(10.0, 60.0))[0].last, 3, "{finished}");
+        }
+    }
+
+    #[test]
+    fn a_clip_does_not_end_on_a_short_line_of_another_voice_than_its_own_when_the_voices_are_known() {
+        let sentences = said(&["Yeh poora system ek jaal hai.", "Jo bhi isme fasta hai woh nikal nahi pata.", "Aur isliye log darte hain.", "Aisa hi hota hai."]);
+        let guest = Some(1);
+        let host = Some(0);
+        // The host's four words at the end: the clip goes back before them.
+        let drafts = mended_hinglish(clip(1, 4), &sentences, &[guest, guest, guest, host], &podcast(10.0, 60.0));
+        assert_eq!(drafts[0].last, 3);
+        assert!(drafts[0].note.as_deref().unwrap().contains("other voice"), "{:?}", drafts[0].note);
+        // The same line by the clip's own voice is no fault, and neither is it when the voices are not known.
+        assert_eq!(mended_hinglish(clip(1, 4), &sentences, &[guest; 4], &podcast(10.0, 60.0))[0].last, 4);
+        assert_eq!(mended_hinglish(clip(1, 4), &sentences, &[], &podcast(10.0, 60.0))[0].last, 4);
+        // A voice that talks a good part of the clip is part of it: a back and forth is not cut in on.
+        assert_eq!(mended_hinglish(clip(1, 4), &sentences, &[guest, host, host, host], &podcast(10.0, 60.0))[0].last, 4);
     }
 
     #[test]
