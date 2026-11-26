@@ -156,6 +156,53 @@ describe("Home", () => {
     expect(onOpen).toHaveBeenCalledWith({ key: "youtube-speed", jobId: null });
   });
 
+  describe("deleting a past video", () => {
+    const rowOf = async (name: RegExp) => (await screen.findByRole("button", { name })).closest(".video-item") as HTMLElement;
+
+    it("asks first, in plain words, and deletes nothing until the person says so", async () => {
+      const user = userEvent.setup();
+      const { bridge } = home();
+      const remove = vi.spyOn(bridge, "deleteVideo");
+      await user.click(within(await rowOf(/IShowSpeed plays GTA 6/)).getByRole("button", { name: "Delete this video" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete this video?" });
+      const words = dialog.textContent ?? "";
+      expect(words).toContain("IShowSpeed plays GTA 6");
+      expect(words).toContain("removes the downloaded video, its clips and their previews from Clipkit");
+      await waitFor(() => expect(dialog.textContent).toMatch(/frees about \d/));
+      expect(words).toContain("Clips you already exported are not touched");
+      await waitFor(() => expect(dialog.textContent).toContain("They stay in /Users/you/Movies/Clipkit"));
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(remove).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: /IShowSpeed plays GTA 6/ })).toBeTruthy();
+    });
+
+    it("deletes the video once confirmed and takes it off the list", async () => {
+      const user = userEvent.setup();
+      const { bridge } = home();
+      const remove = vi.spyOn(bridge, "deleteVideo");
+      await user.click(within(await rowOf(/IShowSpeed plays GTA 6/)).getByRole("button", { name: "Delete this video" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete video" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: /IShowSpeed plays GTA 6/ })).toBeNull());
+      expect(remove).toHaveBeenCalledExactlyOnceWith("youtube-speed");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      // The others are still there.
+      expect(screen.getByRole("button", { name: /Why we sleep/ })).toBeTruthy();
+    });
+
+    it("keeps the box open and says why when the engine refuses (the video is being worked on)", async () => {
+      const user = userEvent.setup();
+      const { bridge } = home();
+      vi.spyOn(bridge, "deleteVideo").mockRejectedValue({ code: "busy", message: "This video is being worked on right now.", fix: "Stop it first (Cancel), then delete it.", subject: null, detail: null });
+      await user.click(within(await rowOf(/IShowSpeed plays GTA 6/)).getByRole("button", { name: "Delete this video" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete video" }));
+      expect(await screen.findByText("This video is being worked on right now.")).toBeTruthy();
+      expect(screen.getByText("Stop it first (Cancel), then delete it.")).toBeTruthy();
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByRole("button", { name: /IShowSpeed plays GTA 6/ })).toBeTruthy();
+    });
+  });
+
   it("lists a video that is being made, with the step it is on, and opens it", async () => {
     const user = userEvent.setup();
     const { onOpen } = home("waiting");

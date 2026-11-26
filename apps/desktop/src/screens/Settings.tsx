@@ -6,6 +6,7 @@ import { toProblem } from "../lib/problem";
 import { SwearSelect } from "../lib/swears";
 import { Button, Card, ErrorNotice, PageHeader, Setting, Switch } from "../ui";
 import { AboutCard, Licences } from "./About";
+import { StorageCard } from "./StorageCard";
 import { UsageCard } from "./Usage";
 
 /** Keeps the settings, saving each change at once (a slider waits a moment for the person to let go). */
@@ -258,6 +259,8 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
       </Card>
 
       <UsageCard />
+
+      <StorageCard />
 
       <Card>
         <h3 style={{ marginBottom: 10 }}>Where things are kept</h3>

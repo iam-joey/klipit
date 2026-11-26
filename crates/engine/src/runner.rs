@@ -435,6 +435,8 @@ struct State {
     worked: HashMap<i64, Duration>,
     /// Whether picking really asked the model (the clips are then made afresh), for a find that has left the pick line.
     picked_now: HashMap<i64, bool>,
+    /// The videos whose files are being removed or freed (key and link or file), so that no job starts on one meanwhile.
+    removing: Vec<(String, String)>,
 }
 
 impl State {
@@ -458,6 +460,15 @@ struct Shared {
 /// A handle on the runner. Clones share it.
 #[derive(Clone)]
 pub struct Runner(Arc<Shared>);
+
+/// Whether `key` (whose link or file is `origin`, when the library knows it) has a job that has not ended, or is being removed.
+fn busy_with(state: &State, library: &Library, key: &str, origin: Option<&str>) -> bool {
+    state.removing.iter().any(|(removing, _)| removing == key)
+        || state.requests.values().any(|had| {
+            had.video() == Some(key)
+                || origin.is_some_and(|origin| source_of(had, library).as_deref() == Some(origin))
+        })
+}
 
 fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
     Problem::new(Code::BadInput, message).fix(fix).into()
@@ -690,6 +701,15 @@ impl Runner {
         }
         let state = self.lock();
         let asked = source_of(request, library);
+        let being_removed = state.removing.iter().any(|(key, origin)| {
+            request.video() == Some(key.as_str()) || asked.as_deref() == Some(origin.as_str())
+        });
+        if being_removed {
+            return Err(bad(
+                "That video is being deleted.",
+                "Wait a moment, then try again.",
+            ));
+        }
         for had in state.requests.values() {
             let same_key = matches!((had.video(), request.video()), (Some(had), Some(asked)) if had == asked);
             let same_source = asked.is_some() && source_of(had, library) == asked;
@@ -709,6 +729,68 @@ impl Runner {
             }
         }
         Ok(())
+    }
+
+    /// Whether a job is waiting for or working on the video (in any line), or its files are being removed.
+    pub fn is_busy_with(&self, key: &str) -> bool {
+        let Ok(library) = Library::open() else {
+            return true; // when it cannot be told, leave the video alone
+        };
+        let origin = library.video(key).ok().flatten().map(|video| video.origin);
+        busy_with(&self.lock(), &library, key, origin.as_deref())
+    }
+
+    /// Does `work` on a video's files with no job working on it and none allowed to start: a video that is waiting in a line or
+    /// being worked on is refused (stop it first).
+    fn alone_with<T>(&self, key: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        let library = Library::open()?;
+        let origin = library.video(key)?.map(|video| video.origin);
+        {
+            // Checked and marked under one hold of the lock, so that a job cannot slip in between.
+            let mut state = self.lock();
+            if busy_with(&state, &library, key, origin.as_deref()) {
+                return Err(crate::storage::still_working().into());
+            }
+            state
+                .removing
+                .push((key.to_string(), origin.unwrap_or_default()));
+        }
+        let done = work();
+        self.lock().removing.retain(|(removing, _)| removing != key);
+        done
+    }
+
+    /// Deletes a video: its folder, its clips and its place in the library. Finished clips in the export folder stay. Refused
+    /// while the video is in a line (see [`Runner::cancel`]).
+    pub fn delete_video(&self, key: &str) -> Result<crate::storage::Freed> {
+        tracing::info!(video = key, "delete video asked for");
+        self.alone_with(key, || crate::storage::delete_video(key))
+    }
+
+    /// Frees the big downloaded picture and the temporary pieces of a video and keeps its clips and previews. Refused while the
+    /// video is in a line.
+    pub fn free_up_video(&self, key: &str) -> Result<crate::storage::Freed> {
+        tracing::info!(video = key, "free up video asked for");
+        self.alone_with(key, || crate::storage::free_up(key))
+    }
+
+    /// Deletes every video that was last worked on more than `days` days ago, except any that is in a line (those are counted
+    /// as skipped, not an error).
+    pub fn delete_videos_older_than(&self, days: u32) -> Result<crate::storage::Freed> {
+        let old = crate::storage::older_than(days, now())?;
+        self.delete_each(old.into_iter().map(|video| video.key))
+    }
+
+    fn delete_each(&self, keys: impl IntoIterator<Item = String>) -> Result<crate::storage::Freed> {
+        let mut all = crate::storage::Freed::default();
+        for key in keys {
+            match self.delete_video(&key) {
+                Ok(freed) => all.add(freed),
+                Err(error) if Problem::of(&error).code == Code::Busy => all.skipped += 1,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(all)
     }
 
     /// Stops a job, in whichever line it is: one waiting is taken out of the line, one being worked on is stopped at the next
@@ -2766,6 +2848,86 @@ mod tests {
                 .collect();
             wait_until("all to end", || ids.iter().all(|id| ended(&runner, *id)));
             assert_eq!(most_together(&log, Stage::Make), 1);
+        });
+    }
+
+    /// A video in the library with a work folder holding a file, for the tests of deleting.
+    fn stored_video(key: &str) -> PathBuf {
+        let folder = paths::videos_dir().join(key);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("transcript.json"), "{}").unwrap();
+        let library = Library::open().unwrap();
+        library
+            .upsert_video(key, &format!("https://a.example/{key}"), key, None, (60.0, 1920, 1080))
+            .unwrap();
+        library.upsert_clip(key, "c1", "A clip", 8.0, None, true).unwrap();
+        folder
+    }
+
+    #[test]
+    fn a_video_in_a_line_is_not_deleted_or_freed_until_it_is_stopped_and_one_being_deleted_takes_no_new_job() {
+        with_home("runner-delete", || {
+            let gate = Arc::new(AtomicBool::new(false));
+            let held = gate.clone();
+            let (_, sink) = collect();
+            let runner = Runner::start_with(
+                sink,
+                Arc::new(move |_, _, _, cancel| {
+                    while !held.load(Ordering::Relaxed) {
+                        cancel.check()?;
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(())
+                }),
+            )
+            .unwrap();
+            let busy_folder = stored_video("youtube-busy");
+            let idle_folder = stored_video("youtube-idle");
+            let job = runner
+                .submit(Request::More { video: "youtube-busy".into() })
+                .unwrap();
+            wait_until("the job to run", || {
+                runner.job(job.id).is_some_and(|view| view.state == JobState::Running)
+            });
+            assert!(runner.is_busy_with("youtube-busy"));
+            assert!(!runner.is_busy_with("youtube-idle"));
+            // A find of the same link counts as the same video.
+            let by_link = Library::open().unwrap().video("youtube-busy").unwrap().unwrap().origin;
+            assert!(runner.submit(find(&by_link)).is_err());
+
+            for result in [runner.delete_video("youtube-busy"), runner.free_up_video("youtube-busy").map(|_| Default::default())] {
+                let problem = Problem::of(&result.unwrap_err());
+                assert_eq!(problem.code, Code::Busy);
+                assert!(problem.fix.as_deref().unwrap().contains("Cancel"));
+            }
+            assert!(busy_folder.join("transcript.json").is_file());
+            assert!(Library::open().unwrap().video("youtube-busy").unwrap().is_some());
+            assert_eq!(Library::open().unwrap().clips("youtube-busy").unwrap().len(), 1);
+            // Another video is deleted while this one runs; deleting one by one counts the one it left alone.
+            let freed = runner
+                .delete_each(["youtube-busy".to_string(), "youtube-idle".to_string()])
+                .unwrap();
+            assert_eq!((freed.videos, freed.skipped), (1, 1));
+            assert!(!idle_folder.exists());
+            assert!(Library::open().unwrap().video("youtube-idle").unwrap().is_none());
+
+            // Stopped, it can go.
+            assert!(runner.cancel(job.id));
+            wait_until("the job to stop", || ended(&runner, job.id));
+            assert!(!runner.is_busy_with("youtube-busy"));
+            // While its files are being removed no job may start on it.
+            runner.lock().removing.push(("youtube-busy".into(), by_link.clone()));
+            assert!(runner.is_busy_with("youtube-busy"));
+            for request in [Request::More { video: "youtube-busy".into() }, find(&by_link)] {
+                let refused = runner.submit(request).unwrap_err();
+                assert!(Problem::of(&refused).message.contains("being deleted"));
+            }
+            runner.lock().removing.clear();
+            runner.delete_video("youtube-busy").unwrap();
+            assert!(!busy_folder.exists());
+            assert!(Library::open().unwrap().video("youtube-busy").unwrap().is_none());
+            // Nothing is left marked as being removed.
+            assert!(runner.lock().removing.is_empty());
         });
     }
 

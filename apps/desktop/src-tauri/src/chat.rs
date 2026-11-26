@@ -73,6 +73,39 @@ impl Chats {
             })
     }
 
+    /// Ends the open chat of a video, if that is the one open, before the video's files are removed: it stops any turn that is
+    /// running and lets go of the clip, so that nothing writes into the folder while it is being deleted. A turn that does not end
+    /// within a few seconds is an error (the files are left alone).
+    pub fn close_for(&self, key: &str) -> Reply<()> {
+        let open = {
+            let mut open = self.open();
+            if open.as_ref().is_some_and(|open| open.key == key) {
+                open.take()
+            } else {
+                None
+            }
+        };
+        let Some(open) = open else {
+            return Ok(());
+        };
+        open.handle.cancel.store(true, Ordering::Relaxed);
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(5) && open.handle.busy.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if open.handle.busy.load(Ordering::Relaxed) {
+            return Err(Problem::new(Code::Busy, "A chat edit of this video is still finishing.")
+                .fix("Wait a moment and try again."));
+        }
+        open.handle.driver().close();
+        Ok(())
+    }
+
+    /// The video whose chat is open, if one is.
+    pub fn open_key(&self) -> Option<String> {
+        self.open().as_ref().map(|open| open.key.clone())
+    }
+
     /// Ends the open chat (and the program it started). Called when the app closes.
     pub fn close_all(&self) {
         let Some(open) = self.open().take() else {

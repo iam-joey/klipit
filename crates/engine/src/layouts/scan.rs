@@ -177,7 +177,7 @@ pub fn part_for(
         .find(|section| section.meets(want))
         .or(held.last());
     let Some(section) = section else {
-        return Err(Problem::new(Code::BadFile, format!("The picture for {from:.1} to {to:.1} seconds of this video has not been downloaded.")).fix("Download the clip parts first.").into());
+        return Err(Problem::new(Code::BadFile, "This video's picture is not on this Mac right now.").fix("It was cleared to free up space, or has not been downloaded yet. Export a clip, or change the look of the clips, and Clipkit downloads the video again.").detail(format!("no downloaded part holds {from:.1} to {to:.1} seconds")).into());
     };
     Ok(Part {
         file: folder.join(&section.file),

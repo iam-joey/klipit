@@ -125,6 +125,9 @@ pub struct Results {
     pub picked_with: Option<String>,
     /// What the AI cost for this video: the thinking model, and the speech service when it is a cloud one.
     pub cost: crate::costs::VideoCost,
+    /// The downloaded video was cleared to free up space: the clips can be looked at, but an edit or an export has to download the
+    /// video again first.
+    pub picture_cleared: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -496,6 +499,7 @@ pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
         export_folder: batch::default_folder(&video.title),
         picked_with: crate::picks::last_model(&folder),
         cost: crate::costs::of_video(&folder),
+        picture_cleared: !making && !cards.is_empty() && crate::storage::needs_download(key),
         video,
         job,
         clips: cards,

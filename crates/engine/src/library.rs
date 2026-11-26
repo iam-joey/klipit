@@ -335,6 +335,17 @@ impl Library {
         Ok(())
     }
 
+    /// Forgets a video altogether: its clips, the jobs that were run for it and the video itself. What is on the disk is not
+    /// touched here (see [`crate::storage`]).
+    pub fn forget_video(&self, key: &str) -> Result<()> {
+        let all = self.db.unchecked_transaction()?;
+        all.execute("DELETE FROM clips WHERE video_key = ?1", params![key])?;
+        all.execute("DELETE FROM jobs WHERE video_key = ?1", params![key])?;
+        all.execute("DELETE FROM videos WHERE key = ?1", params![key])?;
+        all.commit()?;
+        Ok(())
+    }
+
     pub fn set_preview(
         &self,
         video_key: &str,

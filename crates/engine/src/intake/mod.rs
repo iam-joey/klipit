@@ -1020,6 +1020,33 @@ fn save(folder: &Path, manifest: &Manifest) -> Result<()> {
     )
 }
 
+/// Writes down that the downloaded parts of a link's picture are gone (the person freed the space): the next job that needs a
+/// picture downloads it again. A local file's picture is the person's own file, which is never listed as gone.
+pub fn forget_sections(folder: &Path) -> Result<()> {
+    let Some(mut manifest) = load(folder) else {
+        return Ok(());
+    };
+    if manifest.info.kind == Kind::File || manifest.sections.is_empty() {
+        return Ok(());
+    }
+    manifest.sections.clear();
+    save(folder, &manifest)
+}
+
+/// Takes a video's link out of the list of links seen, so that its folder is not looked for.
+pub fn forget_links_to(key: &str) -> Result<()> {
+    let mut all = links();
+    let before = all.len();
+    all.retain(|_, kept| kept != key);
+    if all.len() == before {
+        return Ok(());
+    }
+    paths::write_atomic(
+        &paths::videos_dir().join("links.json"),
+        &serde_json::to_string_pretty(&all)?,
+    )
+}
+
 /// Which work folder each link seen so far belongs to.
 fn links() -> BTreeMap<String, String> {
     paths::read_json(&paths::videos_dir().join("links.json")).unwrap_or_default()

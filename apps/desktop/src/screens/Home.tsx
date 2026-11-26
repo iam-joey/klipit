@@ -145,7 +145,7 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
       </Card>
       <section className="stack">
         <h2>Past videos</h2>
-        {videos ? <PastVideos videos={videos.filter((video) => !jobs.some((job) => job.video_key === video.key))} onOpen={(key) => onOpen({ key, jobId: null })} /> : null}
+        {videos ? <PastVideos videos={videos.filter((video) => !jobs.some((job) => job.video_key === video.key))} onOpen={(key) => onOpen({ key, jobId: null })} onDeleted={reloadVideos} /> : null}
       </section>
     </div>
   );

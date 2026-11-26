@@ -410,3 +410,52 @@ describe("Run details", () => {
     expect(screen.queryByText("Run details")).toBeNull();
   });
 });
+
+describe("Results: deleting the video", () => {
+  it("asks first and does nothing when the person cancels", async () => {
+    const user = userEvent.setup();
+    const { bridge, onBack } = await open("cards", { key: "youtube-speed", jobId: null });
+    const remove = vi.spyOn(bridge, "deleteVideo");
+    await user.click(await screen.findByRole("button", { name: "Delete video…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete this video?" });
+    expect(dialog.textContent).toContain("removes the downloaded video, its clips and their previews from Clipkit");
+    expect(dialog.textContent).toContain("Clips you already exported are not touched");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it("deletes the video once confirmed and goes back to Home", async () => {
+    const user = userEvent.setup();
+    const { bridge, onBack } = await open("cards", { key: "youtube-speed", jobId: null });
+    const remove = vi.spyOn(bridge, "deleteVideo");
+    await user.click(await screen.findByRole("button", { name: "Delete video…" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete video" }));
+    await waitFor(() => expect(onBack).toHaveBeenCalledOnce());
+    expect(remove).toHaveBeenCalledExactlyOnceWith("youtube-speed");
+    await expect(bridge.openVideo("youtube-speed")).rejects.toMatchObject({ code: "bad_input" });
+  });
+
+  it("does not offer it while the video is being made, and says to stop it first", async () => {
+    await open("waiting", { key: "youtube-startup", jobId: 1 });
+    const button = await screen.findByRole("button", { name: "Delete video…" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText(/stop what is running first/)).toBeTruthy();
+  });
+
+  it("says plainly that the video will be downloaded again once its space was freed", async () => {
+    const bridge = createMockBridge("cards", { fast: true, freeze: true });
+    expect((await bridge.openVideo("youtube-speed")).picture_cleared).toBe(false);
+    await bridge.freeUpVideo("youtube-speed");
+    render(
+      <BridgeProvider bridge={bridge}>
+        <Results target={{ key: "youtube-speed", jobId: null }} onBack={vi.fn()} onRestart={vi.fn()} />
+      </BridgeProvider>,
+    );
+    const notice = await screen.findByText("The downloaded video was cleared to free up space");
+    expect(notice.parentElement?.textContent).toContain("Clipkit has to download the video again");
+    // The clips are still there to look at.
+    expect((await screen.findAllByRole("article")).length).toBeGreaterThan(0);
+  });
+});

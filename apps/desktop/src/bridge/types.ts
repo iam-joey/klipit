@@ -419,6 +419,38 @@ export interface VideoSummary {
   took_secs: number | null;
 }
 
+/** One video's share of the room Clipkit takes on this Mac. */
+export interface VideoUse {
+  key: string;
+  title: string;
+  state: VideoState;
+  /** Unix seconds: when the video was last worked on. */
+  updated_at: number;
+  clips: number;
+  /** Everything the video keeps, in bytes. */
+  bytes: number;
+  /** What "Free up space" would give back, in bytes (0 when there is nothing big to free). */
+  freeable_bytes: number;
+}
+
+/** The room Clipkit takes on this Mac. */
+export interface StorageUsage {
+  /** All of Clipkit's folder: videos, speech models, settings. */
+  total_bytes: number;
+  /** The part of it that is videos. */
+  videos_bytes: number;
+  /** The videos, the biggest first. */
+  videos: VideoUse[];
+}
+
+/** What a deletion gave back. */
+export interface Freed {
+  videos: number;
+  bytes: number;
+  /** Videos left alone because they are being worked on. */
+  skipped: number;
+}
+
 export interface Scores {
   hook: number;
   moment: number;
@@ -563,6 +595,8 @@ export interface Results {
   picked_with: string | null;
   /** What the AI cost for this video. */
   cost: VideoCost;
+  /** The downloaded video was cleared to free up space: the clips can be looked at, but an edit or an export downloads it again first. */
+  picture_cleared: boolean;
 }
 
 /** Changes to every clip of a video, re-rendered without asking the model again. Leave a field out to leave it as it is. */
@@ -709,6 +743,14 @@ export interface Bridge {
   listVideos(): Promise<VideoSummary[]>;
   /** A past (or running) video with its clips, from the library, with no new transcript. */
   openVideo(key: string): Promise<Results>;
+  /** The room Clipkit takes on this Mac: in all, and for each video (the biggest first). */
+  storageUsage(): Promise<StorageUsage>;
+  /** Deletes a video: its downloaded picture and sound, transcript, clips and previews. Finished clips in the export folder stay. Refused (busy) while a job is working on it. */
+  deleteVideo(key: string): Promise<Freed>;
+  /** Frees the big downloaded picture and the temporary pieces of a video; its clips and previews stay. Refused (busy) while a job is working on it. */
+  freeUpVideo(key: string): Promise<Freed>;
+  /** Deletes every video last worked on more than `days` days ago, except any that is being worked on. */
+  deleteOldVideos(days: number): Promise<Freed>;
   /** The job running or waiting now, if any; asked once when the app opens, to carry on showing it. */
   currentJob(): Promise<JobView | null>;
   /** Every job that has not ended, oldest first: the one being worked on and the ones waiting in line. */

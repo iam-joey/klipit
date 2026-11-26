@@ -40,4 +40,5 @@ pub mod setup;
 pub mod sounds;
 pub mod speech;
 pub mod stats;
+pub mod storage;
 pub mod tools;

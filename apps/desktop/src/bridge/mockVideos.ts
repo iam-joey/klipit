@@ -8,7 +8,7 @@ import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAs
 
 type Methods = Pick<
   Bridge,
-  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "onFileDrop"
+  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "onFileDrop" | "storageUsage" | "deleteVideo" | "freeUpVideo" | "deleteOldVideos"
 >;
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -232,9 +232,13 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     make("youtube-speed", "IShowSpeed plays GTA 6", "gaming", 1080, { exported: 5, updated_at: NOW - DAY, duration: 1320 }, 5),
     make("youtube-4k-tips", "SHOULD You Film 4K Video or is 1080 Enough?", "podcast", 2160, { exported: 2, updated_at: NOW - 3 * DAY, duration: 216 }, 5),
     make("youtube-sleep", "Why we sleep: a long conversation", "podcast", 1080, { updated_at: NOW - 9 * DAY, duration: 5410 }, 8),
+    make("youtube-old-talk", "A talk from last quarter", "podcast", 1080, { updated_at: NOW - 45 * DAY, duration: 3000 }, 4),
   ];
   const videos = new Map([podcast, gaming, small, ...past].map((v) => [v.summary.key, v]));
-  const inLibrary = (v: Video) => past.includes(v) || v.shown > 0 || runs.some((r) => r.video === v);
+  /** Videos deleted from this Mac, and videos whose big downloaded picture was freed up. */
+  const deleted = new Set<string>();
+  const freed = new Set<string>();
+  const inLibrary = (v: Video) => !deleted.has(v.summary.key) && (past.includes(v) || v.shown > 0 || runs.some((r) => r.video === v));
   let ticks: Record<string, string[]> = {};
   let looks = 0;
   const runs: Run[] = [];
@@ -403,7 +407,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
   const lastRun = (video: Video) => [...runs].reverse().find((r) => r.video === video);
   const find = (key: string): Video => {
     const video = videos.get(key);
-    if (!video) throw toProblem(problemOf("bad_input", "That video is not in the library.", null, key));
+    if (!video || deleted.has(key)) throw toProblem(problemOf("bad_input", "That video is not in the library.", null, key));
     return video;
   };
   const results = (video: Video): Results => {
@@ -421,7 +425,17 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
       export_folder: `/Users/you/Movies/Clipkit/${video.summary.title}`,
       picked_with: "Sonnet 5.5",
       cost: { ai: video.summary.cost, speech: video.summary.cost ? { service: "Deepgram", minutes: 48, usd: 0.21 } : null },
+      picture_cleared: freed.has(video.summary.key),
     };
+  };
+  // About what a real one takes: the downloaded picture is most of it (a minute of video is about 35 MB).
+  const bytesOf = (video: Video) => Math.round((video.summary.duration / 60) * 35_000_000 * (video.summary.clips > 0 ? 1 : 0.2)) + 30_000_000;
+  const freeableOf = (video: Video) => (freed.has(video.summary.key) || video.summary.origin.startsWith("/") ? 0 : Math.round(bytesOf(video) * 0.9));
+  const working = (key: string) => runs.some((r) => r.video?.summary.key === key && (r.job.state === "running" || r.job.state === "queued"));
+  const stillWorking = () => toProblem(problemOf("busy", "This video is being worked on right now.", "Stop it first (Cancel), then delete it."));
+  const gone = (video: Video, bytes: number) => {
+    deleted.add(video.summary.key);
+    return { videos: 1, bytes, skipped: 0 };
   };
   const start = (kind: JobKind, key: string, extra: Partial<Run> = {}): JobView => {
     const run = newRun(kind, find(key), 0, extra);
@@ -465,6 +479,37 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     },
     listVideos: async () => [...videos.values()].filter(inLibrary).map((v) => v.summary).sort((a, b) => b.updated_at - a.updated_at),
     openVideo: async (key) => results(find(key)),
+    async storageUsage() {
+      const listed = [...videos.values()].filter(inLibrary);
+      const use = listed.map((v) => ({ key: v.summary.key, title: v.summary.title, state: v.summary.state, updated_at: v.summary.updated_at, clips: v.summary.clips, bytes: bytesOf(v) - (freed.has(v.summary.key) ? Math.round(bytesOf(v) * 0.9) : 0), freeable_bytes: freeableOf(v) }));
+      const videosBytes = use.reduce((sum, v) => sum + v.bytes, 0);
+      return { total_bytes: videosBytes + 574_000_000, videos_bytes: videosBytes, videos: use.sort((a, b) => b.bytes - a.bytes) };
+    },
+    async deleteVideo(key) {
+      const video = find(key);
+      if (working(key)) throw stillWorking();
+      return gone(video, bytesOf(video));
+    },
+    async freeUpVideo(key) {
+      const video = find(key);
+      if (working(key)) throw stillWorking();
+      const bytes = freeableOf(video);
+      freed.add(key);
+      return { videos: 1, bytes, skipped: 0 };
+    },
+    async deleteOldVideos(days) {
+      const old = [...videos.values()].filter((v) => inLibrary(v) && v.summary.updated_at < NOW - days * DAY);
+      const total = { videos: 0, bytes: 0, skipped: 0 };
+      for (const video of old) {
+        if (working(video.summary.key)) total.skipped += 1;
+        else {
+          const one = gone(video, bytesOf(video));
+          total.videos += one.videos;
+          total.bytes += one.bytes;
+        }
+      }
+      return total;
+    },
     async currentJob() {
       return runs.find((r) => r.job.state === "running" || r.job.state === "queued")?.job ?? null;
     },

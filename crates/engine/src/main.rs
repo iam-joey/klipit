@@ -339,6 +339,14 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// List the videos Clipkit keeps on this Mac with the room each takes, or delete one, free up its downloaded picture, or delete the old ones.
+    Videos {
+        #[command(subcommand)]
+        action: Option<VideoAction>,
+        /// Print the list as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Save, check or remove your own key for a cloud speech service.
     Keys {
         #[command(subcommand)]
@@ -539,6 +547,23 @@ enum ModelAction {
     Download { id: String },
     /// Delete a speech model from this Mac.
     Remove { id: String },
+}
+
+#[derive(Subcommand)]
+enum VideoAction {
+    /// Delete a video: its downloaded picture and sound, its transcript, its clips and previews. Finished clips in the export folder stay.
+    Delete { key: String },
+    /// Delete only the big downloaded picture and the temporary pieces of a video. Its clips and previews stay, and the picture is downloaded again when an edit or an export needs it.
+    Free { key: String },
+    /// Delete every video last worked on more than so many days ago. Only lists them unless you say --yes.
+    Prune {
+        /// How many days.
+        #[arg(long, default_value_t = 30)]
+        older_than: u32,
+        /// Really delete them.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -848,6 +873,7 @@ fn run(command: Commands) -> Result<()> {
             clipkit_engine::chat::mcp::serve_stdio(&server)
         }
         Commands::Models { action: None, json } => list_sources(json),
+        Commands::Videos { action, json } => videos(action, json),
         Commands::Keys {
             action: KeyAction::Set { service },
         } => {
@@ -2333,6 +2359,104 @@ fn list_sources(json: bool) -> Result<()> {
     Ok(())
 }
 
+/// `clipkit videos`: what each video takes, and deleting. This command line has no runner to ask whether a job is on a video, so it
+/// goes by the library and leaves alone one that is being made; the app's own buttons check with the runner.
+fn videos(action: Option<VideoAction>, json: bool) -> Result<()> {
+    use clipkit_engine::storage;
+    let leave_working = |key: &str| -> Result<()> {
+        if storage::library_says_working(key)? {
+            return Err(storage::still_working().into());
+        }
+        Ok(())
+    };
+    match action {
+        None => {
+            let usage = storage::usage()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&usage)?);
+                return Ok(());
+            }
+            let now = clipkit_engine::library::now();
+            for video in &usage.videos {
+                println!(
+                    "{:>9}  {:>9}  {:>9}  {:40}  {}",
+                    size_text(video.bytes),
+                    size_text(video.freeable_bytes),
+                    days_ago(now, video.updated_at),
+                    video.key,
+                    video.title
+                );
+            }
+            println!(
+                "{} videos. All of Clipkit takes {}, {} of it videos. The second column is what `clipkit videos free <key>` gives back.",
+                usage.videos.len(),
+                size_text(usage.total_bytes),
+                size_text(usage.videos_bytes)
+            );
+            Ok(())
+        }
+        Some(VideoAction::Delete { key }) => {
+            leave_working(&key)?;
+            let freed = storage::delete_video(&key)?;
+            println!("Deleted {key}, freeing {}.", size_text(freed.bytes));
+            Ok(())
+        }
+        Some(VideoAction::Free { key }) => {
+            leave_working(&key)?;
+            let freed = storage::free_up(&key)?;
+            println!("Freed {} of {key}.", size_text(freed.bytes));
+            Ok(())
+        }
+        Some(VideoAction::Prune { older_than, yes }) => {
+            let old = storage::older_than(older_than, clipkit_engine::library::now())?;
+            let mut freed = storage::Freed::default();
+            for video in &old {
+                if !yes {
+                    println!("{:>9}  {:40}  {}", size_text(video.bytes), video.key, video.title);
+                } else if storage::library_says_working(&video.key)? {
+                    freed.skipped += 1;
+                } else {
+                    freed.add(storage::delete_video(&video.key)?);
+                }
+            }
+            if !yes {
+                println!(
+                    "{} videos not worked on for {older_than} days. Run again with --yes to delete them.",
+                    old.len()
+                );
+            } else {
+                println!(
+                    "Deleted {} videos, freeing {}.{}",
+                    freed.videos,
+                    size_text(freed.bytes),
+                    if freed.skipped > 0 {
+                        format!(" {} left alone because they are being made.", freed.skipped)
+                    } else {
+                        String::new()
+                    }
+                );
+            }
+            Ok(())
+        }
+    }
+}
+
+fn size_text(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.1} GB", bytes as f64 / 1e9)
+    } else {
+        format!("{} MB", bytes / 1_000_000)
+    }
+}
+
+fn days_ago(now: i64, then: i64) -> String {
+    match (now - then) / 86_400 {
+        0 => "today".into(),
+        1 => "1 day ago".into(),
+        days => format!("{days} days ago"),
+    }
+}
+
 /// "61.4-90.2,99.8-134" -> [(61.4, 90.2), (99.8, 134.0)]
 fn parse_ranges(text: &str) -> Result<Vec<(f64, f64)>> {
     text.split(',')
@@ -2388,6 +2512,35 @@ fn doctor(json: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_videos_command_lists_by_itself_and_deletes_only_what_it_is_told_to() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("clipkit").chain(args.iter().copied())).map(|cli| cli.command);
+        assert!(matches!(parse(&["videos"]), Ok(Commands::Videos { action: None, json: false })));
+        assert!(matches!(parse(&["videos", "--json"]), Ok(Commands::Videos { action: None, json: true })));
+        assert!(matches!(
+            parse(&["videos", "delete", "youtube-a"]),
+            Ok(Commands::Videos { action: Some(VideoAction::Delete { key }), .. }) if key == "youtube-a"
+        ));
+        assert!(matches!(
+            parse(&["videos", "free", "youtube-a"]),
+            Ok(Commands::Videos { action: Some(VideoAction::Free { key }), .. }) if key == "youtube-a"
+        ));
+        // Pruning is a list until it is told --yes, and a month unless told otherwise.
+        assert!(matches!(
+            parse(&["videos", "prune"]),
+            Ok(Commands::Videos { action: Some(VideoAction::Prune { older_than: 30, yes: false }), .. })
+        ));
+        assert!(matches!(
+            parse(&["videos", "prune", "--older-than", "60", "--yes"]),
+            Ok(Commands::Videos { action: Some(VideoAction::Prune { older_than: 60, yes: true }), .. })
+        ));
+        assert!(parse(&["videos", "delete"]).is_err(), "a video has to be named");
+        assert_eq!(size_text(1_500_000_000), "1.5 GB");
+        assert_eq!(size_text(42_000_000), "42 MB");
+        assert_eq!(days_ago(1_000_000, 1_000_000 - 3 * 86_400 - 5), "3 days ago");
+        assert_eq!(days_ago(1_000_000, 999_999), "today");
+    }
 
     #[test]
     fn make_takes_a_part_of_the_video_like_the_app_does() {

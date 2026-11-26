@@ -8,6 +8,7 @@ import { toProblem } from "../lib/problem";
 import { tookText } from "../lib/format";
 import { categoriesOf, formatClock, isActive, isWaiting, plural, visibleCards } from "../lib/results";
 import { Button, Card, ErrorNotice } from "../ui";
+import { DeleteVideoDialog } from "./DeleteVideoDialog";
 import { ProblemPanel } from "./ProblemPanel";
 import type { ResultsTarget } from "./Home";
 import { FileDrop } from "./home/FileDrop";
@@ -32,6 +33,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const [category, setCategory] = useState("all");
   const [minScore, setMinScore] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   /** What the last export had (kept in the settings): the dialog starts from it. */
   const [songs, setSongs] = useState<ExportSongs>("with");
   // The person has opened the results of a find that is still making its other clips.
@@ -119,7 +121,22 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
         {results?.picked_with?.startsWith("Opus") ? <p className="muted small">Opus uses your plan fastest.</p> : null}
         {results ? costLines(results.cost, cards.length).map((line) => <p key={line} className="muted small cost-line">{line}</p>) : null}
         {results && !active ? <RunDetails videoKey={results.video.key} /> : null}
+        {results ? (
+          <div className="row" style={{ gap: 10 }}>
+            <Button variant="danger" disabled={active} onClick={() => setDeleting(true)}>
+              Delete video…
+            </Button>
+            {active ? <span className="muted small">To delete this video, stop what is running first (Cancel, below).</span> : null}
+          </div>
+        ) : null}
       </header>
+
+      {results?.picture_cleared && !active ? (
+        <div className="notice" role="status" style={{ background: "var(--surface-sunken)", borderColor: "var(--border)" }}>
+          <div className="notice-title">The downloaded video was cleared to free up space</div>
+          <div>Your clips can still be played. To export a clip or change how the clips look, Clipkit has to download the video again first, which takes a few minutes. Editing a clip in the chat needs that download too, so export or change the look first.</div>
+        </div>
+      ) : null}
 
       {problem ? <ErrorNotice problem={problem} /> : null}
       {failed ? (
@@ -240,6 +257,19 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
         </>
       ) : null}
       {results && cards.length === 0 && !active && !failed && job?.state !== "cancelled" ? <p className="muted">No clips were made for this video yet.</p> : null}
+
+      {deleting && results && key ? (
+        <DeleteVideoDialog
+          videoKey={key}
+          title={title}
+          onClose={() => setDeleting(false)}
+          onDeleted={() => {
+            // The chat is closed with the video; nothing here is left to show.
+            setChatClip(null);
+            onBack();
+          }}
+        />
+      ) : null}
 
       {exporting && results && key ? (
         <ExportDialog

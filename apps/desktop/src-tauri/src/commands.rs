@@ -16,12 +16,14 @@ use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::results::{self, Results};
 use clipkit_engine::runner::{FindOptions, JobView, Request, Runner};
 use clipkit_engine::settings::{self, Settings};
+use clipkit_engine::storage::{self, Freed, Usage};
 use clipkit_engine::setup::{self, ApiPreset, LocalModel, Thinking};
 use clipkit_engine::speech::models;
 use clipkit_engine::speech::sources::{self, Source};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
+use crate::chat::Chats;
 use crate::events::{send, Event};
 use crate::guard;
 use crate::jobs::Jobs;
@@ -448,4 +450,40 @@ pub async fn render_preview(
         .map_err(problem)
     })
     .await
+}
+
+/// The room Clipkit takes on this Mac: all of it, and each video's, the biggest first, with what freeing each one up would give back.
+#[tauri::command]
+pub async fn storage_usage() -> Reply<Usage> {
+    blocking(|| storage::usage().map_err(problem)).await
+}
+
+/// Deletes a video: its downloaded picture and sound, transcript, clips and previews inside Clipkit. Finished clips in the export
+/// folder stay. Refused while a job is working on the video, so the window offers to stop it first.
+#[tauri::command]
+pub async fn delete_video(runner: State<'_, Runner>, chats: State<'_, Chats>, key: String) -> Reply<Freed> {
+    chats.close_for(&key)?;
+    let runner = runner.inner().clone();
+    blocking(move || runner.delete_video(&key).map_err(problem)).await
+}
+
+/// Frees the big downloaded picture and the temporary pieces of a video and keeps its clips and previews.
+#[tauri::command]
+pub async fn free_up_video(runner: State<'_, Runner>, chats: State<'_, Chats>, key: String) -> Reply<Freed> {
+    chats.close_for(&key)?;
+    let runner = runner.inner().clone();
+    blocking(move || runner.free_up_video(&key).map_err(problem)).await
+}
+
+/// Deletes every video last worked on more than `days` days ago, except any being worked on now.
+#[tauri::command]
+pub async fn delete_old_videos(runner: State<'_, Runner>, chats: State<'_, Chats>, days: u32) -> Reply<Freed> {
+    if let Some(open) = chats.open_key() {
+        let old = storage::older_than(days, clipkit_engine::library::now()).map_err(problem)?;
+        if old.iter().any(|video| video.key == open) {
+            chats.close_for(&open)?;
+        }
+    }
+    let runner = runner.inner().clone();
+    blocking(move || runner.delete_videos_older_than(days).map_err(problem)).await
 }
