@@ -300,8 +300,8 @@ impl Library {
 
     // ---- clips
 
-    /// Adds a clip, or updates its title, score and category. Whether it is ticked is only decided when it is first added
-    /// (clips at or above `tick_from` start ticked), so a person's own ticking is never undone.
+    /// Adds a clip, or updates its title, score and category. Whether it is ticked is only decided when it is first added,
+    /// so a person's own ticking is never undone.
     pub fn upsert_clip(
         &self,
         video_key: &str,
@@ -309,12 +309,12 @@ impl Library {
         title: &str,
         total: f64,
         category: Option<&str>,
-        tick_from: f64,
+        ticked: bool,
     ) -> Result<()> {
         self.db.execute(
             "INSERT INTO clips (video_key, id, title, total, category, ticked) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(video_key, id) DO UPDATE SET title = ?3, total = ?4, category = ?5",
-            params![video_key, id, title, total, category, total >= tick_from],
+            params![video_key, id, title, total, category, ticked],
         )?;
         Ok(())
     }
@@ -501,7 +501,7 @@ mod tests {
                 )
                 .unwrap();
             library
-                .upsert_clip("youtube-abc", "1-x", evil, 8.0, Some("funny"), 7.0)
+                .upsert_clip("youtube-abc", "1-x", evil, 8.0, Some("funny"), true)
                 .unwrap();
             library
                 .set_ticks("youtube-abc", &[format!("1-x{evil}"), "1-x".into()])
@@ -535,7 +535,7 @@ mod tests {
             library.set_content_type("youtube-abc", "podcast").unwrap();
             for (id, total) in [("1-a", 8.5), ("2-b", 6.0), ("3-c", 7.0)] {
                 library
-                    .upsert_clip("youtube-abc", id, id, total, Some("funny"), 7.0)
+                    .upsert_clip("youtube-abc", id, id, total, Some("funny"), total >= 7.0)
                     .unwrap();
             }
             let clips = library.clips("youtube-abc").unwrap();
@@ -568,7 +568,7 @@ mod tests {
                 .set_ticks("youtube-abc", &["2-b".to_string()])
                 .unwrap();
             library
-                .upsert_clip("youtube-abc", "1-a", "1-a", 8.5, Some("funny"), 7.0)
+                .upsert_clip("youtube-abc", "1-a", "1-a", 8.5, Some("funny"), true)
                 .unwrap();
             let ticked: Vec<String> = library
                 .clips("youtube-abc")

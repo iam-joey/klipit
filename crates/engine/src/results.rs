@@ -27,8 +27,8 @@ use crate::process;
 use crate::runner::JobView;
 use crate::speech;
 
-/// Clips scoring this much or more start ticked.
-pub const TICK_FROM: f64 = 7.0;
+/// Clips whose shown score is this much or more (a "Banger") start ticked.
+pub const TICK_FROM: f32 = 8.0;
 /// The folder of a video's work folder with a picture from each clip's preview.
 pub(crate) const POSTERS_FOLDER: &str = "posters";
 /// Where the previews of a video's clips are made.
@@ -169,6 +169,7 @@ pub fn sync_clips(key: &str, folder: &Path) -> Result<()> {
     };
     let manifest = intake::open(folder).ok();
     let songs = crate::settings::load().export_songs;
+    let home = crate::paths::home();
     let mut ids = Vec::new();
     for file in files {
         let clip = clips::load(&file)?;
@@ -180,7 +181,7 @@ pub fn sync_clips(key: &str, folder: &Path) -> Result<()> {
             &clip.hook.lines.join(" "),
             card.map_or(0.0, |card| f64::from(card.total)),
             card.and_then(|card| card.category).map(Category::name),
-            TICK_FROM,
+            card.is_some_and(|card| crate::picks::score_look(&home, card.total).0 >= TICK_FROM),
         )?;
         if let Some(preview) =
             batch::exported_file(folder, &clip.id, (Mode::Preview, Songs::With), Size::default())
@@ -610,7 +611,7 @@ mod tests {
             )
             .unwrap();
             library
-                .upsert_clip("youtube-abc", "9-old-pick", "Old", 8.0, None, 7.0)
+                .upsert_clip("youtube-abc", "9-old-pick", "Old", 8.0, None, true)
                 .unwrap();
             sync_clips("youtube-abc", &folder).unwrap();
             let ids: Vec<String> = library
