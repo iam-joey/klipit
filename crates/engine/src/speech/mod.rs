@@ -114,6 +114,13 @@ pub trait SpeechModel {
     /// Whether it can be used right now. If not, the error says why in words
     /// for the user: a model not downloaded, a key missing or refused.
     fn ready(&self) -> Result<()>;
+    /// Whether, asked for Hindi ([`hindi::HINDI`]), it keeps the English words of Hinglish as English and writes the Hindi
+    /// ones in Devanagari. A model that does is listened to a little first, to find out whether the speech is Hinglish,
+    /// since once it is told or finds out that the speech is English it leaves every Hindi word out.
+    fn keeps_mixed_languages(&self) -> bool {
+        false
+    }
+
     /// Listens to `audio`. `language` is the spoken language as a two-letter
     /// code, or `None` for the model to work it out. `on_progress` gets how
     /// much of the work is done, from 0 to 1.
@@ -205,11 +212,17 @@ pub fn transcribe(
         requested_language = language,
         "transcription started"
     );
+    let seconds = intake::media::probe(&audio).ok().map(|probe| probe.duration);
+    // Hinglish is found out before the whole is listened to: left to find the language itself, a model calls it English and
+    // writes only the English words.
+    let language = match language {
+        None if hindi_among_english(model, &audio, seconds) => Some(hindi::HINDI),
+        language => language,
+    };
     let mut heard = model.hear(&audio, language, &mut |done| {
         on_progress(done * FIRST_LISTEN)
     })?;
     if language.is_none() {
-        let seconds = intake::media::probe(&audio).ok().map(|probe| probe.duration);
         heard = hear_again_if_hindi(model, &audio, heard, seconds);
     }
     let Heard {
@@ -242,6 +255,26 @@ pub fn transcribe(
     roman::ensure(folder, &mut transcript)?;
     on_progress(1.0);
     Ok((file, transcript))
+}
+
+/// Whether the speech has Hindi in it, Hinglish or Hindi among English: a few short stretches are listened to, by a model
+/// that keeps both languages, and are Hindi if it writes Hindi words in them. English is only ever listened to for these
+/// few stretches, never twice. Not finding out (no such model, a stretch that could not be heard) is not Hindi.
+fn hindi_among_english(model: &dyn SpeechModel, audio: &Path, seconds: Option<f64>) -> bool {
+    if !model.keeps_mixed_languages() {
+        return false;
+    }
+    let mut heard = Vec::new();
+    for (start, length) in hindi::listening_windows(seconds.unwrap_or(0.0)) {
+        let until = seconds.map_or(start + length, |seconds| (start + length).min(seconds));
+        match model.hear_between(audio, hindi::HINDI, (start, until)) {
+            Ok(words) => heard.extend(words),
+            Err(error) => tracing::warn!("a stretch could not be listened to for Hindi: {error:#}"),
+        }
+    }
+    let hindi = hindi::has_hindi_in_it(&heard);
+    tracing::info!(speech = model.id(), words = heard.len(), hindi, "listened for Hindi among the English");
+    hindi
 }
 
 /// A language the model found by itself is doubted when it is Urdu, when the words are Hindi ones (Hinglish heard as English),
@@ -1071,6 +1104,86 @@ mod tests {
         let first = Heard { language: "en".into(), words: said("Yes") };
         let heard = hear_again_if_hindi(&Refuses, Path::new("x.wav"), first, Some(60.0));
         assert_eq!((heard.language.as_str(), heard.words.len()), ("en", 1));
+    }
+
+    /// A model that keeps the Hindi and English of Hinglish apart, with what a short listen of the sound brings.
+    struct Mixed {
+        stretch: Result<Vec<Word>, &'static str>,
+        keeps: bool,
+        asked: RefCell<Vec<Option<String>>>,
+        stretches: RefCell<Vec<(String, (f64, f64))>>,
+    }
+
+    impl SpeechModel for Mixed {
+        fn id(&self) -> &str {
+            "mixed"
+        }
+        fn ready(&self) -> Result<()> {
+            Ok(())
+        }
+        fn keeps_mixed_languages(&self) -> bool {
+            self.keeps
+        }
+        fn hear(&self, _: &Path, language: Option<&str>, _: &mut dyn FnMut(f64)) -> Result<Heard> {
+            self.asked.borrow_mut().push(language.map(str::to_string));
+            Ok(Heard {
+                language: language.unwrap_or("en").to_string(),
+                words: said("hello there"),
+            })
+        }
+        fn hear_between(&self, _: &Path, language: &str, range: (f64, f64)) -> Result<Vec<Word>> {
+            self.stretches.borrow_mut().push((language.to_string(), range));
+            self.stretch.clone().map_err(|error| Problem::new(Code::BadInput, error).into())
+        }
+    }
+
+    fn mixed(keeps: bool, stretch: Result<Vec<Word>, &'static str>) -> Mixed {
+        Mixed { stretch, keeps, asked: RefCell::new(Vec::new()), stretches: RefCell::new(Vec::new()) }
+    }
+
+    const HINGLISH_MIXED: &str = "earth को process करोगे you need China आपके पास option ही नहीं है और जब तक आप option search करोगे";
+
+    #[test]
+    fn hindi_said_between_english_is_found_by_listening_to_a_few_stretches_with_the_mix_of_languages() {
+        let model = mixed(true, Ok(said(HINGLISH_MIXED)));
+        assert!(hindi_among_english(&model, Path::new("x.wav"), Some(3600.0)));
+        let stretches = model.stretches.borrow();
+        assert_eq!(stretches.len(), 3);
+        assert!(stretches.iter().all(|(language, (from, until))| language == "hi" && until - from == 30.0));
+        // A short recording is listened to once, at its start, and never past its end.
+        let model = mixed(true, Ok(said(HINGLISH_MIXED)));
+        assert!(hindi_among_english(&model, Path::new("x.wav"), Some(20.0)));
+        assert_eq!(*model.stretches.borrow(), [("hi".to_string(), (0.0, 20.0))]);
+    }
+
+    #[test]
+    fn english_a_model_without_the_mix_and_a_listen_that_failed_are_not_hindi() {
+        let english = said("the main thing to me is that we make the show for people who like to listen to it every week");
+        assert!(!hindi_among_english(&mixed(true, Ok(english.clone())), Path::new("x.wav"), Some(600.0)));
+        // A model that cannot keep both languages is not asked at all.
+        let model = mixed(false, Ok(said(HINGLISH_MIXED)));
+        assert!(!hindi_among_english(&model, Path::new("x.wav"), Some(600.0)));
+        assert!(model.stretches.borrow().is_empty());
+        assert!(!hindi_among_english(&mixed(true, Err("no")), Path::new("x.wav"), Some(600.0)));
+    }
+
+    #[test]
+    fn a_video_with_hindi_in_it_is_listened_to_as_hindi_straight_away_and_english_as_before() {
+        let model = mixed(true, Ok(said(HINGLISH_MIXED)));
+        let (_, transcript) = transcribe(&with_sound("transcript-hinglish-mix"), &model, None, &mut |_| {}).unwrap();
+        // One listen for all of it, as Hindi: the language is never left to the model, which would drop the Hindi words.
+        assert_eq!(*model.asked.borrow(), [Some("hi".to_string())]);
+        assert_eq!(transcript.language, "hi");
+
+        let model = mixed(true, Ok(said("the main thing to me is that we make the show for people")));
+        transcribe(&with_sound("transcript-english-mix"), &model, None, &mut |_| {}).unwrap();
+        assert_eq!(*model.asked.borrow(), [None]);
+
+        // A language said by the person is used as it is, with no listening to find out.
+        let model = mixed(true, Ok(said(HINGLISH_MIXED)));
+        transcribe(&with_sound("transcript-said-english"), &model, Some("en"), &mut |_| {}).unwrap();
+        assert_eq!(*model.asked.borrow(), [Some("en".to_string())]);
+        assert!(model.stretches.borrow().is_empty());
     }
 
     #[test]

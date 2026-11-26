@@ -11,6 +11,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::hindi;
 use super::services::{with_upload_copy, Counted, ServiceSpec};
 use super::speakers::{self, Voice};
 use super::{ms, Heard, SpeechModel, Word};
@@ -19,6 +20,10 @@ use crate::problem::{Code, Problem};
 
 const ADDRESS: &str = "https://api.deepgram.com";
 const MODEL: &str = "nova-3";
+/// What nova-3 is asked for when the speech is Hindi or Hinglish. Asked for plain Hindi it writes English names and words
+/// wrongly (Jensen Huang as "जेनसन हुआ"), and asked to find the language itself it calls Hinglish English and then drops every
+/// Hindi word. `multi` listens for each word in whichever of its languages it is: Hindi in Devanagari, English in English.
+const MIXED: &str = "multi";
 /// Deepgram gives up on a recording it cannot finish in ten minutes.
 const LONGEST_WAIT: Duration = Duration::from_secs(11 * 60);
 /// How much of the work sending the audio is. The rest is Deepgram listening.
@@ -82,6 +87,7 @@ impl Deepgram {
             // Which voice says each word, for the layouts to tell who is talking.
             .query("diarize", "true");
         request = match language {
+            Some(hindi::HINDI) => request.query("language", MIXED),
             Some(language) => request.query("language", language),
             None => request.query("detect_language", "true"),
         };
@@ -159,7 +165,7 @@ impl Deepgram {
         let words = spoken_words
             .into_iter()
             .map(|spoken| Word {
-                text: spoken.punctuated_word.unwrap_or(spoken.word),
+                text: tidy(spoken.punctuated_word.unwrap_or(spoken.word)),
                 start: ms(spoken.start),
                 end: ms(spoken.end),
                 confidence: spoken.confidence,
@@ -216,6 +222,10 @@ impl SpeechModel for Deepgram {
         self.check(&self.spec.need_key()?)
     }
 
+    fn keeps_mixed_languages(&self) -> bool {
+        true
+    }
+
     fn hear(
         &self,
         audio: &Path,
@@ -234,6 +244,15 @@ impl SpeechModel for Deepgram {
             }
         }
         Ok(heard)
+    }
+}
+
+/// A word Deepgram wrote as "Goa,." (a comma and a full stop, when the person is cut off by the other voice) ends on the
+/// full stop alone.
+fn tidy(word: String) -> String {
+    match word.strip_suffix(",.") {
+        Some(bare) => format!("{bare}."),
+        None => word,
     }
 }
 
@@ -338,6 +357,16 @@ mod tests {
     }
 
     #[test]
+    fn a_comma_and_a_full_stop_on_one_word_are_a_full_stop() {
+        assert_eq!(tidy("Goa,.".into()), "Goa.");
+        assert_eq!(tidy("Goa,".into()), "Goa,");
+        assert_eq!(tidy("...".into()), "...");
+        let reply = r#"{"results":{"channels":[{"detected_language":"en","alternatives":[{"words":[
+            {"word":"goa","start":0.1,"end":0.5,"confidence":0.8,"punctuated_word":"Goa,."}]}]}]}}"#;
+        assert_eq!(offline().parse_reply(reply, None).unwrap().words[0].text, "Goa.");
+    }
+
+    #[test]
     fn a_reply_that_cannot_be_read_is_a_bad_reply() {
         let deepgram = offline();
         for reply in [
@@ -407,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn asks_for_a_language_when_one_is_given() {
+    fn hindi_is_asked_for_as_a_mix_of_languages() {
         let (deepgram, server) = stand_in("200 OK", REPLY);
         deepgram
             .listen(
@@ -420,7 +449,19 @@ mod tests {
         assert!(server
             .join()
             .unwrap()
-            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&language=hi "));
+            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&language=multi "));
+    }
+
+    #[test]
+    fn a_language_other_than_hindi_is_asked_for_as_it_is() {
+        let (deepgram, server) = stand_in("200 OK", REPLY);
+        deepgram
+            .listen("test-key", &sound("deepgram-english"), Some("en"), &mut |_| {})
+            .unwrap();
+        assert!(server
+            .join()
+            .unwrap()
+            .starts_with("POST /v1/listen?model=nova-3&punctuate=true&diarize=true&language=en "));
     }
 
     #[test]

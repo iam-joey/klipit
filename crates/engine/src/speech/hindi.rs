@@ -27,6 +27,10 @@ const THIN_FROM_SECONDS: f64 = 10.0;
 const HINDI_SHARE: f64 = 0.15;
 /// Fewer words than this say nothing about the language.
 const MOST_UNSURE: usize = 8;
+/// Speech that mixes Hindi into English is told by the Devanagari words a listen that keeps both languages writes for the
+/// Hindi ones: at least this many, and at least this share of all the words. English has none, so a few are enough.
+const MIXED_AT_LEAST: usize = 5;
+const MIXED_SHARE: f64 = 0.04;
 
 /// The Hindi words that are not also English ones, as Hinglish is typed in Latin letters. All lower case. The ones that
 /// are words of English too ("to", "me", "main", "the") are left out on purpose.
@@ -62,6 +66,13 @@ pub fn hindi_share(words: &[Word]) -> f64 {
         })
         .count();
     hindi as f64 / words.len() as f64
+}
+
+/// Whether words heard by a model that keeps every language (Hindi in Devanagari, English in Latin letters) have Hindi in
+/// them: Hindi spoken in between the English, or all of it. A model told the speech is English drops those words instead.
+pub fn has_hindi_in_it(words: &[Word]) -> bool {
+    let hindi = words.iter().filter(|word| has_devanagari(&word.text)).count();
+    hindi >= MIXED_AT_LEAST && hindi as f64 >= MIXED_SHARE * words.len() as f64
 }
 
 /// Whether the words, taken together, are Hindi or Hinglish.
@@ -145,6 +156,20 @@ mod tests {
     fn devanagari_is_found_by_its_letters() {
         assert!(has_devanagari("यह important है") && has_devanagari("है।"));
         assert!(!has_devanagari("yeh bahut important hai"));
+    }
+
+    #[test]
+    fn a_few_devanagari_words_among_english_ones_are_hindi_in_it_and_english_alone_is_not() {
+        let english = "so what we do is we take the money and we put it in the bank ".repeat(5);
+        assert!(!has_hindi_in_it(&said(&english)));
+        assert!(!has_hindi_in_it(&[]));
+        // Hindi said between the English: what a model that is told it is English leaves out.
+        let mixed = format!("{english} और जब तक आप option search करोगे तब तक economy का डब्बा गोल");
+        assert!(has_hindi_in_it(&said(&mixed)));
+        // Four words, or a share this small of a long talk, are a name or a greeting, not Hindi.
+        assert!(!has_hindi_in_it(&said(&format!("{english} नमस्ते आप सब को"))));
+        assert!(!has_hindi_in_it(&said(&format!("{} नमस्ते आप सब को और", english.repeat(3)))));
+        assert!(has_hindi_in_it(&said("यह बहुत important है और हम सब को")));
     }
 
     #[test]
