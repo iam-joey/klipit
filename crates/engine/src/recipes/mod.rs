@@ -238,9 +238,14 @@ fn unreadable(file: &Path, reason: String) -> anyhow::Error {
         .into()
 }
 
+/// The openings that come with the engine.
+pub fn built_in_openings() -> BTreeMap<String, Opening> {
+    serde_json::from_str(OPENINGS).expect("the built-in openings read")
+}
+
 /// The names of the openings and what they are: the built-in ones, and a person's own in `openings.json` of the presets folder.
 pub fn openings(home: &Path) -> Result<BTreeMap<String, Opening>> {
-    let mut all: BTreeMap<String, Opening> = serde_json::from_str(OPENINGS).expect("the built-in openings read");
+    let mut all = built_in_openings();
     let file = home.join(PRESETS_FOLDER).join(OPENINGS_FILE);
     if file.is_file() {
         let text = std::fs::read_to_string(&file).map_err(|error| unreadable(&file, error.to_string()))?;

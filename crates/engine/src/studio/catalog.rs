@@ -1,0 +1,430 @@
+//! The Style Studio list as data: `catalog.json`, read once and checked. One file that the engine and the desktop app both read (the app
+//! gets it through the bridge), so that there is no second copy to keep in sync.
+//!
+//! The file is sections, each with groups, each with options. An option is `ready` when its `maps_to` says how it becomes an engine setting,
+//! and `to_build` (with no `maps_to`) until a later job builds it. The ready-made styles are in the same file, as a choice for each group.
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+
+use crate::clips::{CaptionMode, Position, Title};
+use crate::recipes::{EffectTemplate, PresetMusic};
+
+const BUILT_IN: &str = include_str!("catalog.json");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// The engine draws it today.
+    Ready,
+    /// In the list so that it can be seen, not made yet.
+    ToBuild,
+}
+
+/// A kind of video the studio can be for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Kind {
+    /// The engine's content type: "podcast" or "gaming".
+    pub id: String,
+    pub label: String,
+    /// Whether the studio may be used for it. Gaming is off until its mode is in the app.
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Background {
+    Black,
+    Blur,
+}
+
+/// The end card of a "handle" ending: the person's handle on black.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndCard {
+    pub seconds: f64,
+    pub fade_in: f64,
+}
+
+/// How a ready option becomes an engine setting: the fields of a style preset (`recipes::Preset`) and the layout, which the studio puts
+/// together from the options chosen. What an option does not say it leaves as it is.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mapping {
+    /// A layout (`clipkit layouts`) for every part of the clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
+    /// The layout to use instead when the background is blurred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_with_blur: Option<String>,
+    /// What is behind the picture. It only picks between `layout` and `layout_with_blur`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Background>,
+    /// A caption style (`packages/captions/styles`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_style: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_mode: Option<CaptionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_words: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_position: Option<Position>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<Title>,
+    /// A colour look (`clips::LOOKS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<String>,
+    /// The name of an opening (`recipes/openings.json`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening: Option<String>,
+    /// An effect put on the clip: its start is seconds into the clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<EffectTemplate>,
+    /// An end card with the person's handle on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_card: Option<EndCard>,
+    /// The music bed that goes with the style (see `recipes::PresetMusic`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub music: Option<PresetMusic>,
+    /// Takes the clip's music away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear_music: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reel {
+    pub page: String,
+    pub views: u64,
+    pub url: String,
+}
+
+/// The reference reels that show an option: from the study of reels, or only from the YIZERGE page (then there are no reels).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Refs {
+    /// "reels" or "yizerge".
+    pub source: String,
+    /// How many reels of the study use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub also: Option<String>,
+    pub reels: Vec<Reel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Opt {
+    /// Stable: a choice and the user's saved style name options by it.
+    pub id: String,
+    pub label: String,
+    /// Another name for it on a gaming video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gaming_label: Option<String>,
+    pub status: Status,
+    /// The kinds of video it applies to.
+    pub applies: Vec<String>,
+    /// How it becomes an engine setting: there when the option is ready, and only then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maps_to: Option<Mapping>,
+    /// For whoever builds on it: what the engine has for it today, or why it is not ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refs: Option<Refs>,
+    /// The reels of gaming videos, when they differ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gaming_refs: Option<Refs>,
+}
+
+impl Opt {
+    pub fn is_ready(&self) -> bool {
+        self.status == Status::Ready
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Group {
+    /// The name of the field of a style choice.
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// The choice is a move that the screen can play on the preview.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub play: bool,
+    pub options: Vec<Opt>,
+}
+
+impl Group {
+    pub fn option(&self, id: &str) -> Option<&Opt> {
+        self.options.iter().find(|option| option.id == id)
+    }
+}
+
+/// A number a section takes besides its choices (the music's volume, peak and rise).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NumberSpec {
+    pub id: String,
+    pub label: String,
+    pub unit: String,
+    pub min: f64,
+    pub max: f64,
+    pub default: f64,
+    /// The options that use it.
+    pub used_by: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Section {
+    pub id: String,
+    pub number: String,
+    pub title: String,
+    pub sub: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gaming_sub: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<NumberSpec>,
+    pub groups: Vec<Group>,
+}
+
+/// A ready-made style: a choice for some groups, the rest as the kind of video's defaults.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Style {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    pub description: String,
+    pub tags: Vec<String>,
+    /// Group id to option id.
+    pub set: BTreeMap<String, String>,
+    /// Ready when every option it uses is. Worked out when the list is read, not written in the file.
+    #[serde(skip_deserializing, default = "ready")]
+    pub status: Status,
+}
+
+fn ready() -> Status {
+    Status::Ready
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Catalog {
+    pub version: u32,
+    #[serde(default, skip_serializing)]
+    comment: Option<String>,
+    pub kinds: Vec<Kind>,
+    /// For each kind: the option of every group a new video gets when nothing else is chosen.
+    pub defaults: BTreeMap<String, BTreeMap<String, String>>,
+    pub sections: Vec<Section>,
+    pub styles: Vec<Style>,
+}
+
+/// The list that comes with the engine.
+pub fn catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let mut catalog: Catalog =
+            serde_json::from_str(BUILT_IN).expect("the built-in Style Studio list reads");
+        if let Err(reason) = catalog.check() {
+            panic!("the built-in Style Studio list is not right: {reason}");
+        }
+        catalog.work_out_styles();
+        catalog
+    })
+}
+
+impl Catalog {
+    pub fn groups(&self) -> impl Iterator<Item = &Group> {
+        self.sections
+            .iter()
+            .flat_map(|section| section.groups.iter())
+    }
+
+    pub fn group(&self, id: &str) -> Option<&Group> {
+        self.groups().find(|group| group.id == id)
+    }
+
+    pub fn numbers(&self) -> impl Iterator<Item = &NumberSpec> {
+        self.sections
+            .iter()
+            .flat_map(|section| section.numbers.iter())
+    }
+
+    pub fn kind(&self, id: &str) -> Option<&Kind> {
+        self.kinds.iter().find(|kind| kind.id == id)
+    }
+
+    /// The option `value` of group `group`.
+    pub fn option(&self, group: &str, value: &str) -> Option<&Opt> {
+        self.group(group)?.option(value)
+    }
+
+    /// A ready-made style by its id.
+    pub fn style(&self, id: &str) -> Option<&Style> {
+        self.styles.iter().find(|style| style.id == id)
+    }
+
+    /// The choice of every group a style gives: the kind's defaults with the style's own over them.
+    pub fn style_values(&self, style: &Style) -> BTreeMap<String, String> {
+        let mut values = self.defaults.get(&style.kind).cloned().unwrap_or_default();
+        values.extend(style.set.clone());
+        values
+    }
+
+    fn work_out_styles(&mut self) {
+        let status: Vec<Status> = self
+            .styles
+            .iter()
+            .map(|style| {
+                let all_ready = self
+                    .style_values(style)
+                    .iter()
+                    .all(|(group, value)| self.option(group, value).is_some_and(Opt::is_ready));
+                if all_ready {
+                    Status::Ready
+                } else {
+                    Status::ToBuild
+                }
+            })
+            .collect();
+        for (style, status) in self.styles.iter_mut().zip(status) {
+            style.status = status;
+        }
+    }
+
+    /// What is wrong with the list as written, in words for whoever edits the file.
+    pub fn check(&self) -> Result<(), String> {
+        let mut seen = Vec::new();
+        for kind in &self.kinds {
+            if seen.contains(&kind.id) {
+                return Err(format!("the kind {} is there twice", kind.id));
+            }
+            seen.push(kind.id.clone());
+        }
+        let mut groups: Vec<&str> = Vec::new();
+        for group in self.groups() {
+            if groups.contains(&group.id.as_str()) {
+                return Err(format!("the group {} is there twice", group.id));
+            }
+            groups.push(&group.id);
+            let mut options: Vec<&str> = Vec::new();
+            for option in &group.options {
+                let name = format!("{}:{}", group.id, option.id);
+                if options.contains(&option.id.as_str()) {
+                    return Err(format!("{name} is there twice"));
+                }
+                options.push(&option.id);
+                match (option.status, &option.maps_to) {
+                    (Status::Ready, None) => {
+                        return Err(format!(
+                            "{name} is ready but says nothing of how it maps (maps_to)"
+                        ))
+                    }
+                    (Status::ToBuild, Some(_)) => {
+                        return Err(format!("{name} is not built yet, so it has no maps_to"))
+                    }
+                    _ => {}
+                }
+                if let Some(unknown) = option.applies.iter().find(|kind| self.kind(kind).is_none())
+                {
+                    return Err(format!("{name} applies to {unknown}, which is not a kind"));
+                }
+                if let Some(mapping) = &option.maps_to {
+                    mapping
+                        .check()
+                        .map_err(|reason| format!("{name}: {reason}"))?;
+                }
+            }
+        }
+        for (kind, defaults) in &self.defaults {
+            if self.kind(kind).is_none() {
+                return Err(format!("defaults for {kind}, which is not a kind"));
+            }
+            if let Some(missing) = groups.iter().find(|group| !defaults.contains_key(**group)) {
+                return Err(format!("the {kind} defaults have no choice for {missing}"));
+            }
+            for (group, value) in defaults {
+                let option = self.option(group, value).ok_or_else(|| {
+                    format!("the {kind} default {group}:{value} is not an option")
+                })?;
+                if !option.applies.contains(kind) {
+                    return Err(format!(
+                        "the {kind} default {group}:{value} does not apply to {kind}"
+                    ));
+                }
+            }
+        }
+        for kind in &self.kinds {
+            if !self.defaults.contains_key(&kind.id) {
+                return Err(format!("there are no defaults for {}", kind.id));
+            }
+        }
+        for style in &self.styles {
+            if self.kind(&style.kind).is_none() {
+                return Err(format!(
+                    "the style {} is for {}, which is not a kind",
+                    style.id, style.kind
+                ));
+            }
+            for (group, value) in &style.set {
+                if self.option(group, value).is_none() {
+                    return Err(format!(
+                        "the style {} sets {group}:{value}, which is not an option",
+                        style.id
+                    ));
+                }
+            }
+        }
+        for number in self.numbers() {
+            if !(number.min <= number.default && number.default <= number.max) {
+                return Err(format!(
+                    "the number {} has a default outside its range",
+                    number.id
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Mapping {
+    /// Whether what it names exists in the engine: a layout, caption style, look, opening and effect.
+    fn check(&self) -> Result<(), String> {
+        for layout in [&self.layout, &self.layout_with_blur].into_iter().flatten() {
+            if crate::layouts::slot::find(layout).is_none() {
+                return Err(format!("\"{layout}\" is not a layout"));
+            }
+        }
+        if let Some(look) = self
+            .look
+            .as_deref()
+            .filter(|look| !crate::clips::LOOKS.contains(look))
+        {
+            return Err(format!("\"{look}\" is not a look"));
+        }
+        if let Some(name) = &self.opening {
+            if !crate::recipes::built_in_openings().contains_key(name) {
+                return Err(format!("\"{name}\" is not an opening"));
+            }
+        }
+        if let Some(effect) = &self.effect {
+            crate::clips::EffectKind::parse(&effect.kind)
+                .map_err(|error| crate::problem::Problem::of(&error).message)?;
+        }
+        if self.clear_music && self.music.is_some() {
+            return Err("it both sets and takes away the music".into());
+        }
+        Ok(())
+    }
+}

@@ -35,6 +35,7 @@ use crate::paths;
 use crate::picks::{self, LengthKind};
 use crate::problem::{Code, Problem};
 use crate::recipes::EditStyle;
+use crate::studio::{self, StyleChoice};
 use crate::results::{self, Results};
 use crate::speech;
 
@@ -109,9 +110,25 @@ pub struct FindOptions {
     /// The language spoken, as a two-letter code ("en", "hi" for Hindi and Hinglish). Found from the sound when not given or "auto".
     #[serde(default)]
     pub language: Option<String>,
+    /// A look from Style Studio for the new clips (see `studio`). Ignored when a layout or caption style is chosen. When it is not given
+    /// and the person has saved a style of their own, new clips get that one, unless an edit style other than "mix" was asked for.
+    #[serde(default)]
+    pub studio: Option<StyleChoice>,
 }
 
 impl FindOptions {
+    /// The look from Style Studio the new clips get: the one asked for, else (when nothing about the look was chosen here) the person's
+    /// own saved style. `None` leaves the clips to the edit style, as they always were.
+    fn studio_look(&self, home: &std::path::Path) -> Option<StyleChoice> {
+        if self.layout.as_deref().is_some_and(|layout| layout != adjust::AUTO) || self.style.is_some() {
+            return None;
+        }
+        self.studio.clone().or_else(|| {
+            let untouched = self.edit_style == "mix" && self.content_type == "podcast";
+            untouched.then(|| studio::my_style(home)).flatten()
+        })
+    }
+
     /// The language to hear the video in as a lower-case code, or `None` to find it from the sound ("auto", empty or not given).
     fn spoken_language(&self) -> Option<String> {
         self.language
@@ -1148,14 +1165,19 @@ impl Runner {
             Request::Find(options) => self.find(options, cancel, tracker, stage),
             Request::Restyle { video, change } => {
                 let folder = results::folder_of(video);
-                let layout = adjust::restyle(&folder, &home, change)?;
+                let kind = Library::open()?
+                    .video(video)?
+                    .and_then(|found| found.content_type)
+                    .unwrap_or_else(|| "podcast".into());
+                let layout = adjust::restyle(&folder, &home, change, &kind)?;
                 let look = Look {
                     layout,
                     sounds_on: change.sounds_on,
                     sounds_volume: change.sounds_volume,
                     ..Look::default()
                 };
-                self.remake(video, &look, &[], cancel, tracker)
+                let only: Vec<String> = change.clip.iter().cloned().collect();
+                self.remake(video, &look, &only, cancel, tracker)
             }
             Request::More { video } => {
                 let folder = results::folder_of(video);
@@ -1211,6 +1233,18 @@ impl Runner {
         };
         // A style that is not one there is refused now, not after the video is fetched.
         EditStyle::parse(&options.edit_style)?;
+        if let Some(choice) = &options.studio {
+            choice.check(&options.content_type)?;
+        }
+        // The look is settled once and kept with the find, so that "Show more clips" later gives the same look even if the saved style changed.
+        let resolved;
+        let options = match options.studio_look(&paths::home()) {
+            Some(look) if options.studio.is_none() => {
+                resolved = FindOptions { studio: Some(look), ..options.clone() };
+                &resolved
+            }
+            _ => options,
+        };
         let pick = picks::Options {
             instruction: options
                 .instruction
@@ -1317,6 +1351,7 @@ impl Runner {
             layout: look.layout.as_deref(),
             style: look.style.as_deref(),
             edit_style: look.edit_style,
+            studio: look.studio.as_ref(),
             keep_style: true,
             sounds_on: look.sounds_on,
             sounds_volume: look.sounds_volume,
@@ -1440,6 +1475,8 @@ struct Look {
     layout: Option<String>,
     style: Option<String>,
     edit_style: EditStyle,
+    /// A look from Style Studio for the clips made now; its layout is `layout`.
+    studio: Option<StyleChoice>,
     sounds_on: Option<bool>,
     sounds_volume: Option<f64>,
     swears: Option<SwearMode>,
@@ -1450,11 +1487,20 @@ struct Look {
 
 impl Look {
     fn of(options: &FindOptions) -> Self {
+        // Checked when the find was asked for, so a choice that cannot be built here is simply left out.
+        let studio = options.studio.clone().filter(|_| options.layout.is_none() && options.style.is_none());
+        let studio_layout = studio
+            .as_ref()
+            .and_then(|choice| choice.build(&options.content_type).ok())
+            .and_then(|built| built.layout);
         Self {
-            layout: options
-                .layout
-                .clone()
-                .filter(|layout| layout != adjust::AUTO),
+            studio,
+            layout: studio_layout.or_else(|| {
+                options
+                    .layout
+                    .clone()
+                    .filter(|layout| layout != adjust::AUTO)
+            }),
             style: options.style.clone(),
             edit_style: EditStyle::parse(&options.edit_style).unwrap_or_default(),
             sounds_on: Some(options.sounds_on),
@@ -1964,6 +2010,7 @@ mod tests {
             sounds_volume: 1.0,
             swears: SwearMode::Show,
             language: None,
+            studio: None,
         })
     }
 
@@ -1985,6 +2032,43 @@ mod tests {
         let mut old = serde_json::to_value(&options).unwrap();
         old.as_object_mut().unwrap().remove("language");
         assert_eq!(serde_json::from_value::<FindOptions>(old).unwrap().language, None);
+    }
+
+    #[test]
+    fn new_clips_get_the_studio_look_asked_for_else_the_saved_style_and_never_over_a_layout_or_style_the_person_chose() {
+        let home = crate::process::scratch("runner-studio-home");
+        let Request::Find(options) = find("https://youtu.be/a") else { unreachable!() };
+        // Nobody has opened the studio: the clips are as they always were.
+        assert_eq!(options.studio_look(&home), None);
+        let mut mine = StyleChoice::default();
+        mine.set("look", "warm");
+        studio::save_my_style(&home, &mine).unwrap();
+        assert_eq!(options.studio_look(&home), Some(mine.clone()));
+        let own = |patch: fn(&mut FindOptions)| {
+            let mut changed = options.clone();
+            patch(&mut changed);
+            changed
+        };
+        // A layout or caption style chosen on the Home screen, an edit style other than the usual, or another kind of video, leaves the saved style out.
+        assert_eq!(own(|o| o.layout = Some("speaker_focus".into())).studio_look(&home), None);
+        assert_eq!(own(|o| o.style = Some("glow".into())).studio_look(&home), None);
+        assert_eq!(own(|o| o.edit_style = "punch".into()).studio_look(&home), None);
+        assert_eq!(own(|o| o.content_type = "gaming".into()).studio_look(&home), None);
+        // "Automatic" is not a choice of layout.
+        assert_eq!(own(|o| o.layout = Some(adjust::AUTO.into())).studio_look(&home), Some(mine));
+        // A look asked for with this find wins over the saved one, and its layout is the one the clips are planned with.
+        let mut asked = StyleChoice::default();
+        asked.set("frame", "solo");
+        let find = own(|o| o.studio = Some(StyleChoice::default()));
+        assert_eq!(find.studio_look(&home), Some(StyleChoice::default()));
+        let look = Look::of(&FindOptions { studio: Some(asked), ..find.clone() });
+        assert_eq!(look.layout.as_deref(), Some("speaker_focus"));
+        assert!(look.studio.is_some());
+        assert_eq!(Look::of(&options).layout, None);
+        // A find saved before the studio is read as having no look.
+        let mut old = serde_json::to_value(&options).unwrap();
+        old.as_object_mut().unwrap().remove("studio");
+        assert_eq!(serde_json::from_value::<FindOptions>(old).unwrap().studio, None);
     }
 
     #[test]

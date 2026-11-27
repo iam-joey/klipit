@@ -17,6 +17,7 @@ use clipkit_engine::results::{self, Results};
 use clipkit_engine::runner::{FindOptions, JobView, Request, Runner};
 use clipkit_engine::settings::{self, Settings};
 use clipkit_engine::storage::{self, Freed, Usage};
+use clipkit_engine::studio::{self, Catalog, StyleChoice};
 use clipkit_engine::setup::{self, ApiPreset, LocalModel, Thinking};
 use clipkit_engine::speech::models;
 use clipkit_engine::speech::sources::{self, Source};
@@ -292,6 +293,36 @@ pub(crate) fn open_with_mac(args: &[&OsStr]) -> Reply<()> {
 #[tauri::command]
 pub fn choices() -> results::Choices {
     results::choices()
+}
+
+/// The Style Studio list: sections, groups and options with their status, reference reels and ready-made styles. The same file the engine reads.
+#[tauri::command]
+pub fn style_catalog() -> Catalog {
+    studio::catalog().clone()
+}
+
+/// Whether a style choice can be made into clips for a kind of video ("podcast"); refused in plain words when not (an option not built yet).
+#[tauri::command]
+pub fn check_style(choice: StyleChoice, kind: String) -> Reply<()> {
+    choice.check(&kind).map_err(problem)
+}
+
+/// The style the person saved as their own for new videos, if any.
+#[tauri::command]
+pub fn my_style() -> Option<StyleChoice> {
+    studio::my_style(&paths::home())
+}
+
+/// Saves a style choice as the person's own for new videos. Refused when it cannot be made; the earlier one stays.
+#[tauri::command]
+pub fn save_my_style(choice: StyleChoice) -> Reply<StyleChoice> {
+    studio::save_my_style(&paths::home(), &choice).map_err(problem)
+}
+
+/// Forgets the saved style: new videos get the usual one again.
+#[tauri::command]
+pub fn clear_my_style() -> Reply<()> {
+    studio::clear_my_style(&paths::home()).map_err(problem)
 }
 
 /// The app's guess for the Podcast / Gaming switch. Asks the site about a link, so not on the window's thread.

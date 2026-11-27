@@ -28,6 +28,7 @@ use crate::problem::{Code, Problem};
 use crate::recipes::{self, EditStyle};
 use crate::sounds;
 use crate::speech::{self, sources};
+use crate::studio::{self, StyleChoice};
 
 /// The phases, in the order they run.
 pub const PHASES: [&str; 9] = [
@@ -58,6 +59,9 @@ pub struct Options<'a> {
     /// The edit style (a style preset) each new clip gets: one for all, or by its length. Left out when `layout` or `style` is
     /// given, since the person has then chosen how the clips look.
     pub edit_style: EditStyle,
+    /// A look from Style Studio for each new clip (a clip that has a style or was edited is left as it is). Its layout is `layout`, which the
+    /// caller gives, so that the clips are planned with it.
+    pub studio: Option<&'a StyleChoice>,
     /// Write `style` into the clip files, so that it is theirs from now on, instead of only drawing in it this once.
     pub keep_style: bool,
     /// Turn the sounds on or off for the export. `None` leaves them as they were set (off to begin with).
@@ -612,7 +616,20 @@ fn run_phases(
     // Planning downloads the parts of the video the clips use, which the manifest read at the start does not list.
     let manifest = intake::open(&folder)?;
     // The style that goes with each new clip's length. A layout or caption style chosen by the person is left to them.
-    let styled = if options.layout.is_none() && options.style.is_none() {
+    let styled = if let Some(choice) = options.studio {
+        on_event(Event::Working(
+            "Putting the chosen look on each clip".into(),
+        ));
+        let mut styler = studio::Styler::new(&home, choice.build(&content_type)?)?;
+        let mut styled = 0;
+        for (file, clip) in &mut loaded {
+            if clip.recipe.is_none() && !clip.edited() && styler.put_on(clip)? {
+                clips::save(file, clip)?;
+                styled += 1;
+            }
+        }
+        styled
+    } else if options.layout.is_none() && options.style.is_none() {
         on_event(Event::Working(
             "Giving each clip the style that goes with its length".into(),
         ));

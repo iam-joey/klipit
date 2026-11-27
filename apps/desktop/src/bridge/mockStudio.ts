@@ -1,0 +1,59 @@
+// The mock engine's Style Studio: the list is the real file (crates/engine/src/studio/catalog.json), so the screen is built against the
+// same data as the engine. The checking is a small stand-in for `StyleChoice::check`: it refuses what is not built yet, in the same words.
+
+import catalogFile from "../../../../crates/engine/src/studio/catalog.json";
+import { toProblem } from "../lib/problem";
+import type { Bridge, StyleCatalog, StyleChoice, StyleGroupId } from "./types";
+
+type Methods = Pick<Bridge, "styleCatalog" | "checkStyle" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle">;
+
+/** The list as the engine serves it: a ready-made style is ready when every option in it is. */
+export function studioCatalog(): StyleCatalog {
+  const file = catalogFile as unknown as StyleCatalog;
+  const ready = (group: string, option: string) => file.sections.flatMap((s) => s.groups).find((g) => g.id === group)?.options.find((o) => o.id === option)?.status === "ready";
+  return {
+    ...file,
+    styles: file.styles.map((style) => {
+      const values = { ...file.defaults[style.kind], ...style.set };
+      return { ...style, status: Object.entries(values).every(([group, option]) => ready(group, option)) ? "ready" : "to_build" };
+    }),
+  };
+}
+
+export function createStudioMock({ restyle }: { restyle: Bridge["restyle"] }): Methods {
+  const catalog = studioCatalog();
+  let saved: StyleChoice | null = null;
+
+  const check = (choice: StyleChoice) => {
+    const waiting: string[] = [];
+    for (const group of catalog.sections.flatMap((s) => s.groups)) {
+      const option = group.options.find((o) => o.id === choice[group.id as StyleGroupId]);
+      if (!option) throw toProblem({ code: "bad_input", message: `"${choice[group.id as StyleGroupId]}" is not one of the choices for ${group.label.toLowerCase()}.`, fix: "Pick one from the list.", subject: null, detail: null });
+      if (option.status === "to_build") waiting.push(`${group.label} “${option.label}”`);
+    }
+    if (waiting.length) throw toProblem({ code: "bad_input", message: `Not ready yet: ${waiting.join(", ")}. They are in the list so that you can see what is coming.`, fix: "Pick others for now.", subject: null, detail: null });
+    if (choice.ending === "handle" && !choice.handle?.trim()) throw toProblem({ code: "bad_input", message: "The handle card needs your handle.", fix: "Type your handle, for example @yourname.", subject: null, detail: null });
+  };
+
+  return {
+    styleCatalog: async () => catalog,
+    checkStyle: async (choice) => check(choice),
+    async applyStyle(key, clip, choice) {
+      check(choice);
+      return restyle(key, { studio: choice, clip });
+    },
+    async applyStyleToAll(key, choice) {
+      check(choice);
+      return restyle(key, { studio: choice });
+    },
+    myStyle: async () => saved,
+    async saveMyStyle(choice) {
+      check(choice);
+      saved = choice;
+      return choice;
+    },
+    clearMyStyle: async () => {
+      saved = null;
+    },
+  };
+}

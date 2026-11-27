@@ -328,6 +328,11 @@ export interface FindOptions {
   swears: SwearMode;
   /** The language spoken: "en" (English) or "hi" (Hindi and Hinglish; captions are written in Roman letters). null or left out: found from the sound. */
   language?: SpokenLanguage | null;
+  /**
+   * A look from Style Studio for the new clips. Podcasts only; not used when `layout` or `style` is chosen. null or left out: the
+   * person's own saved style (`myStyle()`) when they have one and `edit_style` is "mix", else the edit style.
+   */
+  studio?: StyleChoice | null;
 }
 
 /** The languages the Home screen offers; any other two-letter code the engine knows can be sent too. */
@@ -608,6 +613,139 @@ export interface RestyleOptions {
   sounds_volume?: number;
   /** The clip files keep the words as said, so this can be changed back. */
   swears?: SwearMode;
+  /** A look from Style Studio (see `applyStyle`). Not together with `layout` or `style`. */
+  studio?: StyleChoice;
+  /** Only this clip, by its id; every clip of the video when left out. */
+  clip?: string;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Style Studio: the list of options and the one style choice (crates/engine/src/studio; the list is studio/catalog.json).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The kinds of video the studio knows. Only podcasts are open (`StyleKindInfo.enabled`); nothing should offer gaming yet. */
+export type StyleKind = "podcast" | "gaming";
+/** `ready`: the engine draws it today. `to_build`: in the list to see what is coming; choosing it is refused. */
+export type StyleStatus = "ready" | "to_build";
+
+/** One choice per group of the list, by the group's id, plus the music's numbers. The window and the saved file use these names. */
+export interface StyleChoice {
+  frame: string;
+  size: string;
+  capLook: string;
+  capAnim: string;
+  capPos: string;
+  headline: string;
+  template: string;
+  bg: string;
+  pad: string;
+  look: string;
+  music: string;
+  opening: string;
+  emph: string;
+  ending: string;
+  /** How loud the music is (percent), where it peaks (percent of the clip) and how long it takes to rise (seconds). */
+  musicVolume: number;
+  musicPeak: number;
+  musicRise: number;
+  /** The person's handle, for the "handle" ending (`ending: "handle"`); null otherwise. */
+  handle: string | null;
+}
+
+/** The ids of the groups: the fields of a StyleChoice that hold an option id. */
+export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle">;
+
+export interface StyleReel {
+  page: string;
+  views: number;
+  url: string;
+}
+
+/** The reference reels of an option: from the study of reels, or only from the YIZERGE page (then `reels` is empty). */
+export interface StyleRefs {
+  source: "reels" | "yizerge";
+  /** How many reels of the study use it. */
+  count?: number;
+  note?: string;
+  also?: string;
+  reels: StyleReel[];
+}
+
+export interface StyleOption {
+  /** Stable: a choice names an option by it. */
+  id: string;
+  label: string;
+  /** Another name for it on a gaming video. */
+  gaming_label?: string;
+  status: StyleStatus;
+  applies: StyleKind[];
+  /** For whoever builds on the engine: how a ready option becomes an engine setting. Not for showing. */
+  maps_to?: Record<string, unknown>;
+  /** For whoever builds on the engine: what exists today or why it is not ready. Not for showing. */
+  note?: string;
+  refs?: StyleRefs;
+  /** The reels of gaming videos, when they differ. */
+  gaming_refs?: StyleRefs;
+}
+
+export interface StyleGroup {
+  id: StyleGroupId;
+  label: string;
+  hint?: string;
+  /** The choice is a move that the screen can play on the preview. */
+  play?: boolean;
+  options: StyleOption[];
+}
+
+/** A number a section takes besides its choices (the music's). */
+export interface StyleNumber {
+  id: "volume" | "peak" | "rise";
+  label: string;
+  unit: string;
+  min: number;
+  max: number;
+  default: number;
+  /** The options that use it. */
+  used_by: string[];
+}
+
+export interface StyleSection {
+  id: string;
+  /** "01" to "06". */
+  number: string;
+  title: string;
+  sub: string;
+  gaming_sub?: string;
+  numbers?: StyleNumber[];
+  groups: StyleGroup[];
+}
+
+/** A ready-made style: a choice for some groups, the rest as the kind of video's defaults. */
+export interface ReadyMadeStyle {
+  id: string;
+  kind: StyleKind;
+  label: string;
+  description: string;
+  tags: string[];
+  set: Partial<Record<StyleGroupId, string>>;
+  /** Ready when every option in it is. */
+  status: StyleStatus;
+}
+
+export interface StyleKindInfo {
+  id: StyleKind;
+  label: string;
+  enabled: boolean;
+}
+
+/** The whole Style Studio list: six sections of groups of options, the defaults of each kind of video, and the ready-made styles. */
+export interface StyleCatalog {
+  version: number;
+  kinds: StyleKindInfo[];
+  /** The option of every group a new video gets when nothing else is chosen (the music's numbers are in the sections). */
+  defaults: Record<StyleKind, Record<StyleGroupId, string>>;
+  sections: StyleSection[];
+  styles: ReadyMadeStyle[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -766,6 +904,20 @@ export interface Bridge {
   setTicks(key: string, ids: string[]): Promise<void>;
   /** Re-renders every clip with the new look (the model is not asked again). */
   restyle(key: string, options: RestyleOptions): Promise<JobView>;
+  /** The Style Studio list: sections, groups and options with their status and reference reels, and the ready-made styles. */
+  styleCatalog(): Promise<StyleCatalog>;
+  /** Rejects with a Problem in plain words when a choice cannot be made into clips (an option not built yet, a missing handle). `kind` is "podcast" when left out. */
+  checkStyle(choice: StyleChoice, kind?: StyleKind): Promise<void>;
+  /** Makes one clip again with a style choice (a restyle job of that clip; the model is not asked). Rejects as `checkStyle` does, before anything changes. */
+  applyStyle(key: string, clip: string, choice: StyleChoice): Promise<JobView>;
+  /** Makes every clip of a video again with a style choice. */
+  applyStyleToAll(key: string, choice: StyleChoice): Promise<JobView>;
+  /** The style the person saved as their own for new videos; null when there is none. */
+  myStyle(): Promise<StyleChoice | null>;
+  /** Saves a choice as the person's own style for new videos. Rejects as `checkStyle` does; the earlier one stays. Returns what was saved. */
+  saveMyStyle(choice: StyleChoice): Promise<StyleChoice>;
+  /** Forgets the saved style: new videos get the usual look again. */
+  clearMyStyle(): Promise<void>;
   /** Makes the next batch of lower-scored clips. */
   showMore(key: string): Promise<JobView>;
   /** Confirms or moves the facecam box (pixels of the video), or null for "use the full frame on blur". Re-renders. */

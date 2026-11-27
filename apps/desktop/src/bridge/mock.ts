@@ -12,6 +12,7 @@ import { createAboutMock } from "./mockAbout";
 import { createChatMock } from "./mockChat";
 import { createHealthMock } from "./mockHealth";
 import { FAILURES } from "./mockProblems";
+import { createStudioMock } from "./mockStudio";
 import { createVideoMock } from "./mockVideos";
 import type {
   AppInfo,
@@ -151,6 +152,8 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     return all;
   };
 
+  const videos = createVideoMock({ scenario, freeze, say });
+
   return {
     appInfo: async () => info,
     getSettings: async () => settings,
@@ -224,7 +227,8 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     },
     openUrl: async () => {},
     showInFinder: async () => {},
-    ...createVideoMock({ scenario, freeze, say }),
+    ...videos,
+    ...createStudioMock({ restyle: videos.restyle }),
     ...createHealthMock(scenario, delay),
     ...createAboutMock({ ready: scenario === "update_ready", say, delay }),
     ...createChatMock({ fast, availability: chat }),

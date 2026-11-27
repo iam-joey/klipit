@@ -1,0 +1,351 @@
+//! A style choice: the one value that says how a clip looks, one field for each group of the list and the music's numbers. It is checked in one
+//! place ([`StyleChoice::check`]) and turned into engine settings in one place ([`StyleChoice::build`]), from what the list says for each option.
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use super::catalog::{catalog, Background, Mapping, Status};
+use crate::problem::{Code, Problem};
+use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
+
+/// The longest handle an end card takes.
+const HANDLE_LONGEST: usize = 30;
+
+fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
+    Problem::new(Code::BadInput, message).fix(fix).into()
+}
+
+/// How a clip looks. A field left out is the podcast default, so that a choice written before a group existed still reads.
+/// The names are the list's own group ids (`capLook`), which is how the window and the saved file name them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct StyleChoice {
+    pub frame: String,
+    pub size: String,
+    pub cap_look: String,
+    pub cap_anim: String,
+    pub cap_pos: String,
+    pub headline: String,
+    pub template: String,
+    pub bg: String,
+    pub pad: String,
+    pub look: String,
+    pub music: String,
+    pub opening: String,
+    pub emph: String,
+    pub ending: String,
+    /// How loud the music is (percent), where it peaks (percent of the clip) and how long it takes to rise (seconds): for the options that
+    /// use them (`used_by` in the list).
+    pub music_volume: f64,
+    pub music_peak: f64,
+    pub music_rise: f64,
+    /// The person's handle for a "handle" ending. Not needed by the others.
+    pub handle: Option<String>,
+}
+
+impl Default for StyleChoice {
+    /// The podcast defaults of the list.
+    fn default() -> Self {
+        Self::defaults("podcast")
+    }
+}
+
+/// What a choice becomes in the engine.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Built {
+    /// The layout to plan every clip with.
+    pub layout: Option<String>,
+    /// Everything else, as a style preset with no layout of its own (the layout is planned by the pipeline, which can say so as it goes).
+    pub preset: Preset,
+    /// The text of the end card, for a "handle" ending.
+    pub handle: Option<String>,
+    /// The music is taken off the clips instead of kept.
+    pub clear_music: bool,
+}
+
+impl StyleChoice {
+    /// The defaults of a kind of video, as the list gives them.
+    pub fn defaults(kind: &str) -> Self {
+        let catalog = catalog();
+        let mut choice = Self::blank();
+        if let Some(values) = catalog.defaults.get(kind) {
+            for (group, value) in values {
+                choice.set(group, value);
+            }
+        }
+        for number in catalog.numbers() {
+            choice.set_number(&number.id, number.default);
+        }
+        choice
+    }
+
+    fn blank() -> Self {
+        let empty = String::new;
+        Self {
+            frame: empty(),
+            size: empty(),
+            cap_look: empty(),
+            cap_anim: empty(),
+            cap_pos: empty(),
+            headline: empty(),
+            template: empty(),
+            bg: empty(),
+            pad: empty(),
+            look: empty(),
+            music: empty(),
+            opening: empty(),
+            emph: empty(),
+            ending: empty(),
+            music_volume: 0.0,
+            music_peak: 0.0,
+            music_rise: 0.0,
+            handle: None,
+        }
+    }
+
+    /// A ready-made style: the kind's defaults with the style's choices over them.
+    pub fn of_style(id: &str) -> Result<Self> {
+        let catalog = catalog();
+        let style = catalog.style(id).ok_or_else(|| {
+            bad(
+                format!("\"{id}\" is not a ready-made style."),
+                "Pick one from the list.",
+            )
+        })?;
+        let mut choice = Self::defaults(&style.kind);
+        for (group, value) in &style.set {
+            choice.set(group, value);
+        }
+        Ok(choice)
+    }
+
+    /// The option chosen for a group, by the group's id.
+    pub fn get(&self, group: &str) -> Option<&str> {
+        Some(match group {
+            "frame" => &self.frame,
+            "size" => &self.size,
+            "capLook" => &self.cap_look,
+            "capAnim" => &self.cap_anim,
+            "capPos" => &self.cap_pos,
+            "headline" => &self.headline,
+            "template" => &self.template,
+            "bg" => &self.bg,
+            "pad" => &self.pad,
+            "look" => &self.look,
+            "music" => &self.music,
+            "opening" => &self.opening,
+            "emph" => &self.emph,
+            "ending" => &self.ending,
+            _ => return None,
+        })
+    }
+
+    /// Chooses an option for a group, by the group's id. Says whether there is such a group.
+    pub fn set(&mut self, group: &str, value: &str) -> bool {
+        let field = match group {
+            "frame" => &mut self.frame,
+            "size" => &mut self.size,
+            "capLook" => &mut self.cap_look,
+            "capAnim" => &mut self.cap_anim,
+            "capPos" => &mut self.cap_pos,
+            "headline" => &mut self.headline,
+            "template" => &mut self.template,
+            "bg" => &mut self.bg,
+            "pad" => &mut self.pad,
+            "look" => &mut self.look,
+            "music" => &mut self.music,
+            "opening" => &mut self.opening,
+            "emph" => &mut self.emph,
+            "ending" => &mut self.ending,
+            _ => return false,
+        };
+        *field = value.to_string();
+        true
+    }
+
+    fn number(&self, id: &str) -> Option<f64> {
+        match id {
+            "volume" => Some(self.music_volume),
+            "peak" => Some(self.music_peak),
+            "rise" => Some(self.music_rise),
+            _ => None,
+        }
+    }
+
+    fn set_number(&mut self, id: &str, value: f64) {
+        match id {
+            "volume" => self.music_volume = value,
+            "peak" => self.music_peak = value,
+            "rise" => self.music_rise = value,
+            _ => {}
+        }
+    }
+
+    /// Refuses a choice that cannot be made into a clip, in words for the person: a group or option that is not there, one that is not for
+    /// this kind of video, one that is not built yet, a number out of range, a handle that is missing.
+    pub fn check(&self, kind: &str) -> Result<()> {
+        let catalog = catalog();
+        let Some(known) = catalog.kind(kind) else {
+            return Err(bad(
+                format!("Style Studio does not know \"{kind}\" videos."),
+                "It is for podcasts.",
+            ));
+        };
+        if !known.enabled {
+            return Err(bad(
+                format!(
+                    "Style Studio is not open for {} videos yet.",
+                    known.label.to_lowercase()
+                ),
+                "Their clips keep the look they were made with.",
+            ));
+        }
+        let mut waiting: Vec<String> = Vec::new();
+        for group in catalog.groups() {
+            let value = self.get(&group.id).unwrap_or_default();
+            let option = group.option(value).ok_or_else(|| {
+                bad(
+                    format!(
+                        "\"{value}\" is not one of the choices for {}.",
+                        group.label.to_lowercase()
+                    ),
+                    "Pick one from the list.",
+                )
+            })?;
+            if !option.applies.iter().any(|applies| applies == kind) {
+                return Err(bad(
+                    format!(
+                        "{} is not for {} videos.",
+                        option.label,
+                        known.label.to_lowercase()
+                    ),
+                    format!("Pick another for {}.", group.label.to_lowercase()),
+                ));
+            }
+            if option.status == Status::ToBuild {
+                waiting.push(format!("{} \u{201c}{}\u{201d}", group.label, option.label));
+            }
+        }
+        if !waiting.is_empty() {
+            return Err(bad(
+                format!(
+                    "Not ready yet: {}. They are in the list so that you can see what is coming.",
+                    waiting.join(", ")
+                ),
+                "Pick others for now.",
+            ));
+        }
+        for number in catalog.numbers() {
+            let value = self.number(&number.id).unwrap_or(number.default);
+            if !value.is_finite() || value < number.min || value > number.max {
+                return Err(bad(
+                    format!(
+                        "{} must be from {} to {}.",
+                        number.label, number.min, number.max
+                    ),
+                    format!("Pick a number in that range ({}).", number.unit),
+                ));
+            }
+        }
+        if self
+            .mappings()
+            .iter()
+            .any(|mapping| mapping.end_card.is_some())
+        {
+            let handle = self.handle.as_deref().map(str::trim).unwrap_or_default();
+            if handle.is_empty() {
+                return Err(bad(
+                    "The handle card needs your handle.",
+                    "Type your handle, for example @yourname.",
+                ));
+            }
+            if handle.chars().count() > HANDLE_LONGEST || handle.chars().any(char::is_control) {
+                return Err(bad(
+                    "That handle is too long for the card.",
+                    format!("Use at most {HANDLE_LONGEST} letters on one line."),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The mapping of each option chosen, in the order of the list. A choice that was not checked may name an option that is not there.
+    fn mappings(&self) -> Vec<&'static Mapping> {
+        catalog()
+            .groups()
+            .filter_map(|group| group.option(self.get(&group.id)?))
+            .filter_map(|option| option.maps_to.as_ref())
+            .collect()
+    }
+
+    /// What the choice is in the engine's own terms, after checking it for `kind`.
+    pub fn build(&self, kind: &str) -> Result<Built> {
+        self.check(kind)?;
+        let mappings = self.mappings();
+        let first = |pick: fn(&Mapping) -> Option<&String>| {
+            mappings.iter().find_map(|mapping| pick(mapping)).cloned()
+        };
+        let blur = mappings
+            .iter()
+            .any(|mapping| mapping.background == Some(Background::Blur));
+        let layout = mappings
+            .iter()
+            .find_map(|mapping| {
+                if blur {
+                    mapping
+                        .layout_with_blur
+                        .as_ref()
+                        .or(mapping.layout.as_ref())
+                } else {
+                    mapping.layout.as_ref()
+                }
+            })
+            .cloned();
+        let end_card = mappings
+            .iter()
+            .find_map(|mapping| mapping.end_card.as_ref());
+        let preset = Preset {
+            name: "studio".into(),
+            label: "Style Studio".into(),
+            description: "A look chosen in Style Studio.".into(),
+            layout: None,
+            captions: Captions {
+                style: first(|mapping| mapping.caption_style.as_ref()),
+                mode: mappings.iter().find_map(|mapping| mapping.caption_mode),
+                words: mappings.iter().find_map(|mapping| mapping.caption_words),
+                position: mappings.iter().find_map(|mapping| mapping.caption_position),
+                side: None,
+                offset: 0.0,
+            },
+            title: mappings.iter().find_map(|mapping| mapping.title.clone()),
+            look: first(|mapping| mapping.look.as_ref()),
+            opening: first(|mapping| mapping.opening.as_ref()).map(OpeningChoice::Named),
+            ending: PresetEnding {
+                fade_out: None,
+                card: end_card.map(|card| Card {
+                    seconds: card.seconds,
+                    fade_in: card.fade_in,
+                    text: None,
+                    image: None,
+                    colour: None,
+                    needs_content: true,
+                }),
+            },
+            effects: mappings
+                .iter()
+                .filter_map(|mapping| mapping.effect.clone())
+                .collect(),
+            music: mappings.iter().find_map(|mapping| mapping.music.clone()),
+        };
+        Ok(Built {
+            layout,
+            preset,
+            handle: end_card.and(
+                self.handle
+                    .as_deref()
+                    .map(|handle| handle.trim().to_string()),
+            ),
+            clear_music: mappings.iter().any(|mapping| mapping.clear_music),
+        })
+    }
+}
