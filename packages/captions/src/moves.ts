@@ -73,8 +73,8 @@ const crosses = (a: Rect, b: Rect): boolean => a.x < b.x + b.width && b.x < a.x 
 
 /**
  * The bottom edge of the badge. It goes low in the frame (as the studio's mock-up has it: its bottom 80% of the way down) when that is clear of
- * the captions, the title and every face; if not, just above the captions, or between the picture and the captions; if not, the highest free
- * place above the captions. A face is never covered (the face boxes on the frame run from the hair to the chin).
+ * the captions, the title and every face; if not, just above the captions, or between the picture and the captions, or just under the captions; if not,
+ * the highest free place above the captions. A face is never covered (the face boxes on the frame run from the hair to the chin).
  */
 export function badgeSpot(frame: Frame, text: string, around: Around): number {
   const height = badgeHeight(frame);
@@ -91,7 +91,9 @@ export function badgeSpot(frame: Frame, text: string, around: Around): number {
   };
   const above = around.captions.y - room;
   const under = around.picture ? around.picture.y + around.picture.height + room + height : null;
-  const first = [...(around.card && around.picture ? [around.picture.y + around.picture.height - room] : []), MOCK_BOTTOM * frame.height, above, ...(under === null ? [] : [under])].find(free);
+  // Under the captions' room is the last of the places in order: low in the frame, still clear of the picture.
+  const below = around.captions.y + around.captions.height + room + height;
+  const first = [...(around.card && around.picture ? [around.picture.y + around.picture.height - room] : []), MOCK_BOTTOM * frame.height, above, ...(under === null ? [] : [under]), below].find(free);
   if (first !== undefined) return first;
   for (let bottom = above - 0.02 * frame.height; bottom >= height; bottom -= 0.02 * frame.height) if (free(bottom)) return bottom;
   return Math.max(height, above);

@@ -158,4 +158,7 @@ test('the badge goes low in the frame when that is clear, else just above the ca
   const bottom = badgeSpot(frame, 'Follow for more', around([face]));
   assert.ok(bottom <= face.y - 0.03 * 1080 || bottom - height >= face.y + face.height, `${bottom}`);
   assert.ok(bottom !== 1480 - 0.03 * 1080);
+  // Faces above and beside the captions' room, and the captions in the way of the low place: the badge goes just under the captions, not up over the picture.
+  const wide = [{ x: 200, y: 1100, width: 120, height: 100 }, { x: 700, y: 1100, width: 120, height: 100 }];
+  assert.equal(badgeSpot(frame, 'Follow for more', { ...around(wide, { x: 60, y: 1250, width: 960, height: 250 }), picture: { x: 0, y: 576, width: 1080, height: 608 } }), 1250 + 250 + 0.03 * 1080 + height);
 });

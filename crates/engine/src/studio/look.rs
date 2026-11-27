@@ -209,19 +209,20 @@ fn pad_name(pad: Pad) -> &'static str {
     }
 }
 
+/// The one clip file of a video's work folder that `clip` (the start of its id) names.
+fn clip_file(folder: &Path, clip: &str) -> Result<PathBuf> {
+    let mut files = select_clips(clip_files(folder)?, Some(clip))?;
+    match (files.pop(), files.is_empty()) {
+        (Some(file), true) => Ok(file),
+        _ => Err(Problem::new(crate::problem::Code::BadInput, "That is more than one clip: say which with more of its name.").into()),
+    }
+}
+
 /// The same for a clip of a video of the library, by the video's key and the clip's id (or the start of it).
 pub fn look_for_video(key: &str, clip: &str, kind: &str) -> Result<Look> {
     let folder = crate::results::folder_of(key);
     let manifest = intake::open(&folder)?;
-    let files = select_clips(clip_files(&folder)?, Some(clip))?;
-    let [file] = files.as_slice() else {
-        return Err(Problem::new(
-            crate::problem::Code::BadInput,
-            "That is more than one clip: say which with more of its name.",
-        )
-        .into());
-    };
-    Ok(look(&folder, &manifest, clips::load(file)?, kind))
+    Ok(look(&folder, &manifest, clips::load(&clip_file(&folder, clip)?)?, kind))
 }
 
 /// The small copy of a clip's picture that the window can play, made now if it is not there (a few seconds): for a clip whose picture `look` says is not
@@ -229,11 +230,7 @@ pub fn look_for_video(key: &str, clip: &str, kind: &str) -> Result<Look> {
 pub fn preview_copy_for_video(key: &str, clip: &str) -> Result<Picture> {
     let folder = crate::results::folder_of(key);
     let manifest = intake::open(&folder)?;
-    let files = select_clips(clip_files(&folder)?, Some(clip))?;
-    let [file] = files.as_slice() else {
-        return Err(Problem::new(crate::problem::Code::BadInput, "That is more than one clip: say which with more of its name.").into());
-    };
-    let clip = clips::load(file)?;
+    let clip = clips::load(&clip_file(&folder, clip)?)?;
     let span = reach(&clip, manifest.info.duration);
     let found = part_for(&folder, &manifest, span.0, span.1, Size::default().width())?;
     let original = Picture { file: found.file, source_start: found.source_start, playable: false };
