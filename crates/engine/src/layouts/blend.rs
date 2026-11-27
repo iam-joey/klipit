@@ -195,10 +195,12 @@ impl Blender {
             .map_or(1, |n| n.get())
             .clamp(1, MOST_THREADS);
         let mut out: Vec<Option<Blend>> = vec![None; faces.len()];
+        let offline = crate::model::Offline::current();
         std::thread::scope(|scope| {
             let handles: Vec<_> = (0..threads.min(faces.len()))
                 .map(|first| {
                     scope.spawn(move || {
+                        let _offline = offline.enter();
                         (first..faces.len())
                             .step_by(threads)
                             .map(|at| (at, self.read(&faces[at])))

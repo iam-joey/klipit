@@ -240,8 +240,12 @@ pub fn render_file(
     let mut timings = Timings::default();
     let (sound, captions_dir, redrawn, list) = std::thread::scope(|scope| -> Result<_> {
         // The sound does not wait for the pictures: its fingerprint does not include them.
-        let sound =
-            scope.spawn(|| sound_for(home, &source_audio(folder, manifest), clip, &picture, &work));
+        let offline = crate::model::Offline::current();
+        let (picture_ref, work_ref) = (&picture, &work);
+        let sound = scope.spawn(move || {
+            let _offline = offline.enter();
+            sound_for(home, &source_audio(folder, manifest), clip, picture_ref, work_ref)
+        });
         let began = Instant::now();
         let (captions_dir, redrawn) = ensure_captions(home, folder, file, clip, size, fps_whole)?;
         if redrawn {

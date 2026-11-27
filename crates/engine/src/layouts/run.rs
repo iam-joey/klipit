@@ -177,12 +177,14 @@ pub fn run_files(
     let (jobs, queue) = mpsc::channel::<(usize, intake::Manifest)>();
     let (results, finished) = mpsc::channel::<(usize, Result<Done>)>();
     let span = tracing::Span::current();
+    let offline = crate::model::Offline::current();
     let mut done: Vec<Option<Done>> = (0..files.len()).map(|_| None).collect();
     thread::scope(|scope| -> Result<()> {
         // The worker owns the sender, so that the results end when it does.
         let (files, clips, settings, span) = (&files, &clips, &settings, &span);
         let worker = scope.spawn(move || {
             let _in_job = span.enter();
+            let _offline = offline.enter();
             let mut faces = Faces::new(settings.scan.face_finder);
             for (index, manifest) in queue {
                 if cancel.load(Ordering::Relaxed) {
@@ -406,7 +408,8 @@ impl<'a> Replanner<'a> {
     /// Every job's plan, in the order of the jobs, made on all of the Mac's cores.
     pub fn plan_all(&self, jobs: &[Job]) -> Vec<Result<plan::Plan>> {
         let next = std::sync::atomic::AtomicUsize::new(0);
-        let workers = thread::available_parallelism().map_or(1, usize::from).min(jobs.len());
+        // Not every core: the window and the preview copy's encoder are working at the same time.
+        let workers = thread::available_parallelism().map_or(1, |cores| usize::from(cores).saturating_sub(1).clamp(1, 4)).min(jobs.len());
         let mut made: Vec<(usize, Result<plan::Plan>)> = thread::scope(|scope| {
             let handles: Vec<_> = (0..workers)
                 .map(|_| {

@@ -289,6 +289,8 @@ fn run_phases(
     on_event: &mut dyn FnMut(Event),
 ) -> Result<Made> {
     let home = paths::home();
+    // A look changed on clips already made uses only what is saved: whatever starts from here (and is handed this) cannot ask a model.
+    let _offline = options.saved_only.map(|_| crate::model::offline());
 
     // 1. fetch
     on_event(Event::Starting { number: 1 });
@@ -830,7 +832,7 @@ mod tests {
     #[test]
     fn changing_the_look_of_a_video_works_from_its_clip_files_alone_and_never_asks_the_model_or_fetches_or_transcribes_or_picks() {
         crate::process::with_home("make-saved-only", || {
-            let asked = || crate::model::ASKED.with(std::cell::Cell::get);
+            let asked = || crate::model::ASKED_OFFLINE.with(std::cell::Cell::get);
             let before = asked();
             let key = "youtube-savedonly";
             let options = Options { saved_only: Some(key), ..Default::default() };
@@ -862,6 +864,17 @@ mod tests {
             assert_eq!(problem.unwrap().code, Code::Cancelled);
             assert_eq!(phases, [(1, true), (2, true), (3, true), (4, true)]);
             assert_eq!(asked(), before, "the model was asked for");
+            // The guard is what stops it: while it is on, asking is refused, and for a thread started from the restyle that was handed it as well.
+            let _on = crate::model::offline();
+            assert!(crate::model::default_provider().is_err());
+            let offline = crate::model::Offline::current();
+            std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    let _own = offline.enter();
+                    let refused = crate::model::default_provider().err().map(|error| Problem::of(&error).message);
+                    assert!(refused.unwrap().contains("only what is saved"));
+                });
+            });
         });
     }
 

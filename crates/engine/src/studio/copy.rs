@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, Result};
@@ -36,23 +36,28 @@ fn plays_in_the_window(probe: &Value) -> bool {
     containers.split(',').any(|name| name == "mp4" || name == "mov") && video.is_some_and(|video| video["codec_name"] == "h264" && matches!(video["pix_fmt"].as_str(), Some("yuv420p" | "yuvj420p")))
 }
 
-/// What ffprobe said of a file, by the file and the time it was last changed: asked again each time the studio opens or switches a clip of the same
-/// video, and a file that is the same gives the same answer.
-static PROBED: Mutex<BTreeMap<(PathBuf, SystemTime), bool>> = Mutex::new(BTreeMap::new());
+/// What ffprobe said of a file, by the file and the time it was last changed. The window asks about the same file twice at once (for the picture and for the look),
+/// and again each time it opens a clip of the same video: the first caller runs ffprobe, the others wait for its answer, and a file that is the same gives the same
+/// answer. A file ffprobe could not read is "no" too (it is not waited for again); only a missing ffprobe is not kept.
+type Answer = Arc<OnceLock<Option<bool>>>;
+static PROBED: Mutex<BTreeMap<(PathBuf, SystemTime), Answer>> = Mutex::new(BTreeMap::new());
 
-/// Whether ffprobe says the window can play `file`; `None` when it could not be asked (not kept, so that it is asked again).
+/// Whether ffprobe says the window can play `file`; `None` when it could not be asked.
+fn probe(file: &Path) -> Option<bool> {
+    let mut command = Command::new(tool("ffprobe").ok()?);
+    command.args(OPEN_ONLY).args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(file);
+    Some(run(&mut command, None, Duration::from_secs(30)).ok().filter(|out| out.success).and_then(|out| serde_json::from_str(&out.stdout).ok()).is_some_and(|probe: Value| plays_in_the_window(&probe)))
+}
+
 fn probed_plays(file: &Path) -> Option<bool> {
     let modified = file.metadata().and_then(|found| found.modified()).ok()?;
     let id = (file.to_path_buf(), modified);
-    if let Some(&known) = PROBED.lock().ok()?.get(&id) {
-        return Some(known);
+    let answer = PROBED.lock().ok()?.entry(id.clone()).or_default().clone();
+    let plays = *answer.get_or_init(|| probe(file));
+    if plays.is_none() {
+        PROBED.lock().ok()?.remove(&id);
     }
-    let mut command = Command::new(tool("ffprobe").ok()?);
-    command.args(OPEN_ONLY).args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(file);
-    let out = run(&mut command, None, Duration::from_secs(30)).ok().filter(|out| out.success)?;
-    let plays = plays_in_the_window(&serde_json::from_str(&out.stdout).ok()?);
-    PROBED.lock().ok()?.insert(id, plays);
-    Some(plays)
+    plays
 }
 
 /// Whether the window can play `file` as it is: it is a video of the kind above, and it is inside `folder` (the part of the disk the window may open).
@@ -145,5 +150,18 @@ mod tests {
         let outside = crate::process::scratch("studio-copy-outside").join("a.mp4");
         std::fs::write(&outside, b"not a video").unwrap();
         assert!(!plays_as_it_is(&folder, &outside));
+    }
+
+    #[test]
+    fn what_ffprobe_says_of_a_file_it_cannot_read_is_kept_as_no_and_the_same_file_is_not_asked_twice() {
+        let file = crate::process::scratch("studio-copy-probe").join("broken.mp4");
+        std::fs::write(&file, b"not a video").unwrap();
+        let Some(first) = probed_plays(&file) else { return };
+        assert!(!first);
+        let key = (file.clone(), file.metadata().unwrap().modified().unwrap());
+        assert!(PROBED.lock().unwrap().get(&key).is_some_and(|answer| answer.get() == Some(&Some(false))), "kept");
+        // Asked at once from two places: the same answer, from one ffprobe.
+        let answers: Vec<Option<bool>> = std::thread::scope(|scope| (0..2).map(|_| scope.spawn(|| probed_plays(&file))).collect::<Vec<_>>().into_iter().map(|one| one.join().unwrap()).collect());
+        assert_eq!(answers, [Some(false), Some(false)]);
     }
 }
