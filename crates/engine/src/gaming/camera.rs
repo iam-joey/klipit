@@ -41,6 +41,9 @@ pub struct StreamCamera {
     /// The rectangle was moved onto the camera picture itself (see [`refine`]).
     #[serde(default)]
     pub refined: bool,
+    /// The camera is a round bubble in a corner of the game (see [`round_bubble`]); `camera` is the tight crop of it.
+    #[serde(default)]
+    pub round: bool,
 }
 
 /// The camera saved for the stream in `folder`: `None` when it has not been looked for, `Some` with `none` when the stream shows no
@@ -105,6 +108,7 @@ pub fn consensus(answers: &[Option<Camera>]) -> StreamCamera {
                 none: false,
                 cutout: false,
                 refined: false,
+                round: false,
             }
         }
         _ => StreamCamera {
@@ -119,6 +123,7 @@ pub fn consensus(answers: &[Option<Camera>]) -> StreamCamera {
             none: true,
             cutout: false,
             refined: false,
+            round: false,
         },
     }
 }
@@ -130,6 +135,11 @@ pub type FaceShare = (f64, f64, f64);
 /// were looked at (`faces` has the faces seen in each part, as shares of the picture). The camera is the area round it: three times
 /// the face's width, about two and a half times its height, with the face in the upper middle of it, kept inside the picture.
 pub fn cutout_camera(faces: &[Vec<FaceShare>]) -> Option<Camera> {
+    cutout_face(faces).map(|face| camera_round(face))
+}
+
+/// The face of a streamer who is cut out and laid over the game: the one that is in about the same place in most parts.
+pub fn cutout_face(faces: &[Vec<FaceShare>]) -> Option<FaceShare> {
     // Each part's steadiest big face: the one most others in the part are near.
     let mut found: Vec<FaceShare> = Vec::new();
     for part in faces {
@@ -165,19 +175,117 @@ pub fn cutout_camera(faces: &[Vec<FaceShare>]) -> Option<Camera> {
     }
     let mean =
         |key: fn(&FaceShare) -> f64| votes.iter().map(|v| key(v)).sum::<f64>() / votes.len() as f64;
-    let (cx, cy, fh) = (mean(|v| v.0), mean(|v| v.1), mean(|v| v.2));
-    // The area has the shape of the camera panel (1080 x 710, 1.52 : 1) so that nothing is cut off or stretched. The picture is 16:9, so
-    // shares of its width are 9/16 of shares of its height at the same size.
+    Some((mean(|v| v.0), mean(|v| v.1), mean(|v| v.2)))
+}
+
+/// The area round a cut-out streamer's face (middle and height as shares of the picture): three times the face's width, about two and a
+/// half times its height, with the face in the upper middle of it, kept inside the picture. It has the shape of the camera panel
+/// (1080 x 710, 1.52 : 1) so that nothing is cut off or stretched. The picture is 16:9, so shares of its width are 9/16 of shares of its
+/// height at the same size.
+fn camera_round((cx, cy, fh): FaceShare) -> Camera {
     let height = (fh * 2.7).clamp(0.2, 0.7);
-    let width = (height * 1.52 * 9.0 / 16.0).clamp(0.12, 0.5);
+    let width = (height * PANEL).clamp(0.12, 0.5);
     let x = (cx - width / 2.0).clamp(0.0, 1.0 - width);
     let y = (cy - height * 0.36).clamp(0.0, 1.0 - height);
-    Some(Camera {
+    Camera {
         x,
         y,
         width,
         height,
-    })
+    }
+}
+
+/// Frames a round camera's rim is looked for in (grey, a square round the face, taken a while apart), the step in brightness that is an
+/// edge, the share of the frames a rim pixel has it in, and the share of the rim's angles that must have such a pixel.
+const RIM_STEP: i32 = 20;
+const RIM_SHARE: f32 = 0.5;
+const RIM_ANGLES: usize = 96;
+const RIM_FOUND: f32 = 0.8;
+/// The crop of a round camera: this share of the circle's diameter tall (the face with some hair and chin; the game shows at the sides).
+const BUBBLE_CROP: f64 = 0.9;
+
+/// The circle of a round camera bubble (a streamer's picture cut to a circle and put in a corner of the game): its middle and diameter, in
+/// pixels of the square `frames` were cut from, or `None`. `frames` are `size` x `size` grey pictures one after another, taken a while
+/// apart, with the steady face at `at` in each and `face` pixels tall. The game behind the bubble moves and the rim does not, so
+/// the rim is where a step in brightness is in most of the frames: a circle of such pixels, with the face in it, is the bubble. A rim
+/// that is only partly there (a bubble with a faint border on a dark game) is found where at least [`RIM_FOUND`] of its angles are.
+pub fn round_bubble(frames: &[u8], size: usize, face: f64, at: (f64, f64)) -> Option<(f64, f64, f64)> {
+    let area = size * size;
+    let count = frames.len() / area.max(1);
+    if count < 4 || size < 32 || face < 8.0 {
+        return None;
+    }
+    // Where each pixel has a step in brightness (sideways or down, two pixels apart) in at least RIM_SHARE of the frames.
+    let mut hits = vec![0u16; area];
+    for frame in frames.chunks_exact(area) {
+        for y in 1..size - 1 {
+            for x in 1..size - 1 {
+                let at = |xx: usize, yy: usize| i32::from(frame[yy * size + xx]);
+                if (at(x + 1, y) - at(x - 1, y)).abs() > RIM_STEP || (at(x, y + 1) - at(x, y - 1)).abs() > RIM_STEP {
+                    hits[y * size + x] += 1;
+                }
+            }
+        }
+    }
+    let least = (RIM_SHARE * count as f32).ceil() as u16;
+    let still: Vec<bool> = hits.iter().map(|h| *h >= least).collect();
+    // The share of a circle's angles that have a still edge pixel within two pixels of the circle.
+    let ring = |cx: f64, cy: f64, r: f64| -> f32 {
+        let mut on = 0;
+        for k in 0..RIM_ANGLES {
+            let angle = std::f64::consts::TAU * k as f64 / RIM_ANGLES as f64;
+            let (dx, dy) = (angle.cos(), angle.sin());
+            let near = (-2..=2).any(|d| {
+                let (px, py) = (cx + dx * (r + f64::from(d)), cy + dy * (r + f64::from(d)));
+                px >= 1.0 && py >= 1.0 && (px as usize) < size - 1 && (py as usize) < size - 1 && still[py as usize * size + px as usize]
+            });
+            if near {
+                on += 1;
+            }
+        }
+        on as f32 / RIM_ANGLES as f32
+    };
+    let mut best: Option<(f32, f64, f64, f64)> = None;
+    // The circle's middle is near the face's: looked for within a third of a face of it, four pixels apart.
+    let reach = (face / 3.0 / 4.0).floor() as i32;
+    let mut r = face * 0.55;
+    while r <= face * 1.6 {
+        for sx in -reach..=reach {
+            for sy in -reach..=reach {
+                let (cx, cy) = (at.0 + f64::from(sx) * 4.0, at.1 + f64::from(sy) * 4.0);
+                // The whole circle has to be inside the picture that was cut.
+                if cx - r < 2.0 || cy - r < 2.0 || cx + r > size as f64 - 2.0 || cy + r > size as f64 - 2.0 {
+                    continue;
+                }
+                let score = ring(cx, cy, r);
+                if best.is_none_or(|(most, ..)| score > most) {
+                    best = Some((score, cx, cy, r));
+                }
+            }
+        }
+        r += 2.0;
+    }
+    let (score, cx, cy, r) = best?;
+    if score < RIM_FOUND {
+        return None;
+    }
+    // A circle, not the edge of something big and square that has a bit of everything: a circle a third bigger or smaller, on the same
+    // middle, is much less there.
+    let (bigger, smaller) = (ring(cx, cy, r * 1.3), ring(cx, cy, r * 0.75));
+    (bigger + 0.2 <= score && smaller + 0.2 <= score).then_some((cx, cy, 2.0 * r))
+}
+
+/// The camera panel's crop of a round bubble: its middle, [`BUBBLE_CROP`] of its diameter tall, the camera panel's shape, kept inside the
+/// picture. `(x, y, diameter)` are shares of the picture's height for the diameter and of its width and height for the middle.
+pub fn bubble_camera(middle: (f64, f64), diameter: f64) -> Camera {
+    let height = (diameter * BUBBLE_CROP).clamp(0.1, 0.7);
+    let width = (height * PANEL).clamp(0.08, 0.5);
+    Camera {
+        x: (middle.0 - width / 2.0).clamp(0.0, 1.0 - width),
+        y: (middle.1 - height / 2.0).clamp(0.0, 1.0 - height),
+        width,
+        height,
+    }
 }
 
 /// Seconds of a probe the picture of the camera's border is read from, and the frames taken.
@@ -361,6 +469,55 @@ pub fn avoid_text(camera: &Camera, words: &[Words]) -> Option<Camera> {
     best.filter(|(text, _, _)| *text < covered(camera, words) - 0.003).map(|(_, _, crop)| crop)
 }
 
+/// Frames taken from each probe for the rim of a round camera, and how long a stretch of it they are spread over.
+const RIM_FRAMES: usize = 6;
+const RIM_SECONDS: f64 = 30.0;
+
+/// The crop of a round camera bubble round `face` (see [`round_bubble`]), looked for in the probes' pictures: `None` when the face is not in
+/// a circle that stays put.
+fn bubble_of(folder: &Path, manifest: &Manifest, windows: &[(f64, f64)], face: FaceShare) -> Result<Option<Camera>> {
+    use crate::intake::media;
+    let mut grey: Vec<u8> = Vec::new();
+    let mut geometry: Option<(usize, usize, usize, usize, usize)> = None;
+    for &(from, to) in windows {
+        let Ok(part) = scan::part_for(folder, manifest, from, to, PROBE_HEIGHT * 16 / 9) else {
+            continue;
+        };
+        let probe = media::probe(&part.file)?;
+        let (fw, fh) = (probe.width as usize, probe.height as usize);
+        let face_px = face.2 * fh as f64;
+        // A square round the face, big enough for a circle up to 1.6 faces across the radius, moved to lie inside the picture.
+        let side = (face_px * 3.6).round() as usize & !1;
+        if side < 64 || side > fw.min(fh) {
+            continue;
+        }
+        let x0 = ((face.0 * fw as f64 - side as f64 / 2.0).round().max(0.0) as usize).min(fw - side);
+        let y0 = ((face.1 * fh as f64 - side as f64 / 2.0).round().max(0.0) as usize).min(fh - side);
+        if geometry.is_some_and(|g| g != (fw, fh, side, x0, y0)) {
+            continue;
+        }
+        geometry = Some((fw, fh, side, x0, y0));
+        let mut command = std::process::Command::new(media::tool("ffmpeg")?);
+        command
+            .args(media::OPEN_ONLY)
+            .args(["-v", "error", "-ss", &format!("{:.3}", part.file_from.max(0.0) + 1.0), "-t", &format!("{RIM_SECONDS}"), "-i"])
+            .arg(&part.file)
+            .args(["-an", "-sn", "-vf", &format!("fps={},crop={side}:{side}:{x0}:{y0},format=gray", RIM_FRAMES as f64 / RIM_SECONDS), "-frames:v", &RIM_FRAMES.to_string(), "-pix_fmt", "gray", "-f", "rawvideo", "-"]);
+        crate::process::stream_chunks(&mut command, side * side, std::time::Duration::from_secs(120), |chunk| {
+            grey.extend_from_slice(chunk);
+            Ok(())
+        })?;
+    }
+    let Some((fw, fh, side, x0, y0)) = geometry else {
+        return Ok(None);
+    };
+    let face_px = face.2 * fh as f64;
+    let at = (face.0 * fw as f64 - x0 as f64, face.1 * fh as f64 - y0 as f64);
+    Ok(round_bubble(&grey, side, face_px, at).map(|(cx, cy, diameter)| {
+        bubble_camera(((x0 as f64 + cx) / fw as f64, (y0 as f64 + cy) / fh as f64), diameter / fh as f64)
+    }))
+}
+
 /// Looks for the camera in each of `windows` (seconds of the stream whose picture is downloaded) and keeps what they agree on.
 pub fn find(
     folder: &Path,
@@ -428,14 +585,24 @@ pub fn find(
     }
     let mut found = consensus(&answers);
     if found.none {
-        if let Some(camera) = cutout_camera(&seen) {
+        if let Some(face) = cutout_face(&seen) {
+            // A face in a round bubble (a corner of the game, cut to a circle) is cropped to the bubble; any other cut-out streamer to the
+            // area round the face.
+            let round = match bubble_of(folder, manifest, windows, face) {
+                Ok(bubble) => bubble,
+                Err(error) => {
+                    tracing::warn!("a round camera was not looked for: {error:#}");
+                    None
+                }
+            };
             found = StreamCamera {
-                camera,
+                camera: round.unwrap_or_else(|| camera_round(face)),
                 votes: found.votes,
                 probes: found.probes,
                 none: false,
                 cutout: true,
                 refined: false,
+                round: round.is_some(),
             };
         }
     }
@@ -454,6 +621,59 @@ mod tests {
             width: w,
             height: h,
         }
+    }
+
+    /// `count` frames of `size` x `size`: a moving game (a different pattern in each), and on it a still circle of `radius` at `(cx, cy)`
+    /// with a bright rim and a face-like blob inside that moves.
+    fn frames_with_bubble(size: usize, count: usize, circle: Option<(f64, f64, f64)>) -> Vec<u8> {
+        let mut all = Vec::new();
+        for n in 0..count {
+            for y in 0..size {
+                for x in 0..size {
+                    // The game: stripes and blocks that are somewhere else in every frame.
+                    let game = (((x + n * 53) / 37 + (y + n * 31) / 41) % 2) as u8 * 120 + 40;
+                    let value = match circle {
+                        Some((cx, cy, r)) => {
+                            let d = ((x as f64 - cx).powi(2) + (y as f64 - cy).powi(2)).sqrt();
+                            if (r - 1.5..=r + 1.5).contains(&d) {
+                                250
+                            } else if d < r {
+                                // Inside: a dark picture with a lighter blob that moves from frame to frame.
+                                let blob = ((x as f64 - cx - 10.0 * (n as f64).sin()).powi(2) + (y as f64 - cy).powi(2)).sqrt();
+                                if blob < r * 0.5 { 150 } else { 60 }
+                            } else {
+                                game
+                            }
+                        }
+                        None => game,
+                    };
+                    all.push(value);
+                }
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn a_round_bubble_is_found_by_its_rim_that_stays_put_and_a_game_alone_has_none() {
+        let size = 240;
+        let frames = frames_with_bubble(size, 6, Some((130.0, 110.0, 60.0)));
+        // The face is where the bubble is, about 40 pixels tall.
+        let (cx, cy, diameter) = round_bubble(&frames, size, 70.0, (124.0, 110.0)).expect("the bubble");
+        assert!((cx - 130.0).abs() <= 4.0 && (cy - 110.0).abs() <= 4.0 && (diameter - 120.0).abs() <= 6.0, "{cx} {cy} {diameter}");
+        assert!(round_bubble(&frames_with_bubble(size, 6, None), size, 70.0, (124.0, 110.0)).is_none());
+        // Too few frames to say what stays put.
+        assert!(round_bubble(&frames[..2 * size * size], size, 70.0, (124.0, 110.0)).is_none());
+    }
+
+    #[test]
+    fn a_bubbles_crop_is_the_camera_panels_shape_round_its_middle_and_stays_in_the_picture() {
+        let crop = bubble_camera((0.91, 0.28), 0.315);
+        assert!((crop.height - BUBBLE_CROP * 0.315).abs() < 1e-9);
+        assert!((crop.width / crop.height - PANEL).abs() < 1e-9);
+        assert!(crop.x + crop.width <= 1.0 + 1e-9 && crop.x >= 0.0 && crop.y >= 0.0);
+        // The bubble is in the crop with the game at its left, not cut off at its right.
+        assert!(crop.x < 0.91 - 0.1 && crop.x + crop.width > 0.91 + 0.08);
     }
 
     #[test]

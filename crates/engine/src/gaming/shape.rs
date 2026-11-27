@@ -30,6 +30,10 @@ const AFTER_OVER: f64 = 0.8;
 const PAUSE: f64 = 0.5;
 /// A shorter pause that still lets a cut be made short of the next word.
 const SHORT_PAUSE: f64 = 0.2;
+/// A clip may be this many seconds shorter than the shortest when that lets it end on a finished line or clause.
+const LENGTH_GIVE: f64 = 2.0;
+/// A line that ends this long after the window is still finished rather than cut.
+const LINE_GRACE: f64 = 1.0;
 /// A real pause is worth waiting this much longer for than the aftermath window.
 const EXTRA_FOR_A_PAUSE: f64 = 3.0;
 /// The breath kept after the last word of a clip: room for a held last frame or a fade (see `gaming::edit`'s finish) that does not run over the word.
@@ -182,8 +186,18 @@ pub fn finished_end(words: &[Word], sentences: &[Sentence], at: f64, reaction: f
     };
     let mut lines: Vec<f64> = sentences.iter().map(line_end).filter(|end| *end >= settled && *end <= high + EXTRA_FOR_A_PAUSE).collect();
     lines.sort_by(f64::total_cmp);
-    // The cut a breath after the end, but short of the word that follows.
-    let cut = |end: f64| (end + BREATH.min((quiet_after(end) - 0.06).max(0.0))).min(duration);
+    // The cut a breath after the end, but short of the word that follows, and never through a word: two people talking over each other
+    // have lines that end while the other's word is still being said (the cut then waits for that word to end).
+    let clear = |mut at: f64| {
+        for _ in 0..3 {
+            match words.iter().find(|word| word.start < at - 0.02 && word.end > at + 0.02) {
+                Some(word) => at = (word.end + breath_after(word.end, words)).min(duration),
+                None => break,
+            }
+        }
+        at
+    };
+    let cut = |end: f64| clear((end + BREATH.min((quiet_after(end) - 0.06).max(0.0))).min(duration));
     // A real pause (1, 2): looked for to the end of the window, and then a few seconds past it, since a quiet end beats a tight tail.
     for reach in [high, high + EXTRA_FOR_A_PAUSE] {
         if let Some(end) = lines.iter().find(|end| **end <= reach && quiet_after(**end) >= PAUSE) {
@@ -198,12 +212,24 @@ pub fn finished_end(words: &[Word], sentences: &[Sentence], at: f64, reaction: f
             return Some(cut(end));
         }
     }
-    // A shorter pause (3), then the line with the most room after it (4).
-    if let Some(end) = lines.iter().find(|end| **end <= high && quiet_after(**end) >= SHORT_PAUSE) {
+    // A shorter pause (3), then the line with the most room after it (4). A line that ends a second past the window is finished in
+    // preference to a cut in the middle of it.
+    let late = high + LINE_GRACE;
+    if let Some(end) = lines.iter().find(|end| **end <= late && quiet_after(**end) >= SHORT_PAUSE) {
         return Some(cut(*end));
     }
-    if let Some(end) = lines.iter().filter(|end| **end <= high).max_by(|a, b| quiet_after(**a).total_cmp(&quiet_after(**b)).then(b.total_cmp(a))) {
-        return Some(end.min(duration));
+    if let Some(end) = lines.iter().filter(|end| **end <= late).max_by(|a, b| quiet_after(**a).total_cmp(&quiet_after(**b)).then(b.total_cmp(a))) {
+        return Some(clear(end.min(duration)));
+    }
+    // A streamer whose sentences run on for ten seconds (Hindi speech is written as one long sentence): the last clause end (a word the
+    // transcript closes with a comma, a full stop, a question or an exclamation mark) in the window.
+    let clause = words
+        .iter()
+        .filter(|word| word.end >= settled && word.end <= high && word.text.ends_with([',', '.', '?', '!', ';']))
+        .map(|word| word.end)
+        .max_by(f64::total_cmp);
+    if let Some(end) = clause {
+        return Some(clear(end.min(duration)));
     }
     if settled <= high && !inside_a_word(settled) && words.iter().all(|word| word.end <= settled + 0.01 || word.start >= settled + PAUSE) {
         return Some(settled.min(duration));
@@ -359,7 +385,8 @@ pub fn shaped_with(
     let cap = (known_until + 0.5).max(at + 2.0);
     if new_end - new_start < SHORTEST && new_end < at + TAIL.1 && new_end < cap {
         let wanted = (new_start + SHORTEST).min(at + TAIL.1).min(cap);
-        let later = finished_end(words, sentences, at, wanted - 0.2 - BREATH, duration).filter(|end| *end >= wanted - 0.01 && *end <= at + TAIL.1 + FINISH_WORD);
+        // A finished end up to LENGTH_GIVE short of the shortest beats a cut in the middle of a line that makes it long enough.
+        let later = finished_end(words, sentences, at, wanted - 0.3 - LENGTH_GIVE, duration).filter(|end| *end >= wanted - LENGTH_GIVE && *end <= at + TAIL.1 + FINISH_WORD);
         new_end = later.unwrap_or_else(|| end_at(wanted, wanted - 0.3, words)).min(duration).min(cap).max(new_end);
     }
     if new_end - new_start < SHORTEST {
@@ -433,6 +460,55 @@ pub fn trim_kept(cleaned: &mut crate::clips::cleanup::Cleaned, from: f64, to: f6
     cleaned.cuts = cuts;
 }
 
+/// A shaped clip shorter than this (a joke at the very start of the video, or one with a hole in the transcript after it, so that the
+/// aftermath could not be kept) is dropped: it is not a clip.
+pub const SHORTEST_KEPT: f64 = SHORTEST - 3.0;
+
+/// Drops the picks that the shaping left shorter than [`SHORTEST_KEPT`]. Returns how many.
+pub fn without_stubs(picks: &mut Vec<Pick>) -> usize {
+    let before = picks.len();
+    picks.retain(|pick| pick.end - pick.start >= SHORTEST_KEPT);
+    before - picks.len()
+}
+
+/// A dead screen (a pause, a menu, a map) that the clip ends on for this many seconds is cut off it.
+const DEAD_TAIL: usize = 2;
+
+/// Cuts the dead-screen tail (see [`DEAD_TAIL`]) off every pick that ends on one: the clip then ends at the end of the last word before it
+/// (a word that is finished), when that leaves the payoff 3 seconds of aftermath and the clip is not under 15 seconds. Returns how many were cut.
+pub fn without_dead_tails(picks: &mut [Pick], transcript: &Transcript, track: &super::visual::Track) -> usize {
+    let (sentences, words) = (&transcript.sentences, &transcript.words);
+    let mut cut = 0;
+    for pick in picks {
+        let Some(dead) = super::gate::dead_tail(track, pick.start.floor() as usize, pick.end.ceil() as usize, DEAD_TAIL) else {
+            continue;
+        };
+        let at = pick.peak_at.map_or((pick.start + pick.end) / 2.0, |peak| pick.start + f64::from(peak) * (pick.end - pick.start));
+        let end = end_at(dead as f64 - 0.3, at + 3.0, words).min(dead as f64 - 0.05);
+        if end < at + 3.0 || end - pick.start < SHORTEST_AFTER_TRIM {
+            continue;
+        }
+        let was = pick.end;
+        pick.end = end;
+        if let Some(last) = sentences.iter().rposition(|s| s.start < end - 0.05) {
+            pick.last = (last + 1).max(pick.first);
+        }
+        pick.peak_at = Some((((at - pick.start) / (end - pick.start)).clamp(0.0, 1.0)) as f32);
+        pick.adjustments.push(Adjustment {
+            points: 0.0,
+            reason: format!("the clip ended on a pause screen, menu or map from {dead} s: cut to end {was:.0} -> {end:.1} s"),
+        });
+        cut += 1;
+    }
+    cut
+}
+
+/// The shortest a clip is left after a dead tail is cut off it.
+const SHORTEST_AFTER_TRIM: f64 = 15.0;
+
+/// Two picks whose spans come this close (or overlap at all) are the same bit.
+const NEAR_REPEAT: f64 = 3.0;
+
 /// Takes out of `picks` any that overlap an earlier (better) one by more than a third of the shorter, since the same reaction picked
 /// twice is one clip.
 pub fn without_repeats(picks: &mut Vec<Pick>) {
@@ -441,7 +517,9 @@ pub fn without_repeats(picks: &mut Vec<Pick>) {
         let length = pick.end - pick.start;
         let repeat = kept.iter().any(|(start, end)| {
             let overlap = (pick.end.min(*end) - pick.start.max(*start)).max(0.0);
-            overlap > 1.0 && overlap > length.min(end - start) / 3.0
+            // Two clips that touch or are a few seconds apart are one bit told twice (a dense, edited upload has a bit every few seconds, so
+            // anything nearer than this is the same scene's aftermath).
+            overlap > 1.0 && overlap > length.min(end - start) / 3.0 || pick.start < *end + NEAR_REPEAT && *start < pick.end + NEAR_REPEAT
         });
         if !repeat {
             kept.push((pick.start, pick.end));
@@ -723,6 +801,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_end_never_cuts_through_a_word_someone_else_is_saying_over_the_line_and_a_run_on_sentence_ends_at_a_clause() {
+        // Someone else's "go" runs from 15.0 to 16.4, over the end of the line that ends at 15.6.
+        let mut crosstalk = lines(12, 0.8);
+        crosstalk.words.push(word("go.", 15.0, 16.4));
+        crosstalk.words.sort_by(|a, b| a.start.total_cmp(&b.start));
+        let end = finished_end(&crosstalk.words, &crosstalk.sentences, 10.0, 11.0, 100.0).unwrap();
+        assert!(!crosstalk.words.iter().any(|w| w.start + 0.02 < end && w.end - 0.02 > end), "{end}");
+        // One sentence that never ends (nobody stops for breath) with a comma every fifth word: the cut is at the last comma in the window.
+        let words: Vec<Word> = (0..60).map(|i| word(if i % 5 == 4 { "w," } else { "w" }, i as f64 * 0.5, i as f64 * 0.5 + 0.5)).collect();
+        let long = Transcript {
+            language: "hi".into(),
+            model: "x".into(),
+            words,
+            sentences: vec![Sentence { text: "w ".repeat(60), start: 0.0, end: 30.0, first_word: 0, word_count: 60 }],
+        };
+        let end = finished_end(&long.words, &long.sentences, 10.0, 11.0, 100.0).unwrap();
+        assert!(end >= 14.0 && end <= 20.0 && ((end * 2.0) as usize) % 5 == 0, "{end}");
+    }
+
+    #[test]
     fn a_clip_is_never_longer_than_the_longest_even_with_a_joke_early_and_sentences_whose_word_numbers_are_wrong() {
         let mut transcript = talk(300);
         // A transcript whose sentences point at the wrong words (the first word's number is far off): their ends are the sentence's own.
@@ -832,13 +930,59 @@ pub(crate) mod tests {
             a_pick(5472.0, 5489.0, 1, 3),
             a_pick(5475.0, 5489.0, 2, 3),
             a_pick(7000.0, 7015.0, 9, 10),
+            // Starts where the better one ends: the same stretch.
             a_pick(5488.0, 5500.0, 3, 4),
+            a_pick(5600.0, 5615.0, 5, 6),
         ];
         without_repeats(&mut picks);
         assert_eq!(
             picks.iter().map(|p| p.start as u32).collect::<Vec<_>>(),
-            [5472, 7000, 5488]
+            [5472, 7000, 5600]
         );
+    }
+
+    #[test]
+    fn clips_that_touch_or_come_within_a_few_seconds_of_a_better_one_are_the_same_bit() {
+        let mut picks = vec![
+            a_pick(2000.0, 2020.0, 1, 3),
+            // Starts 1 s after the better one ends: the same bit told on.
+            a_pick(2021.0, 2040.0, 4, 6),
+            // A bit of its own, a minute on.
+            a_pick(2100.0, 2118.0, 9, 10),
+        ];
+        without_repeats(&mut picks);
+        assert_eq!(picks.iter().map(|p| p.start as u32).collect::<Vec<_>>(), [2000, 2100]);
+    }
+
+    #[test]
+    fn a_stub_of_a_clip_is_dropped() {
+        let mut picks = vec![a_pick(0.0, 14.1, 1, 2), a_pick(100.0, 118.0, 3, 4), a_pick(200.0, 215.0, 5, 6)];
+        assert_eq!(without_stubs(&mut picks), 1);
+        assert_eq!(picks.iter().map(|p| p.start as u32).collect::<Vec<_>>(), [100, 200]);
+    }
+
+    #[test]
+    fn a_clip_that_ends_on_a_pause_screen_is_cut_off_it_at_the_end_of_a_word() {
+        use super::super::visual::Track;
+        let transcript = talk(120);
+        let mut track = Track::new(120);
+        for s in 0..120 {
+            track.covered[s] = true;
+            track.detail[s] = 10.0;
+            track.still[s] = 5.0;
+        }
+        for s in 58..70 {
+            track.detail[s] = 3.0;
+            track.still[s] = 0.2;
+        }
+        let mut late = a_pick(40.0, 64.0, 5, 8);
+        late.peak_at = Some(0.4);
+        let mut fine = a_pick(10.0, 30.0, 2, 3);
+        fine.peak_at = Some(0.5);
+        let mut picks = vec![late, fine];
+        assert_eq!(without_dead_tails(&mut picks, &transcript, &track), 1);
+        assert!(picks[0].end <= 58.0 && picks[0].end >= 56.0 && picks[0].adjustments.last().unwrap().reason.contains("pause screen"), "{}", picks[0].end);
+        assert_eq!(picks[1].end, 30.0);
     }
 
     #[test]

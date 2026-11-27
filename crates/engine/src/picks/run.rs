@@ -167,6 +167,18 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
         if passed.dropped + passed.weakened > 0 {
             tracing::info!(dropped = passed.dropped, weakened = passed.weakened, "gaming: the picture gate");
         }
+        // A clip that ends on a pause screen, a menu or a map for its last seconds is cut off before it.
+        if let Some(track) = signals.visual.as_ref() {
+            let cut = crate::gaming::shape::without_dead_tails(&mut picks, job.transcript, track);
+            if cut > 0 {
+                tracing::info!(cut, "gaming: dead-screen tails cut off");
+            }
+        }
+        // What the shaping and the cuts left too short to be a clip goes.
+        let stubs = crate::gaming::shape::without_stubs(&mut picks);
+        if stubs > 0 {
+            tracing::info!(stubs, "gaming: picks too short to be clips");
+        }
         // The same reaction picked twice (its two ends differ by a sentence) is one clip.
         crate::gaming::shape::without_repeats(&mut picks);
         // The model looks at the frames of the best clips (when it can be shown pictures): what happens on the screen, whether it is funny, a

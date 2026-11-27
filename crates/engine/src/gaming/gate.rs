@@ -238,6 +238,31 @@ pub fn check(track: &Track, from: usize, to: usize) -> Option<Gate> {
     check_with(track, usual_detail(track), from, to)
 }
 
+/// What a second's game picture is: blurred (a pause or photo screen), a menu or map, a mosaic of blocks.
+fn kinds_of_dead(track: &Track, usual: f32, second: usize) -> (bool, bool, bool) {
+    let detail = track.detail.get(second).copied().unwrap_or(0.0);
+    let still = track.still.get(second).copied().unwrap_or(f32::MAX);
+    let is_blurred = usual > 0.0 && (detail < BLURRED * usual && still < STILL || still < FROZEN);
+    let is_menu = track.lines.get(second).copied().unwrap_or(0.0) >= MENU_LINES && still < STILL;
+    let is_mosaic = track.blocky.get(second).copied().unwrap_or(0.0) >= MOSAIC;
+    (is_blurred, is_menu, is_mosaic)
+}
+
+/// Where the dead stretch (a pause screen, a menu, a map, a mosaic) that runs to the end of `from..to` starts, when it is at least `least`
+/// seconds long: the first second of it. `None` when the clip ends on play, or the picture was not read.
+pub fn dead_tail(track: &Track, from: usize, to: usize, least: usize) -> Option<usize> {
+    let usual = usual_detail(track);
+    let to = to.min(track.covered.len());
+    let mut start = to;
+    while start > from && track.covered[start - 1] && {
+        let (b, m, k) = kinds_of_dead(track, usual, start - 1);
+        b || m || k
+    } {
+        start -= 1;
+    }
+    (to - start >= least).then_some(start)
+}
+
 /// [`check`], with the stream's usual sharpness given (it is the same for every stretch of a stream, and slow to find).
 pub fn check_with(track: &Track, usual: f32, from: usize, to: usize) -> Option<Gate> {
     let to = to.min(track.covered.len());
@@ -250,11 +275,7 @@ pub fn check_with(track: &Track, usual: f32, from: usize, to: usize) -> Option<G
     }
     let (mut blurred, mut menu, mut mosaic, mut dead) = (0usize, 0usize, 0usize, 0usize);
     for &s in &read {
-        let detail = track.detail.get(s).copied().unwrap_or(0.0);
-        let still = track.still.get(s).copied().unwrap_or(f32::MAX);
-        let is_blurred = usual > 0.0 && (detail < BLURRED * usual && still < STILL || still < FROZEN);
-        let is_menu = track.lines.get(s).copied().unwrap_or(0.0) >= MENU_LINES && still < STILL;
-        let is_mosaic = track.blocky.get(s).copied().unwrap_or(0.0) >= MOSAIC;
+        let (is_blurred, is_menu, is_mosaic) = kinds_of_dead(track, usual, s);
         blurred += usize::from(is_blurred);
         menu += usize::from(is_menu && !is_blurred);
         mosaic += usize::from(is_mosaic);
@@ -497,6 +518,20 @@ mod tests {
         // Half and half is weak, not a failure... a third of a clip with the friend leaves it good only when the share is above 60%.
         let mixed = check(&track, 85, 135).unwrap();
         assert_eq!(mixed.verdict, Verdict::Weak, "{mixed:?}");
+    }
+
+    #[test]
+    fn a_clip_that_ends_on_a_pause_screen_has_its_dead_tail_found() {
+        let mut track = stream(100, 0..0);
+        // From 80 s the game is a held, blurred pause screen.
+        for s in 80..100 {
+            track.detail[s] = 3.0;
+            track.still[s] = 0.3;
+        }
+        assert_eq!(dead_tail(&track, 60, 84, 2), Some(80));
+        // Play to the end: no dead tail; one second of it is too little to cut for.
+        assert_eq!(dead_tail(&track, 40, 70, 2), None);
+        assert_eq!(dead_tail(&track, 60, 81, 2), None);
     }
 
     #[test]

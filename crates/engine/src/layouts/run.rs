@@ -438,7 +438,8 @@ fn camera_for(
         // A streamer who is cut out and laid over the game has the game's own lines of text (subtitles) behind them: the crop is moved and
         // made tighter, for this clip, so that they are out of it where that can be helped.
         let mut shares = stream.camera;
-        if stream.cutout {
+        // (A round bubble is cropped to the bubble itself: there is no room round it to move to.)
+        if stream.cutout && !stream.round {
             let words = text_in(scan);
             if let Some(clear) = crate::gaming::camera::avoid_text(&shares, &words) {
                 shares = clear;
