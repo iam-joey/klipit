@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockBridge } from "../bridge/mock";
@@ -160,6 +160,33 @@ describe("Style Studio", () => {
     await user.selectOptions(clip, (clip as HTMLSelectElement).options[3]!.value);
     await screen.findByRole("group", { name: "Frame" });
     expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("asks the engine what is switched off only when a group's pick changes, not for words typed or the music's numbers", async () => {
+    const { bridge, user } = await openStudio();
+    const asked = vi.spyOn(bridge, "styleBlocked");
+    await user.click(option("Headline", /sub-line/));
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    await user.type(screen.getByLabelText(/Second line under the headline/), "From the full episode");
+    const volume = screen.getByRole("slider", { name: /^Music volume/ }) as HTMLInputElement;
+    const quieter = String(Number(volume.value) - 1);
+    fireEvent.change(volume, { target: { value: quieter } });
+    expect((screen.getByRole("slider", { name: /^Music volume/ }) as HTMLInputElement).value).toBe(quieter);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(asked).toHaveBeenCalledTimes(1);
+    await user.click(option("Frame", "Solo"));
+    await waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+  });
+
+  it("applies the music numbers that were set, with the rest of the choice", async () => {
+    const { bridge, user } = await openStudio();
+    const apply = vi.spyOn(bridge, "applyStyle");
+    const volume = screen.getByRole("slider", { name: /^Music volume/ }) as HTMLInputElement;
+    fireEvent.change(volume, { target: { value: "-20" } });
+    await user.click(option("Frame", "Solo"));
+    await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
+    await waitFor(() => expect(apply).toHaveBeenCalled());
+    expect(apply.mock.calls[0]![2]).toMatchObject({ frame: "solo", musicVolume: -20 });
   });
 
   it("goes back to the clips without making anything", async () => {

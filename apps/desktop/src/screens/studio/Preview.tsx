@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { StudioLook } from "../../bridge/types";
 import { clipSeconds, toClip, toSource, type Opening, type PreviewClip } from "../../lib/studio";
 import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, type FramePlan } from "../../lib/studioFrame";
@@ -18,7 +18,7 @@ export interface PreviewHandle {
 const LIGHTNESS = "0.4252 1.4304 0.1444";
 
 /** The SVG that makes each colour look (hidden; the picture refers to it). */
-function LookFilters() {
+const LookFilters = memo(function LookFilters() {
   return (
     <svg width="0" height="0" aria-hidden style={{ position: "absolute" }}>
       {Object.entries(LOOKS).map(([name, look]) => {
@@ -59,7 +59,7 @@ function LookFilters() {
       })}
     </svg>
   );
-}
+});
 
 const SLIDER_STEPS = 1000;
 /** The least width, in pixels, the picture and its words are drawn at (the frame is 1080 wide). */
