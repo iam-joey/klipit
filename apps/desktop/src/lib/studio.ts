@@ -291,9 +291,16 @@ const USUAL_STRENGTH = 0.5;
 /** How long an effect lasts when the list does not say (`EffectKind::usual_seconds`). */
 const USUAL_SECONDS: Record<string, number> = { zoom: 1, push_in: 4, shake: 0.4, flash: 0.3, whip: 0.35, emphasis: 0.5, sticker: 1.4 };
 
-/** The plan of a layout (or of a frame with several people, `frame:pip`) at a shape and padding: from `look.shaped`, or the usual 9:16 edge-to-edge one. */
-export function planFor(look: StudioLook, key: string | null, size: string, pad: string): StudioPlan | null {
+/**
+ * The plan of a layout (or of a frame with several people, `frame:pip`) at a shape and padding: from `look.shaped`, or the usual 9:16 edge-to-edge one.
+ * `whole`: the captions are off or over the picture, and the solo frame's picture then fills the frame (`Recipe::captions_on_picture`): its own plans.
+ */
+export function planFor(look: StudioLook, key: string | null, size: string, pad: string, whole = false): StudioPlan | null {
   if (!key) return null;
+  if (whole && key === "speaker_focus") {
+    const filled = look.shaped?.[`${size}|${pad}|whole`]?.[key];
+    if (filled) return filled;
+  }
   const usual = size === "9:16" && pad === "none";
   return (usual ? null : look.shaped?.[`${size}|${pad}`]?.[key]) ?? look.plans[key] ?? null;
 }
@@ -310,7 +317,8 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const size = mappings.find((mapping) => mapping.size)?.size;
   const pad = mappings.find((mapping) => mapping.pad)?.pad;
   // A card or sticker has its own layout, over the frame's (the frames that show several people are for the usual layouts).
-  const plan = planFor(look, frame && !mappings.some((mapping) => mapping.template) ? `frame:${frame}` : layout, size ?? "9:16", pad ?? "none");
+  const whole = mappings.some((mapping) => mapping.captions_off) || ["over", "middle"].includes(mappings.find((mapping) => mapping.caption_place)?.caption_place ?? "below");
+  const plan = planFor(look, frame && !mappings.some((mapping) => mapping.template) ? `frame:${frame}` : layout, size ?? "9:16", pad ?? "none", whole);
   const base = look.clip as PreviewClip;
   const title = mappings.find((mapping) => mapping.title)?.title;
   const card = mappings.find((mapping) => mapping.end_card)?.end_card;

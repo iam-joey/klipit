@@ -261,9 +261,17 @@ pub fn providers_in_order() -> Vec<Box<dyn ModelProvider>> {
     all
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this test's thread has asked for a model: a test that says a path never asks one reads it before and after.
+    pub(crate) static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The provider to use: the one chosen in the settings when it is ready, otherwise the first that is ready, or a plain
 /// problem when none is.
 pub fn default_provider() -> Result<Box<dyn ModelProvider>> {
+    #[cfg(test)]
+    ASKED.with(|asked| asked.set(asked.get() + 1));
     let mut first_problem = None;
     for provider in providers_in_order() {
         let status = provider.status();

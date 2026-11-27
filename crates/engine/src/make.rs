@@ -94,6 +94,10 @@ pub struct Options<'a> {
     /// The picks saved for the video are taken as they are, without asking for new ones; the flag says whether they were made
     /// just now (by an earlier run of the same job), so that the clips are made afresh for them.
     pub picked: Option<bool>,
+    /// The key of a video whose clips are made again with another look: everything is taken from what is saved for it. Nothing is fetched, transcribed or
+    /// picked again, no model is asked (not for the Instagram captions either: the clips keep the ones they have), and a saved transcript or saved picks that
+    /// are not there, or are of an older kind, are a plain problem rather than a reason to start over.
+    pub saved_only: Option<&'a str>,
 }
 
 /// What is happening, for a screen to show.
@@ -271,6 +275,13 @@ fn log_event(event: &Event, phase_began: &mut Instant) {
     }
 }
 
+/// The plain problem for a video whose saved results (`what`) are not there, when its look is being changed: they are not made again then.
+fn saved_missing(what: &str) -> anyhow::Error {
+    Problem::new(Code::NoPicks, format!("Clipkit does not have {what} saved any more, so the look of these clips cannot be changed."))
+        .fix("Find the clips of this video again.")
+        .into()
+}
+
 fn run_phases(
     input: &str,
     options: &Options,
@@ -282,18 +293,25 @@ fn run_phases(
     // 1. fetch
     on_event(Event::Starting { number: 1 });
     let mut last_note = String::new();
-    let (folder, manifest) = intake::fetch(input, &mut |progress| {
-        if let Some(fraction) = progress.fraction() {
-            on_event(Event::Progress {
-                number: 1,
-                fraction,
-            });
+    let (folder, manifest) = match options.saved_only {
+        Some(key) => {
+            let folder = crate::results::folder_of(key);
+            let manifest = intake::open(&folder).map_err(|_| saved_missing("the video"))?;
+            (folder, manifest)
         }
-        if let Some(note) = progress.parts_note().filter(|note| *note != last_note) {
-            last_note.clone_from(&note);
-            on_event(Event::Working(note));
-        }
-    })?;
+        None => intake::fetch(input, &mut |progress| {
+            if let Some(fraction) = progress.fraction() {
+                on_event(Event::Progress {
+                    number: 1,
+                    fraction,
+                });
+            }
+            if let Some(note) = progress.parts_note().filter(|note| *note != last_note) {
+                last_note.clone_from(&note);
+                on_event(Event::Working(note));
+            }
+        })?,
+    };
     tracing::info!(
         video = manifest.info.key,
         kind = ?manifest.info.kind,
@@ -325,9 +343,12 @@ fn run_phases(
     on_event(Event::Starting { number: 2 });
     let mut saved = speech::saved(&folder)
         .ok()
-        .filter(|_| options.speech_model.is_none() && options.language.is_none());
-    // A transcript of Hindi made before it was written in Roman letters is written so now.
-    if let Some(transcript) = saved.as_mut() {
+        .filter(|_| options.saved_only.is_some() || (options.speech_model.is_none() && options.language.is_none()));
+    if options.saved_only.is_some() && saved.is_none() {
+        return Err(saved_missing("the words said in it"));
+    }
+    // A transcript of Hindi made before it was written in Roman letters is written so now (which asks the model: not when a look is only being changed).
+    if let Some(transcript) = saved.as_mut().filter(|_| options.saved_only.is_none()) {
         speech::roman::ensure(&folder, transcript)?;
     }
     let reused = saved.is_some();
@@ -395,6 +416,7 @@ fn run_phases(
     let (found, picked_now) = match picks::saved(&folder, &transcript) {
         Ok(found)
             if options.picked.is_some()
+                || options.saved_only.is_some()
                 || (!asked
                     && found.lengths_known()
                     && options
@@ -419,6 +441,7 @@ fn run_phases(
             (found, options.picked.unwrap_or(false))
         }
         // Picks that were just made and cannot be found are a failure, not a reason to pick again without the person's choices.
+        Err(_) if options.saved_only.is_some() => return Err(saved_missing("the picks of its clips")),
         Err(error) if options.picked.is_some() => return Err(error),
         _ => {
             let provider = model::default_provider()?;
@@ -498,7 +521,9 @@ fn run_phases(
         }
     }
     // Each clip's Instagram caption is written, in one request, for the clips that have none.
-    post::fill_quietly(&folder, &manifest.info);
+    if options.saved_only.is_none() {
+        post::fill_quietly(&folder, &manifest.info);
+    }
     let mut files = select_clips(clip_files(&folder)?, options.clip)?;
     if !options.only.is_empty() {
         files.retain(|file| {
@@ -792,6 +817,28 @@ mod tests {
         progress.planned = 3;
         progress.planned_one(at(40.0));
         assert!((progress.fraction() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn changing_the_look_of_a_video_takes_what_is_saved_and_never_asks_the_model_or_fetches_or_transcribes_or_picks_again() {
+        crate::process::with_home("make-saved-only", || {
+            let asked = || crate::model::ASKED.with(std::cell::Cell::get);
+            let before = asked();
+            let key = "youtube-savedonly";
+            let options = Options { saved_only: Some(key), ..Default::default() };
+            let said = |options: &Options| Problem::of(&run_phases("https://example.com/x", options, &Cancel::default(), &mut |_| {}).err().expect("a problem")).message;
+            // A video that is not saved: said plainly (nothing is fetched from the link).
+            assert!(said(&options).contains("cannot be changed"), "{}", said(&options));
+            let folder = paths::videos_dir().join(key);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("video.json"), serde_json::to_string(&crate::chat::session::tests::manifest()).unwrap()).unwrap();
+            // Saved, but without its words: they are not written down again.
+            assert!(said(&options).contains("the words said in it"), "{}", said(&options));
+            // With its words but no picks: the picks are not made again (which asks the model), and nor are older ones.
+            std::fs::write(folder.join("transcript.json"), serde_json::to_string(&crate::clips::tests::transcript()).unwrap()).unwrap();
+            assert!(said(&options).contains("the picks of its clips"), "{}", said(&options));
+            assert_eq!(asked(), before, "the model was asked for");
+        });
     }
 
     #[test]

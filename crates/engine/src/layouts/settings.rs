@@ -173,7 +173,7 @@ pub struct Layouts {
 impl Layouts {
     /// The settings for a clip of `shape` whose picture has `pad` round it: the same, with the zones of that shape (the usual ones for
     /// 9:16) and the room the card leaves. The layouts read only `zones`, so they plan for the shape without knowing it.
-    pub fn for_look(&self, shape: Shape, pad: Pad) -> Layouts {
+    pub fn for_look(&self, shape: Shape, pad: Pad, whole: bool) -> Layouts {
         let mut made = self.clone();
         made.zones = match shape {
             Shape::Tall => self.zones.clone(),
@@ -184,6 +184,7 @@ impl Layouts {
         if pad != Pad::None {
             made.zones.inset = self.shapes.card.inset;
         }
+        made.zones.whole_frame = whole;
         made
     }
 }
@@ -299,6 +300,9 @@ pub struct Zones {
     /// How far the picture is kept from the edges of the frame: 0, edge to edge, unless the clip has padding.
     #[serde(default)]
     pub inset: u32,
+    /// The solo picture fills the frame, with no strip kept under it for captions (set by `Layouts::for_look` when the clip's captions are off or over the picture).
+    #[serde(default)]
+    pub whole_frame: bool,
 }
 
 fn tall() -> u32 {
@@ -368,7 +372,7 @@ mod tests {
     fn the_zones_of_every_shape_are_as_tall_as_the_shape() {
         let settings = Settings::load(&scratch("layout-settings-heights")).unwrap();
         for shape in [Shape::Tall, Shape::Square, Shape::Portrait] {
-            assert_eq!(settings.layouts.for_look(shape, Pad::None).zones.canvas_height, shape.height(), "{shape:?}");
+            assert_eq!(settings.layouts.for_look(shape, Pad::None, false).zones.canvas_height, shape.height(), "{shape:?}");
         }
         assert_eq!(settings.layouts.zones.canvas_height, Shape::Tall.height());
     }

@@ -95,6 +95,18 @@ describe("cards and stickers", () => {
     expect(previewClip(planned, catalog, choiceWith({ template: "xlight", frame: "pip" }), openings).plan).toBe(cardPlan);
   });
 
+  it("uses the solo frame's whole-frame plan when the captions are off or over the picture, and the usual plan when they are below", () => {
+    const plan = (label: string) => ({ parts: look.clip.parts, zooms: [], layout_settings: { speaker_focus: { placement: { picture: { x: 0, y: 0, width: 1080, height: label === "whole" ? 1920 : 1456 } } } } });
+    const planned = { ...look, plans: { ...look.plans, speaker_focus: plan("usual") }, shaped: { "9:16|none|whole": { speaker_focus: plan("whole") } } } as unknown as typeof look;
+    const height = (patch: Partial<StyleChoice>) => previewClip(planned, catalog, choiceWith({ frame: "solo", ...patch }), openings).plan?.layout_settings.speaker_focus?.placement?.picture?.height;
+    expect(height({ capPos: "below" })).toBe(1456);
+    expect(height({ capPos: "over" })).toBe(1920);
+    expect(height({ capPos: "middle" })).toBe(1920);
+    expect(height({ capPos: "below", capLook: "none" })).toBe(1920);
+    // Another frame keeps its own plan whatever the captions do.
+    expect(previewClip(planned, catalog, choiceWith({ frame: "centered", capPos: "over" }), openings).plan?.layout_settings.speaker_focus).toBeUndefined();
+  });
+
   it("bring what they need of the rest of the choice, as the engine says with the list", async () => {
     const { picks } = await createMockBridge("cards", { fast: true, freeze: true }).styleCatalog();
     expect(pickedWith(picks, "template", "xdark")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });

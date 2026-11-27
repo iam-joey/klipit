@@ -57,7 +57,8 @@ pub struct Look {
     pub unplanned: BTreeMap<String, String>,
     /// The same plans for each shape and padding of the frame the person can pick, by `"{size}|{pad}"` (`9:16`, `1:1` or `4:5`, and `none`, `padded` or
     /// `rounded`), except the usual `9:16|none` that `plans` holds. They hold only what the window draws the frame from: each part's start, layout, faces,
-    /// speaker and crops, the zooms, and each layout's placements, zones, corners and rings (`layout_settings`).
+    /// speaker and crops, the zooms, and each layout's placements, zones, corners and rings (`layout_settings`). All of them plan the captions under the picture;
+    /// `"{size}|{pad}|whole"` has the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when the picture fills the frame.
     pub shaped: BTreeMap<String, BTreeMap<String, Planned>>,
 }
 
@@ -77,6 +78,9 @@ fn plan_of_key(key: &str) -> (&str, Option<Framing>) {
 
 /// The frame a clip that has no frame of its own is otherwise shown in.
 const USUAL: &str = "band_on_black";
+
+/// The layout whose picture fills the frame when the captions are off or over the picture (`Recipe::captions_on_picture`).
+const WHOLE_FRAME_LAYOUT: &str = "speaker_focus";
 
 /// Whether the layout is not made for `shape` (`Layout::shapes`): it is planned on the shapes it is made for and nowhere else.
 fn layout_for_no_other_shape(layout: &str, shape: Shape) -> bool {
@@ -158,26 +162,35 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
     match Replanner::new(&home, folder, manifest, &clip) {
         Ok(planner) => {
             // Every layout at every shape and padding it is made for. Only the usual frame's plan is kept whole.
-            let mut asked: Vec<(String, Shape, Pad)> = Vec::new();
+            let mut asked: Vec<(String, Shape, Pad, bool)> = Vec::new();
             let mut jobs: Vec<Job> = Vec::new();
             for key in layouts_of(kind) {
                 let (layout, frame) = plan_of_key(&key);
-                for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(layout, shape)) {
-                    for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
-                        jobs.push(Job { recipe: recipe_for(&clip, shape, pad, frame), layout: layout.to_string(), lean: !is_usual(shape, pad) });
-                        asked.push((key.clone(), shape, pad));
+                // The solo frame (`speaker_focus`) fills the frame when the captions are off or over the picture: planned that way too, as `{size}|{pad}|whole`.
+                let ways: &[bool] = if layout == WHOLE_FRAME_LAYOUT { &[false, true] } else { &[false] };
+                for &whole in ways {
+                    for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(layout, shape)) {
+                        for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
+                            let mut recipe = recipe_for(&clip, shape, pad, frame);
+                            recipe.captions.off = whole;
+                            recipe.captions.place = Some(clips::CaptionPlace::Below);
+                            jobs.push(Job { recipe, layout: layout.to_string(), lean: whole || !is_usual(shape, pad) });
+                            asked.push((key.clone(), shape, pad, whole));
+                        }
                     }
                 }
             }
-            for ((key, shape, pad), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
+            for ((key, shape, pad, whole), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
+                let usual = is_usual(shape, pad) && !whole;
                 match made {
-                    Ok(plan) if is_usual(shape, pad) => {
+                    Ok(plan) if usual => {
                         plans.insert(key, plan.into());
                     }
                     Ok(plan) => {
-                        shaped.entry(format!("{}|{}", shape.label(), pad.name())).or_default().insert(key, plan.into());
+                        let at = format!("{}|{}{}", shape.label(), pad.name(), if whole { "|whole" } else { "" });
+                        shaped.entry(at).or_default().insert(key, plan.into());
                     }
-                    Err(error) if is_usual(shape, pad) => {
+                    Err(error) if usual => {
                         unplanned.insert(key, Problem::of(&error).message);
                     }
                     Err(_) => {}

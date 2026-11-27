@@ -613,6 +613,12 @@ impl Recipe {
     pub fn padding(&self) -> Pad {
         self.pad.unwrap_or_default()
     }
+
+    /// Whether the captions are not on the empty canvas under the picture: there are none, or they are drawn over the picture or in the middle of it.
+    /// The solo picture then fills the whole frame, as there is nothing to keep room for.
+    pub fn captions_on_picture(&self) -> bool {
+        self.captions.off || matches!(self.captions.place, Some(CaptionPlace::Over | CaptionPlace::Middle))
+    }
 }
 
 

@@ -1177,7 +1177,7 @@ impl Runner {
                     ..Look::default()
                 };
                 let only: Vec<String> = change.clip.iter().cloned().collect();
-                self.remake(video, &look, &only, cancel, tracker)
+                self.remake(video, &look, &only, true, cancel, tracker)
             }
             Request::More { video } => {
                 let folder = results::folder_of(video);
@@ -1190,7 +1190,7 @@ impl Runner {
                 let shown = results::shown_ids(video)?;
                 let chosen = adjust::more(&home, &folder, &shown, look.cleanup)?;
                 // Only the clips chosen are made: the ones shown already are left as they are.
-                self.remake(video, &look, &chosen, cancel, tracker)
+                self.remake(video, &look, &chosen, false, cancel, tracker)
             }
             Request::Camera { video, rect } => {
                 let layout =
@@ -1202,6 +1202,7 @@ impl Runner {
                         ..Look::default()
                     },
                     &[],
+                    true,
                     cancel,
                     tracker,
                 )?;
@@ -1296,6 +1297,7 @@ impl Runner {
             (stage != Stage::Make).then_some(options.content_type.as_str()),
             &Look::of(options),
             &[],
+            None,
             part,
             cancel,
             tracker,
@@ -1309,6 +1311,7 @@ impl Runner {
         key: &str,
         look: &Look,
         only: &[String],
+        saved_only: bool,
         cancel: &Cancel,
         tracker: &mut Tracker,
     ) -> Result<()> {
@@ -1325,6 +1328,7 @@ impl Runner {
             None,
             look,
             only,
+            saved_only.then_some(key),
             Part::default(),
             cancel,
             tracker,
@@ -1339,11 +1343,13 @@ impl Runner {
         content_type: Option<&str>,
         look: &Look,
         only: &[String],
+        saved_only: Option<&str>,
         part: Part,
         cancel: &Cancel,
         tracker: &mut Tracker,
     ) -> Result<()> {
         let options = make::Options {
+            saved_only,
             stop_after: part.stop_after,
             picked: part.picked,
             pick,

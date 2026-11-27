@@ -824,7 +824,8 @@ export interface StudioLook {
   /** Layouts that cannot be planned for this clip, with the reason in plain words. */
   unplanned: Record<string, string>;
   /** The same plans for each shape and padding, by `"{size}|{pad}"` (`"1:1|rounded"`: size `9:16`, `1:1` or `4:5`; pad `none`, `padded` or `rounded`), except the usual
-   * `9:16|none`, which is `plans`. A layout made for 9:16 only (the cards) is not in them. Missing in an older engine: then `plans` are used. */
+   * `9:16|none`, which is `plans`. A layout made for 9:16 only (the cards) is not in them. Missing in an older engine: then `plans` are used. All plan the captions under the
+   * picture; `"{size}|{pad}|whole"` holds the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when its picture fills the frame. */
   shaped?: Record<string, Record<string, StudioPlan>>;
 }
 

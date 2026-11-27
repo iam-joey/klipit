@@ -163,7 +163,7 @@ mod tests {
         let settings = settings();
         for card in [&PostCard as &dyn Layout, &NewsCard] {
             assert_eq!(card.shapes(), [Shape::Tall]);
-            let tuned = settings.for_look(Shape::Square, crate::clips::Pad::None);
+            let tuned = settings.for_look(Shape::Square, crate::clips::Pad::None, false);
             assert_eq!(card.fit(&view(&tuned, 1920.0, 1080.0)).unwrap_err(), Reason::OtherShape);
             assert!(card.fit(&view(&settings, 1920.0, 1080.0)).is_ok());
         }

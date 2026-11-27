@@ -95,27 +95,34 @@ impl Layout for SpeakerFocus {
             f64::from(zones.gap),
         );
         let (title_height, shown_height) = (f64::from(zones.title_height), picture_height(zones));
-        let title_y = (lowest_face(fits) + gap).min(shown_height - title_height);
+        let below = (lowest_face(fits) + gap).min(shown_height - title_height);
+        // A picture that fills the frame has the headline above the head when there is room (it is not over the chest, where the captions' light and the
+        // picture's bright shirt make it hard to read); else below the face as always.
+        let highest = highest_face(fits);
+        let above = (highest - gap - title_height).max(f64::from(zones.top));
+        let title_y = if zones.whole_frame && highest < CANVAS_WIDTH * 10.0 && above + title_height + gap <= highest { above } else { below };
+        // The captions' strip is under the picture; over a picture that fills the frame there is none, and it is the lowest part of the picture.
+        let captions_y = if zones.whole_frame { shown_height - f64::from(zones.bottom) - f64::from(zones.captions_height) } else { shown_height + gap };
         Some(Zones {
             title: Area::new(side, title_y, wide, title_height),
-            captions: Area::new(
-                side,
-                shown_height + gap,
-                wide,
-                f64::from(zones.captions_height),
-            ),
+            captions: Area::new(side, captions_y, wide, f64::from(zones.captions_height)),
         })
     }
 
     fn title_clear(&self, fit: &Fit, settings: &Layouts) -> bool {
-        let wanted = lowest_face(&[fit]) + f64::from(settings.zones.gap);
-        self.zones(&[fit], settings)
-            .is_some_and(|zones| zones.title.y >= wanted - 1e-9)
+        let gap = f64::from(settings.zones.gap);
+        self.zones(&[fit], settings).is_some_and(|zones| {
+            let (lowest, highest) = (lowest_face(&[fit]), highest_face(&[fit]));
+            zones.title.y >= lowest + gap - 1e-9 || zones.title.bottom() + gap <= highest + 1e-9
+        })
     }
 }
 
 /// How tall the picture is on the frame: all of it above the strip kept for the captions and the bottom margin.
 fn picture_height(zones: &settings::Zones) -> f64 {
+    if zones.whole_frame {
+        return canvas_height(zones);
+    }
     canvas_height(zones)
         - f64::from(zones.bottom)
         - f64::from(zones.captions_height)
@@ -127,6 +134,11 @@ fn picture_height(zones: &settings::Zones) -> f64 {
 pub fn picture_area(zones: &settings::Zones) -> Area {
     let inset = f64::from(zones.inset);
     Area::new(inset, inset, CANVAS_WIDTH - 2.0 * inset, picture_height(zones) - inset)
+}
+
+/// The highest edge of any face the fits show, on the frame (a very large number when there is none).
+fn highest_face(fits: &[&Fit]) -> f64 {
+    fits.iter().flat_map(|fit| fit.clear.iter()).map(|area| area.y).fold(f64::MAX, f64::min)
 }
 
 /// The lowest edge of any face the fits show, on the frame.
@@ -240,6 +252,29 @@ mod tests {
                 .unwrap_err(),
             Reason::NoFace
         );
+    }
+
+    #[test]
+    fn with_no_captions_under_it_the_picture_fills_the_whole_frame_and_the_title_goes_above_the_head() {
+        let mut settings = settings();
+        settings.zones.whole_frame = true;
+        let face = Area::new(1200.0, 300.0, 250.0, 330.0);
+        let fit = SpeakerFocus.fit(&view(&settings, 1920.0, 1080.0, Some(face))).unwrap();
+        // The tallest crop of the picture in the shape of the frame, shown over all of it; the face is whole inside it.
+        assert_eq!(fit.placement["picture"], Area::new(0.0, 0.0, 1080.0, 1920.0));
+        let crop = fit.crops["picture"];
+        assert_eq!((crop.height, crop.width), (1080.0, 606.0));
+        assert!(crop.x <= face.x && face.right() <= crop.right() && crop.y <= face.y && face.bottom() <= crop.bottom());
+        let zones = SpeakerFocus.zones(&[&fit], &settings).unwrap();
+        let highest = fit.clear.iter().map(|area| area.y).fold(f64::MAX, f64::min);
+        assert!(zones.title.bottom() + 24.0 <= highest + 1e-9 && zones.title.y >= 60.0, "{:?} over a head at {highest}", zones.title);
+        assert!(SpeakerFocus.title_clear(&fit, &settings));
+        // The captions' room is the bottom of the picture, inside the frame.
+        assert!(zones.captions.bottom() <= 1920.0 - 140.0);
+        // With no room above the head, the title is under the face as it always was.
+        let high = SpeakerFocus.fit(&view(&settings, 1920.0, 1080.0, Some(Area::new(1200.0, 20.0, 250.0, 330.0)))).unwrap();
+        let low_zones = SpeakerFocus.zones(&[&high], &settings).unwrap();
+        assert!(low_zones.title.y >= high.clear.iter().map(Area::bottom).fold(0.0, f64::max));
     }
 
     #[test]

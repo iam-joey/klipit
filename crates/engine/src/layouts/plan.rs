@@ -161,7 +161,7 @@ pub fn plan_with(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool) 
     // The zones are those of the clip's shape, with the card's padding when it has one: the layouts read nothing else of either.
     let look = Look::of(clip);
     let tuned = Settings {
-        layouts: inputs.settings.layouts.for_look(look.shape, look.pad),
+        layouts: inputs.settings.layouts.for_look(look.shape, look.pad, look.whole),
         ..inputs.settings.clone()
     };
     let settings = &tuned;
@@ -272,6 +272,9 @@ pub struct Look {
     pub pad: Pad,
     #[serde(default)]
     pub frame: Option<Framing>,
+    /// The captions are off, or over the picture (see `Recipe::captions_on_picture`): the solo picture fills the frame. Written on a clip only when it is so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 impl Look {
@@ -284,6 +287,7 @@ impl Look {
             shape: recipe.shape(),
             pad: recipe.padding(),
             frame: recipe.frame,
+            whole: recipe.captions_on_picture(),
         })
     }
 }
