@@ -66,6 +66,11 @@ const SETUPS: &[&str] = &[
     "to be honest with you",
     "let me be honest",
     "let me tell you a story",
+    "i'm gonna explain",
+    "i'm going to explain",
+    "i'm gonna use a couple of technical terms",
+    "i'm gonna tell you",
+    "i'm going to tell you",
     "here's a story",
 ];
 

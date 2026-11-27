@@ -862,6 +862,7 @@ pub(crate) mod tests {
             }],
             keywords: vec!["wild".into()],
             risky: true,
+            chapter: None,
             opening_note: None,
             hook_type: Some(HookType::Quote),
             length_kind: None,

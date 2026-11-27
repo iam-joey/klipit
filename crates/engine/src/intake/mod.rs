@@ -4,6 +4,7 @@
 //! clip picker need. The picture is fetched later, and only for the ranges that
 //! became clips. A local file is read where it is.
 
+pub mod chapters;
 pub mod media;
 mod pool;
 pub mod twitch;

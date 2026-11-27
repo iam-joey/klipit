@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::chapters::Chapters;
 use super::checks::{self, Draft, Dropped};
 use super::cold_open;
 use super::usage::Meter;
@@ -37,6 +38,7 @@ pub struct Job<'a> {
     pub folder: &'a Path,
     pub home: &'a Path,
     pub info: &'a VideoInfo,
+    pub chapters: &'a Chapters,
     pub transcript: &'a Transcript,
     pub moments: &'a [Moment],
     /// The moment map's score of every second of the video.
@@ -128,6 +130,7 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
             &talkers,
             &job.settled,
             basis.opening.as_ref(),
+            job.chapters,
             &mut dropped,
         ));
     }
@@ -137,6 +140,8 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
         drafts.retain(|draft| draft.first > teaser);
         dropped.cold_open = before - drafts.len();
     }
+    // A clip of under 25 seconds is kept only when it is a complete thought on its punch; the others are grown to finish it, or go.
+    let drafts = checks::shorts_that_land(drafts, sentences, &talkers, &job.settled, basis.opening.as_ref(), job.chapters, &mut dropped);
     let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Scores from different windows cannot be compared, so one more request scores them together.
     if plan.len() > 1 && !drafts.is_empty() {
@@ -271,6 +276,7 @@ fn ask_window(
         &job.settled,
         window,
         wanted,
+        job.chapters,
     );
     let options = AskOptions {
         system: Some(system.to_string()),
@@ -344,7 +350,7 @@ fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<R
     };
     let reply = model::ask_json(
         &job.meter.step(job.provider, "ranking"),
-        &prompts::ranking_prompt(job.transcript, drafts, job.settled.instruction.as_deref()),
+        &prompts::ranking_prompt(job.transcript, drafts, job.settled.instruction.as_deref(), job.chapters),
         &prompts::ranking_schema(job.settled.instruction.is_some()),
         &options,
     )?;
