@@ -5,7 +5,9 @@
 //!   in the zone the clip's layout planned; `position`, `side` and `offset` of older clips are read and ignored);
 //! * `title`: the caption style's own title, none, or a bar for the whole clip with one word in colour and perhaps an emoji;
 //! * `opening`: how the picture comes in (the vertical open, a scale-up, a fade up from black);
-//! * `ending`: a fade to black, and an end card (a handle or a logo on black, 1 to 2.4 s).
+//! * `ending`: a fade to black, an end card (a handle or a logo on black, 1 to 2.4 s), a "Follow for more" badge over the last seconds of the
+//!   picture and the person's own logo as a small watermark for the whole clip (the badge and the watermark are drawn with the captions);
+//! * `emph`: what happens at the clip's big moments (a zoom punch or a shake).
 //! * `music`: what the preset suggested for the music bed (kept as given); the clip's own `music` is the bed.
 //!
 //! A clip with no recipe is drawn exactly as it always was.
@@ -345,6 +347,37 @@ pub struct EndCard {
     pub fade_in: f64,
 }
 
+/// What is done at the clip's big moments (its punchlines, else its strongest line): `none` is nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Emph {
+    None,
+    /// A quick zoom toward the face (the `zoom` effect).
+    Zoom,
+    /// A short camera shake (the `shake` effect).
+    Shake,
+}
+
+/// A "Follow for more" badge that slides up near the bottom of the picture, over the picture and above the captions, for the last seconds of the clip.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FollowBadge {
+    /// What it says: "Follow for more" when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// How long it is on screen at the end of the clip, in seconds: 2 when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+}
+
+/// The person's own logo as a watermark: a small picture in the top right corner for the whole clip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Watermark {
+    /// The full path of a picture (PNG with a see-through background is best; JPEG and WebP work).
+    pub image: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ending {
@@ -353,6 +386,10 @@ pub struct Ending {
     pub fade_out: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<EndCard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<FollowBadge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<Watermark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -383,17 +420,33 @@ pub struct Recipe {
     /// The music bed the preset suggested (a track or family and a level), kept as it was given; the bed itself is the clip's `music`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Value>,
+    /// What is done at the clip's big moments; the effects that make it are the clip's own `effects` (put there by the style).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emph: Option<Emph>,
     /// A card or sticker the title goes on, in place of the headline (`title` is then not drawn).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<Template>,
 }
 
 fn plain_ending(ending: &Ending) -> bool {
-    ending.fade_out.is_none() && ending.card.is_none()
+    ending.fade_out.is_none() && ending.card.is_none() && ending.follow.is_none() && ending.logo.is_none()
 }
 
-/// The picture files an end card may show.
+/// The picture files an end card or a logo may be.
 const PICTURE_TYPES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
+/// Whether `path` is the full path of a picture file of a kind the render reads.
+pub fn is_picture_path(path: &str) -> bool {
+    let known = std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| PICTURE_TYPES.contains(&extension.to_lowercase().as_str()));
+    std::path::Path::new(path).is_absolute() && known
+}
+
+/// The longest a follow badge's text is, in characters, and how long it may be on screen, in seconds.
+pub const FOLLOW_LONGEST: usize = 40;
+pub const FOLLOW_SECONDS: std::ops::RangeInclusive<f64> = 0.8..=6.0;
 
 impl ClipFile {
     /// How long the end card the clip's style gives it runs, in seconds; 0 for a clip with no card.
@@ -474,6 +527,17 @@ impl Recipe {
                 return Some("the logo of the end card is not the full path of a PNG, JPEG or WebP file".into());
             }
         }
+        if let Some(badge) = &self.ending.follow {
+            if badge.text.as_ref().is_some_and(|text| text.trim().is_empty() || text.chars().count() > FOLLOW_LONGEST || text.chars().any(char::is_control)) {
+                return Some(format!("the text of the follow badge is empty or longer than {FOLLOW_LONGEST} characters"));
+            }
+            if badge.seconds.is_some_and(|seconds| !FOLLOW_SECONDS.contains(&seconds)) {
+                return Some(format!("the follow badge is not on screen for {} to {} seconds", FOLLOW_SECONDS.start(), FOLLOW_SECONDS.end()));
+            }
+        }
+        if self.ending.logo.as_ref().is_some_and(|logo| !is_picture_path(&logo.image)) {
+            return Some("the logo watermark is not the full path of a PNG, JPEG or WebP file".into());
+        }
         match &self.bg {
             Some(Background::Colour { colour }) if !is_colour(colour) => {
                 return Some("the background colour is not a colour such as #1f3a5f".into());
@@ -500,14 +564,6 @@ impl Recipe {
     }
 }
 
-/// Whether `path` is the full path of a picture file a recipe may use (PNG, JPEG or WebP).
-pub fn is_picture_path(path: &str) -> bool {
-    let known = std::path::Path::new(path)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| PICTURE_TYPES.contains(&extension.to_lowercase().as_str()));
-    std::path::Path::new(path).is_absolute() && known
-}
 
 impl ClipFile {
     /// How tall the video is: 9:16 unless the clip's style says another shape.
@@ -578,6 +634,28 @@ mod tests {
     }
 
     #[test]
+    fn the_moves_of_the_studio_are_written_short_read_back_and_checked() {
+        let moves = recipe(json!({
+            "name": "studio",
+            "emph": "zoom",
+            "ending": {"follow": {"text": "Follow for more", "seconds": 2.0}, "logo": {"image": "/Users/me/logo.png"}}
+        }));
+        assert_eq!(moves.emph, Some(Emph::Zoom));
+        assert_eq!(moves.ending.follow.as_ref().unwrap().seconds, Some(2.0));
+        assert_eq!(moves.ending.logo.as_ref().unwrap().image, "/Users/me/logo.png");
+        assert_eq!(moves.fault(), None);
+        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&moves).unwrap()).unwrap(), moves);
+        // The badge may be left as it is (text and length are the usual), and a recipe that has none of it writes none of it.
+        let usual = recipe(json!({"name": "x", "ending": {"follow": {}}}));
+        assert_eq!(serde_json::to_value(&usual).unwrap(), json!({"name": "x", "captions": {}, "ending": {"follow": {}}}));
+        assert_eq!(serde_json::to_value(recipe(json!({"name": "x", "emph": "none"}))).unwrap()["emph"], "none");
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "emph": "wobble"})).is_err());
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "ending": {"logo": {}}})).is_err());
+        let empty = recipe(json!({"name": "x", "ending": {}}));
+        assert_eq!(serde_json::to_value(&empty).unwrap(), json!({"name": "x", "captions": {}}));
+    }
+
+    #[test]
     fn a_recipe_that_cannot_be_drawn_is_named() {
         let fault = |value: Value| recipe(json!({"name": "x"}).as_object().unwrap().iter().chain(value.as_object().unwrap()).map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into()).fault();
         assert!(fault(json!({"captions": {"words": 20}})).unwrap().contains("caption words"));
@@ -590,6 +668,13 @@ mod tests {
         assert!(fault(json!({"ending": {"card": {"seconds": 1.0, "colour": "red"}}})).unwrap().contains("colour"));
         assert!(fault(json!({"title": {"mode": "bar", "emoji": "../x"}})).unwrap().contains("sticker"));
         assert_eq!(fault(json!({"ending": {"card": {"seconds": 1.0, "image": "/a/b.PNG"}}})), None);
+        assert!(fault(json!({"ending": {"follow": {"text": " "}}})).unwrap().contains("follow badge"));
+        assert!(fault(json!({"ending": {"follow": {"text": "x".repeat(41)}}})).unwrap().contains("follow badge"));
+        assert!(fault(json!({"ending": {"follow": {"seconds": 0.1}}})).unwrap().contains("on screen"));
+        assert!(fault(json!({"ending": {"follow": {"seconds": 9.0}}})).unwrap().contains("on screen"));
+        assert!(fault(json!({"ending": {"logo": {"image": "logo.png"}}})).unwrap().contains("watermark"));
+        assert!(fault(json!({"ending": {"logo": {"image": "/a/b.gif"}}})).unwrap().contains("watermark"));
+        assert_eq!(fault(json!({"ending": {"follow": {"text": "Folge uns", "seconds": 3.0}, "logo": {"image": "/a/b.png"}}})), None);
         assert!(fault(json!({"bg": {"kind": "colour", "colour": "navy"}})).unwrap().contains("background colour"));
         assert!(fault(json!({"bg": {"kind": "gradient", "from": "#fff", "to": "blue"}})).unwrap().contains("gradient"));
         assert!(fault(json!({"bg": {"kind": "image", "file": "pic.jpg"}})).unwrap().contains("background picture"));

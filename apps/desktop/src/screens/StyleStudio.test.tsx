@@ -53,10 +53,11 @@ describe("Style Studio", () => {
     // An option the list has not built yet is shown switched off (whichever it is now), and the frames built for podcasts can be picked.
     const catalog = await (await import("../bridge/mock")).createMockBridge("cards", { fast: true, freeze: true }).styleCatalog();
     const waiting = catalog.sections.flatMap((s) => s.groups.map((g) => ({ s, g }))).flatMap(({ g }) => g.options.filter((o) => o.status === "to_build" && o.applies.includes("podcast")).map((o) => ({ g, o })))[0];
-    expect(waiting).toBeDefined();
-    const unbuilt = within(screen.getByRole("group", { name: waiting!.g.label })).getByRole("button", { name: new RegExp(waiting!.o.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }) as HTMLButtonElement;
-    expect(unbuilt.disabled).toBe(true);
-    expect(unbuilt.textContent).toContain("Coming soon");
+    if (waiting) {
+      const unbuilt = within(screen.getByRole("group", { name: waiting.g.label })).getByRole("button", { name: new RegExp(waiting.o.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }) as HTMLButtonElement;
+      expect(unbuilt.disabled).toBe(true);
+      expect(unbuilt.textContent).toContain("Coming soon");
+    }
     expect((option("Frame", /Picture in picture/) as HTMLButtonElement).disabled).toBe(false);
     expect((option("Frame", /Trio/) as HTMLButtonElement).disabled).toBe(false);
   });

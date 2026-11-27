@@ -3,7 +3,7 @@ use std::path::Path;
 
 use super::*;
 use crate::clips::tests::made;
-use crate::clips::{Background as Behind, CaptionAnim, CaptionPlace, EffectKind, EffectSource, Framing, Music, Pad, Shape, Template, Title};
+use crate::clips::{Background as Behind, CaptionAnim, CaptionPlace, ClipFile, EffectKind, EffectSource, Emph, FollowBadge, Framing, Music, Pad, Rise, Shape, Template, Title};
 use crate::problem::{Code, Problem};
 use crate::process::scratch;
 use crate::recipes::{self, Customise, OpeningChoice};
@@ -11,19 +11,18 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 56] = [
+const READY: [&str; 61] = [
     "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "size:9:16", "size:1:1", "size:4:5",
     "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
     "capPos:below", "capPos:over", "capPos:middle", "headline:on", "headline:sub", "headline:off",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "look:natural", "look:dark", "look:bw", "look:warm", "look:teal",
-    "music:none", "music:steady",
-    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "ending:stop", "ending:handle",
+    "music:none", "music:steady", "music:rise",
+    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "ending:stop", "ending:handle", "ending:follow", "ending:logo",
 ];
+/// Nothing is left to build: every option of the list is ready. An option added later goes here until it is built.
 #[rustfmt::skip]
-const TO_BUILD: [&str; 5] = [
-    "music:rise",
-    "emph:zoom", "emph:shake", "ending:follow", "ending:logo",
+const TO_BUILD: [&str; 0] = [
 ];
 
 fn options_with(status: Status) -> BTreeSet<String> {
@@ -48,6 +47,7 @@ fn choice_with(group: &str, value: &str) -> StyleChoice {
     assert!(choice.set(group, value), "{group} is a group");
     if group == "ending" {
         choice.handle = Some("@me".into());
+        choice.logo = Some(logo_file().display().to_string());
     }
     if group == "headline" {
         choice.sub_line = Some("From the full episode".into());
@@ -66,6 +66,14 @@ fn choice_with(group: &str, value: &str) -> StyleChoice {
         choice.comment_text = Some("Is this actually true?".into());
     }
     choice
+}
+
+/// A picture file standing in for the person's logo (the studio only checks that it is there).
+fn logo_file() -> std::path::PathBuf {
+    static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let file = scratch(&format!("studio-logo-{}", NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))).join("logo.png");
+    std::fs::write(&file, b"not really a picture").unwrap();
+    file
 }
 
 fn refused(choice: &StyleChoice, kind: &str) -> Problem {
@@ -119,7 +127,7 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
             .as_object()
             .unwrap()
             .len(),
-        groups.len() + 5 + 5 + 4
+        groups.len() + 5 + 5 + 1 + 4
     );
     // Gaming is in the data and off.
     assert_eq!(
@@ -129,12 +137,12 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
         ),
         (true, false)
     );
-    // The music numbers are the mock-up's.
+    // The music numbers are in the units the engine mixes in: dB under the voice, dB against the voice where a rise ends, seconds.
     let numbers: Vec<(&str, f64)> = catalog
         .numbers()
         .map(|number| (number.id.as_str(), number.default))
         .collect();
-    assert_eq!(numbers, [("volume", 15.0), ("peak", 85.0), ("rise", 5.0)]);
+    assert_eq!(numbers, [("volume", -6.0), ("peak", -1.5), ("rise", 5.0)]);
 }
 
 #[test]
@@ -269,7 +277,7 @@ fn the_defaults_are_the_podcast_ones_and_can_be_made() {
             choice.music_rise,
             choice.handle.clone()
         ),
-        (15.0, 85.0, 5.0, None)
+        (-6.0, -1.5, 5.0, None)
     );
     choice.check("podcast").unwrap();
 }
@@ -330,18 +338,20 @@ fn every_option_that_is_not_built_is_refused_in_plain_words_naming_it() {
     }
     // Everything not ready is told at once.
     let mut choice = StyleChoice::default();
-    let mut labels = Vec::new();
+    let mut labels: Vec<(String, String)> = Vec::new();
     for name in TO_BUILD {
         let (group, value) = name.split_once(':').unwrap();
         let option = catalog().option(group, value).unwrap();
-        if option.applies.iter().any(|kind| kind == "podcast") && !labels.iter().any(|(first, _): &(String, String)| first == group) {
+        if option.applies.iter().any(|kind| kind == "podcast") && !labels.iter().any(|(first, _)| first == group) {
             choice.set(group, value);
             labels.push((group.to_string(), option.label.clone()));
         }
     }
-    assert!(labels.len() >= 2, "the list has more than one group with something to build");
-    let message = refused(&choice, "podcast").message;
-    assert!(labels.iter().all(|(_, label)| message.contains(label.as_str())), "{message}");
+    // With two or more groups that still have something to build, each is named in the one message.
+    if labels.len() >= 2 {
+        let message = refused(&choice, "podcast").message;
+        assert!(labels.iter().all(|(_, label)| message.contains(label.as_str())), "{message}");
+    }
 }
 
 #[test]
@@ -378,13 +388,20 @@ fn a_choice_that_is_not_there_or_not_for_the_kind_of_video_is_refused() {
 #[test]
 fn the_numbers_must_be_in_range_and_a_handle_ending_needs_a_handle() {
     let mut choice = StyleChoice::default();
-    choice.music_volume = 150.0;
+    choice.music_volume = 15.0;
     assert!(refused(&choice, "podcast")
         .message
-        .contains("Volume must be from 0 to 100"));
+        .contains("Music volume must be from -30 to -6"));
     choice.music_volume = f64::NAN;
     assert!(choice.check("podcast").is_err());
-    choice.music_volume = 15.0;
+    choice.music_volume = -6.0;
+    choice.music_peak = 3.0;
+    assert!(refused(&choice, "podcast").message.contains("Rises to"));
+    choice.music_peak = -1.5;
+    choice.music_rise = 11.0;
+    assert!(refused(&choice, "podcast").message.contains("Rise lasts"));
+    choice.music_rise = 1.0;
+    assert!(refused(&choice, "podcast").message.contains("from 2 to 10"));
     choice.music_rise = 0.0;
     assert!(refused(&choice, "podcast").message.contains("Rise lasts"));
     choice.music_rise = 5.0;
@@ -437,6 +454,7 @@ fn every_ready_option_makes_a_preset_the_engine_accepts() {
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         let custom = Customise {
             handle: built.handle.clone(),
+            watermark: built.watermark.clone(),
             ..Customise::default()
         };
         recipes::recipe_of(&built.preset, &known, &custom)
@@ -544,8 +562,8 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     );
     let flash = &built("opening", "flash").preset.effects;
     assert_eq!(
-        (flash.len(), flash[0].kind.as_str(), flash[0].from),
-        (1, "flash", Some(0.0))
+        (flash.len(), flash[0].kind.as_str(), flash[0].from, flash[0].to),
+        (1, "flash", Some(0.0), Some(0.4))
     );
     assert!(built("ending", "stop").preset.ending.card.is_none());
     let card = built("ending", "handle").preset.ending.card.unwrap();
@@ -564,6 +582,25 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
             && built("music", "none").clear_music
             && built("music", "none").preset.music.is_none()
     );
+    assert!(steady.preset.steady_music && steady.preset.music.as_ref().unwrap().rise.is_none());
+    // A rise ends where the choice's numbers say (dB against the voice, seconds), and the volume is the most the bed sits under the voice.
+    let mut rising = choice_with("music", "rise");
+    rising.music_volume = -14.0;
+    rising.music_peak = -3.0;
+    rising.music_rise = 7.0;
+    let music = rising.build("podcast").unwrap().preset.music.unwrap();
+    assert_eq!((music.level, music.rise), (-14.0, Some(Rise { peak: -3.0, seconds: 7.0 })));
+    assert!(!rising.build("podcast").unwrap().preset.steady_music);
+    // The default volume leaves the clip's own mood and language level alone: it is -6, which no mood sits above.
+    assert_eq!(built("music", "rise").preset.music.unwrap().level, -6.0);
+    // Emphasis, and the follow badge and the logo.
+    assert_eq!(built("emph", "none").preset.emph, None);
+    assert_eq!(built("emph", "zoom").preset.emph, Some(Emph::Zoom));
+    assert_eq!(built("emph", "shake").preset.emph, Some(Emph::Shake));
+    assert_eq!(built("ending", "follow").preset.ending.follow, Some(FollowBadge::default()));
+    let logo = built("ending", "logo");
+    assert!(logo.preset.ending.watermark && logo.watermark.as_deref().is_some_and(|path| path.ends_with("logo.png")));
+    assert!(built("ending", "stop").watermark.is_none() && !built("ending", "stop").preset.ending.watermark);
 
     // Frames with several people, shapes, backgrounds, padding and the teal look are recipe fields; the layout is the usual one where
     // there are not enough people on screen.
@@ -592,6 +629,113 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     let preset = built("pad", "r").preset;
     let recipe = recipes::recipe_of(&preset, &openings(), &Customise::default()).unwrap();
     assert_eq!((recipe.pad, recipe.size, recipe.frame), (Some(Pad::Rounded), None, None));
+}
+
+#[test]
+fn a_rise_that_does_not_end_louder_than_the_bed_sits_and_a_logo_that_is_missing_are_refused_in_plain_words() {
+    let mut choice = choice_with("music", "rise");
+    choice.music_volume = -6.0;
+    choice.music_peak = -6.0;
+    assert!(refused(&choice, "podcast").message.contains("rise to louder"));
+    // The same numbers are fine for a steady bed, which has no peak.
+    choice.set("music", "steady");
+    choice.check("podcast").unwrap();
+
+    let mut choice = choice_with("ending", "logo");
+    choice.logo = None;
+    assert!(refused(&choice, "podcast").message.contains("needs your logo"));
+    choice.logo = Some("relative/logo.png".into());
+    assert!(refused(&choice, "podcast").message.contains("not a picture"));
+    choice.logo = Some("/Users/me/logo.gif".into());
+    assert!(refused(&choice, "podcast").message.contains("not a picture"));
+    // Checked, but the file is not there: it is said when the style is made, not when it is saved.
+    choice.logo = Some("/no/such/logo.png".into());
+    choice.check("podcast").unwrap();
+    assert!(choice.build("podcast").unwrap_err().to_string().contains("not where it was"));
+    // Another ending needs no logo.
+    let mut choice = choice_with("ending", "follow");
+    choice.logo = None;
+    choice.check("podcast").unwrap();
+}
+
+#[test]
+fn the_moves_end_up_on_the_clip_and_a_clip_whose_style_has_none_of_them_is_as_it_always_was() {
+    let home = Path::new("/no/such/home");
+    let put = |choice: &StyleChoice, clip: &mut ClipFile| {
+        Styler::new(home, choice.build("podcast").unwrap()).unwrap().put_on(clip).unwrap();
+    };
+    // The default style: nothing about the new options is written on the clip, so that its clip file and its render are what they were.
+    let mut plain = made();
+    let mut choice = StyleChoice::default();
+    choice.set("music", "none");
+    put(&choice, &mut plain);
+    let written = serde_json::to_value(plain.recipe.as_ref().unwrap()).unwrap();
+    assert!(written.get("emph").is_none() && written["ending"].get("follow").is_none() && written["ending"].get("logo").is_none(), "{written}");
+    assert!(plain.effects.iter().all(|effect| effect.kind == EffectKind::Look) && plain.music.is_none());
+
+    // Zoom punch and shake: effects the rules made, at the clip's big moments, written with the choice on the recipe.
+    for (name, kind, emph) in [("zoom", EffectKind::Zoom, Emph::Zoom), ("shake", EffectKind::Shake, Emph::Shake)] {
+        let mut clip = made();
+        let mut choice = StyleChoice::default();
+        choice.set("music", "none");
+        choice.set("emph", name);
+        put(&choice, &mut clip);
+        assert_eq!(clip.recipe.as_ref().unwrap().emph, Some(emph));
+        let made_by_rules: Vec<_> = clip.effects.iter().filter(|effect| effect.kind == kind).collect();
+        assert_eq!(made_by_rules.len(), 1, "the clip has one big moment: its strongest line");
+        assert_eq!(made_by_rules[0].source, EffectSource::Auto);
+        // Back to none: the effects go and the choice with them.
+        choice.set("emph", "none");
+        put(&choice, &mut clip);
+        assert!(clip.effects.iter().all(|effect| effect.kind != kind) && clip.recipe.as_ref().unwrap().emph.is_none());
+    }
+
+    // Follow badge and logo: on the recipe's ending, where the captions draw them.
+    let mut clip = made();
+    let mut choice = choice_with("ending", "follow");
+    choice.set("music", "none");
+    put(&choice, &mut clip);
+    assert_eq!(clip.recipe.as_ref().unwrap().ending.follow, Some(FollowBadge::default()));
+    let mut choice = choice_with("ending", "logo");
+    choice.set("music", "none");
+    let path = choice.logo.clone().unwrap();
+    put(&choice, &mut clip);
+    let ending = &clip.recipe.as_ref().unwrap().ending;
+    assert_eq!((ending.follow.is_none(), ending.logo.as_ref().map(|logo| logo.image.clone())), (true, Some(path)));
+}
+
+#[test]
+fn a_clip_with_a_bed_gets_a_rise_from_the_rise_style_and_loses_it_again_from_the_steady_one() {
+    let home = Path::new("/no/such/home");
+    let mut clip = made();
+    let mut own = Music::new("a-song");
+    own.level = -13.0;
+    own.offset = 12.5;
+    clip.set_music(own.clone()).unwrap();
+    let mut rise = StyleChoice::default();
+    rise.set("music", "rise");
+    rise.music_volume = -14.0;
+    rise.music_peak = -2.0;
+    rise.music_rise = 6.0;
+    Styler::new(home, rise.build("podcast").unwrap()).unwrap().put_on(&mut clip).unwrap();
+    // The song, where it starts (its drop on the clip's peak) and its level are the clip's own; only the rise is added.
+    let music = clip.music.clone().unwrap();
+    assert_eq!((music.track.as_str(), music.offset, music.level), ("a-song", 12.5, -13.0));
+    assert_eq!(music.rise, Some(Rise { peak: -2.0, seconds: 6.0 }));
+    assert_eq!(music.fault(), None);
+    Styler::new(home, StyleChoice::default().build("podcast").unwrap()).unwrap().put_on(&mut clip).unwrap();
+    assert_eq!(clip.music, Some(own), "steady again: the bed as it was before the rise");
+    // A style that says nothing of the music leaves a rise alone.
+    let mut rising = made();
+    let mut bed = Music::new("a-song");
+    bed.level = -13.0;
+    bed.rise = Some(Rise::default());
+    rising.set_music(bed.clone()).unwrap();
+    let mut punch = recipes::preset(home, "podcast_punch").unwrap();
+    punch.music = None;
+    let recipe = recipes::recipe_of(&punch, &openings(), &Customise::default()).unwrap();
+    recipes::apply(&mut rising, &punch, recipe, None, &[]).unwrap();
+    assert_eq!(rising.music, Some(bed));
 }
 
 #[test]

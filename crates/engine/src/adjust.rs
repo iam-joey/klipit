@@ -515,21 +515,17 @@ mod tests {
         }
         // Refused: not built yet, not for the kind of video, a layout beside it, a clip that is not there. Nothing is written.
         let written = (clips::load(&file).unwrap(), clips::load(&other).unwrap());
-        // Whichever option of the list is still to be built (the list moves as options are switched on).
-        let (group, option) = studio::catalog()
+        // Whichever option of the list is still to be built (the list moves as options are switched on; with none left, there is nothing to refuse).
+        let waiting = studio::catalog()
             .groups()
             .flat_map(|group| group.options.iter().map(move |option| (group, option)))
-            .find(|(_, option)| !option.is_ready() && option.applies.iter().any(|kind| kind == "podcast"))
-            .expect("the list has an option that is not built");
-        let mut waiting = choice.clone();
-        waiting.set(&group.id, &option.id);
-        let problem =
-            Problem::of(&restyle(&folder, &home, &studio(&waiting, None), "podcast").unwrap_err());
-        assert!(
-            problem.message.starts_with("Not ready yet: "),
-            "{}",
-            problem.message
-        );
+            .find(|(_, option)| !option.is_ready() && option.applies.iter().any(|kind| kind == "podcast"));
+        if let Some((group, option)) = waiting {
+            let mut waiting = choice.clone();
+            waiting.set(&group.id, &option.id);
+            let problem = Problem::of(&restyle(&folder, &home, &studio(&waiting, None), "podcast").unwrap_err());
+            assert!(problem.message.starts_with("Not ready yet: "), "{}", problem.message);
+        }
         assert!(restyle(&folder, &home, &studio(&choice, None), "gaming").is_err());
         let with_layout = Restyle {
             layout: Some("speaker_focus".into()),

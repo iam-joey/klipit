@@ -93,6 +93,7 @@ impl Styler {
     pub fn put_on(&mut self, clip: &mut ClipFile) -> Result<bool> {
         let custom = Customise {
             handle: self.built.handle.clone(),
+            watermark: self.built.watermark.clone(),
             ..Customise::default()
         };
         let recipe = recipes::recipe_of(&self.built.preset, &self.openings, &custom)?;

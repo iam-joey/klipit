@@ -644,7 +644,8 @@ export interface StyleChoice {
   opening: string;
   emph: string;
   ending: string;
-  /** The music's three numbers, as the list's `numbers` say (their units and ranges are there). */
+  /** How loud the music sits under the voice at most (dB, -30 to -6; the clip's mood and language can make it quieter), how loud it is against the
+   * voice where a rise ends (dB, -12 to 0) and how long the rise takes (seconds, 2 to 10). The peak and the length are for `music: "rise"`. */
   musicVolume: number;
   musicPeak: number;
   musicRise: number;

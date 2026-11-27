@@ -25,6 +25,13 @@ pub const DUCKS: std::ops::RangeInclusive<f64> = 0.0..=18.0;
 pub const SWELLS: std::ops::RangeInclusive<f64> = 0.0..=12.0;
 pub const FADES_MS: std::ops::RangeInclusive<u32> = 0..=10_000;
 
+/// Where a rising bed ends up against the voice, in dB, and how long its rise takes, in seconds, when a style does not say (the studio's mock-up
+/// has 85% of the voice's volume and 5 s).
+pub const RISE_PEAK: f64 = -1.5;
+pub const RISE_SECONDS: f64 = 5.0;
+pub const RISE_PEAKS: std::ops::RangeInclusive<f64> = -30.0..=0.0;
+pub const RISE_LENGTHS: std::ops::RangeInclusive<f64> = 2.0..=10.0;
+
 fn level() -> f64 {
     LEVEL
 }
@@ -42,6 +49,30 @@ fn fade_out() -> u32 {
 }
 fn yes() -> bool {
     true
+}
+
+fn rise_seconds() -> f64 {
+    RISE_SECONDS
+}
+
+/// The bed rising at the end so that the clip ends on the music: under the voice it sits at the music's `level` for as long as the clip runs,
+/// and over the last `seconds` of the voice it rises to `peak` (dB against the voice's level, as `level` is), which it reaches where the voice
+/// ends. While someone speaks it rises no further than a few dB, so the words stay clear to the last one; the rest of the rise is in the
+/// pauses and after the last word. Where in the track the clip starts (`offset`, which puts the song's drop on the clip's peak) is not touched.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rise {
+    /// How loud the bed is against the voice where the rise ends, in dB.
+    pub peak: f64,
+    /// How long the rise takes, in seconds, counted back from the end of the voice.
+    #[serde(default = "rise_seconds")]
+    pub seconds: f64,
+}
+
+impl Default for Rise {
+    fn default() -> Self {
+        Self { peak: RISE_PEAK, seconds: RISE_SECONDS }
+    }
 }
 
 /// A track under the clip's voice.
@@ -76,6 +107,9 @@ pub struct Music {
     /// `None` means the track is the song.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub song: Option<String>,
+    /// The bed rises at the end of the clip (see [`Rise`]); `None` is a bed that stays where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rise: Option<Rise>,
 }
 
 impl Music {
@@ -91,6 +125,7 @@ impl Music {
             looped: true,
             mood: None,
             song: None,
+            rise: None,
         }
     }
 
@@ -124,10 +159,24 @@ impl Music {
         range("level", self.level, &LEVELS)
             .or_else(|| range("duck", self.duck, &DUCKS))
             .or_else(|| range("swell", self.swell, &SWELLS))
+            .or_else(|| self.rise.as_ref().and_then(|rise| rise.fault(self.level)))
             .or_else(|| {
                 (!FADES_MS.contains(&self.fade_in_ms) || !FADES_MS.contains(&self.fade_out_ms))
                     .then(|| "the music fades must be from 0 to 10000 ms".into())
             })
+    }
+}
+
+impl Rise {
+    /// What is wrong with the rise, if anything: `level` is where the bed sits under the voice, which it must rise above.
+    pub fn fault(&self, level: f64) -> Option<String> {
+        if !self.peak.is_finite() || !RISE_PEAKS.contains(&self.peak) {
+            return Some(format!("the music must rise to between {} and {} dB against the voice", RISE_PEAKS.start(), RISE_PEAKS.end()));
+        }
+        if !self.seconds.is_finite() || !RISE_LENGTHS.contains(&self.seconds) {
+            return Some(format!("the music rise must last from {} to {} seconds", RISE_LENGTHS.start(), RISE_LENGTHS.end()));
+        }
+        (self.peak <= level).then(|| "the music must rise to louder than it sits under the voice".to_string())
     }
 }
 
@@ -165,6 +214,38 @@ mod tests {
         let clip = made();
         assert!(clip.music.is_none());
         assert!(!serde_json::to_string(&clip).unwrap().contains("music"));
+    }
+
+    #[test]
+    fn a_bed_that_does_not_rise_is_written_as_it_always_was_and_a_rise_is_checked_and_kept() {
+        // No rise: nothing about it in the file, and a file written before there were rises reads the same.
+        let plain = Music::new("slow-bed");
+        assert!(!serde_json::to_string(&plain).unwrap().contains("rise"));
+        let old: Music = serde_json::from_str(r#"{"track": "slow-bed", "level": -9.0}"#).unwrap();
+        assert_eq!((old.rise, old.level), (None, -9.0));
+        // A rise says where it ends and how long it takes; the length has a usual.
+        let mut rising = Music::new("slow-bed");
+        rising.level = -13.0;
+        rising.rise = Some(Rise { peak: -2.0, seconds: 5.0 });
+        assert_eq!(rising.fault(), None);
+        let written: Music = serde_json::from_str(&serde_json::to_string(&rising).unwrap()).unwrap();
+        assert_eq!(written, rising);
+        let short: Music = serde_json::from_str(r#"{"track": "x", "rise": {"peak": -3.0}}"#).unwrap();
+        assert_eq!(short.rise.unwrap().seconds, RISE_SECONDS);
+        assert_eq!(Rise::default(), Rise { peak: RISE_PEAK, seconds: RISE_SECONDS });
+        // Out of range, or not louder than the bed sits under the voice: refused in words.
+        let fault = |peak: f64, seconds: f64, level: f64| {
+            let mut music = Music::new("x");
+            music.level = level;
+            music.rise = Some(Rise { peak, seconds });
+            music.fault()
+        };
+        assert!(fault(-2.0, 1.0, -13.0).unwrap().contains("from 2 to 10 seconds"));
+        assert!(fault(-2.0, 11.0, -13.0).unwrap().contains("rise must last"));
+        assert!(fault(3.0, 5.0, -13.0).unwrap().contains("must rise to between"));
+        assert!(fault(-13.0, 5.0, -13.0).unwrap().contains("louder than it sits"));
+        assert!(fault(f64::NAN, 5.0, -13.0).is_some());
+        assert_eq!(fault(-2.0, 10.0, -13.0), None);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clips::{CaptionAnim, CaptionPlace, Framing, Pad, Shape, Template, Title};
+use crate::clips::{CaptionAnim, CaptionPlace, Emph, FollowBadge, Framing, Pad, Shape, Template, Title};
 use crate::recipes::{EffectTemplate, PresetMusic};
 
 const BUILT_IN: &str = include_str!("catalog.json");
@@ -115,9 +115,22 @@ pub struct Mapping {
     /// An end card with the person's handle on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_card: Option<EndCard>,
-    /// The music bed that goes with the style (see `recipes::PresetMusic`).
+    /// The music bed that goes with the style (see `recipes::PresetMusic`). Where a rise ends and how long it takes are the choice's own numbers
+    /// (`musicPeak`, `musicRise`), and the level is at most the choice's `musicVolume`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<PresetMusic>,
+    /// The bed stays under the voice for the whole clip: a clip's bed that rises is made steady.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steady_music: bool,
+    /// What is done at the clip's big moments (`recipe.emph`): a zoom punch or a shake there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emph: Option<Emph>,
+    /// A "Follow for more" badge over the last seconds of the picture (`recipe.ending.follow`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<FollowBadge>,
+    /// The person's own logo as a watermark in the top right corner (`recipe.ending.logo`): the picture is the choice's own `logo`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub watermark: bool,
     /// Takes the clip's music away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clear_music: bool,

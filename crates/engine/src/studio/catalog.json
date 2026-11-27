@@ -1507,22 +1507,23 @@
       "numbers": [
         {
           "id": "volume",
-          "label": "Volume",
-          "unit": "%",
-          "min": 0,
-          "max": 100,
-          "default": 15,
+          "label": "Music volume",
+          "unit": "dB under the voice",
+          "min": -30,
+          "max": -6,
+          "default": -6,
           "used_by": [
+            "steady",
             "rise"
           ]
         },
         {
           "id": "peak",
-          "label": "Peak at",
-          "unit": "% of the clip",
-          "min": 0,
-          "max": 100,
-          "default": 85,
+          "label": "Rises to",
+          "unit": "dB against the voice",
+          "min": -12,
+          "max": 0,
+          "default": -1.5,
           "used_by": [
             "rise"
           ]
@@ -1531,8 +1532,8 @@
           "id": "rise",
           "label": "Rise lasts",
           "unit": "seconds",
-          "min": 1,
-          "max": 30,
+          "min": 2,
+          "max": 10,
           "default": 5,
           "used_by": [
             "rise"
@@ -1569,9 +1570,10 @@
                 "music": {
                   "family": "slowed-phonk",
                   "level": -6.0
-                }
+                },
+                "steady_music": true
               },
-              "note": "The music bed Podcast Punch puts under a clip: a song of the person's music folder chosen for the clip's mood, at most -6 dB under the voice (the mood can make it quieter). With no music folder the clip has none. The volume numbers do not apply to it yet.",
+              "note": "The music bed Podcast Punch puts under a clip: a song of the person's music folder chosen for the clip's mood, kept under the voice for the whole clip. The volume is the most it sits under the voice (the clip's mood and language can make it quieter: Hindi clips are). A bed the clip has that rises is made steady. With no music folder the clip has none.",
               "refs": {
                 "source": "reels",
                 "count": 307,
@@ -1593,14 +1595,24 @@
             {
               "id": "rise",
               "label": "Rises at the end",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
-              "note": "The bed has one level, a small swell in pauses, and a fade out; no rise towards a peak.",
+              "note": "The same bed, quiet under the voice (the volume number is the most it sits under it), then over the last seconds of the voice it rises to the peak (dB against the voice, reached where the voice ends), so that the clip ends on the music. While someone speaks it rises no more than 3 dB, so the words stay clear to the last one. Where the song starts (its drop on the clip's strongest line) is not changed. The exported video has the music mixed in; an Instagram music card cannot do a rise.",
               "refs": {
                 "source": "yizerge",
                 "reels": []
+              },
+              "maps_to": {
+                "music": {
+                  "family": "slowed-phonk",
+                  "level": -6.0,
+                  "rise": {
+                    "peak": -1.5,
+                    "seconds": 5.0
+                  }
+                }
               }
             }
           ]
@@ -1707,10 +1719,11 @@
               "maps_to": {
                 "effect": {
                   "kind": "flash",
-                  "from": 0.0
+                  "from": 0.0,
+                  "to": 0.4
                 }
               },
-              "note": "The flash effect on the first frames (usual 0.3 s). Not yet looked at on a real clip.",
+              "note": "The flash effect on the first frame: white, fading to the picture over 0.4 s. Looked at on a real clip: the first frame is white and the picture is back by 0.4 s.",
               "refs": {
                 "source": "reels",
                 "count": 29,
@@ -1748,12 +1761,12 @@
             {
               "id": "zoom",
               "label": "Zoom punch",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "The engine has zoom and shake effects but nothing that decides where to put them; needs a placement rule.",
+              "note": "A quick zoom toward the face at each of the clip's big moments (its punchlines, else its strongest line): at most 3, at least 3 s apart.",
               "refs": {
                 "source": "reels",
                 "count": 241,
@@ -1769,17 +1782,20 @@
                     "url": "https://www.instagram.com/reel/DdR_XpIxnSn/"
                   }
                 ]
+              },
+              "maps_to": {
+                "emph": "zoom"
               }
             },
             {
               "id": "shake",
               "label": "Shake",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "Same as zoom punch.",
+              "note": "A short camera shake at the same moments as the zoom punch.",
               "refs": {
                 "source": "reels",
                 "count": 163,
@@ -1795,6 +1811,9 @@
                     "url": "https://www.instagram.com/reel/DXNY91XjHZT/"
                   }
                 ]
+              },
+              "maps_to": {
+                "emph": "shake"
               }
             }
           ]
@@ -1866,7 +1885,7 @@
             {
               "id": "follow",
               "label": "Follow badge",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
@@ -1874,20 +1893,27 @@
               "refs": {
                 "source": "yizerge",
                 "reels": []
-              }
+              },
+              "maps_to": {
+                "follow": {}
+              },
+              "note": "A red \"Follow for more\" badge slides up over the picture, above the captions, for the last 2 seconds."
             },
             {
               "id": "logo",
               "label": "Logo watermark",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "The engine has an end card with a logo picture, but a watermark over the clip is a different thing.",
+              "note": "The person's own logo (the choice's `logo`, a picture file) as a small watermark in the top right corner for the whole clip, at most a fifth of the width wide. Needs the logo picked in the choice.",
               "refs": {
                 "source": "yizerge",
                 "reels": []
+              },
+              "maps_to": {
+                "watermark": true
               }
             }
           ]

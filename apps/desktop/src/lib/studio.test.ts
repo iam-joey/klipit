@@ -3,7 +3,7 @@ import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
 import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
-import { backgroundOf, choiceOfClip, choiceOfStyle, defaultChoice, forEngine, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, forEngine, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
 
 const catalog: StyleCatalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -113,6 +113,35 @@ describe("the clip the preview draws", () => {
     const made = previewClip({ ...look, clip: { ...look.clip, effects: [own, old] } } as typeof look, catalog, choiceWith({ look: "bw" }), openings);
     expect(made.clip.effects?.map((e) => e.kind)).toEqual(["emphasis", "look"]);
     expect((made.clip.effects?.[1]?.params as { name: string }).name).toBe("bw");
+  });
+
+  it("puts a zoom or a shake on the clip's big moments, the follow badge and the logo on the ending, and the rise's numbers on the music", () => {
+    const kept = [{ start: 10, end: 14 }, { start: 20, end: 25 }];
+    const withCard = { ...look, clip: { ...look.clip, kept, scorecard: { punchlines: [{ start: 11 }, { start: 12 }, { start: 16 }, { start: 22 }, { start: 24.5 }], peak_at: 0.2 } } } as typeof look;
+    // The punchline in the cut part and the ones within 3 seconds of the one before are left out; the engine does the same.
+    expect(bigMoments(withCard.clip as never)).toEqual([11, 22]);
+    expect(bigMoments({ kept, scorecard: { punchlines: [] , peak_at: 0.5 } })).toEqual([toSource(kept, 4.5)]);
+    for (const emph of ["zoom", "shake"]) {
+      const { clip } = previewClip(withCard, catalog, choiceWith({ emph }), openings);
+      expect(clip.recipe?.emph).toBe(emph);
+      const made = clip.effects!.filter((effect) => effect.kind === emph);
+      expect(made.map((effect) => effect.start)).toEqual([11, 22]);
+      expect(made.every((effect) => effect.source === "auto")).toBe(true);
+      expect(made[0]!.end - made[0]!.start).toBeCloseTo(emph === "zoom" ? 1 : 0.4);
+    }
+    expect(previewClip(withCard, catalog, choiceWith({ emph: "none" }), openings).clip.effects?.some((effect) => effect.kind === "zoom" || effect.kind === "shake")).toBe(false);
+    // Follow badge and logo: on the recipe's ending, the logo only once there is one.
+    expect(previewClip(look, catalog, choiceWith({ ending: "follow" }), openings).clip.recipe?.ending).toEqual({ follow: {} });
+    expect(previewClip(look, catalog, choiceWith({ ending: "logo" }), openings).clip.recipe?.ending).toBeUndefined();
+    expect(previewClip(look, catalog, choiceWith({ ending: "logo", logo: " /me/logo.png " }), openings).clip.recipe?.ending).toEqual({ logo: { image: "/me/logo.png" } });
+    expect(previewClip(look, catalog, choiceWith({}), openings).clip.recipe).not.toHaveProperty("emph");
+    // The ending's move starts early enough to see the badge slide up.
+    expect(moveStart("ending", { kept: [{ start: 0, end: 30 }], effects: [], recipe: { name: "x", ending: { follow: {} } } })).toBe(27.5);
+    // A clip's bed that rises gives the choice its numbers, and tells a rise from a steady bed.
+    const rising = { ...look.clip, music: { track: "t", level: -14, rise: { peak: -2, seconds: 6 } } } as typeof look.clip;
+    const got = choiceOfClip(catalog, rising, openings);
+    expect([got.music, got.musicVolume, got.musicPeak, got.musicRise]).toEqual(["rise", -14, -2, 6]);
+    expect(choiceOfClip(catalog, { ...look.clip, music: { track: "t", level: -9 } } as typeof look.clip, openings).music).toBe("steady");
   });
 
   it("falls back to the clip's own layout when the list has none planned for the choice", () => {

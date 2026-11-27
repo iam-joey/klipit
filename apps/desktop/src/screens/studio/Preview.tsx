@@ -4,7 +4,7 @@ import { clipSeconds, toClip, toSource, type Opening, type PreviewClip } from ".
 import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, type FramePlan } from "../../lib/studioFrame";
 import { Button } from "../../ui";
 import type { backgroundOf } from "../../lib/studio";
-import { drawEndCard, loadCaptionFonts, sceneOf } from "./captionsKit";
+import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
 
 type Behind = NonNullable<ReturnType<typeof backgroundOf>>;
 
@@ -41,7 +41,7 @@ const SLIDER_STEPS = 1000;
  * captions package. Everything is drawn here in the window as the choice changes; no video is made. A phone-shaped picture, play and pause, a position
  * slider and sound.
  */
-export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; frameHeight: number; behind: Behind | null }>(function StudioPreview({ look, clip, videoUrl: address, frameHeight, behind }, handle) {
+export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; frameHeight: number; behind: Behind | null; logoUrl?: string | null }>(function StudioPreview({ look, clip, videoUrl: address, frameHeight, behind, logoUrl }, handle) {
   const stage = useRef<HTMLDivElement>(null);
   const [broken, setBroken] = useState(false);
   const videoUrl = address && !broken ? address : null;
@@ -64,7 +64,17 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const card = clip.recipe?.ending?.card;
   const cardSeconds = card?.seconds ?? 0;
   const sourceStart = look.picture?.source_start ?? 0;
-  const { scene, problem } = useMemo(() => sceneOf(clip as never), [clip]);
+  // The person's logo, drawn by the captions package like the export does once its picture is loaded.
+  const [logo, setLogo] = useState<HTMLImageElement | null>(null);
+  useEffect(() => {
+    let current = true;
+    setLogo(null);
+    if (logoUrl) void loadLogo(logoUrl).then((image) => current && setLogo(image));
+    return () => {
+      current = false;
+    };
+  }, [logoUrl]);
+  const { scene, problem } = useMemo(() => sceneOf(clip as never, logo), [clip, logo]);
   const blurPieces = useMemo(() => blurSource(clip.video, frameHeight), [clip.video, frameHeight]);
 
   // Where the player is, kept out of React state: it changes every frame.

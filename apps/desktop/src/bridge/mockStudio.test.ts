@@ -46,9 +46,9 @@ describe("applying a style choice", () => {
     const b = bridge();
     // Whichever option of the list is still to be built (the list moves as options are switched on).
     const waiting = (await b.styleCatalog()).sections.flatMap((s) => s.groups).flatMap((g) => g.options.filter((o) => o.status === "to_build" && o.applies.includes("podcast")).map((o) => ({ g, o })))[0];
-    expect(waiting).toBeDefined();
-    const choice = { ...(await defaults(b)), [waiting!.g.id]: waiting!.o.id };
-    await expect(b.checkStyle(choice)).rejects.toMatchObject({ code: "bad_input", message: expect.stringContaining(`Not ready yet: ${waiting!.g.label} “${waiting!.o.label}”`) });
+    // With every option built there is nothing to wait for: a choice that is not in the list is refused the same way.
+    const choice = waiting ? { ...(await defaults(b)), [waiting.g.id]: waiting.o.id } : { ...(await defaults(b)), bg: "comic" };
+    await expect(b.checkStyle(choice)).rejects.toMatchObject({ code: "bad_input", message: waiting ? expect.stringContaining(`Not ready yet: ${waiting.g.label} “${waiting.o.label}”`) : expect.stringContaining("is not one of the choices") });
     await expect(b.applyStyleToAll("youtube-startup", choice)).rejects.toMatchObject({ code: "bad_input" });
     await expect(b.saveMyStyle(choice)).rejects.toMatchObject({ code: "bad_input" });
     await expect(b.checkStyle({ ...(await defaults(b)), ending: "handle" })).rejects.toMatchObject({ message: expect.stringContaining("needs your handle") });

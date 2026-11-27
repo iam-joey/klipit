@@ -351,6 +351,10 @@ fn fingerprint(
         if let Some(image) = recipe.ending.card.as_ref().and_then(|card| card.image.as_ref()) {
             whole["logo"] = json!(file_stamp(Path::new(image)));
         }
+        // The watermark logo is drawn into the caption pictures (and its stamp is in what they are drawn from), and a replaced file is told apart here too.
+        if let Some(logo) = &recipe.ending.logo {
+            whole["watermark"] = json!(file_stamp(Path::new(&logo.image)));
+        }
     }
     Ok(format!("{:016x}", fnv1a(whole.to_string().as_bytes())))
 }

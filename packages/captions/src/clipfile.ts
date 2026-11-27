@@ -85,11 +85,24 @@ export interface EndCard {
   fade_in?: number;
 }
 
+/** The "Follow for more" badge that slides up near the bottom over the last seconds of the clip. */
+export interface FollowBadge {
+  /** What it says ("Follow for more" when not given). */
+  text?: string;
+  /** How long it is on screen at the end of the clip (2 when not given). */
+  seconds?: number;
+}
+
+/** The person's own logo, a picture file (full path), drawn small in the top right corner for the whole clip. */
+export interface Watermark {
+  image: string;
+}
+
 export interface Recipe {
   name: string;
   captions?: RecipeCaptions;
   title?: RecipeTitle;
-  ending?: { card?: EndCard };
+  ending?: { card?: EndCard; follow?: FollowBadge; logo?: Watermark };
   template?: RecipeTemplate;
   /** The shape of the video: `9:16` (the usual), `1:1` or `4:5`. */
   size?: '9:16' | '1:1' | '4:5';
