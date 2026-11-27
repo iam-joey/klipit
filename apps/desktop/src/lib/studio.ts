@@ -77,9 +77,6 @@ export function choiceOfStyle(catalog: StyleCatalog, style: ReadyMadeStyle, keep
   return { ...defaultChoice(catalog, style.kind), ...style.set, handle: keep.handle, subLine: keep.subLine } as StyleChoice;
 }
 
-/** Whether every option of a ready-made style can be picked today (the list works this out as `status`; this is the same, for a style as edited). */
-export const styleIsReady = (style: ReadyMadeStyle): boolean => style.status === "ready";
-
 /** The ready-made style whose choices the choice is, if it is one (the options only; the music's numbers and typed lines are the person's own). */
 export function styleOfChoice(catalog: StyleCatalog, choice: StyleChoice, styles: ReadyMadeStyle[]): ReadyMadeStyle | null {
   const groups = groupsOf(catalog);
@@ -126,8 +123,8 @@ export interface TypedInput {
 export type ExtraKey = "subLine" | "handle" | "logo" | "name" | "pollQuestion" | "pollA" | "pollB" | "commentText" | "bgColour" | "bgFrom" | "bgTo" | "bgImage";
 
 /** The longest of each typed text (the engine's own limits, `clips::recipe` and `studio::choice`). */
-export const SUB_LINE_LONGEST = 60;
-export const HANDLE_LONGEST = 30;
+const SUB_LINE_LONGEST = 60;
+const HANDLE_LONGEST = 30;
 const NAME_LONGEST = 30;
 const QUESTION_LONGEST = 60;
 const ANSWER_LONGEST = 24;

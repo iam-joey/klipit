@@ -12,7 +12,7 @@
 //!   default for new videos (`my-style.json` in the Clipkit home folder).
 //!
 //! The studio screen draws its preview in the window from the clip itself; [`look_for_video`] gives it the clip, where its picture is and how
-//! each layout of the list places it (`look.rs`), and writes nothing.
+//! each layout of the list places it (`look.rs`). The clip file is not written.
 //!
 //! A person who never opens the studio has no choice anywhere, and everything is as it was.
 //!

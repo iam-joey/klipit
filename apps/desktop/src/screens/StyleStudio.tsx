@@ -241,6 +241,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                       group={group}
                       kind={kind}
                       choice={choice}
+                      labelled={section.groups.length > 1 && group.label !== section.title}
                       onPick={(option) => change({ [group.id]: option }, group.play ? { group: group.id } : undefined)}
                       extra={<Typed inputs={inputs.get(group.id) ?? []} choice={choice} onChange={(patch) => change(patch)} onPickImage={(key) => void pickImage(key)} />}
                     />

@@ -1810,6 +1810,7 @@ input[type="range"] {
 }
 
 .studio-opt {
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   min-height: 44px;
@@ -1819,8 +1820,9 @@ input[type="range"] {
 }
 
 .studio-opt span:first-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
+  flex: 1 1 auto;
+  min-width: min-content;
+  overflow-wrap: break-word;
   font-weight: 500;
 }
 
@@ -1985,9 +1987,28 @@ input[type="range"] {
 
 .studio.compact .studio-stage {
   grid-row: 1 / span 2;
-  width: min(34vw, 150px, calc((100vh - 360px) * 0.5625));
-  min-width: 96px;
+  width: min(30vw, 120px, calc((100vh - 420px) * 0.5625));
+  min-width: 84px;
   border-radius: 10px;
+}
+
+.studio.compact .studio-summary {
+  display: none;
+}
+
+.studio.compact .studio-message > .muted {
+  display: none;
+}
+
+.studio.compact .studio-buttons {
+  flex-wrap: nowrap;
+  width: 100%;
+}
+
+.studio.compact .studio-buttons .btn {
+  padding: 8px 6px;
+  font-size: 12.5px;
+  line-height: 1.2;
 }
 
 .studio.compact .studio-transport {
@@ -2008,6 +2029,8 @@ input[type="range"] {
 .studio.compact .studio-bar {
   flex-direction: column;
   align-items: stretch;
+  gap: 6px;
+  padding: 8px 10px;
 }
 
 .studio.compact .studio-buttons .btn {

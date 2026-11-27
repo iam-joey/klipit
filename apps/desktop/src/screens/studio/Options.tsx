@@ -4,13 +4,13 @@ import { isPickable, numberValue, numbersOf, optionsFor, withNumber, type TypedI
 import { Button } from "../../ui";
 
 /** The buttons of one group. An option that is not built yet is shown, switched off, with "Coming soon". */
-export function OptionGroup({ group, kind, choice, onPick, extra }: { group: StyleGroup; kind: StyleKind; choice: StyleChoice; onPick: (option: string) => void; extra?: React.ReactNode }) {
+/** `labelled`: the group has its name above it (not when the section already says it). */
+export function OptionGroup({ group, kind, choice, labelled, onPick, extra }: { group: StyleGroup; kind: StyleKind; choice: StyleChoice; labelled: boolean; onPick: (option: string) => void; extra?: React.ReactNode }) {
   const options = optionsFor(group, kind);
   if (options.length === 0) return null;
-  const label = group.id === "frame" || group.id === "template" ? null : group.label;
   return (
     <div className="studio-group">
-      {label ? <p className="studio-glabel">{label}</p> : null}
+      {labelled ? <p className="studio-glabel">{group.label}</p> : null}
       <div className="studio-opts" role="group" aria-label={group.label}>
         {options.map((option) => {
           const pickable = isPickable(option, kind);

@@ -1,7 +1,8 @@
 //! What the studio screen draws its live preview from: a clip as it is saved, where its picture is, and how each layout of the list would
 //! place that clip. The screen draws the clip's own picture, words and title itself, so that changing an option shows at once; this is
 //! only the part it cannot know, the rectangles. They come from the planner that makes the finished clip (`layouts::run::replan`, which
-//! reads the clip's saved scan and writes nothing), so that there is no second layout rule in the window.
+//! reads the clip's saved scan, and makes it first when there is none or it is out of date: the same scan the clip's own planning keeps), so that
+//! there is no second layout rule in the window. The clip file is not written.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
