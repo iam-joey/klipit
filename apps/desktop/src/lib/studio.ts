@@ -45,6 +45,9 @@ export interface Opening {
   ease?: string;
 }
 
+/** An opening with what the clip file leaves out when it is the usual written in (`recipe::Opening`: a whole height and width, a first frame of lead, a linear ease). */
+const canonicalOpening = (open: Opening | undefined) => open && { kind: open.kind, seconds: open.seconds, start_height: open.start_height ?? 1, start_width: open.start_width ?? 1, lead: open.lead ?? 0.033, ease: open.ease ?? null };
+
 /** What an option does on a podcast video (the studio is for podcasts): its mapping, or the part of it that says what it is for podcasts. */
 export const mappingOf = (option: StyleOption | undefined): Mapping | undefined => {
   const mapping = option?.maps_to as Mapping | undefined;
@@ -390,7 +393,7 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.caption_place) checks.push(recipe?.captions?.place === mapping.caption_place);
     if (mapping.title) checks.push(recipe?.title?.mode === mapping.title.mode);
     if (mapping.look) checks.push(looks.has(mapping.look));
-    if (mapping.opening) checks.push(same(recipe?.opening, openings[mapping.opening]));
+    if (mapping.opening) checks.push(same(canonicalOpening(recipe?.opening), canonicalOpening(openings[mapping.opening])));
     if (mapping.effect) checks.push(kinds.has(mapping.effect.kind));
     if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || recipe.template.dark === mapping.template.dark));
     if (mapping.emph) checks.push(recipe?.emph === mapping.emph);

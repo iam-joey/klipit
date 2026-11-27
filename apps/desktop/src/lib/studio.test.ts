@@ -247,6 +247,14 @@ describe("the choice a clip has now", () => {
     });
   }
 
+  it("finds the usual openings in a clip file as the engine writes it, which leaves out a whole width, a whole height and a linear ease", () => {
+    for (const [name, written] of [["vopen", { kind: "vertical_open", seconds: 1.766, start_height: 0.033, lead: 0.033 }], ["fade", { kind: "fade_up", seconds: 0.8, lead: 0 }]] as const) {
+      const { clip } = previewClip(look, catalog, choiceWith({ opening: name }), openings);
+      const file = { ...clip, recipe: { ...clip.recipe!, opening: written } } as unknown as typeof look.clip;
+      expect(choiceOfClip(catalog, file, openings).opening, name).toBe(name);
+    }
+  });
+
   it("cannot tell a wide frame on a blurred background from a centred one (the clip file has one layout for both), and says centred", () => {
     const { clip } = previewClip(look, catalog, choiceWith({ frame: "wide", bg: "blur" }), openings);
     expect(choiceOfClip(catalog, clip, openings)).toMatchObject({ frame: "centered", bg: "blur" });
