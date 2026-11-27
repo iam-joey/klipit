@@ -58,21 +58,20 @@ export const groupsOf = (catalog: StyleCatalog): StyleGroup[] => catalog.section
 
 const optionIn = (group: StyleGroup, id: string | null | undefined) => group.options.find((option) => option.id === id);
 
-/** The options of a group that exist for this kind of video (the others are not for it, and are not shown at all). */
-export const optionsFor = (group: StyleGroup, kind: StyleKind): StyleOption[] => group.options.filter((option) => option.applies.includes(kind));
+/** The studio is open for podcasts only (gaming is switched off); the engine is asked about this kind of video. */
+const KIND: StyleKind = "podcast";
 
-/** Whether an option can be picked: the engine draws it today, and it is for this kind of video. */
-export const isPickable = (option: StyleOption, kind: StyleKind): boolean => option.status === "ready" && option.applies.includes(kind);
+/** The options of a group that exist for podcasts (the others are not for them, and are not shown at all). */
+export const optionsFor = (group: StyleGroup): StyleOption[] => group.options.filter((option) => option.applies.includes(KIND));
 
-/** The sections that have something to show for this kind of video. */
-export const sectionsFor = (catalog: StyleCatalog, kind: StyleKind): StyleSection[] =>
-  catalog.sections.filter((section) => section.groups.some((group) => optionsFor(group, kind).length > 0));
+/** Whether an option can be picked: the engine draws it today, and it is for podcasts. */
+export const isPickable = (option: StyleOption): boolean => option.status === "ready" && option.applies.includes(KIND);
 
-/** Whether the list lets the studio be used for this kind of video (gaming is not open). */
-export const kindIsOpen = (catalog: StyleCatalog, kind: StyleKind): boolean => catalog.kinds.find((known) => known.id === kind)?.enabled === true;
+/** The sections that have something to show for podcasts. */
+export const sectionsFor = (catalog: StyleCatalog): StyleSection[] => catalog.sections.filter((section) => section.groups.some((group) => optionsFor(group).length > 0));
 
-/** The choice a new video of the kind gets when nothing else is chosen, with the music's numbers at their usual. */
-export function defaultChoice(catalog: StyleCatalog, kind: StyleKind = "podcast"): StyleChoice {
+/** The choice a new video gets when nothing else is chosen, with the music's numbers at their usual. */
+export function defaultChoice(catalog: StyleCatalog, kind: StyleKind = KIND): StyleChoice {
   const choice = { ...catalog.defaults[kind], musicVolume: 0, musicPeak: 0, musicRise: 0, handle: null, subLine: null } as unknown as StyleChoice;
   for (const section of catalog.sections) for (const spec of section.numbers ?? []) choice[numberField(spec)] = spec.default;
   return choice;
@@ -188,14 +187,6 @@ export function withStarts(catalog: StyleCatalog, choice: StyleChoice): StyleCho
   for (const { inputs } of inputsFor(catalog, choice)) for (const input of inputs) if (input.kind === "colour" && !next[input.key]) next[input.key] = input.initial ?? "#000000";
   return next;
 }
-
-/** The choice as the engine takes it: a typed thing nobody has typed is left out, so a field the engine does not have yet is never sent. */
-export function forEngine(choice: StyleChoice): StyleChoice {
-  const sent: Record<string, unknown> = { ...choice };
-  for (const key of EXTRA) if (sent[key] === null || sent[key] === undefined || sent[key] === "") delete sent[key];
-  return sent as unknown as StyleChoice;
-}
-const EXTRA = new Set<string>(["logo", "name", "pollQuestion", "pollA", "pollB", "commentText", "bgColour", "bgFrom", "bgTo", "bgImage"]);
 
 /** What is behind the picture when the choice says a colour, a gradient or a picture of the person's own; null for black or blur (the layout says). */
 export function backgroundOf(catalog: StyleCatalog, choice: StyleChoice): { kind: "colour"; colour: string } | { kind: "gradient"; from: string; to: string } | { kind: "image"; file: string } | null {
@@ -366,8 +357,8 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
  * never styled in the studio still has a recipe, a caption style, a layout and effects, so most groups are known; a group with nothing to go on gets
  * the option that does nothing, or the list's default. `ending` and `headline` take their text from the clip too.
  */
-export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], openings: Record<string, Opening>, kind: StyleKind = "podcast"): StyleChoice {
-  const choice = defaultChoice(catalog, kind);
+export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], openings: Record<string, Opening>): StyleChoice {
+  const choice = defaultChoice(catalog);
   const file = clip as unknown as { recipe?: Recipe; captions?: { style?: string }; effects?: Effect[]; music?: unknown; parts: StudioPart[] };
   const recipe = file.recipe;
   const layouts = new Set(file.parts.map((part) => part.layout));
@@ -409,7 +400,7 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
   };
 
   for (const group of groupsOf(catalog)) {
-    const options = optionsFor(group, kind).filter((option) => option.status === "ready");
+    const options = optionsFor(group).filter((option) => option.status === "ready");
     const matching = options.filter((option) => shows(mappingOf(option) ?? {}) === true);
     // Two matches: the one that says more (a blurred layout over a plain one).
     const best = matching.sort((a, b) => Object.keys(mappingOf(b) ?? {}).length - Object.keys(mappingOf(a) ?? {}).length)[0];
@@ -418,7 +409,7 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (found) choice[group.id as StyleGroupId] = found.id;
   }
   // The matching above cannot tell a centred frame from a wide one on a blurred background (one layout serves both): keep the list's own.
-  if (blurred) choice.frame = catalog.defaults[kind].frame;
+  if (blurred) choice.frame = catalog.defaults[KIND].frame;
   if (recipe?.bg?.kind === "colour") choice.bgColour = recipe.bg.colour ?? null;
   if (recipe?.bg?.kind === "gradient") [choice.bgFrom, choice.bgTo] = [recipe.bg.from ?? null, recipe.bg.to ?? null];
   if (recipe?.bg?.kind === "image") choice.bgImage = recipe.bg.file ?? null;
@@ -455,9 +446,9 @@ export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | 
   return first ? Math.max(0, toClip(clip.kept, first.start) - 0.4) : 0;
 }
 
-/** The ready-made styles of a kind of video, and the tags they can be filtered by (in the order first met). */
-export function stylesOfKind(catalog: StyleCatalog, kind: StyleKind): { styles: ReadyMadeStyle[]; tags: string[] } {
-  const styles = catalog.styles.filter((style) => style.kind === kind);
+/** The ready-made styles for podcasts, and the tags they can be filtered by (in the order first met). */
+export function stylesOfKind(catalog: StyleCatalog): { styles: ReadyMadeStyle[]; tags: string[] } {
+  const styles = catalog.styles.filter((style) => style.kind === KIND);
   return { styles, tags: [...new Set(styles.flatMap((style) => style.tags))] };
 }
 

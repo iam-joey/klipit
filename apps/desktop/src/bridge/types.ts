@@ -693,8 +693,6 @@ export interface StyleOption {
   /** Stable: a choice names an option by it. */
   id: string;
   label: string;
-  /** Another name for it on a gaming video. */
-  gaming_label?: string;
   status: StyleStatus;
   applies: StyleKind[];
   /** For whoever builds on the engine: how a ready option becomes an engine setting. Not for showing. */

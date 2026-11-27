@@ -1075,3 +1075,34 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
         }
     }
 }
+
+#[test]
+fn a_typed_thing_left_empty_is_the_same_as_one_left_out() {
+    // The window sends what it has, and an empty box is an empty string: for the engine that is nothing typed.
+    let blanked = |choice: &StyleChoice| {
+        let mut empty = choice.clone();
+        for field in [&mut empty.handle, &mut empty.logo, &mut empty.sub_line, &mut empty.bg_colour, &mut empty.bg_from, &mut empty.bg_to, &mut empty.bg_image, &mut empty.name, &mut empty.poll_question, &mut empty.poll_a, &mut empty.poll_b, &mut empty.comment_text] {
+            field.get_or_insert_with(String::new);
+        }
+        empty
+    };
+    let mut tried = 0;
+    for group in catalog().groups() {
+        for option in group.options.iter().filter(|option| option.is_ready()) {
+            for edit in [None, Some(|choice: &mut StyleChoice| (choice.handle, choice.name, choice.logo) = (None, None, None))] {
+                let mut choice = choice_with(&group.id, &option.id);
+                if let Some(edit) = edit {
+                    edit(&mut choice);
+                }
+                let empty = blanked(&choice);
+                let said = |choice: &StyleChoice| choice.check("podcast").map_err(|error| Problem::of(&error).message);
+                assert_eq!(said(&choice), said(&empty), "{}:{}", group.id, option.id);
+                if said(&choice).is_ok() {
+                    assert_eq!(choice.build("podcast").unwrap(), empty.build("podcast").unwrap(), "{}:{}", group.id, option.id);
+                    tried += 1;
+                }
+            }
+        }
+    }
+    assert!(tried > 40, "{tried}");
+}

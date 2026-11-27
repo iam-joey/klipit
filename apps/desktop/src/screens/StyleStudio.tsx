@@ -3,7 +3,7 @@ import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
 import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleBlocked, StyleCatalog, StyleChoice } from "../bridge/types";
 import { useBridge } from "../context";
 import { toProblem } from "../lib/problem";
-import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, forEngine, frameHeightOf, inputsFor, kindIsOpen, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, pickNeeds, withStarts, type Opening, type TypedInput } from "../lib/studio";
+import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, pickNeeds, withStarts, type Opening, type TypedInput } from "../lib/studio";
 import { Button, ErrorNotice, Spinner } from "../ui";
 import { MusicNumbers, OptionGroup, Typed } from "./studio/Options";
 import { StudioPreview, type PreviewHandle } from "./studio/Preview";
@@ -70,7 +70,6 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const latest = useRef<StyleChoice | null>(null);
   latest.current = choice;
   const root = useRef<HTMLDivElement>(null);
-  const kind = "podcast" as const;
 
   useEffect(() => {
     void bridge.styleCatalog().then(setCatalog, (thrown) => setLookProblem(toProblem(thrown)));
@@ -87,7 +86,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
       (loaded) => {
         if (!current) return;
         setLook(loaded);
-        setChoice((now) => now ?? choiceOfClip(catalog, loaded.clip, OPENINGS, kind));
+        setChoice((now) => now ?? choiceOfClip(catalog, loaded.clip, OPENINGS));
       },
       (thrown) => current && setLookProblem(toProblem(thrown)),
     );
@@ -126,7 +125,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   useEffect(() => {
     if (!choice) return;
     let current = true;
-    bridge.styleBlocked(forEngine(choice)).then(
+    bridge.styleBlocked(choice).then(
       (found) => current && setBlocked(found),
       () => current && setBlocked([]),
     );
@@ -147,7 +146,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   }, []);
 
   const made = useMemo(() => (look && catalog && choice ? previewClip(look, catalog, choice, OPENINGS) : null), [look, catalog, choice]);
-  const styles = useMemo(() => (catalog ? stylesOfKind(catalog, kind) : null), [catalog]);
+  const styles = useMemo(() => (catalog ? stylesOfKind(catalog) : null), [catalog]);
   const current = catalog && choice && styles ? styleOfChoice(catalog, choice, styles.styles) : null;
   const picture = look?.picture?.playable ? look.picture : typeof copy === "object" ? copy : null;
   const videoUrl = picture ? bridge.assetUrl(picture.file) : null;
@@ -155,15 +154,6 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const wanted = catalog && choice ? backgroundOf(catalog, choice) : null;
   const behind = wanted?.kind === "image" ? (shown[wanted.file] ? { kind: "image" as const, file: shown[wanted.file]! } : null) : wanted;
   const unplanned = made?.layout ? look?.unplanned[made.layout] : null;
-
-  if (catalog && !kindIsOpen(catalog, kind)) {
-    return (
-      <div className="studio">
-        <Button variant="plain" className="back" onClick={onClose}>← Back to clips</Button>
-        <p className="muted">Style Studio is not open for this kind of video yet. Its clips keep the look they were made with.</p>
-      </div>
-    );
-  }
 
   const change = (patch: Partial<StyleChoice>, played?: { group: Parameters<typeof moveStart>[0] }) => {
     if (!choice || !catalog || !look) return;
@@ -183,10 +173,10 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     setSaidSaved(false);
     try {
       if (which === "mine") {
-        setMine(await bridge.saveMyStyle(forEngine(choice)));
+        setMine(await bridge.saveMyStyle(choice));
         setSaidSaved(true);
       } else {
-        onStarted(await (which === "clip" ? bridge.applyStyle(videoKey, clip, forEngine(choice)) : bridge.applyStyleToAll(videoKey, forEngine(choice))));
+        onStarted(await (which === "clip" ? bridge.applyStyle(videoKey, clip, choice) : bridge.applyStyleToAll(videoKey, choice)));
       }
     } catch (thrown) {
       setProblem(toProblem(thrown));
@@ -195,7 +185,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     }
   }
 
-  const sections = catalog ? sectionsFor(catalog, kind) : [];
+  const sections = catalog ? sectionsFor(catalog) : [];
   const inputs = new Map<string, TypedInput[]>(catalog && choice ? inputsFor(catalog, choice).map((entry) => [entry.group, entry.inputs]) : []);
   async function pickImage(key: TypedInput["key"]) {
     try {
@@ -284,7 +274,6 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                     <OptionGroup
                       key={group.id}
                       group={group}
-                      kind={kind}
                       choice={choice}
                       labelled={section.groups.length > 1 && group.label !== section.title}
                       blocked={blocked}

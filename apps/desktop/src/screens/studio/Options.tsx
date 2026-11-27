@@ -1,12 +1,12 @@
 import { useId } from "react";
-import type { StyleBlocked, StyleChoice, StyleGroup, StyleKind, StyleNumber, StyleSection } from "../../bridge/types";
+import type { StyleBlocked, StyleChoice, StyleGroup, StyleNumber, StyleSection } from "../../bridge/types";
 import { isPickable, numberValue, numbersOf, optionsFor, withNumber, type TypedInput } from "../../lib/studio";
 import { Button } from "../../ui";
 
 /** The buttons of one group. An option that is not built yet is shown, switched off, with "Coming soon". */
 /** `labelled`: the group has its name above it (not when the section already says it). */
-export function OptionGroup({ group, kind, choice, labelled, blocked = [], onPick, extra }: { group: StyleGroup; kind: StyleKind; choice: StyleChoice; labelled: boolean; blocked?: StyleBlocked[]; onPick: (option: string) => void; extra?: React.ReactNode }) {
-  const options = optionsFor(group, kind);
+export function OptionGroup({ group, choice, labelled, blocked = [], onPick, extra }: { group: StyleGroup; choice: StyleChoice; labelled: boolean; blocked?: StyleBlocked[]; onPick: (option: string) => void; extra?: React.ReactNode }) {
+  const options = optionsFor(group);
   if (options.length === 0) return null;
   // An option that does not go with the rest of the choice is switched off, and the group says why (once for each reason).
   const mine = blocked.filter((entry) => entry.group === group.id);
@@ -17,10 +17,10 @@ export function OptionGroup({ group, kind, choice, labelled, blocked = [], onPic
       <div className="studio-opts" role="group" aria-label={group.label}>
         {options.map((option) => {
           const switchedOff = mine.find((entry) => entry.option === option.id);
-          const pickable = isPickable(option, kind) && !switchedOff;
+          const pickable = isPickable(option) && !switchedOff;
           return (
             <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} title={switchedOff ? `${switchedOff.reason} ${switchedOff.fix}` : undefined} onClick={() => onPick(option.id)}>
-              <span>{kind === "gaming" && option.gaming_label ? option.gaming_label : option.label}</span>
+              <span>{option.label}</span>
               {pickable ? null : <span className="studio-soon">{switchedOff ? "Not with your choices" : "Coming soon"}</span>}
             </button>
           );

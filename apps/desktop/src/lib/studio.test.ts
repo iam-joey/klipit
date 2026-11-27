@@ -3,7 +3,7 @@ import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
 import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
-import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, forEngine, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickNeeds, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickNeeds, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
 
 const catalog: StyleCatalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -15,12 +15,12 @@ describe("what can be picked", () => {
   it("offers only options built and for podcasts, and hides the ones for another kind of video", () => {
     const frame = group("frame");
     // Split, picture in picture and trio are for podcasts too, where two or three people are on screen together.
-    for (const id of ["split", "pip", "trio"]) expect(optionsFor(frame, "podcast").map((o) => o.id)).toContain(id);
-    for (const option of catalog.sections.flatMap((s) => s.groups).flatMap((g) => optionsFor(g, "podcast"))) expect(isPickable(option, "podcast")).toBe(option.status === "ready");
+    for (const id of ["split", "pip", "trio"]) expect(optionsFor(frame).map((o) => o.id)).toContain(id);
+    for (const option of catalog.sections.flatMap((s) => s.groups).flatMap((g) => optionsFor(g))) expect(isPickable(option)).toBe(option.status === "ready");
   });
 
   it("shows every section for podcasts", () => {
-    expect(sectionsFor(catalog, "podcast").map((s) => s.number)).toEqual(["01", "02", "03", "04", "05", "06"]);
+    expect(sectionsFor(catalog).map((s) => s.number)).toEqual(["01", "02", "03", "04", "05", "06"]);
   });
 
   it("starts from the list's defaults, with the music's numbers at their usual", () => {
@@ -34,8 +34,8 @@ describe("what can be picked", () => {
     const style = catalog.styles.find((s) => s.id === "dark")!;
     const choice = choiceOfStyle(catalog, style, { handle: "@me", subLine: null });
     expect(choice).toMatchObject({ frame: "solo", look: "dark", headline: "off", handle: "@me" });
-    expect(styleOfChoice(catalog, choice, stylesOfKind(catalog, "podcast").styles)?.id).toBe("dark");
-    expect(styleOfChoice(catalog, { ...choice, look: "warm" }, stylesOfKind(catalog, "podcast").styles)).toBeNull();
+    expect(styleOfChoice(catalog, choice, stylesOfKind(catalog).styles)?.id).toBe("dark");
+    expect(styleOfChoice(catalog, { ...choice, look: "warm" }, stylesOfKind(catalog).styles)).toBeNull();
   });
 
   it("describes a choice in a line", () => {
@@ -70,14 +70,9 @@ describe("what a choice means", () => {
     expect(keys({ background: "image" })).toEqual(["bgImage"]);
   });
 
-  it("gives a colour its start when it is asked for, and leaves out of what is sent every typed thing nobody typed", () => {
+  it("gives a colour its start when it is asked for", () => {
     const wanted = withStarts({ ...catalog, sections: catalog.sections } as StyleCatalog, choiceWith({}));
     expect(wanted).toEqual(choiceWith({}));
-    const sent = forEngine({ ...choiceWith({}), logo: null, name: "", bgColour: "#112233" });
-    expect(sent).not.toHaveProperty("logo");
-    expect(sent).not.toHaveProperty("name");
-    expect(sent.bgColour).toBe("#112233");
-    expect(sent).toHaveProperty("handle", null);
     expect(backgroundOf(catalog, choiceWith({}))).toBeNull();
   });
 
