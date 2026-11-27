@@ -146,6 +146,11 @@ function windowOf(clip: ClipFile, part: number): Rect {
   return placed;
 }
 
+/** How round the corners of a card's window are: the card layout writes its own (`corners.picture`), and the preview and the export read the same. */
+function windowRadius(clip: ClipFile, part: number): number {
+  return clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.corners?.picture ?? 0;
+}
+
 /** One small line drawing of an icon, centred on `cx`, `cy`, `s` across: reply, repost, like, share. No mark of any service's own. */
 function icon(ctx: Canvas2D, kind: 'reply' | 'repost' | 'like' | 'share', cx: number, cy: number, s: number): void {
   ctx.beginPath();
@@ -185,12 +190,13 @@ function drawPost(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, templ
   const window = windowOf(clip, part);
   const dark = template.dark;
   const colours = dark ? { card: '#16181c', border: '#2f3336', ink: WHITE } : { card: WHITE, border: '#d3dbe2', ink: INK };
-  page(ctx, pageOf(template)!.colour, window, 30, height);
+  const radius = windowRadius(clip, part);
+  page(ctx, pageOf(template)!.colour, window, radius, height);
   // The card: its edge, its body with the window left out.
   const card = { x: zone.x - PAD, y: zone.y - PAD, width: zone.width + 2 * PAD, height: window.y + window.height + GAP + ICONS + PAD - (zone.y - PAD) };
   ctx.beginPath();
   ctx.roundRect(card.x, card.y, card.width, card.height, PAD);
-  ctx.roundRect(window.x, window.y, window.width, window.height, 30);
+  ctx.roundRect(window.x, window.y, window.width, window.height, radius);
   ctx.fillStyle = colours.card;
   ctx.fill('evenodd');
   ctx.beginPath();
@@ -238,7 +244,7 @@ const tickerAt = (t: number, fps: number): number => Math.round(Math.round(t * f
 
 function drawNews(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, height: number, moved: number): void {
   const window = windowOf(clip, part);
-  page(ctx, NEWS.page, window, 0, height);
+  page(ctx, NEWS.page, window, windowRadius(clip, part), height);
   // The banner: red, with a white dot and the words, and a LIVE tag.
   const banner = { x: zone.x, y: zone.y - NEWS_GAP - BANNER, width: zone.width, height: BANNER };
   ctx.beginPath();

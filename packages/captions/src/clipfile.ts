@@ -118,7 +118,7 @@ export interface ClipFile {
   words: ClipWord[];
   hook: { lines: string[]; highlight: number[] };
   parts: Part[];
-  layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect> } | undefined>;
+  layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect>; corners?: Record<string, number> } | undefined>;
   captions: { style: string; keywords: string[] };
   /** Only the emphasis and sticker effects are drawn here; the rest is the video's. */
   effects?: Effect[];

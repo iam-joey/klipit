@@ -14,10 +14,10 @@ function carded(template: RecipeTemplate, extra: Partial<NonNullable<ClipFile['r
     copy.recipe = { name: 'x', template, ...extra };
     if (template.kind === 'post') {
       for (const part of copy.parts) part.layout = 'post_card';
-      copy.layout_settings.post_card = { placement: { picture: area(98, 466, 884, 498) }, safe_zones: { title: area(98, 204, 884, 262), captions: area(60, 1130, 960, 300) } };
+      copy.layout_settings.post_card = { placement: { picture: area(98, 466, 884, 498) }, corners: { picture: 30 }, safe_zones: { title: area(98, 204, 884, 262), captions: area(60, 1130, 960, 300) } };
     } else if (template.kind === 'news') {
       for (const part of copy.parts) part.layout = 'news_card';
-      copy.layout_settings.news_card = { placement: { picture: area(54, 456, 972, 546) }, safe_zones: { title: area(54, 264, 972, 170), captions: area(60, 1110, 960, 300) } };
+      copy.layout_settings.news_card = { placement: { picture: area(54, 456, 972, 546) }, corners: { picture: 0 }, safe_zones: { title: area(54, 264, 972, 170), captions: area(60, 1110, 960, 300) } };
     }
   });
 }
@@ -61,6 +61,19 @@ test('a card is the whole frame but for a hole where the picture is; the caption
   // The captions are in the room under the card, and the title is not drawn a second time.
   assert.ok(caption.zone.y >= 1130);
   assert.ok(scene.shown.filter((one) => one.kind === 'title').every((one) => one.zone.y === 204), 'the only title is the card\'s own');
+});
+
+test('the window of a card is as round as the layout wrote it', () => {
+  const alphaAtCorner = (radius: number) => {
+    const clip = changed(carded(POST), (copy) => (copy.layout_settings.post_card!.corners = { picture: radius }));
+    const scene = createScene(clip, styles);
+    const { ctx } = canvas();
+    scene.draw(ctx, scene.shown.find((one) => one.kind === 'caption')!.start + 0.05);
+    return ctx.getImageData(98 + 4, 466 + 4, 1, 1).data[3]!;
+  };
+  // Square, the corner pixel is in the hole; rounder, it is on the page.
+  assert.equal(alphaAtCorner(0), 0);
+  assert.equal(alphaAtCorner(60), 255);
 });
 
 test('a card without a card layout is refused in plain words', () => {

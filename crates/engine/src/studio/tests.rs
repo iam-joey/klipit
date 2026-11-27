@@ -863,17 +863,39 @@ fn a_template_decides_its_frame_and_carries_the_persons_own_words() {
         choice.build("podcast")
     };
     let nothing = |_: &mut StyleChoice| {};
-    // A card shows the whole picture in its window (blur does not matter to it); another frame is refused, not quietly dropped.
+    // A card shows the whole picture in its window; another frame is refused, not quietly dropped.
     assert!(built("xlight", &|choice| {
         choice.set("frame", "solo");
     })
     .unwrap_err()
     .to_string()
     .contains("needs the Centred frame"));
-    let post = built("xlight", &|choice| {
+    // Its page covers all the rest of the frame, so padding round the picture and a background behind it are refused too, not accepted and hidden.
+    for card in ["xlight", "xdark", "news"] {
+        for pad in ["p", "r"] {
+            let said = built(card, &|choice| {
+                choice.set("pad", pad);
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(said.contains("page of its own") && said.contains("padding"), "{card} {pad}: {said}");
+        }
+        for background in ["blur", "color", "gradient", "image"] {
+            let said = built(card, &|choice| {
+                choice.set("bg", background);
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(said.contains("page of its own") && said.contains("background"), "{card} {background}: {said}");
+        }
+    }
+    // A sticker goes over the picture, which is drawn as usual: padding and a background go with it.
+    assert!(built("tiktok", &|choice| {
+        choice.set("pad", "r");
         choice.set("bg", "blur");
     })
-    .unwrap();
+    .is_ok());
+    let post = built("xlight", &nothing).unwrap();
     assert_eq!(post.layout.as_deref(), Some("post_card"));
     assert_eq!(
         post.preset.template,

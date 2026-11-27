@@ -131,8 +131,8 @@ test('the badge and logo kinds are drawn in the browser the same way (see compar
 test('on a post card or the news the badge rests on the lower edge of the picture window, clear of the icon row and the ticker', () => {
   const area = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
   const cards = {
-    post: ['post_card', { placement: { picture: area(98, 466, 884, 498) }, safe_zones: { title: area(98, 204, 884, 262), captions: area(60, 1130, 960, 300) } }],
-    news: ['news_card', { placement: { picture: area(54, 456, 972, 546) }, safe_zones: { title: area(54, 264, 972, 170), captions: area(60, 1110, 960, 300) } }],
+    post: ['post_card', { placement: { picture: area(98, 466, 884, 498) }, corners: { picture: 30 }, safe_zones: { title: area(98, 204, 884, 262), captions: area(60, 1130, 960, 300) } }],
+    news: ['news_card', { placement: { picture: area(54, 456, 972, 546) }, corners: { picture: 0 }, safe_zones: { title: area(54, 264, 972, 170), captions: area(60, 1110, 960, 300) } }],
   } as const;
   for (const [kind, [layout, settings]] of Object.entries(cards)) {
     const clip = changed(fixture('podcast'), (c) => {

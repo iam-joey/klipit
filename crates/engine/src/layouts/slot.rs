@@ -263,6 +263,12 @@ pub trait Layout: Sync {
         &Shape::ALL
     }
 
+    /// How round the corners of the window are, for a layout that is a card: the page it draws leaves the picture showing through a window of this radius,
+    /// and the clip file says so (`corners`, as for any piece) for whatever else draws the picture.
+    fn window_radius(&self) -> Option<u32> {
+        None
+    }
+
     /// Whether a person may pick it as a layout: a card layout (`kinds::cards`) comes with its template instead.
     fn listed(&self) -> bool {
         true

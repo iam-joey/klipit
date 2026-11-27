@@ -1151,8 +1151,13 @@ fn sticker_zone(faces: &[Area], zones: &settings::Zones) -> Option<Area> {
     })
 }
 
-/// How round the corners of each piece of a stretch are: those of a card for each picture when the clip's padding is rounded, and a circle for a window.
+/// How round the corners of each piece of a stretch are: those of a card for each picture when the clip's padding is rounded, a circle for a window, and
+/// a card layout's own window.
 fn corners_of(stretch: &Stretch, look: &Look, shapes: &settings::Shapes) -> BTreeMap<&'static str, u32> {
+    // A card has a page of its own with a window of its own roundness; the style's padding and rounded corners are not for it.
+    if let Some(radius) = stretch.layout.window_radius() {
+        return BTreeMap::from([("picture", radius)]);
+    }
     stretch
         .fit
         .placement
@@ -1321,6 +1326,19 @@ mod tests {
         // A clip file with none still reads, and the note is left out of the file when there is none.
         clip.planned_for = None;
         assert!(!serde_json::to_string(&clip).unwrap().contains("planned_for"));
+    }
+
+    #[test]
+    fn a_card_layout_writes_the_roundness_of_its_own_window_whatever_the_padding() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        for (layout, radius) in [("post_card", 30), ("news_card", 0)] {
+            let mut asked = inputs(&scan, &settings, "podcast");
+            asked.layout = Some(layout);
+            for style in [json!({"bg": null}), json!({"pad": "rounded"})] {
+                let made = plan(&styled(style), &asked);
+                assert_eq!(made.layout_settings[layout]["corners"], json!({"picture": radius}), "{layout}");
+            }
+        }
     }
 
     #[test]

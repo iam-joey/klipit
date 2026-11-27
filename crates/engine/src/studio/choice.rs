@@ -5,7 +5,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, Mapping, Status};
-use crate::clips::{is_colour, one_line_within, Background as Behind, Shape, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+use crate::clips::{is_colour, one_line_within, Background as Behind, Pad, Shape, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 use crate::layouts::slot;
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
@@ -347,6 +347,13 @@ impl StyleChoice {
         // The captions of a card are on its page under the picture, and a frame with several pictures has them under the pictures: "over" and "middle" would be dropped.
         if self.cap_pos != BELOW && card {
             return conflict("capPos", "A post card or news card keeps its captions under the picture.", "Pick Below for the captions, or no card.");
+        }
+        // A card is on a page of its own that covers the frame but for the picture's window: padding round the picture and a background behind it would not show.
+        if card && mappings.iter().any(|mapping| mapping.pad.is_some_and(|pad| pad != Pad::None)) {
+            return conflict("pad", "A post card or news card has a page of its own, so padding round the picture would not show.", "Pick Edge to edge for the video card, or no card.");
+        }
+        if card && mappings.iter().any(|mapping| mapping.background.is_some_and(|background| background != Background::Black)) {
+            return conflict("bg", "A post card or news card has a page of its own, so a background behind the picture would not show.", "Pick Black for the background, or no card.");
         }
         if self.cap_pos != BELOW && SEVERAL.contains(&self.frame.as_str()) {
             return conflict("capPos", "Split, Picture in picture and Trio keep the captions under the pictures.", "Pick Below for the captions, or another frame.");

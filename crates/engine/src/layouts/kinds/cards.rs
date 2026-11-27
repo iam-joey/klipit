@@ -34,6 +34,8 @@ const BANNER: f64 = 84.0;
 const NEWS_GAP: f64 = 22.0;
 const HEADLINE: f64 = 170.0;
 const TICKER: f64 = 66.0;
+/// How round the window of a post card is (`news_card`'s is square). The captions program draws the page with this hole, from the clip file.
+const POST_WINDOW_RADIUS: u32 = 30;
 /// The tallest a window is: a picture taller than wide gets a narrower window, not a taller one.
 const WINDOW_TALLEST: f64 = 600.0;
 
@@ -80,6 +82,10 @@ impl Layout for PostCard {
         &[Shape::Tall]
     }
 
+    fn window_radius(&self) -> Option<u32> {
+        Some(POST_WINDOW_RADIUS)
+    }
+
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
         made_for(self, &view.settings.zones)?;
         let (picture, w, h) = window(view, WIDE - 2.0 * PAD);
@@ -116,6 +122,10 @@ impl Layout for NewsCard {
 
     fn shapes(&self) -> &'static [Shape] {
         &[Shape::Tall]
+    }
+
+    fn window_radius(&self) -> Option<u32> {
+        Some(0)
     }
 
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
