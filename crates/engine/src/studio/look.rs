@@ -206,6 +206,21 @@ fn is_usual(shape: Shape, pad: Pad) -> bool {
     (shape, pad) == (Shape::Tall, Pad::None)
 }
 
+/// Where the picture of a clip is and whether the window can play it, without the planning: what `look` says of its picture, a moment sooner, so that the window can
+/// start the small copy at once for a picture it cannot play.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PictureFound {
+    pub picture: Option<Picture>,
+    pub picture_missing: Option<String>,
+}
+
+pub fn picture_for_video(key: &str, clip: &str) -> Result<PictureFound> {
+    let folder = crate::results::folder_of(key);
+    let manifest = intake::open(&folder)?;
+    let (picture, picture_missing) = picture_of(&folder, &manifest, &clips::load(&one_clip(&folder, clip)?)?);
+    Ok(PictureFound { picture, picture_missing })
+}
+
 /// The same for a clip of a video of the library, by the video's key and the clip's id (or the start of it).
 pub fn look_for_video(key: &str, clip: &str, kind: &str) -> Result<Look> {
     let folder = crate::results::folder_of(key);

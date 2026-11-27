@@ -11,8 +11,9 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
 });
 
-async function openStudio() {
+async function openStudio(prepare: (bridge: ReturnType<typeof createMockBridge>) => void = () => {}, waitForScreen = true) {
   const bridge = createMockBridge("cards", { fast: true, freeze: true });
+  prepare(bridge);
   const user = userEvent.setup();
   render(
     <BridgeProvider bridge={bridge}>
@@ -22,7 +23,7 @@ async function openStudio() {
   const buttons = await screen.findAllByRole("button", { name: /^Change the style of/ });
   await user.click(buttons[1]!);
   await screen.findByRole("heading", { name: "Style Studio" });
-  await screen.findByRole("group", { name: "Frame" });
+  if (waitForScreen) await screen.findByRole("group", { name: "Frame" });
   return { bridge, user };
 }
 
@@ -45,6 +46,39 @@ describe("Style Studio", () => {
     // With no card, they can be picked again.
     await user.click(option("Card", /No card/));
     expect((option("Size", /Square/) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("brings what a card needs with it even when what is switched off has not been answered yet", async () => {
+    // The answer for the usual choice never comes: a pick in the first moments still brings the frame, size and captions' place.
+    const { user } = await openStudio((bridge) => void vi.spyOn(bridge, "styleBlocked").mockReturnValue(new Promise(() => {})));
+    await user.click(option("Frame", "Solo"));
+    await user.click(option("Size", /Square/));
+    await user.click(option("Position", /Over the picture/));
+    await user.click(option("Card", /Post card, light/));
+    expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("true");
+    expect(option("Size", /9:16/).getAttribute("aria-pressed")).toBe("true");
+    expect(option("Position", /Below the picture/).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("starts the small copy of a picture the window cannot play before the clip's look is back", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let copy: ReturnType<typeof vi.spyOn> | undefined;
+    await openStudio((bridge) => {
+      const real = bridge.studioLook.bind(bridge);
+      vi.spyOn(bridge, "studioPicture").mockResolvedValue({ picture: { file: "/elsewhere/talk.mkv", source_start: 0, playable: false }, picture_missing: null });
+      vi.spyOn(bridge, "studioLook").mockImplementation(async (key, clip) => {
+        await held;
+        return real(key, clip);
+      });
+      copy = vi.spyOn(bridge, "studioPreviewCopy");
+    }, false);
+    await waitFor(() => expect(copy).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("group", { name: "Frame" })).toBeNull();
+    release();
+    await screen.findByRole("group", { name: "Frame" });
+    // The look comes back (its picture here is one the window plays), and the copy is not asked for again.
+    expect(copy).toHaveBeenCalledTimes(1);
   });
 
   it("is opened from a clip's Style button, on that clip", async () => {

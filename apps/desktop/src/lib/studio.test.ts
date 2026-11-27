@@ -95,8 +95,8 @@ describe("cards and stickers", () => {
     expect(previewClip(planned, catalog, choiceWith({ template: "xlight", frame: "pip" }), openings).plan).toBe(cardPlan);
   });
 
-  it("bring what they need of the rest of the choice, as the engine says with the options it switches off", async () => {
-    const { picks } = await createMockBridge("cards", { fast: true, freeze: true }).styleBlocked(choiceWith({}));
+  it("bring what they need of the rest of the choice, as the engine says with the list", async () => {
+    const { picks } = await createMockBridge("cards", { fast: true, freeze: true }).styleCatalog();
     expect(pickedWith(picks, "template", "xdark")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
     expect(pickedWith(picks, "template", "news")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
     for (const sticker of ["tiktok", "poll", "comment"]) expect(pickedWith(picks, "template", sticker)).toEqual({ frame: "solo" });

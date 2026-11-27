@@ -133,15 +133,6 @@ named_fields! {
     typed { handle, logo, sub_line, bg_colour, bg_from, bg_to, bg_image, name, poll_question, poll_a, poll_b, comment_text }
 }
 
-/// What the window needs to know about the choice as it is now (see [`StyleChoice::blocking`]).
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Blocking {
-    /// The options it switches off, and why.
-    pub blocked: Vec<Blocked>,
-    /// What picking each ready option brings along, so that a pick is instant: the window sets these with the option.
-    pub picks: Vec<Pick>,
-}
-
 /// What picking an option sets besides the option itself (see [`StyleChoice::with_pick`]): the other groups it needs a particular option of. Listed
 /// only for the options that need something.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -407,13 +398,9 @@ impl StyleChoice {
         next
     }
 
-    /// What the window asks about the choice each time it changes: the options that cannot be picked now, and what picking each option brings along.
-    pub fn blocking(&self, kind: &str) -> Blocking {
-        Blocking { blocked: self.blocked(kind), picks: Self::picks(kind) }
-    }
-
     /// What picking each ready option of `kind` sets besides the option: the same for every choice, since a pick sets what the option needs and nothing else.
-    fn picks(kind: &str) -> Vec<Pick> {
+    /// The window is given it with the list, so that a pick needs no round trip and none is made before the answer is there.
+    pub fn picks(kind: &str) -> Vec<Pick> {
         let catalog = catalog();
         let blank = Self::blank();
         catalog

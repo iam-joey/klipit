@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
-import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleBlocking, StyleCatalog, StyleChoice, StyleGroup } from "../bridge/types";
+import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleBlocked, StyleCatalog, StyleChoice, StyleGroup } from "../bridge/types";
 import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { toProblem } from "../lib/problem";
@@ -81,8 +81,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const [problem, setProblem] = useState<Problem | null>(null);
   const [lookProblem, setLookProblem] = useState<Problem | null>(null);
   const { mine, setMine, stop: stopMine } = useMyStyle(setProblem);
-  /** The options that do not go with the choice now (a card with another frame...) and what picking each brings along, asked of the engine each time the picks of the groups change. */
-  const [blocking, setBlocking] = useState<StyleBlocking>({ blocked: [], picks: [] });
+  /** The options that do not go with the choice now (a card with another frame...), asked of the engine each time the picks of the groups change. */
+  const [blocked, setBlocked] = useState<StyleBlocked[]>([]);
   const [saidSaved, setSaidSaved] = useState(false);
   const [busy, setBusy] = useState<"clip" | "all" | "mine" | null>(null);
   const [tab, setTab] = useState("styles");
@@ -115,15 +115,18 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
 
   // The clip's own data. The first time, the choice is the clip's own look where it can be told, else the list's defaults; after that it is the person's.
   // The last clip stays on screen until this one is here. A picture the window cannot play (AV1, a video file outside Clipkit's folder) is played from a
-  // small copy, made the first time; when the last clip's was one, this one's is asked for now, not once its look is back.
+  // small copy, made the first time: the engine says at once (before the look is made) whether one is needed, and the copy is started then.
   useEffect(() => {
     if (!catalog) return;
     let current = true;
     setLookProblem(null);
     setLoading(true);
-    const before = onLook.current?.picture;
-    const early = before && !before.playable ? bridge.studioPreviewCopy(videoKey, clip) : null;
-    early?.catch(() => {});
+    // Where the picture is could not be told (it is told again with the look): no copy is started yet. A copy that fails is said when the look is here.
+    const early = bridge.studioPicture(videoKey, clip).then(
+      (found) => (found.picture && !found.picture.playable ? bridge.studioPreviewCopy(videoKey, clip) : null),
+      () => null,
+    );
+    early.catch(() => {});
     bridge.studioLook(videoKey, clip).then(
       (loaded) => {
         if (!current) return;
@@ -141,7 +144,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
           return;
         }
         setCopy("making");
-        (early ?? bridge.studioPreviewCopy(videoKey, clip)).then(
+        void early.then((made) => made ?? bridge.studioPreviewCopy(videoKey, clip)).then(
           (made) => current && setCopy(made),
           () => current && setCopy("failed"),
         );
@@ -175,8 +178,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     if (!groupKey || !fullRef.current) return;
     let current = true;
     bridge.styleBlocked(fullRef.current).then(
-      (found) => current && setBlocking(found),
-      () => current && setBlocking({ blocked: [], picks: [] }),
+      (found) => current && setBlocked(found),
+      () => current && setBlocked([]),
     );
     return () => {
       current = false;
@@ -225,7 +228,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     if (played) preview.current?.playFrom(moveStart(played.group, previewClip(look, catalog, next, OPENINGS).clip));
   });
   // An option brings what it needs of the rest with it (a card, the frame and size it is made for), so that it can be picked from the usual choice.
-  const pick = useLatestCallback((group: StyleGroup, option: string) => change({ [group.id]: option, ...pickedWith(blocking.picks, group.id, option) }, group.play ? { group: group.id } : undefined));
+  const pick = useLatestCallback((group: StyleGroup, option: string) => change({ [group.id]: option, ...pickedWith(catalog?.picks ?? [], group.id, option) }, group.play ? { group: group.id } : undefined));
   const type = useLatestCallback((patch: Partial<StyleChoice>) => change(patch, undefined, true));
   const pickImage = useLatestCallback(async (key: TypedInput["key"]) => {
     try {
@@ -339,7 +342,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                   </h2>
                   <p className="muted">{section.sub}</p>
                   {section.groups.map((group) => (
-                    <OptionGroup key={group.id} group={group} choice={groupPicks!} labelled={section.groups.length > 1 && group.label !== section.title} blocked={blocking.blocked} onPick={pick} extra={extras.get(group.id)} />
+                    <OptionGroup key={group.id} group={group} choice={groupPicks!} labelled={section.groups.length > 1 && group.label !== section.title} blocked={blocked} onPick={pick} extra={extras.get(group.id)} />
                   ))}
                   <MusicNumbers section={section} choice={full} onChange={(next) => setMusic(musicOf(next))} seconds={seconds} />
                 </section>

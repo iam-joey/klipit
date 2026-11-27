@@ -17,7 +17,7 @@ use clipkit_engine::results::{self, Results};
 use clipkit_engine::runner::{FindOptions, JobView, Request, Runner};
 use clipkit_engine::settings::{self, Settings};
 use clipkit_engine::storage::{self, Freed, Usage};
-use clipkit_engine::studio::{self, Catalog, StyleChoice};
+use clipkit_engine::studio::{self, StyleChoice};
 use clipkit_engine::setup::{self, ApiPreset, LocalModel, Thinking};
 use clipkit_engine::speech::models;
 use clipkit_engine::speech::sources::{self, Source};
@@ -297,15 +297,14 @@ pub fn choices() -> results::Choices {
 
 /// The Style Studio list: sections, groups and options with their status, reference reels and ready-made styles. The same file the engine reads.
 #[tauri::command]
-pub fn style_catalog() -> Catalog {
-    studio::catalog().clone()
+pub fn style_catalog() -> studio::Served<'static> {
+    studio::served("podcast")
 }
 
 /// The options that cannot be picked with what is chosen now (a card with another frame...), each with why in plain words: the window switches them off.
-/// With them, what picking each option brings along (a card goes with the Centred frame...), so that a pick is instant.
 #[tauri::command]
-pub fn style_blocked(choice: StyleChoice, kind: String) -> studio::Blocking {
-    choice.blocking(&kind)
+pub fn style_blocked(choice: StyleChoice, kind: String) -> Vec<studio::Blocked> {
+    choice.blocked(&kind)
 }
 
 /// A clip of a video as the Style Studio screen draws it: the clip file, where its picture is, and how each layout of the list would place it.
@@ -313,6 +312,13 @@ pub fn style_blocked(choice: StyleChoice, kind: String) -> studio::Blocking {
 #[tauri::command]
 pub async fn studio_look(key: String, clip: String) -> Reply<studio::Look> {
     blocking(move || studio::look_for_video(&key, &clip, "podcast").map_err(problem)).await
+}
+
+/// Where a clip's picture is and whether the window can play it: what `studio_look` says of the picture, but at once, so that the copy of a picture the window
+/// cannot play is started at the same time as the look is made.
+#[tauri::command]
+pub async fn studio_picture(key: String, clip: String) -> Reply<studio::PictureFound> {
+    blocking(move || studio::picture_for_video(&key, &clip).map_err(problem)).await
 }
 
 /// A small copy of a clip's picture that the window can play, made now when it is not there (a few seconds): for a clip whose `studio_look` picture is not

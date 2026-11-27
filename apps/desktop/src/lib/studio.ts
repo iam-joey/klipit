@@ -98,7 +98,8 @@ export function styleOfChoice(catalog: StyleCatalog, choice: StyleChoice, styles
 
 /**
  * What picking an option sets besides the option, which the engine would otherwise refuse (a card goes with the Centred frame, the tall size and captions
- * below...). The engine works it out (`StyleChoice::with_pick`) and says it with the options it switches off (`styleBlocked`), so that a pick is instant.
+ * below...). The engine works it out (`StyleChoice::with_pick`) and serves it with the list (`StyleCatalog.picks`), so that a pick is instant and there is no
+ * moment after the screen opens in which it is not known.
  */
 export function pickedWith(picks: StylePick[], group: string, option: string): Partial<StyleChoice> {
   return picks.find((pick) => pick.group === group && pick.option === option)?.set ?? {};

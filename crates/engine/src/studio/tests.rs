@@ -1167,7 +1167,7 @@ const SERVED: &str = "../../apps/desktop/src/bridge/servedCatalog.json";
 
 #[test]
 fn the_list_the_window_is_served_is_the_file_the_mock_engine_reads() {
-    let served = serde_json::to_string_pretty(catalog()).unwrap() + "\n";
+    let served = serde_json::to_string_pretty(&served("podcast")).unwrap() + "\n";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SERVED);
     if std::env::var_os("UPDATE_FIXTURES").is_some() {
         std::fs::write(&path, &served).unwrap();
@@ -1176,10 +1176,9 @@ fn the_list_the_window_is_served_is_the_file_the_mock_engine_reads() {
 }
 
 #[test]
-fn the_window_is_told_what_picking_each_option_brings_along_with_the_options_that_are_switched_off() {
-    let blocking = StyleChoice::default().blocking("podcast");
-    assert_eq!(blocking.blocked, StyleChoice::default().blocked("podcast"));
-    let set = |group: &str, option: &str| blocking.picks.iter().find(|pick| pick.group == group && pick.option == option).map(|pick| pick.set.clone());
+fn the_window_is_told_what_picking_each_option_brings_along_with_the_list() {
+    let picks = served("podcast").picks;
+    let set = |group: &str, option: &str| picks.iter().find(|pick| pick.group == group && pick.option == option).map(|pick| pick.set.clone());
     let card = BTreeMap::from([("frame".to_string(), "centered".to_string()), ("size".to_string(), "9:16".to_string()), ("capPos".to_string(), "below".to_string())]);
     assert_eq!(set("template", "xlight"), Some(card.clone()));
     assert_eq!(set("template", "news"), Some(card));
@@ -1190,7 +1189,7 @@ fn the_window_is_told_what_picking_each_option_brings_along_with_the_options_tha
     // Only the options that need something are listed, and what they set is what `with_pick` does to any choice.
     assert_eq!(set("template", "none"), None);
     assert_eq!(set("frame", "solo"), None);
-    for pick in &blocking.picks {
+    for pick in &picks {
         let picked = choice_with(&pick.group, &pick.option);
         for (group, option) in &pick.set {
             assert_eq!(picked.get(group), Some(option.as_str()), "{}:{}", pick.group, pick.option);

@@ -5,9 +5,9 @@
 import served from "./servedCatalog.json";
 import { toProblem } from "../lib/problem";
 import { mockStudioLook } from "./mockStudioLook";
-import type { Bridge, StudioLook, StyleBlocked, StyleBlocking, StyleCatalog, StyleChoice, StyleGroupId, StylePick } from "./types";
+import type { Bridge, StudioLook, StyleBlocked, StyleCatalog, StyleChoice, StyleGroupId, StylePick } from "./types";
 
-type Methods = Pick<Bridge, "styleCatalog" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook" | "studioPreviewCopy" | "styleBlocked">;
+type Methods = Pick<Bridge, "styleCatalog" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook" | "studioPicture" | "studioPreviewCopy" | "styleBlocked">;
 
 /** The list as the engine serves it. */
 export function studioCatalog(): StyleCatalog {
@@ -53,15 +53,9 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
     if (choice.ending === "logo" && (choice.size !== "9:16" || several.includes(choice.frame)) && choice.headline !== "off") return { message: "The headline sits where the logo goes on this frame.", fix: "Turn the headline off, or pick 9:16 and another frame, or another ending." };
     return null;
   };
-  /** What picking an option sets besides the option (`StyleChoice::with_pick`). */
-  const needs = (group: string, option: string): StylePick["set"] => {
-    const kind = group === "template" ? templateKind(option) : undefined;
-    if (kind === "post" || kind === "news") return { frame: "centered", size: "9:16", capPos: "below" };
-    if (kind) return { frame: "solo" };
-    return group === "frame" && several.includes(option) ? { capPos: "below" } : {};
-  };
+  /** What picking an option sets besides the option: the engine's own list (`StyleChoice::picks`, served with the catalog). */
+  const needs = (group: string, option: string): StylePick["set"] => catalog.picks.find((pick) => pick.group === group && pick.option === option)?.set ?? {};
   const picked = (choice: StyleChoice, group: string, option: string): StyleChoice => ({ ...choice, [group]: option, ...needs(group, option) }) as StyleChoice;
-  const picks: StylePick[] = groups.flatMap((group) => group.options.filter((o) => o.status === "ready").map((o) => ({ group: group.id, option: o.id, set: needs(group.id, o.id) }))).filter((pick) => Object.keys(pick.set).length > 0);
   const blocked = (choice: StyleChoice): StyleBlocked[] =>
     conflict(choice)
       ? []
@@ -72,9 +66,11 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
           }),
         );
 
+  const lookOf = async (clip: string): Promise<StudioLook> => (lookFile ? ((await (await fetch(lookFile)).json()) as StudioLook) : mockStudioLook(clip, "Why tiny changes transform how you speak"));
+
   return {
     styleCatalog: async () => catalog,
-    styleBlocked: async (choice): Promise<StyleBlocking> => ({ blocked: blocked(choice), picks }),
+    styleBlocked: async (choice) => blocked(choice),
     async applyStyle(key, clip, choice) {
       check(choice);
       return restyle(key, { studio: choice, clip });
@@ -83,9 +79,13 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
       check(choice);
       return restyle(key, { studio: choice });
     },
-    studioLook: async (_key, clip) => (lookFile ? ((await (await fetch(lookFile)).json()) as StudioLook) : mockStudioLook(clip, "Why tiny changes transform how you speak")),
+    studioLook: async (_key, clip) => lookOf(clip),
+    studioPicture: async (_key, clip) => {
+      const { picture, picture_missing } = await lookOf(clip);
+      return { picture, picture_missing };
+    },
     studioPreviewCopy: async (_key, clip) => {
-      const look = lookFile ? ((await (await fetch(lookFile)).json()) as StudioLook) : mockStudioLook(clip, "Why tiny changes transform how you speak");
+      const look = await lookOf(clip);
       if (!look.picture) throw toProblem({ code: "bad_file", message: "This video's picture is not on this Mac right now.", fix: null, subject: null, detail: null });
       return { ...look.picture, playable: true };
     },

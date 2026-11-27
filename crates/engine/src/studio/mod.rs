@@ -32,12 +32,24 @@ pub use catalog::{
     catalog, Background, Catalog, EndCard, Group, Kind, Mapping, NumberSpec, Opt,
     Section, Status, Style,
 };
-pub use choice::{Blocked, Blocking, Built, Pick, StyleChoice};
-pub use look::{look_for_video, preview_copy_for_video, Look, Picture, Planned};
+pub use choice::{Blocked, Built, Pick, StyleChoice};
+pub use look::{look_for_video, picture_for_video, preview_copy_for_video, Look, Picture, PictureFound, Planned};
 
 use crate::clips::{self, ClipFile, Opening};
 use crate::paths;
 use crate::recipes::{self, Customise};
+
+/// The list as the window is given it: the list itself, and what picking each ready option of `kind` brings along (a card goes with the Centred frame...).
+#[derive(Debug, serde::Serialize)]
+pub struct Served<'a> {
+    #[serde(flatten)]
+    catalog: &'a Catalog,
+    picks: Vec<Pick>,
+}
+
+pub fn served(kind: &str) -> Served<'static> {
+    Served { catalog: catalog(), picks: StyleChoice::picks(kind) }
+}
 
 /// The saved style, in the Clipkit home folder.
 const MY_STYLE_FILE: &str = "my-style.json";

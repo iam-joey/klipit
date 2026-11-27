@@ -1191,5 +1191,76 @@
       "a": "Yes",
       "b": "No way"
     }
-  }
+  },
+  "picks": [
+    {
+      "group": "frame",
+      "option": "split",
+      "set": {
+        "capPos": "below"
+      }
+    },
+    {
+      "group": "frame",
+      "option": "pip",
+      "set": {
+        "capPos": "below"
+      }
+    },
+    {
+      "group": "frame",
+      "option": "trio",
+      "set": {
+        "capPos": "below"
+      }
+    },
+    {
+      "group": "template",
+      "option": "xlight",
+      "set": {
+        "capPos": "below",
+        "frame": "centered",
+        "size": "9:16"
+      }
+    },
+    {
+      "group": "template",
+      "option": "xdark",
+      "set": {
+        "capPos": "below",
+        "frame": "centered",
+        "size": "9:16"
+      }
+    },
+    {
+      "group": "template",
+      "option": "tiktok",
+      "set": {
+        "frame": "solo"
+      }
+    },
+    {
+      "group": "template",
+      "option": "news",
+      "set": {
+        "capPos": "below",
+        "frame": "centered",
+        "size": "9:16"
+      }
+    },
+    {
+      "group": "template",
+      "option": "poll",
+      "set": {
+        "frame": "solo"
+      }
+    },
+    {
+      "group": "template",
+      "option": "comment",
+      "set": {
+        "frame": "solo"
+      }
+    }
+  ]
 }

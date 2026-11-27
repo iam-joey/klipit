@@ -743,6 +743,8 @@ export interface StyleCatalog {
   styles: ReadyMadeStyle[];
   /** What the engine takes of the words a person types; the window reads its limits and a poll's usual words from here. */
   limits: StyleLimits;
+  /** What picking each ready option brings along (a card goes with the Centred frame...): the same for every choice, so it comes with the list and a pick needs no round trip. */
+  picks: StylePick[];
 }
 
 /** The longest of each typed text (letters) and what a poll says when nothing is typed (`Catalog.limits`). */
@@ -810,12 +812,6 @@ export interface StylePick {
   group: string;
   option: string;
   set: Partial<Record<StyleGroupId, string>>;
-}
-
-/** What `styleBlocked` says about a choice: the options it switches off, and what picking each option brings along, so that a pick needs no round trip. */
-export interface StyleBlocking {
-  blocked: StyleBlocked[];
-  picks: StylePick[];
 }
 
 export interface StudioLook {
@@ -991,7 +987,7 @@ export interface Bridge {
   /** The Style Studio list: sections, groups and options with their status and reference reels, and the ready-made styles. */
   styleCatalog(): Promise<StyleCatalog>;
   /** The options that cannot be picked with what `choice` has (a card with another frame, a card at 1:1), with why in plain words: the window switches them off. And what picking each option brings along. */
-  styleBlocked(choice: StyleChoice, kind?: StyleKind): Promise<StyleBlocking>;
+  styleBlocked(choice: StyleChoice, kind?: StyleKind): Promise<StyleBlocked[]>;
   /** Makes one clip again with a style choice (a restyle job of that clip; the model is not asked). Rejects with a Problem in plain words (an option not built yet, a missing handle) before anything changes. */
   applyStyle(key: string, clip: string, choice: StyleChoice): Promise<JobView>;
   /** Makes every clip of a video again with a style choice. */
@@ -1004,6 +1000,8 @@ export interface Bridge {
   clearMyStyle(): Promise<void>;
   /** A clip as the Style Studio screen draws it (see `StudioLook`). Takes a moment: it reads the clip's saved scan and cuts no picture. */
   studioLook(key: string, clip: string): Promise<StudioLook>;
+  /** Where the clip's picture is and whether the window can play it: what `studioLook` says of its picture, without waiting for the planning, so that the copy for a picture that is not `playable` can be started at once. */
+  studioPicture(key: string, clip: string): Promise<Pick<StudioLook, "picture" | "picture_missing">>;
   /** A small copy of the clip's picture that the window can play, for a picture that is not `playable` (a few seconds the first time; kept after). */
   studioPreviewCopy(key: string, clip: string): Promise<StudioPicture>;
   /** Makes the next batch of lower-scored clips. */
