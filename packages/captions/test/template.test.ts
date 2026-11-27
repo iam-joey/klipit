@@ -111,7 +111,8 @@ test('the news ticker is drawn apart: the card is the same picture at every fram
   assert.ok(news.changes().length < news.duration, `${news.changes().length} pictures for ${news.duration} seconds`);
   const ticker = news.ticker!;
   const { surface, ctx } = canvas();
-  const { width, period } = ticker.measure(ctx);
+  const size = ticker.measure(ctx);
+  const { width, period } = size;
   assert.ok(period > 100 && width >= period + 1080, `${width} wide for a text that repeats after ${period}`);
   // Whole pixels, the same step each frame, and round to the start when the text has gone by once.
   const at = (frame: number) => ticker.offset(frame / 30, period);
@@ -130,7 +131,7 @@ test('the news ticker is drawn apart: the card is the same picture at every fram
   // The strip is the red bar with the title in white along it.
   const strip = createCanvas(width, ticker.height);
   const stripCtx = strip.getContext('2d') as unknown as Canvas2D & { getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } };
-  ticker.draw(stripCtx);
+  ticker.draw(stripCtx, size);
   const pixels = stripCtx.getImageData(0, 0, width, ticker.height).data;
   assert.equal(pixels[3], 255);
   assert.deepEqual([...pixels.slice(0, 3)], hexOf(NEWS.red));

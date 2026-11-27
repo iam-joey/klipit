@@ -300,10 +300,12 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
             const size = bar.measure(sctx as never);
             across.width = Math.ceil(size.width * scale);
             across.height = Math.ceil(bar.height * scale);
+            // Its size (in the frame's 1080-wide units) is set here and nowhere else.
             across.style.width = `${size.width}px`;
             across.style.height = `${bar.height}px`;
+            box.style.height = `${bar.height}px`;
             sctx.setTransform(scale, 0, 0, scale, 0, 0);
-            bar.draw(sctx as never);
+            bar.draw(sctx as never, size);
             Object.assign(strip, { scene: current, width: widthPx, period: size.period });
           }
         }

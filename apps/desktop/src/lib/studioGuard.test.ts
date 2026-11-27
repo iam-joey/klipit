@@ -12,7 +12,7 @@ import { backgroundOf, previewClip, type Opening } from "./studio";
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
 /** What the engine wrote for each choice, and the clip it wrote it on. */
-const { clip, cases } = guard as unknown as { clip: StudioLook["clip"]; cases: { name: string; choice: StyleChoice; recipe: unknown; effects: unknown[]; captions_style: string }[] };
+const { clip, cases } = guard as unknown as { clip: StudioLook["clip"]; cases: { name: string; choice: StyleChoice; recipe: unknown; effects: unknown[]; captions_style: string; captions_on_picture: boolean }[] };
 const look = { clip, picture: null, picture_missing: null, plans: {}, unplanned: {}, shaped: {} } as unknown as StudioLook;
 /**
  * As a clip file is written: a field that is not there and one that is `undefined` are the same. And two things the engine writes that the window does not, and
@@ -30,7 +30,10 @@ const rounded = (value: unknown) => JSON.parse(JSON.stringify(value), (_key, fou
 
 describe("the preview's clip and the clip the engine writes", () => {
   it.each(cases.map((one) => [one.name, one] as const))("are the same for %s", (_name, expected) => {
-    const made = previewClip(look, catalog, expected.choice, openings).clip;
+    const preview = previewClip(look, catalog, expected.choice, openings);
+    const made = preview.clip;
+    // The solo frame fills the frame when the engine says the captions are not under the picture.
+    expect(preview.whole).toBe(expected.captions_on_picture);
     expect(written(made.recipe)).toEqual(written(expected.recipe));
     expect(rounded(made.effects)).toEqual(rounded(expected.effects));
     expect(made.captions.style).toBe(expected.captions_style);
@@ -47,5 +50,8 @@ describe("the preview's clip and the clip the engine writes", () => {
     expect(recipes.some((recipe) => recipe.emph === "zoom") && recipes.some((recipe) => recipe.emph === "shake")).toBe(true);
     expect(recipes.some((recipe) => recipe.title?.mode === "sub")).toBe(true);
     expect(cases.some((one) => one.effects.length > 0)).toBe(true);
+    // Captions off, over the picture and in its middle are all there, and so are captions under it.
+    expect(cases.filter((one) => one.captions_on_picture).length).toBeGreaterThanOrEqual(3);
+    expect(cases.some((one) => !one.captions_on_picture)).toBe(true);
   });
 });

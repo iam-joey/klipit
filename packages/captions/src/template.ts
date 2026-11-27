@@ -275,8 +275,8 @@ export interface Ticker {
   fps: number;
   /** How wide the strip is (the text repeated enough to cover the frame wherever the move has got to) and after how many pixels the text repeats; measured on a canvas, as it is drawn with the card's font. */
   measure(ctx: Canvas2D): { width: number; period: number };
-  /** Draws the strip, from the left edge of the canvas: the red bar and the text. */
-  draw(ctx: Canvas2D): void;
+  /** Draws the strip (as `measure` sized it), from the left edge of the canvas: the red bar and the text. */
+  draw(ctx: Canvas2D, size: { width: number; period: number }): void;
   /** How many pixels the strip has gone to the left at `t` (seconds of the clip), given its `period`. */
   offset(t: number, period: number): number;
 }
@@ -296,16 +296,16 @@ function tickerOf(clip: ClipFile, height: number, fps: number): Ticker {
       const period = measured(ctx);
       return { width: Math.ceil(period) + CANVAS.width, period };
     },
-    draw: (ctx) => {
-      const period = measured(ctx);
+    draw: (ctx, { width, period }) => {
+      ctx.font = fontOf(SANS, 34);
       ctx.fillStyle = NEWS.red;
       ctx.beginPath();
-      ctx.rect(0, 0, Math.ceil(period) + CANVAS.width, TICKER);
+      ctx.rect(0, 0, width, TICKER);
       ctx.fill();
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = WHITE;
-      for (let x = 0; x < period + CANVAS.width; x += period) ctx.fillText(text, x, TICKER / 2 + 2);
+      for (let x = 0; x < width; x += period) ctx.fillText(text, x, TICKER / 2 + 2);
     },
     offset: (t, period) => tickerAt(t, fps) % period,
   };

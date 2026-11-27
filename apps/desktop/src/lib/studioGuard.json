@@ -1,6 +1,7 @@
 {
   "cases": [
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -58,6 +59,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -116,6 +118,7 @@
       }
     },
     {
+      "captions_on_picture": true,
       "captions_style": "speaker_colour",
       "choice": {
         "bg": "black",
@@ -175,6 +178,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -238,6 +242,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -298,6 +303,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -361,6 +367,7 @@
       }
     },
     {
+      "captions_on_picture": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -422,6 +429,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -482,6 +490,65 @@
       }
     },
     {
+      "captions_on_picture": true,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "middle",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "solo",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "the solo frame with the captions in the middle",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "middle"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -562,6 +629,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -623,6 +691,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -685,6 +754,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "gradient",
@@ -751,6 +821,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "color",
@@ -814,6 +885,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "image",
@@ -875,6 +947,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "box",
       "choice": {
         "bg": "blur",
@@ -943,6 +1016,7 @@
       }
     },
     {
+      "captions_on_picture": false,
       "captions_style": "bold",
       "choice": {
         "bg": "black",

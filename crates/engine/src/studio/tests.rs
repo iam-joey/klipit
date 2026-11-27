@@ -1246,6 +1246,7 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
         ("a poll with its own words", poll),
         ("a comment, the captions over the picture", comment),
         ("a hook box sticker", with(&[("template", "tiktok")])),
+        ("the solo frame with the captions in the middle", with(&[("frame", "solo"), ("capPos", "middle")])),
         ("a handle end card with the zoom punch", { let mut choice = handle_end; choice.set("emph", "zoom"); choice }),
         ("a second line and the follow badge", sub_line),
         ("the logo watermark", logo),
@@ -1278,6 +1279,7 @@ fn what_the_engine_writes_into_a_clip_for_a_choice_is_the_file_the_previews_own_
             "recipe": clip.recipe,
             "effects": clip.effects,
             "captions_style": clip.captions.style,
+            "captions_on_picture": clip.recipe.as_ref().is_some_and(|recipe| recipe.captions_on_picture()),
         }));
     }
     let written = serde_json::to_string_pretty(&json!({ "clip": base, "cases": cases })).unwrap().replace(&real_logo.display().to_string(), GUARD_LOGO) + "\n";

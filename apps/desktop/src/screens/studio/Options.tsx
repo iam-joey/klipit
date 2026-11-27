@@ -91,10 +91,8 @@ export function Typed({ inputs, choice, onChange, onPickImage }: { inputs: Typed
 }
 
 /** How a number of the music reads: loudness as how much quieter than the voice (the list gives it as dB under the voice, which says little to most people). */
-function spoken(spec: StyleNumber, value: number): string {
-  if (spec.id === "rise") return `${value} ${spec.unit}`;
-  return value === 0 ? "as loud as the voice" : `${Math.abs(value)} dB quieter than the voice`;
-}
+const quieter = (db: number): string => (db === 0 ? "as loud as the voice" : `${Math.abs(db)} dB quieter than the voice`);
+const spoken = (spec: StyleNumber, value: number): string => (spec.id === "rise" ? `${value} ${spec.unit}` : quieter(value));
 
 /** The music's numbers, with the volume line the song would follow. The preview has no song, so the line is what it shows of the music. */
 export function MusicNumbers({ section, choice, onChange, seconds }: { section: StyleSection; choice: StyleChoice; onChange: (next: StyleChoice) => void; seconds?: number }) {
@@ -147,7 +145,6 @@ function VolumeLine({ music, choice, specs, seconds }: { music: string; choice: 
       : music === "rise"
         ? `M0 ${y(volume)} L${from} ${y(volume)} ${climb}`
         : `M0 ${y(volume)} L${WIDTH} ${y(volume)}`;
-  const quieter = (db: number) => (db === 0 ? "as loud as the voice" : `${Math.abs(db)} dB quieter than the voice`);
   const words =
     music === "none"
       ? "No music: the voice alone."

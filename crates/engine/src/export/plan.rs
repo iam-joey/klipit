@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+use super::bound::looped_still;
 use super::effects;
 use super::reveal;
 use super::settings::Settings;
@@ -1010,24 +1011,18 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     if let Some((folder, list)) = captions {
         // The pictures are 1080 x 1920 unless they were drawn at the size asked for. For another size they are scaled with their colours
         // weighted by their opacity, so that the edge of a letter does not take on the black of the clear pixels around it.
-        let resize = if list.width.unwrap_or(WIDTH) == wanted.size.width() {
-            String::new()
-        } else {
-            format!("format=gbrap,premultiply=inplace=1,scale={}:{}:flags=lanczos,unpremultiply=inplace=1,", wanted.size.width(), wanted.size.frame_height(clip.shape()))
-        };
-        graph.push(format!("[1:v]fps={},{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
+        let drawn_at = list.width.unwrap_or(WIDTH);
+        let same_width = drawn_at == wanted.size.width();
+        let resize = if same_width { String::new() } else { weighted_scale(&format!("{}:{}", wanted.size.width(), wanted.size.frame_height(clip.shape()))) };
+        graph.push(format!("[{CAPTIONS_INPUT}:v]fps={},{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
         // The news ticker slides along under the captions, which are drawn with a hole where it goes.
         let under = if let Some(strip) = &list.ticker {
             let factor = f64::from(wanted.size.width()) / f64::from(WIDTH);
             let from = window.map_or(0, |window| window.from);
             // The strip is scaled by the same share as the pictures (not to the size of the frame, as they are).
-            let shrink = if list.width.unwrap_or(WIDTH) == wanted.size.width() {
-                String::new()
-            } else {
-                let share = f64::from(wanted.size.width()) / f64::from(list.width.unwrap_or(WIDTH));
-                format!("format=gbrap,premultiply=inplace=1,scale=trunc(iw*{share:.6}/2)*2:trunc(ih*{share:.6}/2)*2:flags=lanczos,unpremultiply=inplace=1,")
-            };
-            graph.push(format!("[2:v]{shrink}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[strip]", matrix(&picture.colour)));
+            let share = f64::from(wanted.size.width()) / f64::from(drawn_at);
+            let shrink = if same_width { String::new() } else { weighted_scale(&format!("trunc(iw*{share:.6}/2)*2:trunc(ih*{share:.6}/2)*2")) };
+            graph.push(format!("[{STRIP_INPUT}:v]{shrink}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[strip]", matrix(&picture.colour)));
             graph.push(format!("[base][strip]{}[ticked]", ticker_overlay(strip, fps, from, factor)));
             ticker_file = Some(folder.join(&strip.file));
             "ticked"
@@ -1078,23 +1073,14 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     }
     if let Some(strip) = &ticker_file {
         // A still, repeated for as long as the clip is.
-        args.extend(["-loop".into(), "1".into(), "-framerate".into(), fps_text.clone(), "-t".into(), format!("{:.3}", (last_frame - reading.base + 2) as f64 / fps + 1.0), "-i".into(), strip.display().to_string()]);
+        args.extend(looped_still(strip, &fps_text, fps, last_frame - reading.base + 2));
     }
     if let Some(sound) = wanted.sound {
         args.extend(["-i".into(), sound.display().to_string()]);
     }
     if let (Some(image), Some(tail)) = (&card_image, &tail) {
         // A still, repeated for as long as the card is on.
-        args.extend([
-            "-loop".into(),
-            "1".into(),
-            "-framerate".into(),
-            fps_text.clone(),
-            "-t".into(),
-            format!("{:.3}", tail.card_frames() as f64 / fps + 1.0),
-            "-i".into(),
-            image.display().to_string(),
-        ]);
+        args.extend(looped_still(image, &fps_text, fps, tail.card_frames()));
     }
     // The picture and the sound came from a download: they may open files, and nothing on the network.
     args = guard_inputs(&args);
@@ -1165,16 +1151,7 @@ fn card_job(
     graph.push("[voutc]null[vout]".into());
     let mut args = job_header();
     if let Some(image) = image {
-        args.extend([
-            "-loop".into(),
-            "1".into(),
-            "-framerate".into(),
-            canvas.fps_text.to_string(),
-            "-t".into(),
-            format!("{:.3}", tail.card_frames() as f64 / fps + 1.0),
-            "-i".into(),
-            image.display().to_string(),
-        ]);
+        args.extend(looped_still(image, canvas.fps_text, fps, tail.card_frames()));
     }
     args = guard_inputs(&args);
     args.extend(["-filter_complex".into(), graph.join(";")]);
@@ -1275,6 +1252,15 @@ fn ticker_overlay(strip: &TickerStrip, fps: f64, from: i64, factor: f64) -> Stri
         strip.period,
         (strip.y * factor).round()
     )
+}
+
+/// The inputs after the picture (0): the caption pictures, and the news ticker's strip when there is one.
+const CAPTIONS_INPUT: usize = 1;
+const STRIP_INPUT: usize = 2;
+
+/// The filters that scale a caption picture to `to` (a ffmpeg size), with the colours weighted by their opacity.
+fn weighted_scale(to: &str) -> String {
+    format!("format=gbrap,premultiply=inplace=1,scale={to}:flags=lanczos,unpremultiply=inplace=1,")
 }
 
 /// An ffconcat list that shows each caption picture for its time.
@@ -1990,6 +1976,49 @@ mod tests {
                 "{:?}",
                 plan.args
             );
+        }
+    }
+
+    #[test]
+    fn every_generated_source_and_every_repeated_still_of_a_plan_is_bounded() {
+        use super::super::bound::unbounded;
+        let pic = picture();
+        let mut staged = planned();
+        staged.parts[0].layout = BAND_ON_BLACK.into();
+        staged.parts[0].crop.clear();
+        staged.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
+        staged.layout_settings.entry(BAND_ON_BLACK.into()).or_default().insert("placement".into(), json!({"picture": {"x": 54, "y": 656, "width": 972, "height": 547}}));
+        staged.layout_settings.get_mut(BAND_ON_BLACK).unwrap().insert("corners".into(), json!({"picture": 48}));
+        staged.effects.push(crate::clips::Effect::new(crate::clips::EffectKind::ProgressBar, 9.88, 16.12));
+        let recipes = [
+            json!({"name": "x", "bg": {"kind": "colour", "colour": "#1f3a5f"}, "pad": "rounded", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}),
+            json!({"name": "x", "bg": {"kind": "gradient", "from": "#ff7a18", "to": "#af002d"}, "pad": "rounded", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1, "start_width": 0.4}}),
+            json!({"name": "x", "bg": {"kind": "colour", "colour": "#1f3a5f"}, "opening": {"kind": "scale_up", "seconds": 0.5, "start_height": 0.3, "start_width": 0.3}}),
+            json!({"name": "x", "bg": {"kind": "black"}, "ending": {"fade_out": 0.3, "card": {"seconds": 2.0, "text": "@me"}}}),
+        ];
+        let folder = crate::process::scratch("plan-bounded");
+        std::fs::write(folder.join("endcard.png"), b"x").unwrap();
+        std::fs::write(folder.join("0000.png"), b"x").unwrap();
+        std::fs::write(folder.join("ticker.png"), b"x").unwrap();
+        let strip = TickerStrip { file: "ticker.png".into(), y: 1524.0, height: 66.0, speed: 180.0, period: 1473.5, fps: 25.0 };
+        for (n, recipe) in recipes.iter().enumerate() {
+            let mut clip = staged.clone();
+            clip.recipe = Some(serde_json::from_value(recipe.clone()).unwrap());
+            for with_captions in [false, true] {
+                // The end card's words are a caption picture: it needs them drawn.
+                if n == 3 && !with_captions {
+                    continue;
+                }
+                let list = CaptionList { width: None, frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], endcard: Some("endcard.png".into()), ticker: Some(strip.clone()) };
+                let mut job = wanted(&clip, &pic, Mode::Final);
+                if with_captions {
+                    job.captions = Some((&folder, &list));
+                }
+                let plan = build(&job, &settings()).unwrap();
+                assert_eq!(unbounded(&plan.args), Vec::<String>::new(), "recipe {n}, captions {with_captions}: {}", graph_of(&plan));
+                // The progress bar's source is one of those checked.
+                assert!(graph_of(&plan).contains("[bar]"), "{}", graph_of(&plan));
+            }
         }
     }
 }

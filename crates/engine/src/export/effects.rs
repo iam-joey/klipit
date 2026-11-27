@@ -15,6 +15,7 @@
 //!
 //! Captions and stickers are not here: they are pictures drawn by the captions library, which reads the same effects.
 
+use super::bound::end_frames;
 use std::fmt::Write;
 
 use super::plan::{part_at, placement};
@@ -422,7 +423,7 @@ fn top_level_commas(chain: &str) -> Vec<String> {
     out.into_iter().filter(|part| !part.is_empty()).collect()
 }
 
-fn progress_bar(placed: &Placed, frame: Frame, fx: &Effects, matrix: &str) -> Bar {
+fn progress_bar(placed: &Placed, frame: Frame, fx: &Effects, matrix: &str, seconds: f64) -> Bar {
     let (w, h) = (frame.size.width(), frame.size.frame_height(frame.shape));
     let bar = (fx.bar.height * frame.scale() / 2.0).round().max(1.0) as u32 * 2;
     let colour = placed
@@ -442,8 +443,10 @@ fn progress_bar(placed: &Placed, frame: Frame, fx: &Effects, matrix: &str) -> Ba
             fx.bar.track
         ),
         source: format!(
-            "color=c=0x{colour}:s={w}x{bar}:r={:.6},format=rgb24,scale=out_color_matrix={matrix}:out_range=tv:flags=bicubic,format=yuv420p[bar]",
-            frame.fps
+            "color=c=0x{colour}:s={w}x{bar}:r={:.6},format=rgb24,scale=out_color_matrix={matrix}:out_range=tv:flags=bicubic,format=yuv420p,{}[bar]",
+            frame.fps,
+            // As long as the clip (a window of it is shorter), so that it ends with the picture and not before or never.
+            end_frames((seconds * frame.fps).ceil() as i64 + 1)
         ),
         overlay: format!(
             "overlay=x='-{w}+{w}*clip((t-{:.5})/{:.5},0,1)':y={y}:eof_action=pass:{enable}",
@@ -522,7 +525,7 @@ pub fn build(
         bar: placed
             .iter()
             .find(|p| p.effect.kind == EffectKind::ProgressBar)
-            .map(|p| progress_bar(p, frame, fx, matrix)),
+            .map(|p| progress_bar(p, frame, fx, matrix, clock.seconds)),
     }
 }
 

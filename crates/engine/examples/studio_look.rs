@@ -14,7 +14,7 @@ fn main() -> anyhow::Result<()> {
     if args.next().as_deref() == Some("copy") {
         let started = std::time::Instant::now();
         let made = clipkit_engine::studio::preview_copy_for_video(&key, &clip)?;
-        eprintln!("copy of {:?} (playable as it is: {}): {} in {:.1}s", look.picture.as_ref().map(|picture| &picture.file), look.picture.as_ref().is_some_and(|picture| picture.playable), made.file.display(), started.elapsed().as_secs_f64());
+        eprintln!("copy of {:?} (playable as it is: {}): {} in {:.1}s", look.found.picture.as_ref().map(|picture| &picture.file), look.found.picture.as_ref().is_some_and(|picture| picture.playable), made.file.display(), started.elapsed().as_secs_f64());
     }
     println!("{}", serde_json::to_string(&look)?);
     Ok(())

@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 
 use super::size::Size;
+use super::bound::end_frames;
 use super::stage::{backdrop, Frame};
 use crate::clips::{Background, Ease, EndCard, Opening, OpeningKind, Shape};
 
@@ -34,15 +35,14 @@ impl Canvas<'_> {
         self.size.frame_height(self.shape)
     }
 
+    /// A plain frame of `colour`, `frames` frames long.
+    fn plain(&self, colour: &str, frames: i64) -> String {
+        format!("color=c={colour}:s={}x{}:r={},format=yuv420p,setsar=1,{}", self.width(), self.height(), self.fps_text, end_frames(frames))
+    }
+
     /// A black frame, as many frames long as `seconds` (and at least one).
     fn black(&self, seconds: f64) -> String {
-        format!(
-            "color=c=black:s={}x{}:r={},format=yuv420p,setsar=1,trim=end_frame={}",
-            self.width(),
-            self.height(),
-            self.fps_text,
-            self.frames(seconds).max(1)
-        )
+        self.plain("black", self.frames(seconds))
     }
 
     /// Whole frames for a stretch of seconds.
@@ -119,15 +119,9 @@ fn vertical_open(open: &Opening, (x, y, w, h): Area, canvas: Canvas, frames: i64
     let (colour, from) = if merged { ("white", "mask") } else { ("black", input) };
     let mut graph = backdrop.unwrap_or_default();
     if merged {
-        graph.push(format!("color=c=black:s={}x{}:r={},format=yuv420p,setsar=1,trim=end_frame={frames}[mask]", canvas.width(), canvas.height(), canvas.fps_text));
+        graph.push(format!("{}[mask]", canvas.plain("black", frames)));
     }
-    graph.push(format!(
-        "color=c={colour}:s={}x{}:r={},format=yuv420p,setsar=1,trim=end_frame={frames},split={boxes}{}",
-        canvas.width(),
-        canvas.height(),
-        canvas.fps_text,
-        (0..boxes).map(|n| format!("[k{n}]")).collect::<String>()
-    ));
+    graph.push(format!("{},split={boxes}{}", canvas.plain(colour, frames), (0..boxes).map(|n| format!("[k{n}]")).collect::<String>()));
     // Each box is a whole black frame sliding off the band: above it, below it, and (for a band that is narrower than the picture) beside it.
     let moves = [
         ("0".to_string(), format!("{cy:.2}-{half_h}-{height}")),
@@ -138,11 +132,7 @@ fn vertical_open(open: &Opening, (x, y, w, h): Area, canvas: Canvas, frames: i64
     let mut last = from.to_string();
     for (n, (bx, by)) in moves.iter().take(boxes).enumerate() {
         let last_box = n + 1 == boxes;
-        let out = match (last_box, merged) {
-            (true, false) => output.to_string(),
-            (true, true) => "maskout".to_string(),
-            (false, _) => format!("{output}{n}"),
-        };
+        let out = if !last_box { format!("{output}{n}") } else if merged { "maskout".to_string() } else { output.to_string() };
         graph.push(format!("[{last}][k{n}]overlay=x='{bx}':y='{by}':eof_action=pass:{enable}[{out}]"));
         last = out;
     }

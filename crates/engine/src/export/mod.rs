@@ -15,6 +15,7 @@
 //! made [`Songs::With`] the clip's song under the voice (the default) or [`Songs::Clean`].
 
 pub mod batch;
+mod bound;
 pub mod check;
 mod effects;
 pub(crate) mod encode;

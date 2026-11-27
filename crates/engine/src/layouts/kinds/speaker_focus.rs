@@ -96,11 +96,7 @@ impl Layout for SpeakerFocus {
         );
         let (title_height, shown_height) = (f64::from(zones.title_height), picture_height(zones));
         let below = (lowest_face(fits) + gap).min(shown_height - title_height);
-        // A picture that fills the frame has the headline above the head when there is room (it is not over the chest, where the captions' light and the
-        // picture's bright shirt make it hard to read); else below the face as always.
-        let highest = highest_face(fits);
-        let above = (highest - gap - title_height).max(f64::from(zones.top));
-        let title_y = if zones.whole_frame && highest < CANVAS_WIDTH * 10.0 && above + title_height + gap <= highest { above } else { below };
+        let title_y = title_above(fits, zones).unwrap_or(below);
         // The captions' strip is under the picture; over a picture that fills the frame there is none, and it is the lowest part of the picture.
         let captions_y = if zones.whole_frame { shown_height - f64::from(zones.bottom) - f64::from(zones.captions_height) } else { shown_height + gap };
         Some(Zones {
@@ -112,21 +108,23 @@ impl Layout for SpeakerFocus {
     fn title_clear(&self, fit: &Fit, settings: &Layouts) -> bool {
         let gap = f64::from(settings.zones.gap);
         self.zones(&[fit], settings).is_some_and(|zones| {
-            let (lowest, highest) = (lowest_face(&[fit]), highest_face(&[fit]));
-            zones.title.y >= lowest + gap - 1e-9 || zones.title.bottom() + gap <= highest + 1e-9
+            zones.title.y >= lowest_face(&[fit]) + gap - 1e-9 || highest_face(&[fit]).is_some_and(|highest| zones.title.bottom() + gap <= highest + 1e-9)
         })
     }
 }
 
-/// How tall the picture is on the frame: all of it above the strip kept for the captions and the bottom margin.
+/// How tall the picture is on the frame: all of it above the strip kept for the captions and the bottom margin (all of the frame when there is no such strip).
 fn picture_height(zones: &settings::Zones) -> f64 {
-    if zones.whole_frame {
-        return canvas_height(zones);
-    }
-    canvas_height(zones)
-        - f64::from(zones.bottom)
-        - f64::from(zones.captions_height)
-        - f64::from(zones.gap)
+    canvas_height(zones) - if zones.whole_frame { 0.0 } else { f64::from(zones.bottom) + f64::from(zones.captions_height) + f64::from(zones.gap) }
+}
+
+/// Where the headline goes on a picture that fills the frame: above the head when there is room (it is then not over the chest, where the captions' light and the
+/// picture's bright shirt make it hard to read). `None` for the usual picture, or when there is no room above the head or no face: the headline goes below it then.
+fn title_above(fits: &[&Fit], zones: &settings::Zones) -> Option<f64> {
+    let highest = highest_face(fits).filter(|_| zones.whole_frame)?;
+    let (title_height, gap) = (f64::from(zones.title_height), f64::from(zones.gap));
+    let y = (highest - gap - title_height).max(f64::from(zones.top));
+    (y + title_height + gap <= highest).then_some(y)
 }
 
 /// Where the picture is on the frame: the whole width and the height above the captions, or, with a card's padding, that much less on the
@@ -136,9 +134,9 @@ pub fn picture_area(zones: &settings::Zones) -> Area {
     Area::new(inset, inset, CANVAS_WIDTH - 2.0 * inset, picture_height(zones) - inset)
 }
 
-/// The highest edge of any face the fits show, on the frame (a very large number when there is none).
-fn highest_face(fits: &[&Fit]) -> f64 {
-    fits.iter().flat_map(|fit| fit.clear.iter()).map(|area| area.y).fold(f64::MAX, f64::min)
+/// The highest edge of any face the fits show, on the frame; `None` when they show none.
+fn highest_face(fits: &[&Fit]) -> Option<f64> {
+    fits.iter().flat_map(|fit| fit.clear.iter()).map(|area| area.y).min_by(f64::total_cmp)
 }
 
 /// The lowest edge of any face the fits show, on the frame.

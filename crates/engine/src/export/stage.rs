@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use super::bound::end_frames;
 use crate::clips::Background;
 
 /// How a blurred background is made (the export settings' `blur`), and where the black under the picture starts, where the captions sit.
@@ -90,17 +91,17 @@ fn corner_mask(radius: u32) -> String {
 /// worked out for one frame only and that frame is repeated, which is a tenth of the work of working it out for every frame.
 fn mask(label: &str, (w, h): (u32, u32), radius: u32, frame: &Frame) -> String {
     format!(
-        "color=c=black:s={w}x{h}:r=1:d=1,format=gray,geq=lum='{}',loop=loop=-1:size=1,fps={},trim=end_frame={},setpts=PTS-STARTPTS[{label}]",
+        "color=c=black:s={w}x{h}:r=1:d=1,format=gray,geq=lum='{}',loop=loop=-1:size=1,fps={},{},setpts=PTS-STARTPTS[{label}]",
         corner_mask(radius.min(w.min(h) / 2)),
         frame.fps_text,
-        frame.frames.max(1)
+        end_frames(frame.frames)
     )
 }
 
 /// The background, from nothing to `[{out}]`. `source` is the label of a copy of the whole picture for a blurred background.
 fn background(out: &str, behind: &Background, blur: &Blur, source: Option<&str>, frame: &Frame) -> Vec<String> {
     let (w, h) = (frame.width, frame.height);
-    let end = format!("trim=end_frame={},setpts=PTS-STARTPTS,format=yuv420p,setsar=1", frame.frames.max(1));
+    let end = format!("{},setpts=PTS-STARTPTS,format=yuv420p,setsar=1", end_frames(frame.frames));
     match behind {
         Background::Black => vec![format!("color=c=black:s={w}x{h}:r={},{end}[{out}]", frame.fps_text)],
         Background::Colour { colour: text } => vec![format!("color=c={}:s={w}x{h}:r={},{end}[{out}]", colour(text), frame.fps_text)],
@@ -173,9 +174,9 @@ pub fn compose(n: usize, input: &str, output: &str, pieces: &[Piece], behind: &B
             let (rw, rh) = (w + 2 * piece.ring, h + 2 * piece.ring);
             graph.push(mask(&format!("rm{n}_{k}"), (rw, rh), piece.radius + piece.ring, frame));
             graph.push(format!(
-                "color=c=white:s={rw}x{rh}:r={},format=yuva420p,trim=end_frame={},setpts=PTS-STARTPTS[rw{n}_{k}]",
+                "color=c=white:s={rw}x{rh}:r={},format=yuva420p,{},setpts=PTS-STARTPTS[rw{n}_{k}]",
                 frame.fps_text,
-                frame.frames.max(1)
+                end_frames(frame.frames)
             ));
             graph.push(format!("[rw{n}_{k}][rm{n}_{k}]alphamerge[ring{n}_{k}]"));
             graph.push(format!(

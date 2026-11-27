@@ -291,16 +291,17 @@ const USUAL_STRENGTH = 0.5;
 /** How long an effect lasts when the list does not say (`EffectKind::usual_seconds`). */
 const USUAL_SECONDS: Record<string, number> = { zoom: 1, push_in: 4, shake: 0.4, flash: 0.3, whip: 0.35, emphasis: 0.5, sticker: 1.4 };
 
+/** Whether the captions are not on the empty canvas under the picture (off, or over it or in its middle): `Recipe::captions_on_picture`, which the engine plans the solo frame with. */
+export const onPicture = (captionsOff: boolean, place: string | undefined): boolean => captionsOff || place === "over" || place === "middle";
+
 /**
  * The plan of a layout (or of a frame with several people, `frame:pip`) at a shape and padding: from `look.shaped`, or the usual 9:16 edge-to-edge one.
  * `whole`: the captions are off or over the picture, and the solo frame's picture then fills the frame (`Recipe::captions_on_picture`): its own plans.
  */
 export function planFor(look: StudioLook, key: string | null, size: string, pad: string, whole = false): StudioPlan | null {
   if (!key) return null;
-  if (whole && key === "speaker_focus") {
-    const filled = look.shaped?.[`${size}|${pad}|whole`]?.[key];
-    if (filled) return filled;
-  }
+  const filled = whole ? look.shaped?.[`${size}|${pad}|whole`]?.[key] : undefined;
+  if (filled) return filled;
   const usual = size === "9:16" && pad === "none";
   return (usual ? null : look.shaped?.[`${size}|${pad}`]?.[key]) ?? look.plans[key] ?? null;
 }
@@ -310,14 +311,16 @@ export function planFor(look: StudioLook, key: string | null, size: string, pad:
  * (how captions arrive and where they sit, the headline, the opening, the end card). What `Styler::put_on` and the planner write, without writing.
  * `plan` is null when the choice has no layout of its own (the clip keeps the one it has). The clip's own effects stay, except those the rules put there.
  */
-export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: StyleChoice, openings: Record<string, Opening>): { clip: PreviewClip; layout: string | null; plan: StudioPlan | null } {
+export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: StyleChoice, openings: Record<string, Opening>): { clip: PreviewClip; layout: string | null; plan: StudioPlan | null; whole: boolean } {
   const layout = layoutOf(catalog, choice);
   const mappings = mappingsOf(catalog, choice);
   const frame = mappings.find((mapping) => mapping.frame)?.frame;
   const size = mappings.find((mapping) => mapping.size)?.size;
   const pad = mappings.find((mapping) => mapping.pad)?.pad;
   // A card or sticker has its own layout, over the frame's (the frames that show several people are for the usual layouts).
-  const whole = mappings.some((mapping) => mapping.captions_off) || ["over", "middle"].includes(mappings.find((mapping) => mapping.caption_place)?.caption_place ?? "below");
+  const place = mappings.find((mapping) => mapping.caption_place)?.caption_place;
+  const captionsOff = mappings.some((mapping) => mapping.captions_off);
+  const whole = onPicture(captionsOff, place);
   const plan = planFor(look, frame && !mappings.some((mapping) => mapping.template) ? `frame:${frame}` : layout, size ?? "9:16", pad ?? "none", whole);
   const base = look.clip as PreviewClip;
   const title = mappings.find((mapping) => mapping.title)?.title;
@@ -333,7 +336,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(size ? { size } : {}),
     ...(pad ? { pad } : {}),
     ...(frame ? { frame } : {}),
-    captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim, place: mappings.find((mapping) => mapping.caption_place)?.caption_place, ...(mappings.some((mapping) => mapping.captions_off) ? { off: true } : {}) },
+    captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim, place, ...(captionsOff ? { off: true } : {}) },
     ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : { mode: title.mode } } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
     ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
@@ -348,7 +351,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     effects: [...own, ...effectsOf(mappings, base.kept), ...emphasisEffects(emph, base)],
     recipe,
   };
-  return { clip, layout, plan };
+  return { clip, layout, plan, whole };
 }
 
 // ------------------------------------------------------------------------------------------------------------------- what a clip has now

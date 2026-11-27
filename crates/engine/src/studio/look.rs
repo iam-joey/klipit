@@ -42,15 +42,24 @@ pub struct Planned {
     pub layout_settings: BTreeMap<String, BTreeMap<String, Value>>,
 }
 
+/// Where the picture of a clip is and whether the window can play it, without the planning: what `look` says of its picture, a moment sooner, so that the window can
+/// start the small copy at once for a picture it cannot play.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PictureFound {
+    /// None when the video was cleared to free up space: the window then says so.
+    pub picture: Option<Picture>,
+    /// Why there is no picture, in words for the person.
+    pub picture_missing: Option<String>,
+}
+
 /// A clip, ready to be drawn in the window.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Look {
     /// The clip file as it is saved now: the words, the title, what it looks like.
     pub clip: ClipFile,
-    /// None when the video was cleared to free up space: the window then says so.
-    pub picture: Option<Picture>,
-    /// Why there is no picture, in words for the person.
-    pub picture_missing: Option<String>,
+    /// Where the picture is (`picture` and `picture_missing` in the JSON).
+    #[serde(flatten)]
+    pub found: PictureFound,
     /// Every layout the list can use for this kind of video, planned for this clip, by layout name.
     pub plans: BTreeMap<String, Planned>,
     /// The layouts that could not be planned for this clip, with the reason in words for the person.
@@ -137,32 +146,33 @@ impl From<crate::layouts::plan::Plan> for Planned {
 }
 
 /// Where the picture of `clip` is, and whether the window can play it; or why there is none, in words for the person.
-fn picture_of(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> (Option<Picture>, Option<String>) {
+fn picture_of(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> PictureFound {
     let (from, to) = reach(clip, manifest.info.duration);
     match part_for(folder, manifest, from, to, Size::default().width()) {
-        Ok(found) => (
-            Some(Picture {
+        Ok(found) => PictureFound {
+            picture: Some(Picture {
                 playable: copy::plays_as_it_is(&paths::videos_dir(), &found.file),
                 file: found.file,
                 source_start: found.source_start,
             }),
-            None,
-        ),
-        Err(error) => (None, Some(Problem::of(&error).message)),
+            picture_missing: None,
+        },
+        Err(error) => PictureFound { picture: None, picture_missing: Some(Problem::of(&error).message) },
     }
 }
 
 /// Plans `clip` with each layout of the list, and finds its picture.
 pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> Look {
     let home = paths::home();
-    let (picture, picture_missing) = picture_of(folder, manifest, &clip);
+    let found = picture_of(folder, manifest, &clip);
     let mut plans = BTreeMap::new();
     let mut shaped: BTreeMap<String, BTreeMap<String, Planned>> = BTreeMap::new();
     let mut unplanned = BTreeMap::new();
     match Replanner::new(&home, folder, manifest, &clip) {
         Ok(planner) => {
             // Every layout at every shape and padding it is made for. Only the usual frame's plan is kept whole.
-            let mut asked: Vec<(String, Shape, Pad, bool)> = Vec::new();
+            // For each job: the key of the plan, and where it goes: `None` for the usual frame's plan (kept whole), else its key in `shaped`.
+            let mut asked: Vec<(String, Option<String>)> = Vec::new();
             let mut jobs: Vec<Job> = Vec::new();
             for key in layouts_of(kind) {
                 let (layout, frame) = plan_of_key(&key);
@@ -171,29 +181,28 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
                 for &whole in ways {
                     for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(layout, shape)) {
                         for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
+                            let usual = is_usual(shape, pad) && !whole;
                             let mut recipe = recipe_for(&clip, shape, pad, frame);
                             recipe.captions.off = whole;
                             recipe.captions.place = Some(clips::CaptionPlace::Below);
-                            jobs.push(Job { recipe, layout: layout.to_string(), lean: whole || !is_usual(shape, pad) });
-                            asked.push((key.clone(), shape, pad, whole));
+                            jobs.push(Job { recipe, layout: layout.to_string(), lean: !usual });
+                            asked.push((key.clone(), (!usual).then(|| format!("{}|{}{}", shape.label(), pad.name(), if whole { "|whole" } else { "" }))));
                         }
                     }
                 }
             }
-            for ((key, shape, pad, whole), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
-                let usual = is_usual(shape, pad) && !whole;
-                match made {
-                    Ok(plan) if usual => {
+            for ((key, shaped_at), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
+                match (made, shaped_at) {
+                    (Ok(plan), None) => {
                         plans.insert(key, plan.into());
                     }
-                    Ok(plan) => {
-                        let at = format!("{}|{}{}", shape.label(), pad.name(), if whole { "|whole" } else { "" });
+                    (Ok(plan), Some(at)) => {
                         shaped.entry(at).or_default().insert(key, plan.into());
                     }
-                    Err(error) if usual => {
+                    (Err(error), None) => {
                         unplanned.insert(key, Problem::of(&error).message);
                     }
-                    Err(_) => {}
+                    (Err(_), Some(_)) => {}
                 }
             }
         }
@@ -206,8 +215,7 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
     }
     Look {
         clip,
-        picture,
-        picture_missing,
+        found,
         plans,
         unplanned,
         shaped,
@@ -219,19 +227,10 @@ fn is_usual(shape: Shape, pad: Pad) -> bool {
     (shape, pad) == (Shape::Tall, Pad::None)
 }
 
-/// Where the picture of a clip is and whether the window can play it, without the planning: what `look` says of its picture, a moment sooner, so that the window can
-/// start the small copy at once for a picture it cannot play.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct PictureFound {
-    pub picture: Option<Picture>,
-    pub picture_missing: Option<String>,
-}
-
 pub fn picture_for_video(key: &str, clip: &str) -> Result<PictureFound> {
     let folder = crate::results::folder_of(key);
     let manifest = intake::open(&folder)?;
-    let (picture, picture_missing) = picture_of(&folder, &manifest, &clips::load(&one_clip(&folder, clip)?)?);
-    Ok(PictureFound { picture, picture_missing })
+    Ok(picture_of(&folder, &manifest, &clips::load(&one_clip(&folder, clip)?)?))
 }
 
 /// The same for a clip of a video of the library, by the video's key and the clip's id (or the start of it).

@@ -1687,7 +1687,6 @@ input[type="range"] {
   left: 0;
   top: 0;
   width: 1080px;
-  height: 66px;
   overflow: hidden;
   pointer-events: none;
 }
@@ -1696,8 +1695,6 @@ input[type="range"] {
   position: absolute;
   left: 0;
   top: 0;
-  height: 66px;
-  width: auto;
   will-change: transform;
 }
 

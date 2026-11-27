@@ -165,11 +165,12 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
   }
   let ticker: Rendered['ticker'];
   if (scene.ticker) {
-    const { width: across, period } = scene.ticker.measure(ctx);
+    const size = scene.ticker.measure(ctx);
+    const { width: across, period } = size;
     const strip = createCanvas(Math.round(across * scale), Math.round(scene.ticker.height * scale));
     const stripCtx = strip.getContext('2d');
     if (scale !== 1) stripCtx.scale(scale, scale);
-    scene.ticker.draw(stripCtx);
+    scene.ticker.draw(stripCtx, size);
     await writeFile(join(folder, TICKER), await strip.encode('png', { compressionLevel: 1 }));
     ticker = { file: TICKER, y: scene.ticker.y, height: scene.ticker.height, speed: scene.ticker.speed, period, fps: scene.ticker.fps };
   }
