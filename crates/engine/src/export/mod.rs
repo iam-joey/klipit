@@ -20,7 +20,7 @@ mod effects;
 pub(crate) mod encode;
 pub(crate) mod plan;
 mod reveal;
-mod settings;
+pub(crate) mod settings;
 pub mod size;
 pub mod source;
 pub mod stage;

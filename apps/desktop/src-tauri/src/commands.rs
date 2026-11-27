@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use clipkit_engine::adjust::Restyle;
-use clipkit_engine::clips::Rect;
+use clipkit_engine::clips::{self, Rect};
 use clipkit_engine::guess;
 use clipkit_engine::library::{Library, VideoSummary};
 use clipkit_engine::paths;
@@ -324,8 +324,7 @@ pub async fn studio_preview_copy(key: String, clip: String) -> Reply<studio::Pic
 /// Lets the window show a picture the person chose (a logo or a background for the Style Studio preview): only a picture file, only that file.
 #[tauri::command]
 pub fn allow_picture(app: AppHandle, path: PathBuf) -> Reply<()> {
-    let is_picture = path.extension().and_then(OsStr::to_str).is_some_and(|ext| ["png", "jpg", "jpeg", "webp"].contains(&ext.to_lowercase().as_str()));
-    if !is_picture || !path.is_file() {
+    if !path.to_str().is_some_and(clips::is_picture_path) || !path.is_file() {
         return Err(Problem::new(Code::BadInput, "That is not a picture Clipkit can show.").fix("Pick a PNG, JPEG or WebP file."));
     }
     app.asset_protocol_scope().allow_file(&path).map_err(|error| Problem::new(Code::Unexpected, "The picture could not be opened.").detail(error.to_string()))

@@ -89,6 +89,8 @@ pub struct CaptionFrame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Encoders {
     pub x264: bool,
+    /// The Mac's own H.264 encoder (`h264_videotoolbox`).
+    pub videotoolbox: bool,
 }
 
 /// A stretch of the finished clip, as frames: `from` up to, not including, `to`.
@@ -1320,7 +1322,7 @@ mod tests {
             listing_path: Path::new("/tmp/list.txt"),
             mode,
             size: Size::default(),
-            encoders: Encoders { x264: true },
+            encoders: Encoders { x264: true, videotoolbox: true },
         }
     }
 

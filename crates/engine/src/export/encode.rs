@@ -24,12 +24,8 @@ pub fn encoders() -> Result<Encoders> {
     let mut command = Command::new(tool("ffmpeg")?);
     command.args(["-hide_banner", "-encoders"]);
     let out = run(&mut command, None, Duration::from_secs(30))?;
-    let found = Encoders {
-        x264: out
-            .stdout
-            .lines()
-            .any(|line| line.split_whitespace().nth(1) == Some("libx264")),
-    };
+    let has = |name: &str| out.stdout.lines().any(|line| line.split_whitespace().nth(1) == Some(name));
+    let found = Encoders { x264: has("libx264"), videotoolbox: has("h264_videotoolbox") };
     Ok(*FOUND.get_or_init(|| found))
 }
 

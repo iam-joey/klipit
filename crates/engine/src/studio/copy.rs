@@ -8,14 +8,15 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{bail, Result};
 use serde_json::Value;
 
 use super::look::Picture;
+use crate::export::{self, encode};
 use crate::intake::media::{tool, OPEN_ONLY};
+use crate::paths;
 use crate::process::run;
 
 /// The folder of a video's work folder that holds the copies.
@@ -47,16 +48,15 @@ pub fn plays_as_it_is(folder: &Path, file: &Path) -> bool {
     run(&mut command, None, Duration::from_secs(30)).ok().filter(|out| out.success).and_then(|out| serde_json::from_str(&out.stdout).ok()).is_some_and(|probe: Value| plays_in_the_window(&probe))
 }
 
-/// Whether this ffmpeg has the Mac's own H.264 encoder.
-fn has_hardware_encoder() -> bool {
-    static FOUND: OnceLock<bool> = OnceLock::new();
-    *FOUND.get_or_init(|| {
-        let Ok(program) = tool("ffmpeg") else {
-            return false;
-        };
-        let mut command = Command::new(program);
-        command.args(["-hide_banner", "-encoders"]);
-        run(&mut command, None, Duration::from_secs(30)).is_ok_and(|out| out.stdout.lines().any(|line| line.split_whitespace().nth(1) == Some("h264_videotoolbox")))
+/// How the copy is encoded: the Mac's own encoder at the export's preview bitrate where this ffmpeg has it, else the export's draft settings (a small,
+/// quick x264 picture).
+fn encoder_args(home: &Path) -> Result<Vec<String>> {
+    let settings = export::settings::Settings::load(home)?;
+    let words = |parts: &[&str]| parts.iter().map(|part| part.to_string()).collect();
+    Ok(if encode::encoders()?.videotoolbox {
+        words(&["-c:v", &settings.preview.encoder, "-b:v", &format!("{}k", settings.preview.video_kbps)])
+    } else {
+        words(&["-c:v", &settings.draft.encoder, "-preset", &settings.draft.preset, "-crf", &settings.draft.crf.to_string()])
     })
 }
 
@@ -75,7 +75,7 @@ pub fn preview_copy(folder: &Path, clip: &str, picture: &Picture, (from, to): (f
     }
     // Written under another name and renamed, so that a copy that was stopped half-way is never played.
     let partial = file.with_extension("part.mp4");
-    let encoder: &[&str] = if has_hardware_encoder() { &["-c:v", "h264_videotoolbox", "-b:v", "5000k"] } else { &["-c:v", "libx264", "-preset", "ultrafast", "-crf", "26"] };
+    let encoder = encoder_args(&paths::home())?;
     let mut command = Command::new(tool("ffmpeg")?);
     command
         .args(["-y", "-v", "error", "-nostdin", "-ss", &format!("{:.3}", start - picture.source_start), "-t", &format!("{length:.3}")])
@@ -83,7 +83,7 @@ pub fn preview_copy(folder: &Path, clip: &str, picture: &Picture, (from, to): (f
         .arg("-i")
         .arg(&picture.file)
         .args(["-map", "0:v:0", "-map", "0:a:0?", "-vf", &format!("scale=-2:'min({TALLEST},ih)',format=yuv420p")])
-        .args(encoder)
+        .args(&encoder)
         .args(["-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart"])
         .arg(&partial);
     let out = run(&mut command, None, Duration::from_secs(300))?;
@@ -111,6 +111,19 @@ mod tests {
         assert!(!plays_in_the_window(&probe("matroska,webm", video("h264", "yuv420p"))));
         assert!(!plays_in_the_window(&probe("mov,mp4,m4a,3gp,3g2,mj2", video("h264", "yuv420p10le"))));
         assert!(!plays_in_the_window(&probe("mov,mp4,m4a,3gp,3g2,mj2", video("hevc", "yuv420p"))));
+    }
+
+    #[test]
+    fn the_copy_is_encoded_with_the_export_settings_of_the_encoder_this_ffmpeg_has() {
+        let args = encoder_args(&crate::process::scratch("studio-copy-encoder")).unwrap();
+        let settings = export::settings::Settings::load(&crate::process::scratch("studio-copy-encoder")).unwrap();
+        let found = encode::encoders().unwrap();
+        if found.videotoolbox {
+            assert_eq!(args, ["-c:v", "h264_videotoolbox", "-b:v", &format!("{}k", settings.preview.video_kbps)]);
+        } else {
+            assert_eq!(args[..2], ["-c:v", "libx264"]);
+            assert!(args.contains(&settings.draft.crf.to_string()) && args.contains(&settings.draft.preset));
+        }
     }
 
     #[test]
