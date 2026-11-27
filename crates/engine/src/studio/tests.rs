@@ -3,7 +3,7 @@ use std::path::Path;
 
 use super::*;
 use crate::clips::tests::made;
-use crate::clips::{CaptionMode, EffectKind, EffectSource, Music, Position, Title};
+use crate::clips::{CaptionAnim, CaptionPlace, EffectKind, EffectSource, Music, Title};
 use crate::problem::{Code, Problem};
 use crate::process::scratch;
 use crate::recipes::{self, Customise, OpeningChoice};
@@ -11,18 +11,19 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 29] = [
+const READY: [&str; 38] = [
     "frame:solo", "frame:split", "frame:centered", "frame:wide", "size:9:16",
-    "capLook:bold", "capLook:clean", "capAnim:onebyone", "capAnim:fullline", "capPos:below", "headline:on", "headline:off",
+    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capAnim:onebyone", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
+    "capPos:below", "capPos:over", "capPos:middle", "headline:on", "headline:sub", "headline:off",
     "template:none",
     "bg:black", "bg:blur", "pad:0", "look:natural", "look:dark", "look:bw", "look:warm",
     "music:none", "music:steady",
     "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "ending:stop", "ending:handle",
 ];
 #[rustfmt::skip]
-const TO_BUILD: [&str; 31] = [
+const TO_BUILD: [&str; 22] = [
     "frame:pip", "frame:trio", "size:1:1", "size:4:5",
-    "capLook:box", "capLook:serif", "capLook:none", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capPos:over", "capPos:middle", "headline:sub",
+    "capLook:none",
     "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:color", "bg:gradient", "bg:image", "pad:p", "pad:r", "look:teal",
     "music:rise",
@@ -51,6 +52,9 @@ fn choice_with(group: &str, value: &str) -> StyleChoice {
     assert!(choice.set(group, value), "{group} is a group");
     if group == "ending" {
         choice.handle = Some("@me".into());
+    }
+    if group == "headline" {
+        choice.sub_line = Some("From the full episode".into());
     }
     choice
 }
@@ -106,7 +110,7 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
             .as_object()
             .unwrap()
             .len(),
-        groups.len() + 4
+        groups.len() + 5
     );
     // Gaming is in the data and off.
     assert_eq!(
@@ -203,8 +207,8 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         .filter(|style| style.status == Status::Ready)
         .map(|style| style.id.as_str())
         .collect();
-    // The gaming styles all use no captions or captions over the picture, which the engine cannot draw yet.
-    assert_eq!(ready, ["punch"]);
+    // The others use a card, padding, no captions or another thing not built yet.
+    assert_eq!(ready, ["punch", "dark", "over", "gcap"]);
     // The default style is what a new video gets, so it is ready and is the podcast default.
     assert_eq!(
         StyleChoice::of_style("punch").unwrap(),
@@ -313,12 +317,12 @@ fn every_option_that_is_not_built_is_refused_in_plain_words_naming_it() {
     }
     // Everything not ready is told at once.
     let mut choice = StyleChoice::default();
-    choice.set("capLook", "serif");
+    choice.set("capLook", "none");
     choice.set("template", "news");
     choice.set("ending", "logo");
     let message = refused(&choice, "podcast").message;
     assert!(
-        message.contains("Serif phrase")
+        message.contains("No captions")
             && message.contains("Breaking news")
             && message.contains("Logo watermark"),
         "{message}"
@@ -468,21 +472,30 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     // Captions.
     let captions = |group: &str, value: &str| built(group, value).preset.captions;
     assert_eq!(captions("capLook", "clean").style.as_deref(), Some("plain"));
+    for (name, anim) in [
+        ("onebyone", CaptionAnim::Onebyone),
+        ("popin", CaptionAnim::Popin),
+        ("popline", CaptionAnim::Popline),
+        ("buildup", CaptionAnim::Buildup),
+        ("highlight", CaptionAnim::Highlight),
+        ("fullline", CaptionAnim::Fullline),
+    ] {
+        assert_eq!(captions("capAnim", name).anim, Some(anim));
+    }
+    assert_eq!(captions("capLook", "box").style.as_deref(), Some("box"));
+    assert_eq!(captions("capLook", "serif").style.as_deref(), Some("serif"));
+    assert_eq!(captions("capPos", "below").place, Some(CaptionPlace::Below));
+    assert_eq!(captions("capPos", "over").place, Some(CaptionPlace::Over));
     assert_eq!(
-        (
-            captions("capAnim", "fullline").mode,
-            captions("capAnim", "fullline").words
-        ),
-        (Some(CaptionMode::Phrase), Some(3))
+        captions("capPos", "middle").place,
+        Some(CaptionPlace::Middle)
     );
     assert_eq!(
-        (
-            captions("capAnim", "onebyone").mode,
-            captions("capAnim", "onebyone").words
-        ),
-        (Some(CaptionMode::Word), Some(2))
+        built("headline", "sub").preset.title,
+        Some(Title::Sub {
+            text: "From the full episode".into()
+        })
     );
-    assert_eq!(captions("capPos", "below").position, Some(Position::Bottom));
     assert_eq!(built("headline", "off").preset.title, Some(Title::Off));
     assert!(matches!(
         built("headline", "on").preset.title,
@@ -530,13 +543,25 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     );
 }
 
+/// Podcast Punch with its captions as the studio's default says them: "one by one" is the caption animation of that name, one word at a time,
+/// where Podcast Punch's own is two words at a time (mode word, 2 words) and its place the old position.
+fn punch(home: &Path) -> recipes::Preset {
+    let mut punch = recipes::preset(home, "podcast_punch").unwrap();
+    punch.captions.mode = None;
+    punch.captions.words = None;
+    punch.captions.position = None;
+    punch.captions.anim = Some(CaptionAnim::Onebyone);
+    punch.captions.place = Some(CaptionPlace::Below);
+    punch
+}
+
 #[test]
-fn the_podcast_default_with_the_dark_look_is_podcast_punch_exactly() {
+fn the_podcast_default_with_the_dark_look_is_podcast_punch_apart_from_how_the_words_come() {
     let home = Path::new("/no/such/home");
     let mut choice = StyleChoice::default();
     choice.set("look", "dark");
     let built = choice.build("podcast").unwrap();
-    let punch = recipes::preset(home, "podcast_punch").unwrap();
+    let punch = punch(home);
     assert_eq!(built.layout, punch.layout);
     assert_eq!(
         (
@@ -586,7 +611,7 @@ fn putting_a_style_on_a_clip_is_what_applying_the_same_preset_does_and_one_edit_
     assert!(styler.put_on(&mut clip).unwrap());
     assert_eq!(clip.steps.len(), 1, "one edit, so one undo");
 
-    let mut punch = recipes::preset(Path::new("/no/such/home"), "podcast_punch").unwrap();
+    let mut punch = punch(Path::new("/no/such/home"));
     punch.music = None;
     let mut same = before.clone();
     let recipe = recipes::recipe_of(&punch, &openings(), &Customise::default()).unwrap();
@@ -645,7 +670,7 @@ fn my_style_is_saved_read_and_forgotten_and_a_style_that_cannot_be_made_is_refus
     assert_eq!(my_style(&home), Some(mine.clone()));
     // A choice that is not built yet is refused, and what was saved stays.
     let mut waiting = mine.clone();
-    waiting.set("capLook", "serif");
+    waiting.set("capLook", "none");
     assert_eq!(
         Problem::of(&save_my_style(&home, &waiting).unwrap_err()).code,
         Code::BadInput
@@ -654,7 +679,7 @@ fn my_style_is_saved_read_and_forgotten_and_a_style_that_cannot_be_made_is_refus
     // A file that has gone wrong is the usual style, not an error.
     std::fs::write(home.join(MY_STYLE_FILE), "{").unwrap();
     assert_eq!(my_style(&home), None);
-    std::fs::write(home.join(MY_STYLE_FILE), r#"{"capLook": "serif"}"#).unwrap();
+    std::fs::write(home.join(MY_STYLE_FILE), r#"{"capLook": "none"}"#).unwrap();
     assert_eq!(my_style(&home), None);
     save_my_style(&home, &StyleChoice::default()).unwrap();
     clear_my_style(&home).unwrap();

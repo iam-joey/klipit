@@ -424,7 +424,7 @@
               "maps_to": {
                 "caption_style": "plain"
               },
-              "note": "Caption style plain (white Nunito Sans with an outline). minimal and thin_word are other white styles; plain was picked as the closest. To confirm.",
+              "note": "Caption style plain (white Nunito Sans with an outline). There is no style called clean; minimal and thin_word are other white styles. plain was picked as the closest. To confirm.",
               "refs": {
                 "source": "reels",
                 "count": 48,
@@ -462,12 +462,15 @@
             {
               "id": "box",
               "label": "Word on a box",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "No caption style draws the words on a box (only the title has a box).",
+              "maps_to": {
+                "caption_style": "box"
+              },
+              "note": "Caption style box.",
               "refs": {
                 "source": "reels",
                 "count": 29,
@@ -505,11 +508,14 @@
             {
               "id": "serif",
               "label": "Serif phrase",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
-              "note": "No serif caption font (Gelasio is only a title font).",
+              "maps_to": {
+                "caption_style": "serif"
+              },
+              "note": "Caption style serif.",
               "refs": {
                 "source": "reels",
                 "count": 34,
@@ -535,7 +541,7 @@
                 "podcast",
                 "gaming"
               ],
-              "note": "The engine always draws captions; there is no way to switch them off.",
+              "note": "The engine always draws captions; there is no style or setting that switches them off.",
               "refs": {
                 "source": "reels",
                 "count": 28,
@@ -585,10 +591,9 @@
                 "gaming"
               ],
               "maps_to": {
-                "caption_mode": "word",
-                "caption_words": 2
+                "caption_anim": "onebyone"
               },
-              "note": "Recipe captions mode word, 2 words (what Podcast Punch uses).",
+              "note": "Recipe captions anim onebyone: one word at a time. (Podcast Punch uses mode word with 2 words, not this.)",
               "refs": {
                 "source": "reels",
                 "count": 64,
@@ -609,12 +614,15 @@
             {
               "id": "popin",
               "label": "Pop-in",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "A pop is part of a caption style (bold pops every time its text changes); it cannot be chosen on its own.",
+              "maps_to": {
+                "caption_anim": "popin"
+              },
+              "note": "Recipe captions anim popin.",
               "refs": {
                 "source": "reels",
                 "count": 28,
@@ -635,11 +643,15 @@
             {
               "id": "popline",
               "label": "Pop-in line",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
+              "maps_to": {
+                "caption_anim": "popline"
+              },
+              "note": "Recipe captions anim popline.",
               "refs": {
                 "source": "yizerge",
                 "reels": []
@@ -648,12 +660,15 @@
             {
               "id": "buildup",
               "label": "Build up",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "Only the glow style has words that appear one by one (its own reveal setting); it cannot be chosen on its own.",
+              "maps_to": {
+                "caption_anim": "buildup"
+              },
+              "note": "Recipe captions anim buildup.",
               "refs": {
                 "source": "reels",
                 "count": 54,
@@ -674,11 +689,15 @@
             {
               "id": "highlight",
               "label": "Highlight",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
+              "maps_to": {
+                "caption_anim": "highlight"
+              },
+              "note": "Recipe captions anim highlight.",
               "refs": {
                 "source": "yizerge",
                 "reels": []
@@ -693,10 +712,9 @@
                 "gaming"
               ],
               "maps_to": {
-                "caption_mode": "phrase",
-                "caption_words": 3
+                "caption_anim": "fullline"
               },
-              "note": "Recipe captions mode phrase, 3 words (what Title-Bar Podcast uses).",
+              "note": "Recipe captions anim fullline.",
               "refs": {
                 "source": "reels",
                 "count": 62,
@@ -728,9 +746,9 @@
                 "podcast"
               ],
               "maps_to": {
-                "caption_position": "bottom"
+                "caption_place": "below"
               },
-              "note": "The only place the engine puts captions: on the empty canvas under the picture.",
+              "note": "Recipe captions place below: where the layout planned them.",
               "refs": {
                 "source": "reels",
                 "count": 8,
@@ -752,12 +770,15 @@
             {
               "id": "over",
               "label": "Over the picture",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "Captions are never drawn over the picture; a recipe position other than bottom is read and ignored.",
+              "maps_to": {
+                "caption_place": "over"
+              },
+              "note": "Recipe captions place over.",
               "refs": {
                 "source": "reels",
                 "count": 152,
@@ -779,12 +800,15 @@
             {
               "id": "middle",
               "label": "Middle",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "Same: middle is read from old clips and drawn at the bottom.",
+              "maps_to": {
+                "caption_place": "middle"
+              },
+              "note": "Recipe captions place middle.",
               "refs": {
                 "source": "reels",
                 "count": 472,
@@ -860,11 +884,17 @@
             {
               "id": "sub",
               "label": "Headline + sub-line",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
-              "note": "No second line under the title.",
+              "maps_to": {
+                "title": {
+                  "mode": "sub",
+                  "text": ""
+                }
+              },
+              "note": "Recipe title sub: the style title with a smaller second line. The text of the line is the choice's subLine, which is the same for every clip it is put on.",
               "refs": {
                 "source": "yizerge",
                 "reels": []

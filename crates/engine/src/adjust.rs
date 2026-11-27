@@ -516,7 +516,7 @@ mod tests {
         // Refused: not built yet, not for the kind of video, a layout beside it, a clip that is not there. Nothing is written.
         let written = (clips::load(&file).unwrap(), clips::load(&other).unwrap());
         let mut waiting = choice.clone();
-        waiting.set("capLook", "serif");
+        waiting.set("capLook", "none");
         let problem =
             Problem::of(&restyle(&folder, &home, &studio(&waiting, None), "podcast").unwrap_err());
         assert!(

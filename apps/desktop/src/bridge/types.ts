@@ -650,6 +650,8 @@ export interface StyleChoice {
   musicRise: number;
   /** The person's handle, for the "handle" ending (`ending: "handle"`); null otherwise. */
   handle: string | null;
+  /** The line under the headline, for `headline: "sub"` (the same on every clip it is put on); null otherwise. */
+  subLine: string | null;
 }
 
 /** The ids of the groups: the fields of a StyleChoice that hold an option id. */

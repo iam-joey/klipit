@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clips::{CaptionMode, Position, Title};
+use crate::clips::{CaptionAnim, CaptionPlace, Title};
 use crate::recipes::{EffectTemplate, PresetMusic};
 
 const BUILT_IN: &str = include_str!("catalog.json");
@@ -66,12 +66,13 @@ pub struct Mapping {
     /// A caption style (`packages/captions/styles`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption_style: Option<String>,
+    /// How the words come (`recipe.captions.anim`); it sets the number of words itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caption_mode: Option<CaptionMode>,
+    pub caption_anim: Option<CaptionAnim>,
+    /// Where the captions sit (`recipe.captions.place`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caption_words: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caption_position: Option<Position>,
+    pub caption_place: Option<CaptionPlace>,
+    /// The title. A `sub` title has no text here: it is the choice's own `subLine`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<Title>,
     /// A colour look (`clips::LOOKS`).

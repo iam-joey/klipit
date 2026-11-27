@@ -32,6 +32,7 @@ export function createStudioMock({ restyle }: { restyle: Bridge["restyle"] }): M
       if (option.status === "to_build") waiting.push(`${group.label} “${option.label}”`);
     }
     if (waiting.length) throw toProblem({ code: "bad_input", message: `Not ready yet: ${waiting.join(", ")}. They are in the list so that you can see what is coming.`, fix: "Pick others for now.", subject: null, detail: null });
+    if (choice.headline === "sub" && !choice.subLine?.trim()) throw toProblem({ code: "bad_input", message: "The headline with a second line needs the second line.", fix: "Type the line that goes under the headline.", subject: null, detail: null });
     if (choice.ending === "handle" && !choice.handle?.trim()) throw toProblem({ code: "bad_input", message: "The handle card needs your handle.", fix: "Type your handle, for example @yourname.", subject: null, detail: null });
   };
 

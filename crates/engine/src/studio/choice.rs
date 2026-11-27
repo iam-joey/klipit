@@ -5,11 +5,14 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, Mapping, Status};
+use crate::clips::Title;
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
 
 /// The longest handle an end card takes.
 const HANDLE_LONGEST: usize = 30;
+/// The longest second line a headline takes.
+const SUB_LINE_LONGEST: usize = 60;
 
 fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
     Problem::new(Code::BadInput, message).fix(fix).into()
@@ -41,6 +44,8 @@ pub struct StyleChoice {
     pub music_rise: f64,
     /// The person's handle for a "handle" ending. Not needed by the others.
     pub handle: Option<String>,
+    /// The second line under the headline, for a "headline + sub-line" headline (the same on every clip it is put on). Not needed by the others.
+    pub sub_line: Option<String>,
 }
 
 impl Default for StyleChoice {
@@ -100,6 +105,7 @@ impl StyleChoice {
             music_peak: 0.0,
             music_rise: 0.0,
             handle: None,
+            sub_line: None,
         }
     }
 
@@ -266,6 +272,25 @@ impl StyleChoice {
                 ));
             }
         }
+        if self
+            .mappings()
+            .iter()
+            .any(|mapping| matches!(mapping.title, Some(Title::Sub { .. })))
+        {
+            let line = self.sub_line.as_deref().map(str::trim).unwrap_or_default();
+            if line.is_empty() {
+                return Err(bad(
+                    "The headline with a second line needs the second line.",
+                    "Type the line that goes under the headline.",
+                ));
+            }
+            if line.chars().count() > SUB_LINE_LONGEST || line.chars().any(char::is_control) {
+                return Err(bad(
+                    "That second line is too long for under the headline.",
+                    format!("Use at most {SUB_LINE_LONGEST} letters on one line."),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -311,13 +336,28 @@ impl StyleChoice {
             layout: None,
             captions: Captions {
                 style: first(|mapping| mapping.caption_style.as_ref()),
-                mode: mappings.iter().find_map(|mapping| mapping.caption_mode),
-                words: mappings.iter().find_map(|mapping| mapping.caption_words),
-                position: mappings.iter().find_map(|mapping| mapping.caption_position),
+                mode: None,
+                words: None,
+                anim: mappings.iter().find_map(|mapping| mapping.caption_anim),
+                place: mappings.iter().find_map(|mapping| mapping.caption_place),
+                position: None,
                 side: None,
                 offset: 0.0,
             },
-            title: mappings.iter().find_map(|mapping| mapping.title.clone()),
+            title: mappings
+                .iter()
+                .find_map(|mapping| mapping.title.clone())
+                .map(|title| match title {
+                    Title::Sub { .. } => Title::Sub {
+                        text: self
+                            .sub_line
+                            .as_deref()
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string(),
+                    },
+                    other => other,
+                }),
             look: first(|mapping| mapping.look.as_ref()),
             opening: first(|mapping| mapping.opening.as_ref()).map(OpeningChoice::Named),
             ending: PresetEnding {
