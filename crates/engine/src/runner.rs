@@ -1321,11 +1321,12 @@ impl Runner {
                 "Go back to Home and find clips again.",
             )
         })?;
-        // The saved picks are found again as they are: nothing is asked for, so nothing is picked again.
+        // The saved picks are found again as they are: nothing is asked for, so nothing is picked again. A look is put on the clip files as they are
+        // (their words, titles and captions are in them), whatever kind the picks were saved in.
         self.run_make(
             &video.origin,
             picks::Options::default(),
-            None,
+            video.content_type.as_deref().filter(|_| saved_only),
             look,
             only,
             saved_only.then_some(key),
