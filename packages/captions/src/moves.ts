@@ -11,8 +11,6 @@ export interface Frame {
   height: number;
 }
 
-export const USUAL_FRAME: Frame = { width: CANVAS.width, height: CANVAS.height };
-
 /** The frame of a clip: 1080 wide, and 1920, 1080 or 1350 tall as its recipe's `size` (9:16, 1:1 or 4:5) says. */
 export const frameOf = (clip: ClipFile): Frame => ({ width: CANVAS.width, height: clip.recipe?.size === '1:1' ? 1080 : clip.recipe?.size === '4:5' ? 1350 : CANVAS.height });
 
