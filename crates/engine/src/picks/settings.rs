@@ -185,6 +185,21 @@ pub struct Opening {
     /// Words of a reply that is no payoff ("yeah", "exactly", "wow"): a short sentence made only of them is a dead end for a clip.
     #[serde(default)]
     pub reply_words: Vec<String>,
+    /// The longest, in seconds, that a clip of the long kind normally is.
+    #[serde(default = "normal_longest")]
+    pub normal_longest: f64,
+    /// The longest a clip may go to, in seconds, when that is the only way to make it understandable on its own (a clear start, a thought
+    /// that is closed, a title that is delivered). It is never a target: the shortest clip that stands alone is the one made.
+    #[serde(default = "context_longest")]
+    pub context_longest: f64,
+}
+
+fn normal_longest() -> f64 {
+    60.0
+}
+
+fn context_longest() -> f64 {
+    90.0
 }
 
 /// How many of the leading `words` (as written, with punctuation) are lead-in: at most three.

@@ -8,16 +8,18 @@
 //! clips that repeat each other. The moment map from phase 3 only marks lines
 //! as a hint: it never decides what the model gets to see.
 
+#[cfg(test)]
+mod blind;
 mod chapters;
 mod checks;
 mod cold_open;
 mod curve;
 mod endings;
-mod finish;
 mod prompts;
 mod replay;
 mod run;
 mod settings;
+mod standalone;
 mod tags;
 pub mod usage;
 mod windows;

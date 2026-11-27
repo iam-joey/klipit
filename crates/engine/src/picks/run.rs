@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::chapters::Chapters;
 use super::checks::{self, Draft, Dropped};
 use super::cold_open;
-use super::finish::{self, Check};
+use super::standalone::{self, Check};
 use super::usage::Meter;
 use super::windows::{self, Window};
 use super::{prompts, Basis, Candidate, LengthKind, ModelBasis, Picks, Scores, Settled};
@@ -80,9 +80,9 @@ struct Answers {
     made_from: ModelBasis,
     windows: Vec<Answered>,
     ranking: Option<Ranking>,
-    /// What the model said about whether the clips end where the thought is finished.
+    /// What the model said about whether each clip stands on its own (see [`standalone`]).
     #[serde(default)]
-    finish: Option<finish::Saved>,
+    standalone: Option<standalone::Saved>,
 }
 
 impl Answers {
@@ -94,7 +94,7 @@ impl Answers {
                 made_from: made_from.clone(),
                 windows: Vec::new(),
                 ranking: None,
-                finish: None,
+                standalone: None,
             },
         }
     }
@@ -148,8 +148,9 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
     // A clip of under 25 seconds is kept only when it is a complete thought on its punch; the others are grown to finish it, or go.
     let drafts = checks::shorts_that_land(drafts, sentences, &talkers, &job.settled, basis.opening.as_ref(), job.chapters, &mut dropped);
     let drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
-    // Words cannot tell whether a thought is finished: the model reads each end, and the ones that are not are mended or thrown out.
-    let drafts = finish_endings(job, &basis, &mut answers, &talkers, drafts, &mut dropped);
+    // Words cannot tell whether a clip stands on its own: the model reads each clip with what comes before and after it, and the ones that do
+    // not are mended (an earlier start, another end, a title that is true) or thrown out.
+    let drafts = stand_alone(job, &basis, &mut answers, &talkers, drafts, &mut dropped);
     let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Scores from different windows cannot be compared, so one more request scores them together.
     if plan.len() > 1 && !drafts.is_empty() {
@@ -310,9 +311,10 @@ fn reply_clips<T: DeserializeOwned>(
     })
 }
 
-/// Has the model say, in one request, whether each clip ends where its thought is finished, and applies what it says (see [`finish`]).
-/// Only for a podcast. A request that fails or an answer that makes no sense leaves the clips as the checks left them.
-fn finish_endings(
+/// Has the model say, in one request, whether each clip stands on its own (a start that is clear, a thought that is closed, a title that is
+/// delivered), and applies what it says (see [`standalone`]). Only for a podcast. A request that fails or an answer that makes no sense leaves
+/// the clips as the checks left them.
+fn stand_alone(
     job: &Job,
     basis: &Basis,
     answers: &mut Answers,
@@ -323,39 +325,42 @@ fn finish_endings(
     let Some(rules) = basis.opening.as_ref().filter(|_| job.settled.content_type == "podcast") else {
         return drafts;
     };
+    let sentences = &job.transcript.sentences;
     let check = Check {
-        sentences: &job.transcript.sentences,
+        sentences,
+        words: &job.transcript.words,
         talkers,
         rules,
         chapters: job.chapters,
         settled: &job.settled,
         language: &job.transcript.language,
+        cold_open: cold_open::last_sentence(sentences).unwrap_or(0),
     };
     let asked = check.asked(&drafts, |draft| draft.total(&basis.weights));
     if asked.is_empty() {
         return drafts;
     }
     let clips: Vec<(usize, usize)> = asked.iter().map(|at| (drafts[*at].first, drafts[*at].last)).collect();
-    let verdicts = match &answers.finish {
-        Some(saved) if saved.method == finish::METHOD && saved.clips == clips => saved.verdicts.clone(),
+    let verdicts = match &answers.standalone {
+        Some(saved) if saved.method == standalone::METHOD && saved.clips == clips => saved.verdicts.clone(),
         _ => {
             let chosen: Vec<&Draft> = asked.iter().map(|at| &drafts[*at]).collect();
             let reply = model::ask_json(
-                &job.meter.step(job.provider, "endings"),
+                &job.meter.step(job.provider, "stands alone"),
                 &check.prompt(&chosen),
-                &finish::schema(chosen.len()),
+                &standalone::schema(chosen.len()),
                 &AskOptions::default(),
             );
             let verdicts = match reply {
-                Ok(reply) => finish::verdicts(&reply, chosen.len()),
+                Ok(reply) => standalone::verdicts(&reply, chosen.len()),
                 Err(error) => {
-                    tracing::warn!(error = %error, "the model could not check the ends of the clips; they stay as the checks left them");
+                    tracing::warn!(error = %error, "the model could not check whether the clips stand on their own; they stay as the checks left them");
                     return drafts;
                 }
             };
-            answers.finish = Some(finish::Saved { method: finish::METHOD, clips, verdicts: verdicts.clone() });
+            answers.standalone = Some(standalone::Saved { method: standalone::METHOD, clips, verdicts: verdicts.clone() });
             if let Err(error) = answers.save(job.folder) {
-                tracing::warn!(error = %error, "the checked ends of the clips could not be saved");
+                tracing::warn!(error = %error, "what the model said about the clips could not be saved");
             }
             verdicts
         }
@@ -435,7 +440,7 @@ fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<R
 
 #[cfg(test)]
 mod tests {
-    use super::super::finish::tests::{draft, lines, rules, settled, talk};
+    use super::super::standalone::tests::{draft, lines, rules, settled, talk};
     use super::super::settings::{Lean, Weights};
     use super::super::Identity;
     use super::*;
@@ -443,7 +448,7 @@ mod tests {
     use crate::model::ProviderStatus;
     use serde_json::json;
 
-    /// A model that answers every request about endings with the same verdict for clip 1, or fails, and counts how often it is asked.
+    /// A model that answers every request about whether a clip stands alone with the same verdict for clip 1, or fails, and counts how often it is asked.
     struct Judge {
         asked: AtomicUsize,
         verdict: Option<Value>,
@@ -460,7 +465,7 @@ mod tests {
             ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
         }
         fn ask_json(&self, prompt: &str, _schema: &Value, _options: &model::AskOptions) -> Result<Value> {
-            assert!(prompt.contains("THOUGHT IS FINISHED"), "only the ends are asked about");
+            assert!(prompt.contains("STAND ALONE"), "only whether the clips stand alone is asked about");
             self.asked.fetch_add(1, Ordering::SeqCst);
             self.verdict.clone().ok_or_else(|| Problem::busy("The judge", "judge").detail("usage limit reached").into())
         }
@@ -499,52 +504,62 @@ mod tests {
         let job = Job { folder, home: folder, info: &info, chapters: &Chapters::default(), transcript: &transcript, moments: &[], scores: &[], settled, provider: judge, meter: &meter };
         let mut answers = Answers::load(folder, &basis.model);
         let mut dropped = Dropped::default();
-        let kept = finish_endings(&job, &basis, &mut answers, &[], vec![draft(1, 8)], &mut dropped);
+        let kept = stand_alone(&job, &basis, &mut answers, &[], vec![draft(1, 8)], &mut dropped);
         (kept, answers, dropped)
     }
 
+    /// Clip 1 (sentences 1 to 8) should end one sentence later.
     fn says_later() -> Option<Value> {
-        Some(json!({"clips": [{"id": 1, "reason": "the answer follows", "finished": false, "end": 9, "end_finishes": true}]}))
+        Some(json!({"clips": [{"id": 1, "stranger": "clear", "opening": "clear", "closing": "the answer follows", "promise": "kept", "start": 0, "end": 9, "title": "", "start_clear": true, "end_closed": true, "delivers": true}]}))
     }
 
     #[test]
-    fn the_ends_are_asked_about_in_one_request_and_a_second_run_uses_what_was_said() {
-        let folder = crate::process::scratch("picks-finish-cache");
+    fn the_clips_are_asked_about_in_one_request_and_a_second_run_uses_what_was_said() {
+        let folder = crate::process::scratch("picks-standalone-cache");
         let judge = Judge { asked: AtomicUsize::new(0), verdict: says_later() };
         let (kept, answers, _) = checked(&folder, &judge, "podcast");
         assert_eq!((kept[0].last, judge.asked.load(Ordering::SeqCst)), (9, 1));
         answers.save(&folder).unwrap();
         // Run again, with a model that would say something else: it is not asked, and the saved answer is applied.
-        let other = Judge { asked: AtomicUsize::new(0), verdict: Some(json!({"clips": [{"id": 1, "reason": "done", "finished": true, "end": 0, "end_finishes": false}]})) };
+        let other = Judge { asked: AtomicUsize::new(0), verdict: Some(json!({"clips": [{"id": 1, "stranger": "clear", "opening": "clear", "closing": "done", "promise": "kept", "start": 0, "end": 0, "title": "", "start_clear": true, "end_closed": true, "delivers": true}]})) };
         let (kept, _, _) = checked(&folder, &other, "podcast");
         assert_eq!((kept[0].last, other.asked.load(Ordering::SeqCst)), (9, 0));
     }
 
     #[test]
-    fn a_request_that_fails_leaves_the_ends_as_they_were_and_saves_nothing() {
-        let folder = crate::process::scratch("picks-finish-fails");
+    fn a_request_that_fails_leaves_the_clips_as_they_were_and_saves_nothing() {
+        let folder = crate::process::scratch("picks-standalone-fails");
         let judge = Judge { asked: AtomicUsize::new(0), verdict: None };
         let (kept, answers, dropped) = checked(&folder, &judge, "podcast");
         assert_eq!((kept[0].last, kept.len(), dropped.total()), (8, 1, 0));
-        assert!(answers.finish.is_none());
+        assert!(answers.standalone.is_none());
     }
 
     #[test]
-    fn only_a_podcast_has_its_ends_checked() {
-        let folder = crate::process::scratch("picks-finish-gaming");
+    fn only_a_podcast_is_checked() {
+        let folder = crate::process::scratch("picks-standalone-gaming");
         let judge = Judge { asked: AtomicUsize::new(0), verdict: says_later() };
         let (kept, _, _) = checked(&folder, &judge, "gaming");
         assert_eq!((kept[0].last, judge.asked.load(Ordering::SeqCst)), (8, 0));
     }
 
     #[test]
-    fn answers_saved_before_the_ends_were_asked_about_are_still_read() {
-        let folder = crate::process::scratch("picks-finish-old");
+    fn answers_saved_before_the_clips_were_asked_about_are_still_read_and_the_old_question_is_asked_again() {
+        let folder = crate::process::scratch("picks-standalone-old");
         let judge = Judge { asked: AtomicUsize::new(0), verdict: says_later() };
         let (_, answers, _) = checked(&folder, &judge, "podcast");
         let mut saved: Value = serde_json::to_value(&answers).unwrap();
-        saved.as_object_mut().unwrap().remove("finish");
+        saved.as_object_mut().unwrap().remove("standalone");
+        // What the endings pass of an earlier version saved is another key, and it is left alone.
+        saved["finish"] = json!({"method": 2, "clips": [[1, 8]], "verdicts": [{"reason": "x", "finished": true, "end": 0, "there": false}]});
         let old: Answers = serde_json::from_value(saved).unwrap();
-        assert!(old.finish.is_none());
+        assert!(old.standalone.is_none());
+        // Answers of an earlier method of the same question are not used: the model is asked again.
+        let mut asked_before = answers;
+        asked_before.standalone.as_mut().unwrap().method = standalone::METHOD - 1;
+        asked_before.save(&folder).unwrap();
+        let other = Judge { asked: AtomicUsize::new(0), verdict: says_later() };
+        let (_, _, _) = checked(&folder, &other, "podcast");
+        assert_eq!(other.asked.load(Ordering::SeqCst), 1);
     }
 }

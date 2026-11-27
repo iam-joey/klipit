@@ -4,7 +4,7 @@
 //! ends after the checks (or why it was thrown out), so that two versions of the checks can be set side by side. A last line of each
 //! video (`"best"`) lists the clips that would be chosen from the model's answers (each window's own scores, no ranking request).
 //!
-//! With `CLIPKIT_REPLAY_ENDINGS=1` the model is asked (one request, as a run does) whether each clip ends where its thought is finished, and
+//! With `CLIPKIT_REPLAY_ENDINGS=1` the model is asked (one request, as a run does) whether each clip stands on its own (see `standalone`), and
 //! a line (`"endings"`) says what became of each clip. This is the only part that is not free.
 //!
 //! The video's chapters are read from its `video.json`. `CLIPKIT_REPLAY_INFO=<folder>` reads them from `<folder>/<video id>.json`
@@ -13,7 +13,7 @@
 #[cfg(test)]
 mod tests {
     use super::super::checks::{best_first, merge_overlaps, rank, refine_with, shorts_that_land, Dropped};
-    use super::super::finish::{self, Check};
+    use super::super::standalone::{self, Check};
     use super::super::{settings, windows, Candidate, Chapters, Settled};
     use crate::speech::Transcript;
     use serde_json::{json, Value};
@@ -100,19 +100,19 @@ mod tests {
             let drafts = merge_overlaps(all, sentences, &weights, &mut dropped);
             if std::env::var_os("CLIPKIT_REPLAY_ENDINGS").is_some() {
                 let rules = opening.as_ref().expect("opening rules");
-                let check = Check { sentences, talkers: &talkers, rules, chapters: &chapters, settled: &settled, language: &transcript.language };
+                let check = Check { sentences, words: &transcript.words, talkers: &talkers, rules, chapters: &chapters, settled: &settled, language: &transcript.language, cold_open: super::super::cold_open::last_sentence(sentences).unwrap_or(0) };
                 let asked = check.asked(&drafts, |draft| draft.total(&weights));
                 let chosen: Vec<&super::super::checks::Draft> = asked.iter().map(|at| &drafts[*at]).collect();
-                let reply = crate::model::ask_json(crate::model::default_provider().unwrap().as_ref(), &check.prompt(&chosen), &finish::schema(chosen.len()), &Default::default()).unwrap();
-                let verdicts = finish::verdicts(&reply, chosen.len());
+                let reply = crate::model::ask_json(crate::model::default_provider().unwrap().as_ref(), &check.prompt(&chosen), &standalone::schema(chosen.len()), &Default::default()).unwrap();
+                let verdicts = standalone::verdicts(&reply, chosen.len());
                 let mut thrown = Dropped::default();
                 let after = check.apply(drafts.clone(), &asked, &verdicts, &mut thrown);
                 let lines: Vec<Value> = drafts
                     .iter()
                     .map(|before| {
-                        let now = after.iter().find(|draft| draft.first == before.first && draft.title == before.title);
+                        let now = after.iter().find(|draft| draft.reason == before.reason && draft.first.abs_diff(before.first) < 30);
                         let said = asked.iter().position(|at| drafts[*at].first == before.first && drafts[*at].title == before.title).and_then(|slot| verdicts[slot].clone());
-                        json!({"first": before.first, "last": before.last, "seconds": before.end(sentences) - before.start(sentences), "last_after": now.map(|draft| draft.last), "seconds_after": now.map(|draft| draft.end(sentences) - draft.start(sentences)), "verdict": said.map(|v| json!({"finished": v.finished, "end": v.end, "there": v.there, "reason": v.reason})), "title": before.title, "note": before.note})
+                        json!({"first": before.first, "last": before.last, "seconds": before.end(sentences) - before.start(sentences), "last_after": now.map(|draft| draft.last), "seconds_after": now.map(|draft| draft.end(sentences) - draft.start(sentences)), "first_after": now.map(|draft| draft.first), "verdict": said, "title": before.title, "title_after": now.map(|draft| draft.title.clone()), "note": now.and_then(|draft| draft.note.clone())})
                     })
                     .collect();
                 writeln!(out, "{}", json!({"video": video, "endings": lines})).unwrap();
@@ -124,6 +124,75 @@ mod tests {
                 .map(|pick| json!({"first": pick.first, "last": pick.last, "kind": pick.length_kind, "seconds": pick.end - pick.start, "total": pick.total, "chapter": pick.chapter, "title": pick.title}))
                 .collect();
             writeln!(out, "{}", json!({"video": video, "best": best})).unwrap();
+        }
+    }
+
+    /// Picks a video again from the model's saved answers to its windows, as a run does (so the checks and the stands-alone request run for
+    /// real, and ask the model): `CLIPKIT_PICK=<video folder>[:<folder>...]`, with `CLIPKIT_HOME` set to a home whose settings are wanted.
+    /// Work on a copy of the folder: it writes `picks.json` and `pick-answers.json` there. What it chose is printed.
+    #[test]
+    #[ignore = "asks the model: set CLIPKIT_PICK"]
+    fn pick_from_saved_windows() {
+        let folders = std::env::var("CLIPKIT_PICK").expect("CLIPKIT_PICK");
+        let provider = crate::model::default_provider().unwrap();
+        for folder in folders.split(':').map(PathBuf::from) {
+            let video: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("video.json")).unwrap()).unwrap();
+            let info: crate::intake::VideoInfo = serde_json::from_value(video["info"].clone()).unwrap();
+            let transcript: Transcript = serde_json::from_str(&std::fs::read_to_string(folder.join("transcript.json")).unwrap()).unwrap();
+            let saved: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("pick-answers.json")).unwrap()).unwrap();
+            let settled: Settled = serde_json::from_value(saved["made_from"]["settled"].clone()).unwrap();
+            let options = super::super::Options { count: Some(settled.count), content_type: Some(settled.content_type.clone()), ..Default::default() };
+            let done = super::super::pick(&folder, &info, &transcript, provider.as_ref(), &options).unwrap();
+            let picks = &done.picks;
+            let seconds: Vec<f64> = picks.best().iter().map(|pick| pick.end - pick.start).collect();
+            println!(
+                "{}: {} calls, {:.0} s of model time; {} best of {} picks; dropped {:?}; lengths {:.0}-{:.0} s, {} over 60 s",
+                folder.file_name().unwrap().to_string_lossy(),
+                done.calls,
+                done.model_seconds,
+                seconds.len(),
+                picks.picks.len(),
+                picks.dropped,
+                seconds.iter().cloned().fold(f64::MAX, f64::min),
+                seconds.iter().cloned().fold(0.0, f64::max),
+                seconds.iter().filter(|seconds| **seconds > 60.0).count()
+            );
+        }
+    }
+
+    /// The blind viewer test (see [`super::super::blind`]) on the best clips of saved picks: `CLIPKIT_BLIND=<video folder>[:<folder>...]`,
+    /// `CLIPKIT_BLIND_OUT=<file>` for what it said of every clip, `CLIPKIT_BLIND_CACHE=<folder>` for where its answers are kept (a file for
+    /// each video), `CLIPKIT_BLIND_ALL=1` for every pick and not only the best. It asks the model once for each video, and not again for a clip
+    /// it has tested.
+    #[test]
+    #[ignore = "needs saved picks and a model: set CLIPKIT_BLIND"]
+    fn blind_test_picks() {
+        use super::super::blind::{self, Clip, Counts};
+        let folders = std::env::var("CLIPKIT_BLIND").expect("CLIPKIT_BLIND");
+        let cache = PathBuf::from(std::env::var("CLIPKIT_BLIND_CACHE").expect("CLIPKIT_BLIND_CACHE"));
+        let mut out = std::fs::File::create(std::env::var("CLIPKIT_BLIND_OUT").expect("CLIPKIT_BLIND_OUT")).unwrap();
+        let provider = crate::model::default_provider().unwrap();
+        for folder in folders.split(':').map(PathBuf::from) {
+            let video = folder.file_name().unwrap().to_string_lossy().to_string();
+            let transcript: Transcript = serde_json::from_str(&std::fs::read_to_string(folder.join("transcript.json")).unwrap()).unwrap();
+            let picks: super::super::Picks = crate::paths::read_json(&folder.join("picks.json")).expect("picks.json");
+            let chosen: &[super::super::Pick] = if std::env::var_os("CLIPKIT_BLIND_ALL").is_some() { &picks.picks } else { picks.best() };
+            let sentences = &transcript.sentences;
+            let talkers = crate::speech::speakers::of_sentences(&crate::speech::speakers::read(&folder), sentences);
+            let clips: Vec<Clip> = chosen.iter().map(|pick| Clip::of(sentences, &talkers, pick.first, pick.last, &pick.title)).collect();
+            let verdicts = blind::test(provider.as_ref(), &cache.join(format!("{video}.json")), &clips).unwrap();
+            let mut counts = Counts::default();
+            for ((pick, clip), verdict) in chosen.iter().zip(&clips).zip(&verdicts) {
+                counts.add(verdict.as_ref());
+                let line = json!({
+                    "video": video, "first": clip.first, "last": clip.last, "seconds": pick.end - pick.start, "title": clip.title,
+                    "starts": sentences[clip.first - 1].text, "ends": sentences[clip.last - 1].text, "blind": verdict,
+                });
+                writeln!(out, "{line}").unwrap();
+            }
+            writeln!(out, "{}", json!({"video": video, "language": transcript.language, "counts": counts})).unwrap();
+            let seconds: Vec<f64> = chosen.iter().map(|pick| pick.end - pick.start).collect();
+            println!("{video} [{}]: {counts:?} lengths {:.0}-{:.0} s", transcript.language, seconds.iter().cloned().fold(f64::MAX, f64::min), seconds.iter().cloned().fold(0.0, f64::max));
         }
     }
 

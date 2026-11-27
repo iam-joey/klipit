@@ -1280,7 +1280,7 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
     }
     let dropped = &found.dropped;
     println!(
-        "\nChecks threw out {} clips from the model: {} naming sentences that are not there, {} sponsor or intro, {} the wrong length, {} the wrong category, {} overlapping a better clip, {} from the show's own cold open, {} ending before the thought is finished.",
+        "\nChecks threw out {} clips from the model: {} naming sentences that are not there, {} sponsor or intro, {} the wrong length, {} the wrong category, {} overlapping a better clip, {} from the show's own cold open, {} ending before the thought is finished or not understandable on their own.",
         dropped.total(),
         dropped.invalid,
         dropped.sponsor,
@@ -1288,7 +1288,7 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
         dropped.category,
         dropped.overlap,
         dropped.cold_open,
-        dropped.ending + dropped.unfinished_short + dropped.unfinished_end
+        dropped.ending + dropped.unfinished_short + dropped.unfinished_end + dropped.not_standalone
     );
     if !found.opening_tested() {
         println!(

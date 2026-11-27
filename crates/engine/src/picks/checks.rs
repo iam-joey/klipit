@@ -35,6 +35,10 @@ pub struct Dropped {
     /// A model found that the thought is not finished where the clip ends, and no end that is allowed finishes it.
     #[serde(default)]
     pub unfinished_end: usize,
+    /// A model found that a viewer who sees only the clip would not follow it (a start that points at what was left out, a thought left open, a title
+    /// that is not delivered) and that no start and end that are allowed, within the longest a clip may go to, make it understandable.
+    #[serde(default)]
+    pub not_standalone: usize,
 }
 
 impl Dropped {
@@ -48,6 +52,7 @@ impl Dropped {
             + self.ending
             + self.unfinished_short
             + self.unfinished_end
+            + self.not_standalone
     }
 }
 
@@ -1220,6 +1225,23 @@ pub(super) fn thought_ends_after(sentences: &[Sentence], talkers: &[Option<u32>]
         || (talkers.len() >= sentences.len() && talkers[number].is_some() && talkers[number] != talkers[number - 1])
 }
 
+/// What is wrong with starting a clip on sentence `number`, if anything: it opens badly (a fragment, a reply, "it" with no name, a
+/// continuation). A sentence that follows another with no pause is a fine start: the cut falls at the first word of a sentence.
+pub(super) fn start_fault(rules: &Opening, sentences: &[Sentence], number: usize) -> Option<String> {
+    let text = &sentences[number - 1].text;
+    opening_fault(rules, text).or_else(|| is_reply(rules, text).then(|| "is a reply".to_string()))
+}
+
+/// Makes `draft` start on sentence `first` instead: what is worked out from the first sentence is worked out again.
+pub(super) fn move_start(draft: &mut Draft, first: usize, rules: &Opening, sentences: &[Sentence], words: &[Word], chapters: &Chapters) {
+    let starts = &sentences[first - 1];
+    draft.first = first;
+    draft.hook_type = strong_hook(rules, &starts.text).or(Some(HookType::Other));
+    draft.chapter = chapters.of_sentence(starts);
+    draft.opens_on_filler = cannot_cut_lead_in(rules, words, starts);
+    draft.penalty = 0;
+}
+
 /// A pause this long, in seconds, after a sentence ends a thought.
 const THOUGHT_PAUSE: f64 = 0.4;
 
@@ -1383,6 +1405,8 @@ mod tests {
             reply_words: ["yeah", "right", "exactly", "wow", "so", "i", "know"]
                 .map(String::from)
                 .to_vec(),
+            normal_longest: 60.0,
+            context_longest: 90.0,
         }
     }
 
@@ -1621,7 +1645,8 @@ mod tests {
                 cold_open: 0,
                 ending: 0,
                 unfinished_short: 0,
-                unfinished_end: 0
+                unfinished_end: 0,
+                not_standalone: 0
             }
         );
     }
