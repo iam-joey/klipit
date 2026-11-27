@@ -18,10 +18,10 @@ export const frameOf = (clip: ClipFile): Frame => canvasOf(clip);
 export const FOLLOW_TEXT = 'Follow for more';
 export const FOLLOW_SECONDS = 2;
 
-/** The badge: its colour, its text's size and the room round the text (shares of the frame's width), the gap above the captions, and how wide it may get. */
-const BADGE = { fill: '#d92626', ink: '#ffffff', size: 0.0426, padX: 0.05, padY: 0.02, gap: 0.03, widest: 0.84 };
 /** The gap between the badge and what it rests on, as a share of the frame's width. */
-export const BADGE_GAP = BADGE.gap;
+export const BADGE_GAP = 0.03;
+/** The badge: its colour, its text's size and the room round the text (shares of the frame's width), the gap round it, and how wide it may get. */
+const BADGE = { fill: '#d92626', ink: '#ffffff', size: 0.0426, padX: 0.05, padY: 0.02, gap: BADGE_GAP, widest: 0.84 };
 /** How long the badge takes to slide up (seconds), and how far under its place it starts (a share of its own height). */
 const SLIDE = 0.35;
 const FROM_BELOW = 0.6;
@@ -40,8 +40,8 @@ export function badgeLook(after: number): { rise: number; opacity: number } {
 /** The seconds the badge is on screen (at the end of the clip), as the recipe says or the usual. */
 export const badgeSeconds = (badge: FollowBadge): number => badge.seconds ?? FOLLOW_SECONDS;
 
-/** Where and how big the badge is: its size and its left and top, resting just above `captions` (the room of the captions), centred on the frame. */
-export function badgeBox(ctx: Canvas2D, font: string, text: string, frame: Frame, captions: Rect): { x: number; y: number; width: number; height: number; size: number } {
+/** Where and how big the badge is: its size and its left and top, its bottom edge at `bottom`, centred on the frame. */
+export function badgeBox(ctx: Canvas2D, font: string, text: string, frame: Frame, bottom: number): { x: number; y: number; width: number; height: number; size: number } {
   let size = BADGE.size * frame.width;
   ctx.font = `${size}px "${font}"`;
   const padX = BADGE.padX * frame.width;
@@ -51,8 +51,50 @@ export function badgeBox(ctx: Canvas2D, font: string, text: string, frame: Frame
   size *= shrink;
   const width = wide * shrink;
   const height = size + 2 * BADGE.padY * frame.width * shrink;
-  const bottom = captions.y - BADGE.gap * frame.width;
   return { x: (frame.width - width) / 2, y: Math.max(0, bottom - height), width, height, size };
+}
+
+/** What is on the frame where the badge could go: it keeps clear of all of it. */
+export interface Around {
+  /** The room of the captions, and of the title when it is on screen at the end. */
+  captions: Rect;
+  title: Rect | null;
+  /** Where the faces are on the frame. */
+  faces: Rect[];
+  /** The picture's rectangle (the window of a card), when the layout says one. */
+  picture: Rect | null;
+  /** A card (the post, the news) has its own marks under its window: the badge rests on the window's lower edge there. */
+  card: boolean;
+}
+
+const MOCK_BOTTOM = 1540 / 1920;
+
+const crosses = (a: Rect, b: Rect): boolean => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/**
+ * The bottom edge of the badge. It goes low in the frame (as the studio's mock-up has it: its bottom 80% of the way down) when that is clear of
+ * the captions, the title and every face; if not, just above the captions, or between the picture and the captions; if not, the highest free
+ * place above the captions. A face is never covered (the face boxes on the frame run from the hair to the chin).
+ */
+export function badgeSpot(frame: Frame, text: string, around: Around): number {
+  const height = badgeHeight(frame);
+  const width = Math.min(BADGE.widest * frame.width, (text.length * BADGE.size * 0.55 + 2 * BADGE.padX) * frame.width);
+  const room = BADGE.gap * frame.width;
+  const free = (bottom: number): boolean => {
+    const box = { x: (frame.width - width) / 2, y: bottom - height, width, height };
+    return (
+      box.y >= 0 &&
+      bottom <= frame.height - room &&
+      ![around.captions, ...(around.title ? [around.title] : [])].some((other) => crosses(box, other)) &&
+      !around.faces.some((face) => crosses(box, { x: face.x - room, y: face.y - room, width: face.width + 2 * room, height: face.height + 2 * room }))
+    );
+  };
+  const above = around.captions.y - room;
+  const under = around.picture ? around.picture.y + around.picture.height + room + height : null;
+  const first = [...(around.card && around.picture ? [around.picture.y + around.picture.height - room] : []), MOCK_BOTTOM * frame.height, above, ...(under === null ? [] : [under])].find(free);
+  if (first !== undefined) return first;
+  for (let bottom = above - 0.02 * frame.height; bottom >= height; bottom -= 0.02 * frame.height) if (free(bottom)) return bottom;
+  return Math.max(height, above);
 }
 
 /** The most height the badge has (its text at the usual size), in pixels: for deciding where it can rest before it is drawn. */

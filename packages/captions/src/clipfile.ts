@@ -26,6 +26,8 @@ export interface Part {
   crop?: Record<string, Rect>;
   /** The colours of the picture on the frame through the part: for each slice of `step` seconds from `from` (source), `rrggbb` for each band of 120 px of the frame, top to bottom, `------` where there is no picture. */
   backdrop?: { from: number; step: number; slices: string[] };
+  /** Where the faces of the people in the part land on the frame (hair to chin, over the whole part); empty when the layouts were planned before they were kept. */
+  faces?: Rect[];
 }
 
 /** Something that makes the clip look edited (`crates/engine/src/clips/effects.rs`). Times are seconds of the source video. */
@@ -40,6 +42,8 @@ export interface Effect {
 export interface Zones {
   title: Rect;
   captions: Rect;
+  /** The room at the top of the frame for a sticker (the hook box, a poll, a comment), clear of every face; absent when the faces leave none. */
+  sticker?: Rect;
 }
 
 /** How a style preset changes the captions of a clip (`crates/engine/src/clips/recipe.rs`). */

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadImage } from '@napi-rs/canvas';
 import { createScene, type ClipFile, type Recipe } from '../src/index.ts';
+import { badgeHeight, badgeSpot } from '../src/moves.ts';
 import { loadLogo, renderClip } from '../src/node.ts';
 import { canvas, changed, fixture, inkBox, root, styles } from './helpers.ts';
 import { mkdtempSync } from 'node:fs';
@@ -142,4 +143,19 @@ test('on a post card or the news the badge rests on the lower edge of the pictur
     const badge = createScene(clip, styles).shown.find((s) => s.kind === 'badge')!;
     assert.equal(badge.zone.y, settings.placement.picture.y + settings.placement.picture.height, kind);
   }
+});
+
+test('the badge goes low in the frame when that is clear, else just above the captions, and never on a face', () => {
+  const frame = { width: 1080, height: 1920 };
+  const around = (faces: { x: number; y: number; width: number; height: number }[], captions = { x: 60, y: 1480, width: 960, height: 300 }) => ({ captions, title: null, faces, picture: null, card: false });
+  const height = badgeHeight(frame);
+  // The captions leave no room at the mock-up's place (80% of the way down), so it rests above them.
+  assert.equal(badgeSpot(frame, 'Follow for more', around([])), 1480 - 0.03 * 1080);
+  // Captions higher up (over the picture): the badge goes low, as the mock-up has it.
+  assert.equal(badgeSpot(frame, 'Follow for more', around([], { x: 60, y: 900, width: 960, height: 300 })), (1540 / 1920) * 1920);
+  // A face where the badge would rest: it moves up to the first place clear of it, and never overlaps the face.
+  const face = { x: 400, y: 1250, width: 280, height: 260 };
+  const bottom = badgeSpot(frame, 'Follow for more', around([face]));
+  assert.ok(bottom <= face.y - 0.03 * 1080 || bottom - height >= face.y + face.height, `${bottom}`);
+  assert.ok(bottom !== 1480 - 0.03 * 1080);
 });

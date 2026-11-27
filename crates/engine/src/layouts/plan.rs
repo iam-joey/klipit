@@ -287,13 +287,11 @@ impl Look {
 /// style was put on after they were planned, or changed since.
 pub fn planned_for_style(clip: &ClipFile, recipe: Option<&Recipe>) -> bool {
     let wanted = Look::of_recipe(recipe);
-    let planned = clip
-        .parts
-        .iter()
-        .filter_map(|part| clip.layout_settings.get(&part.layout))
-        .map(|settings| settings.get(LOOK_KEY).and_then(|value| serde_json::from_value::<Look>(value.clone()).ok()));
-    // A clip planned in the usual way carries no note of it.
-    planned.into_iter().all(|made| made.unwrap_or_else(Look::of_nothing) == wanted)
+    let planned: Vec<_> = clip.parts.iter().filter_map(|part| clip.layout_settings.get(&part.layout)).collect();
+    // A clip planned in the usual way carries no note of its look. One planned before the faces were kept in the settings is planned again, so
+    // that what goes over the picture keeps off them.
+    planned.iter().all(|settings| settings.contains_key(FACES_KEY))
+        && planned.iter().all(|settings| settings.get(LOOK_KEY).and_then(|value| serde_json::from_value::<Look>(value.clone()).ok()).unwrap_or_else(Look::of_nothing) == wanted)
 }
 
 /// The layout that most of the clip is shown with now, of those that show the picture in one piece: what a plan for a new shape or padding
@@ -308,6 +306,13 @@ pub fn usual_layout(clip: &ClipFile) -> &'static str {
 
 /// The note in each layout's settings of what it was planned for (written only when that is not the usual 9:16, edge to edge).
 const LOOK_KEY: &str = "look";
+/// The note in each layout's settings of where the faces are on the frame.
+const FACES_KEY: &str = "faces";
+/// Where the room for a sticker starts (a share of the frame's height: under the app's own marks at the top), and the least height it is worth having.
+const STICKER_TOP: f64 = 140.0 / 1920.0;
+const STICKER_LEAST: f64 = 230.0 / 1920.0;
+/// How far hair reaches over a face's box (a share of its height).
+const HAIR: f64 = 0.3;
 
 /// The part a person picked the layout of, that holds `time`.
 fn picked_part(clip: &ClipFile, time: f64) -> Option<&Part> {
@@ -1120,11 +1125,18 @@ fn layout_settings_of(
                     .collect(),
             )
         });
+        let faces = faces_of(stretches, stretch.layout.name());
         if let Some(zones) = zones.get(stretch.layout.name()) {
-            entry.entry("safe_zones".to_string()).or_insert_with(
-                || json!({"title": canvas(&zones.title), "captions": canvas(&zones.captions)}),
-            );
+            entry.entry("safe_zones".to_string()).or_insert_with(|| {
+                let mut safe = json!({"title": canvas(&zones.title), "captions": canvas(&zones.captions)});
+                if let Some(top) = sticker_zone(&faces, &layouts.zones) {
+                    safe["sticker"] = canvas(&top);
+                }
+                safe
+            });
         }
+        // Where the faces are on the frame, for what is put over the picture and must never cover one (the follow badge, a sticker).
+        entry.entry(FACES_KEY.to_string()).or_insert_with(|| json!(faces.iter().map(canvas).collect::<Vec<_>>()));
         if !look.is_usual() {
             entry.entry(LOOK_KEY.to_string()).or_insert_with(|| json!(look));
         }
@@ -1146,6 +1158,42 @@ fn layout_settings_of(
         entry.insert("confirmed".into(), json!(camera.confirmed));
     }
     settings
+}
+
+/// Where the faces of every stretch that uses `layout` land on the frame, with the boxes that touch joined, so that a face that moves a little
+/// is one box.
+fn faces_of(stretches: &[Stretch], layout: &str) -> Vec<Area> {
+    let mut faces: Vec<Area> = Vec::new();
+    for face in stretches.iter().filter(|stretch| stretch.layout.name() == layout).flat_map(|stretch| stretch.fit.clear.iter()) {
+        let mut joined = *face;
+        // Everything the new box touches becomes part of it.
+        while let Some(at) = faces.iter().position(|other| touches(other, &joined)) {
+            let other = faces.swap_remove(at);
+            let (x, y) = (joined.x.min(other.x), joined.y.min(other.y));
+            joined = Area::new(x, y, joined.right().max(other.right()) - x, joined.bottom().max(other.bottom()) - y);
+        }
+        faces.push(joined);
+    }
+    faces.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    faces
+}
+
+fn touches(a: &Area, b: &Area) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+/// The room a sticker (the hook box, a poll, a comment) has at the top of the frame, clear of every face and the app's own marks: none when the
+/// faces leave too little room (the sticker then sits in the title zone, below the faces).
+fn sticker_zone(faces: &[Area], zones: &settings::Zones) -> Option<Area> {
+    let height = slot::canvas_height(zones);
+    let (top, least) = (height * STICKER_TOP, height * STICKER_LEAST);
+    // Hair is above the face's box.
+    let highest = faces.iter().map(|face| face.y - HAIR * face.height).fold(height, f64::min);
+    let room = highest - f64::from(zones.gap) - top;
+    (!faces.is_empty() && room >= least).then(|| {
+        let side = f64::from(zones.side);
+        Area::new(side, top, CANVAS_WIDTH - 2.0 * side, room)
+    })
 }
 
 /// How round the corners of each piece of a stretch are: those of a card for each picture when the clip's padding is rounded, and a circle for a window.

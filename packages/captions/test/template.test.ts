@@ -117,6 +117,27 @@ test('stickers go in the title zone, smaller when it cannot hold them, and carry
   }
 });
 
+test('a sticker goes to the top of the frame when the layout says there is room there clear of the faces, and stays below the faces when it says none', () => {
+  const sticker = (room: ReturnType<typeof area> | undefined) => {
+    const clip = changed(fixture('podcast'), (copy) => {
+      copy.recipe = { name: 'x', template: { kind: 'poll', question: 'Do you agree with this?', a: 'Yes', b: 'No way' }, captions: { off: true } };
+      copy.layout_settings.speaker_focus!.safe_zones!.sticker = room;
+    });
+    const scene = createScene(clip, styles);
+    const { ctx } = canvas();
+    scene.draw(ctx, 2);
+    return { box: inkBox(ctx)!, zone: scene.shown.find((one) => one.kind === 'title')!.zone };
+  };
+  const top = sticker(area(60, 140, 960, 520));
+  assert.ok(top.box.y0 >= 140 - 40 && top.box.y1 <= 140 + 520 + 40, JSON.stringify(top.box));
+  assert.deepEqual(top.zone, area(60, 140, 960, 520));
+  const below = sticker(undefined);
+  assert.ok(below.box.y0 >= 1189 - 40, JSON.stringify(below.box));
+  // Too little room at the top: the sticker is made smaller to fit it, not pushed down over what is below.
+  const small = sticker(area(60, 140, 960, 240));
+  assert.ok(small.box.y1 <= 140 + 240 + 40 && small.box.y1 - small.box.y0 < top.box.y1 - top.box.y0, JSON.stringify([small.box, top.box]));
+});
+
 test('the avatar shows the first letters of the first and last word of the name', () => {
   assert.equal(initials('Sam Rivera'), 'SR');
   assert.equal(initials('sam'), 'S');

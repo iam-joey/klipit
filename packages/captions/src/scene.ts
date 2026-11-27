@@ -7,10 +7,10 @@ import { canvasOf, CANVAS, type ClipFile, type RecipeCaptions, type Rect, type Z
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type StickerArt, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
 import { backdropBehind, contrast, guard, parseColour, READABLE } from './contrast.ts';
-import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSeconds, drawBadge, drawLogo, FOLLOW_TEXT, frameOf, type Frame } from './moves.ts';
+import { BADGE_GAP, badgeBox, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, FOLLOW_TEXT, frameOf, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
 import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
-import { drawn, NEWS, pageOf, type Page } from './template.ts';
+import { drawn, NEWS, pageOf, stickerRoom, type Page } from './template.ts';
 import { captionWords, partAt, timeline, type Timeline } from './timeline.ts';
 
 export interface SceneOptions {
@@ -99,12 +99,19 @@ function zonesOf(clip: ClipFile, part: number): Zones {
   return zones;
 }
 
+/** The room the title of a part has; for a sticker, where the sticker goes (the top of the frame when the layout has room there). */
+function titleRoom(clip: ClipFile, part: number): Rect {
+  const zones = zonesOf(clip, part);
+  return clip.recipe?.template && !pageOf(clip.recipe.template) ? stickerRoom(zones).zone : zones.title;
+}
+
 /**
  * The room for the captions of a part of the clip. `below` is the one the layout planned. `over` and `middle` put it over the picture (round
  * a share of the picture's height, no lower than planned), and clear of the room the title has when the clip has one.
  */
 function captionZone(clip: ClipFile, part: number, where: Place): Rect {
-  const { captions, title } = zonesOf(clip, part);
+  const { captions } = zonesOf(clip, part);
+  const title = titleRoom(clip, part);
   const picture = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement?.picture;
   if (where === 'below' || !picture) return captions;
   const lowest = captions.y + captions.height;
@@ -354,14 +361,14 @@ function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, w
   if (badge) {
     const text = badge.text ?? FOLLOW_TEXT;
     const start = Math.max(0, snap(duration - badgeSeconds(badge)));
-    // It rests above the captions and, when the title is on screen there too and the badge would run into it, above the title: over the picture, never on the words.
+    // It goes low in the frame, clear of the captions, the title and every face (see `badgeSpot`).
     const captions = captionZone(clip, last, where);
-    const title = drawn.find((item) => item.shown.kind === 'title' && item.shown.part === last && item.shown.end > start)?.shown.zone;
-    const room = (above: Rect) => ({ ...captions, y: above.y });
-    const probe = badgeHeight(frame);
-    // On a card (a post, the news) the picture sits in a window above the captions and the card's own marks (the icon row, the ticker) fill the rest: it rests on the window's lower edge.
-    const window = onCard ? clip.layout_settings[clip.parts[last]?.layout ?? 'auto']?.placement?.picture : undefined;
-    const zone = window ? room({ ...window, y: window.y + window.height }) : title && title.y < captions.y && title.y + title.height > captions.y - probe - BADGE_GAP * frame.width ? room(title) : captions;
+    const title = drawn.find((item) => item.shown.kind === 'title' && item.shown.part === last && item.shown.end > start)?.shown.zone ?? null;
+    const settings = clip.layout_settings[clip.parts[last]?.layout ?? 'auto'];
+    const picture = settings?.placement?.picture ?? null;
+    const bottom = badgeSpot(frame, text, { captions, title, faces: clip.parts[last]?.faces ?? [], picture, card: onCard });
+    // The line it rests on: just under it.
+    const zone = { ...captions, y: bottom + BADGE_GAP * frame.width };
     let box: ReturnType<typeof badgeBox> | null = null;
     items.push({
       shown: { kind: 'badge', start, end: duration, text, words: text.split(/\s+/).filter(Boolean), zone, part: last },
@@ -370,7 +377,7 @@ function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, w
         return { key: `b|${look.rise.toFixed(3)}|${look.opacity.toFixed(2)}`, view: { scale: look.rise, steps: [], opacity: look.opacity } };
       },
       paint(ctx, view) {
-        box ??= badgeBox(ctx, style.title.font, text, frame, zone);
+        box ??= badgeBox(ctx, style.title.font, text, frame, bottom);
         drawBadge(ctx, style.title.font, text, box, view.scale, view.opacity ?? 1);
       },
     });
@@ -435,7 +442,7 @@ function templateItems(clip: ClipFile, parts: Bounds, duration: number, fps: num
     const [from, to] = [Math.max(0, bounds.start), Math.min(duration, bounds.end)];
     if (to - from <= EPS) continue;
     const zones = zonesOf(clip, part);
-    const zone = zones.title;
+    const zone = titleRoom(clip, part);
     const made = drawn(clip, template, part, zones, fps);
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
