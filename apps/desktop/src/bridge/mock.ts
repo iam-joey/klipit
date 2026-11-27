@@ -234,6 +234,8 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     ...createAboutMock({ ready: scenario === "update_ready", say, delay }),
     ...createChatMock({ fast, availability: chat }),
     chooseFolder: async () => "/Users/you/Desktop/Clips",
+    chooseImage: async () => "/Users/you/Pictures/logo.png",
+    showPicture: async (path) => path,
     async onEvent(listener) {
       listeners.add(listener);
       resumeReport();

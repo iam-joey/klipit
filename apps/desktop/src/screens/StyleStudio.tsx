@@ -3,7 +3,7 @@ import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
 import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StyleCatalog, StyleChoice } from "../bridge/types";
 import { useBridge } from "../context";
 import { toProblem } from "../lib/problem";
-import { choiceOfClip, choiceOfStyle, frameHeightOf, kindIsOpen, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, type Opening } from "../lib/studio";
+import { backgroundOf, choiceOfClip, choiceOfStyle, forEngine, frameHeightOf, inputsFor, kindIsOpen, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, withStarts, type Opening, type TypedInput } from "../lib/studio";
 import { Button, ErrorNotice, Spinner } from "../ui";
 import { MusicNumbers, OptionGroup, Typed } from "./studio/Options";
 import { StudioPreview, type PreviewHandle } from "./studio/Preview";
@@ -59,6 +59,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const [saidSaved, setSaidSaved] = useState(false);
   const [busy, setBusy] = useState<"clip" | "all" | "mine" | null>(null);
   const [tab, setTab] = useState("styles");
+  /** Where the window can show each picture the person chose (a background): asked for when it is chosen. */
+  const [shown, setShown] = useState<Record<string, string>>({});
   const [compact, setCompact] = useState(false);
   const preview = useRef<PreviewHandle>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -101,8 +103,9 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const made = useMemo(() => (look && catalog && choice ? previewClip(look, catalog, choice, OPENINGS) : null), [look, catalog, choice]);
   const styles = useMemo(() => (catalog ? stylesOfKind(catalog, kind) : null), [catalog]);
   const current = catalog && choice && styles ? styleOfChoice(catalog, choice, styles.styles) : null;
-  const card = cards.find((one) => one.id === clip);
-  const videoUrl = look?.picture ? bridge.assetUrl(look.picture.file) : null;
+    const videoUrl = look?.picture ? bridge.assetUrl(look.picture.file) : null;
+  const wanted = catalog && choice ? backgroundOf(catalog, choice) : null;
+  const behind = wanted?.kind === "image" ? (shown[wanted.file] ? { kind: "image" as const, file: shown[wanted.file]! } : null) : wanted;
   const unplanned = made?.layout ? look?.unplanned[made.layout] : null;
 
   if (catalog && !kindIsOpen(catalog, kind)) {
@@ -116,7 +119,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
 
   const change = (patch: Partial<StyleChoice>, played?: { group: Parameters<typeof moveStart>[0] }) => {
     if (!choice || !catalog || !look) return;
-    const next = { ...choice, ...patch };
+    const next = withStarts(catalog, { ...choice, ...patch });
     setChoice(next);
     setSaidSaved(false);
     setProblem(null);
@@ -130,10 +133,10 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     setSaidSaved(false);
     try {
       if (which === "mine") {
-        setMine(await bridge.saveMyStyle(choice));
+        setMine(await bridge.saveMyStyle(forEngine(choice)));
         setSaidSaved(true);
       } else {
-        onStarted(await (which === "clip" ? bridge.applyStyle(videoKey, clip, choice) : bridge.applyStyleToAll(videoKey, choice)));
+        onStarted(await (which === "clip" ? bridge.applyStyle(videoKey, clip, forEngine(choice)) : bridge.applyStyleToAll(videoKey, forEngine(choice))));
       }
     } catch (thrown) {
       setProblem(toProblem(thrown));
@@ -143,11 +146,24 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   }
 
   const sections = catalog ? sectionsFor(catalog, kind) : [];
+  const inputs = new Map<string, TypedInput[]>(catalog && choice ? inputsFor(catalog, choice).map((entry) => [entry.group, entry.inputs]) : []);
+  async function pickImage(key: TypedInput["key"]) {
+    try {
+      const file = await bridge.chooseImage();
+      if (!file) return;
+      setShown((now) => ({ ...now, [file]: "" }));
+      const address = await bridge.showPicture(file);
+      setShown((now) => ({ ...now, [file]: address }));
+      change({ [key]: file });
+    } catch (thrown) {
+      setProblem(toProblem(thrown));
+    }
+  }
   const tabs: [string, string][] = [["styles", "Styles"], ...sections.map((section): [string, string] => [section.id, section.title])];
   const showing = (id: string) => !compact || tab === id;
   const resetTo = (style: ReadyMadeStyle) => {
     if (!catalog || !choice || !look) return;
-    const next = choiceOfStyle(catalog, style, choice);
+    const next = withStarts(catalog, choiceOfStyle(catalog, style, choice));
     setChoice(next);
     setProblem(null);
     setSaidSaved(false);
@@ -192,10 +208,9 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                 ))}
               </select>
             </label>
-            <StudioPreview ref={preview} look={look} clip={made.clip} videoUrl={videoUrl} frameHeight={frameHeightOf(choice)} />
+            <StudioPreview ref={preview} look={look} clip={made.clip} videoUrl={videoUrl} frameHeight={frameHeightOf(choice)} behind={behind} />
             <p className="studio-summary muted small">{summaryOf(catalog, choice, ["frame", "capLook", "capAnim", "template", "music"])}</p>
             {unplanned ? <p className="small" style={{ color: "var(--warn)" }}>{unplanned}</p> : null}
-            {card ? <p className="muted small studio-title">{card.title}</p> : null}
           </aside>
           <div className="studio-controls">
             {compact ? (
@@ -223,7 +238,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                       kind={kind}
                       choice={choice}
                       onPick={(option) => change({ [group.id]: option }, group.play ? { group: group.id } : undefined)}
-                      extra={<Typed group={group} choice={choice} onChange={(patch) => change(patch)} />}
+                      extra={<Typed inputs={inputs.get(group.id) ?? []} choice={choice} onChange={(patch) => change(patch)} onPickImage={(key) => void pickImage(key)} />}
                     />
                   ))}
                   <MusicNumbers section={section} choice={choice} onChange={setChoice} />

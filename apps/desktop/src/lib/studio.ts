@@ -4,10 +4,6 @@
 
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleNumber, StyleOption, StyleSection } from "../bridge/types";
 
-/** The longest second line under the headline and the longest handle (the engine refuses more; these stop the typing there). */
-export const SUB_LINE_LONGEST = 60;
-export const HANDLE_LONGEST = 30;
-
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
 export interface Mapping {
   layout?: string;
@@ -21,8 +17,18 @@ export interface Mapping {
   opening?: string;
   effect?: { kind: string; from?: number; to?: number; strength?: number; params?: Record<string, unknown> };
   end_card?: { seconds: number; fade_in: number };
-  music?: { family?: string; level?: number };
+  music?: { family?: string; level?: number; rise?: { peak: number; seconds: number } };
   clear_music?: boolean;
+  steady_music?: boolean;
+  captions_off?: boolean;
+  /** A card or sticker the headline goes on; its words are the choice's own (see `inputsOf`). */
+  template?: { kind: string; dark?: boolean; name?: string; handle?: string; question?: string; a?: string; b?: string; text?: string };
+  emph?: string;
+  follow?: Record<string, unknown>;
+  /** The person's logo as a watermark (the choice's `logo`). */
+  watermark?: boolean;
+  /** What the option is on a podcast video, when that differs from the rest of the mapping. */
+  podcast?: Mapping;
 }
 
 export interface Opening {
@@ -34,7 +40,11 @@ export interface Opening {
   ease?: string;
 }
 
-export const mappingOf = (option: StyleOption | undefined): Mapping | undefined => option?.maps_to as Mapping | undefined;
+/** What an option does on a podcast video (the studio is for podcasts): its mapping, or the part of it that says what it is for podcasts. */
+export const mappingOf = (option: StyleOption | undefined): Mapping | undefined => {
+  const mapping = option?.maps_to as Mapping | undefined;
+  return mapping?.podcast ?? mapping;
+};
 
 export const groupsOf = (catalog: StyleCatalog): StyleGroup[] => catalog.sections.flatMap((section) => section.groups);
 
@@ -100,10 +110,73 @@ export function layoutOf(catalog: StyleCatalog, choice: StyleChoice): string | n
   return null;
 }
 
-/** The extra things a choice needs typed, from what its options say: the headline's second line and the handle. */
-export function extrasOf(catalog: StyleCatalog, choice: StyleChoice): { subLine: boolean; handle: boolean } {
-  const mappings = mappingsOf(catalog, choice);
-  return { subLine: mappings.some((mapping) => mapping.title?.mode === "sub"), handle: mappings.some((mapping) => mapping.end_card !== undefined) };
+/** Something the person types or picks for an option: its words, colours or a picture. `key` is the field of the choice that holds it. */
+export interface TypedInput {
+  key: ExtraKey;
+  label: string;
+  kind: "text" | "colour" | "image";
+  /** The longest text the engine takes. */
+  max?: number;
+  placeholder?: string;
+  /** What is used when nothing is typed (the poll's usual question) or what a colour starts as. */
+  initial?: string;
+  help?: string;
+}
+
+export type ExtraKey = "subLine" | "handle" | "logo" | "name" | "pollQuestion" | "pollA" | "pollB" | "commentText" | "bgColour" | "bgFrom" | "bgTo" | "bgImage";
+
+/** The longest of each typed text (the engine's own limits, `clips::recipe` and `studio::choice`). */
+export const SUB_LINE_LONGEST = 60;
+export const HANDLE_LONGEST = 30;
+const NAME_LONGEST = 30;
+const QUESTION_LONGEST = 60;
+const ANSWER_LONGEST = 24;
+const COMMENT_LONGEST = 120;
+
+/** What an option needs from the person, read from what it says it does: the headline's second line, the handle, a logo, the words of a card, a background. */
+export function inputsOf(mapping: Mapping | undefined): TypedInput[] {
+  if (!mapping) return [];
+  const found: TypedInput[] = [];
+  if (mapping.title?.mode === "sub") found.push({ key: "subLine", label: "Second line under the headline", kind: "text", max: SUB_LINE_LONGEST, placeholder: "For example: From the full episode", help: "The same second line goes on every clip you apply this to." });
+  if (mapping.end_card) found.push({ key: "handle", label: "Your handle", kind: "text", max: HANDLE_LONGEST, placeholder: "@yourname", help: "Shown on a black card after the clip." });
+  if (mapping.watermark) found.push({ key: "logo", label: "Your logo", kind: "image", help: "A PNG with a see-through background looks best." });
+  const kind = mapping.template?.kind;
+  if (kind === "post") found.push({ key: "name", label: "Your name", kind: "text", max: NAME_LONGEST, placeholder: "Sam Rivera" }, { key: "handle", label: "Your handle", kind: "text", max: HANDLE_LONGEST, placeholder: "@samrivera" });
+  if (kind === "poll") found.push({ key: "pollQuestion", label: "Poll question", kind: "text", max: QUESTION_LONGEST, initial: "Do you agree with this?" }, { key: "pollA", label: "First answer", kind: "text", max: ANSWER_LONGEST, initial: "Yes" }, { key: "pollB", label: "Second answer", kind: "text", max: ANSWER_LONGEST, initial: "No way" });
+  if (kind === "comment") found.push({ key: "commentText", label: "The comment the clip answers", kind: "text", max: COMMENT_LONGEST, placeholder: "Is this actually true?" });
+  if (mapping.background === "colour") found.push({ key: "bgColour", label: "Background colour", kind: "colour", initial: "#1f3a5f" });
+  if (mapping.background === "gradient") found.push({ key: "bgFrom", label: "Gradient, top colour", kind: "colour", initial: "#2b1055" }, { key: "bgTo", label: "Gradient, bottom colour", kind: "colour", initial: "#4a69bd" });
+  if (mapping.background === "image") found.push({ key: "bgImage", label: "Background picture", kind: "image" });
+  return found.filter((input, index) => found.findIndex((other) => other.key === input.key) === index);
+}
+
+/** The typed things the choice's options need, and the group each belongs under (the group whose chosen option asks for it). */
+export function inputsFor(catalog: StyleCatalog, choice: StyleChoice): { group: StyleGroupId; inputs: TypedInput[] }[] {
+  return groupsOf(catalog).map((group) => ({ group: group.id, inputs: inputsOf(mappingOf(optionIn(group, choice[group.id]))) })).filter((entry) => entry.inputs.length > 0);
+}
+
+/** The choice with the starting colours of what it now needs filled in (a colour cannot be left empty: the engine refuses it). */
+export function withStarts(catalog: StyleCatalog, choice: StyleChoice): StyleChoice {
+  const next = { ...choice };
+  for (const { inputs } of inputsFor(catalog, choice)) for (const input of inputs) if (input.kind === "colour" && !next[input.key]) next[input.key] = input.initial ?? "#000000";
+  return next;
+}
+
+/** The choice as the engine takes it: a typed thing nobody has typed is left out, so a field the engine does not have yet is never sent. */
+export function forEngine(choice: StyleChoice): StyleChoice {
+  const sent: Record<string, unknown> = { ...choice };
+  for (const key of EXTRA) if (sent[key] === null || sent[key] === undefined || sent[key] === "") delete sent[key];
+  return sent as unknown as StyleChoice;
+}
+const EXTRA = new Set<string>(["logo", "name", "pollQuestion", "pollA", "pollB", "commentText", "bgColour", "bgFrom", "bgTo", "bgImage"]);
+
+/** What is behind the picture when the choice says a colour, a gradient or a picture of the person's own; null for black or blur (the layout says). */
+export function backgroundOf(catalog: StyleCatalog, choice: StyleChoice): { kind: "colour"; colour: string } | { kind: "gradient"; from: string; to: string } | { kind: "image"; file: string } | null {
+  const kind = mappingsOf(catalog, choice).find((mapping) => mapping.background)?.background;
+  if (kind === "colour" && choice.bgColour) return { kind, colour: choice.bgColour };
+  if (kind === "gradient" && choice.bgFrom && choice.bgTo) return { kind, from: choice.bgFrom, to: choice.bgTo };
+  if (kind === "image" && choice.bgImage) return { kind, file: choice.bgImage };
+  return null;
 }
 
 /** The music's numbers of a section, each with whether the options chosen use it now. */
@@ -120,7 +193,7 @@ export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, v
 
 // ------------------------------------------------------------------------------------------------------------------- the preview's clip
 
-type Recipe = { name: string; captions?: { anim?: string; place?: string }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number } } };
+type Recipe = { name: string; captions?: { anim?: string; place?: string }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number } }; template?: Record<string, unknown>; emph?: string };
 type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
 export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] } };
 
@@ -147,6 +220,21 @@ export function toClip(kept: { start: number; end: number }[], source: number): 
 }
 
 export const clipSeconds = (kept: { start: number; end: number }[]): number => kept.reduce((sum, span) => sum + span.end - span.start, 0);
+
+/** A card or sticker with the person's own words in it (the poll's usual ones when none are typed), as `Template` is written in a clip file. */
+function templateWith(template: NonNullable<Mapping["template"]>, choice: StyleChoice): Record<string, unknown> {
+  const own = (value: string | null | undefined, usual = "") => value?.trim() || usual;
+  switch (template.kind) {
+    case "post":
+      return { kind: "post", dark: template.dark ?? false, name: own(choice.name), handle: own(choice.handle) };
+    case "poll":
+      return { kind: "poll", question: own(choice.pollQuestion, "Do you agree with this?"), a: own(choice.pollA, "Yes"), b: own(choice.pollB, "No way") };
+    case "comment":
+      return { kind: "comment", text: own(choice.commentText) };
+    default:
+      return { kind: template.kind };
+  }
+}
 
 /** The effects the choice puts on a clip (the colour look over all of it, and each option's own), as `recipes::effects_of` writes them. */
 function effectsOf(mappings: Mapping[], kept: { start: number; end: number }[]): Effect[] {
@@ -179,16 +267,21 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const card = mappings.find((mapping) => mapping.end_card)?.end_card;
   const opening = mappings.find((mapping) => mapping.opening)?.opening;
   const handle = choice.handle?.trim();
+  const template = mappings.find((mapping) => mapping.template)?.template;
+  const emph = mappings.find((mapping) => mapping.emph)?.emph;
   const recipe: Recipe = {
     name: "studio",
     captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim, place: mappings.find((mapping) => mapping.caption_place)?.caption_place },
     ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : { mode: title.mode } } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
     ...(card ? { ending: { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } } : {}),
+    ...(template ? { template: templateWith(template, choice) } : {}),
+    ...(emph ? { emph } : {}),
   };
   const own = (base.effects ?? []).filter((effect) => effect.source !== "auto" && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
   const clip: PreviewClip = {
     ...base,
+    ...(mappings.some((mapping) => mapping.captions_off) ? { words: [] } : {}),
     ...(plan ? { parts: plan.parts, zooms: plan.zooms, layout_settings: { ...base.layout_settings, ...plan.layout_settings } } : {}),
     captions: { ...base.captions, style: mappings.find((mapping) => mapping.caption_style)?.caption_style ?? base.captions.style },
     effects: [...own, ...effectsOf(mappings, base.kept)],
@@ -229,6 +322,8 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.look) checks.push(looks.has(mapping.look));
     if (mapping.opening) checks.push(same(recipe?.opening, openings[mapping.opening]));
     if (mapping.effect) checks.push(kinds.has(mapping.effect.kind));
+    if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || recipe.template.dark === mapping.template.dark));
+    if (mapping.emph) checks.push(recipe?.emph === mapping.emph);
     if (mapping.end_card) checks.push(recipe?.ending?.card !== undefined);
     if (mapping.music || mapping.clear_music) checks.push(mapping.clear_music ? !file.music : !!file.music);
     return checks.length === 0 ? undefined : checks.every(Boolean);
@@ -248,6 +343,10 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
   const card = recipe?.ending?.card;
   if (card?.text) choice.handle = card.text;
   if (recipe?.title?.mode === "sub" && recipe.title.text) choice.subLine = recipe.title.text;
+  const words = recipe?.template as Record<string, string> | undefined;
+  if (words?.kind === "post") [choice.name, choice.handle] = [words.name ?? null, words.handle ?? null];
+  if (words?.kind === "poll") [choice.pollQuestion, choice.pollA, choice.pollB] = [words.question ?? null, words.a ?? null, words.b ?? null];
+  if (words?.kind === "comment") choice.commentText = words.text ?? null;
   return choice;
 }
 

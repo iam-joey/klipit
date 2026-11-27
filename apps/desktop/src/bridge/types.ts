@@ -644,7 +644,7 @@ export interface StyleChoice {
   opening: string;
   emph: string;
   ending: string;
-  /** How loud the music is (percent), where it peaks (percent of the clip) and how long it takes to rise (seconds). */
+  /** The music's three numbers, as the list's `numbers` say (their units and ranges are there). */
   musicVolume: number;
   musicPeak: number;
   musicRise: number;
@@ -652,10 +652,25 @@ export interface StyleChoice {
   handle: string | null;
   /** The line under the headline, for `headline: "sub"` (the same on every clip it is put on); null otherwise. */
   subLine: string | null;
+  /**
+   * What the options that need the person's own words, colours or files take. Each is only there once the list has an option that needs it
+   * (the studio reads which from the option's mapping), and is left out of what is sent while it is empty: the logo of the logo ending, the name
+   * of a post card (its handle is `handle`), a poll's question and answers, a comment, the colour, the two colours or the picture of a background.
+   */
+  logo?: string | null;
+  name?: string | null;
+  pollQuestion?: string | null;
+  pollA?: string | null;
+  pollB?: string | null;
+  commentText?: string | null;
+  bgColour?: string | null;
+  bgFrom?: string | null;
+  bgTo?: string | null;
+  bgImage?: string | null;
 }
 
 /** The ids of the groups: the fields of a StyleChoice that hold an option id. */
-export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle">;
+export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle" | "subLine" | "logo" | "name" | "pollQuestion" | "pollA" | "pollB" | "commentText" | "bgColour" | "bgFrom" | "bgTo" | "bgImage">;
 
 export interface StyleReel {
   page: string;
@@ -982,6 +997,10 @@ export interface Bridge {
   chooseFile(): Promise<string | null>;
   /** A video file was dropped on the window: its full path. */
   onFileDrop(listener: (path: string) => void): Promise<() => void>;
+  /** The Mac's file picker for a picture (PNG, JPEG or WebP): a logo, a background. null when the person cancels. */
+  chooseImage(): Promise<string | null>;
+  /** An address the window can show a picture file the person chose with `chooseImage` at (the file is made showable first). */
+  showPicture(path: string): Promise<string>;
   /** The Mac's folder picker. null when the person cancels. */
   chooseFolder(start: string | null): Promise<string | null>;
   /** The music folder in use and how many songs it holds, in all and for each mood. */

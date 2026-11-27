@@ -94,6 +94,7 @@ pub fn run() {
             commands::style_catalog,
             commands::check_style,
             commands::studio_look,
+            commands::allow_picture,
             commands::my_style,
             commands::save_my_style,
             commands::clear_my_style,

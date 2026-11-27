@@ -92,6 +92,14 @@ export const tauriBridge: Bridge = {
   onFileDrop: (listener) => getCurrentWebview().onDragDropEvent((event) => {
     if (event.payload.type === "drop" && event.payload.paths[0]) listener(event.payload.paths[0]);
   }),
+  async chooseImage() {
+    const chosen = await open({ multiple: false, title: "Choose a picture", filters: [{ name: "Picture", extensions: ["png", "jpg", "jpeg", "webp"] }] });
+    return typeof chosen === "string" ? chosen : null;
+  },
+  async showPicture(path) {
+    await ask("allow_picture", { path });
+    return convertFileSrc(path);
+  },
   async chooseFolder(start) {
     const chosen = await open({ directory: true, multiple: false, defaultPath: start ?? undefined, title: "Choose a folder" });
     return typeof chosen === "string" ? chosen : null;

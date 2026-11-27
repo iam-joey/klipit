@@ -3,7 +3,10 @@ import type { StudioLook } from "../../bridge/types";
 import { clipSeconds, toClip, toSource, type Opening, type PreviewClip } from "../../lib/studio";
 import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, type FramePlan } from "../../lib/studioFrame";
 import { Button } from "../../ui";
+import type { backgroundOf } from "../../lib/studio";
 import { drawEndCard, loadCaptionFonts, sceneOf } from "./captionsKit";
+
+type Behind = NonNullable<ReturnType<typeof backgroundOf>>;
 
 export interface PreviewHandle {
   /** Plays from this many seconds into the clip (what clicking a move does). */
@@ -38,7 +41,7 @@ const SLIDER_STEPS = 1000;
  * captions package. Everything is drawn here in the window as the choice changes; no video is made. A phone-shaped picture, play and pause, a position
  * slider and sound.
  */
-export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; frameHeight: number }>(function StudioPreview({ look, clip, videoUrl, frameHeight }, handle) {
+export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; frameHeight: number; behind: Behind | null }>(function StudioPreview({ look, clip, videoUrl, frameHeight, behind }, handle) {
   const stage = useRef<HTMLDivElement>(null);
   const picture = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
@@ -62,8 +65,8 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
 
   // Where the player is, kept out of React state: it changes every frame.
   const live = useRef({ playing: true, t: 0, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", scale: 1 });
-  const latest = useRef({ clip, scene, seconds, cardSeconds, card, sourceStart, hasVideo: !!videoUrl, frameHeight });
-  latest.current = { clip, scene, seconds, cardSeconds, card, sourceStart, hasVideo: !!videoUrl, frameHeight };
+  const latest = useRef({ clip, scene, seconds, cardSeconds, card, sourceStart, hasVideo: !!videoUrl, frameHeight, behind });
+  latest.current = { clip, scene, seconds, cardSeconds, card, sourceStart, hasVideo: !!videoUrl, frameHeight, behind };
   live.current.playing = playing;
 
   useEffect(() => void loadCaptionFonts().then(() => setFontsReady(true)), []);
@@ -112,7 +115,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     let frameRequest = 0;
     const drawNow = (nowMs: number) => {
       frameRequest = requestAnimationFrame(drawNow);
-      const { clip: now, scene: current, seconds: length, cardSeconds: tail, card: ending, sourceStart: start, hasVideo, frameHeight: high } = latest.current;
+      const { clip: now, scene: current, seconds: length, cardSeconds: tail, card: ending, sourceStart: start, hasVideo, frameHeight: high, behind: back } = latest.current;
       const player = live.current;
       const element = video.current;
       const kept = now.kept;
@@ -176,7 +179,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       const motion = motionAt(now, source, plan.focus);
       const opening = now.recipe?.opening as Opening | undefined;
       const ctx = canvas.getContext("2d")!;
-      drawPicture(ctx, scale, high, element && hasVideo && element.readyState >= 2 ? element : null, plan, now, blurPieces, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t) : []);
+      drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? element : null, plan, now, blurPieces, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t) : []);
       const name = lookOf(now);
       canvas.style.filter = name ? `url(#studio-look-${name})` : "";
       canvas.style.transform = moves(motion) ? motionTransform(motion) : "";
@@ -247,10 +250,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
 });
 
 /** The picture of a moment on the frame: black, the blurred copy when the layout has one, each piece in its place, then the black of an opening. */
-function drawPicture(ctx: CanvasRenderingContext2D, scale: number, high: number, source: HTMLVideoElement | null, plan: FramePlan, clip: PreviewClip, blurred: ReturnType<typeof blurSource>, boxes: { x: number; y: number; width: number; height: number }[]) {
+function drawPicture(ctx: CanvasRenderingContext2D, scale: number, high: number, behind: Behind | null, source: HTMLVideoElement | null, plan: FramePlan, clip: PreviewClip, blurred: ReturnType<typeof blurSource>, boxes: { x: number; y: number; width: number; height: number }[]) {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  ctx.fillStyle = "#000";
-  ctx.fillRect(0, 0, FRAME.width, high);
+  paintBehind(ctx, high, behind);
   // The clip file's pixels are the video's as the planner saw it; the file played may be a smaller copy of it.
   const by = source ? source.videoWidth / clip.video.width : 1;
   if (source && plan.blurredTo !== null) {
@@ -272,6 +274,36 @@ function drawPicture(ctx: CanvasRenderingContext2D, scale: number, high: number,
   ctx.fillStyle = "#000";
   for (const box of boxes) ctx.fillRect(box.x, box.y, box.width, box.height);
 }
+
+/** The colour, gradient or picture of the person's own behind the picture; black when there is none. */
+function paintBehind(ctx: CanvasRenderingContext2D, high: number, behind: Behind | null) {
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, FRAME.width, high);
+  if (!behind) return;
+  if (behind.kind === "colour") {
+    ctx.fillStyle = behind.colour;
+    ctx.fillRect(0, 0, FRAME.width, high);
+  } else if (behind.kind === "gradient") {
+    const fill = ctx.createLinearGradient(0, 0, 0, high);
+    fill.addColorStop(0, behind.from);
+    fill.addColorStop(1, behind.to);
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, FRAME.width, high);
+  } else {
+    let image = pictures.get(behind.file);
+    if (!image) {
+      image = new Image();
+      image.src = behind.file;
+      pictures.set(behind.file, image);
+    }
+    if (image.complete && image.naturalWidth > 0) {
+      // Covers the frame: as large as needed, the middle of it.
+      const fit = Math.max(FRAME.width / image.naturalWidth, high / image.naturalHeight);
+      ctx.drawImage(image, (FRAME.width - image.naturalWidth * fit) / 2, (high - image.naturalHeight * fit) / 2, image.naturalWidth * fit, image.naturalHeight * fit);
+    }
+  }
+}
+const pictures = new Map<string, HTMLImageElement>();
 
 let scratch: HTMLCanvasElement | null = null;
 function shrunk(width: number, height: number): HTMLCanvasElement {
