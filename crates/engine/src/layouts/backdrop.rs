@@ -68,15 +68,25 @@ fn colours(tone: &str) -> Option<Vec<[f64; 3]>> {
         .collect()
 }
 
+/// The colour grids of a scan's looks, read from their hex text once (a plan makes a backdrop for each part, and the studio plans a clip dozens of ways).
+pub struct Tones(Vec<(f64, Vec<[f64; 3]>)>);
+
+impl Tones {
+    pub fn of(scan: &Scan) -> Self {
+        Self(
+            scan.samples
+                .iter()
+                .filter_map(|sample| Some((sample.t, colours(&sample.tone)?)))
+                .collect(),
+        )
+    }
+}
+
 /// The backdrop of `from` to `to` (seconds of the source video) for a picture that the part shows as `crop` (pixels of the scanned
 /// video) at `shown` on the frame. `None` when the scan holds no colours (a scan from before they were kept) or the picture
 /// covers none of the middle of the frame.
-pub fn backdrop(scan: &Scan, from: f64, to: f64, crop: &Area, shown: &Area) -> Option<Backdrop> {
-    let looks: Vec<(f64, Vec<[f64; 3]>)> = scan
-        .samples
-        .iter()
-        .filter_map(|sample| Some((sample.t, colours(&sample.tone)?)))
-        .collect();
+pub fn backdrop(scan: &Scan, tones: &Tones, from: f64, to: f64, crop: &Area, shown: &Area) -> Option<Backdrop> {
+    let looks = &tones.0;
     if looks.is_empty() || to <= from {
         return None;
     }
@@ -239,7 +249,7 @@ mod tests {
         let scan = scan_of(tone);
         let crop = Area::new(0.0, 0.0, 1920.0, 1080.0);
         let shown = Area::new(0.0, 656.0, 1080.0, 608.0);
-        let made = backdrop(&scan, 0.0, 2.0, &crop, &shown).unwrap();
+        let made = backdrop(&scan, &Tones::of(&scan), 0.0, 2.0, &crop, &shown).unwrap();
         assert_eq!((made.from, made.step, made.slices.len()), (0.0, 0.5, 4));
         let bands: Vec<&str> = (0..16)
             .map(|at| &made.slices[0][at * 6..at * 6 + 6])
@@ -249,6 +259,7 @@ mod tests {
         assert_eq!(bands[0], "------");
         assert_eq!(bands[15], "------");
         // A scan with no colours has no backdrop.
-        assert!(backdrop(&scan_of(String::new()), 0.0, 2.0, &crop, &shown).is_none());
+        let blank = scan_of(String::new());
+        assert!(backdrop(&blank, &Tones::of(&blank), 0.0, 2.0, &crop, &shown).is_none());
     }
 }

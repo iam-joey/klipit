@@ -371,11 +371,21 @@ pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &Cl
 }
 
 /// Plans a clip many ways from one reading of its scan: for the live preview of the studio, which asks for every layout at every shape and padding.
+/// What does not depend on the style asked for (who said each word, the people of each shot, the colour grids) is worked out once here.
 pub struct Replanner<'a> {
     clip: &'a ClipFile,
     settings: Settings,
     scan: scan::Scan,
     voices: Vec<speakers::Voice>,
+    shared: plan::Shared,
+}
+
+/// One plan the studio asks of a [`Replanner`]: `recipe` gives the shape, padding and frame, `layout` the frame the clip is otherwise shown in.
+/// `lean`: the parts hold no backdrop and no burned-in text (see [`plan::plan_with`]).
+pub struct Job {
+    pub recipe: clips::Recipe,
+    pub layout: String,
+    pub lean: bool,
 }
 
 impl<'a> Replanner<'a> {
@@ -383,27 +393,48 @@ impl<'a> Replanner<'a> {
         let settings = Settings::load(home)?;
         let mut faces = Faces::new(settings.scan.face_finder);
         let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
-        Ok(Self {
-            clip,
-            settings,
-            scan,
-            voices: speakers::read(folder),
-        })
+        let voices = speakers::read(folder);
+        let shared = plan::Shared::of(clip, &scan, &settings, &voices);
+        Ok(Self { clip, settings, scan, voices, shared })
     }
 
     /// The plan of the clip as `recipe` says (its shape, padding and frame) with `layout` as the frame it is otherwise shown in.
     pub fn plan(&self, recipe: &clips::Recipe, layout: &str) -> Result<plan::Plan> {
-        check_layout(&Options {
-            content_type: "podcast",
-            layout: Some(layout),
-            quality: 1080,
-        })?;
+        self.plan_on(&mut self.blank(), &Job { recipe: recipe.clone(), layout: layout.to_string(), lean: false })
+    }
+
+    /// Every job's plan, in the order of the jobs, made on all of the Mac's cores.
+    pub fn plan_all(&self, jobs: &[Job]) -> Vec<Result<plan::Plan>> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let workers = thread::available_parallelism().map_or(1, usize::from).min(jobs.len());
+        let mut made: Vec<(usize, Result<plan::Plan>)> = thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut picked = self.blank();
+                        let mut mine = Vec::new();
+                        loop {
+                            let at = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(job) = jobs.get(at) else {
+                                break mine;
+                            };
+                            mine.push((at, self.plan_on(&mut picked, job)));
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|handle| handle.join().expect("a plan does not panic")).collect()
+        });
+        made.sort_by_key(|(at, _)| *at);
+        made.into_iter().map(|(_, plan)| plan).collect()
+    }
+
+    /// The clip with one part that is a person's pick, for [`Self::plan_on`] to put a style on.
+    fn blank(&self) -> ClipFile {
         let mut picked = self.clip.clone();
-        // The plan is made for the style that is about to be put on the clip: its shape, padding and frame.
-        picked.recipe = Some(recipe.clone());
         picked.parts = vec![clips::Part {
             start: self.clip.kept[0].start,
-            layout: layout.to_string(),
+            layout: String::new(),
             crop: std::collections::BTreeMap::new(),
             speaker: None,
             picked: true,
@@ -411,17 +442,32 @@ impl<'a> Replanner<'a> {
             backdrop: None,
             burned: Vec::new(),
         }];
-        Ok(plan::plan(
-            &picked,
+        picked
+    }
+
+    /// The plan the job asks of `picked` (a clip from [`Self::blank`], which is changed to the job's style and layout and can be used again).
+    fn plan_on(&self, picked: &mut ClipFile, job: &Job) -> Result<plan::Plan> {
+        check_layout(&Options {
+            content_type: "podcast",
+            layout: Some(&job.layout),
+            quality: 1080,
+        })?;
+        // The plan is made for the style that is about to be put on the clip: its shape, padding and frame.
+        picked.recipe = Some(job.recipe.clone());
+        picked.parts[0].layout.clone_from(&job.layout);
+        Ok(plan::plan_with(
+            picked,
             &Inputs {
                 scan: &self.scan,
                 settings: &self.settings,
                 content_type: "podcast",
                 camera: None,
-                layout: Some(layout),
+                layout: Some(&job.layout),
                 wants_camera: false,
                 voices: &self.voices,
             },
+            &self.shared,
+            job.lean,
         ))
     }
 }

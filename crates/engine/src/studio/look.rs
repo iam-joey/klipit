@@ -17,7 +17,7 @@ use crate::clips::{self, ClipFile, Framing, Pad, Part, Recipe, Shape, Zoom};
 use crate::export::batch::reach;
 use crate::export::Size;
 use crate::intake::{self, Manifest};
-use crate::layouts::run::{one_clip, Replanner};
+use crate::layouts::run::{one_clip, Job, Replanner};
 use crate::layouts::scan::part_for;
 use crate::paths;
 use crate::problem::Problem;
@@ -126,61 +126,61 @@ fn recipe_for(clip: &ClipFile, shape: Shape, pad: Pad, frame: Option<Framing>) -
     recipe
 }
 
-/// Only what the window draws the frame from, which is much less than a plan (the backdrop of each part is most of it).
-fn lean(plan: crate::layouts::plan::Plan) -> Planned {
-    Planned {
-        parts: plan
-            .parts
-            .into_iter()
-            .map(|part| Part { backdrop: None, burned: Vec::new(), ..part })
-            .collect(),
-        zooms: plan.zooms,
-        layout_settings: plan.layout_settings,
+impl From<crate::layouts::plan::Plan> for Planned {
+    fn from(plan: crate::layouts::plan::Plan) -> Self {
+        Self { parts: plan.parts, zooms: plan.zooms, layout_settings: plan.layout_settings }
+    }
+}
+
+/// Where the picture of `clip` is, and whether the window can play it; or why there is none, in words for the person.
+fn picture_of(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> (Option<Picture>, Option<String>) {
+    let (from, to) = reach(clip, manifest.info.duration);
+    match part_for(folder, manifest, from, to, Size::default().width()) {
+        Ok(found) => (
+            Some(Picture {
+                playable: copy::plays_as_it_is(&paths::videos_dir(), &found.file),
+                file: found.file,
+                source_start: found.source_start,
+            }),
+            None,
+        ),
+        Err(error) => (None, Some(Problem::of(&error).message)),
     }
 }
 
 /// Plans `clip` with each layout of the list, and finds its picture.
 pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> Look {
     let home = paths::home();
-    let (from, to) = reach(&clip, manifest.info.duration);
-    let (picture, picture_missing) =
-        match part_for(folder, manifest, from, to, Size::default().width()) {
-            Ok(found) => (
-                Some(Picture {
-                    playable: copy::plays_as_it_is(&paths::videos_dir(), &found.file),
-                    file: found.file,
-                    source_start: found.source_start,
-                }),
-                None,
-            ),
-            Err(error) => (None, Some(Problem::of(&error).message)),
-        };
+    let (picture, picture_missing) = picture_of(folder, manifest, &clip);
     let mut plans = BTreeMap::new();
     let mut shaped: BTreeMap<String, BTreeMap<String, Planned>> = BTreeMap::new();
     let mut unplanned = BTreeMap::new();
     match Replanner::new(&home, folder, manifest, &clip) {
         Ok(planner) => {
+            // Every layout at every shape and padding it is made for. Only the usual frame's plan is kept whole.
+            let mut asked: Vec<(String, Shape, Pad)> = Vec::new();
+            let mut jobs: Vec<Job> = Vec::new();
             for key in layouts_of(kind) {
                 let (layout, frame) = plan_of_key(&key);
-                for shape in Shape::ALL {
+                for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(layout, shape)) {
                     for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
-                        let usual = (shape, pad) == (Shape::Tall, Pad::None);
-                        if layout_for_no_other_shape(layout, shape) {
-                            continue;
-                        }
-                        match planner.plan(&recipe_for(&clip, shape, pad, frame), layout) {
-                            Ok(plan) if usual => {
-                                plans.insert(key.clone(), Planned { parts: plan.parts, zooms: plan.zooms, layout_settings: plan.layout_settings });
-                            }
-                            Ok(plan) => {
-                                shaped.entry(format!("{}|{}", shape.label(), pad.name())).or_default().insert(key.clone(), lean(plan));
-                            }
-                            Err(error) if usual => {
-                                unplanned.insert(key.clone(), Problem::of(&error).message);
-                            }
-                            Err(_) => {}
-                        }
+                        jobs.push(Job { recipe: recipe_for(&clip, shape, pad, frame), layout: layout.to_string(), lean: !is_usual(shape, pad) });
+                        asked.push((key.clone(), shape, pad));
                     }
+                }
+            }
+            for ((key, shape, pad), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
+                match made {
+                    Ok(plan) if is_usual(shape, pad) => {
+                        plans.insert(key, plan.into());
+                    }
+                    Ok(plan) => {
+                        shaped.entry(format!("{}|{}", shape.label(), pad.name())).or_default().insert(key, plan.into());
+                    }
+                    Err(error) if is_usual(shape, pad) => {
+                        unplanned.insert(key, Problem::of(&error).message);
+                    }
+                    Err(_) => {}
                 }
             }
         }
@@ -199,6 +199,11 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
         unplanned,
         shaped,
     }
+}
+
+/// The frame the plans are kept whole for: the tall one with no padding.
+fn is_usual(shape: Shape, pad: Pad) -> bool {
+    (shape, pad) == (Shape::Tall, Pad::None)
 }
 
 /// The same for a clip of a video of the library, by the video's key and the clip's id (or the start of it).

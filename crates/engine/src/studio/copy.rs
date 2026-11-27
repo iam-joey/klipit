@@ -6,9 +6,11 @@
 //! just the clip's stretch, made the first time the clip is opened in the studio (the Mac's own encoder, a few seconds), kept in the video's work folder
 //! and removed with it. The copy is for looking at only: the export is made from the video as before.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{bail, Result};
 use serde_json::Value;
@@ -34,18 +36,29 @@ fn plays_in_the_window(probe: &Value) -> bool {
     containers.split(',').any(|name| name == "mp4" || name == "mov") && video.is_some_and(|video| video["codec_name"] == "h264" && matches!(video["pix_fmt"].as_str(), Some("yuv420p" | "yuvj420p")))
 }
 
+/// What ffprobe said of a file, by the file and the time it was last changed: asked again each time the studio opens or switches a clip of the same
+/// video, and a file that is the same gives the same answer.
+static PROBED: Mutex<BTreeMap<(PathBuf, SystemTime), bool>> = Mutex::new(BTreeMap::new());
+
+/// Whether ffprobe says the window can play `file`; `None` when it could not be asked (not kept, so that it is asked again).
+fn probed_plays(file: &Path) -> Option<bool> {
+    let modified = file.metadata().and_then(|found| found.modified()).ok()?;
+    let id = (file.to_path_buf(), modified);
+    if let Some(&known) = PROBED.lock().ok()?.get(&id) {
+        return Some(known);
+    }
+    let mut command = Command::new(tool("ffprobe").ok()?);
+    command.args(OPEN_ONLY).args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(file);
+    let out = run(&mut command, None, Duration::from_secs(30)).ok().filter(|out| out.success)?;
+    let plays = plays_in_the_window(&serde_json::from_str(&out.stdout).ok()?);
+    PROBED.lock().ok()?.insert(id, plays);
+    Some(plays)
+}
+
 /// Whether the window can play `file` as it is: it is a video of the kind above, and it is inside `folder` (the part of the disk the window may open).
 pub fn plays_as_it_is(folder: &Path, file: &Path) -> bool {
     let inside = file.canonicalize().ok().zip(folder.canonicalize().ok()).is_some_and(|(file, folder)| file.starts_with(folder));
-    if !inside {
-        return false;
-    }
-    let Ok(program) = tool("ffprobe") else {
-        return false;
-    };
-    let mut command = Command::new(program);
-    command.args(OPEN_ONLY).args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(file);
-    run(&mut command, None, Duration::from_secs(30)).ok().filter(|out| out.success).and_then(|out| serde_json::from_str(&out.stdout).ok()).is_some_and(|probe: Value| plays_in_the_window(&probe))
+    inside && probed_plays(file).unwrap_or(false)
 }
 
 /// How the copy is encoded: the Mac's own encoder at the export's preview bitrate where this ffmpeg has it, else the export's draft settings (a small,

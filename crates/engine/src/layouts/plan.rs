@@ -124,7 +124,38 @@ struct Shown {
     camera: Option<Camera>,
 }
 
+/// What a plan reads that does not depend on the style it is made for: who said each word, the people of each camera shot, and the colour grids
+/// of the scan. The studio plans one clip dozens of ways and works these out once.
+pub struct Shared {
+    said: Vec<Said>,
+    people: BTreeMap<usize, Vec<Person>>,
+    tones: backdrop::Tones,
+}
+
+impl Shared {
+    pub fn of(clip: &ClipFile, scan: &Scan, settings: &Settings, voices: &[Voice]) -> Self {
+        let mut people: BTreeMap<usize, Vec<Person>> = BTreeMap::new();
+        for atom in atoms(clip, scan) {
+            people.entry(atom.shot).or_insert_with(|| {
+                let (from, to) = scan.shot_span(atom.shot);
+                tracks::people(scan, from, to, &settings.people)
+            });
+        }
+        Self {
+            said: active::said(&clip.words, voices),
+            people,
+            tones: backdrop::Tones::of(scan),
+        }
+    }
+}
+
 pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
+    plan_with(clip, inputs, &Shared::of(clip, inputs.scan, inputs.settings, inputs.voices), false)
+}
+
+/// The plan, made with what `Shared::of` worked out once. `lean`: the parts get no backdrop and no burned-in text, which are most of a plan and
+/// which the studio's preview does not draw its frames from.
+pub fn plan_with(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool) -> Plan {
     let scan = inputs.scan;
     let size = (f64::from(scan.width), f64::from(scan.height));
     // The zones are those of the clip's shape, with the card's padding when it has one: the layouts read nothing else of either.
@@ -140,16 +171,12 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
         .camera
         .map(|camera| camera_in(scan, Area::from(camera.rect).scaled(1.0 / to_video)));
     let mut report = Report::default();
-    let said = active::said(&clip.words, inputs.voices);
-    let mut people: BTreeMap<usize, Vec<Person>> = BTreeMap::new();
+    let (said, people) = (&shared.said, &shared.people);
     let mut stretches: Vec<Stretch> = Vec::new();
     for atom in atoms(clip, scan) {
-        let people = people.entry(atom.shot).or_insert_with(|| {
-            let (from, to) = scan.shot_span(atom.shot);
-            tracks::people(scan, from, to, &settings.people)
-        });
+        let people = people.get(&atom.shot).map_or(&[][..], Vec::as_slice);
         let wanted = preferred(clip, inputs, atom.start, camera.is_some());
-        let ground = Ground { atom: &atom, people, said: &said, size, camera, settings };
+        let ground = Ground { atom: &atom, people, said, size, camera, settings };
         // A frame with several people is used only where that many are on screen together; anywhere else the usual frame is.
         let several = look.frame.and_then(|frame| several(frame, &ground, &mut report.fallbacks));
         let made = match (several, slot::find(&wanted)) {
@@ -172,7 +199,7 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
     settle(&mut stretches, size, settings, &mut report);
     let zones = zones_of(&stretches, settings);
     let (parts, zooms) = (
-        parts_of(clip, &stretches, &people, scan, to_video, &settings.layouts),
+        parts_of(clip, &stretches, people, (scan, &shared.tones), to_video, &settings.layouts, lean),
         zooms_of(clip, &stretches, scan),
     );
     let layout_settings = layout_settings_of(&stretches, &zones, inputs.camera, &look, &settings.layouts);
@@ -855,9 +882,10 @@ fn parts_of(
     clip: &ClipFile,
     stretches: &[Stretch],
     people: &BTreeMap<usize, Vec<Person>>,
-    scan: &Scan,
+    (scan, tones): (&Scan, &backdrop::Tones),
     to_video: f64,
     layouts: &settings::Layouts,
+    lean: bool,
 ) -> Vec<Part> {
     let mut parts: Vec<Part> = Vec::new();
     // Where the picture of each part is on the frame, and which part of the scanned video it is.
@@ -916,8 +944,8 @@ fn parts_of(
         .chain(clip.kept.last().map(|span| span.end))
         .collect();
     for ((part, shown), end) in parts.iter_mut().zip(shown).zip(ends) {
-        if let Some((crop, placed)) = shown {
-            part.backdrop = backdrop::backdrop(scan, part.start, end, &crop, &placed);
+        if let Some((crop, placed)) = shown.filter(|_| !lean) {
+            part.backdrop = backdrop::backdrop(scan, tones, part.start, end, &crop, &placed);
             part.burned = burned::burned_in(scan, part.start, end, &crop, &placed);
         }
     }
@@ -1751,5 +1779,25 @@ mod tests {
         // Every layout that shows the picture has them, whatever the blow-up.
         wanted.layout = Some("full_frame_on_dark");
         assert!(!plan(&clip(), &wanted).parts[0].faces.is_empty());
+    }
+
+    #[test]
+    fn a_lean_plan_is_the_plan_without_the_backdrop_and_the_burned_in_text_and_nothing_else() {
+        let settings = settings();
+        let mut scan = scan(Vec::new(), |_| vec![face(300.0, 200.0, 0.5)]);
+        for sample in &mut scan.samples {
+            sample.tone = "c8e63c".repeat(144);
+        }
+        let mut wanted = inputs(&scan, &settings, "podcast");
+        wanted.layout = Some("band_on_black");
+        let whole = plan(&clip(), &wanted);
+        let shared = Shared::of(&clip(), &scan, &settings, &[]);
+        let lean = plan_with(&clip(), &wanted, &shared, true);
+        assert!(whole.parts[0].backdrop.is_some() && lean.parts[0].backdrop.is_none());
+        let stripped: Vec<Part> = whole.parts.iter().map(|part| Part { backdrop: None, burned: Vec::new(), ..part.clone() }).collect();
+        assert_eq!(lean.parts, stripped);
+        assert_eq!((&lean.zooms, &lean.layout_settings), (&whole.zooms, &whole.layout_settings));
+        // The inputs worked out once give the same whole plan.
+        assert_eq!(plan_with(&clip(), &wanted, &shared, false).parts, whole.parts);
     }
 }
