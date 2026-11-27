@@ -63,6 +63,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const [shown, setShown] = useState<Record<string, string>>({});
   const [compact, setCompact] = useState(false);
   const preview = useRef<PreviewHandle>(null);
+  const latest = useRef<StyleChoice | null>(null);
+  latest.current = choice;
   const root = useRef<HTMLDivElement>(null);
   const kind = "podcast" as const;
 
@@ -120,7 +122,9 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
 
   const change = (patch: Partial<StyleChoice>, played?: { group: Parameters<typeof moveStart>[0] }) => {
     if (!choice || !catalog || !look) return;
-    const next = withStarts(catalog, { ...choice, ...patch });
+    // Built on what was chosen last, even before the screen has drawn again (two presses in one moment both count).
+    const next = withStarts(catalog, { ...(latest.current ?? choice), ...patch });
+    latest.current = next;
     setChoice(next);
     setSaidSaved(false);
     setProblem(null);

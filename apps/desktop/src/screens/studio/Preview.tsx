@@ -41,8 +41,11 @@ const SLIDER_STEPS = 1000;
  * captions package. Everything is drawn here in the window as the choice changes; no video is made. A phone-shaped picture, play and pause, a position
  * slider and sound.
  */
-export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; frameHeight: number; behind: Behind | null }>(function StudioPreview({ look, clip, videoUrl, frameHeight, behind }, handle) {
+export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; frameHeight: number; behind: Behind | null }>(function StudioPreview({ look, clip, videoUrl: address, frameHeight, behind }, handle) {
   const stage = useRef<HTMLDivElement>(null);
+  const [broken, setBroken] = useState(false);
+  const videoUrl = address && !broken ? address : null;
+  useEffect(() => setBroken(false), [address]);
   const picture = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const flash = useRef<HTMLDivElement>(null);
@@ -53,6 +56,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const [sound, setSound] = useState(false);
   const [width, setWidth] = useState(320);
   const [fontsReady, setFontsReady] = useState(false);
+
   const stageWidth = useRef(width);
   stageWidth.current = width;
 
@@ -223,10 +227,10 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
           <div ref={flash} className="studio-flash" />
           <canvas ref={overlay} className="studio-captions" aria-hidden />
         </div>
-        {!videoUrl ? <p className="studio-nopicture">{look.picture_missing ?? "The picture of this video is not on this Mac."}</p> : null}
+        {!videoUrl ? <p className="studio-nopicture">{broken ? "This video is in a format the window cannot play, so the picture is drawn plain here. The finished clip is not affected." : (look.picture_missing ?? "The picture of this video is not on this Mac.")}</p> : null}
         {problem ? <p className="studio-nopicture studio-nocaptions">{problem}</p> : null}
       </div>
-      {videoUrl ? <video ref={video} className="studio-source" src={videoUrl} playsInline muted preload="auto" aria-hidden /> : null}
+      {videoUrl ? <video ref={video} className="studio-source" src={videoUrl} playsInline muted preload="auto" aria-hidden onError={() => setBroken(true)} /> : null}
       <div className="studio-transport">
         <Button aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying((on) => !on)}>
           {playing ? "Pause" : "Play"}
@@ -257,9 +261,12 @@ function drawPicture(ctx: CanvasRenderingContext2D, scale: number, high: number,
   if (source && plan.blurredTo !== null) {
     const small = shrunk(blurred.smallWidth, blurred.smallHeight);
     small.getContext("2d")!.drawImage(source, blurred.crop.x * by, blurred.crop.y * by, blurred.crop.width * by, blurred.crop.height * by, 0, 0, blurred.smallWidth, blurred.smallHeight);
+    // The export blurs the small copy (a box of radius 3) before it is made large again: one more step down and up does the same here.
+    const tiny = shrunk(Math.max(2, Math.round(blurred.smallWidth / 3)), Math.max(2, Math.round(blurred.smallHeight / 3)), 1);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(small, 0, 0, FRAME.width, high);
+    tiny.getContext("2d")!.drawImage(small, 0, 0, tiny.width, tiny.height);
+    ctx.drawImage(tiny, 0, 0, FRAME.width, high);
     ctx.fillStyle = "#000";
     ctx.fillRect(0, plan.blurredTo, FRAME.width, high - plan.blurredTo);
   }
@@ -304,12 +311,13 @@ function paintBehind(ctx: CanvasRenderingContext2D, high: number, behind: Behind
 }
 const pictures = new Map<string, HTMLImageElement>();
 
-let scratch: HTMLCanvasElement | null = null;
-function shrunk(width: number, height: number): HTMLCanvasElement {
-  scratch ??= document.createElement("canvas");
-  if (scratch.width !== width || scratch.height !== height) {
-    scratch.width = width;
-    scratch.height = height;
+const scratch: HTMLCanvasElement[] = [];
+/** A small canvas to draw on, kept between frames (`slot` tells the two apart). */
+function shrunk(width: number, height: number, slot = 0): HTMLCanvasElement {
+  const canvas = (scratch[slot] ??= document.createElement("canvas"));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
   }
-  return scratch;
+  return canvas;
 }
