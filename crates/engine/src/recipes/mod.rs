@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use crate::captions;
 use crate::clips::{
     self, Background, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Effect, EffectKind, EffectSource, EndCard, Ending, Framing, Opening, Pad, Position, Recipe, Shape,
-    Side, Title,
+    Side, Template, Title,
 };
 use crate::intake::Manifest;
 use crate::layouts::{self, plan::Plan, slot};
@@ -103,6 +103,9 @@ pub struct Captions {
     pub side: Option<Side>,
     #[serde(default)]
     pub offset: f64,
+    /// No captions at all.
+    #[serde(default)]
+    pub off: bool,
 }
 
 /// An opening by the name of one in `openings.json` (`"novxy"`), or written out.
@@ -201,6 +204,9 @@ pub struct Preset {
     /// The music bed that goes with the style; none when not given.
     #[serde(default)]
     pub music: Option<PresetMusic>,
+    /// A card or sticker the title goes on, in place of the headline.
+    #[serde(default)]
+    pub template: Option<Template>,
 }
 
 /// The bed a preset suggests: a level against the voice, and either a track named or a family (`slowed-phonk`, `hip-hop`, `pop-dance`,
@@ -328,6 +334,9 @@ impl Preset {
         for effect in &self.effects {
             EffectKind::parse(&effect.kind).map_err(|error| wrong(Problem::of(&error).message))?;
         }
+        if let Some(fault) = self.template.as_ref().and_then(Template::fault) {
+            return Err(wrong(fault));
+        }
         if let Some(music) = &self.music {
             if music.track.is_none() == music.family.is_none() {
                 return Err(wrong("the music names a track or a family, not both and not neither".into()));
@@ -388,6 +397,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
             position: preset.captions.position,
             side: preset.captions.side,
             offset: preset.captions.offset,
+            off: preset.captions.off,
         },
         title,
         opening,
@@ -400,6 +410,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         bg: preset.bg.clone(),
         pad: preset.pad,
         music: preset.music.as_ref().map(serde_json::to_value).transpose()?,
+        template: preset.template.clone(),
     })
 }
 
@@ -723,7 +734,7 @@ mod tests {
     fn the_recipe_of_a_preset_takes_the_handle_and_logo_and_leaves_off_a_card_with_nothing_on_it() {
         let none = recipe("podcast_punch", &Customise::default()).unwrap();
         assert_eq!(none.ending.card, None, "no handle, no card: not a black tail");
-        assert_eq!(none.captions.mode, Some(CaptionMode::Word));
+        assert_eq!(none.captions.anim, Some(CaptionAnim::Twoatatime));
         assert_eq!(none.opening.as_ref().unwrap().seconds, 1.766);
         let with = recipe("podcast_punch", &Customise { handle: Some("@me".into()), ..Customise::default() }).unwrap();
         let card = with.ending.card.clone().unwrap();
@@ -745,7 +756,7 @@ mod tests {
         let known = openings(Path::new("/no/such/home")).unwrap();
         assert!(recipe_of(&no_card, &known, &Customise { handle: Some("@me".into()), ..Customise::default() }).is_err());
         // What comes out is what a clip file accepts.
-        assert_eq!(with.captions.words, Some(2));
+        assert_eq!(with.captions.anim, Some(CaptionAnim::Twoatatime));
         let mut clip = made();
         clip.recipe = Some(with);
         assert!(clips::check(&clip).is_ok());

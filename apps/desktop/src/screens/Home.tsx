@@ -8,6 +8,7 @@ import { Button, Card, PageHeader } from "../ui";
 import { ProblemPanel } from "./ProblemPanel";
 import { FileDrop } from "./home/FileDrop";
 import { MoreOptions } from "./home/MoreOptions";
+import { MyStyleLine } from "./home/MyStyleLine";
 import { JobList, useJobLine } from "./home/JobList";
 import { PastVideos } from "./home/PastVideos";
 
@@ -129,6 +130,7 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
               </>
             ) : null}
           </div>
+          <MyStyleLine form={form} onProblem={setProblem} />
           <div>
             <button type="button" className="link small" aria-expanded={more} onClick={() => setMore(!more)}>
               {more ? "Fewer options" : "More options"}

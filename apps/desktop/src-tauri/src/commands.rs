@@ -307,6 +307,23 @@ pub fn check_style(choice: StyleChoice, kind: String) -> Reply<()> {
     choice.check(&kind).map_err(problem)
 }
 
+/// A clip of a video as the Style Studio screen draws it: the clip file, where its picture is, and how each layout of the list would place it.
+/// Writes nothing; made from the clip's saved scan, so it takes a moment and no picture is cut.
+#[tauri::command]
+pub async fn studio_look(key: String, clip: String) -> Reply<studio::Look> {
+    blocking(move || studio::look_for_video(&key, &clip, "podcast").map_err(problem)).await
+}
+
+/// Lets the window show a picture the person chose (a logo or a background for the Style Studio preview): only a picture file, only that file.
+#[tauri::command]
+pub fn allow_picture(app: AppHandle, path: PathBuf) -> Reply<()> {
+    let is_picture = path.extension().and_then(OsStr::to_str).is_some_and(|ext| ["png", "jpg", "jpeg", "webp"].contains(&ext.to_lowercase().as_str()));
+    if !is_picture || !path.is_file() {
+        return Err(Problem::new(Code::BadInput, "That is not a picture Clipkit can show.").fix("Pick a PNG, JPEG or WebP file."));
+    }
+    app.asset_protocol_scope().allow_file(&path).map_err(|error| Problem::new(Code::Unexpected, "The picture could not be opened.").detail(error.to_string()))
+}
+
 /// The style the person saved as their own for new videos, if any.
 #[tauri::command]
 pub fn my_style() -> Option<StyleChoice> {

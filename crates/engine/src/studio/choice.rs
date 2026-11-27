@@ -5,12 +5,16 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, Mapping, Status};
-use crate::clips::{is_colour, Background as Behind, Title};
+use crate::clips::{is_colour, Background as Behind, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, NAME_LONGEST, QUESTION_LONGEST};
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
 
-/// The longest handle an end card takes.
-const HANDLE_LONGEST: usize = 30;
+/// The longest handle an end card takes (and a post card).
+const HANDLE_LONGEST: usize = crate::clips::HANDLE_LONGEST;
+/// What a poll sticker asks and answers when the person has not typed their own.
+const POLL_QUESTION: &str = "Do you agree with this?";
+const POLL_A: &str = "Yes";
+const POLL_B: &str = "No way";
 /// The longest second line a headline takes.
 const SUB_LINE_LONGEST: usize = 60;
 
@@ -52,6 +56,14 @@ pub struct StyleChoice {
     pub bg_from: Option<String>,
     pub bg_to: Option<String>,
     pub bg_image: Option<String>,
+    /// The display name on a post card (its handle is `handle`). Needed by the post cards only.
+    pub name: Option<String>,
+    /// The question and the two answers of a poll sticker: the usual ones when not given.
+    pub poll_question: Option<String>,
+    pub poll_a: Option<String>,
+    pub poll_b: Option<String>,
+    /// The comment a "reply to a comment" sticker answers. Needed by that sticker only.
+    pub comment_text: Option<String>,
 }
 
 impl Default for StyleChoice {
@@ -59,6 +71,11 @@ impl Default for StyleChoice {
     fn default() -> Self {
         Self::defaults("podcast")
     }
+}
+
+/// What a person typed, without the spaces round it; empty when they typed nothing.
+fn typed(value: &Option<String>) -> &str {
+    value.as_deref().map(str::trim).unwrap_or_default()
 }
 
 /// What a choice becomes in the engine.
@@ -116,6 +133,11 @@ impl StyleChoice {
             bg_from: None,
             bg_to: None,
             bg_image: None,
+            name: None,
+            poll_question: None,
+            poll_a: None,
+            poll_b: None,
+            comment_text: None,
         }
     }
 
@@ -301,7 +323,61 @@ impl StyleChoice {
                 ));
             }
         }
+        self.check_template_words(kind)?;
         self.behind(kind).map(drop)
+    }
+
+    /// The words of the template chosen (the card or sticker): the person's own, in range, and there where they are needed.
+    pub(super) fn check_template_words(&self, kind: &str) -> Result<()> {
+        let long = |value: &str, most: usize| value.chars().count() > most || value.chars().any(char::is_control);
+        for template in self.mappings(kind).iter().filter_map(|mapping| mapping.template.as_ref()) {
+            // The cards are planned on the tall frame (their layouts); the other sizes keep to the frames of the list until a card is made for them.
+            if template.is_card() && self.size != "9:16" {
+                return Err(bad(
+                    "The post card and the news card are made for the tall 9:16 frame.",
+                    "Pick 9:16 for the size, or another card.",
+                ));
+            }
+            match template {
+                Template::Post { .. } => {
+                    let (name, handle) = (typed(&self.name), typed(&self.handle));
+                    if name.is_empty() || handle.is_empty() {
+                        return Err(bad(
+                            "The post card needs your name and your handle.",
+                            "Type your name and your handle, for example Sam Rivera and @samrivera.",
+                        ));
+                    }
+                    if long(name, NAME_LONGEST) || long(handle, HANDLE_LONGEST) {
+                        return Err(bad(
+                            "That name or handle is too long for the post card.",
+                            format!("Use at most {NAME_LONGEST} letters for the name and {HANDLE_LONGEST} for the handle, on one line."),
+                        ));
+                    }
+                }
+                Template::Poll { .. } => {
+                    for (value, most, what) in [
+                        (&self.poll_question, QUESTION_LONGEST, "question"),
+                        (&self.poll_a, ANSWER_LONGEST, "first answer"),
+                        (&self.poll_b, ANSWER_LONGEST, "second answer"),
+                    ] {
+                        if long(typed(value), most) {
+                            return Err(bad(format!("The poll's {what} is too long."), format!("Use at most {most} letters on one line.")));
+                        }
+                    }
+                }
+                Template::Comment { .. } => {
+                    let comment = typed(&self.comment_text);
+                    if comment.is_empty() {
+                        return Err(bad("The comment sticker needs the comment.", "Type the comment the clip answers."));
+                    }
+                    if long(comment, COMMENT_LONGEST) {
+                        return Err(bad("That comment is too long for the sticker.", format!("Use at most {COMMENT_LONGEST} letters.")));
+                    }
+                }
+                Template::News | Template::Hook => {}
+            }
+        }
+        Ok(())
     }
 
     /// What is behind the picture when the choice says a colour, a gradient or a picture of the person's own: `None` for black or blur (which the
@@ -345,6 +421,21 @@ impl StyleChoice {
         })
     }
 
+    /// The template the choice makes, with the person's own words in it.
+    fn template(&self, template: &Template) -> Template {
+        let own = |value: &Option<String>, usual: &str| Some(typed(value)).filter(|text| !text.is_empty()).unwrap_or(usual).to_string();
+        match template {
+            Template::Post { dark, .. } => Template::Post { dark: *dark, name: typed(&self.name).into(), handle: typed(&self.handle).into() },
+            Template::Poll { .. } => Template::Poll {
+                question: own(&self.poll_question, POLL_QUESTION),
+                a: own(&self.poll_a, POLL_A),
+                b: own(&self.poll_b, POLL_B),
+            },
+            Template::Comment { .. } => Template::Comment { text: typed(&self.comment_text).into() },
+            other => other.clone(),
+        }
+    }
+
     /// The mapping of each option chosen, in the order of the list. A choice that was not checked may name an option that is not there.
     fn mappings(&self, kind: &str) -> Vec<&'static Mapping> {
         catalog()
@@ -368,19 +459,17 @@ impl StyleChoice {
         let blur = mappings
             .iter()
             .any(|mapping| mapping.background == Some(Background::Blur));
-        let layout = mappings
-            .iter()
-            .find_map(|mapping| {
-                if blur {
-                    mapping
-                        .layout_with_blur
-                        .as_ref()
-                        .or(mapping.layout.as_ref())
-                } else {
-                    mapping.layout.as_ref()
-                }
+        // A template decides the frame it needs (the whole picture in a card's window, the full-frame picture for a sticker), over the frame's own.
+        let template = mappings.iter().find(|mapping| mapping.template.is_some());
+        let from_frame = || {
+            mappings.iter().find_map(|mapping| {
+                let layout = if blur { mapping.layout_with_blur.as_ref().or(mapping.layout.as_ref()) } else { mapping.layout.as_ref() };
+                layout.cloned()
             })
-            .cloned();
+        };
+        let layout = template
+            .and_then(|mapping| mapping.template.as_ref().and_then(Template::layout).map(String::from).or_else(|| mapping.layout.clone()))
+            .or_else(from_frame);
         let end_card = mappings
             .iter()
             .find_map(|mapping| mapping.end_card.as_ref());
@@ -395,6 +484,7 @@ impl StyleChoice {
                 words: None,
                 anim: mappings.iter().find_map(|mapping| mapping.caption_anim),
                 place: mappings.iter().find_map(|mapping| mapping.caption_place),
+                off: mappings.iter().any(|mapping| mapping.captions_off),
                 position: None,
                 side: None,
                 offset: 0.0,
@@ -435,6 +525,7 @@ impl StyleChoice {
                 .filter_map(|mapping| mapping.effect.clone())
                 .collect(),
             music: mappings.iter().find_map(|mapping| mapping.music.clone()),
+            template: template.and_then(|mapping| mapping.template.as_ref()).map(|template| self.template(template)),
         };
         Ok(Built {
             layout,

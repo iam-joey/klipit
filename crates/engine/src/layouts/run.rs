@@ -357,39 +357,63 @@ fn plan_clip(
 /// The plan of the clip with `layout` for all of it, as a person's pick: made from the clip's saved scan (and scanned now when it has none),
 /// and not written anywhere, so that the caller can record it as one edit that can be undone.
 pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &ClipFile, recipe: &clips::Recipe, layout: &str) -> Result<plan::Plan> {
-    check_layout(&Options {
-        content_type: "podcast",
-        layout: Some(layout),
-        quality: 1080,
-    })?;
-    let settings = Settings::load(home)?;
-    let mut picked = clip.clone();
-    // The plan is made for the style that is about to be put on the clip: its shape, padding and frame.
-    picked.recipe = Some(recipe.clone());
-    picked.parts = vec![clips::Part {
-        start: clip.kept[0].start,
-        layout: layout.to_string(),
-        crop: std::collections::BTreeMap::new(),
-        speaker: None,
-        picked: true,
-        faces: Vec::new(),
-        backdrop: None,
-        burned: Vec::new(),
-    }];
-    let mut faces = Faces::new(settings.scan.face_finder);
-    let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
-    Ok(plan::plan(
-        &picked,
-        &Inputs {
-            scan: &scan,
-            settings: &settings,
+    Replanner::new(home, folder, manifest, clip)?.plan(recipe, layout)
+}
+
+/// Plans a clip many ways from one reading of its scan: for the live preview of the studio, which asks for every layout at every shape and padding.
+pub struct Replanner<'a> {
+    clip: &'a ClipFile,
+    settings: Settings,
+    scan: scan::Scan,
+    voices: Vec<speakers::Voice>,
+}
+
+impl<'a> Replanner<'a> {
+    pub fn new(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &'a ClipFile) -> Result<Self> {
+        let settings = Settings::load(home)?;
+        let mut faces = Faces::new(settings.scan.face_finder);
+        let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
+        Ok(Self {
+            clip,
+            settings,
+            scan,
+            voices: speakers::read(folder),
+        })
+    }
+
+    /// The plan of the clip as `recipe` says (its shape, padding and frame) with `layout` as the frame it is otherwise shown in.
+    pub fn plan(&self, recipe: &clips::Recipe, layout: &str) -> Result<plan::Plan> {
+        check_layout(&Options {
             content_type: "podcast",
-            camera: None,
             layout: Some(layout),
-            wants_camera: false,
-            voices: &speakers::read(folder),
-        },
-    ))
+            quality: 1080,
+        })?;
+        let mut picked = self.clip.clone();
+        // The plan is made for the style that is about to be put on the clip: its shape, padding and frame.
+        picked.recipe = Some(recipe.clone());
+        picked.parts = vec![clips::Part {
+            start: self.clip.kept[0].start,
+            layout: layout.to_string(),
+            crop: std::collections::BTreeMap::new(),
+            speaker: None,
+            picked: true,
+            faces: Vec::new(),
+            backdrop: None,
+            burned: Vec::new(),
+        }];
+        Ok(plan::plan(
+            &picked,
+            &Inputs {
+                scan: &self.scan,
+                settings: &self.settings,
+                content_type: "podcast",
+                camera: None,
+                layout: Some(layout),
+                wants_camera: false,
+                voices: &self.voices,
+            },
+        ))
+    }
 }
 
 /// The stretch of the video a clip's scan reads: the clip and a margin, kept inside the video.

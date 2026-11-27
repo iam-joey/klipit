@@ -52,6 +52,8 @@ pub enum Side {
 pub enum CaptionAnim {
     /// One word at a time.
     Onebyone,
+    /// Two words at a time, moving on with each spoken word, each pop-in as it is said (Podcast Punch's own).
+    Twoatatime,
     /// A group of about three words, each word popping in as it is said.
     Popin,
     /// The whole group popping in together, when its first word is said.
@@ -189,7 +191,64 @@ pub struct CaptionPlan {
     /// Ignored: read from older clips.
     #[serde(default, skip_serializing_if = "plain")]
     pub offset: f64,
+    /// No captions at all (the title stays, if there is one).
+    #[serde(default, skip_serializing_if = "plain")]
+    pub off: bool,
 }
+
+/// A card or sticker the clip's title goes on, in place of the normal headline (`packages/captions/src/template.ts` draws them). A card
+/// shows the whole picture in a window (its layouts are `post_card` and `news_card`); a sticker goes over the full-frame picture.
+/// The words on them are the person's own (the clip's title is the clip's hook). Nothing on them is a number or a mark that is not the person's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Template {
+    /// A social post: a round avatar with the initials of `name`, the name and the handle, the title as the post, the picture in a rounded
+    /// window and a quiet row of icons under it. Light, or dark.
+    Post { dark: bool, name: String, handle: String },
+    /// Breaking news: a red banner, the title as a headline block, the picture, a moving ticker with the title along the bottom.
+    News,
+    /// A big white rounded box with the title on top of the full-frame picture.
+    Hook,
+    /// A poll sticker: a question and two answers (no numbers).
+    Poll { question: String, a: String, b: String },
+    /// A "reply to a comment" bubble with the person's comment.
+    Comment { text: String },
+}
+
+impl Template {
+    /// Whether it shows the whole picture in a window, with its own background (the others go over the full-frame picture).
+    pub fn is_card(&self) -> bool {
+        matches!(self, Template::Post { .. } | Template::News)
+    }
+
+    /// The layout a card needs: the picture whole in its window. A sticker has none of its own.
+    pub fn layout(&self) -> Option<&'static str> {
+        match self {
+            Template::Post { .. } => Some("post_card"),
+            Template::News => Some("news_card"),
+            _ => None,
+        }
+    }
+
+    /// What is wrong with the words on it, as the end of "the style settings are not right: ...".
+    pub fn fault(&self) -> Option<String> {
+        let words = |text: &str, most: usize| !text.trim().is_empty() && text.chars().count() <= most && !text.chars().any(char::is_control);
+        let (ok, what) = match self {
+            Template::Post { name, handle, .. } => (words(name, NAME_LONGEST) && words(handle, HANDLE_LONGEST), "the name or the handle of the post card"),
+            Template::News | Template::Hook => (true, ""),
+            Template::Poll { question, a, b } => (words(question, QUESTION_LONGEST) && words(a, ANSWER_LONGEST) && words(b, ANSWER_LONGEST), "the question or an answer of the poll"),
+            Template::Comment { text } => (words(text, COMMENT_LONGEST), "the comment"),
+        };
+        (!ok).then(|| format!("{what} is empty or too long"))
+    }
+}
+
+/// The most the words of a template may be (letters).
+pub const NAME_LONGEST: usize = 30;
+pub const HANDLE_LONGEST: usize = 30;
+pub const QUESTION_LONGEST: usize = 60;
+pub const ANSWER_LONGEST: usize = 24;
+pub const COMMENT_LONGEST: usize = 120;
 
 /// What the clip's title is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -324,6 +383,9 @@ pub struct Recipe {
     /// The music bed the preset suggested (a track or family and a level), kept as it was given; the bed itself is the clip's `music`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Value>,
+    /// A card or sticker the title goes on, in place of the headline (`title` is then not drawn).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<Template>,
 }
 
 fn plain_ending(ending: &Ending) -> bool {
@@ -377,6 +439,9 @@ impl Recipe {
             if emoji.as_ref().is_some_and(|name| !letters(name)) {
                 return Some("the emoji of the title bar is not the name of a sticker".into());
             }
+        }
+        if let Some(fault) = self.template.as_ref().and_then(Template::fault) {
+            return Some(fault);
         }
         if let Some(opening) = &self.opening {
             let share = |value: f64| value > 0.0 && value <= 1.0;

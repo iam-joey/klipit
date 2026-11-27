@@ -59,7 +59,20 @@ export interface RecipeCaptions {
   position?: 'middle' | 'top' | 'bottom' | 'beside';
   side?: 'left' | 'right';
   offset?: number;
+  /** No captions at all (the title stays, if there is one). */
+  off?: boolean;
 }
+
+/**
+ * A card or sticker the title goes on, in place of the headline (`template.ts`). A card needs the clip to be planned with its layout
+ * (`post_card`, `news_card`); a sticker goes over the full-frame picture, in the title zone.
+ */
+export type RecipeTemplate =
+  | { kind: 'post'; dark: boolean; name: string; handle: string }
+  | { kind: 'news' }
+  | { kind: 'hook' }
+  | { kind: 'poll'; question: string; a: string; b: string }
+  | { kind: 'comment'; text: string };
 
 /** The title of the clip: left as the caption style has it, off, that with a smaller second line (`text`) under it, or a bar on screen for the whole clip. */
 export type RecipeTitle = { mode: 'off' } | { mode: 'sub'; text: string } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[] };
@@ -73,12 +86,13 @@ export interface EndCard {
 }
 
 export interface Recipe {
-  /** The shape of the video: `9:16` (the usual), `1:1` or `4:5`. */
-  size?: '9:16' | '1:1' | '4:5';
   name: string;
   captions?: RecipeCaptions;
   title?: RecipeTitle;
   ending?: { card?: EndCard };
+  template?: RecipeTemplate;
+  /** The shape of the video: `9:16` (the usual), `1:1` or `4:5`. */
+  size?: '9:16' | '1:1' | '4:5';
 }
 
 export interface ClipFile {

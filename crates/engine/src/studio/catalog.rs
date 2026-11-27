@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clips::{CaptionAnim, CaptionPlace, Framing, Pad, Shape, Title};
+use crate::clips::{CaptionAnim, CaptionPlace, Framing, Pad, Shape, Template, Title};
 use crate::recipes::{EffectTemplate, PresetMusic};
 
 const BUILT_IN: &str = include_str!("catalog.json");
@@ -92,6 +92,14 @@ pub struct Mapping {
     /// Where the captions sit (`recipe.captions.place`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption_place: Option<CaptionPlace>,
+    /// No captions at all.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub captions_off: bool,
+    /// A card or sticker the title goes on, in place of the headline. It has no words here: they are the choice's own (`name`, `handle`,
+    /// `pollQuestion`, `pollA`, `pollB`, `commentText`). It decides the frame: a card is the whole picture in its window (`Template::layout`), a
+    /// sticker goes over the full-frame picture (`layout` of the same mapping); both win over the frame option's layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<Template>,
     /// The title. A `sub` title has no text here: it is the choice's own `subLine`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<Title>,
@@ -442,6 +450,9 @@ impl Mapping {
         if let Some(effect) = &self.effect {
             crate::clips::EffectKind::parse(&effect.kind)
                 .map_err(|error| crate::problem::Problem::of(&error).message)?;
+        }
+        if let Some(layout) = self.template.as_ref().and_then(Template::layout).filter(|name| crate::layouts::slot::find(name).is_none()) {
+            return Err(format!("\"{layout}\" is not a layout"));
         }
         if self.clear_music && self.music.is_some() {
             return Err("it both sets and takes away the music".into());

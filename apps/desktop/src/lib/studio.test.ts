@@ -1,0 +1,211 @@
+import { describe, expect, it } from "vitest";
+import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
+import { studioCatalog } from "../bridge/mockStudio";
+import { mockStudioLook } from "../bridge/mockStudioLook";
+import type { StyleCatalog, StyleChoice } from "../bridge/types";
+import { backgroundOf, choiceOfClip, choiceOfStyle, defaultChoice, forEngine, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+
+const catalog: StyleCatalog = studioCatalog();
+const openings = openingsFile as Record<string, Opening>;
+const look = mockStudioLook("clip-1", "Why tiny changes transform how you speak");
+const choiceWith = (patch: Partial<StyleChoice>): StyleChoice => ({ ...defaultChoice(catalog), ...patch });
+const group = (id: string) => catalog.sections.flatMap((s) => s.groups).find((g) => g.id === id)!;
+
+describe("what can be picked", () => {
+  it("offers only options built and for podcasts, and hides the ones for another kind of video", () => {
+    const frame = group("frame");
+    // Split, picture in picture and trio are for podcasts too, where two or three people are on screen together.
+    for (const id of ["split", "pip", "trio"]) expect(optionsFor(frame, "podcast").map((o) => o.id)).toContain(id);
+    for (const option of catalog.sections.flatMap((s) => s.groups).flatMap((g) => optionsFor(g, "podcast"))) expect(isPickable(option, "podcast")).toBe(option.status === "ready");
+  });
+
+  it("shows every section for podcasts", () => {
+    expect(sectionsFor(catalog, "podcast").map((s) => s.number)).toEqual(["01", "02", "03", "04", "05", "06"]);
+  });
+
+  it("starts from the list's defaults, with the music's numbers at their usual", () => {
+    const start = defaultChoice(catalog);
+    expect(start).toMatchObject({ frame: "centered", capLook: "bold", capPos: "below", headline: "on", opening: "vopen", handle: null, subLine: null });
+    const music = catalog.sections.find((s) => s.id === "music")!;
+    for (const spec of music.numbers ?? []) expect(numbersOf(music, start).find((n) => n.spec.id === spec.id)).toBeTruthy();
+  });
+
+  it("makes a ready-made style from the defaults and the style's own choices, and says which one a choice is", () => {
+    const style = catalog.styles.find((s) => s.id === "dark")!;
+    const choice = choiceOfStyle(catalog, style, { handle: "@me", subLine: null });
+    expect(choice).toMatchObject({ frame: "solo", look: "dark", headline: "off", handle: "@me" });
+    expect(styleOfChoice(catalog, choice, stylesOfKind(catalog, "podcast").styles)?.id).toBe("dark");
+    expect(styleOfChoice(catalog, { ...choice, look: "warm" }, stylesOfKind(catalog, "podcast").styles)).toBeNull();
+  });
+
+  it("describes a choice in a line", () => {
+    expect(summaryOf(catalog, defaultChoice(catalog), ["frame", "capLook"])).toBe("Centred · Bold Caps");
+  });
+});
+
+describe("what a choice means", () => {
+  it("takes the layout from the frame, and the blurred one when the background is blurred", () => {
+    expect(layoutOf(catalog, choiceWith({}))).toBe("band_on_black");
+    expect(layoutOf(catalog, choiceWith({ frame: "solo" }))).toBe("speaker_focus");
+    expect(layoutOf(catalog, choiceWith({ frame: "wide" }))).toBe("full_frame_on_dark");
+    expect(layoutOf(catalog, choiceWith({ frame: "wide", bg: "blur" }))).toBe("full_frame_on_blur");
+  });
+
+  it("asks for the second line only for a headline with one, and for the handle only for the handle ending", () => {
+    const asked = (patch: Partial<StyleChoice>) => inputsFor(catalog, choiceWith(patch)).flatMap((entry) => entry.inputs.map((input) => input.key));
+    expect(asked({})).toEqual([]);
+    expect(asked({ headline: "sub" })).toEqual(["subLine"]);
+    expect(asked({ ending: "handle" })).toEqual(["handle"]);
+  });
+
+  it("reads further inputs from what an option says it does: a logo, card words, background colours and picture", () => {
+    const keys = (mapping: Mapping) => inputsOf(mapping).map((input) => input.key);
+    expect(keys({ watermark: true })).toEqual(["logo"]);
+    expect(keys({ template: { kind: "post" } })).toEqual(["name", "handle"]);
+    expect(keys({ template: { kind: "poll" } })).toEqual(["pollQuestion", "pollA", "pollB"]);
+    expect(keys({ template: { kind: "comment" } })).toEqual(["commentText"]);
+    expect(keys({ template: { kind: "news" } })).toEqual([]);
+    expect(keys({ background: "colour" })).toEqual(["bgColour"]);
+    expect(keys({ background: "gradient" })).toEqual(["bgFrom", "bgTo"]);
+    expect(keys({ background: "image" })).toEqual(["bgImage"]);
+  });
+
+  it("gives a colour its start when it is asked for, and leaves out of what is sent every typed thing nobody typed", () => {
+    const wanted = withStarts({ ...catalog, sections: catalog.sections } as StyleCatalog, choiceWith({}));
+    expect(wanted).toEqual(choiceWith({}));
+    const sent = forEngine({ ...choiceWith({}), logo: null, name: "", bgColour: "#112233" });
+    expect(sent).not.toHaveProperty("logo");
+    expect(sent).not.toHaveProperty("name");
+    expect(sent.bgColour).toBe("#112233");
+    expect(sent).toHaveProperty("handle", null);
+    expect(backgroundOf(catalog, choiceWith({}))).toBeNull();
+  });
+
+  it("reads the size's ratio as the height of the frame", () => {
+    expect(frameHeightOf(choiceWith({ size: "9:16" }))).toBe(1920);
+    expect(frameHeightOf(choiceWith({ size: "1:1" }))).toBe(1080);
+    expect(frameHeightOf(choiceWith({ size: "4:5" }))).toBe(1350);
+  });
+});
+
+describe("the clip the preview draws", () => {
+  it("puts the plan of the layout, the caption style, the way words arrive and the headline on the clip", () => {
+    const { clip, layout, plan } = previewClip(look, catalog, choiceWith({ frame: "solo", capLook: "serif", capAnim: "fullline", capPos: "over" }), openings);
+    expect(layout).toBe("speaker_focus");
+    expect(plan?.parts).toHaveLength(2);
+    expect(clip.parts).toEqual(look.plans.speaker_focus!.parts);
+    expect(clip.layout_settings.speaker_focus?.placement?.picture?.height).toBe(1456);
+    expect(clip.captions.style).toBe("serif");
+    expect(clip.recipe).toMatchObject({ name: "studio", captions: { anim: "fullline", place: "over" }, title: { mode: "bar" } });
+  });
+
+  it("writes the second line, the handle card, the opening and the colour look the way the engine does", () => {
+    const { clip } = previewClip(look, catalog, choiceWith({ headline: "sub", subLine: " From the full episode ", ending: "handle", handle: "@me", look: "dark", opening: "fade" }), openings);
+    expect(clip.recipe?.title).toEqual({ mode: "sub", text: "From the full episode" });
+    expect(clip.recipe?.ending?.card).toMatchObject({ seconds: 1.85, text: "@me" });
+    expect(clip.recipe?.opening).toEqual(openings.fade_up);
+    expect(clip.effects?.find((e) => e.kind === "look")?.params).toEqual({ name: "dark" });
+  });
+
+  it("keeps a person's own effects and drops the ones the rules put there when a look is chosen", () => {
+    const own = { kind: "emphasis", start: 12, end: 12.5 };
+    const old = { kind: "look", start: 10, end: 20, params: { name: "warm" }, source: "auto" };
+    const made = previewClip({ ...look, clip: { ...look.clip, effects: [own, old] } } as typeof look, catalog, choiceWith({ look: "bw" }), openings);
+    expect(made.clip.effects?.map((e) => e.kind)).toEqual(["emphasis", "look"]);
+    expect((made.clip.effects?.[1]?.params as { name: string }).name).toBe("bw");
+  });
+
+  it("falls back to the clip's own layout when the list has none planned for the choice", () => {
+    const bare = { ...look, plans: {} };
+    const { clip, plan } = previewClip(bare, catalog, choiceWith({}), openings);
+    expect(plan).toBeNull();
+    expect(clip.parts).toEqual(look.clip.parts);
+  });
+
+  it("writes a card's own words, the poll's usual ones when none are typed", () => {
+    const fake = structuredClone(catalog);
+    fake.sections.find((s) => s.id === "templates")!.groups[0]!.options.find((o) => o.id === "poll")!.maps_to = { template: { kind: "poll", question: "", a: "", b: "" } };
+    fake.sections.find((s) => s.id === "templates")!.groups[0]!.options.find((o) => o.id === "poll")!.status = "ready";
+    const asked = previewClip(look, fake, choiceWith({ template: "poll", pollA: "Sure" }), openings);
+    expect(asked.clip.recipe?.template).toEqual({ kind: "poll", question: "Do you agree with this?", a: "Sure", b: "No way" });
+  });
+
+  it("goes between the clip's seconds and the video's over the parts that were kept", () => {
+    const kept = [{ start: 10, end: 14 }, { start: 20, end: 25 }];
+    expect(toSource(kept, 3)).toBe(13);
+    expect(toSource(kept, 5)).toBe(21);
+    expect(toClip(kept, 21)).toBe(5);
+    expect(toClip(kept, 16)).toBe(4);
+  });
+
+  it("starts a move where it is the first thing seen", () => {
+    const clip = { kept: [{ start: 10, end: 40 }], effects: [{ kind: "zoom", start: 20, end: 21, source: "auto" }], recipe: undefined };
+    expect(moveStart("opening", clip)).toBe(0);
+    expect(moveStart("ending", clip)).toBe(28.5);
+    expect(moveStart("emph", clip)).toBeCloseTo(9.6);
+  });
+});
+
+describe("the shape, padding and frame of a choice", () => {
+  /** A plan that has `y` for the picture, so that which plan was taken can be told. */
+  const planAt = (y: number, extra: Record<string, unknown> = {}) => ({ parts: look.clip.parts, zooms: [], layout_settings: { band_on_black: { placement: { picture: { x: 0, y, width: 1080, height: 600 } }, ...extra } } });
+  const shaped = { ...look, plans: { ...look.plans, band_on_black: planAt(1), "frame:pip": planAt(9) }, shaped: { "1:1|rounded": { band_on_black: planAt(2, { corners: { picture: 48 } }) }, "4:5|none": { band_on_black: planAt(3) } } } as unknown as typeof look;
+  const placed = (clip: { layout_settings: Record<string, unknown> }) => (clip.layout_settings.band_on_black as { placement: { picture: { y: number } } }).placement.picture.y;
+
+  it("takes the plan made for the shape and the padding, and says them in the clip's recipe so that the captions are drawn on that frame", () => {
+    const { clip } = previewClip(shaped, catalog, choiceWith({ size: "1:1", pad: "r" }), openings);
+    expect(placed(clip)).toBe(2);
+    expect(clip.recipe).toMatchObject({ size: "1:1", pad: "rounded" });
+    expect(placed(previewClip(shaped, catalog, choiceWith({ size: "4:5" }), openings).clip)).toBe(3);
+    // The usual shape and padding are the usual plan, and the recipe says nothing about them.
+    const usual = previewClip(shaped, catalog, choiceWith({}), openings).clip;
+    expect(placed(usual)).toBe(1);
+    expect(usual.recipe).not.toHaveProperty("size");
+    // A shape the engine did not plan (an older engine) falls back to the usual plan rather than to nothing.
+    expect(placed(previewClip(shaped, catalog, choiceWith({ size: "1:1", pad: "p" }), openings).clip)).toBe(1);
+  });
+
+  it("takes the plan of a frame with several people, which is the usual frame where the shot has not the people", () => {
+    const { clip, layout } = previewClip(shaped, catalog, choiceWith({ frame: "pip" }), openings);
+    expect(layout).toBe("band_on_black");
+    expect(placed(clip)).toBe(9);
+    expect(clip.recipe).toMatchObject({ frame: "pip" });
+  });
+
+  it("reads the shape, the padding, the frame and the background a clip has from its recipe", () => {
+    const own = { ...look, clip: { ...look.clip, recipe: { name: "studio", size: "4:5", pad: "rounded", frame: "trio", bg: { kind: "gradient", from: "#2b1055", to: "#7597de" } } } } as unknown as typeof look;
+    const found = choiceOfClip(catalog, own.clip, openings);
+    expect([found.size, found.pad, found.frame, found.bg]).toEqual(["4:5", "r", "trio", "gradient"]);
+    expect([found.bgFrom, found.bgTo]).toEqual(["#2b1055", "#7597de"]);
+  });
+});
+
+describe("the choice a clip has now", () => {
+  const choices: Partial<StyleChoice>[] = [
+    {},
+    { frame: "solo", look: "dark", capPos: "over", headline: "off", opening: "fade" },
+    { frame: "centered", bg: "blur", capLook: "box", capAnim: "highlight" },
+    { capLook: "serif", capAnim: "popline", headline: "sub", subLine: "From the full episode", ending: "handle", handle: "@yourname", look: "warm" },
+  ];
+  for (const patch of choices) {
+    it(`finds again what it was made with: ${JSON.stringify(patch)}`, () => {
+      const made = choiceWith(patch);
+      const { clip } = previewClip(look, catalog, made, openings);
+      const found = choiceOfClip(catalog, clip, openings);
+      for (const key of Object.keys(made) as (keyof StyleChoice)[]) if (!["musicVolume", "musicPeak", "musicRise", "music"].includes(key)) expect(found[key], key).toEqual(made[key]);
+    });
+  }
+
+  it("cannot tell a wide frame on a blurred background from a centred one (the clip file has one layout for both), and says centred", () => {
+    const { clip } = previewClip(look, catalog, choiceWith({ frame: "wide", bg: "blur" }), openings);
+    expect(choiceOfClip(catalog, clip, openings)).toMatchObject({ frame: "centered", bg: "blur" });
+  });
+
+  it("uses the list's defaults for what a clip made long ago cannot tell", () => {
+    const old = { ...look, clip: { ...look.clip, recipe: undefined, captions: { style: "minimal", keywords: [] }, effects: [] } } as typeof look;
+    const found = choiceOfClip(catalog, old.clip, openings);
+    expect(found.capLook).toBe("bold");
+    expect(found.headline).toBe("on");
+    expect(mappingOf(group("opening").options.find((o) => o.id === found.opening))).toBeDefined();
+  });
+});

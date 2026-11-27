@@ -18,7 +18,7 @@
       "frame": "centered",
       "size": "9:16",
       "capLook": "bold",
-      "capAnim": "onebyone",
+      "capAnim": "twoatatime",
       "capPos": "below",
       "headline": "on",
       "template": "none",
@@ -555,12 +555,12 @@
             {
               "id": "none",
               "label": "No captions",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "The engine always draws captions; there is no style or setting that switches them off.",
+              "note": "Recipe captions off: no captions at all; the headline stays if chosen.",
               "refs": {
                 "source": "reels",
                 "count": 28,
@@ -593,6 +593,9 @@
                     "url": "https://www.instagram.com/reel/DgApIQEN6Oh/"
                   }
                 ]
+              },
+              "maps_to": {
+                "captions_off": true
               }
             }
           ]
@@ -612,7 +615,7 @@
               "maps_to": {
                 "caption_anim": "onebyone"
               },
-              "note": "Recipe captions anim onebyone: one word at a time. (Podcast Punch uses mode word with 2 words, not this.)",
+              "note": "Recipe captions anim onebyone: one word at a time.",
               "refs": {
                 "source": "reels",
                 "count": 64,
@@ -629,6 +632,19 @@
                   }
                 ]
               }
+            },
+            {
+              "id": "twoatatime",
+              "label": "Two at a time",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "caption_anim": "twoatatime"
+              },
+              "note": "Recipe captions anim twoatatime: two words on screen that move on with each spoken word, each popping in as it is said. It is what Podcast Punch always did."
             },
             {
               "id": "popin",
@@ -979,13 +995,13 @@
             },
             {
               "id": "xlight",
-              "label": "X post, light",
-              "status": "to_build",
+              "label": "Post card, light",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "No card templates in the engine.",
+              "note": "Recipe template post (light): the clip in a post card with your name and handle, the title as the post. Layout post_card. Needs name and handle.",
               "refs": {
                 "source": "reels",
                 "count": 63,
@@ -1020,12 +1036,20 @@
                     "url": "https://www.instagram.com/reel/Df9v0GJRsfY/"
                   }
                 ]
+              },
+              "maps_to": {
+                "template": {
+                  "kind": "post",
+                  "dark": false,
+                  "name": "",
+                  "handle": ""
+                }
               }
             },
             {
               "id": "xdark",
-              "label": "X post, dark",
-              "status": "to_build",
+              "label": "Post card, dark",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
@@ -1064,55 +1088,95 @@
                     "url": "https://www.instagram.com/reel/Df9v0GJRsfY/"
                   }
                 ]
-              }
+              },
+              "maps_to": {
+                "template": {
+                  "kind": "post",
+                  "dark": true,
+                  "name": "",
+                  "handle": ""
+                }
+              },
+              "note": "Recipe template post (dark). Layout post_card. Needs name and handle."
             },
             {
               "id": "tiktok",
-              "label": "TikTok hook",
-              "status": "to_build",
+              "label": "Hook box",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
               "refs": {
                 "source": "yizerge",
                 "reels": []
-              }
+              },
+              "maps_to": {
+                "layout": "speaker_focus",
+                "template": {
+                  "kind": "hook"
+                }
+              },
+              "note": "Recipe template hook: a big white rounded box with the title over the full-frame picture."
             },
             {
               "id": "news",
               "label": "Breaking news",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
               "refs": {
                 "source": "yizerge",
                 "reels": []
-              }
+              },
+              "maps_to": {
+                "template": {
+                  "kind": "news"
+                }
+              },
+              "note": "Recipe template news: red banner, the title as a headline, a moving ticker with the title. Layout news_card. Captions in news yellow."
             },
             {
               "id": "poll",
               "label": "Poll sticker",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
               "refs": {
                 "source": "yizerge",
                 "reels": []
-              }
+              },
+              "maps_to": {
+                "layout": "speaker_focus",
+                "template": {
+                  "kind": "poll",
+                  "question": "",
+                  "a": "",
+                  "b": ""
+                }
+              },
+              "note": "Recipe template poll: your question and two answers (no numbers), over the full-frame picture. A question and answers of its own are optional."
             },
             {
               "id": "comment",
               "label": "Comment reply",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
               "refs": {
                 "source": "yizerge",
                 "reels": []
-              }
+              },
+              "maps_to": {
+                "layout": "speaker_focus",
+                "template": {
+                  "kind": "comment",
+                  "text": ""
+                }
+              },
+              "note": "Recipe template comment: a reply-to-a-comment bubble with your comment, over the full-frame picture. Needs the comment."
             }
           ]
         }
@@ -1892,7 +1956,7 @@
     {
       "id": "x",
       "kind": "podcast",
-      "label": "X post",
+      "label": "Post card",
       "description": "Your clip inside a post card with your name and handle.",
       "tags": [
         "cards"
@@ -1921,7 +1985,7 @@
     {
       "id": "hook",
       "kind": "podcast",
-      "label": "TikTok hook",
+      "label": "Hook box",
       "description": "Full frame with a big hook box on top.",
       "tags": [
         "cards"

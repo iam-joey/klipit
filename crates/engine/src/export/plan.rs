@@ -38,6 +38,8 @@ const FULL_FRAME_ON_DARK: &str = "full_frame_on_dark";
 const TWO_UP: &str = "two_up";
 const THREE_UP: &str = "three_up";
 const PICTURE_IN_PICTURE: &str = "picture_in_picture";
+const POST_CARD: &str = "post_card";
+const NEWS_CARD: &str = "news_card";
 
 /// One stretch of the picture that is drawn one way.
 #[derive(Debug, Clone, PartialEq)]
@@ -404,8 +406,8 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     let mut graph = Vec::new();
     match layout {
         // The picture whole (or the close-up) in its place on black: `full_frame_on_dark` has no copy of the picture behind it, so that the
-        // canvas under the picture, where the captions are, is plain.
-        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK => {
+        // canvas under the picture, where the captions are, is plain. The cards' windows are the same (the card is drawn over the black).
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | POST_CARD | NEWS_CARD => {
             let mut crop = crop_of(part, clip, "picture")?;
             if layout == SPEAKER_FOCUS && stretch.zoom > 1.0 {
                 let size = (f64::from(clip.video.width), f64::from(clip.video.height));
@@ -506,6 +508,10 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
 /// Whether a layout is drawn by [`stage`]: one that has a background or corners the plain filters cannot make (a background of the clip's
 /// style, a card with rounded corners, a window), or that is made of more pieces than they place.
 fn staged(clip: &ClipFile, layout: &str) -> bool {
+    // The cards place the picture in their own window, and their page is drawn over it.
+    if matches!(layout, POST_CARD | NEWS_CARD) {
+        return false;
+    }
     matches!(layout, THREE_UP | PICTURE_IN_PICTURE)
         || clip.recipe.as_ref().is_some_and(|recipe| recipe.bg.is_some())
         || clip
