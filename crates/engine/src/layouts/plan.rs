@@ -1125,18 +1125,19 @@ fn layout_settings_of(
                     .collect(),
             )
         });
-        let faces = faces_of(stretches, stretch.layout.name());
-        if let Some(zones) = zones.get(stretch.layout.name()) {
-            entry.entry("safe_zones".to_string()).or_insert_with(|| {
+        // The room for the title and captions, and where the faces are (for what is put over the picture and must never cover one: the follow badge, a
+        // sticker), of a layout's first stretch: they hold for all of its stretches.
+        if !entry.contains_key(FACES_KEY) {
+            let faces = faces_of(stretches, stretch.layout.name());
+            if let Some(zones) = zones.get(stretch.layout.name()) {
                 let mut safe = json!({"title": canvas(&zones.title), "captions": canvas(&zones.captions)});
                 if let Some(top) = sticker_zone(&faces, &layouts.zones) {
                     safe["sticker"] = canvas(&top);
                 }
-                safe
-            });
+                entry.insert("safe_zones".to_string(), safe);
+            }
+            entry.insert(FACES_KEY.to_string(), json!(faces.iter().map(canvas).collect::<Vec<_>>()));
         }
-        // Where the faces are on the frame, for what is put over the picture and must never cover one (the follow badge, a sticker).
-        entry.entry(FACES_KEY.to_string()).or_insert_with(|| json!(faces.iter().map(canvas).collect::<Vec<_>>()));
         if !look.is_usual() {
             entry.entry(LOOK_KEY.to_string()).or_insert_with(|| json!(look));
         }

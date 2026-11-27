@@ -5,7 +5,9 @@
 //!
 //! With `STUDIO_LOOKS=<folder>` set, what the studio screen is given for each clip afterwards (`studio::look_for_video`) is written there as `<case>.json`.
 //!
-//! `cases.json` is a list of `{"name", "clip", "style": <ready-made style id, optional>, "choice": <fields of a StyleChoice over it, optional>}`.
+//! `cases.json` is a list of `{"name", "clip", "style": <ready-made style id, optional>, "choice": <fields of a StyleChoice over it, optional>}`. A case with
+//! `"find": true` makes the video's clips again from its saved picks the way a new video takes a look (`make::Options::studio`; with `"my_style": true` the
+//! choice is saved as the person's own style first and read back).
 //! The scratch home needs the video's folder (`videos/<key>`, with its `video.json`); the video is put in the library from it.
 
 use std::path::PathBuf;
