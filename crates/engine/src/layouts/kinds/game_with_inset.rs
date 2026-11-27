@@ -121,6 +121,7 @@ mod tests {
         let left = Camera {
             border: Area::new(0.0, 700.0, 480.0, 270.0),
             face: None,
+            subtitles: None,
         };
         let fit = GameWithInset.fit(&view(&settings, Some(left))).unwrap();
         let inset = fit.placement["face"];
@@ -133,6 +134,7 @@ mod tests {
         let right = Camera {
             border: Area::new(1440.0, 0.0, 480.0, 270.0),
             face: None,
+            subtitles: None,
         };
         assert_eq!(
             GameWithInset
@@ -150,6 +152,7 @@ mod tests {
         let cam = Camera {
             border: Area::new(0.0, 700.0, 480.0, 270.0),
             face: None,
+            subtitles: None,
         };
         let fit = GameWithInset.fit(&view(&settings, Some(cam))).unwrap();
         let zones = GameWithInset.zones(&[&fit], &settings).unwrap();

@@ -41,6 +41,51 @@ pub struct Track {
     pub cuts: Vec<f32>,
     /// 1 when the game picture has the black bars of a cinematic.
     pub bars: Vec<f32>,
+    /// How sharp the game picture is (the mean change from pixel to pixel across it), and how much it moves from look to look. A
+    /// blurred "photo" or pause screen has little of the first; a menu, a map or a held screen has none of the second.
+    #[serde(default)]
+    pub detail: Vec<f32>,
+    #[serde(default)]
+    pub still: Vec<f32>,
+    /// How much the game picture looks like a mosaic of big blocks (a stream's own video breaking up): the steps in brightness sit at
+    /// evenly spaced columns. 0.26 to 0.6 for plain pictures, 0.83 for a pixelated one.
+    #[serde(default)]
+    pub blocky: Vec<f32>,
+    /// Lines of text in the game picture (menus and maps are full of them), read about once a second.
+    #[serde(default)]
+    pub lines: Vec<f32>,
+    /// The face on the camera at each of the second's looks (see [`super::face`]): what it was seen doing and its own print.
+    #[serde(default)]
+    pub looks: Vec<super::face::Looks>,
+    /// From 0 to 1: how strongly the face shows a reaction (mouth wide open, eyes wide, brows up, a sudden lean, hands up), against that
+    /// streamer's own usual face.
+    #[serde(default)]
+    pub expr: Vec<f32>,
+    /// The share of the second's looks with a face on the camera, and with the stream's usual face on it; both are -1 where the camera
+    /// was not read.
+    #[serde(default)]
+    pub streamer: Vec<f32>,
+    #[serde(default)]
+    pub faced: Vec<f32>,
+    /// The face that is on the camera most of the stream (a print), and how close a print has to be to count as it.
+    #[serde(default)]
+    pub usual: Option<super::face::Print>,
+    #[serde(default)]
+    pub same: f32,
+    /// Which version of the face reading the looks are from; looks of another are read again.
+    #[serde(default)]
+    pub reading: u32,
+}
+
+/// What the picture of one second says.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Second {
+    pub motion: f32,
+    pub cuts: f32,
+    pub bars: f32,
+    pub detail: f32,
+    pub still: f32,
+    pub blocky: f32,
 }
 
 impl Track {
@@ -50,12 +95,46 @@ impl Track {
             motion: vec![0.0; seconds],
             cuts: vec![0.0; seconds],
             bars: vec![0.0; seconds],
+            detail: vec![0.0; seconds],
+            still: vec![0.0; seconds],
+            blocky: vec![0.0; seconds],
+            lines: vec![0.0; seconds],
+            looks: vec![super::face::Looks::default(); seconds],
+            expr: vec![0.0; seconds],
+            streamer: vec![-1.0; seconds],
+            faced: vec![-1.0; seconds],
+            usual: None,
+            same: 0.0,
+            reading: super::face::READING,
         }
     }
 
-    /// How strongly the face says something for a second.
+    /// Makes every list `seconds` long: a track saved before the picture was read for sharpness, text and faces has none of those.
+    pub fn fit(&mut self, seconds: usize) {
+        if self.reading != super::face::READING {
+            // Looks made by another reading of the face (other prints) are not mixed with new ones.
+            self.reading = super::face::READING;
+            self.looks.clear();
+            self.faced.clear();
+            self.streamer.clear();
+            self.expr.clear();
+            self.usual = None;
+        }
+        self.detail.resize(seconds, 0.0);
+        self.still.resize(seconds, 0.0);
+        self.blocky.resize(seconds, 0.0);
+        self.lines.resize(seconds, 0.0);
+        self.looks.resize(seconds, super::face::Looks::default());
+        self.expr.resize(seconds, 0.0);
+        self.streamer.resize(seconds, -1.0);
+        self.faced.resize(seconds, -1.0);
+    }
+
+    /// How strongly the face says something for a second: the camera moving hard, or the face itself showing a reaction.
     pub fn face(&self, second: usize) -> f32 {
-        self.motion.get(second).copied().unwrap_or(0.0)
+        let motion = self.motion.get(second).copied().unwrap_or(0.0);
+        let expr = self.expr.get(second).copied().unwrap_or(0.0);
+        motion.max(expr)
     }
 
     /// Whether the picture was read for the seconds `from` to `to`.
@@ -78,6 +157,13 @@ impl Track {
             found.push((
                 motion,
                 "the streamer's camera moves hard (a lean, a jump back, hands up)".to_string(),
+            ));
+        }
+        let expr = top(&self.expr);
+        if expr >= 0.5 {
+            found.push((
+                expr,
+                "the streamer's face reacts (mouth or eyes wide open, brows up, a sudden lean, hands to the face)".to_string(),
             ));
         }
         let cuts = top(&self.cuts);
@@ -151,13 +237,16 @@ pub fn measure(
     }
     let seconds = read(&frames, camera);
     let first = source_from.max(0.0).round() as usize;
-    for (at, (motion, cuts, bars)) in seconds.into_iter().enumerate() {
+    for (at, found) in seconds.into_iter().enumerate() {
         let second = first + at;
         if second < track.covered.len() {
             track.covered[second] = true;
-            track.motion[second] = motion;
-            track.cuts[second] = cuts;
-            track.bars[second] = bars;
+            track.motion[second] = found.motion;
+            track.cuts[second] = found.cuts;
+            track.bars[second] = found.bars;
+            track.detail[second] = found.detail;
+            track.still[second] = found.still;
+            track.blocky[second] = found.blocky;
         }
     }
     Ok(())
@@ -165,7 +254,7 @@ pub fn measure(
 
 /// For each second of `frames` (grey pictures of [`WIDTH`] x [`HEIGHT`], [`FPS`] a second): the camera's movement (0 to 1, against the
 /// usual movement over all of the frames), the hard cuts of the game, and whether the game has cinematic bars.
-pub fn read(frames: &[u8], camera: Option<Camera>) -> Vec<(f32, f32, f32)> {
+pub fn read(frames: &[u8], camera: Option<Camera>) -> Vec<Second> {
     let size = WIDTH * HEIGHT;
     let count = frames.len() / size;
     if count < 2 {
@@ -192,6 +281,39 @@ pub fn read(frames: &[u8], camera: Option<Camera>) -> Vec<(f32, f32, f32)> {
     };
     let mut motion = vec![0.0f32; count];
     let mut game = vec![0.0f32; count];
+    // How sharp each look's game picture is: the mean step from one pixel to the next, across and down.
+    let sharp: Vec<f32> = (0..count)
+        .map(|look| {
+            let f = &frames[look * size..(look + 1) * size];
+            let (mut sum, mut n) = (0u64, 0u64);
+            for y in 0..HEIGHT - 1 {
+                for x in 0..WIDTH - 1 {
+                    if !in_cam(x, y) {
+                        let here = f[y * WIDTH + x];
+                        sum += u64::from(here.abs_diff(f[y * WIDTH + x + 1]))
+                            + u64::from(here.abs_diff(f[(y + 1) * WIDTH + x]));
+                        n += 1;
+                    }
+                }
+            }
+            if n > 0 {
+                sum as f32 / n as f32
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    // How periodic the steps of brightness are along the columns of the game picture (its right 55%, where the game is whatever the camera).
+    let blocky: Vec<f32> = (0..count)
+        .map(|look| {
+            let f = &frames[look * size..(look + 1) * size];
+            let from = WIDTH * 45 / 100;
+            let steps: Vec<f32> = (from..WIDTH - 1)
+                .map(|x| (0..HEIGHT).filter(|y| f[y * WIDTH + x].abs_diff(f[y * WIDTH + x + 1]) >= 10).count() as f32)
+                .collect();
+            periodic(&steps)
+        })
+        .collect();
     for look in 1..count {
         let (a, b) = (
             &frames[(look - 1) * size..look * size],
@@ -264,14 +386,33 @@ pub fn read(frames: &[u8], camera: Option<Camera>) -> Vec<(f32, f32, f32)> {
     (0..count.div_ceil(FPS))
         .map(|second| {
             let range = second * FPS..((second + 1) * FPS).min(count);
-            (
-                range.clone().map(|i| moving[i]).fold(0.0, f32::max),
-                range.clone().map(|i| cut[i]).sum(),
+            let mean = |values: &[f32]| {
+                range.clone().map(|i| values[i]).sum::<f32>() / range.len().max(1) as f32
+            };
+            Second {
+                motion: range.clone().map(|i| moving[i]).fold(0.0, f32::max),
+                cuts: range.clone().map(|i| cut[i]).sum(),
                 // Bars count when they are there for the whole second.
-                f32::from(u8::from(range.clone().all(|i| bars[i] > 0.5))),
-            )
+                bars: f32::from(u8::from(range.clone().all(|i| bars[i] > 0.5))),
+                detail: mean(&sharp),
+                still: mean(&game),
+                blocky: mean(&blocky),
+            }
         })
         .collect()
+}
+
+/// The strongest repeat of `values` at a spacing of 4 to 24 (its autocorrelation, 0 to 1): a mosaic's edges come at its block size.
+fn periodic(values: &[f32]) -> f32 {
+    let mean = values.iter().sum::<f32>() / values.len().max(1) as f32;
+    let centred: Vec<f32> = values.iter().map(|v| v - mean).collect();
+    let zero: f32 = centred.iter().map(|v| v * v).sum();
+    if zero < 1e-3 {
+        return 0.0;
+    }
+    (4..=24)
+        .map(|lag| centred.iter().zip(&centred[lag.min(centred.len())..]).map(|(a, b)| a * b).sum::<f32>() / zero)
+        .fold(0.0, f32::max)
 }
 
 fn middle(values: &[f32]) -> f32 {
@@ -311,10 +452,10 @@ mod tests {
         }
         let seconds = read(&frames, camera);
         assert_eq!(seconds.len(), 10);
-        assert!(seconds[5].0 > 0.8, "{:?}", seconds);
-        assert_eq!(seconds[1].0, 0.0);
+        assert!(seconds[5].motion > 0.8, "{:?}", seconds);
+        assert_eq!(seconds[1].motion, 0.0);
         // The game outside the camera did not change: no cuts.
-        assert!(seconds.iter().all(|s| s.1 == 0.0));
+        assert!(seconds.iter().all(|s| s.cuts == 0.0));
     }
 
     #[test]
@@ -324,14 +465,14 @@ mod tests {
             frames.extend(flat(if look < 12 { 40 } else { 180 }));
         }
         let seconds = read(&frames, None);
-        let cuts: f32 = seconds.iter().map(|s| s.1).sum();
+        let cuts: f32 = seconds.iter().map(|s| s.cuts).sum();
         assert_eq!(cuts, 1.0);
         // A picture that is different at every look (a flickering effect) is not a cut.
         let mut flicker = Vec::new();
         for look in 0..24 {
             flicker.extend(flat(if look % 2 == 0 { 40 } else { 180 }));
         }
-        assert_eq!(read(&flicker, None).iter().map(|s| s.1).sum::<f32>(), 0.0);
+        assert_eq!(read(&flicker, None).iter().map(|s| s.cuts).sum::<f32>(), 0.0);
     }
 
     #[test]
@@ -344,10 +485,23 @@ mod tests {
         }
         let frames: Vec<u8> = (0..8).flat_map(|_| frame.clone()).collect();
         let seconds = read(&frames, None);
-        assert!(seconds.iter().all(|s| s.2 == 1.0));
+        assert!(seconds.iter().all(|s| s.bars == 1.0));
         assert!(read(&[flat(120), flat(120)].concat(), None)
             .iter()
-            .all(|s| s.2 == 0.0));
+            .all(|s| s.bars == 0.0));
+    }
+
+    #[test]
+    fn a_picture_of_big_blocks_is_blocky_and_a_plain_one_is_not() {
+        // 16-pixel blocks of changing brightness in the right of the picture, against smooth noise-free gradients with a few edges.
+        let blocks: Vec<u8> = (0..HEIGHT)
+            .flat_map(|y| (0..WIDTH).map(move |x| (((x / 16) * 37 + (y / 16) * 91) % 200) as u8 + 30))
+            .collect();
+        let smooth: Vec<u8> = (0..HEIGHT).flat_map(|y| (0..WIDTH).map(move |x| (x / 3 + y / 2) as u8)).collect();
+        let a = read(&[blocks.clone(), blocks.clone()].concat(), None);
+        let b = read(&[smooth.clone(), smooth.clone()].concat(), None);
+        assert!(a[0].blocky > 0.7, "{}", a[0].blocky);
+        assert!(b[0].blocky < 0.7, "{}", b[0].blocky);
     }
 
     #[test]

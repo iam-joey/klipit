@@ -2,7 +2,8 @@
 //! with the second of the stream each was written at; how fast they come, and how many are laughs ("LMAO", "💀", "😂"), a cheer
 //! ("W", "LETS GOOO") or a groan ("L", "RIP"), says which moments a crowd reacted to.
 //!
-//! The crowd is slower than the moment: people see it, then type. A chat spike is read as the payoff some seconds before it.
+//! The crowd is slower than the moment: people see it, then type. A chat spike is read as the payoff some seconds before it, as many
+//! as [`super::lag`] measures for the stream (12 s on the two streams checked, not the 4 s first assumed).
 
 use std::io::BufRead;
 use std::path::Path;
@@ -11,8 +12,6 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// How many seconds after a moment the chat reacts to it, about.
-pub const DELAY: f64 = 4.0;
 /// The messages of this many seconds are counted together.
 const WINDOW: usize = 5;
 /// What is usual is the middle value of this many seconds each side.

@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{audio, chat, visual};
+use super::{audio, chat, gate, lag, visual};
 
 /// A window's peak is this far from the start of the window it gets: setup first, payoff about this many seconds in.
 pub const SETUP: f64 = 14.0;
@@ -21,6 +21,9 @@ pub struct Signals {
     pub audio: audio::Track,
     pub chat: Option<chat::Track>,
     pub visual: Option<visual::Track>,
+    /// How late the chat answers this stream and how far its sound is trusted (measured from the two tracks; see [`lag`]).
+    #[serde(default)]
+    pub lag: Option<lag::Lag>,
 }
 
 /// Why a window is a candidate: the signals that fired and how strongly (0 to 1).
@@ -39,33 +42,93 @@ pub struct Window {
 }
 
 impl Signals {
+    /// What the chat says about the sound: measured when the chat is there and it was not yet.
+    pub fn measured(mut self) -> Self {
+        let seconds = self.seconds;
+        if let Some(visual) = self.visual.as_mut() {
+            visual.fit(seconds);
+        }
+        if self.lag.is_none() {
+            if let Some(chat) = &self.chat {
+                self.lag = Some(lag::measure(&self.audio, chat));
+            }
+        }
+        self
+    }
+
+    /// The seconds the chat answers a moment after, for this stream.
+    pub fn delay(&self) -> f64 {
+        self.lag.map_or(lag::DEFAULT, |lag| f64::from(lag.seconds))
+    }
+
+    fn trust(&self) -> lag::Lag {
+        self.lag.unwrap_or_default()
+    }
+
     /// The strength of everything that was measured for `second`, from 0 to 1.
     pub fn strength(&self, second: usize) -> f32 {
         if second >= self.seconds {
             return 0.0;
         }
-        let sound = self.audio.strength(second);
+        let trust = self.trust();
+        let sound = (self.audio.strength_weighted(second, &trust.signs) * trust.trust).min(1.0);
         let crowd = self.chat.as_ref().map_or(0.0, |chat| {
-            // The crowd answers a few seconds late: the chat of a moment later is about this second.
-            let later =
-                ((second as f64 + chat::DELAY) as usize).min(chat.seconds().saturating_sub(1));
+            // The crowd answers some seconds late: the chat of a moment later is about this second.
+            let later = ((second as f64 + self.delay()) as usize)
+                .min(chat.seconds().saturating_sub(1));
             chat.heat.get(later).copied().unwrap_or(0.0)
         });
         let face = self
             .visual
             .as_ref()
             .map_or(0.0, |visual| visual.face(second));
-        let combined = 1.0 - (1.0 - sound) * (1.0 - 0.9 * crowd) * (1.0 - 0.5 * face);
+        let combined = 1.0
+            - (1.0 - sound)
+                * (1.0 - (0.9 * crowd * trust.chat_boost()).min(1.0))
+                * (1.0 - (0.5 * face * trust.face_boost()).min(1.0));
         // The sound and the crowd agreeing is worth more than either on its own.
         (combined + 0.25 * sound.min(crowd)).clamp(0.0, 1.0)
+    }
+
+    /// What is happening at each second itself, with nothing smoothed and nothing late: the sound (as far as the chat bears it out) and the
+    /// streamer's face. The chat is left out because it answers seconds later, and a reaction's peak and its end are read from this.
+    pub fn live(&self) -> Vec<f32> {
+        let trust = self.trust();
+        (0..self.seconds)
+            .map(|second| {
+                let sound = (self.audio.strength_weighted(second, &trust.signs) * trust.trust).min(1.0);
+                let face = self.visual.as_ref().map_or(0.0, |visual| visual.face(second));
+                sound.max(0.8 * face)
+            })
+            .collect()
+    }
+
+    /// What the picture showed round each second (the stretch from [`SETUP`] before it to [`AFTER`] after): a second whose stretch is
+    /// a blurred screen, a menu or a friend on the camera counts for less or nothing (see [`gate`]).
+    pub fn factors(&self) -> Vec<f32> {
+        match &self.visual {
+            Some(visual) => gate::factors(visual, SETUP as usize, AFTER as usize),
+            None => vec![1.0; self.seconds],
+        }
+    }
+
+    /// The strength of every second, with the picture's say on it.
+    fn gated(&self) -> Vec<f32> {
+        let factors = self.factors();
+        (0..self.seconds)
+            .map(|second| self.strength(second) * factors.get(second).copied().unwrap_or(1.0))
+            .collect()
+    }
+
+    /// What the picture shows of the stretch `from` to `to`, when it was read for it.
+    pub fn gate(&self, from: usize, to: usize) -> Option<gate::Gate> {
+        self.visual.as_ref().and_then(|visual| gate::check(visual, from, to))
     }
 
     /// The strength of each second, kept for a moment: a payoff is a second or two long, and the second the sound peaks in is not
     /// always the one the crowd or the face did.
     pub fn strengths(&self) -> Vec<f32> {
-        let raw: Vec<f32> = (0..self.seconds)
-            .map(|second| self.strength(second))
-            .collect();
+        let raw = self.gated();
         (0..self.seconds)
             .map(|at| {
                 raw[at.saturating_sub(1)..(at + 2).min(raw.len())]
@@ -79,9 +142,7 @@ impl Signals {
     /// The best `count` windows of the part of the stream from `from` to `to`, best first, with their peaks at least [`SPACING`] apart.
     pub fn windows(&self, count: usize, from: f64, to: f64) -> Vec<Window> {
         let strengths = self.strengths();
-        let raw: Vec<f32> = (0..self.seconds)
-            .map(|second| self.strength(second))
-            .collect();
+        let raw = self.gated();
         let mut order: Vec<usize> = (0..self.seconds)
             .filter(|second| (*second as f64) >= from && (*second as f64) < to)
             .collect();
@@ -122,16 +183,19 @@ impl Signals {
             .collect();
         order.sort_by(|a, b| chat.heat[*b].total_cmp(&chat.heat[*a]));
         let mut added = 0;
+        let factors = self.factors();
         for second in order {
             if added == by_chat || chat.heat[second] < 0.1 {
                 break;
             }
-            let peak = second.saturating_sub(chat::DELAY as usize);
-            if found
-                .iter()
-                .all(|w| (w.peak - peak as f64).abs() >= SPACING)
+            let peak = second.saturating_sub(self.delay() as usize);
+            let factor = factors.get(peak).copied().unwrap_or(1.0);
+            if factor > 0.0
+                && found
+                    .iter()
+                    .all(|w| (w.peak - peak as f64).abs() >= SPACING)
             {
-                found.push(self.window_at(peak, self.strength(peak).max(chat.heat[second] * 0.9)));
+                found.push(self.window_at(peak, self.strength(peak).max(chat.heat[second] * 0.9) * factor));
                 added += 1;
             }
         }
@@ -220,7 +284,8 @@ impl Signals {
             ));
         }
         if let Some(chat) = &self.chat {
-            let late = |second: usize| ((second as f64 + chat::DELAY) as usize).min(chat.seconds());
+            let delay = self.delay();
+            let late = |second: usize| ((second as f64 + delay) as usize).min(chat.seconds());
             if let Some(text) = chat.describe(late(from), late(to)) {
                 let heat = chat.heat[late(from).min(chat.seconds().saturating_sub(1))
                     ..late(to).max(late(from) + 1).min(chat.seconds())]
@@ -233,6 +298,12 @@ impl Signals {
         if let Some(visual) = &self.visual {
             if let Some((strength, text)) = visual.describe(from, to) {
                 found.push((strength, "face", text));
+            }
+        }
+        // What the picture shows of the stretch, when it is not what a clip needs.
+        if let Some(gate) = self.gate(from, to) {
+            for note in &gate.notes {
+                found.push((0.05, "picture", format!("WARNING: {note}")));
             }
         }
         found.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -294,6 +365,7 @@ mod tests {
             },
             chat: None,
             visual: None,
+            lag: None,
         }
     }
 
@@ -330,14 +402,37 @@ mod tests {
         };
         chat.heat[154] = 1.0;
         signals.chat = Some(chat);
+        // A stream whose chat is measured to answer 4 s late: the spike is at 154 s, the moment it answers is about 150.
+        signals.lag = Some(lag::Lag {
+            seconds: 4.0,
+            ..lag::Lag::default()
+        });
         let windows = signals.windows(1, 0.0, 300.0);
-        // The spike is at 154 s; the moment it answers is about 150.
         assert!(
             (windows[0].peak - 150.0).abs() <= 1.0,
             "{}",
             windows[0].peak
         );
         assert_eq!(windows[0].kinds, ["chat"]);
+    }
+
+    #[test]
+    fn a_stream_with_no_measured_delay_reads_the_chat_twelve_seconds_late() {
+        let mut signals = quiet(300);
+        let mut chat = chat::Track {
+            heat: vec![0.0; 300],
+            messages: vec![10.0; 300],
+            laugh: vec![0.0; 300],
+            cheer: vec![0.0; 300],
+            groan: vec![0.0; 300],
+            speed: vec![3.0; 300],
+            total: 3000,
+        };
+        chat.heat[162] = 1.0;
+        signals.chat = Some(chat);
+        assert_eq!(signals.delay(), 12.0);
+        let windows = signals.windows(1, 0.0, 300.0);
+        assert!((windows[0].peak - 150.0).abs() <= 1.0, "{}", windows[0].peak);
     }
 
     #[test]
@@ -358,6 +453,10 @@ mod tests {
         };
         chat.heat[204] = 0.8;
         signals.chat = Some(chat);
+        signals.lag = Some(lag::Lag {
+            seconds: 4.0,
+            ..lag::Lag::default()
+        });
         let windows = signals.windows(2, 0.0, 300.0);
         assert_eq!(windows[0].peak as usize, 200);
     }

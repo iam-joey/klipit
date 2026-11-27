@@ -1,9 +1,9 @@
-//! The shape of a gaming clip: 10 to 30 seconds, the payoff at about 12 s, and the clip ending right after the reaction.
+//! The shape of a gaming clip: 10 to 30 seconds, the payoff 8 to 13 seconds in, and the clip ending a beat after the reaction peaks.
 //!
 //! The reels that did best in the study of 304 gaming reels were 24 s long against 30 for the rest, reached the payoff at about 12 s
 //! (18 s for the rest) and held the last beat for a second or two (7 s of tail for the best, 10 for the rest). The model finds the
-//! moment and the sentences around it; this finds the payoff inside them from the signals, takes off the tail after the reaction, and
-//! keeps the setup short.
+//! moment and the sentences around it; this finds the payoff inside them from the signals, ends the clip 1 to 2 s after the reaction's
+//! peak (on the end of a word, never in the middle of one) and gives the payoff the setup it needs when the lines before it belong to it.
 
 use super::windows::Signals;
 use crate::picks::{Adjustment, Pick};
@@ -12,17 +12,22 @@ use crate::speech::{Sentence, Transcript, Word};
 /// The clip is at least this long and at most this.
 pub const SHORTEST: f64 = 10.0;
 pub const LONGEST: f64 = 30.0;
-/// The payoff comes this many seconds into the clip, or earlier.
+/// The payoff comes this many seconds into the clip, or earlier; and when the moment has the lines for it, not much earlier than the
+/// least.
 pub const PAYOFF_BY: f64 = 12.5;
-/// Seconds kept after the payoff's peak: at least this, and at most this.
-pub const TAIL: (f64, f64) = (1.5, 3.5);
+pub const PAYOFF_AT_LEAST: f64 = 8.0;
+/// Seconds kept after the reaction's peak: the clip ends this long after it, at least and at most (a word that is being said at the end
+/// is finished, up to [`FINISH_WORD`] more).
+pub const TAIL: (f64, f64) = (1.0, 2.0);
+pub const FINISH_WORD: f64 = 0.5;
 /// The most seconds a kept part is stretched to reach the times of a pick.
 const STRETCH: f64 = 7.0;
-/// The reaction is over when the signal has been under this share of the peak for two seconds (the signals are smoothed over a few
-/// seconds, so half of the peak is already the reaction dying away).
-const OVER: f32 = 0.5;
+/// The reaction is over when the live signal has been under this share of the peak.
+const OVER: f32 = 0.45;
 /// A payoff needs at least this much signal.
 const LEAST: f32 = 0.2;
+/// Lines before the payoff belong to it when each follows the one before with a gap shorter than this.
+const CONTINUOUS: f64 = 2.5;
 
 /// Words spoken in each second of the stream (the seconds a word starts in), over a window of 2 seconds, as words a second.
 pub fn speech_rates(words: &[Word], seconds: usize) -> Vec<f32> {
@@ -44,7 +49,7 @@ pub fn usual_rate(rates: &[f32]) -> f32 {
     talking.get(talking.len() / 2).copied().unwrap_or(0.0)
 }
 
-/// Where a clip's payoff is, from the signals, in seconds of the stream, and how strong it is.
+/// Where a clip's payoff is, from the signals, in seconds of the stream, and how strong it is: the first of the strongest seconds.
 pub fn payoff(strengths: &[f32], start: f64, end: f64) -> Option<(f64, f32)> {
     let (from, to) = ((start + 1.5).ceil() as usize, (end - 0.5).floor() as usize);
     if from >= to || to >= strengths.len() {
@@ -61,26 +66,38 @@ pub fn payoff(strengths: &[f32], start: f64, end: f64) -> Option<(f64, f32)> {
     (best.1 >= LEAST).then_some((best.0 as f64, best.1))
 }
 
-/// Where the reaction that peaks at `peak` is over, in seconds of the stream.
-pub fn reaction_end(strengths: &[f32], peak: usize) -> f64 {
-    let height = strengths[peak];
-    let mut quiet = 0;
-    let mut last_loud = peak;
-    for second in peak + 1..strengths.len().min(peak + 12) {
-        if strengths[second] < OVER * height {
-            quiet += 1;
-            if quiet >= 2 {
-                break;
-            }
+/// The second the reaction peaks at: the strongest second of what is happening live (the sound and the face) near the payoff the signals
+/// found, or the payoff itself when nothing live is strong there (a chat that reacted to a silent cutscene).
+pub fn peak(live: &[f32], at: f64) -> usize {
+    let (from, to) = ((at - 2.0).max(0.0) as usize, ((at + 5.0) as usize).min(live.len().saturating_sub(1)));
+    let top = (from..=to).fold((at as usize, 0.0f32), |best, second| {
+        if live[second] > best.1 + 1e-6 {
+            (second, live[second])
         } else {
-            quiet = 0;
-            last_loud = second;
+            best
         }
+    });
+    if top.1 >= LEAST {
+        top.0
+    } else {
+        at as usize
     }
-    last_loud as f64 + 1.0
 }
 
-/// The sentence start nearest to `target` inside `[low, high]`, else the word start nearest to it, else `target`.
+/// Where the reaction that peaks at `peak` is over: the first second after it with the live signal down under [`OVER`] of the peak (the
+/// reaction ran to the start of that second).
+pub fn reaction_end(live: &[f32], peak: usize) -> f64 {
+    let height = live[peak];
+    for second in peak + 1..live.len().min(peak + 12) {
+        if live[second] < OVER * height {
+            return second as f64;
+        }
+    }
+    (peak + 12).min(live.len()) as f64
+}
+
+/// The sentence start nearest to `target` inside `[low, high]`, else the word start after a pause nearest to it, else any word start,
+/// else `target`.
 fn start_near(target: f64, low: f64, high: f64, sentences: &[Sentence], words: &[Word]) -> f64 {
     let nearest = |times: Vec<f64>| {
         times
@@ -88,34 +105,71 @@ fn start_near(target: f64, low: f64, high: f64, sentences: &[Sentence], words: &
             .filter(|t| *t >= low && *t <= high)
             .min_by(|a, b| (a - target).abs().total_cmp(&(b - target).abs()))
     };
+    let after_pause: Vec<f64> = words
+        .iter()
+        .enumerate()
+        .filter(|(at, word)| *at == 0 || word.start - words[*at - 1].end >= 0.35)
+        .map(|(_, word)| word.start)
+        .collect();
     nearest(sentences.iter().map(|s| s.start).collect())
+        .or_else(|| nearest(after_pause))
         .or_else(|| nearest(words.iter().map(|w| w.start).collect()))
         .unwrap_or(target)
 }
 
-/// The end of the word that holds `target`, or of the nearest word end at or after it when it falls in a gap; a sentence that
-/// would run on a long time after it is cut at the last word end before it instead.
-fn end_near(target: f64, words: &[Word]) -> f64 {
-    let after = words
+/// Where a clip that is to end at `target` ends: after the word being said then (when it ends within [`FINISH_WORD`]), else after the
+/// last word that ends before it (not earlier than `least`), else at `target` itself. A little breath, 0.15 s, after the word.
+pub fn end_at(target: f64, least: f64, words: &[Word]) -> f64 {
+    let holding = words
         .iter()
-        .map(|w| w.end)
-        .filter(|end| *end >= target - 0.1)
-        .min_by(f64::total_cmp);
-    let before = words
-        .iter()
-        .map(|w| w.end)
-        .filter(|end| *end <= target)
-        .max_by(f64::total_cmp);
-    match (before, after) {
-        (_, Some(after)) if after - target <= 1.6 => after + 0.2,
-        (Some(before), _) if target - before <= 3.0 => before + 0.2,
-        _ => target,
+        .find(|word| word.start < target && word.end > target);
+    if let Some(word) = holding {
+        if word.end - target <= FINISH_WORD {
+            return word.end + 0.15;
+        }
+        // Cut before the word instead, at the end of the last word that finished: not mid-word.
+        let before = words
+            .iter()
+            .map(|w| w.end)
+            .filter(|end| *end <= word.start + 0.01)
+            .max_by(f64::total_cmp);
+        return match before {
+            Some(end) if end >= least => end + 0.15,
+            _ => word.end + 0.15,
+        };
     }
+    target
 }
 
-/// The new start and end of a clip that was picked as `start` to `end`, and where its payoff is, when the signals show one.
+/// The start of the setup that goes with a payoff at `payoff`: back over the lines before it while they follow each other without a gap
+/// (they are one stretch of talk with it), until the payoff is [`PAYOFF_AT_LEAST`] seconds in, never more than [`PAYOFF_BY`]. `start` is
+/// where the clip starts now; the result is that or earlier.
+pub fn setup_start(payoff: f64, start: f64, sentences: &[Sentence]) -> f64 {
+    if payoff - start >= PAYOFF_AT_LEAST {
+        return start;
+    }
+    let (mut at, mut next) = (start, start);
+    // The sentences that begin before the clip does, nearest first.
+    let mut before: Vec<&Sentence> = sentences.iter().filter(|s| s.start < start - 0.05).collect();
+    before.sort_by(|a, b| b.start.total_cmp(&a.start));
+    for sentence in before {
+        if payoff - at >= PAYOFF_AT_LEAST
+            || payoff - sentence.start > PAYOFF_BY
+            || next - sentence.end > CONTINUOUS
+        {
+            break;
+        }
+        at = sentence.start;
+        next = sentence.start;
+    }
+    at
+}
+
+/// The new start and end of a clip that was picked as `start` to `end`, and where its payoff (the reaction's peak) is, when the signals
+/// show one.
 pub fn shaped(
     strengths: &[f32],
+    live: &[f32],
     transcript: &Transcript,
     start: f64,
     end: f64,
@@ -123,7 +177,7 @@ pub fn shaped(
 ) -> (f64, f64, Option<f64>) {
     let sentences = &transcript.sentences;
     let words = &transcript.words;
-    let Some((at, _)) = payoff(strengths, start, end) else {
+    let Some((first, _)) = payoff(strengths, start, end) else {
         // No payoff that the signals can show: keep the length in bounds and leave the rest.
         return (
             bounded_start(start, end, sentences, words),
@@ -131,43 +185,36 @@ pub fn shaped(
             None,
         );
     };
-    let reaction = reaction_end(strengths, at as usize);
-    let target = reaction.clamp(at + TAIL.0, at + TAIL.1);
-    let new_end = end_near(target, words).min(end.max(target)).min(duration);
-    // The setup is kept to what the payoff needs: a start that is more than PAYOFF_BY before it is moved forward to the nearest sentence.
+    let top = if live.len() == strengths.len() { peak(live, first) } else { first as usize };
+    let at = top as f64;
+    let reaction = if live.len() == strengths.len() && live[top] >= LEAST {
+        reaction_end(live, top)
+    } else {
+        at + TAIL.1
+    };
+    // The clip ends a beat after the reaction's peak: at least TAIL.0, at most TAIL.1, near where the reaction died away.
+    let target = (reaction + 0.3).clamp(at + TAIL.0, at + TAIL.1);
+    let new_end = end_at(target, at + TAIL.0 - 0.3, words)
+        .min(end.max(target + FINISH_WORD + 0.2))
+        .min(duration);
+    // The setup: kept to what the payoff needs. A start that is more than PAYOFF_BY before it moves forward to the nearest sentence; one
+    // that is less than PAYOFF_AT_LEAST gets the lines before it, when they belong to it.
     let mut new_start = start;
     if at - new_start > PAYOFF_BY {
-        new_start = start_near(
-            at - PAYOFF_BY,
-            at - PAYOFF_BY - 2.5,
-            at - 3.0,
-            sentences,
-            words,
-        )
-        .max(start);
+        new_start = start_near(at - PAYOFF_BY + 2.0, at - PAYOFF_BY - 0.5, at - 3.0, sentences, words).max(start);
+    } else {
+        new_start = setup_start(at, start, sentences);
     }
     // Long enough to be a clip: more setup, from the sentence starts before it.
     if new_end - new_start < SHORTEST {
         let want = new_end - SHORTEST;
-        // More setup, from a sentence start before the clip, else a word start, else the time itself: a payoff in the first seconds of
-        // a pick has little before it, and the stream has more.
-        let earlier = start_near(want, want - 5.0, new_start - 0.5, sentences, words);
-        new_start = if earlier < new_start {
-            earlier
-        } else {
-            want.min(new_start)
-        };
+        let earlier = start_near(want, want - 5.0, want.min(new_start - 0.5), sentences, words);
+        new_start = if earlier < new_start { earlier } else { want.min(new_start) };
     }
     // And not longer than the longest.
     if new_end - new_start > LONGEST {
-        new_start = start_near(
-            new_end - LONGEST,
-            new_end - LONGEST,
-            new_end - LONGEST + 5.0,
-            sentences,
-            words,
-        )
-        .max(new_end - LONGEST);
+        new_start = start_near(new_end - LONGEST, new_end - LONGEST, new_end - LONGEST + 5.0, sentences, words)
+            .max(new_end - LONGEST);
     }
     (new_start.max(0.0), new_end, Some(at))
 }
@@ -246,9 +293,10 @@ pub fn without_repeats(picks: &mut Vec<Pick>) {
 /// moved to the sentences the new times start and end in, and the change is told in the pick's adjustments, with no points.
 pub fn apply(picks: &mut [Pick], transcript: &Transcript, signals: &Signals, duration: f64) {
     let strengths = signals.strengths();
+    let live = signals.live();
     for pick in picks {
         let (start, end) = (pick.start, pick.end);
-        let (new_start, new_end, at) = shaped(&strengths, transcript, start, end, duration);
+        let (new_start, new_end, at) = shaped(&strengths, &live, transcript, start, end, duration);
         if (new_start - start).abs() < 0.05 && (new_end - end).abs() < 0.05 && at.is_none() {
             continue;
         }
@@ -265,7 +313,7 @@ pub fn apply(picks: &mut [Pick], transcript: &Transcript, signals: &Signals, dur
             at.map(|at| (((at - new_start) / (new_end - new_start)).clamp(0.0, 1.0)) as f32);
         let note = match at {
             Some(at) => format!(
-                "gaming shape: payoff at {:.0} s of {:.0}; the tail after the reaction is {:.1} s (it was {:.0} s), the clip {:.0} s long (it was {:.0})",
+                "gaming shape: the reaction peaks at {:.0} s of {:.0}; the clip ends {:.1} s after the peak (it was {:.0} s), the clip {:.0} s long (it was {:.0})",
                 at - new_start,
                 new_end - new_start,
                 new_end - at,
@@ -283,7 +331,7 @@ pub fn apply(picks: &mut [Pick], transcript: &Transcript, signals: &Signals, dur
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn word(text: &str, start: f64, end: f64) -> Word {
@@ -315,6 +363,10 @@ mod tests {
             words,
             sentences,
         }
+    }
+
+    pub(crate) fn a_pick_scored(start: f64, end: f64, total: f32) -> Pick {
+        Pick { total, ..a_pick(start, end, 1, 1) }
     }
 
     fn a_pick(start: f64, end: f64, first: usize, last: usize) -> Pick {
@@ -394,7 +446,7 @@ mod tests {
         // A 56 s pick with the payoff at 40 s: the tail is cut to the reaction, the setup to about 12 s.
         let transcript = talk(100);
         let s = strengths(100, &[(40, 1.0), (41, 0.9), (42, 0.5)]);
-        let (start, end, at) = shaped(&s, &transcript, 8.0, 64.0, 100.0);
+        let (start, end, at) = shaped(&s, &s, &transcript, 8.0, 64.0, 100.0);
         assert_eq!(at, Some(40.0));
         assert!(end >= 41.5 && end <= 44.5, "{end}");
         assert!(
@@ -416,7 +468,7 @@ mod tests {
     fn a_clip_with_the_payoff_early_keeps_its_start_and_is_made_long_enough() {
         let transcript = talk(100);
         let s = strengths(100, &[(23, 1.0)]);
-        let (start, end, _) = shaped(&s, &transcript, 16.0, 40.0, 100.0);
+        let (start, end, _) = shaped(&s, &s, &transcript, 16.0, 40.0, 100.0);
         assert!(
             start <= 16.0,
             "the start is not moved later when the clip is short"
@@ -426,8 +478,10 @@ mod tests {
             "{start} {end}"
         );
         // A payoff in the first seconds of a pick still gets a clip of the least length, with the setup taken from before the pick.
+        let one = strengths(100, &[(52, 1.0)]);
         let (start, end, _) = shaped(
-            &strengths(100, &[(52, 1.0)]),
+            &one,
+            &one,
             &transcript,
             50.0,
             60.0,
@@ -437,6 +491,54 @@ mod tests {
             end - start >= SHORTEST - 0.01 && start < 50.0,
             "{start} {end}"
         );
+    }
+
+    #[test]
+    fn the_clip_ends_one_to_two_seconds_after_the_peak_and_never_in_the_middle_of_a_word() {
+        let transcript = talk(100);
+        // A scream that peaks at 40 and dies away over four seconds.
+        let s = strengths(100, &[(40, 1.0), (41, 0.9), (42, 0.8), (43, 0.7), (44, 0.2)]);
+        let (_, end, at) = shaped(&s, &s, &transcript, 28.0, 52.0, 100.0);
+        assert_eq!(at, Some(40.0));
+        assert!(end - 40.0 >= 1.0 && end - 40.0 <= 2.0 + FINISH_WORD + 0.2, "{end}");
+        assert!(
+            !transcript.words.iter().any(|w| w.start + 0.01 < end && w.end - 0.01 > end),
+            "{end} is inside a word"
+        );
+        // The same reaction with the words pushed so that a word runs over the end: the clip ends after the word, or before it.
+        let mut late = transcript.clone();
+        for word in &mut late.words {
+            word.start += 0.5;
+            word.end += 0.5;
+        }
+        let (_, end, _) = shaped(&s, &s, &late, 28.0, 52.0, 100.0);
+        assert!(
+            !late.words.iter().any(|w| w.start + 0.01 < end && w.end - 0.01 > end),
+            "{end} is inside a word"
+        );
+        assert!(end - 40.0 <= 2.0 + FINISH_WORD + 0.2 && end - 40.0 >= 0.8, "{end}");
+    }
+
+    #[test]
+    fn a_payoff_with_no_setup_gets_the_lines_before_it_when_they_run_on_from_them() {
+        let transcript = talk(100);
+        // The pick starts at 38 and the peak is at 40: the sentences before it (32 to 39.8, 24 to 31.8) are the same stretch of talk.
+        let s = strengths(100, &[(40, 1.0), (41, 0.9)]);
+        let (start, end, at) = shaped(&s, &s, &transcript, 38.0, 48.0, 100.0);
+        assert_eq!(at, Some(40.0));
+        assert!(start <= 32.0 && 40.0 - start >= PAYOFF_AT_LEAST, "{start}");
+        assert!(end - start <= LONGEST);
+        // Lines that are far before it (a gap of seconds) are another moment: not added, and only the clip's least length is made up.
+        let gappy = Transcript {
+            language: "en".into(),
+            model: "x".into(),
+            words: vec![word("a", 20.0, 20.5), word("b", 38.0, 38.8), word("c", 40.0, 40.8), word("d", 41.0, 41.8)],
+            sentences: vec![
+                Sentence { text: "a".into(), start: 20.0, end: 20.5, first_word: 0, word_count: 1 },
+                Sentence { text: "b c d".into(), start: 38.0, end: 41.8, first_word: 1, word_count: 3 },
+            ],
+        };
+        assert_eq!(setup_start(40.0, 38.0, &gappy.sentences), 38.0);
     }
 
     #[test]
@@ -474,6 +576,7 @@ mod tests {
             audio,
             chat: None,
             visual: None,
+            lag: None,
         };
         let mut picks = vec![a_pick(8.0, 64.0, 2, 8)];
         apply(&mut picks, &transcript, &signals, 100.0);
@@ -491,7 +594,7 @@ mod tests {
             .last()
             .unwrap()
             .reason
-            .contains("payoff at"));
+            .contains("peaks at"));
         assert!(pick.first >= 2 && pick.last >= pick.first);
     }
 
@@ -605,7 +708,7 @@ mod tests {
     #[test]
     fn a_pick_with_no_signal_is_only_kept_inside_the_longest() {
         let transcript = talk(100);
-        let (start, end, at) = shaped(&vec![0.0; 100], &transcript, 0.0, 50.0, 100.0);
+        let (start, end, at) = shaped(&vec![0.0; 100], &vec![0.0; 100], &transcript, 0.0, 50.0, 100.0);
         assert_eq!(at, None);
         assert!(end - start <= LONGEST + 0.01);
     }

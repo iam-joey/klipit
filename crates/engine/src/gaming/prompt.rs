@@ -144,7 +144,11 @@ pub fn fingerprint(signals: &Signals) -> String {
     }
     if let Some(visual) = &signals.visual {
         hash.update(visual.covered.iter().filter(|c| **c).count().to_le_bytes());
+        // What the picture said (the gate and the face's expression) changes which clips are good.
+        hash.update(signals.factors().iter().sum::<f32>().to_le_bytes());
+        hash.update(visual.expr.iter().sum::<f32>().to_le_bytes());
     }
+    hash.update(signals.delay().to_le_bytes());
     format!(
         "\n[gaming signals {:x}]",
         hash.finalize()
@@ -196,6 +200,7 @@ mod tests {
             audio,
             chat: None,
             visual: None,
+            lag: None,
         }
     }
 

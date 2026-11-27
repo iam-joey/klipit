@@ -105,6 +105,9 @@ pub struct Camera {
     pub border: Area,
     /// Where the face usually is inside it, when known.
     pub face: Option<Area>,
+    /// The span (left, right, in pixels of the picture) the game's own subtitles take across it, when it shows any in the clip: a layout
+    /// that crops the game keeps the whole of the line in view (see [`super::kinds::facecam_above_gameplay`]).
+    pub subtitles: Option<(f64, f64)>,
 }
 
 /// What a layout is given for one stretch of the picture.

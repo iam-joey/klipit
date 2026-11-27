@@ -433,9 +433,17 @@ fn camera_for(
     // has none), and the clip's own look is not asked.
     if let Some(stream) = crate::gaming::camera::saved(folder) {
         let (width, height) = (f64::from(clip.video.width), f64::from(clip.video.height));
+        // A streamer who is cut out and laid over the game has the game's own lines of text (subtitles) behind them: the crop is moved and
+        // made tighter, for this clip, so that they are out of it where that can be helped.
+        let mut shares = stream.camera;
+        if stream.cutout {
+            let words = text_in(scan);
+            if let Some(clear) = crate::gaming::camera::avoid_text(&shares, &words) {
+                shares = clear;
+            }
+        }
         return Ok((!stream.none).then(|| CameraBox {
-            rect: Area::new(stream.camera.x * width, stream.camera.y * height, stream.camera.width * width, stream.camera.height * height)
-                .to_rect(width, height),
+            rect: Area::new(shares.x * width, shares.y * height, shares.width * width, shares.height * height).to_rect(width, height),
             confirmed: false,
         }));
     }
@@ -455,6 +463,25 @@ fn camera_for(
             .to_rect(f64::from(clip.video.width), f64::from(clip.video.height)),
         confirmed: false,
     }))
+}
+
+/// The lines of text the scan read in the clip's picture, as shares of it (see [`crate::gaming::camera::Words`]).
+fn text_in(scan: &scan::Scan) -> Vec<crate::gaming::camera::Words> {
+    let (width, height) = (f64::from(scan.width), f64::from(scan.height));
+    scan.samples
+        .iter()
+        .filter_map(|sample| sample.texts.as_ref())
+        .flatten()
+        .filter(|line| line.words >= 2)
+        .map(|line| {
+            (
+                f64::from(line.x) / width,
+                f64::from(line.y) / height,
+                f64::from(line.x + line.width) / width,
+                f64::from(line.y + line.height) / height,
+            )
+        })
+        .collect()
 }
 
 /// The camera the clip was planned with, confirmed or found, as it is in the clip file.

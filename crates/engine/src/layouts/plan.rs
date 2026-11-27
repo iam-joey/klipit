@@ -271,7 +271,48 @@ fn camera_in(scan: &Scan, border: Area) -> Camera {
             of(|face| face.height),
         )
     });
-    Camera { border, face }
+    Camera {
+        border,
+        face,
+        subtitles: subtitle_span(scan, border),
+    }
+}
+
+/// The span of the picture, left to right, that the game's subtitles take in the scanned clip: where lines of two words or more, wide
+/// enough to be a sentence, sit in the lower part of the picture near its middle (a HUD's numbers, a score or a name tag are not subtitles)
+/// outside the camera. The most that most of them need: the 10th to the 90th percentile of the lines' edges, so that one stray line
+/// does not widen it; `None` when fewer than two looks have a subtitle.
+fn subtitle_span(scan: &Scan, camera: Area) -> Option<(f64, f64)> {
+    let (width, height) = (f64::from(scan.width), f64::from(scan.height));
+    let mut lefts: Vec<f64> = Vec::new();
+    let mut rights: Vec<f64> = Vec::new();
+    for sample in &scan.samples {
+        let Some(lines) = &sample.texts else { continue };
+        let own: Vec<(f64, f64)> = lines
+            .iter()
+            .filter(|line| line.words >= 2 && f64::from(line.width) >= 0.10 * width && line.width >= 3.0 * line.height)
+            .filter(|line| {
+                let (cx, cy) = (f64::from(line.x + line.width / 2.0), f64::from(line.y + line.height / 2.0));
+                cy >= 0.55 * height
+                    && (0.28 * width..=0.72 * width).contains(&cx)
+                    && !(cx > camera.x && cx < camera.right() && cy > camera.y && cy < camera.bottom())
+            })
+            .map(|line| (f64::from(line.x), f64::from(line.x + line.width)))
+            .collect();
+        if own.is_empty() {
+            continue;
+        }
+        lefts.push(own.iter().map(|l| l.0).fold(f64::MAX, f64::min));
+        rights.push(own.iter().map(|l| l.1).fold(0.0, f64::max));
+    }
+    if lefts.len() < 2 {
+        return None;
+    }
+    let percentile = |values: &mut Vec<f64>, p: f64| {
+        values.sort_by(f64::total_cmp);
+        values[((values.len() - 1) as f64 * p).round() as usize]
+    };
+    Some((percentile(&mut lefts, 0.1), percentile(&mut rights, 0.9)))
 }
 
 /// The stretches `layout` makes of `atom`, or why it cannot. Where several people are in the shot, who is shown (one, two, the whole
@@ -1154,6 +1195,32 @@ mod tests {
             "{:?}",
             plan.report.fallbacks
         );
+    }
+
+    #[test]
+    fn the_game_subtitles_are_found_in_the_lower_middle_and_a_hud_or_a_single_look_is_not_one() {
+        use super::super::scan::TextBox;
+        let mut scanned = scan(Vec::new(), |_| Vec::new());
+        let (w, h) = (f64::from(scanned.width) as f32, f64::from(scanned.height) as f32);
+        let line = |x0: f32, x1: f32, y: f32, words: u32| TextBox { x: x0 * w, y: y * h, width: (x1 - x0) * w, height: 0.04 * h, words };
+        let camera = Area::new(0.0, 0.42 * f64::from(h), 0.2 * f64::from(w), 0.22 * f64::from(h));
+        for (at, sample) in scanned.samples.iter_mut().enumerate() {
+            sample.texts = Some(match at % 4 {
+                // A subtitle that is wider than most, and a HUD line at the right with numbers: only the first counts.
+                0 => vec![line(0.16, 0.84, 0.88, 9), line(0.80, 0.96, 0.93, 3)],
+                1 => vec![line(0.22, 0.78, 0.88, 7)],
+                2 => vec![line(0.1, 0.2, 0.5, 1)],
+                _ => Vec::new(),
+            });
+        }
+        let (left, right) = subtitle_span(&scanned, camera).expect("subtitles are there");
+        assert!(left >= f64::from(0.15 * w) && left <= f64::from(0.23 * w), "{left}");
+        assert!(right >= f64::from(0.77 * w) && right <= f64::from(0.85 * w), "{right}");
+        // One look with a line is not a subtitle; none at all neither.
+        let mut once = scan(Vec::new(), |_| Vec::new());
+        once.samples[0].texts = Some(vec![line(0.2, 0.8, 0.88, 6)]);
+        assert!(subtitle_span(&once, camera).is_none());
+        assert!(subtitle_span(&scan(Vec::new(), |_| Vec::new()), camera).is_none());
     }
 
     #[test]

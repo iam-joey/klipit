@@ -51,6 +51,8 @@ const BROW_OUTER: [usize; 2] = [4, 5];
 const EYE_WIDE: [usize; 2] = [21, 22];
 const SQUINT: [usize; 2] = [19, 20];
 const FROWN: [usize; 2] = [30, 31];
+/// How many ratios [`Blender::read_shaped`] gives.
+pub const SHAPE: usize = 6;
 
 /// The few blendshape coefficients that say what a face is doing, each from 0 to 1. Saved as a list of numbers in this order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -160,6 +162,14 @@ impl Blender {
 
     /// The blendshape coefficients of a face, or `None` when the first network finds no face in its crop.
     pub fn read(&self, face: &Prepared) -> Result<Option<Blend>> {
+        Ok(self.read_shaped(face)?.map(|(blend, _)| blend))
+    }
+
+    /// The blendshapes of a face and the shape of it: ratios of distances between points that do not move with an expression (the
+    /// width between the eyes against the width of the face, the nose's width, the length of the face against its width, the jaw's width),
+    /// from the 478 points of the first network, in 3D so that a turned head changes them little. They tell one face from another: the
+    /// same person's stay within a few hundredths, two people's differ by more.
+    pub fn read_shaped(&self, face: &Prepared) -> Result<Option<(Blend, [f32; SHAPE])>> {
         let pixels: Vec<f32> = face
             .pixels
             .iter()
@@ -176,6 +186,20 @@ impl Blender {
         if score < NO_FACE || points.len() < POINTS * 3 {
             return Ok(None);
         }
+        let at = |index: usize| (points[index * 3], points[index * 3 + 1], points[index * 3 + 2]);
+        let gap = |a: usize, b: usize| {
+            let (a, b) = (at(a), at(b));
+            ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt().max(1e-3)
+        };
+        let width = gap(234, 454);
+        let shape = [
+            gap(33, 263) / width,
+            gap(129, 358) / gap(33, 263),
+            gap(168, 1) / gap(10, 152),
+            gap(10, 152) / width,
+            gap(172, 397) / width,
+            gap(133, 362) / gap(33, 263),
+        ];
         let mut subset = Vec::with_capacity(SUBSET.len() * 2);
         for &at in &SUBSET {
             let (x, y) = face.crop.to_picture(points[at * 3], points[at * 3 + 1]);
@@ -185,23 +209,28 @@ impl Blender {
         let out = self.blendshapes.run(tvec!(input.into()))?;
         let all = out[0].to_plain_array_view::<f32>()?;
         let all = all.as_slice().ok_or_else(|| anyhow!("odd blendshapes"))?;
-        Ok((all.len() >= 52).then(|| Blend::of(all)))
+        Ok((all.len() >= 52).then(|| (Blend::of(all), shape)))
     }
 
     /// Every one of `faces`, read at the same time on as many threads as there are cores (up to a few: the networks take
     /// tens of milliseconds a face, and the work is the same for each). A face that fails to read is `None`.
     pub fn read_all(&self, faces: &[Prepared]) -> Vec<Option<Blend>> {
+        self.read_all_shaped(faces).into_iter().map(|read| read.map(|(blend, _)| blend)).collect()
+    }
+
+    /// [`Self::read_all`] with the shape of each face (see [`Self::read_shaped`]).
+    pub fn read_all_shaped(&self, faces: &[Prepared]) -> Vec<Option<(Blend, [f32; SHAPE])>> {
         let threads = std::thread::available_parallelism()
             .map_or(1, |n| n.get())
             .clamp(1, MOST_THREADS);
-        let mut out: Vec<Option<Blend>> = vec![None; faces.len()];
+        let mut out: Vec<Option<(Blend, [f32; SHAPE])>> = vec![None; faces.len()];
         std::thread::scope(|scope| {
             let handles: Vec<_> = (0..threads.min(faces.len()))
                 .map(|first| {
                     scope.spawn(move || {
                         (first..faces.len())
                             .step_by(threads)
-                            .map(|at| (at, self.read(&faces[at])))
+                            .map(|at| (at, self.read_shaped(&faces[at])))
                             .collect::<Vec<_>>()
                     })
                 })

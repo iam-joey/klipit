@@ -49,6 +49,12 @@ impl Layout for FacecamAboveGameplay {
             view.height,
             game_panel.width / game_panel.height,
         );
+        // The game's own subtitles stay whole: the crop is moved to hold the line, or widened (and the panel made shorter) when it is wider
+        // than the crop is.
+        let (game_crop, game_panel) = match camera.subtitles {
+            Some(span) => with_subtitles(game_crop, game_panel, &border, span, view.width),
+            None => (game_crop, game_panel),
+        };
         let enlargement = (CANVAS_WIDTH / face_crop.width).max(CANVAS_WIDTH / game_crop.width);
         if enlargement > rules.max_enlargement {
             return Err(Reason::TooBig {
@@ -164,6 +170,50 @@ pub(super) fn game_outside(camera: &Area, width: f64, height: f64, shape: f64) -
     )
 }
 
+/// The margin kept either side of a subtitle line, as a share of the picture's width.
+const SUBTITLE_MARGIN: f64 = 0.02;
+
+/// The game's crop and panel changed so that the subtitle line `span` (left, right, in pixels of the picture) is whole in the panel.
+///
+/// The crop may not take in the camera (the streamer is never shown twice), so the line is held between the camera's edge and the
+/// picture's: a crop that is beside the camera has the camera's side as its limit. Within the limits the crop is moved to hold the line
+/// when it is narrow enough for it; a line that is wider than the crop widens it, so that the crop is wider than the panel is, and the
+/// panel is made as much shorter (it stays under the seam, and its sides do not move). Nothing is drawn over the line and nothing is blurred.
+/// A line that runs behind the camera (a cut-out streamer stands in front of it) is held as far as the limits allow.
+pub(super) fn with_subtitles(crop: Area, panel: Area, camera: &Area, span: (f64, f64), width: f64) -> (Area, Area) {
+    let margin = SUBTITLE_MARGIN * width;
+    // How far left and right the crop may go: not into the camera where the crop and the camera share rows.
+    let shares_rows = crop.y < camera.bottom() && crop.bottom() > camera.y;
+    let (lowest, highest) = if !shares_rows {
+        (0.0, width)
+    } else if crop.x >= camera.right() - 1.0 {
+        (camera.right(), width)
+    } else if crop.right() <= camera.x + 1.0 {
+        (0.0, camera.x)
+    } else {
+        (0.0, width)
+    };
+    let (want_left, want_right) = ((span.0 - margin).max(lowest), (span.1 + margin).min(highest));
+    if want_right - want_left <= 1.0 {
+        return (crop, panel);
+    }
+    // Already whole: nothing to do.
+    if crop.x <= want_left + 0.5 && crop.right() >= want_right - 0.5 {
+        return (crop, panel);
+    }
+    let needed = want_right - want_left;
+    let (x, crop_width) = if needed <= crop.width {
+        // Moved: as little as holds the line.
+        ((crop.x).clamp(want_right - crop.width, want_left).clamp(lowest, highest - crop.width), crop.width)
+    } else {
+        (want_left, needed.min(highest - lowest))
+    };
+    let widened = Area::new(x.round(), crop.y, (crop_width / 2.0).floor() * 2.0, crop.height);
+    // The panel has the crop's shape: as wide as it was, as tall as the crop's shape makes it, under the seam.
+    let height = (panel.width * widened.height / widened.width).min(panel.height).round();
+    (widened, Area::new(panel.x, panel.y, panel.width, height))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::super::settings::Settings;
@@ -196,6 +246,7 @@ mod tests {
                 border.width * 0.3,
                 border.height * 0.45,
             )),
+            subtitles: None,
         }
     }
 
@@ -216,6 +267,37 @@ mod tests {
         assert_eq!((game.y, game.height), (0.0, 1080.0));
         assert!(game.x >= 388.0 && game.width > 1000.0, "{game:?}");
         assert!((fit.enlargement - 1080.0 / 388.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_subtitle_wider_than_the_crop_widens_it_and_shortens_the_panel_and_a_narrow_one_only_moves_it() {
+        let settings = settings();
+        let border = Area::new(0.0, 472.0, 388.0, 218.0);
+        let with = |span: Option<(f64, f64)>| {
+            let mut cam = camera(border);
+            cam.subtitles = span;
+            FacecamAboveGameplay.fit(&view(&settings, Some(cam))).unwrap()
+        };
+        let plain = with(None);
+        // The crop of the plain fit is 1166 pixels of the 1920 wide picture (as much as the panel's shape takes), from x 388.
+        let base = plain.crops["game"];
+        // A line of 1250 pixels, centred: the crop is widened to hold it, with a margin, and the panel is shorter by as much.
+        let wide = with(Some((335.0, 1585.0)));
+        let crop = wide.crops["game"];
+        assert!(crop.x <= 335.0 + 1e-9 || crop.x == 388.0, "{crop:?}");
+        assert!(crop.x >= 388.0 - 1e-9, "the crop never takes in the camera: {crop:?}");
+        assert!(crop.right() >= 1585.0 + 0.01 * 1920.0 - 1.0, "{crop:?}");
+        assert!(crop.width > base.width && wide.placement["game"].height < plain.placement["game"].height);
+        assert_eq!((crop.y, crop.height), (base.y, base.height));
+        assert_eq!(wide.placement["game"].y, plain.placement["game"].y);
+        // A narrow line that is already inside the crop changes nothing; one inside the picture but outside the crop moves it.
+        assert_eq!(with(Some((700.0, 1200.0))).crops["game"], base);
+        let moved = with(Some((1100.0, 1500.0)));
+        assert_eq!(moved.crops["game"].width, base.width);
+        assert!(moved.crops["game"].right() >= 1500.0 + 0.01 * 1920.0 - 1.0 || moved.crops["game"].right() == 1920.0, "{:?}", moved.crops["game"]);
+        // A line that begins behind the camera: held from the camera's edge on, not shown twice.
+        let behind = with(Some((100.0, 1500.0)));
+        assert!(behind.crops["game"].x >= 388.0 - 1e-9);
     }
 
     #[test]

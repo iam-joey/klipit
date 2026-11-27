@@ -63,11 +63,16 @@ impl Track {
     /// The strength of the sound for a second: the strongest of its signs, with the next strongest counted a little too, so that a
     /// second that is a shout and a burst and a laugh is worth more than one that is only loud.
     pub fn strength(&self, second: usize) -> f32 {
+        self.strength_weighted(second, &[1.0; 4])
+    }
+
+    /// The same with each sign (loud, scream, burst, laugh) weighed by how far this stream's chat bears it out (see [`super::lag`]).
+    pub fn strength_weighted(&self, second: usize, trust: &[f32; 4]) -> f32 {
         let mut signs = [
-            self.loud[second] * 0.8,
-            self.scream[second],
-            self.burst[second] * 0.9,
-            self.laugh[second] * 0.8,
+            self.loud[second] * 0.8 * trust[0],
+            self.scream[second] * trust[1],
+            self.burst[second] * 0.9 * trust[2],
+            self.laugh[second] * 0.8 * trust[3],
         ];
         signs.sort_by(|a, b| b.total_cmp(a));
         ((signs[0] + 0.35 * signs[1] + 0.15 * signs[2]) / 1.5).clamp(0.0, 1.0)

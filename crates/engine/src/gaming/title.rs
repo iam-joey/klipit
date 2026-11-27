@@ -110,6 +110,77 @@ pub fn words(text: &str) -> usize {
     text.split_whitespace().count()
 }
 
+/// What the title check is shown of each clip.
+pub struct Subject<'a> {
+    pub id: usize,
+    pub title: &'a str,
+    /// The lines said in the clip, with the second of the clip each starts at.
+    pub lines: Vec<(f64, String)>,
+    /// What the signals found in it (shouts, laughs, the face, the picture), in words.
+    pub seen: Vec<String>,
+    /// The second of the clip the reaction peaks at, when it is known.
+    pub peak: Option<f64>,
+}
+
+/// The request that checks the titles of the clips against what happens in them: each clip's own lines and signals, and the title it has.
+/// The model keeps a title that the clip bears out and writes another from the clip's own words for one that it does not.
+pub fn check_prompt(streamer_hint: &str, hinglish: bool, subjects: &[Subject]) -> String {
+    let mut text = format!(
+        "These are titles for short clips of a game stream{streamer_hint}. Each title sits over its clip in a white box for the whole clip. A title must be true of THE CLIP ITSELF: what is said in it and what the signals show, not what happened in the stream before or after it, and not a guess about the game's story. For each clip, check its title against its lines and signals. If every claim in the title is supported by them, return the title unchanged. If it claims something the clip does not say or show (an event, a name, a cause, a feeling that is not there), write a new title from the clip's own words: the streamer's name (as people call them), then what they do or say or react to in this clip, in plain mixed case, about 8 words and never over 12, at most 78 characters including the emoji, ending with one emoji from this list only: 💀 😭 😂 🤯 😱 🔥 👀 💯 ❗. Prefer what is heard (quote or paraphrase the line) over what is guessed. No hashtags, no quotation marks around the title.{}\n\nFor each clip answer with its id, the title to use, and whether the title you were given was supported (true or false).\n",
+        if hinglish { " The streamer speaks Hindi or Hinglish: write the title in Roman letters (Hinglish), never Devanagari." } else { "" }
+    );
+    for subject in subjects {
+        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("\nid {}\ntitle: {}\n", subject.id, subject.title));
+        if let Some(peak) = subject.peak {
+            let _ = std::fmt::Write::write_fmt(&mut text, format_args!("reaction peaks at: {peak:.0} s\n"));
+        }
+        text.push_str("lines:\n");
+        for (at, line) in &subject.lines {
+            let _ = std::fmt::Write::write_fmt(&mut text, format_args!("  [{at:.0} s] {line}\n"));
+        }
+        if subject.lines.is_empty() {
+            text.push_str("  (nothing is said)\n");
+        }
+        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("signals: {}\n", if subject.seen.is_empty() { "none".to_string() } else { subject.seen.join("; ") }));
+    }
+    text
+}
+
+/// The JSON schema of the answer.
+pub fn check_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["clips"],
+        "properties": {"clips": {"type": "array", "maxItems": 100, "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "supported"],
+            "properties": {
+                "id": {"type": "integer"},
+                "title": {"type": "string", "minLength": 3, "maxLength": 120},
+                "supported": {"type": "boolean"}
+            }
+        }}}
+    })
+}
+
+/// The title to use for a clip that had `given`, when the check answered `answered` and said whether the given one was `supported`: the given
+/// one when it was borne out (or the answer cannot be drawn), else the answer when it is a title that can be drawn (Latin letters, a few
+/// words, starting with the streamer's name when `name` is given).
+pub fn checked(given: &str, answered: &str, supported: bool, name: Option<&str>) -> String {
+    if supported {
+        return given.to_string();
+    }
+    let Some(new) = parse(answered) else {
+        return given.to_string();
+    };
+    if name.is_some_and(|name| !new.text.to_lowercase().contains(&name.to_lowercase())) {
+        return given.to_string();
+    }
+    answered.trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +214,29 @@ mod tests {
         assert!(parse("Carry police se bhaag gaya 😂").is_some());
         // Accented Latin letters are fine.
         assert!(parse("Pokémon café crash").is_some());
+    }
+
+    #[test]
+    fn the_title_check_shows_each_clips_own_lines_and_signals_and_only_a_title_the_clip_does_not_bear_out_is_replaced() {
+        let subjects = [Subject {
+            id: 3,
+            title: "Speed freezes at the cutscene's brutal threat 😱",
+            lines: vec![(0.0, "I'm not doing this".to_string()), (4.5, "no no no no".to_string())],
+            seen: vec!["a shout: 16 dB above the usual level".to_string()],
+            peak: Some(5.0),
+        }];
+        let text = check_prompt(" by IShowSpeed", false, &subjects);
+        assert!(text.contains("id 3") && text.contains("[5 s] ") == false && text.contains("[4 s] no no no no") || text.contains("[5 s] no no no no"), "{text}");
+        assert!(text.contains("title: Speed freezes") && text.contains("a shout: 16 dB") && text.contains("reaction peaks at: 5 s"));
+        assert!(text.contains("by IShowSpeed") && !text.contains("Roman letters"));
+        assert!(check_prompt("", true, &subjects).contains("Roman letters"));
+        // Supported: kept. Not supported: the new one, when it can be drawn and names the streamer.
+        assert_eq!(checked("Speed screams 😱", "Speed yells again", true, Some("Speed")), "Speed screams 😱");
+        assert_eq!(checked("Speed freezes 😱", " Speed yells no no no no 😭 ", false, Some("Speed")), "Speed yells no no no no 😭");
+        // An answer in Devanagari, or one that forgot the name, is not used.
+        assert_eq!(checked("Carry hansa 😂", "कैरी हँसा 😂", false, Some("Carry")), "Carry hansa 😂");
+        assert_eq!(checked("Speed freezes 😱", "He yells 😭", false, Some("Speed")), "Speed freezes 😱");
+        assert!(check_schema()["properties"]["clips"]["items"]["required"].as_array().unwrap().len() == 3);
     }
 
     #[test]

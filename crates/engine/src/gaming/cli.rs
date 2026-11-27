@@ -47,6 +47,20 @@ pub fn signals(input: &str, chat: Option<PathBuf>, count: usize) -> Result<()> {
 }
 
 fn show(signals: &super::Signals, count: usize) {
+    if let Some(lag) = &signals.lag {
+        eprintln!(
+            "chat answers the sound {:.0} s late ({}: r {:.3}, {:.1} deviations above chance); the sound is trusted {:.0}% (loud {:.0}%, shout {:.0}%, burst {:.0}%, laugh {:.0}%)",
+            lag.seconds,
+            if lag.clear { "measured" } else { "not clear, the default is used" },
+            lag.r,
+            lag.z,
+            100.0 * lag.trust,
+            100.0 * lag.signs[0],
+            100.0 * lag.signs[1],
+            100.0 * lag.signs[2],
+            100.0 * lag.signs[3]
+        );
+    }
     for window in signals.balanced(count, 0.0, signals.seconds as f64) {
         println!("{}", super::describe(&window));
     }
@@ -107,10 +121,6 @@ pub fn transcribe(
         transcript.sentences.len(),
         transcript.language
     );
-    paths::write_atomic(
-        &folder.join("gaming-regions.json"),
-        &serde_json::to_string(&regions_found)?,
-    )?;
     println!("{}", folder.join(speech::TRANSCRIPT_FILE).display());
     Ok(())
 }
@@ -160,6 +170,7 @@ pub fn explain(input: &str) -> Result<()> {
         super::saved(&folder).ok_or_else(|| anyhow!("run `clipkit gaming signals` first"))?;
     let transcript = speech::saved(&folder)?;
     let strengths = signals.strengths();
+    let live = signals.live();
     let rates = super::shape::speech_rates(&transcript.words, signals.seconds);
     let usual = super::shape::usual_rate(&rates);
     let mut out = Vec::new();
@@ -167,7 +178,17 @@ pub fn explain(input: &str) -> Result<()> {
         let clip = clips::load(&file)?;
         let (start, end) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
         let (kinds, mut reasons) = signals.reasons(start as usize, end as usize + 1);
-        let payoff = super::shape::payoff(&strengths, start, end).map(|(at, _)| at);
+        let first = super::shape::payoff(&strengths, start, end).map(|(at, _)| at);
+        // The reaction's peak is the payoff the clip is shaped round; the first of the strongest seconds is where the signals begin.
+        let card = clip.scorecard.as_ref();
+        let payoff = card
+            .and_then(|c| c.peak_at)
+            .map(|share| start + f64::from(share) * (end - start))
+            .or_else(|| first.map(|at| super::shape::peak(&live, at) as f64));
+        let gate = signals.gate(start as usize, end as usize + 1);
+        let expr = signals.visual.as_ref().map_or(0.0, |v| {
+            (start as usize..(end as usize + 1).min(v.expr.len())).map(|s| v.expr[s]).fold(0.0f32, f32::max)
+        });
         let burst = rates[start as usize..(end as usize).min(rates.len())]
             .iter()
             .copied()
@@ -175,13 +196,18 @@ pub fn explain(input: &str) -> Result<()> {
         if usual > 0.0 && burst >= 2.0 * usual && burst >= 3.5 {
             reasons.push(format!("speech-rate burst: {burst:.1} words a second ({:.1}x the stream's usual {usual:.1})", burst / usual));
         }
-        let card = clip.scorecard.as_ref();
         out.push(serde_json::json!({
             "id": clip.id,
             "start": start,
             "end": end,
             "seconds": clip.seconds(),
             "payoff": payoff,
+            "payoff_first": first,
+            "payoff_in": payoff.map(|at| at - start),
+            "tail_after_peak": payoff.map(|at| end - at),
+            "tail_after_first": first.map(|at| end - at),
+            "gate": gate.as_ref().map(|g| serde_json::json!({"verdict": format!("{:?}", g.verdict), "dead": g.dead, "blurred": g.blurred, "menu": g.menu, "streamer": g.streamer, "notes": g.notes})),
+            "face_expr_max": expr,
             "title": clip.hook.lines.join(" "),
             "category": card.and_then(|c| c.category).map(|c| c.name()),
             "why": card.map(|c| c.reason.clone()),

@@ -38,12 +38,19 @@ pub struct StreamCamera {
     /// edges to find, so the camera is the part of the picture round the face that is in the same place all stream long.
     #[serde(default)]
     pub cutout: bool,
+    /// The rectangle was moved onto the camera picture itself (see [`refine`]).
+    #[serde(default)]
+    pub refined: bool,
 }
 
 /// The camera saved for the stream in `folder`: `None` when it has not been looked for, `Some` with `none` when the stream shows no
 /// camera.
 pub fn saved(folder: &Path) -> Option<StreamCamera> {
     paths::read_json(&folder.join(FILE))
+}
+
+pub fn save(folder: &Path, camera: &StreamCamera) -> Result<()> {
+    paths::write_atomic(&folder.join(FILE), &serde_json::to_string(camera)?)
 }
 
 /// How much of the smaller of two cameras lies inside the other, from 0 to 1.
@@ -97,6 +104,7 @@ pub fn consensus(answers: &[Option<Camera>]) -> StreamCamera {
                 probes,
                 none: false,
                 cutout: false,
+                refined: false,
             }
         }
         _ => StreamCamera {
@@ -110,6 +118,7 @@ pub fn consensus(answers: &[Option<Camera>]) -> StreamCamera {
             probes,
             none: true,
             cutout: false,
+            refined: false,
         },
     }
 }
@@ -169,6 +178,187 @@ pub fn cutout_camera(faces: &[Vec<FaceShare>]) -> Option<Camera> {
         width,
         height,
     })
+}
+
+/// Seconds of a probe the picture of the camera's border is read from, and the frames taken.
+const EDGE_FRAMES: usize = 10;
+/// How far from a side of the found camera a static edge is looked for (a share of the camera's width or height, and at least this many
+/// pixels), and how far inside the edge the picture starts.
+const EDGE_REACH: f64 = 0.08;
+const EDGE_LEAST: usize = 6;
+const EDGE_INSET: usize = 2;
+/// A step this big between pixels two apart is an edge, and a line that has it in this share of the frames and rows is a static one.
+const EDGE_STEP: i32 = 40;
+const EDGE_SHARE: f32 = 0.5;
+
+/// A camera's rectangle in pixels of a frame: left, top, width, height.
+pub type Pixels = (usize, usize, usize, usize);
+
+/// The camera rectangle moved onto the camera picture itself. The finder's rectangle is the camera's border to a pixel or two (it works
+/// on a small copy of the picture), so it can take in a strip of the stream's own overlay (a counter, the border's gradient) above the
+/// picture, or leave out its last row. A side of the picture is a straight line that has a step in brightness in every frame, because
+/// the overlay does not move while the picture behind it does: the static edge nearest each side of `camera` (within
+/// [`EDGE_REACH`]) is that side, and the picture starts [`EDGE_INSET`] pixels inside it. A side with no static edge near it stays.
+///
+/// `frames` are grey frames of `width` x `height`, one after another, taken a while apart.
+pub fn snap_to_edges(frames: &[u8], width: usize, height: usize, camera: Pixels) -> Pixels {
+    let size = width * height;
+    let count = frames.len() / size;
+    let (x, y, w, h) = camera;
+    if count < 4 || w < 16 || h < 16 {
+        return camera;
+    }
+    // Static edges along the columns (steps sideways, over the camera's middle rows) and along the rows (steps down, over its middle columns).
+    let (row_from, row_to) = (y + h / 5, y + h - h / 5);
+    let (col_from, col_to) = (x + w / 5, x + w - w / 5);
+    let mut column = vec![0f32; width];
+    let mut row = vec![0f32; height];
+    for frame in frames.chunks_exact(size) {
+        for cx in 1..width - 1 {
+            let hits = (row_from..row_to.min(height))
+                .filter(|ry| (i32::from(frame[ry * width + cx + 1]) - i32::from(frame[ry * width + cx - 1])).abs() > EDGE_STEP)
+                .count();
+            column[cx] += hits as f32 / (row_to - row_from).max(1) as f32;
+        }
+        for ry in 1..height - 1 {
+            let hits = (col_from..col_to.min(width))
+                .filter(|cx| (i32::from(frame[(ry + 1) * width + cx]) - i32::from(frame[(ry - 1) * width + cx])).abs() > EDGE_STEP)
+                .count();
+            row[ry] += hits as f32 / (col_to - col_from).max(1) as f32;
+        }
+    }
+    column.iter_mut().for_each(|v| *v /= count as f32);
+    row.iter_mut().for_each(|v| *v /= count as f32);
+    // The strongest static line within `reach` of `at`, or `None`.
+    let nearest = |profile: &[f32], at: usize, reach: usize| -> Option<usize> {
+        let (low, high) = (at.saturating_sub(reach), (at + reach).min(profile.len() - 1));
+        (low..=high)
+            .filter(|i| profile[*i] >= EDGE_SHARE)
+            .max_by(|a, b| profile[*a].total_cmp(&profile[*b]).then(b.abs_diff(at).cmp(&a.abs_diff(at))))
+    };
+    let (reach_x, reach_y) = (
+        ((w as f64 * EDGE_REACH) as usize).max(EDGE_LEAST),
+        ((h as f64 * EDGE_REACH) as usize).max(EDGE_LEAST),
+    );
+    let left = nearest(&column, x, reach_x).map_or(x, |edge| edge + EDGE_INSET);
+    let right = nearest(&column, x + w, reach_x).map_or(x + w, |edge| edge.saturating_sub(EDGE_INSET));
+    let top = nearest(&row, y, reach_y).map_or(y, |edge| edge + EDGE_INSET);
+    let bottom = nearest(&row, y + h, reach_y).map_or(y + h, |edge| edge.saturating_sub(EDGE_INSET));
+    if right <= left + w / 2 || bottom <= top + h / 2 {
+        return camera;
+    }
+    (left, top, right - left, bottom - top)
+}
+
+/// The camera of the stream moved onto its picture, from frames of `parts` (the stream's downloaded parts, each as the file and the second
+/// in it to read from): `camera` itself when a part cannot be read. Frames are read at full size, a few from each part.
+pub fn refine(parts: &[(std::path::PathBuf, f64)], camera: Camera) -> Result<Camera> {
+    use crate::intake::media;
+    // The crop of the frame the edges are looked for in: the camera and a margin round it, and where the camera is inside it.
+    type Crop = (usize, usize, usize, usize, Pixels, (usize, usize));
+    let mut grey: Vec<u8> = Vec::new();
+    let mut geometry: Option<Crop> = None;
+    for (file, from) in parts {
+        let probe = media::probe(file)?;
+        let (fw, fh) = (probe.width as usize, probe.height as usize);
+        let pixels = (
+            (camera.x * fw as f64).round() as usize,
+            (camera.y * fh as f64).round() as usize,
+            (camera.width * fw as f64).round() as usize,
+            (camera.height * fh as f64).round() as usize,
+        );
+        let margin = |side: usize| ((side as f64 * EDGE_REACH) as usize).max(EDGE_LEAST) + 4;
+        let (mx, my) = (margin(pixels.2), margin(pixels.3));
+        let (cx, cy) = (pixels.0.saturating_sub(mx), pixels.1.saturating_sub(my));
+        let (cw, ch) = ((pixels.2 + 2 * mx).min(fw.saturating_sub(cx)) & !1, (pixels.3 + 2 * my).min(fh.saturating_sub(cy)) & !1);
+        let this: Crop = (cx, cy, cw, ch, (pixels.0 - cx, pixels.1 - cy, pixels.2, pixels.3), (fw, fh));
+        if cw < 32 || ch < 32 || geometry.is_some_and(|g| (g.2, g.3) != (cw, ch)) {
+            continue;
+        }
+        geometry = Some(this);
+        let mut command = std::process::Command::new(media::tool("ffmpeg")?);
+        command
+            .args(media::OPEN_ONLY)
+            .args(["-v", "error", "-ss", &format!("{:.3}", from.max(0.0)), "-t", "40", "-i"])
+            .arg(file)
+            .args(["-an", "-sn", "-vf", &format!("fps=0.25,crop={cw}:{ch}:{cx}:{cy},format=gray"), "-frames:v", &EDGE_FRAMES.to_string(), "-pix_fmt", "gray", "-f", "rawvideo", "-"]);
+        crate::process::stream_chunks(&mut command, cw * ch, std::time::Duration::from_secs(120), |chunk| {
+            grey.extend_from_slice(chunk);
+            Ok(())
+        })?;
+    }
+    let Some((cx, cy, cw, ch, inside, (fw, fh))) = geometry else {
+        return Ok(camera);
+    };
+    let snapped = snap_to_edges(&grey, cw, ch, inside);
+    Ok(Camera {
+        x: (cx + snapped.0) as f64 / fw as f64,
+        y: (cy + snapped.1) as f64 / fh as f64,
+        width: snapped.2 as f64 / fw as f64,
+        height: snapped.3 as f64 / fh as f64,
+    })
+}
+
+/// A line of text as shares of the picture: left, top, right, bottom.
+pub type Words = (f64, f64, f64, f64);
+
+/// The shape of the camera panel (1080 x 710) as width over height of a crop of the 16:9 picture, in shares of it.
+const PANEL: f64 = 1.52 * 9.0 / 16.0;
+
+/// How much of a crop's area the lines of text in `words` cover.
+fn covered(crop: &Camera, words: &[Words]) -> f64 {
+    words
+        .iter()
+        .map(|(l, t, r, b)| {
+            let wide = ((crop.x + crop.width).min(*r) - crop.x.max(*l)).max(0.0);
+            let high = ((crop.y + crop.height).min(*b) - crop.y.max(*t)).max(0.0);
+            wide * high
+        })
+        .sum::<f64>()
+        / (crop.width * crop.height).max(1e-9)
+}
+
+/// The camera of a streamer who is cut out and laid over the game, moved and made tighter so that the game's own lines of text (subtitles,
+/// a HUD) that run behind them are not in the crop where that can be helped. The face (middle and height, as shares of the picture) stays in
+/// it with room for the hair above and the neck below; among the crops that hold it the one with the least text in it wins, the largest
+/// of the equal ones, so that a clip with no text behind the streamer keeps the crop it had. `None` when `camera` is already clear.
+pub fn avoid_text(camera: &Camera, words: &[Words]) -> Option<Camera> {
+    if covered(camera, words) < 0.003 {
+        return None;
+    }
+    // The face this cutout camera was made round (see `cutout_camera`): three times the face's width, 2.7 faces tall, the face a third
+    // of the way down.
+    let face_height = camera.height / 2.7;
+    let (cx, cy) = (camera.x + camera.width / 2.0, camera.y + camera.height * 0.36);
+    let mut best: Option<(f64, f64, Camera)> = None;
+    for faces_tall in [2.7, 2.4, 2.1, 1.9] {
+        for above in [0.36, 0.42, 0.48] {
+            for shift in [-0.12, -0.06, 0.0, 0.06, 0.12] {
+                let height = face_height * faces_tall;
+                let width = height * PANEL;
+                let candidate = Camera {
+                    x: (cx - width / 2.0 + shift * width).clamp(0.0, 1.0 - width),
+                    y: (cy - height * above).clamp(0.0, 1.0 - height),
+                    width,
+                    height,
+                };
+                // The face, with hair above and neck below, inside: the head's top is half a face above its middle and the chin as far below.
+                let head = (cy - face_height * 0.85, cy + face_height * 0.8);
+                let sides = (cx - face_height * PANEL * 0.9, cx + face_height * PANEL * 0.9);
+                if candidate.y > head.0 || candidate.y + candidate.height < head.1 || candidate.x > sides.0 || candidate.x + candidate.width < sides.1 {
+                    continue;
+                }
+                let text = covered(&candidate, words);
+                let better = best.as_ref().is_none_or(|(least, area, _)| {
+                    text < *least - 0.002 || ((text - *least).abs() <= 0.002 && candidate.width * candidate.height > *area)
+                });
+                if better {
+                    best = Some((text, candidate.width * candidate.height, candidate));
+                }
+            }
+        }
+    }
+    best.filter(|(text, _, _)| *text < covered(camera, words) - 0.003).map(|(_, _, crop)| crop)
 }
 
 /// Looks for the camera in each of `windows` (seconds of the stream whose picture is downloaded) and keeps what they agree on.
@@ -245,6 +435,7 @@ pub fn find(
                 probes: found.probes,
                 none: false,
                 cutout: true,
+                refined: false,
             };
         }
     }
@@ -329,6 +520,70 @@ mod tests {
         assert!(cutout_camera(&[vec![(0.15, 0.82, 0.14)], vec![(0.15, 0.82, 0.14)]]).is_none());
         // Small faces (characters in the game, far away) are not a camera.
         assert!(cutout_camera(&[vec![(0.3, 0.3, 0.03); 6], vec![(0.3, 0.3, 0.03); 6]]).is_none());
+    }
+
+    /// Grey frames of 120 x 90: a camera picture at (20, 15) to (100, 75) whose content changes from frame to frame, with a static
+    /// overlay border of 3 pixels round it that is a little off from where the finder put its rectangle.
+    fn frames_with_border() -> Vec<u8> {
+        let (w, h) = (120usize, 90usize);
+        let mut out = Vec::new();
+        for look in 0..12usize {
+            let mut frame = vec![30u8; w * h];
+            for y in 0..h {
+                for x in 0..w {
+                    let inside = x >= 20 && x < 100 && y >= 15 && y < 75;
+                    let border = x >= 17 && x < 103 && y >= 12 && y < 78;
+                    frame[y * w + x] = if inside {
+                        // A picture that is different in every look.
+                        (((x * 7 + y * 13 + look * 61) % 97) as u8) + 80
+                    } else if border {
+                        230
+                    } else {
+                        // The game outside: also moving.
+                        (((x * 11 + y * 3 + look * 29) % 53) as u8) + 20
+                    };
+                }
+            }
+            out.extend(frame);
+        }
+        out
+    }
+
+    #[test]
+    fn a_camera_rectangle_a_few_pixels_off_is_moved_onto_the_picture_inside_the_static_border() {
+        let frames = frames_with_border();
+        // The finder's rectangle: a pixel or two above and to the left of the border, and short at the bottom.
+        let found = snap_to_edges(&frames, 120, 90, (15, 10, 88, 66));
+        // The border's own lines are the static edges; the picture is inside them (a pixel is lost to the line itself).
+        let (x, y, w, h) = found;
+        assert!(x >= 17 && x <= 22 && y >= 12 && y <= 17, "{found:?}");
+        assert!(x + w >= 98 && x + w <= 103 && y + h >= 73 && y + h <= 78, "{found:?}");
+        // No static edge near any side: the rectangle stays.
+        let moving: Vec<u8> = (0..12usize).flat_map(|look| (0..120 * 90).map(move |i| (((i * 7 + look * 61) % 97) as u8) + 60)).collect();
+        assert_eq!(snap_to_edges(&moving, 120, 90, (15, 10, 88, 66)), (15, 10, 88, 66));
+        // Too few frames to say anything.
+        assert_eq!(snap_to_edges(&frames[..120 * 90 * 2], 120, 90, (15, 10, 88, 66)), (15, 10, 88, 66));
+    }
+
+    #[test]
+    fn a_cut_out_streamers_crop_moves_and_tightens_off_text_that_runs_behind_them_and_stays_when_there_is_none() {
+        // Carry's: the streamer at the bottom left, the face a little left of the middle of the crop.
+        let face_height = 0.12;
+        let (cx, cy) = (0.30, 0.76);
+        let height = face_height * 2.7;
+        let width = height * PANEL;
+        let camera = Camera { x: cx - width / 2.0, y: cy - height * 0.36, width, height };
+        // No text: nothing to do. A subtitle line along the bottom right of the crop and into it: avoided.
+        assert!(avoid_text(&camera, &[]).is_none());
+        let line: Words = (cx + 0.02, cy + 0.10, cx + 0.40, cy + 0.14);
+        let moved = avoid_text(&camera, &[line]).expect("the line is in the crop");
+        assert!(covered(&moved, &[line]) < covered(&camera, &[line]) * 0.8, "{moved:?}");
+        // Still holds the face with room for the hair, and is the panel's shape.
+        assert!(moved.y <= cy - face_height * 0.85 && moved.y + moved.height >= cy + face_height * 0.8);
+        assert!(moved.x <= cx && moved.x + moved.width >= cx);
+        assert!((moved.width / moved.height - PANEL).abs() < 1e-6);
+        // Text far away from the crop is no reason to change it.
+        assert!(avoid_text(&camera, &[(0.7, 0.1, 0.9, 0.15)]).is_none());
     }
 
     #[test]

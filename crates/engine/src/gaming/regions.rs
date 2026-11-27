@@ -18,6 +18,8 @@ const RATE: u32 = 16_000;
 /// Silence between two regions: longer than the pause that ends a sentence.
 pub const GAP: f64 = 3.0;
 const FOLDER: &str = "gaming-regions";
+/// The list of what was written down, kept with the video.
+const LISTED: &str = "gaming-regions.json";
 
 /// Where a region of the stream sits in the joined sound.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,9 +127,123 @@ pub fn restore(joined: &Transcript, layout: &[Joined]) -> Transcript {
     }
 }
 
+/// The parts of `wanted` that are not already written down in `have` (each part that is not wholly inside one saved region, joined with
+/// every saved region it touches, so that no sentence is cut where the old and the new meet), in order and apart.
+pub fn missing(wanted: &[(f64, f64)], have: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for &(start, end) in wanted {
+        if have.iter().any(|(s, e)| *s <= start + 1e-6 && *e >= end - 1e-6) {
+            continue;
+        }
+        let (mut from, mut to) = (start, end);
+        for (s, e) in have {
+            if *s < end && *e > start {
+                from = from.min(*s);
+                to = to.max(*e);
+            }
+        }
+        out.push((from, to));
+    }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut joined: Vec<(f64, f64)> = Vec::new();
+    for (from, to) in out {
+        match joined.last_mut() {
+            Some(last) if from <= last.1 + 1e-6 => last.1 = last.1.max(to),
+            _ => joined.push((from, to)),
+        }
+    }
+    joined
+}
+
+/// The saved regions and the new ones as one list of regions: in order, the ones that touch joined.
+pub fn united(a: &[(f64, f64)], b: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut all: Vec<(f64, f64)> = a.iter().chain(b).copied().collect();
+    all.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut joined: Vec<(f64, f64)> = Vec::new();
+    for (from, to) in all {
+        match joined.last_mut() {
+            Some(last) if from <= last.1 + 1e-6 => last.1 = last.1.max(to),
+            _ => joined.push((from, to)),
+        }
+    }
+    joined
+}
+
+/// `saved` with `fresh` written into it: every sentence of `saved` that starts inside one of `spans` (what `fresh` was made for) is
+/// replaced by `fresh`'s, and the words are kept in order with the sentences' word numbers made again.
+pub fn merge(saved: &Transcript, fresh: &Transcript, spans: &[(f64, f64)]) -> Transcript {
+    let inside = |time: f64| spans.iter().any(|(from, to)| time >= *from - 1e-6 && time < *to + 1e-6);
+    let mut sentences: Vec<(Sentence, Vec<Word>)> = Vec::new();
+    for sentence in &saved.sentences {
+        if !inside(sentence.start) {
+            let words = saved.words[sentence.first_word..sentence.first_word + sentence.word_count].to_vec();
+            sentences.push((sentence.clone(), words));
+        }
+    }
+    for sentence in &fresh.sentences {
+        let words = fresh.words[sentence.first_word..sentence.first_word + sentence.word_count].to_vec();
+        sentences.push((sentence.clone(), words));
+    }
+    sentences.sort_by(|a, b| a.0.start.total_cmp(&b.0.start));
+    let mut words: Vec<Word> = Vec::new();
+    let mut out: Vec<Sentence> = Vec::new();
+    for (sentence, own) in sentences {
+        out.push(Sentence {
+            first_word: words.len(),
+            word_count: own.len(),
+            ..sentence
+        });
+        words.extend(own);
+    }
+    Transcript {
+        language: saved.language.clone(),
+        model: saved.model.clone(),
+        words,
+        sentences: out,
+    }
+}
+
 /// Writes down the stream's `regions` (seconds of the stream, in order and apart) and saves the result as the video's transcript in
-/// `folder`. Returns it. A transcript already saved by the same model for the same regions is kept.
+/// `folder`. Returns it. What is already written down by the same model is kept and paid for once: only the regions that are not in the
+/// saved transcript are sent to the speech service, and their sentences are put in with the saved ones.
 pub fn transcribe(
+    folder: &Path,
+    model: &dyn SpeechModel,
+    language: Option<&str>,
+    regions: &[(f64, f64)],
+    on_progress: &mut dyn FnMut(f64),
+) -> Result<Transcript> {
+    let marker = folder.join(FOLDER).join("regions.json");
+    std::fs::create_dir_all(folder.join(FOLDER))?;
+    let listed = folder.join(LISTED);
+    // What was written down: the marker beside the joined sound, or the list kept with the video (the sound is deleted to save room).
+    let known = paths::read_json::<Vec<(f64, f64)>>(&marker).or_else(|| paths::read_json::<Vec<(f64, f64)>>(&listed));
+    if let (Some(have), Ok(done)) = (known, speech::saved(folder)) {
+        if done.model == model.id() && language.is_none_or(|language| language == done.language) {
+            let more = missing(regions, &have);
+            if more.is_empty() {
+                return Ok(done);
+            }
+            if more.iter().map(|(a, b)| b - a).sum::<f64>() < total_seconds(&have) {
+                let fresh = transcribe_all(folder, model, language, &more, on_progress)?;
+                let merged = merge(&done, &fresh, &more);
+                paths::write_atomic(&folder.join(speech::TRANSCRIPT_FILE), &serde_json::to_string(&merged)?)?;
+                let all = united(&have, &more);
+                paths::write_atomic(&marker, &serde_json::to_string(&all)?)?;
+                paths::write_atomic(&listed, &serde_json::to_string(&all)?)?;
+                return Ok(merged);
+            }
+        }
+    }
+    let written = transcribe_all(folder, model, language, regions, on_progress)?;
+    paths::write_atomic(&folder.join(speech::TRANSCRIPT_FILE), &serde_json::to_string(&written)?)?;
+    paths::write_atomic(&marker, &serde_json::to_string(&regions)?)?;
+    paths::write_atomic(&listed, &serde_json::to_string(&regions)?)?;
+    Ok(written)
+}
+
+/// Sends `regions` to the speech service and puts the words back on the stream's clock; nothing is saved.
+fn transcribe_all(
     folder: &Path,
     model: &dyn SpeechModel,
     language: Option<&str>,
@@ -138,18 +254,6 @@ pub fn transcribe(
     let seconds = total_seconds(regions);
     let work = folder.join(FOLDER);
     std::fs::create_dir_all(&work)?;
-    let marker = work.join("regions.json");
-    if let (Some(saved), Ok(done)) = (
-        paths::read_json::<Vec<(f64, f64)>>(&marker),
-        speech::saved(folder),
-    ) {
-        if saved == regions
-            && done.model == model.id()
-            && language.is_none_or(|language| language == done.language)
-        {
-            return Ok(done);
-        }
-    }
     let source = intake::speech_file(folder)?;
     let mut samples: Vec<f32> =
         Vec::with_capacity(((seconds + GAP * regions.len() as f64) * f64::from(RATE)) as usize);
@@ -170,11 +274,6 @@ pub fn transcribe(
     let _ = std::fs::remove_file(work.join(speech::TRANSCRIPT_FILE));
     let (_, joined) = speech::transcribe(&work, model, language, on_progress)?;
     let restored = restore(&joined, &layout);
-    paths::write_atomic(
-        &folder.join(speech::TRANSCRIPT_FILE),
-        &serde_json::to_string(&restored)?,
-    )?;
-    paths::write_atomic(&marker, &serde_json::to_string(&regions)?)?;
     let _ = std::fs::remove_file(work.join(intake::SPEECH_FILE));
     Ok(restored)
 }
@@ -258,6 +357,52 @@ mod tests {
             ),
             (2, 1, 501.0)
         );
+    }
+
+    #[test]
+    fn only_the_regions_not_yet_written_down_are_asked_for_and_the_ones_they_touch_are_joined_in() {
+        let have = [(100.0, 150.0), (400.0, 450.0)];
+        // Inside a saved one: nothing. Apart from them: itself. Overlapping one: joined with it. Touching two: the three together.
+        assert!(missing(&[(110.0, 140.0)], &have).is_empty());
+        assert_eq!(missing(&[(600.0, 650.0)], &have), [(600.0, 650.0)]);
+        assert_eq!(missing(&[(130.0, 180.0)], &have), [(100.0, 180.0)]);
+        assert_eq!(missing(&[(140.0, 420.0)], &have), [(100.0, 450.0)]);
+        assert_eq!(united(&have, &[(130.0, 180.0), (600.0, 650.0)]), [(100.0, 180.0), (400.0, 450.0), (600.0, 650.0)]);
+        // Two new regions that overlap are one.
+        assert_eq!(missing(&[(600.0, 650.0), (640.0, 700.0)], &have), [(600.0, 700.0)]);
+    }
+
+    #[test]
+    fn written_down_again_sentences_replace_the_saved_ones_in_their_span_and_the_word_numbers_follow() {
+        let say = |text: &str, from: f64| -> (Vec<Word>, Sentence) {
+            let words: Vec<Word> = text.split(' ').enumerate().map(|(i, w)| word(w, from + i as f64, from + i as f64 + 0.5)).collect();
+            let sentence = Sentence { text: text.into(), start: from, end: from + words.len() as f64 - 0.5, first_word: 0, word_count: words.len() };
+            (words, sentence)
+        };
+        let build = |parts: &[(&str, f64)]| {
+            let mut words = Vec::new();
+            let mut sentences = Vec::new();
+            for (text, from) in parts {
+                let (w, mut s) = say(text, *from);
+                s.first_word = words.len();
+                words.extend(w);
+                sentences.push(s);
+            }
+            Transcript { language: "en".into(), model: "deepgram".into(), words, sentences }
+        };
+        let saved = build(&[("a b", 100.0), ("old one two", 200.0), ("c d e", 400.0)]);
+        let fresh = build(&[("new one", 200.0), ("and two", 205.0)]);
+        let merged = merge(&saved, &fresh, &[(195.0, 260.0)]);
+        let texts: Vec<&str> = merged.sentences.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, ["a b", "new one", "and two", "c d e"]);
+        // The word numbers point at the right words.
+        for sentence in &merged.sentences {
+            let first = &merged.words[sentence.first_word].text;
+            assert_eq!(first, sentence.text.split(' ').next().unwrap());
+            assert_eq!(sentence.word_count, sentence.text.split(' ').count());
+        }
+        assert_eq!(merged.words.len(), 2 + 2 + 2 + 3);
+        assert!(merged.words.windows(2).all(|w| w[0].start <= w[1].start));
     }
 
     #[test]

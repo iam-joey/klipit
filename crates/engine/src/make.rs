@@ -322,7 +322,8 @@ fn run_phases(
     // picks have them. Not being able to is no reason to stop; the picks are then made from the words alone.
     if options.content_type == Some("gaming") {
         on_event(Event::Working("Listening for the shouts, laughs and chat bursts of the stream".into()));
-        let chat = if manifest.info.kind == intake::Kind::Link { gaming::chat_for(&manifest.info.origin, &folder).unwrap_or(None) } else { None };
+        let has_chat = gaming::saved(&folder).is_some_and(|saved| saved.chat.is_some());
+        let chat = if manifest.info.kind == intake::Kind::Link && !has_chat { gaming::chat_for(&manifest.info.origin, &folder).unwrap_or(None) } else { None };
         if let Err(error) = gaming::analyse(&folder, manifest.info.duration, chat.as_deref()) {
             tracing::warn!("the stream's sound and chat could not be measured: {error:#}");
         }
