@@ -4,9 +4,9 @@
 import catalogFile from "../../../../crates/engine/src/studio/catalog.json";
 import { toProblem } from "../lib/problem";
 import { mockStudioLook } from "./mockStudioLook";
-import type { Bridge, StudioLook, StyleCatalog, StyleChoice, StyleGroupId } from "./types";
+import type { Bridge, StudioLook, StyleBlocked, StyleCatalog, StyleChoice, StyleGroupId } from "./types";
 
-type Methods = Pick<Bridge, "styleCatalog" | "checkStyle" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook" | "studioPreviewCopy">;
+type Methods = Pick<Bridge, "styleCatalog" | "checkStyle" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook" | "studioPreviewCopy" | "styleBlocked">;
 
 /** The list as the engine serves it: a ready-made style is ready when every option in it is. */
 export function studioCatalog(): StyleCatalog {
@@ -40,8 +40,40 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
     if (choice.ending === "handle" && !choice.handle?.trim()) throw toProblem({ code: "bad_input", message: "The handle card needs your handle.", fix: "Type your handle, for example @yourname.", subject: null, detail: null });
   };
 
+  /** `StyleChoice::conflict` and `with_pick`: choices that do not go together (a card or sticker decides the frame; a card is for the tall frame and has its captions under the picture). */
+  const several = ["split", "pip", "trio"];
+  const templateKind = (id: string) => ((catalog.sections.flatMap((s) => s.groups).find((g) => g.id === "template")?.options.find((o) => o.id === id)?.maps_to?.template as { kind?: string } | undefined))?.kind;
+  const conflict = (choice: StyleChoice): { message: string; fix: string } | null => {
+    const kind = templateKind(choice.template);
+    const card = kind === "post" || kind === "news";
+    const sticker = kind !== undefined && !card;
+    if (card && choice.size !== "9:16") return { message: "The post card and the news card are made for the tall 9:16 frame.", fix: "Pick 9:16 for the size, or no card." };
+    if (card && choice.frame !== "centered") return { message: "A post card or news card shows the whole picture in its window, so it goes with the Centred frame.", fix: "Pick Centred for the frame, or no card." };
+    if (sticker && choice.frame !== "solo") return { message: "A hook box, poll or comment goes over the full-frame picture, so it goes with the Solo frame.", fix: "Pick Solo for the frame, or no sticker." };
+    if (card && choice.capPos !== "below") return { message: "The captions of a post card or news card are on the card, under the picture.", fix: "Pick Below for the captions, or no card." };
+    if (several.includes(choice.frame) && choice.capPos !== "below") return { message: "Split, Picture in picture and Trio put the captions under the pictures.", fix: "Pick Below for the captions, or another frame." };
+    return null;
+  };
+  const picked = (choice: StyleChoice, group: string, option: string): StyleChoice => {
+    const next = { ...choice, [group]: option } as StyleChoice;
+    const kind = group === "template" ? templateKind(option) : undefined;
+    if (kind === "post" || kind === "news") return { ...next, frame: "centered", size: "9:16", capPos: "below" };
+    if (kind) return { ...next, frame: "solo" };
+    return group === "frame" && several.includes(option) ? { ...next, capPos: "below" } : next;
+  };
+  const blocked = (choice: StyleChoice): StyleBlocked[] =>
+    conflict(choice)
+      ? []
+      : catalog.sections.flatMap((s) => s.groups).flatMap((group) =>
+          group.options.filter((o) => o.status === "ready" && o.id !== choice[group.id as StyleGroupId]).flatMap((option) => {
+            const found = conflict(picked(choice, group.id, option.id));
+            return found ? [{ group: group.id, option: option.id, reason: `${found.message} ${found.fix}` }] : [];
+          }),
+        );
+
   return {
     styleCatalog: async () => catalog,
+    styleBlocked: async (choice) => blocked(choice),
     checkStyle: async (choice) => check(choice),
     async applyStyle(key, clip, choice) {
       check(choice);

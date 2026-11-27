@@ -307,6 +307,12 @@ pub fn check_style(choice: StyleChoice, kind: String) -> Reply<()> {
     choice.check(&kind).map_err(problem)
 }
 
+/// The options that cannot be picked with what is chosen now (a card with another frame...), each with why in plain words: the window switches them off.
+#[tauri::command]
+pub fn style_blocked(choice: StyleChoice, kind: String) -> Vec<studio::Blocked> {
+    choice.blocked(&kind)
+}
+
 /// A clip of a video as the Style Studio screen draws it: the clip file, where its picture is, and how each layout of the list would place it.
 /// Writes nothing; made from the clip's saved scan, so it takes a moment and no picture is cut.
 #[tauri::command]

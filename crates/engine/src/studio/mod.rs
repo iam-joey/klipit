@@ -32,7 +32,7 @@ pub use catalog::{
     catalog, Background, Catalog, EndCard, Group, Kind, Mapping, NumberSpec, Opt, Reel, Refs,
     Section, Status, Style,
 };
-pub use choice::{Built, StyleChoice};
+pub use choice::{Blocked, Built, StyleChoice};
 pub use look::{look_for_video, preview_copy_for_video, Look, Picture, Planned};
 
 use crate::clips::{self, ClipFile, Opening};

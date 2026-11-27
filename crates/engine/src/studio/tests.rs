@@ -43,8 +43,9 @@ fn set_of(names: &[&str]) -> BTreeSet<String> {
 }
 
 fn choice_with(group: &str, value: &str) -> StyleChoice {
-    let mut choice = StyleChoice::default();
-    assert!(choice.set(group, value), "{group} is a group");
+    assert!(StyleChoice::default().get(group).is_some(), "{group} is a group");
+    // What an option needs of the rest of the choice comes with it, as in the window.
+    let mut choice = StyleChoice::default().with_pick(group, value);
     if group == "ending" {
         choice.handle = Some("@me".into());
         choice.logo = Some(logo_file().display().to_string());
@@ -893,9 +894,14 @@ fn a_template_decides_its_frame_and_carries_the_persons_own_words() {
         choice.build("podcast")
     };
     let nothing = |_: &mut StyleChoice| {};
-    // A card shows the whole picture in its window, whatever frame was chosen (and blur does not matter to it).
-    let post = built("xlight", &|choice| {
+    // A card shows the whole picture in its window (blur does not matter to it); another frame is refused, not quietly dropped.
+    assert!(built("xlight", &|choice| {
         choice.set("frame", "solo");
+    })
+    .unwrap_err()
+    .to_string()
+    .contains("Centred frame"));
+    let post = built("xlight", &|choice| {
         choice.set("bg", "blur");
     })
     .unwrap();
@@ -916,13 +922,10 @@ fn a_template_decides_its_frame_and_carries_the_persons_own_words() {
         built("news", &nothing).unwrap().layout.as_deref(),
         Some("news_card")
     );
-    // A sticker goes over the full-frame picture.
+    // A sticker goes over the full-frame picture; another frame is refused, not quietly dropped.
     for sticker in ["tiktok", "poll", "comment"] {
-        let made = built(sticker, &|choice| {
-            choice.set("frame", "wide");
-        })
-        .unwrap();
-        assert_eq!(made.layout.as_deref(), Some("speaker_focus"), "{sticker}");
+        assert_eq!(built(sticker, &nothing).unwrap().layout.as_deref(), Some("speaker_focus"), "{sticker}");
+        assert!(built(sticker, &|choice| { choice.set("frame", "wide"); }).unwrap_err().to_string().contains("Solo frame"), "{sticker}");
     }
     assert_eq!(
         built("tiktok", &nothing).unwrap().preset.template,
@@ -985,22 +988,74 @@ fn a_template_that_needs_the_persons_words_says_so_in_plain_words() {
     assert!(said("poll", &|choice| choice.poll_a = Some("x".repeat(25))).message.contains("first answer"));
     // The cards that have no words of the person's own need none.
     for template in ["news", "tiktok", "poll"] {
-        let mut choice = StyleChoice::default();
-        choice.set("template", template);
-        choice.check("podcast").unwrap();
+        StyleChoice::default().with_pick("template", template).check("podcast").unwrap();
     }
 }
 
 #[test]
 fn a_card_is_for_the_tall_frame_only_and_says_so() {
-    // The sizes are not built yet, so the choice is refused for that anyway; what matters is that a card never gets another size's frame.
     let mut choice = choice_with("template", "news");
+    choice.check("podcast").unwrap();
     choice.size = "1:1".into();
-    assert!(choice.check_template_words("podcast").is_err());
-    choice.size = "9:16".into();
-    assert!(choice.check_template_words("podcast").is_ok());
+    let said = refused(&choice, "podcast");
+    assert!(said.message.contains("made for the tall 9:16 frame"), "{}", said.message);
     // A sticker has no such limit: it is drawn over whatever picture there is.
-    let mut sticker = choice_with("template", "hook");
+    let mut sticker = choice_with("template", "tiktok");
     sticker.size = "4:5".into();
-    assert!(sticker.check_template_words("podcast").is_ok());
+    sticker.check("podcast").unwrap();
+}
+
+#[test]
+fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_in_the_window() {
+    let usual = StyleChoice::default();
+    assert!(usual.blocked("podcast").is_empty());
+    let plain = |choice: &StyleChoice| Problem::of(&choice.check("podcast").unwrap_err()).message;
+    // A card has the Centred frame, the tall size and captions below; a sticker the Solo frame; a frame with several pictures has captions below.
+    let card = choice_with("template", "xlight");
+    assert_eq!((card.frame.as_str(), card.size.as_str(), card.cap_pos.as_str()), ("centered", "9:16", "below"));
+    card.check("podcast").unwrap();
+    for (group, value, words) in [("frame", "pip", "Centred frame"), ("frame", "solo", "Centred frame"), ("size", "4:5", "tall 9:16"), ("capPos", "over", "under the picture")] {
+        let mut wrong = card.clone();
+        wrong.set(group, value);
+        assert!(plain(&wrong).contains(words), "{group} {value}: {}", plain(&wrong));
+        // The window cannot pick it now, and says why.
+        let blocked = card.blocked("podcast");
+        let found = blocked.iter().find(|entry| entry.group == group && entry.option == value).unwrap_or_else(|| panic!("{group}:{value} is not switched off"));
+        assert!(found.reason.contains(words), "{}", found.reason);
+    }
+    // The same card can be picked from the usual choice, and from one with another frame, size and captions place: it brings what it needs.
+    let mut other = usual.clone();
+    other.set("frame", "wide");
+    other.set("size", "1:1");
+    other.set("capPos", "middle");
+    assert!(other.blocked("podcast").iter().all(|entry| !(entry.group == "template" && entry.option == "xlight")));
+    (other.name, other.handle) = (Some("Sam Rivera".into()), Some("@samrivera".into()));
+    other.with_pick("template", "xlight").check("podcast").unwrap();
+    let hook = choice_with("template", "tiktok");
+    assert_eq!(hook.frame, "solo");
+    assert!(plain(&{ let mut wrong = hook.clone(); wrong.set("frame", "split"); wrong }).contains("Solo frame"));
+    // A frame with several pictures puts the captions under them: over and middle are switched off for it, and it takes them back below when picked.
+    let mut split = usual.clone();
+    split.set("capPos", "over");
+    assert!(split.blocked("podcast").iter().all(|entry| entry.group != "frame"));
+    let pip = split.with_pick("frame", "pip");
+    assert_eq!(pip.cap_pos, "below");
+    assert!(pip.blocked("podcast").iter().any(|entry| entry.group == "capPos" && entry.option == "middle"));
+    assert!(plain(&{ let mut wrong = pip.clone(); wrong.set("capPos", "over"); wrong }).contains("under the pictures"));
+    // A choice that has a conflict already lists nothing (it is told when it is applied), and every ready-made podcast style is free of them.
+    let mut wrong = card.clone();
+    wrong.set("size", "1:1");
+    assert!(wrong.blocked("podcast").is_empty());
+    for style in catalog().styles.iter().filter(|style| style.kind == "podcast") {
+        let mut choice = StyleChoice::of_style(&style.id).unwrap();
+        (choice.name, choice.handle) = (Some("Sam Rivera".into()), Some("@samrivera".into()));
+        choice.check("podcast").unwrap_or_else(|error| panic!("{}: {error:#}", style.id));
+    }
+    // Picking any ready option from the usual choice, with what it brings, never makes a conflict.
+    for group in catalog().groups() {
+        for option in group.options.iter().filter(|option| option.is_ready()) {
+            let picked = choice_with(&group.id, &option.id);
+            assert!(!picked.check("podcast").err().is_some_and(|error| ["9:16", "Centred", "Solo", "captions", "pictures"].iter().any(|word| Problem::of(&error).message.contains(word))), "{}:{}", group.id, option.id);
+        }
+    }
 }

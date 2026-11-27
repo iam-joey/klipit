@@ -850,6 +850,13 @@ export interface StudioPicture {
   playable: boolean;
 }
 
+/** An option that does not go with the rest of the choice: `group` and `option` are ids of the list; `reason` says what to do. */
+export interface StyleBlocked {
+  group: string;
+  option: string;
+  reason: string;
+}
+
 export interface StudioLook {
   clip: Record<string, unknown> & { id: string; kept: { start: number; end: number }[]; parts: StudioPart[]; video: { width: number; height: number } };
   /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
@@ -1024,6 +1031,8 @@ export interface Bridge {
   styleCatalog(): Promise<StyleCatalog>;
   /** Rejects with a Problem in plain words when a choice cannot be made into clips (an option not built yet, a missing handle). `kind` is "podcast" when left out. */
   checkStyle(choice: StyleChoice, kind?: StyleKind): Promise<void>;
+  /** The options that cannot be picked with what `choice` has (a card with another frame, a card at 1:1), with why in plain words: the window switches them off. */
+  styleBlocked(choice: StyleChoice, kind?: StyleKind): Promise<StyleBlocked[]>;
   /** Makes one clip again with a style choice (a restyle job of that clip; the model is not asked). Rejects as `checkStyle` does, before anything changes. */
   applyStyle(key: string, clip: string, choice: StyleChoice): Promise<JobView>;
   /** Makes every clip of a video again with a style choice. */

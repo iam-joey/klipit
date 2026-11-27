@@ -3,7 +3,7 @@ import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
 import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
-import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, forEngine, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, forEngine, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickNeeds, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
 
 const catalog: StyleCatalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -85,6 +85,28 @@ describe("what a choice means", () => {
     expect(frameHeightOf(choiceWith({ size: "9:16" }))).toBe(1920);
     expect(frameHeightOf(choiceWith({ size: "1:1" }))).toBe(1080);
     expect(frameHeightOf(choiceWith({ size: "4:5" }))).toBe(1350);
+  });
+});
+
+describe("cards and stickers", () => {
+  it("take their own layout over the frame's, as the engine does, and the preview plans the clip with it", () => {
+    expect(layoutOf(catalog, choiceWith({ template: "xlight" }))).toBe("post_card");
+    expect(layoutOf(catalog, choiceWith({ template: "news" }))).toBe("news_card");
+    expect(layoutOf(catalog, choiceWith({ template: "poll", frame: "solo" }))).toBe("speaker_focus");
+    expect(layoutOf(catalog, choiceWith({ template: "none", frame: "wide" }))).toBe("full_frame_on_dark");
+    const cardPlan = { parts: look.clip.parts, zooms: [], layout_settings: { post_card: { placement: { picture: { x: 98, y: 466, width: 884, height: 498 } } } } };
+    const planned = { ...look, plans: { ...look.plans, post_card: cardPlan, "frame:pip": { ...cardPlan, layout_settings: {} } } } as unknown as typeof look;
+    expect(previewClip(planned, catalog, choiceWith({ template: "xlight", frame: "pip" }), openings).plan).toBe(cardPlan);
+  });
+
+  it("bring what they need of the rest of the choice, as `StyleChoice::with_pick` does", () => {
+    expect(pickNeeds(catalog, "template", "xdark")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
+    expect(pickNeeds(catalog, "template", "news")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
+    for (const sticker of ["tiktok", "poll", "comment"]) expect(pickNeeds(catalog, "template", sticker)).toEqual({ frame: "solo" });
+    expect(pickNeeds(catalog, "template", "none")).toEqual({});
+    for (const frame of ["split", "pip", "trio"]) expect(pickNeeds(catalog, "frame", frame)).toEqual({ capPos: "below" });
+    expect(pickNeeds(catalog, "frame", "solo")).toEqual({});
+    expect(pickNeeds(catalog, "size", "1:1")).toEqual({});
   });
 });
 

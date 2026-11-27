@@ -93,6 +93,19 @@ export function styleOfChoice(catalog: StyleCatalog, choice: StyleChoice, styles
   );
 }
 
+/**
+ * What an option needs of the rest of the choice, which the engine would otherwise refuse (`StyleChoice::with_pick`): a card goes with the Centred frame,
+ * the tall size and captions below, a sticker with the Solo frame, and a frame with several pictures with captions below. Picking one sets these, so it
+ * can be picked from the usual choice.
+ */
+export function pickNeeds(catalog: StyleCatalog, group: string, option: string): Partial<StyleChoice> {
+  if (group === "frame") return ["split", "pip", "trio"].includes(option) ? { capPos: "below" } : {};
+  if (group !== "template") return {};
+  const kind = (groupsOf(catalog).find((one) => one.id === "template")?.options.find((one) => one.id === option)?.maps_to as Mapping | undefined)?.template?.kind;
+  if (kind === "post" || kind === "news") return { frame: "centered", size: "9:16", capPos: "below" };
+  return kind ? { frame: "solo" } : {};
+}
+
 /** The mapping of each option the choice has, in the order of the list. */
 export function mappingsOf(catalog: StyleCatalog, choice: StyleChoice): Mapping[] {
   return groupsOf(catalog).flatMap((group) => {
@@ -101,9 +114,18 @@ export function mappingsOf(catalog: StyleCatalog, choice: StyleChoice): Mapping[
   });
 }
 
-/** The layout the choice means: the frame's layout, or the one for a blurred background when the choice blurs it (as `StyleChoice::build` does). */
+/** The layout each card needs (`Template::layout`): the picture whole in its window. A sticker has none of its own. */
+const CARD_LAYOUTS: Record<string, string> = { post: "post_card", news: "news_card" };
+
+/**
+ * The layout the choice means, as `StyleChoice::build` has it: a card's own layout, or the layout of a sticker's option (the full-frame picture), over the
+ * frame's; else the frame's layout, or the one for a blurred background when the choice blurs it.
+ */
 export function layoutOf(catalog: StyleCatalog, choice: StyleChoice): string | null {
   const mappings = mappingsOf(catalog, choice);
+  const templated = mappings.find((mapping) => mapping.template);
+  const own = templated?.template ? (CARD_LAYOUTS[templated.template.kind] ?? templated.layout) : undefined;
+  if (own) return own;
   const blur = mappings.some((mapping) => mapping.background === "blur");
   for (const mapping of mappings) {
     const layout = blur ? (mapping.layout_with_blur ?? mapping.layout) : mapping.layout;
@@ -299,7 +321,8 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const frame = mappings.find((mapping) => mapping.frame)?.frame;
   const size = mappings.find((mapping) => mapping.size)?.size;
   const pad = mappings.find((mapping) => mapping.pad)?.pad;
-  const plan = planFor(look, frame ? `frame:${frame}` : layout, size ?? "9:16", pad ?? "none");
+  // A card or sticker has its own layout, over the frame's (the frames that show several people are for the usual layouts).
+  const plan = planFor(look, frame && !mappings.some((mapping) => mapping.template) ? `frame:${frame}` : layout, size ?? "9:16", pad ?? "none");
   const base = look.clip as PreviewClip;
   const title = mappings.find((mapping) => mapping.title)?.title;
   const card = mappings.find((mapping) => mapping.end_card)?.end_card;

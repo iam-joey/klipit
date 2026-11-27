@@ -80,6 +80,21 @@ fn typed(value: &Option<String>) -> &str {
     value.as_deref().map(str::trim).unwrap_or_default()
 }
 
+/// An option the window switches off, and why (see [`StyleChoice::blocked`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Blocked {
+    pub group: String,
+    pub option: String,
+    pub reason: String,
+}
+
+/// The ids of the frames that cards and stickers go with (`catalog.json`).
+const CENTRED: &str = "centered";
+const SOLO: &str = "solo";
+/// The frames that show several pictures, and the captions' place that goes with them.
+const SEVERAL: [&str; 3] = ["split", "pip", "trio"];
+const BELOW: &str = "below";
+
 /// What a choice becomes in the engine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Built {
@@ -349,21 +364,85 @@ impl StyleChoice {
                 ));
             }
         }
+        if let Some((_, message, fix)) = self.conflict(kind) {
+            return Err(bad(message, fix));
+        }
         self.check_template_words(kind)?;
         self.behind(kind).map(drop)
+    }
+
+    /// The first two choices that cannot go together, as the words for the person (what is wrong, what to do) and the group each is a choice of. Not a
+    /// missing word or file: these are choices that make a clip that would not look right, or that one of them would quietly overrule.
+    fn conflict(&self, kind: &str) -> Option<(&'static str, String, String)> {
+        let templates: Vec<&Template> = self.mappings(kind).into_iter().filter_map(|mapping| mapping.template.as_ref()).collect();
+        let card = templates.iter().any(|template| template.is_card());
+        let sticker = templates.iter().any(|template| !template.is_card());
+        let conflict = |group, message: &str, fix: &str| Some((group, message.to_string(), fix.to_string()));
+        // The cards are planned on the tall frame (their layouts); the other sizes keep to the frames of the list until a card is made for them.
+        if card && self.size != "9:16" {
+            return conflict("size", "The post card and the news card are made for the tall 9:16 frame.", "Pick 9:16 for the size, or no card.");
+        }
+        // A card shows the whole picture in its window and a sticker goes over the full-frame picture: each decides the frame, and another frame would be quietly dropped.
+        if card && self.frame != CENTRED {
+            return conflict("frame", "A post card or news card shows the whole picture in its window, so it goes with the Centred frame.", "Pick Centred for the frame, or no card.");
+        }
+        if sticker && self.frame != SOLO {
+            return conflict("frame", "A hook box, poll or comment goes over the full-frame picture, so it goes with the Solo frame.", "Pick Solo for the frame, or no sticker.");
+        }
+        // The captions of a card are on its page under the picture, and a frame with several pictures has them under the pictures: "over" and "middle" would be dropped.
+        if self.cap_pos != BELOW && card {
+            return conflict("capPos", "The captions of a post card or news card are on the card, under the picture.", "Pick Below for the captions, or no card.");
+        }
+        if self.cap_pos != BELOW && SEVERAL.contains(&self.frame.as_str()) {
+            return conflict("capPos", "Split, Picture in picture and Trio put the captions under the pictures.", "Pick Below for the captions, or another frame.");
+        }
+        None
+    }
+
+    /// The choice with `option` picked for `group`, and what that option needs of the rest set with it, so that it can be picked from the usual
+    /// choice: a card goes with the Centred frame, the tall size and captions below, a sticker with the Solo frame, and a frame with several
+    /// pictures with captions below.
+    pub fn with_pick(&self, group: &str, option: &str) -> Self {
+        let mut next = self.clone();
+        next.set(group, option);
+        let template = (group == "template").then(|| catalog().group(group)).flatten().and_then(|found| found.option(option)).and_then(|found| found.maps_to.as_ref()).and_then(|mapping| mapping.template.as_ref());
+        match template {
+            Some(template) if template.is_card() => (next.frame, next.size, next.cap_pos) = (CENTRED.into(), "9:16".into(), BELOW.into()),
+            Some(_) => next.frame = SOLO.into(),
+            None if group == "frame" && SEVERAL.contains(&option) => next.cap_pos = BELOW.into(),
+            None => {}
+        }
+        next
+    }
+
+    /// The options that cannot be picked now, because they do not go with something already chosen even with what they set themselves
+    /// ([`StyleChoice::with_pick`]): the group, the option and why, in words for the person. The window switches these off. The option that is
+    /// chosen already is not listed, and nothing is when the choice itself has a conflict (it is shown when the person applies it).
+    pub fn blocked(&self, kind: &str) -> Vec<Blocked> {
+        if self.conflict(kind).is_some() {
+            return Vec::new();
+        }
+        let catalog = catalog();
+        catalog
+            .groups()
+            .flat_map(|group| {
+                group
+                    .options
+                    .iter()
+                    .filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind) && self.get(&group.id) != Some(option.id.as_str()))
+                    .filter_map(|option| {
+                        let (_, message, fix) = self.with_pick(&group.id, &option.id).conflict(kind)?;
+                        Some(Blocked { group: group.id.clone(), option: option.id.clone(), reason: format!("{message} {fix}") })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
 
     /// The words of the template chosen (the card or sticker): the person's own, in range, and there where they are needed.
     pub(super) fn check_template_words(&self, kind: &str) -> Result<()> {
         let long = |value: &str, most: usize| value.chars().count() > most || value.chars().any(char::is_control);
         for template in self.mappings(kind).iter().filter_map(|mapping| mapping.template.as_ref()) {
-            // The cards are planned on the tall frame (their layouts); the other sizes keep to the frames of the list until a card is made for them.
-            if template.is_card() && self.size != "9:16" {
-                return Err(bad(
-                    "The post card and the news card are made for the tall 9:16 frame.",
-                    "Pick 9:16 for the size, or another card.",
-                ));
-            }
             match template {
                 Template::Post { .. } => {
                     let (name, handle) = (typed(&self.name), typed(&self.handle));

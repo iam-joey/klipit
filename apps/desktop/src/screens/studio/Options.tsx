@@ -1,27 +1,36 @@
 import { useId } from "react";
-import type { StyleChoice, StyleGroup, StyleKind, StyleNumber, StyleSection } from "../../bridge/types";
+import type { StyleBlocked, StyleChoice, StyleGroup, StyleKind, StyleNumber, StyleSection } from "../../bridge/types";
 import { isPickable, numberValue, numbersOf, optionsFor, withNumber, type TypedInput } from "../../lib/studio";
 import { Button } from "../../ui";
 
 /** The buttons of one group. An option that is not built yet is shown, switched off, with "Coming soon". */
 /** `labelled`: the group has its name above it (not when the section already says it). */
-export function OptionGroup({ group, kind, choice, labelled, onPick, extra }: { group: StyleGroup; kind: StyleKind; choice: StyleChoice; labelled: boolean; onPick: (option: string) => void; extra?: React.ReactNode }) {
+export function OptionGroup({ group, kind, choice, labelled, blocked = [], onPick, extra }: { group: StyleGroup; kind: StyleKind; choice: StyleChoice; labelled: boolean; blocked?: StyleBlocked[]; onPick: (option: string) => void; extra?: React.ReactNode }) {
   const options = optionsFor(group, kind);
   if (options.length === 0) return null;
+  // An option that does not go with the rest of the choice is switched off, and the group says why (once for each reason).
+  const mine = blocked.filter((entry) => entry.group === group.id);
+  const reasons = [...new Set(mine.map((entry) => entry.reason))].map((reason) => ({ reason, names: mine.filter((entry) => entry.reason === reason).map((entry) => options.find((option) => option.id === entry.option)?.label ?? entry.option) }));
   return (
     <div className="studio-group">
       {labelled ? <p className="studio-glabel">{group.label}</p> : null}
       <div className="studio-opts" role="group" aria-label={group.label}>
         {options.map((option) => {
-          const pickable = isPickable(option, kind);
+          const switchedOff = mine.find((entry) => entry.option === option.id);
+          const pickable = isPickable(option, kind) && !switchedOff;
           return (
-            <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} onClick={() => onPick(option.id)}>
+            <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} title={switchedOff?.reason} onClick={() => onPick(option.id)}>
               <span>{kind === "gaming" && option.gaming_label ? option.gaming_label : option.label}</span>
-              {pickable ? null : <span className="studio-soon">Coming soon</span>}
+              {pickable ? null : <span className="studio-soon">{switchedOff ? "Not with your choices" : "Coming soon"}</span>}
             </button>
           );
         })}
       </div>
+      {reasons.map(({ reason, names }) => (
+        <p key={reason} className="muted small">
+          {names.join(", ")} {names.length === 1 ? "is" : "are"} switched off: {reason}
+        </p>
+      ))}
       {group.hint ? <p className="muted small">{group.hint}</p> : null}
       {extra}
     </div>

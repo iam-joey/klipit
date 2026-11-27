@@ -93,6 +93,7 @@ pub fn run() {
             commands::choices,
             commands::style_catalog,
             commands::check_style,
+            commands::style_blocked,
             commands::studio_look,
             commands::studio_preview_copy,
             commands::allow_picture,
