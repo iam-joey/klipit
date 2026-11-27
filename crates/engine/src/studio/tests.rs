@@ -1087,3 +1087,15 @@ fn the_research_file_of_reference_reels_names_options_of_the_list() {
         assert!(catalog().option(group, option).is_some(), "{name} is not an option of the list");
     }
 }
+
+#[test]
+fn the_studios_music_numbers_agree_with_the_rules_a_clip_file_is_held_to() {
+    let number = |id: &str| catalog().numbers().find(|number| number.id == id).unwrap_or_else(|| panic!("no number called {id}"));
+    let (volume, peak, rise) = (number("volume"), number("peak"), number("rise"));
+    // What the studio offers is inside what a clip file accepts, and the usual rise is the clip file's own.
+    assert!(crate::clips::LEVELS.contains(&volume.min) && crate::clips::LEVELS.contains(&volume.max));
+    assert!(crate::clips::RISE_PEAKS.contains(&peak.min) && crate::clips::RISE_PEAKS.contains(&peak.max));
+    assert_eq!((rise.min, rise.max), (*crate::clips::RISE_LENGTHS.start(), *crate::clips::RISE_LENGTHS.end()));
+    let usual = crate::clips::Rise::default();
+    assert_eq!((peak.default, rise.default), (usual.peak, usual.seconds));
+}
