@@ -149,25 +149,12 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
             tracks::people(scan, from, to, &settings.people)
         });
         let wanted = preferred(clip, inputs, atom.start, camera.is_some());
+        let ground = Ground { atom: &atom, people, said: &said, size, camera, settings };
         // A frame with several people is used only where that many are on screen together; anywhere else the usual frame is.
-        let several = look
-            .frame
-            .filter(|frame| frame.shows_several())
-            .and_then(|frame| {
-                several(frame, &atom, people, &said, size, camera, settings, &mut report.fallbacks)
-            });
+        let several = look.frame.and_then(|frame| several(frame, &ground, &mut report.fallbacks));
         let made = match (several, slot::find(&wanted)) {
             (Some(made), _) => Ok(made),
-            (None, Some(layout)) => stretches_of(
-                layout,
-                &atom,
-                people,
-                &said,
-                size,
-                camera,
-                settings,
-                &mut report.fallbacks,
-            ),
+            (None, Some(layout)) => stretches_of(layout, &ground, &mut report.fallbacks),
             (None, None) => Err(format!("there is no layout called \"{wanted}\"")),
         };
         match made {
@@ -373,19 +360,56 @@ fn camera_in(scan: &Scan, border: Area) -> Camera {
     Camera { border, face }
 }
 
-/// The stretches `layout` makes of `atom`, or why it cannot. Where several people are in the shot, who is shown (one, two, the whole
-/// group) is decided beat by beat ([`active::beats`]); a beat that cannot be shown as wanted is shown wide, and noted in `notes`.
-#[allow(clippy::too_many_arguments)]
-fn stretches_of(
-    layout: &'static dyn Layout,
-    atom: &Atom,
-    people: &[Person],
-    said: &[Said],
+/// What a stretch of one camera shot is made from: the shot, the people found in it, what they said, the picture's size, the camera and the settings.
+#[derive(Clone, Copy)]
+struct Ground<'a> {
+    atom: &'a Atom,
+    people: &'a [Person],
+    said: &'a [Said],
     size: (f64, f64),
     camera: Option<Camera>,
-    settings: &Settings,
-    notes: &mut Vec<Fallback>,
-) -> Result<Vec<Stretch>, String> {
+    settings: &'a Settings,
+}
+
+impl Ground<'_> {
+    /// How `layout` shows `shown` from `start` to `end`, or why it cannot.
+    fn stretch(&self, layout: &'static dyn Layout, (start, end): (f64, f64), shown: Shown, speaker: Option<String>, allow_zoom: bool) -> Result<Stretch, Reason> {
+        let (size, settings) = (self.size, self.settings);
+        let fit = layout.fit(&View {
+            width: size.0,
+            height: size.1,
+            focus: shown.focus,
+            partner: shown.partner,
+            third: shown.third,
+            camera: shown.camera,
+            allow_zoom,
+            settings: &settings.layouts,
+        })?;
+        // A title that would sit over a face is a layout that has no room for it.
+        if !allow_zoom && !layout.title_clear(&fit, &settings.layouts) {
+            return Err(Reason::NoRoom);
+        }
+        Ok(Stretch {
+            start,
+            end,
+            shot: self.atom.shot,
+            layout,
+            view: shown,
+            fit,
+            speaker,
+        })
+    }
+
+    /// The face of `person` as a box over `span`, in pixels of the picture.
+    fn box_at(&self, person: usize, (from, to): (f64, f64)) -> Option<Area> {
+        self.people[person].usual(from, to).map(|point| box_of(&point))
+    }
+}
+
+/// The stretches `layout` makes of the shot, or why it cannot. Where several people are in the shot, who is shown (one, two, the whole
+/// group) is decided beat by beat ([`active::beats`]); a beat that cannot be shown as wanted is shown wide, and noted in `notes`.
+fn stretches_of(layout: &'static dyn Layout, ground: &Ground, notes: &mut Vec<Fallback>) -> Result<Vec<Stretch>, String> {
+    let Ground { atom, people, said, size, camera, settings } = *ground;
     let show = |layout: &'static dyn Layout,
                 start: f64,
                 end: f64,
@@ -398,7 +422,7 @@ fn stretches_of(
             third: None,
             camera,
         };
-        make_stretch(layout, atom.shot, (start, end), shown, speaker, size, settings, true)
+        ground.stretch(layout, (start, end), shown, speaker, true)
     };
     // A layout that shows the whole picture still frames who is talking when the shot holds a group.
     let framing_people = if layout.follows_person() {
@@ -500,43 +524,6 @@ fn stretches_of(
     result.map_err(|reason| reason.to_string())
 }
 
-/// How `layout` shows `shown` from `start` to `end`, or why it cannot.
-#[allow(clippy::too_many_arguments)]
-fn make_stretch(
-    layout: &'static dyn Layout,
-    shot: usize,
-    (start, end): (f64, f64),
-    shown: Shown,
-    speaker: Option<String>,
-    size: (f64, f64),
-    settings: &Settings,
-    allow_zoom: bool,
-) -> Result<Stretch, Reason> {
-    let fit = layout.fit(&View {
-        width: size.0,
-        height: size.1,
-        focus: shown.focus,
-        partner: shown.partner,
-        third: shown.third,
-        camera: shown.camera,
-        allow_zoom,
-        settings: &settings.layouts,
-    })?;
-    // A title that would sit over a face is a layout that has no room for it.
-    if !allow_zoom && !layout.title_clear(&fit, &settings.layouts) {
-        return Err(Reason::NoRoom);
-    }
-    Ok(Stretch {
-        start,
-        end,
-        shot,
-        layout,
-        view: shown,
-        fit,
-        speaker,
-    })
-}
-
 /// A person is on screen for a stretch when their face was found in at least this share of the looks in it.
 const TOGETHER: f64 = 0.6;
 
@@ -553,108 +540,88 @@ fn presence(person: &Person, (start, end): (f64, f64), fps: f64) -> f64 {
 /// The stretches that show several people at once (`frame`: split, picture in picture or trio) for a stretch of the clip in one camera shot,
 /// when that many people are really on screen together in it: two for split and picture in picture, three for trio. `None` when they are not,
 /// or when the layout cannot show them as they are, and then the usual frame is used (a second person is never made up).
-#[allow(clippy::too_many_arguments)]
-fn several(
-    frame: Framing,
-    atom: &Atom,
-    people: &[Person],
-    said: &[Said],
-    size: (f64, f64),
-    camera: Option<Camera>,
-    settings: &Settings,
-    notes: &mut Vec<Fallback>,
-) -> Option<Vec<Stretch>> {
-    let span = (atom.start, atom.end);
-    let box_at = |person: usize, (from, to): (f64, f64)| people[person].usual(from, to).map(|point| box_of(&point));
-    let mut here: Vec<usize> = (0..people.len())
-        .filter(|&person| presence(&people[person], span, settings.scan.face_fps) >= TOGETHER)
-        .filter(|&person| box_at(person, span).is_some())
-        .collect();
-    // Most in the shot first; the ones shown go left to right as they are in the picture.
-    here.sort_by(|a, b| people[*b].share.total_cmp(&people[*a].share));
-    let wanted = match frame {
-        Framing::Trio => 3,
-        _ => 2,
-    };
-    if here.len() < wanted || (frame == Framing::Trio && here.len() > wanted) {
+fn several(frame: Framing, ground: &Ground, notes: &mut Vec<Fallback>) -> Option<Vec<Stretch>> {
+    if !frame.shows_several() {
         return None;
     }
-    let left = |person: &usize| people[*person].usual(span.0, span.1).map_or(0.0, |point| point.x);
-    let shown = |layout: &'static dyn Layout, (start, end): (f64, f64), shown: Shown, speaker: Option<String>| {
-        make_stretch(layout, atom.shot, (start, end), shown, speaker, size, settings, false)
+    let here = together(frame, ground)?;
+    let made = match frame {
+        Framing::Pip => picture_in_picture(ground, &here),
+        _ => stacked(frame, ground, &here),
     };
-    let made = (|| -> Result<Vec<Stretch>, Reason> {
-        match frame {
-            Framing::Pip => {
-                let beats = active::beats(people, said, span, &settings.speaker);
-                let mut made = Vec::new();
-                for beat in beats {
-                    let (start, end) = (beat.start, beat.end);
-                    // Whoever is talking fills the frame; with crosstalk, or nobody to be told, the person most in the shot does.
-                    let talker = match beat.who {
-                        Who::One(person) | Who::Pair(person, _) if here.contains(&person) => person,
-                        _ => here[0],
-                    };
-                    let (mx, _) = box_at(talker, (start, end)).ok_or(Reason::NoFace)?.centre();
-                    // The window shows the person nearest the talker in the picture.
-                    let other = *here
-                        .iter()
-                        .filter(|&&person| person != talker)
-                        .min_by(|a, b| {
-                            let near = |person: &&usize| box_at(**person, (start, end)).map_or(f64::MAX, |face| (face.centre().0 - mx).abs());
-                            near(a).total_cmp(&near(b))
-                        })
-                        .ok_or(Reason::NoFace)?;
-                    let window = box_at(other, (start, end)).ok_or(Reason::NoFace)?;
-                    let label = Some(format!("{} and {}", position_name(talker, people.len()), position_name(other, people.len())));
-                    made.extend(follow(
-                        &people[talker],
-                        (start, end),
-                        label,
-                        &|from, to, face, label| {
-                            shown(
-                                &PictureInPicture,
-                                (from, to),
-                                Shown { focus: face, partner: Some(window), third: None, camera },
-                                label,
-                            )
-                        },
-                        settings.layouts.speaker_focus.face_fit,
-                    )?);
-                }
-                Ok(made)
-            }
-            Framing::Split | Framing::Trio => {
-                let mut ids: Vec<usize> = here.iter().copied().take(wanted).collect();
-                ids.sort_by(|a, b| left(a).total_cmp(&left(b)));
-                let faces: Vec<Area> = ids.iter().map(|&person| box_at(person, span).ok_or(Reason::NoFace)).collect::<Result<_, _>>()?;
-                let label = Some(ids.iter().map(|&person| position_name(person, people.len())).collect::<Vec<_>>().join(", "));
-                let (layout, third): (&'static dyn Layout, Option<Area>) = if frame == Framing::Trio {
-                    (&ThreeUp, Some(faces[2]))
-                } else {
-                    (&TwoUp, None)
-                };
-                Ok(vec![shown(
-                    layout,
-                    span,
-                    Shown { focus: Some(faces[0]), partner: Some(faces[1]), third, camera },
-                    label,
-                )?])
-            }
-            _ => Err(Reason::NoFace),
-        }
-    })();
     match made {
         Ok(made) => Some(made),
         Err(reason) => {
             notes.push(Fallback {
-                at: atom.start,
+                at: ground.atom.start,
                 wanted: frame.name().to_string(),
                 reason: reason.to_string(),
             });
             None
         }
     }
+}
+
+/// The people on screen together in the whole shot, most in the shot first, when there are as many as `frame` shows: two for split and picture in
+/// picture, exactly three for trio.
+fn together(frame: Framing, ground: &Ground) -> Option<Vec<usize>> {
+    let (people, span) = (ground.people, (ground.atom.start, ground.atom.end));
+    let mut here: Vec<usize> = (0..people.len())
+        .filter(|&person| presence(&people[person], span, ground.settings.scan.face_fps) >= TOGETHER)
+        .filter(|&person| ground.box_at(person, span).is_some())
+        .collect();
+    here.sort_by(|a, b| people[*b].share.total_cmp(&people[*a].share));
+    let wanted = if frame == Framing::Trio { 3 } else { 2 };
+    (here.len() >= wanted && !(frame == Framing::Trio && here.len() > wanted)).then_some(here)
+}
+
+/// Whoever talks fills the frame, and the person nearest them in the picture sits in a round window, beat by beat.
+fn picture_in_picture(ground: &Ground, here: &[usize]) -> Result<Vec<Stretch>, Reason> {
+    let Ground { atom, people, said, camera, settings, .. } = *ground;
+    let beats = active::beats(people, said, (atom.start, atom.end), &settings.speaker);
+    let mut made = Vec::new();
+    for beat in beats {
+        let (start, end) = (beat.start, beat.end);
+        // With crosstalk, or nobody to be told, the person most in the shot talks.
+        let talker = match beat.who {
+            Who::One(person) | Who::Pair(person, _) if here.contains(&person) => person,
+            _ => here[0],
+        };
+        let (mx, _) = ground.box_at(talker, (start, end)).ok_or(Reason::NoFace)?.centre();
+        // The window shows the person nearest the talker in the picture.
+        let other = *here
+            .iter()
+            .filter(|&&person| person != talker)
+            .min_by(|a, b| {
+                let near = |person: &&usize| ground.box_at(**person, (start, end)).map_or(f64::MAX, |face| (face.centre().0 - mx).abs());
+                near(a).total_cmp(&near(b))
+            })
+            .ok_or(Reason::NoFace)?;
+        let window = ground.box_at(other, (start, end)).ok_or(Reason::NoFace)?;
+        let label = Some(format!("{} and {}", position_name(talker, people.len()), position_name(other, people.len())));
+        made.extend(follow(
+            &people[talker],
+            (start, end),
+            label,
+            &|from, to, face, label| ground.stretch(&PictureInPicture, (from, to), Shown { focus: face, partner: Some(window), third: None, camera }, label, false),
+            settings.layouts.speaker_focus.face_fit,
+        )?);
+    }
+    Ok(made)
+}
+
+/// Two or three people one above the other (split, trio), left to right in the picture as top to bottom, for the whole shot.
+fn stacked(frame: Framing, ground: &Ground, here: &[usize]) -> Result<Vec<Stretch>, Reason> {
+    let (atom, people, camera) = (ground.atom, ground.people, ground.camera);
+    let span = (atom.start, atom.end);
+    let wanted = if frame == Framing::Trio { 3 } else { 2 };
+    let left = |person: &usize| people[*person].usual(span.0, span.1).map_or(0.0, |point| point.x);
+    let mut ids: Vec<usize> = here.iter().copied().take(wanted).collect();
+    ids.sort_by(|a, b| left(a).total_cmp(&left(b)));
+    let faces: Vec<Area> = ids.iter().map(|&person| ground.box_at(person, span).ok_or(Reason::NoFace)).collect::<Result<_, _>>()?;
+    let label = Some(ids.iter().map(|&person| position_name(person, people.len())).collect::<Vec<_>>().join(", "));
+    let (layout, third): (&'static dyn Layout, Option<Area>) = if frame == Framing::Trio { (&ThreeUp, Some(faces[2])) } else { (&TwoUp, None) };
+    Ok(vec![ground.stretch(layout, span, Shown { focus: Some(faces[0]), partner: Some(faces[1]), third, camera }, label, false)?])
 }
 
 /// From this many people a shot is a group, for a layout that shows the whole picture.
