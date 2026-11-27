@@ -255,6 +255,14 @@ describe("the choice a clip has now", () => {
     }
   });
 
+  it("reads no captions from the recipe's flag, whatever caption style the clip file kept", () => {
+    const { clip } = previewClip(look, catalog, choiceWith({ capLook: "none" }), openings);
+    const file = { ...clip, captions: { ...clip.captions, style: "serif" }, recipe: { ...clip.recipe!, captions: { ...clip.recipe!.captions, off: true } } } as unknown as typeof look.clip;
+    expect(choiceOfClip(catalog, file, openings).capLook).toBe("none");
+    const on = { ...clip, captions: { ...clip.captions, style: "serif" }, recipe: { ...clip.recipe!, captions: { ...clip.recipe!.captions, off: false } } } as unknown as typeof look.clip;
+    expect(choiceOfClip(catalog, on, openings).capLook).toBe("serif");
+  });
+
   it("cannot tell a wide frame on a blurred background from a centred one (the clip file has one layout for both), and says centred", () => {
     const { clip } = previewClip(look, catalog, choiceWith({ frame: "wide", bg: "blur" }), openings);
     expect(choiceOfClip(catalog, clip, openings)).toMatchObject({ frame: "centered", bg: "blur" });

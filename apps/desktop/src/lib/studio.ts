@@ -220,7 +220,7 @@ export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, v
 
 // ------------------------------------------------------------------------------------------------------------------- the preview's clip
 
-type Recipe = { name: string; size?: string; pad?: string; frame?: string; bg?: Record<string, string>; captions?: { anim?: string; place?: string }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number }; follow?: { text?: string; seconds?: number }; logo?: { image: string } }; template?: Record<string, unknown>; emph?: string };
+type Recipe = { name: string; size?: string; pad?: string; frame?: string; bg?: Record<string, string>; captions?: { anim?: string; place?: string; off?: boolean }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number }; follow?: { text?: string; seconds?: number }; logo?: { image: string } }; template?: Record<string, unknown>; emph?: string };
 type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
 export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] } };
 
@@ -388,7 +388,9 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.size) checks.push(recipe?.size === mapping.size);
     if (mapping.pad) checks.push(recipe?.pad === mapping.pad);
     if (mapping.frame) checks.push(recipe?.frame === mapping.frame);
-    if (mapping.caption_style) checks.push(file.captions?.style === mapping.caption_style);
+    // No captions is a flag of the recipe (the clip file keeps the caption style it had); any look is not shown while it is on.
+    if (mapping.captions_off) checks.push(recipe?.captions?.off === true);
+    else if (mapping.caption_style) checks.push(file.captions?.style === mapping.caption_style && recipe?.captions?.off !== true);
     if (mapping.caption_anim) checks.push(recipe?.captions?.anim === mapping.caption_anim);
     if (mapping.caption_place) checks.push(recipe?.captions?.place === mapping.caption_place);
     if (mapping.title) checks.push(recipe?.title?.mode === mapping.title.mode);
