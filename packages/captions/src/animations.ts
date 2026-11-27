@@ -52,6 +52,9 @@ export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
 /** The lit word of a style that does not say how: in its keyword colour (or yellow), on dark ink when boxed. */
 export const HIGHLIGHT: Highlight = { colour: '#ffe23d', ink: '#0e0e12', box: null };
 
+/** How a caption style lights the spoken word: its own highlight, else the usual one in its keyword's colour. */
+export const litWord = (style: { highlight?: Highlight; keyword: { colour: string } | null }): Highlight => style.highlight ?? { ...HIGHLIGHT, colour: style.keyword?.colour ?? HIGHLIGHT.colour };
+
 /** The second line of a headline, unless the style says how. */
 export const SUB_LINE: SubLine = { size: 0.68, colour: null };
 

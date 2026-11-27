@@ -4,15 +4,14 @@
 
 import type { Canvas2D } from './canvas.ts';
 import { canvasOf, type ClipFile, type FollowBadge, type Rect } from './clipfile.ts';
+import { clamp, easeOutCubic } from './ease.ts';
+import { RED } from './template.ts';
 
 /** The size of the frame the moves are drawn on, in pixels (the usual 1080 x 1920 unless the caller says another). */
 export interface Frame {
   width: number;
   height: number;
 }
-
-/** The frame of a clip: 1080 wide, and 1920, 1080 or 1350 tall as its recipe's `size` (9:16, 1:1 or 4:5) says. */
-export const frameOf = (clip: ClipFile): Frame => canvasOf(clip);
 
 /** What the badge says, and how long it is on screen at the end of the clip (seconds), when the recipe does not say. */
 export const FOLLOW_TEXT = 'Follow for more';
@@ -21,7 +20,7 @@ export const FOLLOW_SECONDS = 2;
 /** The gap between the badge and what it rests on, as a share of the frame's width. */
 export const BADGE_GAP = 0.03;
 /** The badge: its colour, its text's size and the room round the text (shares of the frame's width), the gap round it, and how wide it may get. */
-const BADGE = { fill: '#d92626', ink: '#ffffff', size: 0.0426, padX: 0.05, padY: 0.02, gap: BADGE_GAP, widest: 0.84 };
+const BADGE = { fill: RED, ink: '#ffffff', size: 0.0426, padX: 0.05, padY: 0.02, gap: BADGE_GAP, widest: 0.84 };
 /** How long the badge takes to slide up (seconds), and how far under its place it starts (a share of its own height). */
 const SLIDE = 0.35;
 const FROM_BELOW = 0.6;
@@ -29,12 +28,10 @@ const FROM_BELOW = 0.6;
 /** The logo: the box it fits in (shares of the frame's width), how far it keeps from the top and the right edge, and how opaque it is. */
 const LOGO = { widest: 0.2, tallest: 0.1, margin: 0.05, opacity: 0.9 };
 
-const clamp = (x: number) => Math.min(1, Math.max(0, x));
-
 /** How far along a badge is `after` seconds since it appeared: how much of its slide is done (0 to 1, easing out) and its opacity. */
 export function badgeLook(after: number): { rise: number; opacity: number } {
   const done = clamp(after / SLIDE);
-  return { rise: 1 - (1 - done) ** 3, opacity: done };
+  return { rise: easeOutCubic(done), opacity: done };
 }
 
 /** The seconds the badge is on screen (at the end of the clip), as the recipe says or the usual. */

@@ -1,13 +1,13 @@
 // A clip's captions and hook title, ready to draw at any moment of the clip.
 
-import { animation, HIGHLIGHT, place as placeOf, PLACES, POP, SUB_LINE, type Place, type Plan } from './animations.ts';
+import { animation, HIGHLIGHT, litWord, place as placeOf, PLACES, POP, SUB_LINE, type Place, type Plan } from './animations.ts';
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
 import { canvasOf, CANVAS, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type StickerArt, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
 import { backdropBehind, contrast, guard, parseColour, READABLE } from './contrast.ts';
-import { BADGE_GAP, badgeBox, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, FOLLOW_TEXT, frameOf, type Frame } from './moves.ts';
+import { BADGE_GAP, badgeBox, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, FOLLOW_TEXT, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
 import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
 import { drawn, NEWS, pageOf, stickerRoom, type Page } from './template.ts';
@@ -183,7 +183,7 @@ interface Moves {
 
 function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place, moves: Moves, flat: Page | null): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
-  const light = style.highlight ?? { ...HIGHLIGHT, colour: style.keyword?.colour ?? HIGHLIGHT.colour };
+  const light = litWord(style);
   const wordPeak = moves.wordPop ? Math.max(...moves.wordPop.map(([, scale]) => scale)) : 1;
   return groups.map((group): Item => {
     const zone = captionZone(clip, group.part, where);
@@ -421,7 +421,7 @@ function onPage(own: CaptionStyle, page: Page, news: boolean): CaptionStyle {
   const colour = news ? NEWS.yellow : reads(own.colour) ? own.colour : page.ink;
   const keyword = own.keyword && { ...own.keyword, colour: news ? NEWS.yellow : reads(own.keyword.colour) ? own.keyword.colour : page.accent };
   // The word being said is lit in the style's highlight, or in its keyword colour, or in yellow.
-  const light = own.highlight ?? { ...HIGHLIGHT, colour: own.keyword?.colour ?? HIGHLIGHT.colour };
+  const light = litWord(own);
   const highlight = news
     ? light?.box
       ? { ...light, colour: NEWS.yellow }
@@ -471,14 +471,14 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
   const groups = clip.recipe?.captions?.off ? [] : groupWords(captionWords(clip), caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
 
   const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour) }));
-  const frame = options.frame ?? frameOf(clip);
-  const drawn = [
+  const frame = options.frame ?? canvasOf(clip);
+  const made = [
     ...templateItems(clip, parts, time.duration, fps),
     ...stickerItems(clip, time, snap, options.stickers, where),
     ...captionItems(clip, caption, groups, snap, marks, where, moves, flat),
     ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),
   ];
-  const items = [...drawn, ...moveItems(clip, style, time.duration, snap, where, frame, options.logo, drawn, flat !== null)];
+  const items = [...made, ...moveItems(clip, style, time.duration, snap, where, frame, options.logo, made, flat !== null)];
   const visible = (t: number) => items.filter((item) => item.shown.start - EPS <= t && t < item.shown.end - EPS);
 
   const scene: Scene = {

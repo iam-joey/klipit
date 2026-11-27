@@ -4,8 +4,8 @@
 export type { Canvas2D } from './canvas.ts';
 export { ANIMATIONS, PLACES } from './animations.ts';
 export type { Animation, Place, Plan } from './animations.ts';
-export { CANVAS, canvasOf, readClipFile } from './clipfile.ts';
-export type { ClipFile, ClipWord, EndCard, Effect, FollowBadge, Part, Recipe, RecipeCaptions, RecipeTemplate, RecipeTitle, Rect, Watermark, Zones } from './clipfile.ts';
+export { CANVAS, canvasOf, heightOf, readClipFile } from './clipfile.ts';
+export type { ClipFile, ClipWord, EndCard, Effect, FollowBadge, Part, Recipe, RecipeCaptions, RecipeTemplate, RecipeTitle, Rect, Shape, Watermark, Zones } from './clipfile.ts';
 export { FOLLOW_SECONDS, FOLLOW_TEXT } from './moves.ts';
 export type { Frame } from './moves.ts';
 export { stickerNames } from './effects.ts';
