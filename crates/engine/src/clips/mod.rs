@@ -40,7 +40,7 @@ use crate::problem::{Code, Problem};
 use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::{check, is_plain_name, POST_MOST};
 pub use edit::{Change, Session, Step};
-pub use extend::{around, Around, Extended, Near, LONGEST as EXTEND_LONGEST, MOST_PER_EDGE as EXTEND_MOST};
+pub use extend::{around, around_sentences, Around, Extended, Near, LONGEST as EXTEND_LONGEST, MOST_PER_EDGE as EXTEND_MOST};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
 pub use music::Music;
 pub use recipe::{CaptionMode, CaptionPlan, Ease, EndCard, Ending, Opening, OpeningKind, Position, Recipe, Side, Title};

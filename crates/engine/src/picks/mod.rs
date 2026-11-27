@@ -13,6 +13,7 @@ mod checks;
 mod cold_open;
 mod curve;
 mod endings;
+mod finish;
 mod prompts;
 mod replay;
 mod run;

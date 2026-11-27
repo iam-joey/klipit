@@ -4,12 +4,16 @@
 //! ends after the checks (or why it was thrown out), so that two versions of the checks can be set side by side. A last line of each
 //! video (`"best"`) lists the clips that would be chosen from the model's answers (each window's own scores, no ranking request).
 //!
+//! With `CLIPKIT_REPLAY_ENDINGS=1` the model is asked (one request, as a run does) whether each clip ends where its thought is finished, and
+//! a line (`"endings"`) says what became of each clip. This is the only part that is not free.
+//!
 //! The video's chapters are read from its `video.json`. `CLIPKIT_REPLAY_INFO=<folder>` reads them from `<folder>/<video id>.json`
 //! (what `yt-dlp -J` printed) instead, for a video that was made from a file; `CLIPKIT_REPLAY_NO_CHAPTERS=1` reads none.
 
 #[cfg(test)]
 mod tests {
     use super::super::checks::{best_first, merge_overlaps, rank, refine_with, shorts_that_land, Dropped};
+    use super::super::finish::{self, Check};
     use super::super::{settings, windows, Candidate, Chapters, Settled};
     use crate::speech::Transcript;
     use serde_json::{json, Value};
@@ -94,6 +98,25 @@ mod tests {
                 .collect();
             writeln!(out, "{}", json!({"video": video, "short_rule": {"candidates": before, "grown": grown, "dropped": dropped.unfinished_short}, "kept": kept})).unwrap();
             let drafts = merge_overlaps(all, sentences, &weights, &mut dropped);
+            if std::env::var_os("CLIPKIT_REPLAY_ENDINGS").is_some() {
+                let rules = opening.as_ref().expect("opening rules");
+                let check = Check { sentences, talkers: &talkers, rules, chapters: &chapters, settled: &settled, language: &transcript.language };
+                let asked = check.asked(&drafts, |draft| draft.total(&weights));
+                let chosen: Vec<&super::super::checks::Draft> = asked.iter().map(|at| &drafts[*at]).collect();
+                let reply = crate::model::ask_json(crate::model::default_provider().unwrap().as_ref(), &check.prompt(&chosen), &finish::schema(chosen.len()), &Default::default()).unwrap();
+                let verdicts = finish::verdicts(&reply, chosen.len());
+                let mut thrown = Dropped::default();
+                let after = check.apply(drafts.clone(), &asked, &verdicts, &mut thrown);
+                let lines: Vec<Value> = drafts
+                    .iter()
+                    .map(|before| {
+                        let now = after.iter().find(|draft| draft.first == before.first && draft.title == before.title);
+                        let said = asked.iter().position(|at| drafts[*at].first == before.first && drafts[*at].title == before.title).and_then(|slot| verdicts[slot].clone());
+                        json!({"first": before.first, "last": before.last, "seconds": before.end(sentences) - before.start(sentences), "last_after": now.map(|draft| draft.last), "seconds_after": now.map(|draft| draft.end(sentences) - draft.start(sentences)), "verdict": said.map(|v| json!({"finished": v.finished, "end": v.end, "there": v.there, "reason": v.reason})), "title": before.title, "note": before.note})
+                    })
+                    .collect();
+                writeln!(out, "{}", json!({"video": video, "endings": lines})).unwrap();
+            }
             let (picks, chosen) = best_first(rank(drafts, sentences, &weights), &settled);
             let best: Vec<Value> = picks
                 .iter()

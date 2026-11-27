@@ -38,6 +38,12 @@ impl Chapters {
         self.at(sentence.start).map(|at| at + 1)
     }
 
+    /// The line that marks where chapter `number` begins in a transcript shown to the model; `None` when there is no such chapter.
+    pub fn heading(&self, number: Option<usize>) -> Option<String> {
+        let number = number?;
+        self.title(number).map(|title| format!("== Chapter {number}: {title} ==\n"))
+    }
+
     pub fn title(&self, number: usize) -> Option<&str> {
         self.list.get(number.checked_sub(1)?).map(|chapter| chapter.title.trim())
     }

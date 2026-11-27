@@ -229,9 +229,7 @@ fn lines_with_chapters(transcript: &Transcript, marked: &[Moment], window: &Wind
     for number in window.numbers.clone() {
         let now = chapters.of_sentence(&transcript.sentences[number - 1]);
         if now != in_chapter {
-            if let Some(title) = now.and_then(|chapter| chapters.title(chapter).map(|title| (chapter, title))) {
-                text.push_str(&format!("== Chapter {}: {} ==\n", title.0, title.1));
-            }
+            text.extend(chapters.heading(now));
             in_chapter = now;
         }
         text.push_str(&moments::line_for_model(transcript, marked, number));

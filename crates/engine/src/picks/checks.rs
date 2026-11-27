@@ -32,6 +32,9 @@ pub struct Dropped {
     /// A clip of under 25 seconds that does not end on its punch, and that no longer clip could be made of.
     #[serde(default)]
     pub unfinished_short: usize,
+    /// A model found that the thought is not finished where the clip ends, and no end that is allowed finishes it.
+    #[serde(default)]
+    pub unfinished_end: usize,
 }
 
 impl Dropped {
@@ -44,6 +47,7 @@ impl Dropped {
             + self.cold_open
             + self.ending
             + self.unfinished_short
+            + self.unfinished_end
     }
 }
 
@@ -326,7 +330,7 @@ pub const ASKED_NOTE: &str =
 
 /// Whether the transcript has its punctuation: most sentences end on a full stop, a question mark or an exclamation mark.
 /// A transcript without it (some captions) says nothing about where a thought ends.
-fn punctuated(sentences: &[Sentence]) -> bool {
+pub(super) fn punctuated(sentences: &[Sentence]) -> bool {
     let ended = sentences
         .iter()
         .filter(|sentence| {
@@ -475,7 +479,7 @@ const SETUP_WORDS: (usize, usize) = (4, 25);
 const SETUP_SECONDS: f64 = 12.0;
 /// The most silence between a question and its answer for the two to be one exchange, and between a clip's end
 /// and the sentence that completes it.
-const NEAR: f64 = 4.0;
+pub(super) const NEAR: f64 = 4.0;
 /// The length, in seconds, that a clip is kept within when its end is moved, as long as the end can be mended that way.
 const PREFERRED_LONGEST: f64 = 45.0;
 /// How many sentences a start is moved back, an end moved either way, or a start moved later to leave a lead-in behind.
@@ -655,7 +659,7 @@ fn own_question_answered(sentences: &[Sentence], talkers: &[Option<u32>], first:
 
 /// How badly a clip that ends on a sentence is unfinished, and so what is done when no finished end is near.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     /// It ends on a question, a reply or a half sentence: it is marked and scored down.
     Text,
     /// It ends on a line of the host (to the guest, or cutting in): it goes back before it, and stays when there is no sentence to go back to.
@@ -667,7 +671,7 @@ enum Kind {
 }
 
 /// What is wrong with ending a clip on sentence `number`, if anything: the sentence itself, or what is said right after it.
-fn end_fault(
+pub(super) fn end_fault(
     rules: &Opening,
     sentences: &[Sentence],
     (talkers, first): (&[Option<u32>], usize),
@@ -847,7 +851,7 @@ fn better_end(
     }
 }
 
-fn plural(count: usize) -> &'static str {
+pub(super) fn plural(count: usize) -> &'static str {
     if count == 1 {
         ""
     } else {
@@ -1202,13 +1206,13 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
 }
 
 /// Whether sentence `number` is said by the voice that talks most of the clip that starts on sentence `first` (true when the voices are not known).
-fn same_voice(sentences: &[Sentence], talkers: &[Option<u32>], first: usize, number: usize) -> bool {
+pub(super) fn same_voice(sentences: &[Sentence], talkers: &[Option<u32>], first: usize, number: usize) -> bool {
     voices_before(sentences, talkers, first, number).is_none_or(|(main, _)| talkers[number - 1].is_none_or(|who| who == main))
 }
 
 /// Whether the thought is over after sentence `number`, not merely paused: the speaker stops for a moment, the next sentence is a question
 /// or said by someone else, or the chapter ends there. A clip is grown only to such an end.
-fn thought_ends_after(sentences: &[Sentence], talkers: &[Option<u32>], number: usize, chapter_end: usize) -> bool {
+pub(super) fn thought_ends_after(sentences: &[Sentence], talkers: &[Option<u32>], number: usize, chapter_end: usize) -> bool {
     let Some(next) = sentences.get(number) else { return true };
     number >= chapter_end
         || next.start - sentences[number - 1].end >= THOUGHT_PAUSE
@@ -1616,7 +1620,8 @@ mod tests {
                 overlap: 0,
                 cold_open: 0,
                 ending: 0,
-                unfinished_short: 0
+                unfinished_short: 0,
+                unfinished_end: 0
             }
         );
     }
