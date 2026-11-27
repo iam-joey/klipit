@@ -12,7 +12,7 @@
 //!   default for new videos (`my-style.json` in the Clipkit home folder).
 //!
 //! The studio screen draws its preview in the window from the clip itself; [`look_for_video`] gives it the clip, where its picture is and how
-//! each layout of the list places it (`look.rs`). The clip file is not written.
+//! each layout of the list places it (`look.rs`). The clip file is not written. A picture the window cannot play gets a small copy (`copy.rs`).
 //!
 //! A person who never opens the studio has no choice anywhere, and everything is as it was.
 //!
@@ -20,6 +20,7 @@
 
 mod catalog;
 mod choice;
+pub mod copy;
 mod look;
 
 use std::collections::BTreeMap;
@@ -32,7 +33,7 @@ pub use catalog::{
     Section, Status, Style,
 };
 pub use choice::{Built, StyleChoice};
-pub use look::{look_for_video, Look, Picture, Planned};
+pub use look::{look_for_video, preview_copy_for_video, Look, Picture, Planned};
 
 use crate::clips::{self, ClipFile, Opening};
 use crate::paths;

@@ -325,6 +325,7 @@ pub fn drop_clips_except(folder: &Path, keep: &[String]) -> Vec<String> {
                 .join(format!("{id}.json")),
         );
         let _ = std::fs::remove_dir_all(folder.join(crate::preview::DRAFTS_FOLDER).join(id));
+        let _ = std::fs::remove_dir_all(folder.join(crate::studio::copy::FOLDER).join(id));
         let _ = std::fs::remove_file(
             folder
                 .join(results::POSTERS_FOLDER)

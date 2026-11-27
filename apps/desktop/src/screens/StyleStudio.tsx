@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
-import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StyleCatalog, StyleChoice } from "../bridge/types";
+import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleCatalog, StyleChoice } from "../bridge/types";
 import { useBridge } from "../context";
 import { toProblem } from "../lib/problem";
 import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, forEngine, frameHeightOf, inputsFor, kindIsOpen, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, withStarts, type Opening, type TypedInput } from "../lib/studio";
@@ -52,6 +52,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const [catalog, setCatalog] = useState<StyleCatalog | null>(null);
   const [clip, setClip] = useState(clipId);
   const [look, setLook] = useState<StudioLook | null>(null);
+  /** The small copy of the picture that the window can play, for a video it cannot play as it is: `"making"` until it is there, `"failed"` when it cannot be made. */
+  const [copy, setCopy] = useState<StudioPicture | "making" | "failed" | null>(null);
   const [choice, setChoice] = useState<StyleChoice | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [lookProblem, setLookProblem] = useState<Problem | null>(null);
@@ -92,6 +94,21 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     };
   }, [bridge, catalog, videoKey, clip]);
 
+  // A picture the window cannot play (AV1, a video file outside Clipkit's folder) is played from a small copy, made the first time.
+  useEffect(() => {
+    setCopy(null);
+    if (!look?.picture || look.picture.playable) return;
+    let current = true;
+    setCopy("making");
+    bridge.studioPreviewCopy(videoKey, clip).then(
+      (made) => current && setCopy(made),
+      () => current && setCopy("failed"),
+    );
+    return () => {
+      current = false;
+    };
+  }, [bridge, look, videoKey, clip]);
+
   useEffect(() => {
     const element = root.current;
     if (!element) return;
@@ -106,7 +123,9 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const made = useMemo(() => (look && catalog && choice ? previewClip(look, catalog, choice, OPENINGS) : null), [look, catalog, choice]);
   const styles = useMemo(() => (catalog ? stylesOfKind(catalog, kind) : null), [catalog]);
   const current = catalog && choice && styles ? styleOfChoice(catalog, choice, styles.styles) : null;
-    const videoUrl = look?.picture ? bridge.assetUrl(look.picture.file) : null;
+  const picture = look?.picture?.playable ? look.picture : typeof copy === "object" ? copy : null;
+  const videoUrl = picture ? bridge.assetUrl(picture.file) : null;
+  const shownLook = useMemo(() => (look ? { ...look, picture } : null), [look, picture]);
   const wanted = catalog && choice ? backgroundOf(catalog, choice) : null;
   const behind = wanted?.kind === "image" ? (shown[wanted.file] ? { kind: "image" as const, file: shown[wanted.file]! } : null) : wanted;
   const unplanned = made?.layout ? look?.unplanned[made.layout] : null;
@@ -212,7 +231,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                 ))}
               </select>
             </label>
-            <StudioPreview ref={preview} look={look} clip={made.clip} videoUrl={videoUrl} frameHeight={frameHeightOf(choice)} behind={behind} logoUrl={choice.logo ? shown[choice.logo] || null : null} />
+            <StudioPreview ref={preview} look={shownLook ?? look} clip={made.clip} videoUrl={videoUrl} preparing={copy === "making"} frameHeight={frameHeightOf(choice)} behind={behind} logoUrl={choice.logo ? shown[choice.logo] || null : null} />
             <p className="studio-summary muted small">{summaryOf(catalog, choice, ["frame", "capLook", "capAnim", "template", "music"])}</p>
             {unplanned ? <p className="small" style={{ color: "var(--warn)" }}>{unplanned}</p> : null}
           </aside>

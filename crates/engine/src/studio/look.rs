@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::catalog::catalog;
+use super::copy;
 use crate::clips::{self, ClipFile, Framing, Pad, Part, Recipe, Shape, Zoom};
 use crate::export::batch::reach;
 use crate::export::Size;
@@ -28,6 +29,9 @@ pub struct Picture {
     pub file: PathBuf,
     /// The moment of the whole video that plays at this file's time zero: a clip's times are seconds of the whole video.
     pub source_start: f64,
+    /// Whether the window can play `file` as it is. When not (AV1, a file outside the videos folder...), `preview_copy_for_video` makes a small
+    /// copy it can play.
+    pub playable: bool,
 }
 
 /// How one layout places the clip: what the finished clip file would hold after the clip is made again with it.
@@ -52,7 +56,7 @@ pub struct Look {
     /// The layouts that could not be planned for this clip, with the reason in words for the person.
     pub unplanned: BTreeMap<String, String>,
     /// The same plans for each shape and padding of the frame the person can pick, by `"{size}|{pad}"` (`9:16`, `1:1` or `4:5`, and `none`, `padded` or
-    /// `rounded`), except the usual `9:16|none` that `plans` holds. They hold only what the window draws the frame from: each part's start, layout,
+    /// `rounded`), except the usual `9:16|none` that `plans` holds. They hold only what the window draws the frame from: each part's start, layout, faces,
     /// speaker and crops, the zooms, and each layout's placements, zones, corners and rings (`layout_settings`).
     pub shaped: BTreeMap<String, BTreeMap<String, Planned>>,
 }
@@ -127,7 +131,7 @@ fn lean(plan: crate::layouts::plan::Plan) -> Planned {
         parts: plan
             .parts
             .into_iter()
-            .map(|part| Part { faces: Vec::new(), backdrop: None, burned: Vec::new(), ..part })
+            .map(|part| Part { backdrop: None, burned: Vec::new(), ..part })
             .collect(),
         zooms: plan.zooms,
         layout_settings: plan.layout_settings,
@@ -142,6 +146,7 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
         match part_for(folder, manifest, from, to, Size::default().width()) {
             Ok(found) => (
                 Some(Picture {
+                    playable: copy::plays_as_it_is(&paths::videos_dir(), &found.file),
                     file: found.file,
                     source_start: found.source_start,
                 }),
@@ -217,6 +222,22 @@ pub fn look_for_video(key: &str, clip: &str, kind: &str) -> Result<Look> {
         .into());
     };
     Ok(look(&folder, &manifest, clips::load(file)?, kind))
+}
+
+/// The small copy of a clip's picture that the window can play, made now if it is not there (a few seconds): for a clip whose picture `look` says is not
+/// `playable`.
+pub fn preview_copy_for_video(key: &str, clip: &str) -> Result<Picture> {
+    let folder = crate::results::folder_of(key);
+    let manifest = intake::open(&folder)?;
+    let files = select_clips(clip_files(&folder)?, Some(clip))?;
+    let [file] = files.as_slice() else {
+        return Err(Problem::new(crate::problem::Code::BadInput, "That is more than one clip: say which with more of its name.").into());
+    };
+    let clip = clips::load(file)?;
+    let span = reach(&clip, manifest.info.duration);
+    let found = part_for(&folder, &manifest, span.0, span.1, Size::default().width())?;
+    let original = Picture { file: found.file, source_start: found.source_start, playable: false };
+    copy::preview_copy(&folder, &clip.id, &original, span)
 }
 
 #[cfg(test)]

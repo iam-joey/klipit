@@ -6,7 +6,7 @@ import { toProblem } from "../lib/problem";
 import { mockStudioLook } from "./mockStudioLook";
 import type { Bridge, StudioLook, StyleCatalog, StyleChoice, StyleGroupId } from "./types";
 
-type Methods = Pick<Bridge, "styleCatalog" | "checkStyle" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook">;
+type Methods = Pick<Bridge, "styleCatalog" | "checkStyle" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook" | "studioPreviewCopy">;
 
 /** The list as the engine serves it: a ready-made style is ready when every option in it is. */
 export function studioCatalog(): StyleCatalog {
@@ -52,6 +52,11 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
       return restyle(key, { studio: choice });
     },
     studioLook: async (_key, clip) => (lookFile ? ((await (await fetch(lookFile)).json()) as StudioLook) : mockStudioLook(clip, "Why tiny changes transform how you speak")),
+    studioPreviewCopy: async (_key, clip) => {
+      const look = lookFile ? ((await (await fetch(lookFile)).json()) as StudioLook) : mockStudioLook(clip, "Why tiny changes transform how you speak");
+      if (!look.picture) throw toProblem({ code: "bad_file", message: "This video's picture is not on this Mac right now.", fix: null, subject: null, detail: null });
+      return { ...look.picture, playable: true };
+    },
     myStyle: async () => saved,
     async saveMyStyle(choice) {
       check(choice);

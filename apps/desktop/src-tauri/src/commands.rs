@@ -314,6 +314,13 @@ pub async fn studio_look(key: String, clip: String) -> Reply<studio::Look> {
     blocking(move || studio::look_for_video(&key, &clip, "podcast").map_err(problem)).await
 }
 
+/// A small copy of a clip's picture that the window can play, made now when it is not there (a few seconds): for a clip whose `studio_look` picture is not
+/// `playable` (AV1, a video file outside Clipkit's folder). Returns the same kind of picture, with the copy's file.
+#[tauri::command]
+pub async fn studio_preview_copy(key: String, clip: String) -> Reply<studio::Picture> {
+    blocking(move || studio::preview_copy_for_video(&key, &clip).map_err(problem)).await
+}
+
 /// Lets the window show a picture the person chose (a logo or a background for the Style Studio preview): only a picture file, only that file.
 #[tauri::command]
 pub fn allow_picture(app: AppHandle, path: PathBuf) -> Reply<()> {

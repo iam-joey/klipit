@@ -826,6 +826,8 @@ export interface StudioPart {
   speaker?: string | null;
   crop?: Record<string, StudioRect>;
   backdrop?: { from: number; step: number; slices: string[] };
+  /** Where the faces of the people in the part land on the frame (hair to chin). */
+  faces?: StudioRect[];
 }
 
 /** How one layout places a clip: what the clip file holds once the clip is made again with it. */
@@ -841,10 +843,17 @@ export interface StudioPlan {
  * package reads: packages/captions/src/clipfile.ts), where its picture is, and how every layout of the list places it. Written by the engine
  * (`crates/engine/src/studio/look.rs`); nothing is written to the clip.
  */
+/** The video a clip is drawn from. `playable`: the window can play `file` as it is; when not (AV1, a file outside Clipkit's folder), `studioPreviewCopy` makes a small copy it can. */
+export interface StudioPicture {
+  file: string;
+  source_start: number;
+  playable: boolean;
+}
+
 export interface StudioLook {
   clip: Record<string, unknown> & { id: string; kept: { start: number; end: number }[]; parts: StudioPart[]; video: { width: number; height: number } };
   /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
-  picture: { file: string; source_start: number } | null;
+  picture: StudioPicture | null;
   picture_missing: string | null;
   /** By layout name, and `frame:split`, `frame:pip`, `frame:trio` for the frames that show several people (the usual frame where the shot has not). */
   plans: Record<string, StudioPlan>;
@@ -1027,6 +1036,8 @@ export interface Bridge {
   clearMyStyle(): Promise<void>;
   /** A clip as the Style Studio screen draws it (see `StudioLook`). Takes a moment: it reads the clip's saved scan and cuts no picture. */
   studioLook(key: string, clip: string): Promise<StudioLook>;
+  /** A small copy of the clip's picture that the window can play, for a picture that is not `playable` (a few seconds the first time; kept after). */
+  studioPreviewCopy(key: string, clip: string): Promise<StudioPicture>;
   /** Makes the next batch of lower-scored clips. */
   showMore(key: string): Promise<JobView>;
   /** Confirms or moves the facecam box (pixels of the video), or null for "use the full frame on blur". Re-renders. */
