@@ -1,14 +1,22 @@
 //! Staging: pieces of the picture put on a frame that has something behind them, some with rounded corners, some in a ring.
 //!
 //! The export's layouts say where each piece goes. When the frame is plain black and the pieces are plain rectangles, `plan` places them
-//! with `scale` and `pad`, as it always did. Anything else comes here: a background of a colour, a gradient, the person's own picture or a
-//! blurred copy of the video; a picture with rounded corners (a card); a round window with a ring round it. One function takes a list of
-//! pieces, each a part of the source, a rectangle on the frame and how round its corners are, and makes the filters that put them on the
-//! background, so that a card for a post or a news banner later is only another list of pieces.
+//! with `scale` and `pad`. Anything else comes here: a background of a colour, a gradient, the person's own picture or a blurred copy of the
+//! video; a picture with rounded corners; a round window with a ring round it. One function takes a list of pieces, each a part of the source, a
+//! rectangle on the frame and how round its corners are, and makes the filters that put them on the background. The blurred background is made
+//! by [`blurred`], which the layout that blurs the picture uses too.
 
 use std::path::Path;
 
 use crate::clips::Background;
+
+/// How a blurred background is made (the export settings' `blur`), and where the black under the picture starts, where the captions sit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Blur {
+    pub shrink: u32,
+    pub radius: u32,
+    pub plain_from: u32,
+}
 
 /// One piece of the picture: where it comes from, where it goes on the frame (its pixels), how round its corners are and the ring round it.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,29 +31,14 @@ pub struct Piece {
     pub ring: u32,
 }
 
-/// What is behind the pieces.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Behind {
-    Black,
-    Colour(String),
-    Gradient(String, String),
-    /// The person's own picture, scaled to cover the frame.
-    Image(String),
-    /// A blurred copy of the video, as the settings blur it (`shrink` and `radius`); black from `plain_from` down, where the captions sit.
-    Blur { shrink: u32, radius: u32, plain_from: u32 },
-}
-
-impl Behind {
-    /// What a clip's `recipe.bg` says; `None` when the layout's own is to be used.
-    pub fn of(background: Option<&Background>, shrink: u32, radius: u32, plain_from: u32) -> Option<Self> {
-        Some(match background? {
-            Background::Black => Behind::Black,
-            Background::Blur => Behind::Blur { shrink, radius, plain_from },
-            Background::Colour { colour } => Behind::Colour(colour.clone()),
-            Background::Gradient { from, to } => Behind::Gradient(from.clone(), to.clone()),
-            Background::Image { file } => Behind::Image(file.clone()),
-        })
-    }
+/// The filters that make a blurred background out of a copy of the whole picture, from the picture to the frame: the middle of the picture in
+/// the shape of the frame (`crop` is that shape as width and twice its height), made `shrunk` small, blurred, made `to` the frame's size again, and black
+/// under the picture from `plain_from` down. The caller labels the ends.
+pub fn blurred(crop: (u32, u32), shrunk: (u32, u32), radius: u32, to: (u32, u32), plain_from: u32) -> String {
+    format!(
+        "crop='min(iw,trunc(ih*{}/{})*2)':ih,scale={}:{}:flags=bilinear,boxblur={radius}:1,scale={}:{}:flags=bicubic,drawbox=x=0:y={plain_from}:w=iw:h=ih-{plain_from}:color=black:t=fill",
+        crop.0, crop.1, shrunk.0, shrunk.1, to.0, to.1
+    )
 }
 
 /// The frame the pieces go on and the clock it runs on.
@@ -105,13 +98,13 @@ fn mask(label: &str, (w, h): (u32, u32), radius: u32, frame: &Frame) -> String {
 }
 
 /// The background, from nothing to `[{out}]`. `source` is the label of a copy of the whole picture for a blurred background.
-fn background(out: &str, behind: &Behind, source: Option<&str>, frame: &Frame) -> Vec<String> {
+fn background(out: &str, behind: &Background, blur: &Blur, source: Option<&str>, frame: &Frame) -> Vec<String> {
     let (w, h) = (frame.width, frame.height);
     let end = format!("trim=end_frame={},setpts=PTS-STARTPTS,format=yuv420p,setsar=1", frame.frames.max(1));
     match behind {
-        Behind::Black => vec![format!("color=c=black:s={w}x{h}:r={},{end}[{out}]", frame.fps_text)],
-        Behind::Colour(text) => vec![format!("color=c={}:s={w}x{h}:r={},{end}[{out}]", colour(text), frame.fps_text)],
-        Behind::Gradient(from, to) => {
+        Background::Black => vec![format!("color=c=black:s={w}x{h}:r={},{end}[{out}]", frame.fps_text)],
+        Background::Colour { colour: text } => vec![format!("color=c={}:s={w}x{h}:r={},{end}[{out}]", colour(text), frame.fps_text)],
+        Background::Gradient { from, to } => {
             // From the top left to the bottom right: the colour at each pixel is the share of the way along that line, worked out for one
             // frame and repeated.
             let ((r0, g0, b0), (r1, g1, b1)) = (rgb(from), rgb(to));
@@ -125,29 +118,26 @@ fn background(out: &str, behind: &Behind, source: Option<&str>, frame: &Frame) -
                 frame.fps_text
             )]
         }
-        Behind::Image(file) => vec![format!(
-            "movie=filename={},loop=loop=-1:size=1,setpts=N/({fps})/TB,scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={fps},{end}[{out}]",
+        // The picture is scaled and cropped once, before it is repeated: a large photo is not scaled again for every frame.
+        Background::Image { file } => vec![format!(
+            "movie=filename={},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},loop=loop=-1:size=1,setpts=N/({fps})/TB,fps={fps},{end}[{out}]",
             filter_path(file),
             fps = frame.fps_text
         )],
-        Behind::Blur { shrink, radius, plain_from } => {
+        Background::Blur => {
             let Some(source) = source else {
-                return background(out, &Behind::Black, None, frame);
+                return background(out, &Background::Black, blur, None, frame);
             };
-            // The picture's middle in the shape of the frame, made small, blurred and made big again; black under the picture, where the captions are.
-            let (num, den) = (w, h * 2);
-            vec![format!(
-                "[{source}]crop='min(iw,trunc(ih*{num}/{den})*2)':ih,scale={}:{}:flags=bilinear,boxblur={radius}:1,scale={w}:{h}:flags=bicubic,drawbox=x=0:y={plain_from}:w=iw:h=ih-{plain_from}:color=black:t=fill,setsar=1[{out}]",
-                (w / (*shrink).max(1)).max(2),
-                (h / (*shrink).max(1)).max(2)
-            )]
+            let shrink = blur.shrink.max(1);
+            vec![format!("[{source}]{},setsar=1[{out}]", blurred((w, h * 2), ((w / shrink).max(2), (h / shrink).max(2)), blur.radius, (w, h), blur.plain_from))]
         }
     }
 }
 
-/// The filters that put `pieces` on `behind`, from the label `[{input}]` (the stretch's picture) to `[{output}]`. `n` makes the labels its own.
-pub fn compose(n: usize, input: &str, output: &str, pieces: &[Piece], behind: &Behind, frame: &Frame) -> Vec<String> {
-    let blurs = matches!(behind, Behind::Blur { .. });
+/// The filters that put `pieces` on `behind` (`blur` says how a blurred one is made), from the label `[{input}]` (the stretch's picture) to
+/// `[{output}]`. `n` makes the labels its own.
+pub fn compose(n: usize, input: &str, output: &str, pieces: &[Piece], behind: &Background, blur: &Blur, frame: &Frame) -> Vec<String> {
+    let blurs = matches!(behind, Background::Blur);
     let copies = pieces.len() + usize::from(blurs);
     let mut graph = Vec::new();
     let labels: Vec<String> = (0..copies).map(|k| format!("i{n}_{k}")).collect();
@@ -156,7 +146,7 @@ pub fn compose(n: usize, input: &str, output: &str, pieces: &[Piece], behind: &B
         labels.iter().map(|label| format!("[{label}]")).collect::<String>()
     ));
     let canvas = format!("bg{n}");
-    graph.extend(background(&canvas, behind, blurs.then(|| labels[pieces.len()].as_str()), frame));
+    graph.extend(background(&canvas, behind, blur, blurs.then(|| labels[pieces.len()].as_str()), frame));
     let mut under = canvas;
     for (k, piece) in pieces.iter().enumerate() {
         let (x, y, w, h) = piece.at;
@@ -204,6 +194,8 @@ pub fn readable(file: &str) -> bool {
 mod tests {
     use super::*;
 
+    const BLUR: Blur = Blur { shrink: 10, radius: 3, plain_from: 1340 };
+
     fn frame() -> Frame<'static> {
         Frame { width: 1080, height: 1350, fps_text: "25", frames: 50, resize: "bicubic" }
     }
@@ -222,9 +214,9 @@ mod tests {
     #[test]
     fn a_square_piece_goes_on_a_colour_and_a_rounded_one_is_cut_by_a_mask_worked_out_once() {
         let piece = |radius| Piece { crop: "crop=100:50:0:0".into(), at: (54, 200, 972, 546), radius, ring: 0 };
-        let square = compose(0, "t0", "s0", &[piece(0)], &Behind::Colour("#1f3a5f".into()), &frame()).join(";");
+        let square = compose(0, "t0", "s0", &[piece(0)], &Background::Colour { colour: "#1f3a5f".into() }, &BLUR, &frame()).join(";");
         assert!(square.contains("color=c=0x1f3a5f:s=1080x1350:r=25") && square.contains("overlay=54:200") && !square.contains("geq"), "{square}");
-        let round = compose(0, "t0", "s0", &[piece(48)], &Behind::Black, &frame()).join(";");
+        let round = compose(0, "t0", "s0", &[piece(48)], &Background::Black, &BLUR, &frame()).join(";");
         assert!(round.contains("geq=lum=") && round.contains("loop=loop=-1:size=1") && round.contains("alphamerge"), "{round}");
         assert!(round.ends_with("[s0]") || round.contains("[s0]"), "{round}");
     }
@@ -232,17 +224,29 @@ mod tests {
     #[test]
     fn a_window_has_a_ring_under_it_and_a_blurred_background_is_made_from_a_copy_of_the_picture() {
         let window = Piece { crop: "crop=300:300:0:0".into(), at: (680, 1000, 340, 340), radius: 170, ring: 8 };
-        let graph = compose(1, "t1", "s1", &[window], &Behind::Blur { shrink: 10, radius: 3, plain_from: 1340 }, &frame()).join(";");
+        let graph = compose(1, "t1", "s1", &[window], &Background::Blur, &BLUR, &frame()).join(";");
         assert!(graph.contains("split=2") && graph.contains("boxblur=3:1") && graph.contains("overlay=672:992"), "{graph}");
         assert!(graph.contains("color=c=white:s=356x356"), "{graph}");
     }
 
     #[test]
+    fn a_blurred_background_is_made_the_way_it_always_was() {
+        let piece = Piece { crop: "crop=1:1:0:0".into(), at: (0, 0, 10, 10), radius: 0, ring: 0 };
+        let graph = compose(0, "t0", "s0", &[piece], &Background::Blur, &BLUR, &frame());
+        assert_eq!(
+            graph[1],
+            "[i0_1]crop='min(iw,trunc(ih*1080/2700)*2)':ih,scale=108:135:flags=bilinear,boxblur=3:1,scale=1080:1350:flags=bicubic,drawbox=x=0:y=1340:w=iw:h=ih-1340:color=black:t=fill,setsar=1[bg0]"
+        );
+    }
+
+    #[test]
     fn a_gradient_and_a_picture_of_the_persons_own_are_backgrounds_too() {
         let piece = Piece { crop: "crop=1:1:0:0".into(), at: (0, 0, 10, 10), radius: 0, ring: 0 };
-        let gradient = compose(0, "t0", "s0", &[piece.clone()], &Behind::Gradient("#2b1055".into(), "#7597de".into()), &frame()).join(";");
+        let gradient = compose(0, "t0", "s0", &[piece.clone()], &Background::Gradient { from: "#2b1055".into(), to: "#7597de".into() }, &BLUR, &frame()).join(";");
         assert!(gradient.contains("geq=r='43+(117-43)*(X*1080+Y*1350)/(1080*1080+1350*1350)'"), "{gradient}");
-        let image = compose(0, "t0", "s0", &[piece], &Behind::Image("/my pics/a.jpg".into()), &frame()).join(";");
+        let image = compose(0, "t0", "s0", &[piece], &Background::Image { file: "/my pics/a.jpg".into() }, &BLUR, &frame()).join(";");
         assert!(image.contains("movie=filename=/my\\\\ pics/a.jpg") && image.contains("force_original_aspect_ratio=increase,crop=1080:1350"), "{image}");
+        // Scaled and cropped once, then repeated; not scaled again for every frame.
+        assert!(image.find("crop=1080:1350").unwrap() < image.find("loop=loop=-1").unwrap(), "{image}");
     }
 }

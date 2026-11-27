@@ -17,9 +17,9 @@ use super::reveal;
 use super::settings::Settings;
 use super::size::Size;
 use super::source::{frame_spans, total_frames, Colour, FrameSpan, Picture};
-use super::stage::{self, Behind, Piece};
+use super::stage::{self, Blur, Piece};
 use super::Mode;
-use crate::clips::{ClipFile, Opening, OpeningKind, Part, Rect, Zoom};
+use crate::clips::{Background, ClipFile, Opening, OpeningKind, Part, Rect, Zoom};
 use crate::intake::media::guard_inputs;
 use crate::layouts::kinds::speaker_focus::zoomed;
 use crate::layouts::slot::Area;
@@ -483,16 +483,11 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             let blur = &settings.blur;
             graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
             // The crop is the frame's own shape: for 9:16 that is `9/32`, for 1:1 `1/2` and for 4:5 `2/5` of the picture's height, twice.
-            let (shape_width, shape_height) = (WIDTH, clip.shape().height());
+            let shape_height = clip.shape().height();
+            let shrink = blur.shrink.max(1);
             graph.push(format!(
-                "[a{n}]crop='min(iw,trunc(ih*{shape_width}/{})*2)':ih,scale={}:{}:flags=bilinear,boxblur={}:1,scale={}:{}:flags=bicubic{}[bg{n}]",
-                shape_height * 2,
-                WIDTH / blur.shrink.max(1),
-                shape_height / blur.shrink.max(1),
-                blur.radius,
-                size.width(),
-                frame_height,
-                plain_below(y + h)
+                "[a{n}]{}[bg{n}]",
+                stage::blurred((WIDTH, shape_height * 2), (WIDTH / shrink, shape_height / shrink), blur.radius, (size.width(), frame_height), y + h)
             ));
             graph.push(format!(
                 "[b{n}]{},scale={w}:{h}:flags={resize}[fg{n}]",
@@ -579,15 +574,9 @@ fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings
         });
     }
     let lowest = pieces.iter().map(|piece| piece.at.1 + piece.at.3).max().unwrap_or(0);
-    let blur = &settings.blur;
-    let blurred = || Behind::Blur {
-        shrink: blur.shrink,
-        radius: blur.radius,
-        plain_from: lowest,
-    };
-    let behind = stage::Behind::of(clip.recipe.as_ref().and_then(|recipe| recipe.bg.as_ref()), blur.shrink, blur.radius, lowest)
-        .unwrap_or_else(|| if layout == FULL_FRAME_ON_BLUR { blurred() } else { Behind::Black });
-    if let Behind::Image(file) = &behind {
+    let blur = Blur { shrink: settings.blur.shrink, radius: settings.blur.radius, plain_from: lowest };
+    let behind = clip.recipe.as_ref().and_then(|recipe| recipe.bg.clone()).unwrap_or(if layout == FULL_FRAME_ON_BLUR { Background::Blur } else { Background::Black });
+    if let Background::Image { file } = &behind {
         if !stage::readable(file) {
             return Err(Problem::new(Code::BadFile, "The background picture of the clip's style is not there.")
                 .detail(file.clone())
@@ -604,12 +593,7 @@ fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings
         frames: stretch.frames,
         resize: settings.resize(wanted.mode),
     };
-    Ok(stage::compose(n, &format!("t{n}"), &format!("s{n}"), &pieces, &behind, &frame))
-}
-
-/// Black over the background copy from `top` down: the captions sit there, and no picture, blurred or not, is behind them.
-fn plain_below(top: u32) -> String {
-    format!(",drawbox=x=0:y={top}:w=iw:h=ih-{top}:color=black:t=fill")
+    Ok(stage::compose(n, &format!("t{n}"), &format!("s{n}"), &pieces, &behind, &blur, &frame))
 }
 
 /// The colour matrix the caption pictures are converted with, so that their colours match the picture they are laid on.
@@ -1844,7 +1828,7 @@ mod tests {
         // The blur is made small as it always was, then enlarged to the frame; the sharp picture is scaled to its place.
         assert!(
             graph.contains(
-                "scale=108:192:flags=bilinear,boxblur=3:1,scale=2160:3840:flags=bicubic,drawbox=x=0:y=2368:w=iw:h=ih-2368:color=black:t=fill[bg0]"
+                "[a0]crop='min(iw,trunc(ih*1080/3840)*2)':ih,scale=108:192:flags=bilinear,boxblur=3:1,scale=2160:3840:flags=bicubic,drawbox=x=0:y=2368:w=iw:h=ih-2368:color=black:t=fill[bg0]"
             ),
             "{graph}"
         );
