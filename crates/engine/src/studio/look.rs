@@ -64,16 +64,14 @@ pub struct Look {
 /// The key a frame that shows several people has in `plans` and `shaped`: the plan of the clip with that frame, which is made of `two_up`,
 /// `picture_in_picture` or `three_up` where the shot has the people and of the usual frame everywhere else.
 pub fn frame_key(frame: Framing) -> Option<String> {
-    frame.shows_several().then(|| format!("frame:{}", serde_json::to_value(frame).ok().and_then(|value| value.as_str().map(str::to_string)).unwrap_or_default()))
+    frame.shows_several().then(|| format!("frame:{}", frame.name()))
 }
 
 /// What a plan key plans: the layout the clip is otherwise shown in, and the frame that is wanted of it.
 fn plan_of_key(key: &str) -> (&str, Option<Framing>) {
-    match key.strip_prefix("frame:") {
-        Some("split") => (USUAL, Some(Framing::Split)),
-        Some("pip") => (USUAL, Some(Framing::Pip)),
-        Some("trio") => (USUAL, Some(Framing::Trio)),
-        _ => (key, None),
+    match key.strip_prefix("frame:").and_then(Framing::from_name).filter(|frame| frame.shows_several()) {
+        Some(frame) => (USUAL, Some(frame)),
+        None => (key, None),
     }
 }
 
@@ -172,7 +170,7 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
                                 plans.insert(key.clone(), Planned { parts: plan.parts, zooms: plan.zooms, layout_settings: plan.layout_settings });
                             }
                             Ok(plan) => {
-                                shaped.entry(format!("{}|{}", shape.label(), pad_name(pad))).or_default().insert(key.clone(), lean(plan));
+                                shaped.entry(format!("{}|{}", shape.label(), pad.name())).or_default().insert(key.clone(), lean(plan));
                             }
                             Err(error) if usual => {
                                 unplanned.insert(key.clone(), Problem::of(&error).message);
@@ -197,15 +195,6 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
         plans,
         unplanned,
         shaped,
-    }
-}
-
-/// How a padding is written in the keys of `shaped`.
-fn pad_name(pad: Pad) -> &'static str {
-    match pad {
-        Pad::None => "none",
-        Pad::Padded => "padded",
-        Pad::Rounded => "rounded",
     }
 }
 

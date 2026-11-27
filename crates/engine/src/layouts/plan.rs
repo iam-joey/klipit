@@ -654,7 +654,7 @@ fn several(
         Err(reason) => {
             notes.push(Fallback {
                 at: atom.start,
-                wanted: format!("{frame:?}").to_lowercase(),
+                wanted: frame.name().to_string(),
                 reason: reason.to_string(),
             });
             None

@@ -101,6 +101,25 @@ pub enum Framing {
 }
 
 impl Framing {
+    pub const ALL: [Framing; 6] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio];
+
+    /// The list's own id of the frame (how it is written in a clip file and in `catalog.json`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Framing::Solo => "solo",
+            Framing::Centered => "centered",
+            Framing::Wide => "wide",
+            Framing::Split => "split",
+            Framing::Pip => "pip",
+            Framing::Trio => "trio",
+        }
+    }
+
+    /// The frame with that id.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|frame| frame.name() == name)
+    }
+
     /// Whether the frame shows two or three people at once (rather than the picture in one piece).
     pub fn shows_several(self) -> bool {
         matches!(self, Framing::Split | Framing::Pip | Framing::Trio)
@@ -168,6 +187,17 @@ pub enum Pad {
     Padded,
     /// Room all round, and the corners of the picture rounded.
     Rounded,
+}
+
+impl Pad {
+    /// How the padding is written in a clip file and in the keys the window reads.
+    pub fn name(self) -> &'static str {
+        match self {
+            Pad::None => "none",
+            Pad::Padded => "padded",
+            Pad::Rounded => "rounded",
+        }
+    }
 }
 
 /// How the captions of the clip differ from what the caption style says. What is not given is the style's own.
@@ -587,6 +617,18 @@ mod tests {
 
     fn recipe(value: Value) -> Recipe {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn the_names_of_a_frame_and_a_padding_are_the_ones_a_clip_file_writes() {
+        for frame in Framing::ALL {
+            assert_eq!(serde_json::to_value(frame).unwrap(), json!(frame.name()));
+            assert_eq!(Framing::from_name(frame.name()), Some(frame));
+        }
+        assert_eq!(Framing::from_name("sideways"), None);
+        for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
+            assert_eq!(serde_json::to_value(pad).unwrap(), json!(pad.name()));
+        }
     }
 
     #[test]
