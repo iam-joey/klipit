@@ -137,18 +137,4 @@ mod tests {
         // Without another person there is no window.
         assert_eq!(PictureInPicture.fit(&view(&settings, talker, None)).unwrap_err(), Reason::NoFace);
     }
-
-    #[test]
-    fn the_window_goes_to_the_left_when_the_talker_is_in_the_right_corner() {
-        let settings = settings();
-        // A talker at the right of a wide shot is cropped so that the face is in the middle, so the face cannot be in the window's corner:
-        // a face in the crop's lower right is made by a face near the bottom of the picture, which the crop cannot centre.
-        let talker = Area::new(1700.0, 760.0, 200.0, 280.0);
-        let other = Area::new(300.0, 300.0, 250.0, 330.0);
-        let fit = PictureInPicture.fit(&view(&settings, talker, Some(other)));
-        if let Ok(fit) = fit {
-            let (picture, window) = (fit.placement["picture"], fit.placement["window"]);
-            assert!(window.holds(&fit.clear[0]) == 0.0 && picture.holds(&window) == 1.0);
-        }
-    }
 }

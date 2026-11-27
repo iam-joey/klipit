@@ -598,10 +598,7 @@ fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings
         frames: stretch.frames,
         resize: settings.resize(wanted.mode),
     };
-    let mut graph = stage::compose(n, &format!("t{n}"), &format!("s{n}"), &pieces, &behind, &frame);
-    // `compose` ends with the last overlay into `[s{n}]`.
-    graph.shrink_to_fit();
-    Ok(graph)
+    Ok(stage::compose(n, &format!("t{n}"), &format!("s{n}"), &pieces, &behind, &frame))
 }
 
 /// Black over the background copy from `top` down: the captions sit there, and no picture, blurred or not, is behind them.

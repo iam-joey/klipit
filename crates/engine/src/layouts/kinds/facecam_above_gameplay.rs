@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::super::slot::{canvas_height, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH};
 
 pub struct FacecamAboveGameplay;
 
@@ -24,6 +24,10 @@ impl Layout for FacecamAboveGameplay {
 
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
         let rules = &view.settings.facecam_above_gameplay;
+        // Its places are numbers on the 1080 x 1920 frame.
+        if canvas_height(&view.settings.zones) != CANVAS_HEIGHT {
+            return Err(Reason::OtherShape);
+        }
         let camera = view.camera.ok_or(Reason::NoCamera)?;
         let border = camera.border;
         if border.width < 2.0 || border.height < 2.0 {
@@ -205,6 +209,17 @@ mod tests {
                 border.height * 0.45,
             )),
         }
+    }
+
+    #[test]
+    fn its_places_are_for_the_9_16_frame_only_so_a_square_or_4_5_frame_refuses_it() {
+        let settings = settings();
+        let camera = Some(camera(Area::new(0.0, 472.0, 388.0, 218.0)));
+        for shape in [crate::clips::Shape::Square, crate::clips::Shape::Portrait] {
+            let tuned = settings.for_look(shape, crate::clips::Pad::None);
+            assert_eq!(FacecamAboveGameplay.fit(&view(&tuned, camera)).unwrap_err(), Reason::OtherShape);
+        }
+        assert!(FacecamAboveGameplay.fit(&view(&settings, camera)).is_ok());
     }
 
     #[test]

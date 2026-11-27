@@ -156,6 +156,8 @@ pub enum Reason {
     FaceSmall {
         landing: f64,
     },
+    /// The layout is made for the 9:16 frame only.
+    OtherShape,
 }
 
 impl std::fmt::Display for Reason {
@@ -173,6 +175,7 @@ impl std::fmt::Display for Reason {
                 "no room for the title and captions without covering a face"
             ),
             Reason::TooSmall => write!(f, "the picture is too small"),
+            Reason::OtherShape => write!(f, "the layout is only for the 9:16 frame"),
             Reason::FaceSmall { landing } => write!(
                 f,
                 "the face would be only {landing:.0} pixels tall even in a close crop"
