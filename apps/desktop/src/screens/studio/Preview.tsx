@@ -1,47 +1,105 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { StudioLook } from "../../bridge/types";
-import { clipSeconds, toClip, toSource, type Opening, type PreviewClip } from "../../lib/studio";
+import { clipSeconds, toClip, toSource, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
 import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, type FramePlan } from "../../lib/studioFrame";
 import { Button } from "../../ui";
-import type { backgroundOf } from "../../lib/studio";
+import type { Scene } from "@captions/scene.ts";
 import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
-
-type Behind = NonNullable<ReturnType<typeof backgroundOf>>;
 
 export interface PreviewHandle {
   /** Plays from this many seconds into the clip (what clicking a move does). */
   playFrom(seconds: number): void;
 }
 
+/** A row of the matrix that turns a pixel into twice its luma (Rec. 709) in each colour. */
+const LIGHTNESS = "0.4252 1.4304 0.1444";
+
 /** The SVG that makes each colour look (hidden; the picture refers to it). */
-function LookFilters() {
+const LookFilters = memo(function LookFilters() {
   return (
     <svg width="0" height="0" aria-hidden style={{ position: "absolute" }}>
       {Object.entries(LOOKS).map(([name, look]) => {
         const table = (offset: number) => look.curve.map((v) => Math.min(1, Math.max(0, (v - 0.5) * look.contrast + 0.5 + offset)).toFixed(4)).join(" ");
+        const toning = (
+          <feComponentTransfer>
+            <feFuncR type="table" tableValues={table(look.cast[0])} />
+            <feFuncG type="table" tableValues={table(look.cast[1])} />
+            <feFuncB type="table" tableValues={table(look.cast[2])} />
+          </feComponentTransfer>
+        );
+        const saturation = <feColorMatrix type="saturate" values={String(look.saturate)} />;
+        // The tint by tone: each pixel's lightness (twice its luma, as the export's colour balance has it) looks up how far each colour moves, kept 0.5 up so
+        // that it can be below zero; it is added to the picture, then the colour change and the contrast follow.
+        const tint = (steps: number[]) => steps.map((v) => (v + 0.5).toFixed(4)).join(" ");
         return (
           <filter key={name} id={`studio-look-${name}`} colorInterpolationFilters="sRGB">
-            <feColorMatrix type="saturate" values={String(look.saturate)} />
-            <feComponentTransfer>
-              <feFuncR type="table" tableValues={table(look.cast[0])} />
-              <feFuncG type="table" tableValues={table(look.cast[1])} />
-              <feFuncB type="table" tableValues={table(look.cast[2])} />
-            </feComponentTransfer>
+            {look.balance ? (
+              <>
+                <feColorMatrix type="matrix" values={`${LIGHTNESS} 0 0  ${LIGHTNESS} 0 0  ${LIGHTNESS} 0 0  0 0 0 0 1`} result="lightness" />
+                <feComponentTransfer in="lightness" result="tint">
+                  <feFuncR type="table" tableValues={tint(look.balance[0])} />
+                  <feFuncG type="table" tableValues={tint(look.balance[1])} />
+                  <feFuncB type="table" tableValues={tint(look.balance[2])} />
+                </feComponentTransfer>
+                <feComposite in="SourceGraphic" in2="tint" operator="arithmetic" k1="0" k2="1" k3="1" k4="-0.5" />
+                {saturation}
+                {toning}
+              </>
+            ) : (
+              <>
+                {saturation}
+                {toning}
+              </>
+            )}
           </filter>
         );
       })}
     </svg>
   );
-}
+});
 
 const SLIDER_STEPS = 1000;
 /** The least width, in pixels, the picture and its words are drawn at (the frame is 1080 wide). */
 const MIN_DRAWN = 540;
+/** How long a draw waits for the window's next animation frame before it is made anyway (a window that is off screen gets none). */
+const FRAME_WAIT_MS = 120;
+/** How long, in seconds, the follow badge takes to slide up. */
+const BADGE_SLIDE = 0.4;
+/** Whether the window tells when it has put a new video frame on screen: the picture is then drawn once for each, and not otherwise. */
+const VIDEO_FRAMES = typeof HTMLVideoElement !== "undefined" && "requestVideoFrameCallback" in HTMLVideoElement.prototype;
+
+/** What the drawing loop is given from the screen each time it draws. */
+interface Latest {
+  clip: PreviewClip;
+  scene: Scene | null;
+  seconds: number;
+  cardSeconds: number;
+  card: { fade_in?: number } | undefined;
+  sourceStart: number;
+  hasVideo: boolean;
+  frameHeight: number;
+  behind: Behind | null;
+  blurPieces: ReturnType<typeof blurSource>;
+  /** When the follow badge slides up (seconds into the clip), and whether the clip has the news ticker: what moves between two frames of the video. */
+  badges: number[];
+  ticker: boolean;
+}
+
+/** What the loop is asked for: draw at the next chance (something changed), or draw because the video put up a new frame. */
+interface Driver {
+  request(): void;
+  frame(): void;
+}
+const IDLE: Driver = { request() {}, frame() {} };
 
 /**
  * The live preview: the clip's own picture, put on the frame the way the planner placed it, with the clip's real words and headline drawn over it by the
  * captions package. Everything is drawn here in the window as the choice changes; no video is made. A phone-shaped picture, play and pause, a position
  * slider and sound.
+ *
+ * It draws only when there is something new to show: once for each frame the video puts up while it plays, once when anything changes while it is paused
+ * (a move of the slider, a new choice, the size), and every animation frame only for what moves between two frames of the video (an opening, a zoom or a
+ * shake, the end card, the badge sliding up, the ticker) or when there is no video to take the time from.
  */
 export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl }, handle) {
   const stage = useRef<HTMLDivElement>(null);
@@ -79,12 +137,16 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   // Made once the fonts and sticker pictures are loaded: a scene lays its text out the first time it draws it, and keeps that.
   const { scene, problem } = useMemo(() => (fontsReady ? sceneOf(clip as never, logo) : { scene: null, problem: null }), [clip, logo, fontsReady]);
   const blurPieces = useMemo(() => blurSource(clip.video, frameHeight), [clip.video, frameHeight]);
+  const badges = useMemo(() => scene?.shown.filter((one) => one.kind === "badge").map((one) => one.start) ?? [], [scene]);
 
-  // Where the player is, kept out of React state: it changes every frame.
-  const live = useRef({ playing: true, t: 0, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", scale: 1 });
-  const latest = useRef({ clip, scene, seconds, cardSeconds, card, sourceStart, hasVideo: !!videoUrl, frameHeight, behind });
-  latest.current = { clip, scene, seconds, cardSeconds, card, sourceStart, hasVideo: !!videoUrl, frameHeight, behind };
+  // Where the player is, kept out of React state: it changes every frame. `dirty`: the picture must be drawn again whether or not the video has a new frame;
+  // `frames` and `painted`: the video frames put up so far, and the count the picture was last drawn at.
+  const live = useRef({ playing: true, t: 0, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1 });
+  const given: Latest = { clip, scene, seconds, cardSeconds, card, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news" };
+  const latest = useRef(given);
+  latest.current = given;
   live.current.playing = playing;
+  const driver = useRef<Driver>(IDLE);
 
   useEffect(() => void loadCaptionFonts().then(() => setFontsReady(true)), []);
   useEffect(() => {
@@ -106,6 +168,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     live.current.virtualFrom = performance.now() - at * 1000;
     const element = video.current;
     if (element && hasVideo) element.currentTime = Math.max(0, toSource(now.kept, at) - start);
+    driver.current.request();
   }
 
   useImperativeHandle(handle, () => ({
@@ -119,21 +182,30 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   // Play and pause.
   useEffect(() => {
     const element = video.current;
-    if (!element || !videoUrl) return;
-    if (playing) void element.play().catch(() => {});
-    else element.pause();
+    if (element && videoUrl) {
+      if (playing) void element.play().catch(() => {});
+      else element.pause();
+    }
+    driver.current.request();
   }, [playing, videoUrl]);
   useEffect(() => {
     if (video.current) video.current.muted = !sound;
   }, [sound]);
 
-  // One loop draws the picture, the captions and the move of the moment, many times a second while it plays and once when something changes.
+  // The drawing loop. `draw` puts the player where it is and draws that moment; it says whether the picture will move again before the video's next frame.
   useEffect(() => {
+    const player = live.current;
     let frameRequest = 0;
-    const drawNow = (nowMs: number) => {
-      frameRequest = requestAnimationFrame(drawNow);
-      const { clip: now, scene: current, seconds: length, cardSeconds: tail, card: ending, sourceStart: start, hasVideo, frameHeight: high, behind: back } = latest.current;
-      const player = live.current;
+    let fallback = 0;
+    // Styles are written only when they change.
+    const written: Record<string, string> = {};
+    const put = (name: string, element: HTMLElement | null, property: "filter" | "transform" | "opacity", value: string) => {
+      if (!element || written[name] === value) return;
+      written[name] = value;
+      element.style[property] = value;
+    };
+    const draw = (nowMs: number): boolean => {
+      const { clip: now, scene: current, seconds: length, cardSeconds: tail, card: ending, sourceStart: start, hasVideo, frameHeight: high, behind: back, blurPieces: blurred, badges: slides, ticker } = latest.current;
       const element = video.current;
       const kept = now.kept;
 
@@ -166,16 +238,17 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
 
       const canvas = picture.current;
       const over = overlay.current;
-      if (!canvas || !over) return;
+      if (!canvas || !over) return false;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       // Drawn at least this wide, whatever size it is shown at: text drawn at a few pixels high is laid out wrongly by the web view (its smallest font size).
       const widthPx = Math.max(MIN_DRAWN, Math.round(stageWidth.current * dpr));
       const heightPx = Math.round((widthPx * high) / FRAME.width);
-      for (const c of [canvas, over]) if (c.width !== widthPx || c.height !== heightPx) { c.width = widthPx; c.height = heightPx; player.sinceKey = ""; }
+      // A canvas whose size is set is cleared: both are drawn again.
+      for (const c of [canvas, over]) if (c.width !== widthPx || c.height !== heightPx) { c.width = widthPx; c.height = heightPx; player.sinceKey = ""; player.dirty = true; }
       const scale = widthPx / FRAME.width;
       const ctx = canvas.getContext("2d");
       const oc = over.getContext("2d");
-      if (!ctx || !oc) return;
+      if (!ctx || !oc) return false;
 
       // The card after the clip: black, the handle fading in over it.
       if (player.cardFrom !== null) {
@@ -184,27 +257,34 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         oc.setTransform(scale, 0, 0, scale, 0, 0);
         if (current) drawEndCard(oc as never, now as never, current.style);
-        over.style.opacity = String(Math.min(1, (nowMs - player.cardFrom) / 1000 / Math.max(0.05, ending?.fade_in ?? 0.333)));
-        canvas.style.filter = "";
-        canvas.style.transform = "";
-        if (flash.current) flash.current.style.opacity = "0";
-        if (frame.current) frame.current.style.opacity = "1";
+        put("over", over, "opacity", String(Math.min(1, (nowMs - player.cardFrom) / 1000 / Math.max(0.05, ending?.fade_in ?? 0.333))));
+        put("filter", canvas, "filter", "");
+        put("transform", canvas, "transform", "");
+        put("flash", flash.current, "opacity", "0");
+        put("frame", frame.current, "opacity", "1");
         player.sinceKey = "";
-        return;
+        player.dirty = true;
+        return true;
       }
-      over.style.opacity = "1";
+      put("over", over, "opacity", "1");
 
       const plan = framePlan(now, source);
       const motion = motionAt(now, source, plan.focus);
       const opening = now.recipe?.opening as Opening | undefined;
-      drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? element : null, plan, now, blurPieces, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
-      const name = lookOf(now);
-      canvas.style.filter = name ? `url(#studio-look-${name})` : "";
-      canvas.style.transform = moves(motion) ? motionTransform(motion) : "";
-      if (flash.current) flash.current.style.opacity = String(motion.flash);
-      if (frame.current) frame.current.style.opacity = String(fadeUp(opening, t));
+      const opens = !!opening && t < (opening.lead ?? 0.033) + opening.seconds;
+      const moving = moves(motion) || motion.flash > 0;
+      // The picture is drawn again when the video has a new frame, when something changed, or while it moves by itself; the captions only when they change.
+      if (player.dirty || player.frames !== player.painted || opens || moving || (!hasVideo && player.playing)) {
+        player.dirty = false;
+        player.painted = player.frames;
+        drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? element : null, plan, now, blurred, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
+        const name = lookOf(now);
+        put("filter", canvas, "filter", name ? `url(#studio-look-${name})` : "");
+        put("transform", canvas, "transform", moves(motion) ? motionTransform(motion) : "");
+        put("flash", flash.current, "opacity", String(motion.flash));
+        put("frame", frame.current, "opacity", String(fadeUp(opening, t)));
+      }
 
-      // The captions only when what is on screen has changed.
       if (current) {
         const key = `${current.keyAt(t)}|${widthPx}`;
         if (key !== player.sinceKey) {
@@ -216,22 +296,67 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         player.sinceKey = "none";
         oc.clearRect(0, 0, over.width, over.height);
       }
+      return player.playing && (!hasVideo || !VIDEO_FRAMES || opens || moving || ticker || slides.some((from) => t >= from - 0.05 && t < from + BADGE_SLIDE));
     };
-    frameRequest = requestAnimationFrame(drawNow);
-    return () => cancelAnimationFrame(frameRequest);
+    const tick = () => {
+      cancelAnimationFrame(frameRequest);
+      window.clearTimeout(fallback);
+      frameRequest = fallback = 0;
+      if (draw(performance.now())) schedule();
+    };
+    // The next animation frame draws, and so does a timer a little after it if the window is not getting any: a first draw always happens.
+    function schedule() {
+      if (frameRequest) return;
+      frameRequest = requestAnimationFrame(tick);
+      fallback = window.setTimeout(tick, FRAME_WAIT_MS);
+    }
+    driver.current = {
+      request() {
+        player.dirty = true;
+        schedule();
+      },
+      // A new frame of the video: drawn now, unless an animation frame is about to draw anyway.
+      frame() {
+        if (!frameRequest && draw(performance.now())) schedule();
+      },
+    };
+    onPictureLoaded = () => driver.current.request();
+    driver.current.request();
+    return () => {
+      cancelAnimationFrame(frameRequest);
+      window.clearTimeout(fallback);
+      driver.current = IDLE;
+      onPictureLoaded = () => {};
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blurPieces, fontsReady]);
+  }, []);
 
-  // The captions are drawn again when the clip (the choice) or the fonts change.
+  // Each frame the video puts up is drawn once.
+  useEffect(() => {
+    const element = video.current;
+    if (!element || !videoUrl || !VIDEO_FRAMES) return;
+    let request = 0;
+    const onFrame = () => {
+      live.current.frames += 1;
+      driver.current.frame();
+      request = element.requestVideoFrameCallback(onFrame);
+    };
+    request = element.requestVideoFrameCallback(onFrame);
+    return () => element.cancelVideoFrameCallback(request);
+  }, [videoUrl]);
+
+  // Drawn again when what it is drawn from changes: the clip (the choice), the captions, the fonts, the room, the size.
   useEffect(() => {
     live.current.sinceKey = "";
-  }, [clip, scene, fontsReady]);
+    driver.current.request();
+  }, [clip, scene, fontsReady, behind, frameHeight, blurPieces, width, look.clip.id]);
   // A new clip starts from its beginning.
   useEffect(() => {
     seekTo(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [look.clip.id, videoUrl]);
 
+  const changed = () => driver.current.request();
   return (
     <div className="studio-preview">
       <LookFilters />
@@ -244,7 +369,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         {!videoUrl ? <p className="studio-nopicture">{preparing ? "Getting the preview ready…" : broken ? "The window could not play this video, so the picture is drawn plain here. The finished clip is not affected." : look.picture ? "The preview of this video could not be made, so the picture is drawn plain here. The finished clip is not affected." : (look.picture_missing ?? "The picture of this video is not on this Mac.")}</p> : null}
         {problem ? <p className="studio-nopicture studio-nocaptions">{problem}</p> : null}
       </div>
-      {videoUrl ? <video ref={video} className="studio-source" src={videoUrl} playsInline muted preload="auto" aria-hidden onError={() => setBroken(true)} /> : null}
+      {videoUrl ? <video ref={video} className="studio-source" src={videoUrl} playsInline muted preload="auto" aria-hidden onError={() => setBroken(true)} onSeeked={changed} onLoadedData={changed} onEnded={changed} /> : null}
       <div className="studio-transport">
         <Button aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying((on) => !on)}>
           {playing ? "Pause" : "Play"}
@@ -328,6 +453,7 @@ function paintBehind(ctx: CanvasRenderingContext2D, high: number, behind: Behind
     let image = pictures.get(behind.file);
     if (!image) {
       image = new Image();
+      image.onload = () => onPictureLoaded();
       image.src = behind.file;
       pictures.set(behind.file, image);
     }
@@ -339,6 +465,8 @@ function paintBehind(ctx: CanvasRenderingContext2D, high: number, behind: Behind
   }
 }
 const pictures = new Map<string, HTMLImageElement>();
+/** Called when a background picture has loaded, so that the preview draws it. */
+let onPictureLoaded: () => void = () => {};
 
 const scratch: HTMLCanvasElement[] = [];
 /** A small canvas to draw on, kept between frames (`slot` tells the two apart). */

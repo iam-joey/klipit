@@ -2,6 +2,8 @@
 // by the render (`crates/engine/src/export/effects.rs`) and the library ignores them.
 
 import type { ClipFile, Effect } from './clipfile.ts';
+import { clamp, easeOutCubic, smoothstep } from './ease.ts';
+import { HIGHLIGHT } from './animations.ts';
 import { Problem } from './problem.ts';
 
 /** A picture a sticker is drawn from: a browser's `Image`, or @napi-rs/canvas's. */
@@ -32,22 +34,20 @@ const SETTLE = 0.15;
 /** How much of the jump the word keeps for as long as it stays on screen. */
 const KEEP = 0.4;
 
-const smooth = (x: number) => x * x * (3 - 2 * x);
-const clamp = (x: number) => Math.min(1, Math.max(0, x));
 
 /** The scale of an emphasised word `after` seconds since it was said: it jumps to `peak`, eases back, and stays a little big. */
 export function popScale(peak: number, after: number): number {
   if (after < 0) return 1;
   const jump = peak - 1;
-  if (after < RISE) return 1 + jump * (1 - (1 - after / RISE) ** 3);
-  return 1 + jump * (1 - (1 - KEEP) * smooth(clamp((after - RISE) / SETTLE)));
+  if (after < RISE) return 1 + jump * easeOutCubic(after / RISE);
+  return 1 + jump * (1 - (1 - KEEP) * smoothstep((after - RISE) / SETTLE));
 }
 
 /** How big the emphasised word gets, at the effect's strength; an effect can say `scale` itself. */
 export const peakOf = (effect: Effect): number => num(effect.params?.scale) ?? 1 + 0.5 * (effect.strength ?? 0.5);
 
 /** The colour an emphasised word takes: the effect's own, else the style's keyword colour, else yellow. */
-export const colourOf = (effect: Effect, keyword: string | undefined): string => (typeof effect.params?.colour === 'string' ? effect.params.colour : keyword ?? '#ffe23d');
+export const colourOf = (effect: Effect, keyword: string | undefined): string => (typeof effect.params?.colour === 'string' ? effect.params.colour : keyword ?? HIGHLIGHT.colour);
 
 // --------------------------------------------------------------------------------------------- stickers ---
 

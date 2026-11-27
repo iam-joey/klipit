@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import catalogFile from "../../../../crates/engine/src/studio/catalog.json";
 import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
+import settings from "../../../../crates/engine/src/export/settings.json";
 import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
-import { BLUR_LAYOUT, blurSource, fadeUp, framePlan, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, zoomAt, zoomed } from "./studioFrame";
+import { BLUR_LAYOUT, blurSource, fadeUp, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, zoomAt, zoomed } from "./studioFrame";
 
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -109,5 +111,46 @@ describe("what the effects do", () => {
   it("says which colour look is on", () => {
     expect(lookOf(clip)).toBe("warm");
     expect(lookOf({ ...clip, effects: [] } as PreviewClip)).toBeNull();
+  });
+});
+
+/** Every colour look the catalog can put on a clip (`"look": "warm"` in a mapping), without the "natural" one, which puts none. */
+function catalogLooks(node: unknown, found = new Set<string>()): Set<string> {
+  if (Array.isArray(node)) node.forEach((one) => catalogLooks(one, found));
+  else if (node && typeof node === "object") {
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "look" && typeof value === "string" && value !== "natural") found.add(value);
+      else catalogLooks(value, found);
+    }
+  }
+  return found;
+}
+
+describe("the colour looks of the preview", () => {
+  it("has one for every look the export makes and every look the catalog offers", () => {
+    const exported = Object.keys(settings.effects.looks);
+    const offered = [...catalogLooks(catalogFile)];
+    expect(offered.length).toBeGreaterThan(0);
+    for (const name of [...exported, ...offered]) expect(LOOKS[name], `no entry for the look "${name}" in LOOKS (lib/studioFrame.ts)`).toBeDefined();
+  });
+
+  it("keeps Teal and orange as the export has it: the colour balance, the colour and the contrast", () => {
+    const chain = settings.effects.looks.teal;
+    expect(chain).toContain("colorbalance=rs=-0.14:bs=0.14:rm=-0.04:bm=0.04:rh=0.16:gh=0.03:bh=-0.14");
+    expect(chain).toContain("eq=saturation=1.18:contrast=1.05");
+    const teal = LOOKS.teal!;
+    expect([teal.saturate, teal.contrast]).toEqual([1.18, 1.05]);
+    const [red, green, blue] = teal.balance!;
+    // Shadows go blue and the highlights orange, with nothing done to the middle grey of green.
+    expect([red![0]! < 0, blue![0]! > 0, red![32]! > 0, blue![32]! < 0]).toEqual([true, true, true, true]);
+    expect(green![0]).toBeCloseTo(0);
+    expect(red![0]).toBeCloseTo(-0.14 * 0.7);
+    expect(red![32]).toBeCloseTo(0.16 * 0.7);
+  });
+
+  it("names a look on a clip only when the table has it", () => {
+    const clip = (name: string) => ({ ...look.clip, effects: [{ kind: "look", start: 0, end: 5, params: { name } }] }) as unknown as PreviewClip;
+    expect(lookOf(clip("teal"))).toBe("teal");
+    expect(lookOf(clip("sepia"))).toBeNull();
   });
 });

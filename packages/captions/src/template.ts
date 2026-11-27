@@ -10,6 +10,7 @@
 // The measures below that the layout also has (the padding, the gaps, the icon row, the banner and the ticker) must stay the same as there.
 // Where the zone of a layout cannot hold a sticker whole, the sticker is drawn smaller.
 
+import { HIGHLIGHT } from './animations.ts';
 import type { Canvas2D } from './canvas.ts';
 import { CANVAS, canvasOf, type ClipFile, type Rect, type RecipeTemplate, type Zones } from './clipfile.ts';
 import { Problem } from './problem.ts';
@@ -22,8 +23,10 @@ const INK = '#101014';
 const MUTED = '#71808f';
 const WHITE = '#ffffff';
 const ACCENT = '#6246ea';
+/** The red of the news's banner and ticker, and of the follow badge. */
+export const RED = '#d92626';
 /** The news's own colours: the red, the navy page, the yellow of its captions. */
-export const NEWS = { red: '#d92626', page: '#0b1630', yellow: '#ffd60a' } as const;
+export const NEWS = { red: RED, page: '#0b1630', yellow: '#ffd60a' } as const;
 
 /** What a card is drawn on, and what the captions on it must read against: its page colour, its ink and its accent. */
 export interface Page {
@@ -34,14 +37,9 @@ export interface Page {
 
 /** The page behind a card's captions, or null for a sticker (the captions read over the picture then). */
 export function pageOf(template: RecipeTemplate | undefined): Page | null {
-  if (template?.kind === 'post') return template.dark ? { colour: '#000000', ink: WHITE, accent: '#ffe23d' } : { colour: '#e9eef2', ink: INK, accent: ACCENT };
+  if (template?.kind === 'post') return template.dark ? { colour: '#000000', ink: WHITE, accent: HIGHLIGHT.colour } : { colour: '#e9eef2', ink: INK, accent: ACCENT };
   if (template?.kind === 'news') return { colour: NEWS.page, ink: NEWS.yellow, accent: NEWS.yellow };
   return null;
-}
-
-/** The frame is 1080 wide; this is how tall (a clip that is not 9:16 says so in its recipe). */
-function frameHeight(clip: ClipFile): number {
-  return canvasOf(clip).height;
 }
 
 // ------------------------------------------------------------------ text ---
@@ -86,6 +84,22 @@ function setText(ctx: Canvas2D, text: string, family: string, width: number, hei
     set = { size: smallest, lines: kept };
   }
   return set;
+}
+
+type Fit = typeof setText;
+
+/** `setText` that keeps its answers: the same text in the same room is set once, not again for every picture drawn. */
+function remembering(): Fit {
+  const seen = new Map<string, Setting>();
+  return (ctx, text, family, width, height, lineHeight, biggest, smallest) => {
+    const key = JSON.stringify([text, family, width, height, lineHeight, biggest, smallest]);
+    let set = seen.get(key);
+    if (!set) {
+      set = setText(ctx, text, family, width, height, lineHeight, biggest, smallest);
+      seen.set(key, set);
+    }
+    return set;
+  };
 }
 
 /** Draws `lines` from `top`, each `size * lineHeight` tall, with their baseline set in the line's middle. */
@@ -186,7 +200,7 @@ function icon(ctx: Canvas2D, kind: 'reply' | 'repost' | 'like' | 'share', cx: nu
   ctx.stroke();
 }
 
-function drawPost(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, template: Extract<RecipeTemplate, { kind: 'post' }>, height: number): void {
+function drawPost(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, template: Extract<RecipeTemplate, { kind: 'post' }>, height: number, fit: Fit): void {
   const window = windowOf(clip, part);
   const dark = template.dark;
   const colours = dark ? { card: '#16181c', border: '#2f3336', ink: WHITE } : { card: WHITE, border: '#d3dbe2', ink: INK };
@@ -217,14 +231,14 @@ function drawPost(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, templ
   // The name and the handle, set smaller when they are long.
   const left = zone.x + AVATAR + 26;
   const room = zone.x + zone.width - left;
-  const name = setText(ctx, template.name, SANS_BOLD, room, 48, 1.2, 40, 26);
+  const name = fit(ctx, template.name, SANS_BOLD, room, 48, 1.2, 40, 26);
   ctx.fillStyle = colours.ink;
   drawLines(ctx, { size: name.size, lines: [name.lines.join(' ')] }, SANS_BOLD, left, zone.y + AVATAR / 2 - 48, 1.2);
-  const handle = setText(ctx, withAt(template.handle), SANS_LIGHT, room, 44, 1.2, 36, 24);
+  const handle = fit(ctx, withAt(template.handle), SANS_LIGHT, room, 44, 1.2, 36, 24);
   ctx.fillStyle = MUTED;
   drawLines(ctx, { size: handle.size, lines: [handle.lines.join(' ')] }, SANS_LIGHT, left, zone.y + AVATAR / 2 + 2, 1.2);
   // The title is the post.
-  const text = setText(ctx, titleOf(clip), SANS_LIGHT, zone.width, zone.height - AVATAR - GAP, 1.3, 46, 28);
+  const text = fit(ctx, titleOf(clip), SANS_LIGHT, zone.width, zone.height - AVATAR - GAP, 1.3, 46, 28);
   ctx.fillStyle = colours.ink;
   drawLines(ctx, text, SANS_LIGHT, zone.x, zone.y + AVATAR + GAP, 1.3);
   // A quiet row of icons under the window: no counts, nothing that is not the person's.
@@ -242,7 +256,7 @@ const tickerText = (clip: ClipFile): string => `${titleOf(clip).toUpperCase()}  
 /** How far the ticker has moved at `t`, in whole pixels (the picture changes by that much from one frame to the next). */
 const tickerAt = (t: number, fps: number): number => Math.round(Math.round(t * fps) * (TICKER_SPEED / fps));
 
-function drawNews(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, height: number, moved: number): void {
+function drawNews(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, height: number, moved: number, fit: Fit): void {
   const window = windowOf(clip, part);
   page(ctx, NEWS.page, window, windowRadius(clip, part), height);
   // The banner: red, with a white dot and the words, and a LIVE tag.
@@ -278,7 +292,7 @@ function drawNews(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, heigh
   ctx.fillStyle = NEWS.red;
   ctx.fill();
   const room = zone.width - 14 - 2 * 32;
-  const head = setText(ctx, titleOf(clip).toUpperCase(), SANS_BOLD, room, zone.height - 48, 1.18, 50, 28);
+  const head = fit(ctx, titleOf(clip).toUpperCase(), SANS_BOLD, room, zone.height - 48, 1.18, 50, 28);
   ctx.fillStyle = WHITE;
   drawLines(ctx, head, SANS_BOLD, zone.x + 14 + 32, zone.y + (zone.height - head.lines.length * head.size * 1.18) / 2, 1.18);
   // A thin outline round the window.
@@ -336,70 +350,73 @@ function sticker(ctx: Canvas2D, x: number, y: number, width: number, height: num
   ctx.restore();
 }
 
-function drawHook(ctx: Canvas2D, clip: ClipFile, zone: Rect, limit: number, clear: boolean): void {
+/** Runs `paint` with the origin at the sticker's top left corner and the sticker's own size scaled to what fits (`at`). */
+function withSticker(ctx: Canvas2D, at: { x: number; y: number; scale: number }, paint: () => void): void {
+  ctx.save();
+  ctx.translate(at.x, at.y);
+  ctx.scale(at.scale, at.scale);
+  paint();
+  ctx.restore();
+}
+
+function drawHook(ctx: Canvas2D, clip: ClipFile, zone: Rect, limit: number, clear: boolean, fit: Fit): void {
   const text = titleOf(clip);
   const room = 940 - 2 * 34;
-  const set = setText(ctx, text, SANS_BOLD, room, 4 * 58 * 1.18, 1.18, 58, 36);
+  const set = fit(ctx, text, SANS_BOLD, room, 4 * 58 * 1.18, 1.18, 58, 36);
   ctx.font = fontOf(SANS_BOLD, set.size);
   const widest = Math.max(...set.lines.map((line) => ctx.measureText(line).width));
   const [width, height] = [widest + 2 * 34, set.lines.length * set.size * 1.18 + 2 * 30];
   const at = stickerAt(zone, limit, width, height, undefined, clear);
-  ctx.save();
-  ctx.translate(at.x, at.y);
-  ctx.scale(at.scale, at.scale);
-  sticker(ctx, 0, 0, width, height, 32);
-  ctx.fillStyle = INK;
-  drawLines(ctx, set, SANS_BOLD, width / 2, 30, 1.18, 'center');
-  ctx.restore();
+  withSticker(ctx, at, () => {
+    sticker(ctx, 0, 0, width, height, 32);
+    ctx.fillStyle = INK;
+    drawLines(ctx, set, SANS_BOLD, width / 2, 30, 1.18, 'center');
+  });
 }
 
-function drawPoll(ctx: Canvas2D, zone: Rect, limit: number, clear: boolean, template: Extract<RecipeTemplate, { kind: 'poll' }>): void {
+function drawPoll(ctx: Canvas2D, zone: Rect, limit: number, clear: boolean, template: Extract<RecipeTemplate, { kind: 'poll' }>, fit: Fit): void {
   const [width, pad, bar, gap] = [860, 28, 66, 14];
-  const question = setText(ctx, template.question, SANS_BOLD, width - 2 * pad, 2 * 40 * 1.2, 1.2, 40, 28);
+  const question = fit(ctx, template.question, SANS_BOLD, width - 2 * pad, 2 * 40 * 1.2, 1.2, 40, 28);
   const height = pad + question.lines.length * question.size * 1.2 + gap + 2 * bar + gap + pad;
   const at = stickerAt(zone, limit, width, height, undefined, clear);
-  ctx.save();
-  ctx.translate(at.x, at.y);
-  ctx.scale(at.scale, at.scale);
-  sticker(ctx, 0, 0, width, height, 36);
-  ctx.fillStyle = INK;
-  drawLines(ctx, question, SANS_BOLD, pad, pad, 1.2);
-  let y = pad + question.lines.length * question.size * 1.2 + gap;
-  for (const answer of [template.a, template.b]) {
-    ctx.beginPath();
-    ctx.roundRect(pad, y, width - 2 * pad, bar, 20);
-    ctx.fillStyle = '#e9e9ef';
-    ctx.fill();
-    const set = setText(ctx, answer, SANS_LIGHT, width - 2 * pad - 52 - 36, bar, 1.2, 34, 24);
+  withSticker(ctx, at, () => {
+    sticker(ctx, 0, 0, width, height, 36);
     ctx.fillStyle = INK;
-    drawLines(ctx, { size: set.size, lines: [set.lines.join(' ')] }, SANS_LIGHT, pad + 24, y + (bar - set.size * 1.2) / 2, 1.2);
-    // An empty round to tap: there is no result on it.
-    ctx.beginPath();
-    ctx.arc(width - pad - 34, y + bar / 2, 13, 0, Math.PI * 2);
-    ctx.strokeStyle = MUTED;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    y += bar + gap;
-  }
-  ctx.restore();
+    drawLines(ctx, question, SANS_BOLD, pad, pad, 1.2);
+    let y = pad + question.lines.length * question.size * 1.2 + gap;
+    for (const answer of [template.a, template.b]) {
+      ctx.beginPath();
+      ctx.roundRect(pad, y, width - 2 * pad, bar, 20);
+      ctx.fillStyle = '#e9e9ef';
+      ctx.fill();
+      const set = fit(ctx, answer, SANS_LIGHT, width - 2 * pad - 52 - 36, bar, 1.2, 34, 24);
+      ctx.fillStyle = INK;
+      drawLines(ctx, { size: set.size, lines: [set.lines.join(' ')] }, SANS_LIGHT, pad + 24, y + (bar - set.size * 1.2) / 2, 1.2);
+      // An empty round to tap: there is no result on it.
+      ctx.beginPath();
+      ctx.arc(width - pad - 34, y + bar / 2, 13, 0, Math.PI * 2);
+      ctx.strokeStyle = MUTED;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      y += bar + gap;
+    }
+  });
 }
 
-function drawComment(ctx: Canvas2D, zone: Rect, limit: number, clear: boolean, template: Extract<RecipeTemplate, { kind: 'comment' }>): void {
+function drawComment(ctx: Canvas2D, zone: Rect, limit: number, clear: boolean, template: Extract<RecipeTemplate, { kind: 'comment' }>, fit: Fit): void {
   const width = 720;
   const [padX, padY] = [32, 26];
   const label = 30;
-  const set = setText(ctx, `“${template.text}”`, SANS_LIGHT, width - 2 * padX, 3 * 42 * 1.25, 1.25, 42, 28);
+  const set = fit(ctx, `“${template.text}”`, SANS_LIGHT, width - 2 * padX, 3 * 42 * 1.25, 1.25, 42, 28);
   const height = padY + label * 1.2 + 6 + set.lines.length * set.size * 1.25 + padY;
   const at = stickerAt(zone, limit, width, height, 64, clear);
-  ctx.save();
-  ctx.translate(at.x, at.y);
-  ctx.scale(at.scale, at.scale);
-  sticker(ctx, 0, 0, width, height, [36, 36, 36, 8]);
-  ctx.fillStyle = '#6a6a70';
-  drawLines(ctx, { size: label, lines: ['Replying to a comment'] }, SANS, padX, padY, 1.2);
-  ctx.fillStyle = INK;
-  drawLines(ctx, set, SANS_LIGHT, padX, padY + label * 1.2 + 6, 1.25);
-  ctx.restore();
+  withSticker(ctx, at, () => {
+    sticker(ctx, 0, 0, width, height, [36, 36, 36, 8]);
+    ctx.fillStyle = '#6a6a70';
+    drawLines(ctx, { size: label, lines: ['Replying to a comment'] }, SANS, padX, padY, 1.2);
+    ctx.fillStyle = INK;
+    drawLines(ctx, set, SANS_LIGHT, padX, padY + label * 1.2 + 6, 1.25);
+  });
 }
 
 // ----------------------------------------------------------------- scene ---
@@ -416,23 +433,20 @@ export const stickerRoom = (zones: Zones): { zone: Rect; clear: boolean } => (zo
 /** The template of a part of the clip, drawn in the title zone of `zones`. `fps` is the picture's: the ticker moves a whole step every frame. */
 export function drawn(clip: ClipFile, template: RecipeTemplate, part: number, zones: Zones, fps: number): Drawn {
   const zone = zones.title;
-  const height = frameHeight(clip);
+  const height = canvasOf(clip).height;
+  const fit = remembering();
+  const { kind } = template;
+  const room = stickerRoom(zones);
   switch (template.kind) {
     case 'post':
-      return { key: () => 'post', paint: (ctx) => drawPost(ctx, clip, part, zone, template, height) };
+      return { key: () => kind, paint: (ctx) => drawPost(ctx, clip, part, zone, template, height, fit) };
     case 'news':
-      return { key: (t) => `news|${tickerAt(t, fps)}`, paint: (ctx, t) => drawNews(ctx, clip, part, zone, height, tickerAt(t, fps)) };
-    case 'hook': {
-      const room = stickerRoom(zones);
-      return { key: () => 'hook', paint: (ctx) => drawHook(ctx, clip, room.zone, zones.captions.y, room.clear) };
-    }
-    case 'poll': {
-      const room = stickerRoom(zones);
-      return { key: () => 'poll', paint: (ctx) => drawPoll(ctx, room.zone, zones.captions.y, room.clear, template) };
-    }
-    case 'comment': {
-      const room = stickerRoom(zones);
-      return { key: () => 'comment', paint: (ctx) => drawComment(ctx, room.zone, zones.captions.y, room.clear, template) };
-    }
+      return { key: (t) => `${kind}|${tickerAt(t, fps)}`, paint: (ctx, t) => drawNews(ctx, clip, part, zone, height, tickerAt(t, fps), fit) };
+    case 'hook':
+      return { key: () => kind, paint: (ctx) => drawHook(ctx, clip, room.zone, zones.captions.y, room.clear, fit) };
+    case 'poll':
+      return { key: () => kind, paint: (ctx) => drawPoll(ctx, room.zone, zones.captions.y, room.clear, template, fit) };
+    case 'comment':
+      return { key: () => kind, paint: (ctx) => drawComment(ctx, room.zone, zones.captions.y, room.clear, template, fit) };
   }
 }

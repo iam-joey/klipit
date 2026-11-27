@@ -1,11 +1,15 @@
-import { useId } from "react";
+import { memo, useId } from "react";
 import type { StyleBlocked, StyleChoice, StyleGroup, StyleNumber, StyleSection } from "../../bridge/types";
+import { smoothstep } from "@captions/ease.ts";
 import { isPickable, numberValue, numbersOf, optionsFor, withNumber, type TypedInput } from "../../lib/studio";
 import { Button } from "../../ui";
 
-/** The buttons of one group. An option that is not built yet is shown, switched off, with "Coming soon". */
-/** `labelled`: the group has its name above it (not when the section already says it). */
-export function OptionGroup({ group, choice, labelled, blocked = [], onPick, extra }: { group: StyleGroup; choice: StyleChoice; labelled: boolean; blocked?: StyleBlocked[]; onPick: (option: string) => void; extra?: React.ReactNode }) {
+/**
+ * The buttons of one group. An option that is not built yet is shown, switched off, with "Coming soon"; one that does not go with the rest of the choice is
+ * switched off too, with the reason. `labelled`: the group has its name above it (not when the section already says it). Drawn again only when its own props
+ * change, so `onPick` and `blocked` must be the same from one render to the next.
+ */
+export const OptionGroup = memo(function OptionGroup({ group, choice, labelled, blocked = NOT_BLOCKED, onPick, extra }: { group: StyleGroup; choice: StyleChoice; labelled: boolean; blocked?: StyleBlocked[]; onPick: (group: StyleGroup, option: string) => void; extra?: React.ReactNode }) {
   const options = optionsFor(group);
   if (options.length === 0) return null;
   // An option that does not go with the rest of the choice is switched off, and the group says why (once for each reason).
@@ -19,7 +23,7 @@ export function OptionGroup({ group, choice, labelled, blocked = [], onPick, ext
           const switchedOff = mine.find((entry) => entry.option === option.id);
           const pickable = isPickable(option) && !switchedOff;
           return (
-            <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} title={switchedOff ? `${switchedOff.reason} ${switchedOff.fix}` : undefined} onClick={() => onPick(option.id)}>
+            <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} title={switchedOff ? `${switchedOff.reason} ${switchedOff.fix}` : undefined} onClick={() => onPick(group, option.id)}>
               <span>{option.label}</span>
               {pickable ? null : <span className="studio-soon">{switchedOff ? "Not with your choices" : "Coming soon"}</span>}
             </button>
@@ -35,7 +39,8 @@ export function OptionGroup({ group, choice, labelled, blocked = [], onPick, ext
       {extra}
     </div>
   );
-}
+});
+const NOT_BLOCKED: StyleBlocked[] = [];
 
 /** What the chosen option of a group needs from the person: words, colours or a picture. Shown under the group. */
 export function Typed({ inputs, choice, onChange, onPickImage }: { inputs: TypedInput[]; choice: StyleChoice; onChange: (patch: Partial<StyleChoice>) => void; onPickImage: (key: TypedInput["key"]) => void }) {
@@ -126,7 +131,7 @@ function VolumeLine({ music, choice, specs, seconds }: { music: string; choice: 
   // The climb over the last `rise` seconds is eased (slow, quick, slow), as the mix does it.
   const climb = Array.from({ length: 13 }, (_, step) => {
     const done = step / 12;
-    return `L${from + (WIDTH - from) * done} ${y(volume + (peak - volume) * done * done * (3 - 2 * done))}`;
+    return `L${from + (WIDTH - from) * done} ${y(volume + (peak - volume) * smoothstep(done))}`;
   }).join(" ");
   const line =
     music === "none"

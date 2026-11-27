@@ -157,3 +157,21 @@ test('the avatar shows the first letters of the first and last word of the name'
   assert.equal(initials('  Asha  Kumari  Rao '), 'AR');
   assert.equal(initials('@@'), '?');
 });
+
+test('a card sets its headline once: a later picture of the same card measures no text to fit it again', () => {
+  const clip = carded({ kind: 'news' });
+  const scene = createScene(clip, styles);
+  const { ctx } = canvas();
+  let measured = 0;
+  const measure = ctx.measureText.bind(ctx);
+  ctx.measureText = (text: string) => (measured++, measure(text));
+  const counts: number[] = [];
+  for (const t of [0.5, 1.5]) {
+    measured = 0;
+    scene.draw(ctx, t);
+    counts.push(measured);
+  }
+  const [first, later] = counts as [number, number];
+  // The ticker still measures its own text each time (two calls); the headline's fit (a call for each word at each size tried) is not repeated.
+  assert.ok(later < first, `${later} measurements for the second picture, ${first} for the first`);
+});

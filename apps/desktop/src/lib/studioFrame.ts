@@ -2,6 +2,7 @@
 // effects do to it. The rectangles are the planner's (`StudioLook.plans`); the rest follows the export (crates/engine/src/export: `plan.rs`, `reveal.rs`,
 // `effects.rs`, with the numbers from `export/settings.json`), written out here for the browser. Pure: nothing here touches the page.
 
+import { clamp, easeOutCubic, smoothstep } from "@captions/ease.ts";
 import exportSettings from "../../../../crates/engine/src/export/settings.json";
 import type { StudioPlan, StudioRect } from "../bridge/types";
 import type { Opening, PreviewClip } from "./studio";
@@ -37,7 +38,6 @@ export interface FramePlan {
   focus: { x: number; y: number } | null;
 }
 
-const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 const rect = (x: number, y: number, width: number, height: number): StudioRect => ({ x, y, width, height });
 
 /** The part of the clip that holds at a moment of the whole video. */
@@ -105,7 +105,7 @@ export function blurSource(video: { width: number; height: number }, frameHeight
 
 // ------------------------------------------------------------------------------------------------------------------- the opening
 
-const ease = (open: Opening, done: number) => (open.ease === "out" ? 1 - (1 - done) ** 3 : done);
+const ease = (open: Opening, done: number) => (open.ease === "out" ? easeOutCubic(done) : done);
 
 /** How much of its height and width the picture shows `seconds` into the clip: 0 in the lead, then from the start size to the whole (`reveal::share_at`). */
 export function openingShare(open: Opening, seconds: number): { height: number; width: number } {
@@ -157,11 +157,6 @@ export const moves = (motion: Motion): boolean => motion.scale !== 1 || motion.d
 
 export const STILL: Motion = { scale: 1, about: { x: FRAME.width / 2, y: FRAME.height / 2 }, dx: 0, dy: 0, turn: 0, flash: 0 };
 
-const smooth = (x: number) => {
-  const c = clamp(x, 0, 1);
-  return c * c * (3 - 2 * c);
-};
-
 /** What the clip's zoom, push-in, shake and flash effects do to the picture at a moment of the whole video (`export::effects`). Other effects are not drawn. */
 export function motionAt(clip: PreviewClip, source: number, focus: FramePlan["focus"]): Motion {
   const motion: Motion = { ...STILL, about: focus ?? STILL.about };
@@ -173,10 +168,10 @@ export function motionAt(clip: PreviewClip, source: number, focus: FramePlan["fo
     if (effect.kind === "zoom") {
       const ein = Math.min(fx.zoom.ease_in, length * 0.4);
       const eout = Math.min(fx.zoom.ease_out, length * 0.5);
-      const env = (1 - (1 - clamp(after / ein, 0, 1)) ** 3) * (1 - smooth((after - (length - eout)) / eout));
+      const env = easeOutCubic(clamp(after / ein, 0, 1)) * (1 - smoothstep((after - (length - eout)) / eout));
       motion.scale *= 1 + fx.zoom.peak * strength * env;
     } else if (effect.kind === "push_in") {
-      motion.scale *= 1 + fx.push_in.peak * strength * smooth(after / length);
+      motion.scale *= 1 + fx.push_in.peak * strength * smoothstep(after / length);
     } else if (effect.kind === "shake") {
       const env = clamp(1 - after / length, 0, 1) ** fx.shake.decay;
       const wobble = (a: number, b: number, phase: number) => 0.6 * Math.sin(2 * Math.PI * a * source + phase) + 0.4 * Math.sin(2 * Math.PI * b * source + phase * 2.7);
@@ -209,6 +204,29 @@ export interface LookTable {
   /** Colour cast as an offset of red/green/blue (0 to 1). */
   cast: [number, number, number];
   contrast: number;
+  /**
+   * A tint by tone, for a look the export makes with `colorbalance`: for each of red, green and blue, how much it is moved at each of 33 steps of the pixel's
+   * lightness (0 to 1). It is put on first; the colour change and the contrast follow, as the export has them.
+   */
+  balance?: [number[], number[], number[]];
+}
+
+type Triple = [number, number, number];
+const BALANCE_STEPS = 33;
+
+/**
+ * What `colorbalance` does to the red, green and blue of a pixel at each step of its lightness: the shadows, midtones and highlights tints (ffmpeg's `get_component`)
+ * weighted by where the lightness is. The lightness it uses is the pixel's largest colour plus its smallest, so a grey of value `v` has `2v`.
+ */
+function balanceOf(shadows: Triple, mids: Triple, highs: Triple): [number[], number[], number[]] {
+  const [a, b, scale] = [4, 0.333, 0.7];
+  const tint = (colour: number) =>
+    Array.from({ length: BALANCE_STEPS }, (_, step) => {
+      const l = step / (BALANCE_STEPS - 1);
+      const weights = [clamp((b - l) * a + 0.5, 0, 1), clamp((l - b) * a + 0.5, 0, 1) * clamp((1 - l - b) * a + 0.5, 0, 1), clamp((l + b - 1) * a + 0.5, 0, 1)];
+      return (shadows[colour] * weights[0]! + mids[colour] * weights[1]! + highs[colour] * weights[2]!) * scale;
+    });
+  return [tint(0), tint(1), tint(2)];
 }
 
 const wave = (x: number, amount: number) => clamp(x - (amount * Math.sin(2 * Math.PI * x)) / (2 * Math.PI), 0, 1);
@@ -226,6 +244,8 @@ export const LOOKS: Record<string, LookTable> = {
   bw: { curve: curveOf((x) => wave(x, 0.25)), saturate: 0, cast: [0, 0, 0], contrast: 1 },
   dark: { curve: curveOf((x) => Math.pow(clamp(x * 1.03 - 0.04, 0, 1), 1.2)), saturate: 0.8, cast: [0, 0, 0], contrast: 1 },
   film: { curve: curveOf((x) => 0.05 + 0.9 * wave(x, 0.15)), saturate: 0.9, cast: [0.01, 0, -0.005], contrast: 1 },
+  // colorbalance=rs=-0.14:bs=0.14:rm=-0.04:bm=0.04:rh=0.16:gh=0.03:bh=-0.14,eq=saturation=1.18:contrast=1.05 (a test keeps these the same as the export's)
+  teal: { curve: curveOf((x) => x), saturate: 1.18, cast: [0, 0, 0], contrast: 1.05, balance: balanceOf([-0.14, 0, 0.14], [-0.04, 0, 0.04], [0.16, 0.03, -0.14]) },
 };
 
 /** The look an effect list puts on the clip, if one is on. */

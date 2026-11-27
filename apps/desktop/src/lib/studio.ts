@@ -2,6 +2,7 @@
 // picked, which extra inputs a choice needs, what layout it means, what clip file it would make (for the preview), and, the other way round,
 // which choice a clip already has. Nothing here is written for one option: an option the list switches on starts working by itself.
 
+import { heightOf, type Shape } from "@captions/clipfile.ts";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
@@ -175,8 +176,11 @@ export function withStarts(catalog: StyleCatalog, choice: StyleChoice): StyleCho
   return next;
 }
 
+/** What is behind the picture when the choice says a colour, a gradient or a picture of the person's own. */
+export type Behind = { kind: "colour"; colour: string } | { kind: "gradient"; from: string; to: string } | { kind: "image"; file: string };
+
 /** What is behind the picture when the choice says a colour, a gradient or a picture of the person's own; null for black or blur (the layout says). */
-export function backgroundOf(catalog: StyleCatalog, choice: StyleChoice): { kind: "colour"; colour: string } | { kind: "gradient"; from: string; to: string } | { kind: "image"; file: string } | null {
+export function backgroundOf(catalog: StyleCatalog, choice: StyleChoice): Behind | null {
   const kind = mappingsOf(catalog, choice).find((mapping) => mapping.background)?.background;
   if (kind === "colour" && choice.bgColour) return { kind, colour: choice.bgColour };
   if (kind === "gradient" && choice.bgFrom && choice.bgTo) return { kind, from: choice.bgFrom, to: choice.bgTo };
@@ -420,11 +424,8 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
 
 type StudioPart = StudioLook["clip"]["parts"][number];
 
-/** The size of the frame the choice makes: 1080 wide and as tall as the size's ratio says ("9:16" is 1920, "1:1" 1080, "4:5" 1350). */
-export function frameHeightOf(choice: StyleChoice): number {
-  const ratio = /^(\d+):(\d+)$/.exec(choice.size);
-  return ratio ? Math.round((1080 * Number(ratio[2])) / Number(ratio[1])) : 1920;
-}
+/** How tall the frame the choice makes is (1080 wide): the captions package's table of frame heights, which the engine's `Shape::height` is the table of. */
+export const frameHeightOf = (choice: StyleChoice): number => heightOf(choice.size as Shape);
 
 /** Where in the clip (seconds) to start playing when a move is clicked, so that the move is the first thing seen: an opening at the start, an emphasis a moment before it, an ending shortly before the end. */
 export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | "effects" | "recipe">): number {
