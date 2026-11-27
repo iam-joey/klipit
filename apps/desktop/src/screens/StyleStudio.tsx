@@ -111,6 +111,18 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     };
   }, [bridge, look, videoKey, clip]);
 
+  // A logo or background picture the clip already has (chosen when it was last styled) is made showable too, so that the preview draws it.
+  useEffect(() => {
+    for (const file of [choice?.logo, choice?.bgImage]) {
+      if (!file || shown[file] !== undefined) continue;
+      setShown((now) => ({ ...now, [file]: "" }));
+      bridge.showPicture(file).then(
+        (address) => setShown((now) => ({ ...now, [file]: address })),
+        () => {},
+      );
+    }
+  }, [bridge, choice?.logo, choice?.bgImage, shown]);
+
   useEffect(() => {
     if (!choice) return;
     let current = true;

@@ -116,17 +116,20 @@ export function openingShare(open: Opening, seconds: number): { height: number; 
   return { height: startHeight + (1 - startHeight) * done, width: startWidth + (1 - startWidth) * done };
 }
 
-/** The black that covers the picture's area while a vertical open is under way: up to four boxes round the band that is shown. Empty once it is open. */
-export function openingBoxes(open: Opening, area: StudioRect, seconds: number): StudioRect[] {
+/**
+ * The black that covers the frame while a vertical open is under way: up to four boxes round the band that is shown, each as wide or as tall as the whole
+ * frame, as the export slides whole black frames off the band (`reveal::vertical_open`), so that a background colour is covered too. Empty once it is open.
+ */
+export function openingBoxes(open: Opening, area: StudioRect, seconds: number, frameHeight: number = FRAME.height): StudioRect[] {
   if (open.kind !== "vertical_open" || seconds >= (open.lead ?? 0.033) + open.seconds) return [];
   const share = openingShare(open, seconds);
   const halfHeight = (area.height * share.height) / 2;
   const halfWidth = (area.width * share.width) / 2;
   const cx = area.x + area.width / 2;
   const cy = area.y + area.height / 2;
-  const boxes = [rect(area.x, area.y, area.width, Math.max(0, cy - halfHeight - area.y)), rect(area.x, cy + halfHeight, area.width, Math.max(0, area.y + area.height - (cy + halfHeight)))];
+  const boxes = [rect(0, 0, FRAME.width, Math.max(0, cy - halfHeight)), rect(0, cy + halfHeight, FRAME.width, Math.max(0, frameHeight - (cy + halfHeight)))];
   if (open.start_width !== undefined && open.start_width < 1) {
-    boxes.push(rect(area.x, area.y, Math.max(0, cx - halfWidth - area.x), area.height), rect(cx + halfWidth, area.y, Math.max(0, area.x + area.width - (cx + halfWidth)), area.height));
+    boxes.push(rect(0, 0, Math.max(0, cx - halfWidth), frameHeight), rect(cx + halfWidth, 0, Math.max(0, FRAME.width - (cx + halfWidth)), frameHeight));
   }
   return boxes.filter((box) => box.width > 0 && box.height > 0);
 }

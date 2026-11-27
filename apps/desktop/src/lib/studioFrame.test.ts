@@ -61,11 +61,12 @@ describe("how the opening reveals the picture", () => {
     expect(openingShare(novxy, 5).height).toBe(1);
   });
 
-  it("covers the picture above and below the band, and nothing once it is open", () => {
+  it("covers the whole frame above and below the band (the export slides whole black frames off it), and nothing once it is open", () => {
     const boxes = openingBoxes(novxy, area, 0.5);
     expect(boxes).toHaveLength(2);
-    expect(boxes[0]!.y).toBe(576);
-    expect(boxes[0]!.height + boxes[1]!.height + 608 * openingShare(novxy, 0.5).height).toBeCloseTo(608);
+    expect(boxes[0]).toMatchObject({ x: 0, y: 0, width: 1080 });
+    expect(boxes[0]!.height + boxes[1]!.height + 608 * openingShare(novxy, 0.5).height).toBeCloseTo(1920);
+    expect(openingBoxes(novxy, area, 0.5, 1350)[1]!.y + openingBoxes(novxy, area, 0.5, 1350)[1]!.height).toBe(1350);
     expect(openingBoxes(novxy, area, 3)).toEqual([]);
   });
 

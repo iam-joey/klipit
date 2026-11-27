@@ -63,10 +63,47 @@ fn main() -> anyhow::Result<()> {
         let choice: StyleChoice = serde_json::from_value(choice)?;
         let started = Instant::now();
         let before = std::time::SystemTime::now();
-        let job = runner.submit(Request::Restyle {
-            video: key.clone(),
-            change: Restyle { studio: Some(choice), clip: clip.clone(), ..Restyle::default() },
-        });
+        // "find": the way a new video takes a look (`make::Options::studio`, which the find job hands the choice to): the clips are made again from the
+        // saved picks with the choice (`"my_style": true`: saved as the person's own style first and read back from the home folder, as a find with
+        // no choice of its own does). The find job itself would first ask for the picking model, which is not wanted here.
+        if case["find"].as_bool().unwrap_or(false) {
+            let home = clipkit_engine::paths::home();
+            let _ = std::fs::remove_dir_all(folder.join("clips"));
+            if case["my_style"].as_bool().unwrap_or(false) {
+                clipkit_engine::studio::save_my_style(&home, &choice)?;
+            }
+            let look = if case["my_style"].as_bool().unwrap_or(false) { clipkit_engine::studio::my_style(&home) } else { Some(choice.clone()) };
+            // The find job plans every clip with the layout the choice names (`Look::of`).
+            let layout = look.as_ref().and_then(|choice| choice.build("podcast").ok()).and_then(|built| built.layout);
+            let options = clipkit_engine::make::Options {
+                layout: layout.as_deref(),
+                studio: look.as_ref(),
+                keep_style: true,
+                mode: clipkit_engine::export::Mode::Preview,
+                out_in_work_folder: Some(results::PREVIEWS_FOLDER),
+                ..Default::default()
+            };
+            let made = clipkit_engine::make::run(info["origin"].as_str().unwrap_or_default(), &options, &clipkit_engine::export::Cancel::default(), &mut |_| {});
+            match made {
+                Ok(_) => {
+                    let mut copied = 0;
+                    for entry in std::fs::read_dir(folder.join(results::PREVIEWS_FOLDER))?.flatten() {
+                        if entry.path().extension().is_some_and(|ext| ext == "mp4") && entry.metadata()?.modified()? >= before {
+                            std::fs::copy(entry.path(), out.join(format!("{name}-{copied}.mp4")))?;
+                            copied += 1;
+                        }
+                    }
+                    println!("ok   {name}: {copied} clips made in {:.0}s", started.elapsed().as_secs_f64());
+                }
+                Err(error) => {
+                    failed += 1;
+                    println!("FAIL {name}: {error:#}");
+                }
+            }
+            continue;
+        }
+        let request = Request::Restyle { video: key.clone(), change: Restyle { studio: Some(choice), clip: clip.clone(), ..Restyle::default() } };
+        let job = runner.submit(request);
         let job = match job {
             Ok(job) => job,
             Err(error) => {
@@ -101,13 +138,13 @@ fn main() -> anyhow::Result<()> {
         for entry in std::fs::read_dir(folder.join(results::PREVIEWS_FOLDER))?.flatten() {
             let path = entry.path();
             if path.extension().is_some_and(|ext| ext == "mp4") && entry.metadata()?.modified()? >= before {
-                let target = out.join(format!("{name}.mp4"));
+                let target = out.join(if case["find"].as_bool().unwrap_or(false) { format!("{name}-{copied}.mp4") } else { format!("{name}.mp4") });
                 std::fs::copy(&path, &target)?;
                 copied += 1;
                 println!("ok   {name}: {} in {:.0}s -> {}", clip.as_deref().unwrap_or("all"), started.elapsed().as_secs_f64(), target.display());
             }
         }
-        if copied != 1 {
+        if copied != 1 && !case["find"].as_bool().unwrap_or(false) {
             println!("WARN {name}: {copied} preview files changed");
         }
     }
