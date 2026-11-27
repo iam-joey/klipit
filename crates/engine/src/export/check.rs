@@ -209,6 +209,7 @@ mod tests {
         let report = check(
             &file,
             Expected {
+                shape: Shape::Tall,
                 size: Size::P1080,
                 fps: 30.0,
                 frames: 60,
@@ -231,6 +232,7 @@ mod tests {
         let other = check(
             &file,
             Expected {
+                shape: Shape::Tall,
                 size: Size::P720,
                 fps: 25.0,
                 frames: 50,

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use super::*;
 use crate::clips::tests::made;
-use crate::clips::{CaptionAnim, CaptionPlace, EffectKind, EffectSource, Music, Title};
+use crate::clips::{Background as Behind, CaptionAnim, CaptionPlace, EffectKind, EffectSource, Framing, Music, Pad, Shape, Title};
 use crate::problem::{Code, Problem};
 use crate::process::scratch;
 use crate::recipes::{self, Customise, OpeningChoice};
@@ -11,21 +11,19 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 38] = [
-    "frame:solo", "frame:split", "frame:centered", "frame:wide", "size:9:16",
+const READY: [&str; 48] = [
+    "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "size:9:16", "size:1:1", "size:4:5",
     "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capAnim:onebyone", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
     "capPos:below", "capPos:over", "capPos:middle", "headline:on", "headline:sub", "headline:off",
     "template:none",
-    "bg:black", "bg:blur", "pad:0", "look:natural", "look:dark", "look:bw", "look:warm",
+    "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "look:natural", "look:dark", "look:bw", "look:warm", "look:teal",
     "music:none", "music:steady",
     "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "ending:stop", "ending:handle",
 ];
 #[rustfmt::skip]
-const TO_BUILD: [&str; 22] = [
-    "frame:pip", "frame:trio", "size:1:1", "size:4:5",
+const TO_BUILD: [&str; 12] = [
     "capLook:none",
     "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
-    "bg:color", "bg:gradient", "bg:image", "pad:p", "pad:r", "look:teal",
     "music:rise",
     "emph:zoom", "emph:shake", "ending:follow", "ending:logo",
 ];
@@ -55,6 +53,14 @@ fn choice_with(group: &str, value: &str) -> StyleChoice {
     }
     if group == "headline" {
         choice.sub_line = Some("From the full episode".into());
+    }
+    if group == "bg" {
+        let picture = scratch("studio-own-picture").join("own.png");
+        std::fs::write(&picture, b"not really a picture").unwrap();
+        choice.bg_colour = Some("#1f3a5f".into());
+        choice.bg_from = Some("#2b1055".into());
+        choice.bg_to = Some("#7597de".into());
+        choice.bg_image = Some(picture.display().to_string());
     }
     choice
 }
@@ -110,7 +116,7 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
             .as_object()
             .unwrap()
             .len(),
-        groups.len() + 5
+        groups.len() + 9
     );
     // Gaming is in the data and off.
     assert_eq!(
@@ -180,7 +186,8 @@ fn the_reference_reels_and_the_gaming_names_come_with_the_options() {
     );
     // The mock-up's rules for gaming: split and picture-in-picture are only for it, and its hidden options are not offered to it.
     let applies = |group: &str, value: &str| catalog.option(group, value).unwrap().applies.clone();
-    assert_eq!(applies("frame", "split"), ["gaming"]);
+    assert_eq!(applies("frame", "split"), ["podcast", "gaming"]);
+    assert_eq!(applies("frame", "pip"), ["podcast"]);
     assert_eq!(applies("frame", "centered"), ["podcast", "gaming"]);
     assert_eq!(applies("capPos", "below"), ["podcast"]);
     assert_eq!(applies("music", "rise"), ["podcast"]);
@@ -208,7 +215,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         .map(|style| style.id.as_str())
         .collect();
     // The others use a card, padding, no captions or another thing not built yet.
-    assert_eq!(ready, ["punch", "dark", "over", "gcap"]);
+    assert_eq!(ready, ["punch", "dark", "over", "blur", "gcap"]);
     // The default style is what a new video gets, so it is ready and is the podcast default.
     assert_eq!(
         StyleChoice::of_style("punch").unwrap(),
@@ -336,11 +343,18 @@ fn a_choice_that_is_not_there_or_not_for_the_kind_of_video_is_refused() {
     assert!(refused(&choice, "podcast")
         .message
         .contains("\"comic\" is not one of the choices for look"));
-    // Split is only for gaming.
-    let split = choice_with("frame", "split");
-    assert!(refused(&split, "podcast")
-        .message
-        .contains("Split is not for podcast videos"));
+    // A background of the person's own needs its colour, its two colours or its picture.
+    for (value, wanted) in [("color", "its colour"), ("gradient", "the first colour"), ("image", "background picture")] {
+        let mut waiting = StyleChoice::default();
+        waiting.set("bg", value);
+        assert!(refused(&waiting, "podcast").message.contains(wanted), "{value}");
+    }
+    let mut colour = choice_with("bg", "color");
+    colour.bg_colour = Some("navy".into());
+    assert!(refused(&colour, "podcast").message.contains("such as #1f3a5f"));
+    let mut picture = choice_with("bg", "image");
+    picture.bg_image = Some("/no/such/picture.png".into());
+    assert!(refused(&picture, "podcast").message.contains("picture file"));
     // And the studio is not open for gaming: nothing in the app offers it.
     let problem = refused(&StyleChoice::defaults("gaming"), "gaming");
     assert!(
@@ -541,6 +555,34 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
             && built("music", "none").clear_music
             && built("music", "none").preset.music.is_none()
     );
+
+    // Frames with several people, shapes, backgrounds, padding and the teal look are recipe fields; the layout is the usual one where
+    // there are not enough people on screen.
+    for (value, frame) in [("split", Framing::Split), ("pip", Framing::Pip), ("trio", Framing::Trio)] {
+        let made = built("frame", value);
+        assert_eq!(made.layout.as_deref(), Some("band_on_black"), "{value}");
+        assert_eq!(made.preset.frame, Some(frame), "{value}");
+    }
+    assert_eq!(built("frame", "centered").preset.frame, None);
+    assert_eq!(built("size", "1:1").preset.size, Some(Shape::Square));
+    assert_eq!(built("size", "4:5").preset.size, Some(Shape::Portrait));
+    assert_eq!(built("size", "9:16").preset.size, None);
+    assert_eq!(built("pad", "p").preset.pad, Some(Pad::Padded));
+    assert_eq!(built("pad", "r").preset.pad, Some(Pad::Rounded));
+    assert_eq!(built("pad", "0").preset.pad, None);
+    assert_eq!(built("look", "teal").preset.look.as_deref(), Some("teal"));
+    let mut own = choice_with("bg", "color");
+    own.bg_colour = Some("#1f3a5f".into());
+    assert_eq!(own.build("podcast").unwrap().preset.bg, Some(Behind::Colour { colour: "#1f3a5f".into() }));
+    let mut gradient = choice_with("bg", "gradient");
+    gradient.bg_from = Some("#2b1055".into());
+    gradient.bg_to = Some("#7597de".into());
+    assert_eq!(gradient.build("podcast").unwrap().preset.bg, Some(Behind::Gradient { from: "#2b1055".into(), to: "#7597de".into() }));
+    assert_eq!(built("bg", "black").preset.bg, None);
+    // And the recipe the clip gets has them.
+    let preset = built("pad", "r").preset;
+    let recipe = recipes::recipe_of(&preset, &openings(), &Customise::default()).unwrap();
+    assert_eq!((recipe.pad, recipe.size, recipe.frame), (Some(Pad::Rounded), None, None));
 }
 
 /// Podcast Punch with its captions as the studio's default says them: "one by one" is the caption animation of that name, one word at a time,

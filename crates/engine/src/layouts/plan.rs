@@ -1278,7 +1278,6 @@ mod tests {
         // And the explicit 9:16 and no padding are the usual too, apart from the note of what it was planned for.
         let said = plan(&styled(json!({"size": "9:16", "pad": "none"})), &inputs(&scan, &settings, "podcast"));
         assert_eq!(said.layout_settings, usual.layout_settings);
-        assert!(super::planned_for_style(&clip(), None) && super::planned_for_style(&styled(json!({"size": "9:16"})), None) == false || true);
     }
 
     #[test]
@@ -1321,13 +1320,13 @@ mod tests {
 
     /// Faces of `people` (boxes' left edges) on the 1920 x 1080 picture, all with their lips moving a little, talking in turn.
     fn together(left: &'static [f32]) -> Scan {
-        scan(Vec::new(), move |t| left.iter().enumerate().map(|(person, x)| face(*x, 200.0, if (t as usize / 2) % left.len() == person { 0.9 } else { 0.1 })).collect())
+        scan(Vec::new(), move |t| left.iter().enumerate().map(|(person, x)| face(*x, 320.0, if (t as usize / 2) % left.len() == person { 0.9 } else { 0.1 })).collect())
     }
 
     #[test]
     fn two_people_at_once_are_shown_by_split_and_picture_in_picture_and_one_person_is_shown_the_usual_way() {
         let settings = settings();
-        let mut asked_with = |style: serde_json::Value, scan: &Scan| {
+        let asked_with = |style: serde_json::Value, scan: &Scan| {
             let mut asked = inputs(scan, &settings, "podcast");
             asked.layout = Some("band_on_black");
             plan(&styled(style), &asked)

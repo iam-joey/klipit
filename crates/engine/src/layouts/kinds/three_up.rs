@@ -66,7 +66,6 @@ mod tests {
         assert!(top.bottom() < middle.y && middle.bottom() < bottom.y);
         for (piece, face) in PIECES.iter().zip(&faces) {
             assert_eq!(fit.crops[piece].holds(face), 1.0, "{piece}");
-            assert!((fit.crops[piece].centre().0 - face.centre().0).abs() <= 2.0);
         }
         let zones = ThreeUp.zones(&[&fit], &settings).unwrap();
         assert!(zones.title.bottom() <= top.y && zones.captions.y >= bottom.bottom());

@@ -652,10 +652,61 @@ export interface StyleChoice {
   handle: string | null;
   /** The line under the headline, for `headline: "sub"` (the same on every clip it is put on); null otherwise. */
   subLine: string | null;
+  /** For `bg: "color"`: the colour (`#1f3a5f`). For `bg: "gradient"`: the two colours, top left to bottom right. For `bg: "image"`: the full path of
+   * a PNG, JPEG or WebP file, scaled to cover the frame. Null otherwise. */
+  bgColour: string | null;
+  bgFrom: string | null;
+  bgTo: string | null;
+  bgImage: string | null;
 }
 
 /** The ids of the groups: the fields of a StyleChoice that hold an option id. */
-export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle">;
+export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle" | "bgColour" | "bgFrom" | "bgTo" | "bgImage">;
+
+/** What is behind the pieces of a clip's frame (`Scene.background`). */
+export type SceneBackground =
+  | { kind: "black" }
+  /** A blurred copy of the video; black from `plain_from` down (frame pixels), where the captions sit. */
+  | { kind: "blur"; plain_from: number }
+  | { kind: "colour"; colour: string }
+  /** From the top left to the bottom right. */
+  | { kind: "gradient"; from: string; to: string }
+  /** The person's own picture (full path), scaled to cover the frame. */
+  | { kind: "image"; file: string };
+
+/** One piece of the video on the frame. Lengths are frame pixels (1080 wide); `source` is in pixels of the video. */
+export interface ScenePiece {
+  /** "picture", "window" (the round one of picture in picture), "top" / "middle" / "bottom" (stacked), "face" / "game". */
+  name: string;
+  source: Rect;
+  at: Rect;
+  /** How round its corners are; half its width is a circle. 0: square corners. */
+  radius: number;
+  /** The width of the white ring round it; 0: none. */
+  ring: number;
+}
+
+export interface ScenePart {
+  /** Seconds of the source video it starts at. */
+  from: number;
+  layout: string;
+  pieces: ScenePiece[];
+  /** Where the headline may go and where the captions go. */
+  title: Rect | null;
+  captions: Rect | null;
+}
+
+/** How a clip's frame is drawn (`Preview.scene`): the same canvas the export draws, for a window to draw live over the video. */
+export interface Scene {
+  shape: "9:16" | "1:1" | "4:5";
+  /** The frame: 1080 wide, and 1920, 1080 or 1350 tall. */
+  width: number;
+  height: number;
+  frame: "solo" | "centered" | "wide" | "split" | "pip" | "trio" | null;
+  background: SceneBackground;
+  pad: "none" | "padded" | "rounded";
+  parts: ScenePart[];
+}
 
 export interface StyleReel {
   page: string;

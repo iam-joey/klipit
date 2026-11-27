@@ -542,6 +542,7 @@ fn run_phases(
         .iter()
         .filter(|(_, clip)| {
             clip.parts.iter().any(|part| part.layout == "auto")
+                || !layouts::plan::planned_for_style(clip, clip.recipe.as_ref())
                 || options
                     .layout
                     .is_some_and(|name| clip.parts.iter().any(|part| part.layout != name))
@@ -626,6 +627,26 @@ fn run_phases(
             if clip.recipe.is_none() && !clip.edited() && styler.put_on(clip)? {
                 clips::save(file, clip)?;
                 styled += 1;
+            }
+        }
+        // A frame with several people, a shape, a background or padding changes how the clip is laid out: those clips are planned again
+        // now that they have it (the scans are kept, so this is quick).
+        let again: Vec<PathBuf> = loaded
+            .iter()
+            .filter(|(_, clip)| !layouts::plan::planned_for_style(clip, clip.recipe.as_ref()))
+            .map(|(file, _)| file.clone())
+            .collect();
+        if !again.is_empty() {
+            let layout_options = layouts::run::Options {
+                content_type: &content_type,
+                layout: options.layout,
+                quality: 1080,
+            };
+            layouts::run::run_files(&home, &folder, again.clone(), &layout_options, cancel.flag(), &mut |_| {})?;
+            for (file, clip) in &mut loaded {
+                if again.contains(file) {
+                    *clip = clips::load(file)?;
+                }
             }
         }
         styled
