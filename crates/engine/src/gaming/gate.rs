@@ -149,7 +149,7 @@ fn middle(values: &mut Vec<f32>) -> f32 {
 }
 
 /// The usual sharpness of this stream's game picture: the middle of the seconds that were read and have any detail.
-fn usual_detail(track: &Track) -> f32 {
+pub fn usual_detail(track: &Track) -> f32 {
     let mut seen: Vec<f32> = (0..track.covered.len())
         .filter(|s| track.covered[*s])
         .map(|s| track.detail.get(s).copied().unwrap_or(0.0))
@@ -246,6 +246,15 @@ fn kinds_of_dead(track: &Track, usual: f32, second: usize) -> (bool, bool, bool)
     let is_menu = track.lines.get(second).copied().unwrap_or(0.0) >= MENU_LINES && still < STILL;
     let is_mosaic = track.blocky.get(second).copied().unwrap_or(0.0) >= MOSAIC;
     (is_blurred, is_menu, is_mosaic)
+}
+
+/// Whether the game picture of `second` is a dead screen (a pause screen, a menu, a map, a mosaic), given the stream's `usual` sharpness
+/// (see [`usual_detail`]). A second the picture was not read for is not.
+pub fn dead_second(track: &Track, usual: f32, second: usize) -> bool {
+    track.covered.get(second).copied().unwrap_or(false) && {
+        let (blurred, menu, mosaic) = kinds_of_dead(track, usual, second);
+        blurred || menu || mosaic
+    }
 }
 
 /// Where the dead stretch (a pause screen, a menu, a map, a mosaic) that runs to the end of `from..to` starts, when it is at least `least`

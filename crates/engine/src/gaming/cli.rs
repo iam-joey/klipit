@@ -220,3 +220,67 @@ pub fn explain(input: &str) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(&out)?);
     Ok(())
 }
+
+/// The blind viewer test on the clips made from a video: each clip's words and pictures only (see [`super::blind`]). Prints how many
+/// fail each test and writes every clip's answers as JSON (`out`, or `gaming-blind-eval.json` in the video's folder).
+pub fn blind(input: &str, top: Option<usize>, fresh: bool, out: Option<PathBuf>) -> Result<()> {
+    use super::blind::{self, Test};
+    use crate::clips;
+    use crate::layouts::run::clip_files;
+    let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
+    let transcript = speech::saved(&folder)?;
+    let mut files = clip_files(&folder)?;
+    files.truncate(top.unwrap_or(usize::MAX));
+    let mut loaded = Vec::new();
+    for file in &files {
+        let clip = clips::load(file)?;
+        let (start, end) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+        loaded.push((clip.id.clone(), Test { start, end, title: clip.hook.lines.join(" ") }));
+    }
+    let spans: Vec<(f64, f64)> = loaded.iter().map(|(_, test)| (test.start, test.end)).collect();
+    let fetched = blind::fetch(&folder, &spans, 1.0, manifest.info.duration)?;
+    let provider = crate::model::default_provider()?;
+    let ask = |_: &str, prompt: &str, schema: &serde_json::Value, options: &crate::model::AskOptions| crate::model::ask_json(provider.as_ref(), prompt, schema, options);
+    let cut = |at: &[f64], out: &std::path::Path, tag: &str| blind::frames_at(&folder, &fetched, at, out, tag);
+    const CACHE: &str = "gaming-blind-eval.json";
+    if fresh {
+        let _ = std::fs::remove_file(folder.join(CACHE));
+    }
+    let hinglish = transcript.language == crate::speech::hindi::HINDI;
+    let eval = blind::Eval {
+        folder: &folder,
+        frames: &cut,
+        words: &transcript.words,
+        hinglish,
+        hint: format!(" \"{}\" on channel \"{}\"", manifest.info.title, manifest.info.channel.clone().unwrap_or_default()),
+        cache: CACHE,
+        step: "blind",
+        ask: &ask,
+    };
+    let tests: Vec<Test> = loaded.iter().map(|(_, test)| test.clone()).collect();
+    let outcomes = blind::run(&eval, &tests, true);
+    let counts = blind::count(&outcomes);
+    let rows: Vec<serde_json::Value> = loaded
+        .iter()
+        .zip(&outcomes)
+        .map(|((id, test), outcome)| {
+            serde_json::json!({"id": id, "start": test.start, "end": test.end, "seconds": test.end - test.start, "title": test.title, "blind": outcome})
+        })
+        .collect();
+    let file = out.unwrap_or_else(|| folder.join("gaming-blind-eval-result.json"));
+    paths::write_atomic(&file, &serde_json::to_string_pretty(&serde_json::json!({"counts": counts, "clips": rows}))?)?;
+    let long = tests.iter().filter(|test| test.end - test.start > super::limits::normal_longest() + 0.05).count();
+    eprintln!(
+        "{} clips, {} judged: unclear start {}, unfinished end {}, no clear moment {}, title not delivered {}; {} longer than {:.0} s",
+        tests.len(),
+        counts.judged,
+        counts.unclear_start,
+        counts.unfinished_end,
+        counts.no_clear_moment,
+        counts.title_not_delivered,
+        long,
+        super::limits::normal_longest()
+    );
+    println!("{}", file.display());
+    Ok(())
+}

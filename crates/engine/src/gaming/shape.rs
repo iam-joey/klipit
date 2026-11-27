@@ -8,12 +8,13 @@
 //! second of the reaction), ends the clip on the end of a word (never in the middle of one) once the reaction has died away, and gives the
 //! payoff the setup it needs when the lines before it belong to it.
 
+use super::limits::{normal_longest, shortest};
 use super::windows::Signals;
 use crate::picks::{Adjustment, Pick};
 use crate::speech::{Sentence, Transcript, Word};
 
-/// The clip is at least this long and at most this.
-pub const SHORTEST: f64 = 18.0;
+/// The clip is at least this long and at most this (see `limits.json`, which holds the numbers; `LONGEST` is the same number for the
+/// picker's range, which is a constant, and a test holds the two together).
 pub const LONGEST: f64 = 30.0;
 /// The shortest a clip the model picks may be before it is shaped: the shaping adds the setup and the aftermath.
 pub const PICKED_SHORTEST: f64 = 10.0;
@@ -340,7 +341,7 @@ pub fn shaped_with(
             // No payoff that the signals can show: keep the length in bounds and leave the rest.
             return (
                 bounded_start(start, end, sentences, words),
-                end.min(start + LONGEST),
+                end.min(start + normal_longest()),
                 None,
             );
         }
@@ -383,40 +384,40 @@ pub fn shaped_with(
     // then more setup is taken, from the sentence starts before it.
     let mut new_end = new_end;
     let cap = (known_until + 0.5).max(at + 2.0);
-    if new_end - new_start < SHORTEST && new_end < at + TAIL.1 && new_end < cap {
-        let wanted = (new_start + SHORTEST).min(at + TAIL.1).min(cap);
+    if new_end - new_start < shortest() && new_end < at + TAIL.1 && new_end < cap {
+        let wanted = (new_start + shortest()).min(at + TAIL.1).min(cap);
         // A finished end up to LENGTH_GIVE short of the shortest beats a cut in the middle of a line that makes it long enough.
         let later = finished_end(words, sentences, at, wanted - 0.3 - LENGTH_GIVE, duration).filter(|end| *end >= wanted - LENGTH_GIVE && *end <= at + TAIL.1 + FINISH_WORD);
         new_end = later.unwrap_or_else(|| end_at(wanted, wanted - 0.3, words)).min(duration).min(cap).max(new_end);
     }
-    if new_end - new_start < SHORTEST {
-        let want = new_end - SHORTEST;
+    if new_end - new_start < shortest() {
+        let want = new_end - shortest();
         let earlier = start_near(want, want - 5.0, want.min(new_start - 0.5), sentences, words);
         new_start = if earlier < new_start { earlier } else { want.min(new_start) };
     }
-    // And not longer than the longest: the setup gives way first, but not the joke's line; when the line would still not fit, the aftermath does.
-    if new_end - new_start > LONGEST {
+    // And not longer than the normal longest: the setup gives way first, but not the joke's line; when the line would still not fit, the aftermath does.
+    if new_end - new_start > normal_longest() {
         let latest = anchor.map_or(f64::MAX, |anchor| anchor.start - 0.5);
-        new_start = start_near(new_end - LONGEST, new_end - LONGEST, new_end - LONGEST + 5.0, sentences, words)
-            .max(new_end - LONGEST)
+        new_start = start_near(new_end - normal_longest(), new_end - normal_longest(), new_end - normal_longest() + 5.0, sentences, words)
+            .max(new_end - normal_longest())
             .min(latest);
     }
-    if new_end - new_start > LONGEST {
-        new_end = end_at(new_start + LONGEST, new_start + LONGEST - 1.0, words).min(new_start + LONGEST);
+    if new_end - new_start > normal_longest() {
+        new_end = end_at(new_start + normal_longest(), new_start + normal_longest() - 1.0, words).min(new_start + normal_longest());
     }
     (new_start.max(0.0), new_end, Some(pay))
 }
 
 fn bounded_start(start: f64, end: f64, sentences: &[Sentence], words: &[Word]) -> f64 {
-    if end - start > LONGEST {
+    if end - start > normal_longest() {
         start_near(
-            end - LONGEST,
-            end - LONGEST,
-            end - LONGEST + 5.0,
+            end - normal_longest(),
+            end - normal_longest(),
+            end - normal_longest() + 5.0,
             sentences,
             words,
         )
-        .max(end - LONGEST)
+        .max(end - normal_longest())
     } else {
         start
     }
@@ -461,13 +462,15 @@ pub fn trim_kept(cleaned: &mut crate::clips::cleanup::Cleaned, from: f64, to: f6
 }
 
 /// A shaped clip shorter than this (a joke at the very start of the video, or one with a hole in the transcript after it, so that the
-/// aftermath could not be kept) is dropped: it is not a clip.
-pub const SHORTEST_KEPT: f64 = SHORTEST - 3.0;
+/// aftermath could not be kept) is dropped: it is not a clip (see `limits.json`).
+pub fn shortest_kept() -> f64 {
+    super::limits::Limits::built_in().shortest_kept
+}
 
-/// Drops the picks that the shaping left shorter than [`SHORTEST_KEPT`]. Returns how many.
+/// Drops the picks that the shaping left shorter than [`shortest_kept`]. Returns how many.
 pub fn without_stubs(picks: &mut Vec<Pick>) -> usize {
     let before = picks.len();
-    picks.retain(|pick| pick.end - pick.start >= SHORTEST_KEPT);
+    picks.retain(|pick| pick.end - pick.start >= shortest_kept());
     before - picks.len()
 }
 
@@ -694,7 +697,7 @@ pub(crate) mod tests {
             40.0 - start <= PAYOFF_BY + 0.01 && 40.0 - start >= 5.0,
             "{start}"
         );
-        assert!(end - start >= SHORTEST && end - start <= LONGEST);
+        assert!(end - start >= shortest() && end - start <= normal_longest());
         // The start is a sentence start, or at least the start of a word (never in the middle of one).
         assert!(transcript.words.iter().any(|w| (w.start - start).abs() < 1e-9), "{start}");
     }
@@ -709,7 +712,7 @@ pub(crate) mod tests {
             "the start is not moved later when the clip is short"
         );
         assert!(
-            end <= 23.0 + TAIL.1 + 0.7 && end - start >= SHORTEST - 0.01,
+            end <= 23.0 + TAIL.1 + 0.7 && end - start >= shortest() - 0.01,
             "{start} {end}"
         );
         // A payoff in the first seconds of a pick still gets a clip of the least length, with the setup taken from before the pick.
@@ -723,7 +726,7 @@ pub(crate) mod tests {
             100.0,
         );
         assert!(
-            end - start >= SHORTEST - 0.01 && start < 50.0,
+            end - start >= shortest() - 0.01 && start < 50.0,
             "{start} {end}"
         );
     }
@@ -830,7 +833,7 @@ pub(crate) mod tests {
         let s = strengths(300, &[(104, 1.0), (105, 0.8)]);
         let anchor = Anchor { start: 99.0, end: 105.0, verbal: true };
         let (start, end, _) = shaped_with(&s, &s, &transcript, 96.0, 118.0, 300.0, Some(anchor));
-        assert!(end - start <= LONGEST + 1e-6 && end > 105.0 && start <= 98.5, "{start} {end}");
+        assert!(end - start <= normal_longest() + 1e-6 && end > 105.0 && start <= 98.5, "{start} {end}");
     }
 
     #[test]
@@ -853,7 +856,7 @@ pub(crate) mod tests {
         let (start, end, at) = shaped(&s, &s, &transcript, 38.0, 48.0, 100.0);
         assert_eq!(at, Some(40.0));
         assert!(start <= 32.0 && 40.0 - start >= PAYOFF_AT_LEAST - 1.0, "{start}");
-        assert!(end - start <= LONGEST);
+        assert!(end - start <= normal_longest());
         // Lines that are far before it (a gap of seconds) are another moment: not added, and only the clip's least length is made up.
         let gappy = Transcript {
             language: "en".into(),
@@ -908,7 +911,7 @@ pub(crate) mod tests {
         apply(&mut picks, &transcript, &signals, 100.0);
         let pick = &picks[0];
         assert!(
-            pick.end - pick.start <= LONGEST && pick.end < 40.0 + TAIL.1 + 1.0,
+            pick.end - pick.start <= normal_longest() && pick.end < 40.0 + TAIL.1 + 1.0,
             "{} {}",
             pick.start,
             pick.end
@@ -1082,6 +1085,6 @@ pub(crate) mod tests {
         let transcript = talk(100);
         let (start, end, at) = shaped(&vec![0.0; 100], &vec![0.0; 100], &transcript, 0.0, 50.0, 100.0);
         assert_eq!(at, None);
-        assert!(end - start <= LONGEST + 0.01);
+        assert!(end - start <= normal_longest() + 0.01);
     }
 }

@@ -148,6 +148,8 @@ pub fn fingerprint(signals: &Signals) -> String {
         hash.update(signals.factors().iter().sum::<f32>().to_le_bytes());
         hash.update(visual.expr.iter().sum::<f32>().to_le_bytes());
     }
+    // Picks that did not go through the stand-alone pass (see `standalone`), or through another version of it, are made again.
+    hash.update(super::standalone::VERSION.to_le_bytes());
     hash.update(signals.delay().to_le_bytes());
     format!(
         "\n[gaming signals {:x}]",

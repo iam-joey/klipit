@@ -195,6 +195,13 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
         } else {
             false
         };
+        // Each chosen clip is re-cut so that it stands alone: the model sees it and 30 s round it, and a blind viewer drops one with no
+        // clear moment and rewrites a title the clip does not deliver (see `gaming::standalone`).
+        if job.provider.sees_pictures() {
+            let ask = |step: &str, prompt: &str, schema: &Value, options: &AskOptions| model::ask_json(&job.meter.step(job.provider, step), prompt, schema, options);
+            let stand = crate::gaming::standalone::Job::for_video(job.folder, job.home, job.info, job.transcript, &signals, &ask);
+            crate::gaming::standalone::pass(&stand, &mut picks, job.settled.count);
+        }
         chosen = job.settled.count.min(picks.len());
         // Each chosen clip's title is checked against what is said and shown in the clip itself (what was looked at has its title already).
         if !looked {

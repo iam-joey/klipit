@@ -433,6 +433,21 @@ enum GamingAction {
         #[arg(long, default_value_t = 30)]
         windows: usize,
     },
+    /// The blind viewer test (for measuring, not for users): a model is given only what is inside each clip of the video (its words with their
+    /// times and a picture every two seconds, no title) and says whether it opens clearly, has a clear moment, ends naturally and delivers its title.
+    Blind {
+        /// A video link, or the path of a video file, with its clips made.
+        input: String,
+        /// Only the first this-many clips (best first).
+        #[arg(long)]
+        top: Option<usize>,
+        /// Ask again: the answers kept from an earlier run are not used.
+        #[arg(long)]
+        fresh: bool,
+        /// Where the per-clip answers are written, as JSON.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// List the best windows by what has been measured so far.
     Windows {
         input: String,
@@ -708,6 +723,7 @@ fn run(command: Commands) -> Result<()> {
             GamingAction::Transcribe { input, model, language, windows, hours } => {
                 clipkit_engine::gaming::cli::transcribe(&input, model, language.as_deref(), windows, hours)
             }
+            GamingAction::Blind { input, top, fresh, out } => clipkit_engine::gaming::cli::blind(&input, top, fresh, out),
             GamingAction::Explain { input } => clipkit_engine::gaming::cli::explain(&input),
             GamingAction::Look { input, windows } => clipkit_engine::gaming::cli::look_at(&input, windows),
         },

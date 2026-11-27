@@ -15,8 +15,12 @@
 //! * [`regions`]: writing down only those windows of a long stream.
 //! * [`shape`]: where the payoff of a picked clip is and how much tail to keep after it.
 //! * [`title`]: the title as the winning reels write it, and its emoji.
+//! * [`limits`]: the bounds on a clip's length, as data.
+//! * [`blind`]: a viewer who has only the clip says whether it opens clearly, has a moment, ends naturally and delivers its title.
+//! * [`standalone`]: the picked clips re-cut so that each makes sense on its own, by a model that sees the clip and 30 s round it.
 
 pub mod audio;
+pub mod blind;
 pub mod camera;
 pub mod chat;
 pub mod cli;
@@ -26,9 +30,11 @@ pub mod face;
 pub mod funny;
 pub mod gate;
 pub mod lag;
+pub mod limits;
 pub mod prompt;
 pub mod regions;
 pub mod shape;
+pub mod standalone;
 pub mod style;
 pub mod title;
 pub mod vision;

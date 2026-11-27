@@ -1,0 +1,10 @@
+{
+  "shortest": 18.0,
+  "normal_longest": 30.0,
+  "longest": 45.0,
+  "shortest_kept": 15.0,
+  "context": 30.0,
+  "menu_starts": 18,
+  "menu_ends": 14,
+  "clips_per_request": 2
+}
