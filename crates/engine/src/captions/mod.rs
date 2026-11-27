@@ -65,6 +65,10 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: boo
     if let Some(recipe) = &clip.recipe {
         let card = recipe.ending.card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
         whole["recipe"] = json!({"captions": recipe.captions, "title": recipe.title, "card": card});
+        // The follow badge and the logo are drawn with the captions too; only a clip that has them says so, so that others are not drawn again.
+        if recipe.ending.follow.is_some() || recipe.ending.logo.is_some() {
+            whole["moves"] = json!({"follow": recipe.ending.follow, "logo": recipe.ending.logo.as_ref().map(|logo| crate::export::batch::file_stamp(Path::new(&logo.image)))});
+        }
     }
     // Pictures drawn small are not the usual ones, so each has its own print.
     if draft {
@@ -146,8 +150,11 @@ fn draw(
     let kind = if draft { DRAFT_FOLDER } else { CAPTIONS_FOLDER };
     let mut inputs = Vec::new();
     let mut prints = Vec::new();
+    // The logos the clips have as watermarks: the program that draws reads those pictures, and nothing else of the person's.
+    let mut logos: Vec<PathBuf> = Vec::new();
     for file in files {
         let mut clip = clips::load(file)?;
+        logos.extend(clip.recipe.iter().flat_map(|recipe| recipe.ending.logo.iter()).map(|logo| PathBuf::from(&logo.image)));
         if let Some(layout) = unplanned(&clip) {
             return Err(Problem::new(Code::NoLayouts, format!("The clip {} has no room planned for its captions: its layout \"{layout}\" has no safe zones.", clip.id)).fix("Plan the layouts first.").about(clip.id).into());
         }
@@ -180,7 +187,8 @@ fn draw(
     // The program that draws text someone else wrote (a hook title, a transcript's words) may read its own files, the clip files
     // it is given and the person's own styles, and write only the pictures: it cannot start a program or touch anything else.
     if tools::bundled("node").as_deref() == Some(node.as_path()) {
-        command.args(sandbox(&[&dir, &out, &own_styles], &out));
+        let readable: Vec<&Path> = [dir.as_path(), out.as_path(), own_styles.as_path()].into_iter().chain(logos.iter().map(PathBuf::as_path)).collect();
+        command.args(sandbox(&readable, &out));
     }
     command.arg(script).arg("--out").arg(&out);
     if let Some(style) = options.style {

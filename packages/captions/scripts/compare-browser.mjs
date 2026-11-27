@@ -46,10 +46,13 @@ async function chromeFrames(chrome, moments) {
       canvas.width = 1080; canvas.height = 1920;
       const ctx = canvas.getContext('2d');
       const out = [];
+      const logo = new Image();
+      logo.src = '/test/fixtures/logo.png';
+      await logo.decode();
       for (const [file, style, seconds, recipe] of moments) {
         const clip = lib.readClipFile(await (await fetch(file)).json());
         if (recipe) clip.recipe = { name: 'compare', ...recipe };
-        const scene = lib.createScene(clip, styles, { style });
+        const scene = lib.createScene(clip, styles, { style, logo });
         scene.draw(ctx, seconds);
         out.push(canvas.toDataURL('image/png'));
       }
@@ -99,9 +102,18 @@ const OPTIONS = [
   { captions: {}, title: { mode: 'sub', text: 'From the full episode' } },
 ];
 const OPTION_STYLES = ['bold', 'serif', 'box'];
+/** The moves over the picture (`recipe.ending`): the follow badge sliding up and settled, the logo, both. Times are from the end of the clip. */
+const MOVES = [
+  [{ ending: { follow: {} } }, [-1.9, -1.7, -1.2, -0.3]],
+  [{ ending: { follow: { text: 'Follow for the full episode and more' } } }, [-0.8]],
+  [{ ending: { logo: { image: 'logo.png' } } }, [0.2, 3, -0.1]],
+  [{ captions: { anim: 'fullline', place: 'over' }, ending: { follow: {}, logo: { image: 'logo.png' } } }, [-0.9]],
+];
 
 /** The moments to compare: every style on every fixture, at times that show the title and captions in different states, then the options. */
 const withRecipe = (clip, recipe) => ({ ...clip, recipe: { name: 'compare', ...recipe } });
+
+const LOGO_ART = await loadImage(join(root, 'test/fixtures/logo.png'));
 
 export function moments(styles) {
   const out = [];
@@ -124,6 +136,12 @@ export function moments(styles) {
         out.push([`/test/fixtures/${file}`, style, 1.5, recipe]);
       }
     }
+    for (const style of OPTION_STYLES) {
+      for (const [recipe, times] of MOVES) {
+        const { duration } = createScene(withRecipe(clip, recipe), styles, { style, logo: LOGO_ART });
+        for (const t of times) out.push([`/test/fixtures/${file}`, style, Math.round((t < 0 ? duration + t : t) * 30) / 30, recipe]);
+      }
+    }
   }
   return out;
 }
@@ -142,7 +160,7 @@ export async function compare() {
   const rows = [];
   for (const [index, [file, style, seconds, recipe]] of list.entries()) {
     const clip = readClipFile(JSON.parse(readFileSync(join(root, file.slice(1)), 'utf8')));
-    createScene(recipe ? withRecipe(clip, recipe) : clip, styles, { style }).draw(mctx, seconds);
+    createScene(recipe ? withRecipe(clip, recipe) : clip, styles, { style, logo: LOGO_ART }).draw(mctx, seconds);
     sctx.clearRect(0, 0, 1080, 1920);
     sctx.drawImage(await loadImage(Buffer.from(theirs[index].split(',')[1], 'base64')), 0, 0);
     const a = premultiplied(mctx.getImageData(0, 0, 1080, 1920).data);

@@ -8,7 +8,7 @@ const bridge = () => createMockBridge("cards", { fast: true, freeze: true });
 async function defaults(b = bridge()): Promise<StyleChoice> {
   const catalog = await b.styleCatalog();
   const numbers = Object.fromEntries(catalog.sections.flatMap((s) => s.numbers ?? []).map((n) => [n.id, n.default]));
-  return { ...catalog.defaults.podcast, musicVolume: numbers.volume, musicPeak: numbers.peak, musicRise: numbers.rise, handle: null, subLine: null } as StyleChoice;
+  return { ...catalog.defaults.podcast, musicVolume: numbers.volume, musicPeak: numbers.peak, musicRise: numbers.rise, handle: null, logo: null, subLine: null } as StyleChoice;
 }
 
 describe("the Style Studio list", () => {

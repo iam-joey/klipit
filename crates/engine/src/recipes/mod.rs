@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 use crate::captions;
 use crate::clips::{
-    self, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Effect, EffectKind, EffectSource, EndCard, Ending, Opening, Position, Recipe, Side, Title,
+    self, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Effect, EffectKind, EffectSource, Emph, EndCard, Ending, FollowBadge, Opening, Position, Recipe, Rise, Side, Title, Watermark,
 };
 use crate::intake::Manifest;
 use crate::layouts::{self, plan::Plan, slot};
@@ -145,6 +145,12 @@ pub struct PresetEnding {
     pub fade_out: Option<f64>,
     #[serde(default)]
     pub card: Option<Card>,
+    /// A "Follow for more" badge over the last seconds of the picture.
+    #[serde(default)]
+    pub follow: Option<FollowBadge>,
+    /// The person's own logo as a watermark in the top right corner for the whole clip: the logo itself is the person's (`Customise::watermark`).
+    #[serde(default)]
+    pub watermark: bool,
 }
 
 /// An effect a preset puts on the clip. Times are seconds into the clip; with none the effect has its usual length (or, for a progress bar,
@@ -189,6 +195,12 @@ pub struct Preset {
     /// The music bed that goes with the style; none when not given.
     #[serde(default)]
     pub music: Option<PresetMusic>,
+    /// The bed stays under the voice for the whole clip: a bed the clip has that rises is made steady. (A style that says nothing leaves a clip's bed as it is.)
+    #[serde(default)]
+    pub steady_music: bool,
+    /// What is done at the clip's big moments (a zoom punch or a shake); none when not given (what the clip has is left alone).
+    #[serde(default)]
+    pub emph: Option<Emph>,
 }
 
 /// The bed a preset suggests: a level against the voice, and either a track named or a family (`slowed-phonk`, `hip-hop`, `pop-dance`,
@@ -203,6 +215,9 @@ pub struct PresetMusic {
     pub family: Option<String>,
     /// dB against the voice while it speaks.
     pub level: f64,
+    /// The bed rises over the last seconds of the clip, so that the clip ends on the music (see `clips::Rise`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rise: Option<Rise>,
 }
 
 impl PresetMusic {
@@ -212,11 +227,13 @@ impl PresetMusic {
         if let Some(track) = &self.track {
             let mut music = clips::Music::new(track.clone());
             music.level = self.level;
+            music.rise = self.rise;
             return Some(music);
         }
         let mood = crate::music::select::mood_of(clip);
         crate::music::select::bed_for(home, library, clip, mood, used).map(|mut music| {
             music.level = music.level.min(self.level);
+            music.rise = self.rise;
             music
         })
     }
@@ -233,6 +250,8 @@ pub struct Customise {
     pub title: Option<String>,
     /// The emoji (a sticker's name) at the end of the title bar.
     pub emoji: Option<String>,
+    /// The full path of the person's logo, for a style with a logo watermark.
+    pub watermark: Option<PathBuf>,
 }
 
 fn unreadable(file: &Path, reason: String) -> anyhow::Error {
@@ -323,6 +342,12 @@ impl Preset {
             if !(-40.0..=6.0).contains(&music.level) {
                 return Err(wrong("the music level must be from -40 to 6 dB".into()));
             }
+            if music.rise.is_some() && self.steady_music {
+                return Err(wrong("the music rises or stays steady, not both".into()));
+            }
+            if let Some(reason) = music.rise.and_then(|rise| rise.fault(music.level)) {
+                return Err(wrong(reason));
+            }
         }
         Ok(())
     }
@@ -366,6 +391,12 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
             (made.has_content() || !card.needs_content).then_some(made)
         }
     };
+    let logo = match (preset.ending.watermark, &custom.watermark) {
+        (true, Some(path)) => Some(Watermark { image: path.display().to_string() }),
+        (true, None) => return Err(bad(format!("The style {} has a logo watermark, so it needs your logo.", preset.name))),
+        (false, Some(_)) => return Err(bad(format!("The style {} has no logo watermark, so there is nowhere to put a logo.", preset.name))),
+        (false, None) => None,
+    };
     Ok(Recipe {
         name: preset.name.clone(),
         captions: CaptionPlan {
@@ -382,8 +413,11 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         ending: Ending {
             fade_out: preset.ending.fade_out,
             card,
+            follow: preset.ending.follow.clone(),
+            logo,
         },
         music: preset.music.as_ref().map(serde_json::to_value).transpose()?,
+        emph: preset.emph,
     })
 }
 
@@ -406,10 +440,58 @@ fn effects_of(clip: &ClipFile, preset: &Preset) -> Result<Vec<Effect>> {
         effect.params.extend(template.params.clone());
         made.push(effect);
     }
+    made.extend(emphasis_effects(clip, preset.emph));
     for effect in &mut made {
         effect.source = EffectSource::Auto;
     }
     Ok(made)
+}
+
+/// The most big moments a clip gets an emphasis on, and the least time between two of them (seconds): a clip that jerks all the time looks cheap.
+const EMPH_MOST: usize = 3;
+const EMPH_APART: f64 = 3.0;
+
+/// Where a clip's big moments are, as seconds of the source video: its punchlines (where the laugh or the payoff lands), and when picking found
+/// none its strongest line (where the music's drop goes too). Only moments that are kept, at least [`EMPH_APART`] apart, the first [`EMPH_MOST`].
+fn big_moments(clip: &ClipFile) -> Vec<f64> {
+    let kept = |at: f64| clip.kept.iter().any(|span| span.start <= at && at < span.end);
+    let mut found: Vec<f64> = clip
+        .scorecard
+        .iter()
+        .flat_map(|card| card.punchlines.iter().map(|punchline| punchline.start))
+        .filter(|at| kept(*at))
+        .collect();
+    if found.is_empty() {
+        let at = crate::clips::Timeline::new(clip).source_time(crate::music::select::peak_of(clip) * clip.seconds());
+        found.push(at);
+    }
+    found.sort_by(f64::total_cmp);
+    let mut apart: Vec<f64> = Vec::new();
+    for at in found {
+        if apart.last().is_none_or(|last| at - last >= EMPH_APART) && apart.len() < EMPH_MOST {
+            apart.push(at);
+        }
+    }
+    apart
+}
+
+/// The effects for what a style does at the clip's big moments: a zoom or a shake at each; none for `None` or no choice.
+fn emphasis_effects(clip: &ClipFile, emph: Option<Emph>) -> Vec<Effect> {
+    let kind = match emph {
+        Some(Emph::Zoom) => EffectKind::Zoom,
+        Some(Emph::Shake) => EffectKind::Shake,
+        Some(Emph::None) | None => return Vec::new(),
+    };
+    let timeline = crate::clips::Timeline::new(clip);
+    big_moments(clip)
+        .into_iter()
+        .filter_map(|at| {
+            let from = timeline.clip_time(at)?;
+            let to = (from + kind.usual_seconds().unwrap_or(1.0)).min(clip.seconds());
+            let (start, end) = crate::effects::to_source(clip, from, to);
+            (end > start).then(|| Effect::new(kind, start, end))
+        })
+        .collect()
 }
 
 /// The effects of the clip once the preset is on it: what the rules put there before is replaced, a person's own stay (a look of a person's
@@ -448,6 +530,16 @@ pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<
         let library = crate::music::Library::open(&home)?;
         if let Some(music) = choice.bed(&home, &library, clip, used) {
             places.push(("/music".into(), Some(json!(music))));
+        }
+    } else if let (Some(choice), Some(music)) = (&preset.music, &clip.music) {
+        // A bed the clip has is its own, but whether it rises is the style's to say when the style says (a style that does not leaves it).
+        if choice.rise.is_some() || preset.steady_music {
+            let mut shaped = music.clone();
+            shaped.rise = choice.rise;
+            if let Some(rise) = &shaped.rise {
+                shaped.level = shaped.level.min(rise.peak - 1.0);
+            }
+            places.push(("/music".into(), Some(json!(shaped))));
         }
     }
     let now = serde_json::to_value(&*clip)?;
@@ -804,11 +896,11 @@ mod tests {
             podcast_punch(&mut own);
             assert_eq!(own.music.unwrap().track, "/some/song.m4a");
             // A track named by the preset is used as it is; a preset that names both a track and a family, or neither, is refused.
-            let named = PresetMusic { track: Some("a".into()), family: None, level: -8.0 };
+            let named = PresetMusic { track: Some("a".into()), family: None, level: -8.0, rise: None };
             let (home, nothing) = (Path::new("/no/such/home"), crate::music::Library::default());
             assert_eq!(named.bed(home, &nothing, &clip, &[]).unwrap().track, "a");
             let mut both = built_in("podcast_punch");
-            both.music = Some(PresetMusic { track: Some("a".into()), family: Some("b".into()), level: -6.0 });
+            both.music = Some(PresetMusic { track: Some("a".into()), family: Some("b".into()), level: -6.0, rise: None });
             assert!(both.check(&openings(Path::new("/no/such/home")).unwrap()).is_err());
         });
     }
@@ -875,5 +967,52 @@ mod tests {
         for name in ["podcast_punch", "title_bar_podcast", "dark_one_word"] {
             assert!(preset(Path::new("/no/such/home"), name).is_ok());
         }
+    }
+
+    #[test]
+    fn emphasis_goes_on_the_big_moments_a_few_apart_and_only_where_the_clip_is_kept() {
+        use crate::picks::{Punchline, TagKind};
+        let punch = |start: f64| Punchline { kind: TagKind::Punchline, words: "x".into(), start, end: start + 0.5 };
+        let mut clip = made();
+        // Kept: 9.88-10.42, 10.88-12.62, 14.88-16.12 (source seconds). No punchline: the strongest line (30% in) is the one moment.
+        assert_eq!(big_moments(&clip).len(), 1);
+        // One in a cut part and one at once after another do not count; one near the start and one at the end do.
+        clip.scorecard.as_mut().unwrap().punchlines = vec![punch(15.9), punch(10.0), punch(10.3), punch(13.0), punch(14.9)];
+        assert_eq!(big_moments(&clip), vec![10.0, 14.9], "{:?}", big_moments(&clip));
+        clip.scorecard.as_mut().unwrap().punchlines = (0..6).map(|n| punch(9.9 + n as f64 * 0.3)).collect();
+        assert_eq!(big_moments(&clip).len(), 1, "moments within three seconds of each other are one");
+        // Each moment is a zoom or a shake of the kind's usual length, on the clip's clock inside the clip; none for none.
+        clip.scorecard.as_mut().unwrap().punchlines = vec![punch(10.0), punch(14.9)];
+        let zooms = emphasis_effects(&clip, Some(Emph::Zoom));
+        assert_eq!(zooms.len(), 2);
+        assert!(zooms.iter().all(|effect| effect.kind == EffectKind::Zoom && effect.end > effect.start && effect.end <= 16.12 + 1e-6));
+        let shakes = emphasis_effects(&clip, Some(Emph::Shake));
+        assert!(shakes.iter().all(|effect| effect.kind == EffectKind::Shake && (effect.end - effect.start) < 0.5));
+        assert!(emphasis_effects(&clip, Some(Emph::None)).is_empty() && emphasis_effects(&clip, None).is_empty());
+    }
+
+    #[test]
+    fn a_style_with_a_logo_watermark_needs_the_logo_and_the_badge_goes_on_the_recipe() {
+        let known = built_in_openings();
+        let mut preset = preset(Path::new("/no/such/home"), "dark_one_word").unwrap();
+        assert!(recipe_of(&preset, &known, &Customise::default()).unwrap().ending.logo.is_none());
+        preset.ending.follow = Some(FollowBadge { text: Some("Follow".into()), seconds: Some(3.0) });
+        preset.ending.watermark = true;
+        preset.emph = Some(Emph::Shake);
+        assert!(recipe_of(&preset, &known, &Customise::default()).unwrap_err().to_string().contains("needs your logo"));
+        let custom = Customise { watermark: Some("/Users/me/logo.png".into()), ..Customise::default() };
+        let made = recipe_of(&preset, &known, &custom).unwrap();
+        assert_eq!(made.ending.logo, Some(Watermark { image: "/Users/me/logo.png".into() }));
+        assert_eq!((made.ending.follow.as_ref().unwrap().seconds, made.emph), (Some(3.0), Some(Emph::Shake)));
+        // A logo for a style that has nowhere for it is refused.
+        preset.ending.watermark = false;
+        assert!(recipe_of(&preset, &known, &custom).unwrap_err().to_string().contains("nowhere to put a logo"));
+        // A bed that rises must end louder than it sits, and cannot also be steady.
+        let mut rising = Preset { music: Some(PresetMusic { track: None, family: Some("hip-hop".into()), level: -10.0, rise: Some(Rise { peak: -12.0, seconds: 5.0 }) }), ..preset.clone() };
+        assert!(rising.check(&known).unwrap_err().to_string().contains("louder"));
+        rising.music.as_mut().unwrap().rise = Some(Rise { peak: -2.0, seconds: 5.0 });
+        rising.check(&known).unwrap();
+        rising.steady_music = true;
+        assert!(rising.check(&known).unwrap_err().to_string().contains("not both"));
     }
 }

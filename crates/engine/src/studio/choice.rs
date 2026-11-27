@@ -37,13 +37,15 @@ pub struct StyleChoice {
     pub opening: String,
     pub emph: String,
     pub ending: String,
-    /// How loud the music is (percent), where it peaks (percent of the clip) and how long it takes to rise (seconds): for the options that
-    /// use them (`used_by` in the list).
+    /// How loud the music is under the voice at most (dB; the clip's mood and language can make it quieter), how loud it is against the voice
+    /// where a rise ends (dB) and how long the rise takes (seconds): for the options that use them (`used_by` in the list).
     pub music_volume: f64,
     pub music_peak: f64,
     pub music_rise: f64,
     /// The person's handle for a "handle" ending. Not needed by the others.
     pub handle: Option<String>,
+    /// The full path of the person's logo (a PNG with a see-through background is best), for a "logo" ending. Not needed by the others.
+    pub logo: Option<String>,
     /// The second line under the headline, for a "headline + sub-line" headline (the same on every clip it is put on). Not needed by the others.
     pub sub_line: Option<String>,
 }
@@ -64,6 +66,8 @@ pub struct Built {
     pub preset: Preset,
     /// The text of the end card, for a "handle" ending.
     pub handle: Option<String>,
+    /// The person's logo, for a "logo" ending: it goes on every clip as a watermark.
+    pub watermark: Option<std::path::PathBuf>,
     /// The music is taken off the clips instead of kept.
     pub clear_music: bool,
 }
@@ -105,6 +109,7 @@ impl StyleChoice {
             music_peak: 0.0,
             music_rise: 0.0,
             handle: None,
+            logo: None,
             sub_line: None,
         }
     }
@@ -272,6 +277,27 @@ impl StyleChoice {
                 ));
             }
         }
+        if self.mappings().iter().any(|mapping| mapping.watermark) {
+            let logo = self.logo.as_deref().map(str::trim).unwrap_or_default();
+            if logo.is_empty() {
+                return Err(bad(
+                    "The logo watermark needs your logo.",
+                    "Pick the picture of your logo (a PNG with a see-through background looks best).",
+                ));
+            }
+            if !crate::clips::is_picture_path(logo) {
+                return Err(bad(
+                    "That logo is not a picture Clipkit can put on the clip.",
+                    "Pick a PNG, JPEG or WebP file.",
+                ));
+            }
+        }
+        if self.mappings().iter().any(|mapping| mapping.music.as_ref().is_some_and(|music| music.rise.is_some())) && self.music_peak <= self.music_volume {
+            return Err(bad(
+                "The music has to rise to louder than it sits under the voice.",
+                "Pick a higher peak, or a lower volume.",
+            ));
+        }
         if self
             .mappings()
             .iter()
@@ -307,6 +333,11 @@ impl StyleChoice {
     pub fn build(&self, kind: &str) -> Result<Built> {
         self.check(kind)?;
         let mappings = self.mappings();
+        if let Some(logo) = self.logo.as_deref().map(str::trim).filter(|_| mappings.iter().any(|mapping| mapping.watermark)) {
+            if !std::path::Path::new(logo).is_file() {
+                return Err(bad("Your logo is not where it was.", "Pick the picture of your logo again."));
+            }
+        }
         let first = |pick: fn(&Mapping) -> Option<&String>| {
             mappings.iter().find_map(|mapping| pick(mapping)).cloned()
         };
@@ -370,12 +401,23 @@ impl StyleChoice {
                     colour: None,
                     needs_content: true,
                 }),
+                follow: mappings.iter().find_map(|mapping| mapping.follow.clone()),
+                watermark: mappings.iter().any(|mapping| mapping.watermark),
             },
             effects: mappings
                 .iter()
                 .filter_map(|mapping| mapping.effect.clone())
                 .collect(),
-            music: mappings.iter().find_map(|mapping| mapping.music.clone()),
+            music: mappings.iter().find_map(|mapping| mapping.music.clone()).map(|mut music| {
+                // The volume is the most the bed may sit under the voice (the mood and language can put it lower); a rise ends where the choice says.
+                music.level = music.level.min(self.music_volume);
+                if let Some(rise) = &mut music.rise {
+                    (rise.peak, rise.seconds) = (self.music_peak, self.music_rise);
+                }
+                music
+            }),
+            steady_music: mappings.iter().any(|mapping| mapping.steady_music),
+            emph: mappings.iter().find_map(|mapping| mapping.emph),
         };
         Ok(Built {
             layout,
@@ -385,6 +427,11 @@ impl StyleChoice {
                     .as_deref()
                     .map(|handle| handle.trim().to_string()),
             ),
+            watermark: mappings
+                .iter()
+                .any(|mapping| mapping.watermark)
+                .then(|| self.logo.as_deref().map(|logo| std::path::PathBuf::from(logo.trim())))
+                .flatten(),
             clear_music: mappings.iter().any(|mapping| mapping.clear_music),
         })
     }

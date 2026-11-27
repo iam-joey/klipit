@@ -4,9 +4,10 @@ import { animation, HIGHLIGHT, place as placeOf, PLACES, POP, SUB_LINE, type Pla
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
 import { CANVAS, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
-import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type Stickers } from './effects.ts';
+import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type StickerArt, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
 import { backdropBehind, guard } from './contrast.ts';
+import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSeconds, drawBadge, drawLogo, FOLLOW_TEXT, USUAL_FRAME, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
 import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
 import { captionWords, partAt, timeline, type Timeline } from './timeline.ts';
@@ -18,11 +19,15 @@ export interface SceneOptions {
   style?: string;
   /** The pictures for the sticker effects, by name; a clip that has a sticker needs it here. */
   stickers?: Stickers;
+  /** The picture of the person's logo, when the clip's recipe has one (`ending.logo`): a browser's `Image`, or @napi-rs/canvas's. */
+  logo?: StickerArt;
+  /** The size of the frame the moves (the follow badge and the logo) are drawn on: 1080 x 1920 unless it says another, as for 1:1 or 4:5. */
+  frame?: Frame;
 }
 
 /** Something on screen from `start` to `end` (seconds of the clip), and where it may sit. */
 export interface Shown {
-  kind: 'caption' | 'title' | 'sticker';
+  kind: 'caption' | 'title' | 'sticker' | 'badge' | 'logo';
   start: number;
   end: number;
   /** The words as they are written on screen. */
@@ -336,6 +341,44 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
   });
 }
 
+/** The moves of the clip's ending that are drawn over the picture: the follow badge over its last seconds, and the logo for all of it. */
+function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, where: Place, frame: Frame, logo: StickerArt | undefined, drawn: Item[]): Item[] {
+  const items: Item[] = [];
+  const last = clip.parts.length - 1;
+  const badge = clip.recipe?.ending?.follow;
+  if (badge) {
+    const text = badge.text ?? FOLLOW_TEXT;
+    const start = Math.max(0, snap(duration - badgeSeconds(badge)));
+    // It rests above the captions and, when the title is on screen there too and the badge would run into it, above the title: over the picture, never on the words.
+    const captions = captionZone(clip, last, where);
+    const title = drawn.find((item) => item.shown.kind === 'title' && item.shown.part === last && item.shown.end > start)?.shown.zone;
+    const room = (above: Rect) => ({ ...captions, y: above.y });
+    const probe = badgeHeight(frame);
+    const zone = title && title.y < captions.y && title.y + title.height > captions.y - probe - BADGE_GAP * frame.width ? room(title) : captions;
+    let box: ReturnType<typeof badgeBox> | null = null;
+    items.push({
+      shown: { kind: 'badge', start, end: duration, text, words: text.split(/\s+/).filter(Boolean), zone, part: last },
+      state(t) {
+        const look = badgeLook(t - start);
+        return { key: `b|${look.rise.toFixed(3)}|${look.opacity.toFixed(2)}`, view: { scale: look.rise, steps: [], opacity: look.opacity } };
+      },
+      paint(ctx, view) {
+        box ??= badgeBox(ctx, style.title.font, text, frame, zone);
+        drawBadge(ctx, style.title.font, text, box, view.scale, view.opacity ?? 1);
+      },
+    });
+  }
+  if (clip.recipe?.ending?.logo) {
+    if (logo === undefined) throw new Problem('bad_input', `The logo of the clip ${clip.id} has not been loaded.`, { fix: 'Pick the logo again.', subject: clip.id });
+    items.push({
+      shown: { kind: 'logo', start: 0, end: duration, text: '', words: [], zone: { x: 0, y: 0, width: frame.width, height: 0 }, part: 0 },
+      state: () => ({ key: 'logo', view: { scale: 1, steps: [] } }),
+      paint: (ctx) => drawLogo(ctx, logo, frame),
+    });
+  }
+  return items;
+}
+
 /**
  * The style's captions as a clip's recipe has them: a style preset can say how many words are on screen and whether they move on with each
  * word said, and a way for the words to come (`anim`, which sets those itself, and how they appear and what pops).
@@ -365,7 +408,13 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
   const groups = groupWords(captionWords(clip), caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
 
   const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour) }));
-  const items = [...stickerItems(clip, time, snap, options.stickers, where), ...captionItems(clip, caption, groups, snap, marks, where, moves), ...titleItems(clip, style.title, parts, time.duration, snap, options.stickers)];
+  const frame = options.frame ?? USUAL_FRAME;
+  const drawn = [
+    ...stickerItems(clip, time, snap, options.stickers, where),
+    ...captionItems(clip, caption, groups, snap, marks, where, moves),
+    ...titleItems(clip, style.title, parts, time.duration, snap, options.stickers),
+  ];
+  const items = [...drawn, ...moveItems(clip, style, time.duration, snap, where, frame, options.logo, drawn)];
   const visible = (t: number) => items.filter((item) => item.shown.start - EPS <= t && t < item.shown.end - EPS);
 
   const scene: Scene = {
@@ -378,7 +427,7 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
         .map((item) => item.state(t).key)
         .join(';'),
     draw(ctx, t) {
-      ctx.clearRect(0, 0, CANVAS.width, CANVAS.height);
+      ctx.clearRect(0, 0, Math.max(CANVAS.width, frame.width), Math.max(CANVAS.height, frame.height));
       for (const item of visible(t)) item.paint(ctx, item.state(t).view);
     },
     changes() {

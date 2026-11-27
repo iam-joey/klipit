@@ -64,6 +64,15 @@ export async function loadStickers(names: string[], dir = STICKERS_DIR): Promise
   return found;
 }
 
+/** The picture of the person's logo (a PNG, JPEG or WebP file); one that cannot be read is a plain problem. */
+export async function loadLogo(path: string): Promise<unknown> {
+  try {
+    return await loadImage(path);
+  } catch (error) {
+    throw new Problem('bad_input', `The logo ${path} could not be read as a picture.`, { fix: 'Pick the logo again (a PNG with a see-through background works best).', detail: String(error) });
+  }
+}
+
 /** The clip file at `path`, checked; a file that cannot be read or is not JSON is a plain problem. */
 export function readClipFileAt(path: string): ClipFile {
   const where = `The clip file ${resolve(path)}`;
@@ -115,7 +124,9 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
   const { scale = 1, ...sceneOptions } = options;
   const names = stickerNames(clip).filter(Boolean);
   const stickers = sceneOptions.stickers ?? (names.length ? await loadStickers(names) : undefined);
-  const scene = createScene(clip, styles, { ...sceneOptions, stickers });
+  const logoFile = clip.recipe?.ending?.logo?.image;
+  const logo = sceneOptions.logo ?? (logoFile ? await loadLogo(logoFile) : undefined);
+  const scene = createScene(clip, styles, { ...sceneOptions, stickers, logo });
   const width = Math.round(CANVAS.width * scale);
   const height = Math.round(CANVAS.height * scale);
   const canvas = createCanvas(width, height);

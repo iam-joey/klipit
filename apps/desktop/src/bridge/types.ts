@@ -644,18 +644,21 @@ export interface StyleChoice {
   opening: string;
   emph: string;
   ending: string;
-  /** How loud the music is (percent), where it peaks (percent of the clip) and how long it takes to rise (seconds). */
+  /** How loud the music sits under the voice at most (dB, -30 to -6; the clip's mood and language can make it quieter), how loud it is against the
+   * voice where a rise ends (dB, -12 to 0) and how long the rise takes (seconds, 2 to 10). The peak and the length are for `music: "rise"`. */
   musicVolume: number;
   musicPeak: number;
   musicRise: number;
   /** The person's handle, for the "handle" ending (`ending: "handle"`); null otherwise. */
   handle: string | null;
+  /** The full path of the person's logo picture (PNG, JPEG or WebP), for the "logo" ending (`ending: "logo"`); null otherwise. */
+  logo: string | null;
   /** The line under the headline, for `headline: "sub"` (the same on every clip it is put on); null otherwise. */
   subLine: string | null;
 }
 
 /** The ids of the groups: the fields of a StyleChoice that hold an option id. */
-export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle">;
+export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle" | "logo">;
 
 export interface StyleReel {
   page: string;
