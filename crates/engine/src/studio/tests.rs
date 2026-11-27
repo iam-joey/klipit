@@ -1042,6 +1042,22 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     assert_eq!(pip.cap_pos, "below");
     assert!(pip.blocked("podcast").iter().any(|entry| entry.group == "capPos" && entry.option == "middle"));
     assert!(plain(&{ let mut wrong = pip.clone(); wrong.set("capPos", "over"); wrong }).contains("under the pictures"));
+    // The logo is in the corner the headline takes on the square and portrait frames, and the news card has its banner there.
+    let mut logo = choice_with("ending", "logo");
+    logo.check("podcast").unwrap();
+    logo.size = "1:1".into();
+    assert!(plain(&logo).contains("headline sits where the logo goes"), "{}", plain(&logo));
+    assert!(logo.with_pick("ending", "stop").check("podcast").is_ok());
+    logo.headline = "off".into();
+    logo.check("podcast").unwrap();
+    let mut news = choice_with("template", "news");
+    (news.ending, news.logo) = ("logo".into(), choice_with("ending", "logo").logo);
+    assert!(plain(&news).contains("banner"), "{}", plain(&news));
+    let tall = choice_with("ending", "logo");
+    let mut tall_square = tall.clone();
+    tall_square.set("size", "4:5");
+    assert!(tall_square.blocked("podcast").is_empty());
+    assert!(tall.blocked("podcast").iter().any(|entry| entry.group == "template" && entry.option == "news"));
     // A choice that has a conflict already lists nothing (it is told when it is applied), and every ready-made podcast style is free of them.
     let mut wrong = card.clone();
     wrong.set("size", "1:1");

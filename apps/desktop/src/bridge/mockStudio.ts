@@ -52,6 +52,8 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
     if (sticker && choice.frame !== "solo") return { message: "A hook box, poll or comment goes over the full-frame picture, so it goes with the Solo frame.", fix: "Pick Solo for the frame, or no sticker." };
     if (card && choice.capPos !== "below") return { message: "The captions of a post card or news card are on the card, under the picture.", fix: "Pick Below for the captions, or no card." };
     if (several.includes(choice.frame) && choice.capPos !== "below") return { message: "Split, Picture in picture and Trio put the captions under the pictures.", fix: "Pick Below for the captions, or another frame." };
+    if (choice.ending === "logo" && kind === "news") return { message: "The news card has its own banner in the corner where the logo goes.", fix: "Pick another ending, or another card." };
+    if (choice.ending === "logo" && (choice.size !== "9:16" || several.includes(choice.frame)) && choice.headline !== "off") return { message: "On the square and portrait frames, and with Split, Picture in picture and Trio, the headline sits where the logo goes.", fix: "Turn the headline off, or pick 9:16 and another frame, or another ending." };
     return null;
   };
   const picked = (choice: StyleChoice, group: string, option: string): StyleChoice => {

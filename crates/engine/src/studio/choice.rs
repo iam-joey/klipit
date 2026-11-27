@@ -95,6 +95,7 @@ const SOLO: &str = "solo";
 const SEVERAL: [&str; 3] = ["split", "pip", "trio"];
 const BELOW: &str = "below";
 
+
 /// What a choice becomes in the engine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Built {
@@ -395,6 +396,15 @@ impl StyleChoice {
         }
         if self.cap_pos != BELOW && SEVERAL.contains(&self.frame.as_str()) {
             return conflict("capPos", "Split, Picture in picture and Trio put the captions under the pictures.", "Pick Below for the captions, or another frame.");
+        }
+        // The logo is small in the top right corner. The news card has its banner there, and on the square and portrait frames and the frames with several pictures the headline sits there.
+        if self.mappings(kind).iter().any(|mapping| mapping.watermark) {
+            if templates.iter().any(|template| matches!(template, Template::News)) {
+                return conflict("ending", "The news card has its own banner in the corner where the logo goes.", "Pick another ending, or another card.");
+            }
+            if (self.size != "9:16" || SEVERAL.contains(&self.frame.as_str())) && self.headline != "off" {
+                return conflict("ending", "On the square and portrait frames, and with Split, Picture in picture and Trio, the headline sits where the logo goes.", "Turn the headline off, or pick 9:16 and another frame, or another ending.");
+            }
         }
         None
     }
