@@ -115,9 +115,10 @@ fn vertical_open(open: &Opening, (x, y, w, h): Area, canvas: Canvas, frames: i64
     let backdrop = behind.and_then(|behind| backdrop("bgo", behind, &stage_frame));
     // With a background to show, the boxes are drawn on a mask (white where the background shows) and the picture is merged with the background through it.
     // Without, they are black boxes over the picture.
-    let (colour, from) = if backdrop.is_some() { ("white", "mask") } else { ("black", input) };
+    let merged = backdrop.is_some();
+    let (colour, from) = if merged { ("white", "mask") } else { ("black", input) };
     let mut graph = backdrop.unwrap_or_default();
-    if !graph.is_empty() {
+    if merged {
         graph.push(format!("color=c=black:s={}x{}:r={},format=yuv420p,setsar=1,trim=end_frame={frames}[mask]", canvas.width(), canvas.height(), canvas.fps_text));
     }
     graph.push(format!(
@@ -135,10 +136,13 @@ fn vertical_open(open: &Opening, (x, y, w, h): Area, canvas: Canvas, frames: i64
         (format!("{cx:.2}+{half_w}"), "0".to_string()),
     ];
     let mut last = from.to_string();
-    let merged = !graph.is_empty() && from == "mask";
     for (n, (bx, by)) in moves.iter().take(boxes).enumerate() {
         let last_box = n + 1 == boxes;
-        let out = if last_box && !merged { output.to_string() } else if last_box { "maskout".to_string() } else { format!("{output}{n}") };
+        let out = match (last_box, merged) {
+            (true, false) => output.to_string(),
+            (true, true) => "maskout".to_string(),
+            (false, _) => format!("{output}{n}"),
+        };
         graph.push(format!("[{last}][k{n}]overlay=x='{bx}':y='{by}':eof_action=pass:{enable}[{out}]"));
         last = out;
     }
