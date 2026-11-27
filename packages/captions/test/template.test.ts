@@ -1,8 +1,9 @@
 // The Style Studio's templates (cards and stickers), no captions, and "two at a time".
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createScene, type ClipFile, type RecipeTemplate } from '../src/index.ts';
-import { initials } from '../src/template.ts';
+import { createCanvas } from '@napi-rs/canvas';
+import { createScene, type Canvas2D, type ClipFile, type RecipeTemplate } from '../src/index.ts';
+import { initials, NEWS } from '../src/template.ts';
 import { canvas, changed, fixture, inkBox, styles } from './helpers.ts';
 
 const area = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
@@ -21,6 +22,8 @@ function carded(template: RecipeTemplate, extra: Partial<NonNullable<ClipFile['r
     }
   });
 }
+/** The red, as the three bytes of a colour written `#rrggbb`. */
+const hexOf = (colour: string): number[] => [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16));
 const POST: RecipeTemplate = { kind: 'post', dark: false, name: 'Sam Rivera', handle: 'samrivera' };
 
 test('Two at a time is what Podcast Punch always drew: the same pictures as mode word with two words', () => {
@@ -101,18 +104,44 @@ test('the captions read on every card page at every caption look', () => {
   }
 });
 
-test('the news ticker moves a whole step each frame and the other templates do not move', () => {
+test('the news ticker is drawn apart: the card is the same picture at every frame, and the strip under it moves a whole step each frame', () => {
   const news = createScene(carded({ kind: 'news' }, { captions: { off: true } }), styles);
-  const [a, b, c] = [news.keyAt(1), news.keyAt(1 + 1 / 30), news.keyAt(1 + 2 / 30)];
-  assert.ok(a !== b && b !== c);
-  const post = createScene(carded(POST, { captions: { off: true } }), styles);
-  assert.equal(post.keyAt(1), post.keyAt(2));
-  const { ctx } = canvas();
+  // One picture for the whole card (the ticker was a different picture at each frame before: over a thousand for a clip).
+  assert.equal(news.keyAt(1), news.keyAt(1 + 1 / 30));
+  assert.ok(news.changes().length < news.duration, `${news.changes().length} pictures for ${news.duration} seconds`);
+  const ticker = news.ticker!;
+  const { surface, ctx } = canvas();
+  const { width, period } = ticker.measure(ctx);
+  assert.ok(period > 100 && width >= period + 1080, `${width} wide for a text that repeats after ${period}`);
+  // Whole pixels, the same step each frame, and round to the start when the text has gone by once.
+  const at = (frame: number) => ticker.offset(frame / 30, period);
+  assert.deepEqual([0, 1, 2, 3].map(at), [0, 6, 12, 18]);
+  assert.ok(Number.isInteger(at(77)) && at(77) < period);
+  assert.ok(at(Math.ceil((period / 6) * 3)) < period);
+  // The card has a hole where the bar goes (the strip shows through it), and nothing else of the card moves.
+  const bar = { y: ticker.y, height: ticker.height };
+  assert.deepEqual(bar, { y: 1524, height: 66 });
   news.draw(ctx, 1);
-  const first = ctx.getImageData(0, 1530, 1080, 50).data.slice();
-  news.draw(ctx, 1 + 1 / 30);
-  const second = ctx.getImageData(0, 1530, 1080, 50).data;
-  assert.notDeepEqual(first, second);
+  const { data } = ctx.getImageData(0, 0, 1080, 1920);
+  const alpha = (x: number, y: number) => data[(y * 1080 + x) * 4 + 3]!;
+  assert.equal(alpha(500, bar.y + 30), 0);
+  assert.equal(alpha(500, bar.y - 4), 255);
+  assert.equal(alpha(500, bar.y + bar.height + 4), 255);
+  // The strip is the red bar with the title in white along it.
+  const strip = createCanvas(width, ticker.height);
+  const stripCtx = strip.getContext('2d') as unknown as Canvas2D & { getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } };
+  ticker.draw(stripCtx);
+  const pixels = stripCtx.getImageData(0, 0, width, ticker.height).data;
+  assert.equal(pixels[3], 255);
+  assert.deepEqual([...pixels.slice(0, 3)], hexOf(NEWS.red));
+  let white = 0;
+  for (let at = 0; at < pixels.length; at += 4) if (pixels[at] === 255 && pixels[at + 1] === 255 && pixels[at + 2] === 255) white++;
+  assert.ok(white > 500, 'the text is in the strip');
+  assert.ok(surface.width === 1080);
+  // The other templates have none, and do not move.
+  const post = createScene(carded(POST, { captions: { off: true } }), styles);
+  assert.equal(post.ticker, undefined);
+  assert.equal(post.keyAt(1), post.keyAt(2));
 });
 
 test('stickers go in the title zone, smaller when it cannot hold them, and carry only the person\'s own words', () => {
@@ -172,6 +201,6 @@ test('a card sets its headline once: a later picture of the same card measures n
     counts.push(measured);
   }
   const [first, later] = counts as [number, number];
-  // The ticker still measures its own text each time (two calls); the headline's fit (a call for each word at each size tried) is not repeated.
+  // The headline's fit (a call for each word at each size tried) is not repeated.
   assert.ok(later < first, `${later} measurements for the second picture, ${first} for the first`);
 });

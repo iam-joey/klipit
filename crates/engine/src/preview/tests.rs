@@ -63,6 +63,7 @@ fn captions(folder: &Path, size: u32) -> CaptionList {
             .collect(),
         width: Some(size),
         endcard: None,
+        ticker: None,
     }
 }
 

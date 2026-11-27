@@ -272,6 +272,7 @@ pub(crate) fn read_captions(folder: &Path) -> Result<CaptionList> {
             .frames
             .iter()
             .any(|frame| !plain(&frame.file) || !folder.join(&frame.file).is_file())
+        || list.ticker.as_ref().is_some_and(|strip| !plain(&strip.file) || !folder.join(&strip.file).is_file())
     {
         return Err(missing().into());
     }

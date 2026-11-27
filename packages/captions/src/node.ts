@@ -106,10 +106,13 @@ export interface Rendered {
   frames: Frame[];
   /** The picture of the end card's text, when the clip has one (laid over black after the last line). */
   endcard?: string;
+  /** The news ticker, when the clip has one: a strip, drawn once, to be slid to the left under the pictures above (see `Ticker`). Sizes are those of the 1080-wide frame; the strip itself is drawn at the pictures' own width. */
+  ticker?: { file: string; y: number; height: number; speed: number; period: number; fps: number };
 }
 
 const BLANK = 'blank.png';
 const END_CARD = 'endcard.png';
+const TICKER = 'ticker.png';
 /** How many images are being encoded and written at once: encoding is the slow part and runs off the main thread. */
 const IN_FLIGHT = 8;
 
@@ -160,7 +163,17 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
     drawEndCard(ctx, clip, scene.style);
     await writeFile(join(folder, endcard), await canvas.encode('png', { compressionLevel: 1 }));
   }
-  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width, height, fps: scene.fps, duration: scene.duration, images, frames, ...(endcard ? { endcard } : {}) };
+  let ticker: Rendered['ticker'];
+  if (scene.ticker) {
+    const { width: across, period } = scene.ticker.measure(ctx);
+    const strip = createCanvas(Math.round(across * scale), Math.round(scene.ticker.height * scale));
+    const stripCtx = strip.getContext('2d');
+    if (scale !== 1) stripCtx.scale(scale, scale);
+    scene.ticker.draw(stripCtx);
+    await writeFile(join(folder, TICKER), await strip.encode('png', { compressionLevel: 1 }));
+    ticker = { file: TICKER, y: scene.ticker.y, height: scene.ticker.height, speed: scene.ticker.speed, period, fps: scene.ticker.fps };
+  }
+  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width, height, fps: scene.fps, duration: scene.duration, images, frames, ...(endcard ? { endcard } : {}), ...(ticker ? { ticker } : {}) };
   writeFileSync(join(folder, 'list.json'), JSON.stringify(rendered, null, 1) + '\n');
   return rendered;
 }

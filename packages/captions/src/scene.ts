@@ -10,7 +10,7 @@ import { backdropBehind, contrast, guard, parseColour, READABLE } from './contra
 import { BADGE_GAP, badgeBox, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, FOLLOW_TEXT, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
 import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
-import { drawn, NEWS, pageOf, stickerRoom, type Page } from './template.ts';
+import { drawn, NEWS, pageOf, stickerRoom, type Page, type Ticker } from './template.ts';
 import { captionWords, partAt, timeline, type Timeline } from './timeline.ts';
 
 export interface SceneOptions {
@@ -48,8 +48,10 @@ export interface Scene {
   shown: Shown[];
   /** Says what is on screen at `t` and how: equal for two moments exactly when their pictures are. `''` when nothing is. */
   keyAt(t: number): string;
-  /** Clears `ctx` and draws what is on screen at `t` (seconds of the clip). */
+  /** Clears `ctx` and draws what is on screen at `t` (seconds of the clip). Not the ticker, if the clip has one: it is drawn apart, so that this picture does not change with it. */
   draw(ctx: Canvas2D, t: number): void;
+  /** What moves on its own along the bottom of the frame (the news card's ticker), under what `draw` draws; undefined when the clip has none. */
+  ticker?: Ticker;
   /** The stretches of the clip in which the picture does not change, as `[start, end)`, in order. */
   changes(): { start: number; end: number; key: string }[];
 }
@@ -433,24 +435,27 @@ function onPage(own: CaptionStyle, page: Page, news: boolean): CaptionStyle {
 }
 
 /** The template items: the card or sticker of each part of the clip, in the title zone of its layout, the same for the whole of it. */
-function templateItems(clip: ClipFile, parts: Bounds, duration: number, fps: number): Item[] {
+function templateItems(clip: ClipFile, parts: Bounds, duration: number, fps: number): { items: Item[]; ticker?: Ticker } {
   const template = clip.recipe?.template;
-  if (!template) return [];
+  if (!template) return { items: [] };
   const words = clip.hook.lines.join(' ').split(/\s+/).filter(Boolean);
   const items: Item[] = [];
+  let ticker: Ticker | undefined;
   for (const [part, bounds] of parts.entries()) {
     const [from, to] = [Math.max(0, bounds.start), Math.min(duration, bounds.end)];
     if (to - from <= EPS) continue;
     const zones = zonesOf(clip, part);
     const zone = titleRoom(clip, part);
     const made = drawn(clip, template, part, zones, fps);
+    // The same bar under every part of the clip.
+    ticker ??= made.ticker;
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
       state: (t) => ({ key: `${made.key(t)}|${part}`, view: { scale: 1, steps: [], at: t } }),
       paint: (ctx, view) => made.paint(ctx, view.at ?? 0),
     });
   }
-  return items;
+  return { items, ticker };
 }
 
 export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOptions = {}): Scene {
@@ -472,8 +477,9 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
 
   const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour) }));
   const frame = options.frame ?? canvasOf(clip);
+  const card = templateItems(clip, parts, time.duration, fps);
   const made = [
-    ...templateItems(clip, parts, time.duration, fps),
+    ...card.items,
     ...stickerItems(clip, time, snap, options.stickers, where),
     ...captionItems(clip, caption, groups, snap, marks, where, moves, flat),
     ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),
@@ -486,6 +492,7 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
     fps,
     duration: time.duration,
     shown: items.map((item) => item.shown),
+    ...(card.ticker ? { ticker: card.ticker } : {}),
     keyAt: (t) =>
       visible(t)
         .map((item) => item.state(t).key)

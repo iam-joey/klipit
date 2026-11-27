@@ -108,6 +108,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   useEffect(() => setBroken(false), [address]);
   const picture = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
+  /** The news ticker: a box the size of its bar, with the wide strip in it moved along each frame (not drawn again). */
+  const tickerBox = useRef<HTMLDivElement>(null);
+  const tickerStrip = useRef<HTMLCanvasElement>(null);
   const flash = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -199,7 +202,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     let fallback = 0;
     // Styles are written only when they change.
     const written: Record<string, string> = {};
-    const put = (name: string, element: HTMLElement | null, property: "filter" | "transform" | "opacity", value: string) => {
+    // The strip of the news ticker is drawn once for each scene and width, and slid along after that.
+    const strip = { scene: null as Scene | null, width: 0, period: 1 };
+    const put = (name: string, element: HTMLElement | null, property: "filter" | "transform" | "opacity" | "display", value: string) => {
       if (!element || written[name] === value) return;
       written[name] = value;
       element.style[property] = value;
@@ -262,6 +267,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         put("transform", canvas, "transform", "");
         put("flash", flash.current, "opacity", "0");
         put("frame", frame.current, "opacity", "1");
+        put("ticker", tickerBox.current, "display", "none");
         player.sinceKey = "";
         player.dirty = true;
         return true;
@@ -285,6 +291,26 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         put("frame", frame.current, "opacity", String(fadeUp(opening, t)));
       }
 
+      const bar = current?.ticker;
+      const [box, across] = [tickerBox.current, tickerStrip.current];
+      if (bar && box && across) {
+        if (strip.scene !== current || strip.width !== widthPx) {
+          const sctx = across.getContext("2d");
+          if (sctx) {
+            const size = bar.measure(sctx as never);
+            across.width = Math.ceil(size.width * scale);
+            across.height = Math.ceil(bar.height * scale);
+            across.style.width = `${size.width}px`;
+            across.style.height = `${bar.height}px`;
+            sctx.setTransform(scale, 0, 0, scale, 0, 0);
+            bar.draw(sctx as never);
+            Object.assign(strip, { scene: current, width: widthPx, period: size.period });
+          }
+        }
+        put("ticker", box, "display", "block");
+        put("ticker-y", box, "transform", `translateY(${bar.y}px)`);
+        put("ticker-x", across, "transform", `translateX(${-bar.offset(t, strip.period)}px)`);
+      } else put("ticker", box, "display", "none");
       if (current) {
         const key = `${current.keyAt(t)}|${widthPx}`;
         if (key !== player.sinceKey) {
@@ -363,6 +389,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       <div className="studio-stage" ref={stage} style={{ aspectRatio: `${FRAME.width} / ${frameHeight}` }}>
         <div className="studio-frame" ref={frame} style={{ height: frameHeight, transform: `scale(${width / FRAME.width})` }}>
           <canvas ref={picture} className="studio-picture" aria-label="The clip with the style you chose" role="img" />
+          <div ref={tickerBox} className="studio-ticker" style={{ display: "none" }}>
+            <canvas ref={tickerStrip} aria-hidden />
+          </div>
           <div ref={flash} className="studio-flash" />
           <canvas ref={overlay} className="studio-captions" aria-hidden />
         </div>

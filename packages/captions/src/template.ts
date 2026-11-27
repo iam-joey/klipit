@@ -256,7 +256,62 @@ const tickerText = (clip: ClipFile): string => `${titleOf(clip).toUpperCase()}  
 /** How far the ticker has moved at `t`, in whole pixels (the picture changes by that much from one frame to the next). */
 const tickerAt = (t: number, fps: number): number => Math.round(Math.round(t * fps) * (TICKER_SPEED / fps));
 
-function drawNews(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, height: number, moved: number, fit: Fit): void {
+/** Where the news ticker's bar starts, from the top of a frame `height` tall. */
+const tickerTop = (height: number): number => height - SAFE_BOTTOM - TICKER;
+
+/**
+ * The news ticker: a red bar along the bottom of the frame with the title running along it, to the left. It is not part of the card's picture (which is then the
+ * same from one frame to the next, with a hole where the bar goes): it is one wide strip, drawn once, that whatever shows the clip slides along under the card, a whole
+ * number of pixels more at each frame (the export with ffmpeg, from the `ticker` of the caption list; the studio's preview with its own small canvas). All sizes are
+ * those of the 1080-wide frame.
+ */
+export interface Ticker {
+  /** Where the bar is on the frame, and how tall. */
+  y: number;
+  height: number;
+  /** How many pixels a second the text moves to the left. */
+  speed: number;
+  /** The frame's rate that the moves are whole pixels at. */
+  fps: number;
+  /** How wide the strip is (the text repeated enough to cover the frame wherever the move has got to) and after how many pixels the text repeats; measured on a canvas, as it is drawn with the card's font. */
+  measure(ctx: Canvas2D): { width: number; period: number };
+  /** Draws the strip, from the left edge of the canvas: the red bar and the text. */
+  draw(ctx: Canvas2D): void;
+  /** How many pixels the strip has gone to the left at `t` (seconds of the clip), given its `period`. */
+  offset(t: number, period: number): number;
+}
+
+function tickerOf(clip: ClipFile, height: number, fps: number): Ticker {
+  const text = tickerText(clip);
+  const measured = (ctx: Canvas2D): number => {
+    ctx.font = fontOf(SANS, 34);
+    return ctx.measureText(text).width;
+  };
+  return {
+    y: tickerTop(height),
+    height: TICKER,
+    speed: TICKER_SPEED,
+    fps,
+    measure: (ctx) => {
+      const period = measured(ctx);
+      return { width: Math.ceil(period) + CANVAS.width, period };
+    },
+    draw: (ctx) => {
+      const period = measured(ctx);
+      ctx.fillStyle = NEWS.red;
+      ctx.beginPath();
+      ctx.rect(0, 0, Math.ceil(period) + CANVAS.width, TICKER);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = WHITE;
+      for (let x = 0; x < period + CANVAS.width; x += period) ctx.fillText(text, x, TICKER / 2 + 2);
+    },
+    offset: (t, period) => tickerAt(t, fps) % period,
+  };
+}
+
+function drawNews(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, height: number, fit: Fit): void {
   const window = windowOf(clip, part);
   page(ctx, NEWS.page, window, windowRadius(clip, part), height);
   // The banner: red, with a white dot and the words, and a LIVE tag.
@@ -301,24 +356,8 @@ function drawNews(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, heigh
   ctx.rect(window.x, window.y, window.width, window.height);
   ctx.fillStyle = 'rgba(255,255,255,0.35)';
   ctx.fill('evenodd');
-  // The ticker, along the bottom, moving to the left.
-  const top = height - SAFE_BOTTOM - TICKER;
-  ctx.fillStyle = NEWS.red;
-  ctx.beginPath();
-  ctx.rect(0, top, CANVAS.width, TICKER);
-  ctx.fill();
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, top, CANVAS.width, TICKER);
-  ctx.clip();
-  ctx.font = fontOf(SANS, 34);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = WHITE;
-  const text = tickerText(clip);
-  const wide = ctx.measureText(text).width;
-  for (let x = -(moved % wide); x < CANVAS.width; x += wide) ctx.fillText(text, x, top + TICKER / 2 + 2);
-  ctx.restore();
+  // The ticker goes along the bottom, under the card: a hole is left for it.
+  ctx.clearRect(0, tickerTop(height), CANVAS.width, TICKER);
 }
 
 // -------------------------------------------------------------- stickers ---
@@ -425,6 +464,8 @@ function drawComment(ctx: Canvas2D, zone: Rect, limit: number, clear: boolean, t
 export interface Drawn {
   key(t: number): string;
   paint(ctx: Canvas2D, t: number): void;
+  /** What moves on its own under the picture (the news ticker): not part of `paint`, so that `key` does not change with it. */
+  ticker?: Ticker;
 }
 
 /** Where a sticker goes: the room at the top of the frame when the layout has some clear of the faces, else the title zone (below them). */
@@ -441,7 +482,7 @@ export function drawn(clip: ClipFile, template: RecipeTemplate, part: number, zo
     case 'post':
       return { key: () => kind, paint: (ctx) => drawPost(ctx, clip, part, zone, template, height, fit) };
     case 'news':
-      return { key: (t) => `${kind}|${tickerAt(t, fps)}`, paint: (ctx, t) => drawNews(ctx, clip, part, zone, height, tickerAt(t, fps), fit) };
+      return { key: () => kind, paint: (ctx) => drawNews(ctx, clip, part, zone, height, fit), ticker: tickerOf(clip, height, fps) };
     case 'hook':
       return { key: () => kind, paint: (ctx) => drawHook(ctx, clip, room.zone, zones.captions.y, room.clear, fit) };
     case 'poll':

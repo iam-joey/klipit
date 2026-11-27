@@ -1681,6 +1681,26 @@ input[type="range"] {
   height: 100%;
 }
 
+/* The news ticker's bar: a window the width of the frame, with the wide strip slid along inside it. */
+.studio-ticker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1080px;
+  height: 66px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.studio-frame .studio-ticker canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 66px;
+  width: auto;
+  will-change: transform;
+}
+
 .studio-flash {
   background: #fff;
   opacity: 0;
