@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::{self, Layouts};
-use super::super::slot::{canvas_height, Area, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::super::slot::{canvas_height, face_fits, not_too_big, not_too_small, Area, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
 
 pub struct SpeakerFocus;
 
@@ -46,18 +46,10 @@ impl Layout for SpeakerFocus {
                 width = closer;
                 height = (width * shown_height / frame_width).floor();
             }
-            let landing = focus.height * frame_width / width;
-            if landing < rules.smallest_face {
-                return Err(Reason::FaceSmall { landing });
-            }
+            not_too_small(rules, focus.height * frame_width / width)?;
         }
         let enlargement = frame_width / width;
-        if enlargement > rules.max_enlargement {
-            return Err(Reason::TooBig {
-                needed: enlargement,
-                most: rules.max_enlargement,
-            });
-        }
+        not_too_big(rules, enlargement)?;
         let (cx, cy) = focus.centre();
         let crop = Area::new(
             (cx - width / 2.0).clamp(0.0, view.width - width).floor(),
@@ -67,9 +59,7 @@ impl Layout for SpeakerFocus {
             width,
             height,
         );
-        if crop.holds(&focus) < rules.face_fit {
-            return Err(Reason::FaceCut);
-        }
+        face_fits(rules, &crop, &focus)?;
         let mut clear = vec![focus.mapped(&crop, &frame)];
         // With room to zoom, the face is also shown larger, still where it was in the crop.
         let mut zoom = 1.0;

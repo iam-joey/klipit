@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::super::settings::{self, Layouts};
 use super::super::slot::{
-    above_and_below, canvas_height, picture_width, stack_extras, Area, Fit, Layout, Reason, View,
+    above_and_below, canvas_height, face_crop_is_fine, picture_width, stack_extras, Area, Fit, Layout, Reason, View,
     Zones,
 };
 
@@ -48,20 +48,8 @@ pub(super) fn stacked_fit(view: &View, faces: &[Area], names: &[&'static str]) -
     let mut enlargement: f64 = 0.0;
     for ((piece, face), band) in names.iter().zip(faces).zip(bands) {
         let crop = crop_for(face, &band, (view.width, view.height));
-        if crop.holds(face) < rules.face_fit {
-            return Err(Reason::FaceCut);
-        }
         let scale = band.width / crop.width;
-        if scale > rules.max_enlargement {
-            return Err(Reason::TooBig {
-                needed: scale,
-                most: rules.max_enlargement,
-            });
-        }
-        let landing = face.height * scale;
-        if landing < rules.smallest_face {
-            return Err(Reason::FaceSmall { landing });
-        }
+        face_crop_is_fine(rules, &crop, face, scale)?;
         enlargement = enlargement.max(scale);
         clear.push(face.mapped(&crop, &band));
         crops.insert(*piece, crop);

@@ -3,7 +3,7 @@
 //! that the window does not meet either.
 
 use super::super::settings::Layouts;
-use super::super::slot::{Area, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::super::slot::{face_crop_is_fine, Area, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
 use super::speaker_focus::{picture_area, SpeakerFocus};
 
 pub struct PictureInPicture;
@@ -43,20 +43,8 @@ impl Layout for PictureInPicture {
             side,
             side,
         );
-        if crop.holds(&partner) < rules.face_fit {
-            return Err(Reason::FaceCut);
-        }
         let scale = diameter / side;
-        if scale > rules.max_enlargement {
-            return Err(Reason::TooBig {
-                needed: scale,
-                most: rules.max_enlargement,
-            });
-        }
-        let landing = partner.height * scale;
-        if landing < rules.smallest_face {
-            return Err(Reason::FaceSmall { landing });
-        }
+        face_crop_is_fine(rules, &crop, &partner, scale)?;
         // The corner on the picture's lower right, or its lower left when the talker's face is over that one.
         let frame = picture_area(&view.settings.zones);
         let (margin, lift) = (f64::from(window.side), f64::from(window.lift));
