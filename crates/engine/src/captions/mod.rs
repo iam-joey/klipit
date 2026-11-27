@@ -69,6 +69,10 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: boo
         if recipe.ending.follow.is_some() || recipe.ending.logo.is_some() {
             whole["moves"] = json!({"follow": recipe.ending.follow, "logo": recipe.ending.logo.as_ref().map(|logo| crate::export::batch::file_stamp(Path::new(&logo.image)))});
         }
+        // A card or sticker is drawn with the captions too (its words, its colours); a clip without one is drawn from what it always was.
+        if let Some(template) = &recipe.template {
+            whole["recipe"]["template"] = json!(template);
+        }
     }
     // Pictures drawn small are not the usual ones, so each has its own print.
     if draft {
@@ -621,6 +625,14 @@ pub(crate) mod tests {
         assert_ne!(drawn_from(&clip, None, Some(30), false), before);
         clip.hook.lines = vec!["Another title".into()];
         assert_ne!(drawn_from(&clip, None, Some(25), false), before);
+        // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
+        let mut carded = made();
+        let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
+        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), music: None, template: Some(post(false)) });
+        let light = drawn_from(&carded, None, Some(25), false);
+        assert_ne!(light, before);
+        carded.recipe.as_mut().unwrap().template = Some(post(true));
+        assert_ne!(drawn_from(&carded, None, Some(25), false), light);
         // Emphasis and stickers are drawn with the captions, and only those: taking them off is a change too, back to what it was.
         let mut effects = made();
         effects

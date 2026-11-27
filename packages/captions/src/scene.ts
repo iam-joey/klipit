@@ -6,10 +6,11 @@ import type { Canvas2D } from './canvas.ts';
 import { CANVAS, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type StickerArt, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
-import { backdropBehind, guard } from './contrast.ts';
-import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSeconds, drawBadge, drawLogo, FOLLOW_TEXT, USUAL_FRAME, type Frame } from './moves.ts';
+import { backdropBehind, contrast, guard, parseColour, READABLE } from './contrast.ts';
+import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSeconds, drawBadge, drawLogo, FOLLOW_TEXT, frameOf, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
 import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
+import { drawn, NEWS, pageOf, type Page } from './template.ts';
 import { captionWords, partAt, timeline, type Timeline } from './timeline.ts';
 
 export interface SceneOptions {
@@ -21,7 +22,7 @@ export interface SceneOptions {
   stickers?: Stickers;
   /** The picture of the person's logo, when the clip's recipe has one (`ending.logo`): a browser's `Image`, or @napi-rs/canvas's. */
   logo?: StickerArt;
-  /** The size of the frame the moves (the follow badge and the logo) are drawn on: 1080 x 1920 unless it says another, as for 1:1 or 4:5. */
+  /** The size of the frame the moves (the follow badge and the logo) are drawn on: what the clip's recipe `size` says (1080 x 1920 for 9:16, 1080 x 1080 for 1:1, 1080 x 1350 for 4:5) unless this says another. */
   frame?: Frame;
 }
 
@@ -64,6 +65,8 @@ interface View {
   steps: number[];
   /** For each word of a caption: how it stands out, when it does. */
   marks?: (block.Emphasis | null)[];
+  /** When it is drawn (seconds of the clip), for what moves with the time (a ticker). */
+  at?: number;
   /** A sticker's turn (radians) and opacity. */
   turn?: number;
   opacity?: number;
@@ -106,7 +109,7 @@ function captionZone(clip: ClipFile, part: number, where: Place): Rect {
   if (where === 'below' || !picture) return captions;
   const lowest = captions.y + captions.height;
   let y = Math.min(Math.max(0, picture.y + PLACES[where].at * picture.height - captions.height / 2), lowest - captions.height);
-  if (clip.recipe?.title?.mode !== 'off' && y < title.y + title.height && y + captions.height > title.y) {
+  if ((clip.recipe?.template || clip.recipe?.title?.mode !== 'off') && y < title.y + title.height && y + captions.height > title.y) {
     y = title.y + title.height + captions.height <= lowest ? title.y + title.height : Math.max(0, title.y - captions.height);
   }
   return { ...captions, y };
@@ -154,11 +157,12 @@ interface Mark {
  * The look of a group's text: the style's, with a dark outline added when a colour of the text is close in lightness to the picture
  * behind it (a style with a box of its own is left, the box is the contrast).
  */
-function readable(clip: ClipFile, group: Group, zone: Rect, style: CaptionStyle, runs: block.Run[]): block.Look {
+function readable(clip: ClipFile, group: Group, zone: Rect, style: CaptionStyle, runs: block.Run[], flat: Page | null): block.Look {
   const look = lookOf(style);
   if (style.box || group.words.length === 0) return look;
   const middle = zone.y + zone.height / 2;
-  const behind = backdropBehind(clip, group.part, group.words[0]!.start, group.words[group.words.length - 1]!.end, middle - LINE / 2, middle + LINE / 2);
+  // On a card the captions are on its page, a plain colour; over the picture they are read against the picture's colours.
+  const behind = flat ? parseColour(flat.colour) : backdropBehind(clip, group.part, group.words[0]!.start, group.words[group.words.length - 1]!.end, middle - LINE / 2, middle + LINE / 2);
   const outline = guard([...new Set(runs.map((run) => run.colour))], style.size, behind);
   if (!outline) return look;
   return { ...look, outline, shadow: look.shadow ?? { dx: 0, dy: 3, blur: 10, colour: 'rgba(0,0,0,0.85)' } };
@@ -170,7 +174,7 @@ interface Moves {
   wordPop: Pop | null;
 }
 
-function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place, moves: Moves): Item[] {
+function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place, moves: Moves, flat: Page | null): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
   const light = style.highlight ?? { ...HIGHLIGHT, colour: style.keyword?.colour ?? HIGHLIGHT.colour };
   const wordPeak = moves.wordPop ? Math.max(...moves.wordPop.map(([, scale]) => scale)) : 1;
@@ -208,7 +212,7 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
       else paragraphs.push([run]);
     }
     const reveal = group.words.map((word, index) => (index === 0 ? 0 : snap(word.start) - group.start));
-    const text = placed(zone, style.anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs));
+    const text = placed(zone, style.anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs, flat));
     const id = `c${group.at.start.toFixed(3)}`;
     return {
       shown: { kind: 'caption', start: group.start, end: group.end, text: texts.join(' '), words: texts, zone, part: group.part },
@@ -342,7 +346,7 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
 }
 
 /** The moves of the clip's ending that are drawn over the picture: the follow badge over its last seconds, and the logo for all of it. */
-function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, where: Place, frame: Frame, logo: StickerArt | undefined, drawn: Item[]): Item[] {
+function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, where: Place, frame: Frame, logo: StickerArt | undefined, drawn: Item[], onCard: boolean): Item[] {
   const items: Item[] = [];
   const last = clip.parts.length - 1;
   const badge = clip.recipe?.ending?.follow;
@@ -354,7 +358,9 @@ function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, w
     const title = drawn.find((item) => item.shown.kind === 'title' && item.shown.part === last && item.shown.end > start)?.shown.zone;
     const room = (above: Rect) => ({ ...captions, y: above.y });
     const probe = badgeHeight(frame);
-    const zone = title && title.y < captions.y && title.y + title.height > captions.y - probe - BADGE_GAP * frame.width ? room(title) : captions;
+    // On a card (a post, the news) the picture sits in a window above the captions and the card's own marks (the icon row, the ticker) fill the rest: it rests on the window's lower edge.
+    const window = onCard ? clip.layout_settings[clip.parts[last]?.layout ?? 'auto']?.placement?.picture : undefined;
+    const zone = window ? room({ ...window, y: window.y + window.height }) : title && title.y < captions.y && title.y + title.height > captions.y - probe - BADGE_GAP * frame.width ? room(title) : captions;
     let box: ReturnType<typeof badgeBox> | null = null;
     items.push({
       shown: { kind: 'badge', start, end: duration, text, words: text.split(/\s+/).filter(Boolean), zone, part: last },
@@ -394,6 +400,51 @@ function captionOf(own: CaptionStyle, wanted: RecipeCaptions | undefined): { cap
   };
 }
 
+/**
+ * The caption style as it reads on a card's plain page: a colour that is hard to see on it (white on a pale page, yellow on it) becomes the
+ * page's ink or accent, and the dark outline that went with it is dropped. The news's captions are all in its yellow, the spoken word in white.
+ */
+function onPage(own: CaptionStyle, page: Page, news: boolean): CaptionStyle {
+  const background = parseColour(page.colour)!;
+  const reads = (colour: string) => {
+    const parsed = parseColour(colour);
+    return parsed === null || contrast(parsed, background) >= READABLE;
+  };
+  const colour = news ? NEWS.yellow : reads(own.colour) ? own.colour : page.ink;
+  const keyword = own.keyword && { ...own.keyword, colour: news ? NEWS.yellow : reads(own.keyword.colour) ? own.keyword.colour : page.accent };
+  // The word being said is lit in the style's highlight, or in its keyword colour, or in yellow.
+  const light = own.highlight ?? { ...HIGHLIGHT, colour: own.keyword?.colour ?? HIGHLIGHT.colour };
+  const highlight = news
+    ? light?.box
+      ? { ...light, colour: NEWS.yellow }
+      : { colour: '#ffffff', ink: HIGHLIGHT.ink, box: null }
+    : light.box || reads(light.colour) ? light : { ...light, colour: page.accent };
+  const speakerColours = own.speakerColours && Object.fromEntries(Object.entries(own.speakerColours).map(([who, one]) => [who, news ? NEWS.yellow : reads(one) ? one : page.ink]));
+  const darkOnPale = !news && colour === page.ink && page.ink !== '#ffffff';
+  return { ...own, colour, keyword, speakerColours, highlight, ...(darkOnPale ? { outline: null, shadow: null } : {}) };
+}
+
+/** The template items: the card or sticker of each part of the clip, in the title zone of its layout, the same for the whole of it. */
+function templateItems(clip: ClipFile, parts: Bounds, duration: number, fps: number): Item[] {
+  const template = clip.recipe?.template;
+  if (!template) return [];
+  const words = clip.hook.lines.join(' ').split(/\s+/).filter(Boolean);
+  const items: Item[] = [];
+  for (const [part, bounds] of parts.entries()) {
+    const [from, to] = [Math.max(0, bounds.start), Math.min(duration, bounds.end)];
+    if (to - from <= EPS) continue;
+    const zones = zonesOf(clip, part);
+    const zone = zones.title;
+    const made = drawn(clip, template, part, zones, fps);
+    items.push({
+      shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
+      state: (t) => ({ key: `${made.key(t)}|${part}`, view: { scale: 1, steps: [], at: t } }),
+      paint: (ctx, view) => made.paint(ctx, view.at ?? 0),
+    });
+  }
+  return items;
+}
+
 export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOptions = {}): Scene {
   const style = styles.get(options.style ?? clip.captions.style);
   const fps = options.fps ?? 30;
@@ -403,18 +454,23 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
     start: time.outTime(part.start),
     end: index + 1 < clip.parts.length ? time.outTime(clip.parts[index + 1]!.start) : time.duration,
   }));
-  const { caption, moves } = captionOf(style.caption, clip.recipe?.captions);
-  const where = placeOf(clip.recipe?.captions?.place);
-  const groups = groupWords(captionWords(clip), caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
+  const template = clip.recipe?.template;
+  // A card has a page of its own colour, so the captions read against that; they sit in the room the card's layout left below it.
+  const flat = pageOf(template);
+  const own = captionOf(style.caption, clip.recipe?.captions);
+  const [caption, moves] = [flat ? onPage(own.caption, flat, template?.kind === 'news') : own.caption, own.moves];
+  const where = flat ? 'below' : placeOf(clip.recipe?.captions?.place);
+  const groups = clip.recipe?.captions?.off ? [] : groupWords(captionWords(clip), caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
 
   const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour) }));
-  const frame = options.frame ?? USUAL_FRAME;
+  const frame = options.frame ?? frameOf(clip);
   const drawn = [
+    ...templateItems(clip, parts, time.duration, fps),
     ...stickerItems(clip, time, snap, options.stickers, where),
-    ...captionItems(clip, caption, groups, snap, marks, where, moves),
-    ...titleItems(clip, style.title, parts, time.duration, snap, options.stickers),
+    ...captionItems(clip, caption, groups, snap, marks, where, moves, flat),
+    ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),
   ];
-  const items = [...drawn, ...moveItems(clip, style, time.duration, snap, where, frame, options.logo, drawn)];
+  const items = [...drawn, ...moveItems(clip, style, time.duration, snap, where, frame, options.logo, drawn, flat !== null)];
   const visible = (t: number) => items.filter((item) => item.shown.start - EPS <= t && t < item.shown.end - EPS);
 
   const scene: Scene = {

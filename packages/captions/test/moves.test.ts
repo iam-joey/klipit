@@ -126,3 +126,20 @@ test('rendering a clip with a logo writes its picture into every caption image a
 test('the badge and logo kinds are drawn in the browser the same way (see compare:browser)', () => {
   assert.deepEqual(kinds(withEnding({ follow: {} })).filter((k) => k === 'badge'), ['badge']);
 });
+
+test('on a post card or the news the badge rests on the lower edge of the picture window, clear of the icon row and the ticker', () => {
+  const area = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+  const cards = {
+    post: ['post_card', { placement: { picture: area(98, 466, 884, 498) }, safe_zones: { title: area(98, 204, 884, 262), captions: area(60, 1130, 960, 300) } }],
+    news: ['news_card', { placement: { picture: area(54, 456, 972, 546) }, safe_zones: { title: area(54, 264, 972, 170), captions: area(60, 1110, 960, 300) } }],
+  } as const;
+  for (const [kind, [layout, settings]] of Object.entries(cards)) {
+    const clip = changed(fixture('podcast'), (c) => {
+      c.recipe = { name: 'x', template: { kind: kind as 'post' | 'news' } as never, ending: { follow: {} } };
+      c.parts = c.parts.map((part) => ({ ...part, layout }));
+      c.layout_settings = { ...c.layout_settings, [layout]: settings as never };
+    });
+    const badge = createScene(clip, styles).shown.find((s) => s.kind === 'badge')!;
+    assert.equal(badge.zone.y, settings.placement.picture.y + settings.placement.picture.height, kind);
+  }
+});

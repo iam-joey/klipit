@@ -11,12 +11,16 @@
 //!   or all the clips of a video made again (`adjust::Restyle::studio`, the restyle job), and "my style", a choice saved as the person's own
 //!   default for new videos (`my-style.json` in the Clipkit home folder).
 //!
+//! The studio screen draws its preview in the window from the clip itself; [`look_for_video`] gives it the clip, where its picture is and how
+//! each layout of the list places it (`look.rs`). The clip file is not written.
+//!
 //! A person who never opens the studio has no choice anywhere, and everything is as it was.
 //!
 //! To add an option: build it in the engine, then flip it in `catalog.json` (`status` to `ready`, a `maps_to` for it); see the end of this file.
 
 mod catalog;
 mod choice;
+mod look;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -28,6 +32,7 @@ pub use catalog::{
     Section, Status, Style,
 };
 pub use choice::{Built, StyleChoice};
+pub use look::{look_for_video, Look, Picture, Planned};
 
 use crate::clips::{self, ClipFile, Opening};
 use crate::paths;

@@ -3,9 +3,10 @@
 
 import catalogFile from "../../../../crates/engine/src/studio/catalog.json";
 import { toProblem } from "../lib/problem";
-import type { Bridge, StyleCatalog, StyleChoice, StyleGroupId } from "./types";
+import { mockStudioLook } from "./mockStudioLook";
+import type { Bridge, StudioLook, StyleCatalog, StyleChoice, StyleGroupId } from "./types";
 
-type Methods = Pick<Bridge, "styleCatalog" | "checkStyle" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle">;
+type Methods = Pick<Bridge, "styleCatalog" | "checkStyle" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook">;
 
 /** The list as the engine serves it: a ready-made style is ready when every option in it is. */
 export function studioCatalog(): StyleCatalog {
@@ -20,7 +21,8 @@ export function studioCatalog(): StyleCatalog {
   };
 }
 
-export function createStudioMock({ restyle }: { restyle: Bridge["restyle"] }): Methods {
+/** `lookFile`: the address of a JSON file with the real data of a clip, to hand out instead of the invented (`?studiolook=` in a browser; for pictures of real clips). */
+export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["restyle"]; lookFile?: string }): Methods {
   const catalog = studioCatalog();
   let saved: StyleChoice | null = null;
 
@@ -49,6 +51,7 @@ export function createStudioMock({ restyle }: { restyle: Bridge["restyle"] }): M
       check(choice);
       return restyle(key, { studio: choice });
     },
+    studioLook: async (_key, clip) => (lookFile ? ((await (await fetch(lookFile)).json()) as StudioLook) : mockStudioLook(clip, "Why tiny changes transform how you speak")),
     myStyle: async () => saved,
     async saveMyStyle(choice) {
       check(choice);

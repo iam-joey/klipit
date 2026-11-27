@@ -123,7 +123,7 @@ type Tab = "caption" | "cover" | "song";
 const TAB_LABELS: Record<Tab, string> = { caption: "Caption", cover: "Cover", song: "Song" };
 
 /** One clip: a preview to play, its hook title, the score and what it is, and one of its Instagram caption, cover and song at a time. */
-export function ClipCard({ card, videoKey, ticked, onTick, onChat, chatting, edited, look }: { card: Card; videoKey?: string; ticked: boolean; onTick: (on: boolean) => void; onChat?: () => void; chatting?: boolean; edited?: boolean; look?: QuickLook }) {
+export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chatting, edited, look }: { card: Card; videoKey?: string; ticked: boolean; onTick: (on: boolean) => void; onChat?: () => void; onStyle?: () => void; chatting?: boolean; edited?: boolean; look?: QuickLook }) {
   const bridge = useBridge();
   const base = useId();
   const poster = card.poster ? bridge.assetUrl(card.poster) : undefined;
@@ -201,11 +201,18 @@ export function ClipCard({ card, videoKey, ticked, onTick, onChat, chatting, edi
         ) : null}
         <div className="row spread clip-foot">
           <span className="muted small">{formatClock(card.seconds)}</span>
-          {onChat ? (
-            <Button variant="plain" aria-pressed={chatting} aria-label={`Edit ${card.title} with chat`} onClick={onChat}>
-              Edit with chat
-            </Button>
-          ) : null}
+          <div className="row" style={{ gap: 4 }}>
+            {onStyle ? (
+              <Button variant="plain" aria-label={`Change the style of ${card.title}`} onClick={onStyle}>
+                Style
+              </Button>
+            ) : null}
+            {onChat ? (
+              <Button variant="plain" aria-pressed={chatting} aria-label={`Edit ${card.title} with chat`} onClick={onChat}>
+                Edit with chat
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
     </article>

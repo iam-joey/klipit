@@ -1,0 +1,178 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createMockBridge } from "../bridge/mock";
+import { BridgeProvider } from "../context";
+import { Home } from "./Home";
+import { Results } from "./Results";
+
+beforeEach(() => {
+  // jsdom cannot draw; the preview then draws nothing and everything else still runs.
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+});
+
+async function openStudio() {
+  const bridge = createMockBridge("cards", { fast: true, freeze: true });
+  const user = userEvent.setup();
+  render(
+    <BridgeProvider bridge={bridge}>
+      <Results target={{ key: "youtube-startup", jobId: null }} onBack={() => {}} onRestart={() => {}} />
+    </BridgeProvider>,
+  );
+  const buttons = await screen.findAllByRole("button", { name: /^Change the style of/ });
+  await user.click(buttons[1]!);
+  await screen.findByRole("heading", { name: "Style Studio" });
+  await screen.findByRole("group", { name: "Frame" });
+  return { bridge, user };
+}
+
+const option = (group: string, name: RegExp | string) => within(screen.getByRole("group", { name: group })).getByRole("button", { name });
+
+describe("Style Studio", () => {
+  it("is opened from a clip's Style button, on that clip", async () => {
+    await openStudio();
+    const clip = screen.getByRole("combobox", { name: "Choose a clip" }) as HTMLSelectElement;
+    expect(clip.selectedOptions[0]!.textContent).toMatch(/^2\. /);
+  });
+
+  it("has no Style button on a gaming video", async () => {
+    const bridge = createMockBridge("waiting_gaming", { fast: true, freeze: true });
+    render(
+      <BridgeProvider bridge={bridge}>
+        <Results target={{ key: "youtube-eldenring", jobId: null }} onBack={() => {}} onRestart={() => {}} />
+      </BridgeProvider>,
+    );
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryAllByRole("button", { name: /^Change the style of/ })).toHaveLength(0);
+  });
+
+  it("selects the default look and shows what is not built yet switched off, marked Coming soon", async () => {
+    await openStudio();
+    expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("true");
+    expect(option("Look", "Bold Caps").getAttribute("aria-pressed")).toBe("true");
+    const trio = option("Frame", /Trio/) as HTMLButtonElement;
+    expect(trio.disabled).toBe(true);
+    expect(trio.textContent).toContain("Coming soon");
+    // Not for podcasts: not shown at all.
+    expect(within(screen.getByRole("group", { name: "Frame" })).queryByRole("button", { name: /Picture in picture/ })).toBeNull();
+  });
+
+  it("picks an option on a press, and a ready-made style sets every section, with the unbuilt ones switched off", async () => {
+    const { user } = await openStudio();
+    await user.click(option("Frame", "Solo"));
+    expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
+    expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("false");
+    await user.click(screen.getByRole("button", { name: /Dark, one word/ }));
+    expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
+    expect(option("Colour look", "Dark").getAttribute("aria-pressed")).toBe("true");
+    expect(option("Headline", "No headline").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /Dark, one word/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("asks for the headline's second line only when that headline is chosen", async () => {
+    const { user } = await openStudio();
+    expect(screen.queryByLabelText(/Second line under the headline/)).toBeNull();
+    await user.click(option("Headline", /sub-line/));
+    const line = screen.getByLabelText(/Second line under the headline/) as HTMLInputElement;
+    expect(line.maxLength).toBe(60);
+  });
+
+  it("applies to this clip: the restyle job starts for that clip with the choice, and the screen goes back to the clips with the job's steps", async () => {
+    const { bridge, user } = await openStudio();
+    const apply = vi.spyOn(bridge, "applyStyle");
+    await user.click(option("Frame", "Solo"));
+    await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    const [key, clip, choice] = apply.mock.calls[0]!;
+    expect(key).toBe("youtube-startup");
+    expect(clip).toBeTruthy();
+    expect(choice).toMatchObject({ frame: "solo", capLook: "bold" });
+    expect(await screen.findByText("Changing the look of your clips")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Style Studio" })).toBeNull();
+  });
+
+  it("shows the engine's own words when a choice is refused, and starts nothing", async () => {
+    const { bridge, user } = await openStudio();
+    const apply = vi.spyOn(bridge, "applyStyleToAll");
+    await user.click(option("Headline", /sub-line/));
+    await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
+    expect(await screen.findByText("The headline with a second line needs the second line.")).toBeTruthy();
+    expect(screen.getByText("Type the line that goes under the headline.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Style Studio" })).toBeTruthy();
+    // Typing the line clears the refusal, and the same press goes through with the line.
+    await user.type(screen.getByLabelText(/Second line under the headline/), "From the full episode");
+    expect(screen.queryByText("The headline with a second line needs the second line.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
+    await waitFor(() => expect(apply).toHaveBeenCalled());
+    expect(apply.mock.calls.at(-1)![1]).toMatchObject({ headline: "sub", subLine: "From the full episode" });
+  });
+
+  it("asks for the handle for the handle ending", async () => {
+    const { bridge, user } = await openStudio();
+    await user.click(option("Ending", /Handle card/));
+    await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
+    expect(await screen.findByText("The handle card needs your handle.")).toBeTruthy();
+    const apply = vi.spyOn(bridge, "applyStyle");
+    await user.type(screen.getByLabelText(/Your handle/), "@yourname");
+    await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
+    await waitFor(() => expect(apply).toHaveBeenCalled());
+    expect(apply.mock.calls[0]![2]).toMatchObject({ ending: "handle", handle: "@yourname" });
+  });
+
+  it("saves the choice as the person's own style, says so, and shows how to stop using it", async () => {
+    const { bridge, user } = await openStudio();
+    await user.click(option("Frame", "Solo"));
+    await user.click(screen.getByRole("button", { name: "Save as my style" }));
+    expect(await screen.findByText("Saved. New videos you make will use this style.")).toBeTruthy();
+    expect((await bridge.myStyle())?.frame).toBe("solo");
+    await user.click(await screen.findByRole("button", { name: "Stop using it" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop using it" })).toBeNull());
+    expect(await bridge.myStyle()).toBeNull();
+  });
+
+  it("changes the clip from the picker without losing the choice", async () => {
+    const { user } = await openStudio();
+    await user.click(option("Frame", "Solo"));
+    const clip = screen.getByRole("combobox", { name: "Choose a clip" });
+    await user.selectOptions(clip, (clip as HTMLSelectElement).options[3]!.value);
+    await screen.findByRole("group", { name: "Frame" });
+    expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("goes back to the clips without making anything", async () => {
+    const { user } = await openStudio();
+    await user.click(screen.getByRole("button", { name: "← Back to clips" }));
+    expect((await screen.findAllByRole("article")).length).toBeGreaterThan(0);
+  });
+});
+
+describe("Home and the person's own style", () => {
+  it("says the style is used for new videos, and stops using it on a press", async () => {
+    const bridge = createMockBridge("home", { fast: true, freeze: true });
+    const user = userEvent.setup();
+    const choice = { ...(await bridge.styleCatalog()).defaults.podcast, musicVolume: 15, musicPeak: 85, musicRise: 5, handle: null, subLine: null };
+    await bridge.saveMyStyle(choice as never);
+    render(
+      <BridgeProvider bridge={bridge}>
+        <Home onOpen={() => {}} />
+      </BridgeProvider>,
+    );
+    expect(await screen.findByText(/New videos use your own style from Style Studio/)).toBeTruthy();
+    await user.click(within(screen.getByRole("group", { name: "Edit style" })).getByRole("button", { name: "Punch" }));
+    expect(await screen.findByText(/this video will not use it/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Stop using it" }));
+    await waitFor(() => expect(screen.queryByText(/Style Studio/)).toBeNull());
+    expect(await bridge.myStyle()).toBeNull();
+  });
+
+  it("says nothing when there is no saved style", async () => {
+    const bridge = createMockBridge("home", { fast: true, freeze: true });
+    render(
+      <BridgeProvider bridge={bridge}>
+        <Home onOpen={() => {}} />
+      </BridgeProvider>,
+    );
+    await screen.findByRole("button", { name: "Find clips" });
+    expect(screen.queryByText(/Style Studio/)).toBeNull();
+  });
+});

@@ -651,14 +651,27 @@ export interface StyleChoice {
   musicRise: number;
   /** The person's handle, for the "handle" ending (`ending: "handle"`); null otherwise. */
   handle: string | null;
-  /** The full path of the person's logo picture (PNG, JPEG or WebP), for the "logo" ending (`ending: "logo"`); null otherwise. */
-  logo: string | null;
   /** The line under the headline, for `headline: "sub"` (the same on every clip it is put on); null otherwise. */
   subLine: string | null;
+  /**
+   * What the options that need the person's own words, colours or files take. Each is only there once the list has an option that needs it
+   * (the studio reads which from the option's mapping), and is left out of what is sent while it is empty: the logo of the logo ending, the name
+   * of a post card (its handle is `handle`), a poll's question and answers, a comment, the colour, the two colours or the picture of a background.
+   */
+  logo?: string | null;
+  name?: string | null;
+  pollQuestion?: string | null;
+  pollA?: string | null;
+  pollB?: string | null;
+  commentText?: string | null;
+  bgColour?: string | null;
+  bgFrom?: string | null;
+  bgTo?: string | null;
+  bgImage?: string | null;
 }
 
 /** The ids of the groups: the fields of a StyleChoice that hold an option id. */
-export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle" | "logo">;
+export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle" | "subLine" | "logo" | "name" | "pollQuestion" | "pollA" | "pollB" | "commentText" | "bgColour" | "bgFrom" | "bgTo" | "bgImage">;
 
 export interface StyleReel {
   page: string;
@@ -751,6 +764,46 @@ export interface StyleCatalog {
   defaults: Record<StyleKind, Record<StyleGroupId, string>>;
   sections: StyleSection[];
   styles: ReadyMadeStyle[];
+}
+
+/** One piece of the picture: a place in the video (pixels) and a place on the 1080 x 1920 frame. The names are the layout's own ("picture", "face", "game"). */
+export interface StudioRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A part of a clip as the engine plans it: from `start` (seconds of the whole video) the layout shows these pieces of the picture. */
+export interface StudioPart {
+  start: number;
+  layout: string;
+  speaker?: string | null;
+  crop?: Record<string, StudioRect>;
+  backdrop?: { from: number; step: number; slices: string[] };
+}
+
+/** How one layout places a clip: what the clip file holds once the clip is made again with it. */
+export interface StudioPlan {
+  parts: StudioPart[];
+  zooms: { at: number; zoom: number }[];
+  /** For each layout the plan uses: `placement` (each piece's rectangle on the frame) and `safe_zones` (room for the headline and captions). */
+  layout_settings: Record<string, { placement?: Record<string, StudioRect>; safe_zones?: { title: StudioRect; captions: StudioRect } } | undefined>;
+}
+
+/**
+ * A clip as the Style Studio screen draws it: the clip file as saved (words, headline, what it looks like now, in the form the captions
+ * package reads: packages/captions/src/clipfile.ts), where its picture is, and how every layout of the list places it. Written by the engine
+ * (`crates/engine/src/studio/look.rs`); nothing is written to the clip.
+ */
+export interface StudioLook {
+  clip: Record<string, unknown> & { id: string; kept: { start: number; end: number }[]; parts: StudioPart[]; video: { width: number; height: number } };
+  /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
+  picture: { file: string; source_start: number } | null;
+  picture_missing: string | null;
+  plans: Record<string, StudioPlan>;
+  /** Layouts that cannot be planned for this clip, with the reason in plain words. */
+  unplanned: Record<string, string>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -923,6 +976,8 @@ export interface Bridge {
   saveMyStyle(choice: StyleChoice): Promise<StyleChoice>;
   /** Forgets the saved style: new videos get the usual look again. */
   clearMyStyle(): Promise<void>;
+  /** A clip as the Style Studio screen draws it (see `StudioLook`). Takes a moment: it reads the clip's saved scan and cuts no picture. */
+  studioLook(key: string, clip: string): Promise<StudioLook>;
   /** Makes the next batch of lower-scored clips. */
   showMore(key: string): Promise<JobView>;
   /** Confirms or moves the facecam box (pixels of the video), or null for "use the full frame on blur". Re-renders. */
@@ -943,6 +998,10 @@ export interface Bridge {
   chooseFile(): Promise<string | null>;
   /** A video file was dropped on the window: its full path. */
   onFileDrop(listener: (path: string) => void): Promise<() => void>;
+  /** The Mac's file picker for a picture (PNG, JPEG or WebP): a logo, a background. null when the person cancels. */
+  chooseImage(): Promise<string | null>;
+  /** An address the window can show a picture file the person chose with `chooseImage` at (the file is made showable first). */
+  showPicture(path: string): Promise<string>;
   /** The Mac's folder picker. null when the person cancels. */
   chooseFolder(start: string | null): Promise<string | null>;
   /** The music folder in use and how many songs it holds, in all and for each mood. */
