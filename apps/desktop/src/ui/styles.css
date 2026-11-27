@@ -1605,6 +1605,17 @@ input[type="range"] {
   min-width: 0;
 }
 
+.studio-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.studio-head h1 {
+  font-size: 22px;
+}
+
 .studio-main {
   display: grid;
   grid-template-columns: 340px minmax(0, 1fr);
@@ -1646,7 +1657,7 @@ input[type="range"] {
 
 .studio-stage {
   position: relative;
-  width: min(100%, 312px, calc((100vh - 290px) * 0.5625));
+  width: min(100%, 312px, calc((100vh - 330px) * 0.5625));
   min-width: 150px;
   background: #000;
   border-radius: 14px;

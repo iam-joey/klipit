@@ -155,14 +155,15 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       const heightPx = Math.round((widthPx * high) / FRAME.width);
       for (const c of [canvas, over]) if (c.width !== widthPx || c.height !== heightPx) { c.width = widthPx; c.height = heightPx; player.sinceKey = ""; }
       const scale = widthPx / FRAME.width;
+      const ctx = canvas.getContext("2d");
+      const oc = over.getContext("2d");
+      if (!ctx || !oc) return;
 
       // The card after the clip: black, the handle fading in over it.
       if (player.cardFrom !== null) {
-        const ctx = canvas.getContext("2d")!;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.fillStyle = "#000";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        const oc = over.getContext("2d")!;
         oc.setTransform(scale, 0, 0, scale, 0, 0);
         if (current) drawEndCard(oc as never, now as never, current.style);
         over.style.opacity = String(Math.min(1, (nowMs - player.cardFrom) / 1000 / Math.max(0.05, ending?.fade_in ?? 0.333)));
@@ -178,7 +179,6 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       const plan = framePlan(now, source);
       const motion = motionAt(now, source, plan.focus);
       const opening = now.recipe?.opening as Opening | undefined;
-      const ctx = canvas.getContext("2d")!;
       drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? element : null, plan, now, blurPieces, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t) : []);
       const name = lookOf(now);
       canvas.style.filter = name ? `url(#studio-look-${name})` : "";
@@ -191,13 +191,12 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         const key = `${current.keyAt(t)}|${widthPx}`;
         if (key !== player.sinceKey) {
           player.sinceKey = key;
-          const oc = over.getContext("2d")!;
           oc.setTransform(scale, 0, 0, scale, 0, 0);
           current.draw(oc as never, t);
         }
       } else if (player.sinceKey !== "none") {
         player.sinceKey = "none";
-        over.getContext("2d")!.clearRect(0, 0, over.width, over.height);
+        oc.clearRect(0, 0, over.width, over.height);
       }
     };
     frameRequest = requestAnimationFrame(drawNow);

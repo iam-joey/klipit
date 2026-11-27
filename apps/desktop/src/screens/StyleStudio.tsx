@@ -93,7 +93,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   useEffect(() => {
     const element = root.current;
     if (!element) return;
-    const measure = () => setCompact(element.clientWidth < COMPACT_BELOW);
+    // A width of 0 is a window that has not been laid out (a test); not narrow.
+    const measure = () => setCompact(element.clientWidth > 0 && element.clientWidth < COMPACT_BELOW);
     measure();
     const watcher = new ResizeObserver(measure);
     watcher.observe(element);
@@ -172,12 +173,11 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
 
   return (
     <div className={`studio ${compact ? "compact" : ""}`} ref={root}>
-      <Button variant="plain" className="back" onClick={onClose}>
-        ← Back to clips
-      </Button>
-      <header className="page-header">
+      <header className="studio-head">
+        <Button variant="plain" className="back" onClick={onClose}>
+          ← Back to clips
+        </Button>
         <h1>Style Studio</h1>
-        <p className="muted">Pick how this clip looks. The picture shows your choice as you make it; nothing is made until you press a button at the bottom.</p>
         {mine ? (
           <p className="small">
             You are using your own style for new videos.{" "}
@@ -250,7 +250,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
       )}
       <div className="export-bar studio-bar">
         <div className="studio-message" role="status" aria-live="polite">
-          {problem ? <ErrorNotice problem={problem} /> : saidSaved ? <span>Saved. New videos you make will use this style.</span> : <span className="muted small">Pick a style, then apply it.</span>}
+          {problem ? <ErrorNotice problem={problem} /> : saidSaved ? <span>Saved. New videos you make will use this style.</span> : <span className="muted small">The picture shows your choice as you make it. Nothing is made until you press a button.</span>}
         </div>
         <div className="row studio-buttons">
           <Button busy={busy === "mine"} disabled={!choice || busy !== null} onClick={() => void run("mine")}>

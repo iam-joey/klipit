@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
+import { studioCatalog } from "../bridge/mockStudio";
+import { mockStudioLook } from "../bridge/mockStudioLook";
+import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
+import { BLUR_LAYOUT, blurSource, fadeUp, framePlan, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, zoomAt, zoomed } from "./studioFrame";
+
+const catalog = studioCatalog();
+const openings = openingsFile as Record<string, Opening>;
+const look = mockStudioLook("c", "Title");
+const clipFor = (patch: Parameters<typeof defaultChoice>[0] extends never ? never : Record<string, string>): PreviewClip => previewClip(look, catalog, { ...defaultChoice(catalog), ...patch } as never, openings).clip;
+
+describe("where the picture goes on the frame", () => {
+  it("puts the whole picture in the band the planner placed for the centred frame", () => {
+    const plan = framePlan(clipFor({}), 12);
+    expect(plan.pieces).toEqual([{ key: "picture", from: { x: 0, y: 0, width: 1920, height: 1080 }, to: { x: 0, y: 576, width: 1080, height: 608 } }]);
+    expect(plan.blurredTo).toBeNull();
+  });
+
+  it("blurs a copy behind it down to the bottom of the picture on the blurred layout", () => {
+    const plan = framePlan(clipFor({ bg: "blur" }), 12);
+    expect(plan.layout).toBe(BLUR_LAYOUT);
+    expect(plan.blurredTo).toBe(576 + 608);
+  });
+
+  it("follows the part of the clip that holds, and zooms in on the face after a jump cut", () => {
+    const clip = clipFor({ frame: "solo" });
+    expect(framePlan(clip, 12).pieces[0]!.from).toEqual({ x: 669, y: 0, width: 800, height: 1080 });
+    expect(framePlan(clip, 21).pieces[0]!.from.x).not.toBe(400);
+    expect(framePlan(clip, 21).pieces[0]!.from.width).toBeCloseTo(800 / 1.12);
+    expect(zoomAt(clip.zooms, 19)).toBe(1);
+    expect(zoomAt(clip.zooms, 21)).toBe(1.12);
+    expect(framePlan(clip, 21).focus).not.toBeNull();
+  });
+
+  it("zooms a crop with the face keeping its place and the crop inside the video", () => {
+    const crop = { x: 100, y: 0, width: 800, height: 1080 };
+    const closer = zoomed(crop, { x: 400, y: 200, width: 200, height: 300 }, 2, { width: 1920, height: 1080 });
+    expect(closer.width).toBe(400);
+    expect(closer.height).toBe(540);
+    expect(closer.x).toBeGreaterThanOrEqual(0);
+    expect(closer.y + closer.height).toBeLessThanOrEqual(1080);
+    expect(zoomed({ x: 1100, y: 0, width: 800, height: 1080 }, { x: 1850, y: 200, width: 50, height: 50 }, 2, { width: 1920, height: 1080 }).x + 400).toBeLessThanOrEqual(1920);
+  });
+
+  it("makes the blurred copy from the middle of the picture, small", () => {
+    const blurred = blurSource({ width: 1920, height: 1080 });
+    expect(blurred.crop).toEqual({ x: 657, y: 0, width: 606, height: 1080 });
+    expect(blurred.smallWidth).toBeLessThan(200);
+  });
+});
+
+describe("how the opening reveals the picture", () => {
+  const novxy = openings.novxy!;
+  const area = { x: 0, y: 576, width: 1080, height: 608 };
+
+  it("is black in the lead, a thin band, then the whole height", () => {
+    expect(openingShare(novxy, 0)).toEqual({ height: 0, width: 0 });
+    expect(openingShare(novxy, 0.034).height).toBeCloseTo(0.033, 2);
+    expect(openingShare(novxy, 0.033 + novxy.seconds / 2).height).toBeCloseTo(0.5165, 2);
+    expect(openingShare(novxy, 5).height).toBe(1);
+  });
+
+  it("covers the picture above and below the band, and nothing once it is open", () => {
+    const boxes = openingBoxes(novxy, area, 0.5);
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]!.y).toBe(576);
+    expect(boxes[0]!.height + boxes[1]!.height + 608 * openingShare(novxy, 0.5).height).toBeCloseTo(608);
+    expect(openingBoxes(novxy, area, 3)).toEqual([]);
+  });
+
+  it("has four boxes for a band narrower than the picture, and none for the other openings", () => {
+    expect(openingBoxes(openings.glazemind!, area, 0.5)).toHaveLength(4);
+    expect(openingBoxes(openings.fade_up!, area, 0.1)).toEqual([]);
+  });
+
+  it("fades up from black over its seconds", () => {
+    expect(fadeUp(openings.fade_up, 0)).toBe(0);
+    expect(fadeUp(openings.fade_up, 0.4)).toBeCloseTo(0.5);
+    expect(fadeUp(openings.fade_up, 2)).toBe(1);
+    expect(fadeUp(undefined, 0)).toBe(1);
+    expect(fadeUp(novxy, 0)).toBe(1);
+  });
+});
+
+describe("what the effects do", () => {
+  const clip = { ...look.clip, effects: [{ kind: "flash", start: 10, end: 10.3, strength: 0.5 }, { kind: "zoom", start: 12, end: 13, strength: 1 }, { kind: "shake", start: 14, end: 14.4, strength: 1 }, { kind: "look", start: 10, end: 30, params: { name: "warm" } }] } as unknown as PreviewClip;
+
+  it("is still where nothing is on", () => {
+    expect(moves(motionAt(clip, 11, null))).toBe(false);
+    expect(motionAt(clip, 11, null).flash).toBe(0);
+  });
+
+  it("pulls toward white at the start of a flash and dies away", () => {
+    expect(motionAt(clip, 10, null).flash).toBeCloseTo(0.97 > 0.95 ? 0.95 : 0.97);
+    expect(motionAt(clip, 10.2, null).flash).toBeLessThan(motionAt(clip, 10.05, null).flash);
+  });
+
+  it("grows the picture about the face in a zoom and shakes it in a shake", () => {
+    const zoom = motionAt(clip, 12.3, { x: 500, y: 600 });
+    expect(zoom.scale).toBeGreaterThan(1.2);
+    expect(zoom.about).toEqual({ x: 500, y: 600 });
+    expect(motionTransform(zoom)).toContain("scale(");
+    expect(moves(motionAt(clip, 14.05, null))).toBe(true);
+    expect(moves(STILL)).toBe(false);
+  });
+
+  it("says which colour look is on", () => {
+    expect(lookOf(clip)).toBe("warm");
+    expect(lookOf({ ...clip, effects: [] } as PreviewClip)).toBeNull();
+  });
+});
