@@ -516,6 +516,11 @@ impl StyleChoice {
             .collect()
     }
 
+    /// The layout every clip is planned with for this choice, when it names one (and the choice can be made).
+    pub fn layout(&self, kind: &str) -> Option<String> {
+        self.build(kind).ok()?.layout
+    }
+
     /// What the choice is in the engine's own terms, after checking it for `kind`.
     pub fn build(&self, kind: &str) -> Result<Built> {
         self.check(kind)?;

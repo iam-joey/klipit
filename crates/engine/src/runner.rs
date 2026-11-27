@@ -1489,10 +1489,7 @@ impl Look {
     fn of(options: &FindOptions) -> Self {
         // Checked when the find was asked for, so a choice that cannot be built here is simply left out.
         let studio = options.studio.clone().filter(|_| options.layout.is_none() && options.style.is_none());
-        let studio_layout = studio
-            .as_ref()
-            .and_then(|choice| choice.build(&options.content_type).ok())
-            .and_then(|built| built.layout);
+        let studio_layout = studio.as_ref().and_then(|choice| choice.layout(&options.content_type));
         Self {
             studio,
             layout: studio_layout.or_else(|| {

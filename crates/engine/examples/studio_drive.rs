@@ -20,6 +20,20 @@ use clipkit_engine::studio::StyleChoice;
 use clipkit_engine::results;
 use serde_json::Value;
 
+/// Copies the previews of the video that were written since `before` into `out`: as `<name>-<n>.mp4` when several are wanted (`several`), else as
+/// `<name>.mp4`. Returns the files made.
+fn copy_new_previews(folder: &std::path::Path, out: &std::path::Path, name: &str, before: std::time::SystemTime, several: bool) -> anyhow::Result<Vec<PathBuf>> {
+    let mut copied = Vec::new();
+    for entry in std::fs::read_dir(folder.join(results::PREVIEWS_FOLDER))?.flatten() {
+        if entry.path().extension().is_some_and(|ext| ext == "mp4") && entry.metadata()?.modified()? >= before {
+            let target = out.join(if several { format!("{name}-{}.mp4", copied.len()) } else { format!("{name}.mp4") });
+            std::fs::copy(entry.path(), &target)?;
+            copied.push(target);
+        }
+    }
+    Ok(copied)
+}
+
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let (key, cases, out) = match (args.next(), args.next(), args.next()) {
@@ -76,7 +90,7 @@ fn main() -> anyhow::Result<()> {
             }
             let look = if case["my_style"].as_bool().unwrap_or(false) { clipkit_engine::studio::my_style(&home) } else { Some(choice.clone()) };
             // The find job plans every clip with the layout the choice names (`Look::of`).
-            let layout = look.as_ref().and_then(|choice| choice.build("podcast").ok()).and_then(|built| built.layout);
+            let layout = look.as_ref().and_then(|choice| choice.layout("podcast"));
             let options = clipkit_engine::make::Options {
                 layout: layout.as_deref(),
                 studio: look.as_ref(),
@@ -88,14 +102,8 @@ fn main() -> anyhow::Result<()> {
             let made = clipkit_engine::make::run(info["origin"].as_str().unwrap_or_default(), &options, &clipkit_engine::export::Cancel::default(), &mut |_| {});
             match made {
                 Ok(_) => {
-                    let mut copied = 0;
-                    for entry in std::fs::read_dir(folder.join(results::PREVIEWS_FOLDER))?.flatten() {
-                        if entry.path().extension().is_some_and(|ext| ext == "mp4") && entry.metadata()?.modified()? >= before {
-                            std::fs::copy(entry.path(), out.join(format!("{name}-{copied}.mp4")))?;
-                            copied += 1;
-                        }
-                    }
-                    println!("ok   {name}: {copied} clips made in {:.0}s", started.elapsed().as_secs_f64());
+                    let copied = copy_new_previews(&folder, &out, &name, before, true)?;
+                    println!("ok   {name}: {} clips made in {:.0}s", copied.len(), started.elapsed().as_secs_f64());
                 }
                 Err(error) => {
                     failed += 1;
@@ -136,18 +144,12 @@ fn main() -> anyhow::Result<()> {
             std::fs::create_dir_all(&dir)?;
             std::fs::write(PathBuf::from(dir).join(format!("{name}.json")), serde_json::to_string(&look)?)?;
         }
-        let mut copied = 0;
-        for entry in std::fs::read_dir(folder.join(results::PREVIEWS_FOLDER))?.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "mp4") && entry.metadata()?.modified()? >= before {
-                let target = out.join(if case["find"].as_bool().unwrap_or(false) { format!("{name}-{copied}.mp4") } else { format!("{name}.mp4") });
-                std::fs::copy(&path, &target)?;
-                copied += 1;
-                println!("ok   {name}: {} in {:.0}s -> {}", clip.as_deref().unwrap_or("all"), started.elapsed().as_secs_f64(), target.display());
-            }
+        let copied = copy_new_previews(&folder, &out, &name, before, false)?;
+        for target in &copied {
+            println!("ok   {name}: {} in {:.0}s -> {}", clip.as_deref().unwrap_or("all"), started.elapsed().as_secs_f64(), target.display());
         }
-        if copied != 1 && !case["find"].as_bool().unwrap_or(false) {
-            println!("WARN {name}: {copied} preview files changed");
+        if copied.len() != 1 {
+            println!("WARN {name}: {} preview files changed", copied.len());
         }
     }
     println!("{failed} failed");
