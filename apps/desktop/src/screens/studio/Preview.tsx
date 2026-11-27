@@ -35,13 +35,15 @@ function LookFilters() {
 }
 
 const SLIDER_STEPS = 1000;
+/** The least width, in pixels, the picture and its words are drawn at (the frame is 1080 wide). */
+const MIN_DRAWN = 540;
 
 /**
  * The live preview: the clip's own picture, put on the frame the way the planner placed it, with the clip's real words and headline drawn over it by the
  * captions package. Everything is drawn here in the window as the choice changes; no video is made. A phone-shaped picture, play and pause, a position
  * slider and sound.
  */
-export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; frameHeight: number; behind: Behind | null; logoUrl?: string | null }>(function StudioPreview({ look, clip, videoUrl: address, frameHeight, behind, logoUrl }, handle) {
+export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip: PreviewClip; videoUrl: string | null; preparing?: boolean; frameHeight: number; behind: Behind | null; logoUrl?: string | null }>(function StudioPreview({ look, clip, videoUrl: address, preparing, frameHeight, behind, logoUrl }, handle) {
   const stage = useRef<HTMLDivElement>(null);
   const [broken, setBroken] = useState(false);
   const videoUrl = address && !broken ? address : null;
@@ -74,7 +76,8 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       current = false;
     };
   }, [logoUrl]);
-  const { scene, problem } = useMemo(() => sceneOf(clip as never, logo), [clip, logo]);
+  // Made once the fonts and sticker pictures are loaded: a scene lays its text out the first time it draws it, and keeps that.
+  const { scene, problem } = useMemo(() => (fontsReady ? sceneOf(clip as never, logo) : { scene: null, problem: null }), [clip, logo, fontsReady]);
   const blurPieces = useMemo(() => blurSource(clip.video, frameHeight), [clip.video, frameHeight]);
 
   // Where the player is, kept out of React state: it changes every frame.
@@ -165,7 +168,8 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       const over = overlay.current;
       if (!canvas || !over) return;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const widthPx = Math.max(2, Math.round(stageWidth.current * dpr));
+      // Drawn at least this wide, whatever size it is shown at: text drawn at a few pixels high is laid out wrongly by the web view (its smallest font size).
+      const widthPx = Math.max(MIN_DRAWN, Math.round(stageWidth.current * dpr));
       const heightPx = Math.round((widthPx * high) / FRAME.width);
       for (const c of [canvas, over]) if (c.width !== widthPx || c.height !== heightPx) { c.width = widthPx; c.height = heightPx; player.sinceKey = ""; }
       const scale = widthPx / FRAME.width;
@@ -237,7 +241,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
           <div ref={flash} className="studio-flash" />
           <canvas ref={overlay} className="studio-captions" aria-hidden />
         </div>
-        {!videoUrl ? <p className="studio-nopicture">{broken ? "This video is in a format the window cannot play, so the picture is drawn plain here. The finished clip is not affected." : (look.picture_missing ?? "The picture of this video is not on this Mac.")}</p> : null}
+        {!videoUrl ? <p className="studio-nopicture">{preparing ? "Getting the preview ready…" : broken ? "The window could not play this video, so the picture is drawn plain here. The finished clip is not affected." : look.picture ? "The preview of this video could not be made, so the picture is drawn plain here. The finished clip is not affected." : (look.picture_missing ?? "The picture of this video is not on this Mac.")}</p> : null}
         {problem ? <p className="studio-nopicture studio-nocaptions">{problem}</p> : null}
       </div>
       {videoUrl ? <video ref={video} className="studio-source" src={videoUrl} playsInline muted preload="auto" aria-hidden onError={() => setBroken(true)} /> : null}

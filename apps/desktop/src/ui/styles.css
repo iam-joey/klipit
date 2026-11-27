@@ -1987,8 +1987,8 @@ input[type="range"] {
 
 .studio.compact .studio-stage {
   grid-row: 1 / span 2;
-  width: min(30vw, 120px, calc((100vh - 420px) * 0.5625));
-  min-width: 84px;
+  width: min(34vw, 168px, calc((100vh - 400px) * 0.5625));
+  min-width: 96px;
   border-radius: 10px;
 }
 
