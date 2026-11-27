@@ -22,7 +22,6 @@
 //! decibel of the export's).
 
 pub mod pieces;
-pub mod scene;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -102,9 +101,6 @@ pub struct Preview {
     pub seconds: f64,
     pub width: u32,
     pub height: u32,
-    /// How the frame of the clip is drawn: where each piece of the video goes, the background, the padding and rounded corners, and the
-    /// room for the headline and the captions, so that a window can draw the same frame over the video without a render.
-    pub scene: scene::Scene,
     pub pieces: usize,
     /// How many of them were made now; the others were kept from before.
     pub made: usize,
@@ -292,7 +288,6 @@ pub fn render_file(
         seconds: frames as f64 / fps,
         width: size.width(),
         height: size.frame_height(clip.shape()),
-        scene: scene::of(clip),
         pieces: made.pieces,
         made: made.made,
         bases_made: made.bases_made,

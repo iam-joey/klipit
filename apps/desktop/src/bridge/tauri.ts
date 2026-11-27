@@ -50,7 +50,6 @@ export const tauriBridge: Bridge = {
   setTicks: (key, ids) => ask("set_ticks", { key, ids }),
   restyle: (key, options) => ask("restyle", { key, options }),
   styleCatalog: () => ask("style_catalog"),
-  checkStyle: (choice, kind = "podcast") => ask("check_style", { choice, kind }),
   styleBlocked: (choice, kind = "podcast") => ask("style_blocked", { choice, kind }),
   applyStyle: (key, clip, choice) => ask("restyle", { key, options: { studio: choice, clip } }),
   applyStyleToAll: (key, choice) => ask("restyle", { key, options: { studio: choice } }),

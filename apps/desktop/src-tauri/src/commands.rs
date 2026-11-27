@@ -301,12 +301,6 @@ pub fn style_catalog() -> Catalog {
     studio::catalog().clone()
 }
 
-/// Whether a style choice can be made into clips for a kind of video ("podcast"); refused in plain words when not (an option not built yet).
-#[tauri::command]
-pub fn check_style(choice: StyleChoice, kind: String) -> Reply<()> {
-    choice.check(&kind).map_err(problem)
-}
-
 /// The options that cannot be picked with what is chosen now (a card with another frame...), each with why in plain words: the window switches them off.
 #[tauri::command]
 pub fn style_blocked(choice: StyleChoice, kind: String) -> Vec<studio::Blocked> {

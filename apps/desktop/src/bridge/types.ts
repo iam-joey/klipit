@@ -673,51 +673,6 @@ export interface StyleChoice {
 /** The ids of the groups: the fields of a StyleChoice that hold an option id. */
 export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle" | "subLine" | "logo" | "name" | "pollQuestion" | "pollA" | "pollB" | "commentText" | "bgColour" | "bgFrom" | "bgTo" | "bgImage">;
 
-/** What is behind the pieces of a clip's frame (`Scene.background`). */
-export type SceneBackground =
-  | { kind: "black" }
-  /** A blurred copy of the video; black from `plain_from` down (frame pixels), where the captions sit. */
-  | { kind: "blur"; plain_from: number }
-  | { kind: "colour"; colour: string }
-  /** From the top left to the bottom right. */
-  | { kind: "gradient"; from: string; to: string }
-  /** The person's own picture (full path), scaled to cover the frame. */
-  | { kind: "image"; file: string };
-
-/** One piece of the video on the frame. Lengths are frame pixels (1080 wide); `source` is in pixels of the video. */
-export interface ScenePiece {
-  /** "picture", "window" (the round one of picture in picture), "top" / "middle" / "bottom" (stacked), "face" / "game". */
-  name: string;
-  source: Rect;
-  at: Rect;
-  /** How round its corners are; half its width is a circle. 0: square corners. */
-  radius: number;
-  /** The width of the white ring round it; 0: none. */
-  ring: number;
-}
-
-export interface ScenePart {
-  /** Seconds of the source video it starts at. */
-  from: number;
-  layout: string;
-  pieces: ScenePiece[];
-  /** Where the headline may go and where the captions go. */
-  title: Rect | null;
-  captions: Rect | null;
-}
-
-/** How a clip's frame is drawn (`Preview.scene`): the same canvas the export draws, for a window to draw live over the video. */
-export interface Scene {
-  shape: "9:16" | "1:1" | "4:5";
-  /** The frame: 1080 wide, and 1920, 1080 or 1350 tall. */
-  width: number;
-  height: number;
-  frame: "solo" | "centered" | "wide" | "split" | "pip" | "trio" | null;
-  background: SceneBackground;
-  pad: "none" | "padded" | "rounded";
-  parts: ScenePart[];
-}
-
 export interface StyleReel {
   page: string;
   views: number;
@@ -1032,17 +987,15 @@ export interface Bridge {
   restyle(key: string, options: RestyleOptions): Promise<JobView>;
   /** The Style Studio list: sections, groups and options with their status and reference reels, and the ready-made styles. */
   styleCatalog(): Promise<StyleCatalog>;
-  /** Rejects with a Problem in plain words when a choice cannot be made into clips (an option not built yet, a missing handle). `kind` is "podcast" when left out. */
-  checkStyle(choice: StyleChoice, kind?: StyleKind): Promise<void>;
   /** The options that cannot be picked with what `choice` has (a card with another frame, a card at 1:1), with why in plain words: the window switches them off. */
   styleBlocked(choice: StyleChoice, kind?: StyleKind): Promise<StyleBlocked[]>;
-  /** Makes one clip again with a style choice (a restyle job of that clip; the model is not asked). Rejects as `checkStyle` does, before anything changes. */
+  /** Makes one clip again with a style choice (a restyle job of that clip; the model is not asked). Rejects with a Problem in plain words (an option not built yet, a missing handle) before anything changes. */
   applyStyle(key: string, clip: string, choice: StyleChoice): Promise<JobView>;
   /** Makes every clip of a video again with a style choice. */
   applyStyleToAll(key: string, choice: StyleChoice): Promise<JobView>;
   /** The style the person saved as their own for new videos; null when there is none. */
   myStyle(): Promise<StyleChoice | null>;
-  /** Saves a choice as the person's own style for new videos. Rejects as `checkStyle` does; the earlier one stays. Returns what was saved. */
+  /** Saves a choice as the person's own style for new videos. Rejects as `applyStyle` does; the earlier one stays. Returns what was saved. */
   saveMyStyle(choice: StyleChoice): Promise<StyleChoice>;
   /** Forgets the saved style: new videos get the usual look again. */
   clearMyStyle(): Promise<void>;

@@ -6,7 +6,7 @@ import { toProblem } from "../lib/problem";
 import { mockStudioLook } from "./mockStudioLook";
 import type { Bridge, StudioLook, StyleBlocked, StyleCatalog, StyleChoice, StyleGroupId } from "./types";
 
-type Methods = Pick<Bridge, "styleCatalog" | "checkStyle" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook" | "studioPreviewCopy" | "styleBlocked">;
+type Methods = Pick<Bridge, "styleCatalog" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook" | "studioPreviewCopy" | "styleBlocked">;
 
 /** The list as the engine serves it: a ready-made style is ready when every option in it is. */
 export function studioCatalog(): StyleCatalog {
@@ -76,7 +76,6 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
   return {
     styleCatalog: async () => catalog,
     styleBlocked: async (choice) => blocked(choice),
-    checkStyle: async (choice) => check(choice),
     async applyStyle(key, clip, choice) {
       check(choice);
       return restyle(key, { studio: choice, clip });
