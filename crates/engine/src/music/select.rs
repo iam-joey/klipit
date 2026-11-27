@@ -1,11 +1,12 @@
-//! Choosing a clip's music by its mood: one of the songs in the person's music folder (varied across the clips of a run), where in it the
-//! clip starts (so that the song's drop plays at the clip's peak line) and how loud the bed sits. Nothing else is ever chosen: with no
+//! Choosing a clip's music by its mood: one of the songs in the person's music folder tagged with that mood (else the nearest mood it has),
+//! the least used in the run among those, where in it the clip starts (so that the song's drop plays at the clip's peak line) and how loud the
+//! bed sits. Nothing else is ever chosen: with no
 //! music folder, or a folder with no song, a clip has no music.
 
 use std::path::Path;
 
 use super::beats::LISTEN_SECONDS;
-use super::{analysis, Analysis, Library, Listed, Mood};
+use super::{analysis, levels, Analysis, Library, Listed, Mood};
 use crate::clips::{ClipFile, Music};
 
 /// Where in a clip the peak is taken to be when picking found none: the study's reels peak about 30% in.
@@ -27,30 +28,62 @@ pub fn mood_of(clip: &ClipFile) -> Mood {
         .unwrap_or(Mood::Inspiring)
 }
 
-/// A song of the music folder that fits `mood` (any of them when none does), other than those in `avoid` (the songs the run has used already)
-/// while there are others; `seed` (the clip's id) makes the choice stable for a clip and different between clips. `None` when the folder
-/// has no song.
-pub fn choose<'a>(
-    library: &'a Library,
-    mood: Mood,
-    seed: &str,
-    avoid: &[String],
-) -> Option<&'a Listed> {
-    let mut fitting: Vec<&Listed> = library
-        .mine()
-        .filter(|listed| listed.track.moods.contains(&mood))
-        .collect();
-    if fitting.is_empty() {
-        fitting = library.mine().collect();
+/// The moods to fall back on when the folder has no song of a clip's own mood, nearest first. Serious, emotional and chill lean on each other
+/// (slow, low, quiet), hype and inspiring on each other (driving, uplifting); funny goes to chill, then hype. Hype is the last resort for the
+/// calm moods, and for those it is never reached while a song of another mood is left (see [`pools`]).
+pub fn fallback(mood: Mood) -> [Mood; 5] {
+    use Mood::*;
+    match mood {
+        Hype => [Inspiring, Funny, Serious, Chill, Emotional],
+        Inspiring => [Hype, Chill, Emotional, Funny, Serious],
+        Emotional => [Serious, Chill, Inspiring, Funny, Hype],
+        Serious => [Emotional, Chill, Inspiring, Funny, Hype],
+        Chill => [Emotional, Serious, Inspiring, Funny, Hype],
+        Funny => [Chill, Hype, Inspiring, Emotional, Serious],
     }
-    pick_unused(fitting, |listed| avoid.contains(&listed.track.id), seed)
 }
 
-/// One of `fitting` that is not `used` while there is another; `seed` (the clip's id) makes the choice stable for a clip and different
-/// between clips.
-fn pick_unused<T: Copy>(fitting: Vec<T>, used: impl Fn(&T) -> bool, seed: &str) -> Option<T> {
-    let fresh: Vec<T> = fitting.iter().copied().filter(|item| !used(item)).collect();
-    pick_by(if fresh.is_empty() { fitting } else { fresh }, seed)
+/// The songs of the folder by how well they fit `mood`: its own songs, then those of each fallback mood in turn. A serious or emotional clip
+/// never takes a song tagged hype from a fallback mood (a phonk song under a sad story), so for those the hype pool is always empty. Empty
+/// pools are kept, so each pool stays at its place in the order.
+fn pools(library: &Library, mood: Mood) -> Vec<Vec<&Listed>> {
+    let calm = matches!(mood, Mood::Serious | Mood::Emotional);
+    std::iter::once(mood)
+        .chain(fallback(mood))
+        .enumerate()
+        .map(|(rank, wanted)| {
+            library
+                .mine()
+                .filter(|listed| listed.track.moods.contains(&wanted))
+                .filter(|listed| !(calm && rank > 0 && listed.track.moods.contains(&Mood::Hype)))
+                .collect()
+        })
+        .collect()
+}
+
+/// The songs a clip of `mood` may have: the folder's songs of that mood when it has any, else those of the nearest fallback mood that has
+/// some, else (nothing fits at all) every song. A folder without tags counts every song as hype and inspiring.
+fn candidates(library: &Library, mood: Mood) -> Vec<&Listed> {
+    pools(library, mood)
+        .into_iter()
+        .find(|pool| !pool.is_empty())
+        .unwrap_or_else(|| library.mine().collect())
+}
+
+/// The song for `clip`, whose run has put `used` (a song once for each clip it is on) under other clips. Fit comes before variety: only the
+/// songs [`candidates`] gives are in question, and among them a song whose drop can be put near the clip's peak comes first (a drop that
+/// would play far from the strongest line is not worth the variety), then the least used one in this run, then the one the clip's id picks
+/// (stable for a clip, different between clips). A song of the right mood is repeated before any song of another mood is taken. `None`
+/// when the folder has no song.
+pub fn choose<'a>(home: &Path, library: &'a Library, clip: &ClipFile, mood: Mood, used: &[String]) -> Option<&'a Listed> {
+    let mut pool = candidates(library, mood);
+    let aligned: Vec<&Listed> = pool.iter().copied().filter(|listed| drop_near_peak(home, listed, clip)).collect();
+    if !aligned.is_empty() {
+        pool = aligned;
+    }
+    let uses = |listed: &Listed| used.iter().filter(|id| **id == listed.track.id).count();
+    let least = pool.iter().map(|listed| uses(listed)).min()?;
+    pick_by(pool.into_iter().filter(|listed| uses(listed) == least).collect(), &clip.id)
 }
 
 /// One of `group`, by a hash of `seed`: the same for the same seed, different for different ones.
@@ -61,58 +94,20 @@ fn pick_by<T: Copy>(group: Vec<T>, seed: &str) -> Option<T> {
     group.get(hash as usize % group.len().max(1)).copied()
 }
 
-/// The most clips of a run that use one song while another song that fits is left.
-pub const MOST_USES: usize = 2;
+/// How much shorter than LISTEN_SECONDS (seconds) the heard part of a track may be and still be a cut-off one.
+const LISTEN_SLACK: f64 = 0.5;
 
-/// The moods nearest to `mood`, nearest first: what a clip's music is taken from when the folder has too few songs of the mood itself
-/// (a folder often has one song for serious and one for emotional, and a serious talk makes most of a run's clips serious).
-pub fn nearest(mood: Mood) -> [Mood; 3] {
-    match mood {
-        Mood::Hype => [Mood::Inspiring, Mood::Serious, Mood::Funny],
-        Mood::Inspiring => [Mood::Hype, Mood::Chill, Mood::Emotional],
-        Mood::Emotional => [Mood::Chill, Mood::Inspiring, Mood::Serious],
-        Mood::Serious => [Mood::Inspiring, Mood::Chill, Mood::Hype],
-        Mood::Chill => [Mood::Inspiring, Mood::Emotional, Mood::Serious],
-        Mood::Funny => [Mood::Hype, Mood::Inspiring, Mood::Chill],
-    }
-}
+/// How far (seconds) a song's drop may land from the clip's peak and still count as on it.
+const NEAR_PEAK: f64 = 4.0;
 
-/// The songs of the folder by how well they fit `mood`: its own songs, then those of each nearest mood in turn.
-fn fitting_pools(library: &Library, mood: Mood) -> Vec<Vec<&Listed>> {
-    std::iter::once(mood)
-        .chain(nearest(mood))
-        .map(|wanted| library.mine().filter(|listed| listed.track.moods.contains(&wanted)).collect())
-        .collect()
-}
-
-/// The song for a clip of a run that has put `used` (a song once for each clip it is on) under its other clips. A song that fits the mood and
-/// is not used goes first, then one of the nearest moods that is not used (not the same song again), and only then a song that fits and has
-/// one use already, never more than [`MOST_USES`] uses of a song while another fitting song has fewer. When every fitting song has its uses, any song
-/// of the folder with fewer than [`MOST_USES`] uses, and last the song the run has used least. `seed` (the clip's id) makes the choice
-/// stable for a clip and different between clips. `None` when the folder has no song.
-pub fn choose_for_run<'a>(library: &'a Library, mood: Mood, seed: &str, used: &[String]) -> Option<&'a Listed> {
-    let uses = |listed: &Listed| used.iter().filter(|id| **id == listed.track.id).count();
-    let all: Vec<&Listed> = library.mine().collect();
-    let fitting = fitting_pools(library, mood);
-    let any_with = |pool: &[&'a Listed], count: usize| pool.iter().copied().filter(|listed| uses(listed) == count).collect::<Vec<_>>();
-    for count in 0..MOST_USES {
-        for pool in &fitting {
-            if let Some(found) = pick_by(any_with(pool, count), seed) {
-                return Some(found);
-            }
-        }
-    }
-    for count in 0..MOST_USES {
-        if let Some(found) = pick_by(any_with(&all, count), seed) {
-            return Some(found);
-        }
-    }
-    // Every song has its uses: the least used, one that fits first.
-    let least = all.iter().map(|listed| uses(listed)).min()?;
-    fitting
-        .iter()
-        .chain(std::iter::once(&all))
-        .find_map(|pool| pick_by(any_with(pool, least), seed))
+/// Whether `song` can be started so that its drop plays near the clip's peak. A song with no drop, or that cannot be listened to, plays
+/// from its start and is not held against.
+fn drop_near_peak(home: &Path, song: &Listed, clip: &ClipFile) -> bool {
+    let Ok(found) = analysis(home, &song.path) else { return true };
+    let Some(drop) = found.drop else { return true };
+    let peak = peak_of(clip);
+    let on_clip = drop - offset_for(&found, clip.seconds(), peak);
+    (on_clip - peak * clip.seconds()).abs() <= NEAR_PEAK
 }
 
 /// Another song for an account that does not have `song`: one of the same mood (else the nearest moods, else any) by another artist when
@@ -120,7 +115,7 @@ pub fn choose_for_run<'a>(library: &'a Library, mood: Mood, seed: &str, used: &[
 pub fn backup_for<'a>(library: &'a Library, song: &Listed, mood: Mood, seed: &str) -> Option<&'a Listed> {
     let other = |listed: &Listed| listed.track.id != song.track.id && (listed.track.artist.is_none() || listed.track.artist != song.track.artist);
     let all: Vec<&Listed> = library.mine().collect();
-    fitting_pools(library, mood)
+    pools(library, mood)
         .iter()
         .chain(std::iter::once(&all))
         .find_map(|pool| pick_by(pool.iter().copied().filter(|listed| other(listed)).collect(), &format!("{seed}/{}", song.track.id)))
@@ -135,231 +130,211 @@ pub fn start_in(drop: Option<f64>, track_seconds: Option<f64>, clip_seconds: f64
     (drop - peak * clip_seconds).clamp(0.0, latest)
 }
 
-/// [`start_in`] for a track that was listened to: only the first LISTEN_SECONDS of a longer one are, which says nothing of its length.
+/// [`start_in`] for a track that was listened to: only the first LISTEN_SECONDS of a longer one are, which says nothing of its length. What was
+/// heard of a longer track comes out a few milliseconds short of LISTEN_SECONDS (119.979 s), so a little short of it counts as cut off too.
 pub fn offset_for(found: &Analysis, clip_seconds: f64, peak: f64) -> f64 {
-    let length = (found.seconds < LISTEN_SECONDS).then_some(found.seconds);
+    let length = (found.seconds < LISTEN_SECONDS - LISTEN_SLACK).then_some(found.seconds);
     start_in(found.drop, length, clip_seconds, peak)
 }
 
-/// The bed for `clip`: a song of the music folder that fits `mood` (not one of `avoid` while another fits), started where its drop meets the
-/// clip's peak, at the mood's level. `None` when there is no song to choose from.
+/// The bed for `clip`: [`choose`]'s song (the songs of the clips before it in `used`), started where its drop meets the clip's peak, at the
+/// mood's level for the clip's language. `None` when there is no song to choose from.
 pub fn bed_for(
-    home: &Path,
-    library: &Library,
-    clip: &ClipFile,
-    mood: Mood,
-    avoid: &[String],
-) -> Option<Music> {
-    let listed = choose(library, mood, &clip.id, avoid)?;
-    Some(bed_with(home, listed, clip, mood))
-}
-
-/// The bed for a clip of a run: [`choose_for_run`]'s song (the songs of the clips before it in `used`), started where its drop meets the clip's
-/// peak, at the mood's level. `None` when there is no song to choose from.
-pub fn bed_for_run(
     home: &Path,
     library: &Library,
     clip: &ClipFile,
     mood: Mood,
     used: &[String],
 ) -> Option<Music> {
-    let listed = choose_for_run(library, mood, &clip.id, used)?;
+    let listed = choose(home, library, clip, mood, used)?;
     Some(bed_with(home, listed, clip, mood))
 }
 
-/// The bed for `clip` with this song: started where its drop meets the clip's peak, at the mood's level.
+/// The bed for `clip` with this song: started where its drop meets the clip's peak, at the mood's level for the clip's language.
 pub fn bed_with(home: &Path, listed: &Listed, clip: &ClipFile, mood: Mood) -> Music {
     let mut music = Music::new(listed.track.id.clone());
     if let Ok(found) = analysis(home, &listed.path) {
         music.offset = offset_for(&found, clip.seconds(), peak_of(clip));
     }
     music.mood = Some(mood);
-    music.level = mood.level();
+    music.level = levels::level_for(home, &clip.video.language, mood);
     music
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::music::testing::{own_library, own_songs};
-    use crate::music::Track;
+    use crate::music::testing::own_library;
     use crate::process::scratch;
-    use std::path::PathBuf;
+    use std::collections::HashMap;
 
-    fn track(id: &str, moods: &[Mood], mine: bool) -> Listed {
-        Listed {
-            track: Track {
-                id: id.into(),
-                title: id.into(),
-                artist: None,
-                family: "hip-hop".into(),
-                moods: moods.to_vec(),
-                bpm: None,
-                licence: "CC0 1.0".into(),
-                source: "test".into(),
-                file: format!("{id}.m4a"),
-            },
-            path: PathBuf::from(format!("{id}.m4a")),
-            mine,
-        }
-    }
-
-    fn library() -> Library {
-        Library {
-            tracks: vec![
-                // The shipped beds are known by id but never chosen.
-                track("bed-a", &[Mood::Hype, Mood::Serious], false),
-                track("bed-b", &[Mood::Funny], false),
-                track("a", &[Mood::Hype], true),
-                track("b", &[Mood::Hype, Mood::Inspiring], true),
-                track("c", &[Mood::Emotional], true),
-            ],
-        }
-    }
-
-    #[test]
-    fn a_song_of_the_folder_fits_the_mood_and_a_run_uses_each_before_repeating() {
-        let library = library();
-        assert_eq!(choose(&library, Mood::Emotional, "x", &[]).unwrap().track.id, "c");
-        let mut used: Vec<String> = Vec::new();
-        for clip in ["clip-1", "clip-2"] {
-            let listed = choose(&library, Mood::Hype, clip, &used).unwrap();
-            assert!(!used.contains(&listed.track.id));
-            used.push(listed.track.id.clone());
-        }
-        // Once every song of the mood is used they come round again.
-        for clip in ["clip-3", "clip-4"] {
-            let listed = choose(&library, Mood::Hype, clip, &used).unwrap();
-            assert!(listed.track.moods.contains(&Mood::Hype));
-            used.push(listed.track.id.clone());
-        }
-        // The same clip gets the same song again.
-        assert_eq!(choose(&library, Mood::Hype, "clip-1", &[]), choose(&library, Mood::Hype, "clip-1", &[]));
-    }
-
-
-    /// The founder's folder: 16 liked songs, one serious and one emotional (`work/my-music/tracks.json`).
-    const FOUNDERS: [(&str, &str, Option<&str>, &[&str]); 16] = [
-        ("akuran-180db-super-slowed", "180db_ [130] [Super Slowed]", Some("Akuran"), &["hype", "inspiring"]),
-        ("all-the-stars-kendrick-sza", "All The Stars", Some("Kendrick Lamar & SZA"), &["inspiring"]),
-        ("baila-lento-slowed", "BAILA LENTO (Slowed)", Some("sma$her & MC DA$ILVA"), &["chill"]),
-        ("bloody-brazil-slowed", "BLOODY BRAZIL (Slowed)", Some("TENZOO"), &["hype"]),
-        ("canto-de-luna", "CANTO DE LUNA", Some("h6itam, DYSMANE & ICEDMANE"), &["hype", "inspiring"]),
-        ("funk-taka-slowed", "FUNK TAKA (Slowed)", Some("ICEDMANE & DYSMANE"), &["hype"]),
-        ("go-style-knoa", "GO STYLE", Some("knoa!"), &["hype", "inspiring"]),
-        ("interstellar-main-theme-gacabe", "Interstellar - Main Theme", Some("Gacabe & Jecabe"), &["serious"]),
-        ("locrian-dominant-aloboi", "Locrian Dominant (Slowed)", Some("Aloboi"), &["hype", "inspiring"]),
-        ("love-me-not-ravyn-lenae", "Love Me Not", Some("Ravyn Lenae"), &["emotional"]),
-        ("m4gn-el-control-super-slowed", "EL CONTROL (Super Slowed)", Some("M4GN"), &["hype", "inspiring"]),
-        ("montagem-pegadora-slowed", "MONTAGEM PEGADORA (Slowed)", Some("Rubikdice, Chilx & WAA"), &["hype"]),
-        ("raya-slowed-zericxxn", "Raya (Slowed)", Some("Zericxxn"), &["inspiring", "chill"]),
-        ("sao-paulo-weeknd-anitta", "S\u{e3}o Paulo", Some("The Weeknd & Anitta"), &["inspiring"]),
-        ("te-conoci-super-slowed", "TE CONOC\u{cd} (Super Slowed)", Some("bxkq & PXLWYSE"), &["hype", "inspiring", "chill"]),
-        ("we-on-go-danny-ruiz", "WE ON GO", Some("BIA"), &["hype", "inspiring"]),
-    ];
-
-    #[test]
-    fn a_run_of_mostly_serious_clips_does_not_put_the_folders_one_serious_song_on_every_clip() {
-        use std::collections::HashMap;
-        let home = scratch("select-founders-home");
-        own_library(&home, "select-founders", &FOUNDERS);
+    /// A music folder of songs (id, moods), the files not real sound, and its library.
+    fn folder(label: &str, songs: &[(&str, &[&str])]) -> (std::path::PathBuf, Library) {
+        let home = scratch(&format!("{label}-home"));
+        let songs: Vec<_> = songs.iter().map(|(id, moods)| (*id, *id, None, *moods)).collect();
+        own_library(&home, label, &songs);
         let library = Library::open(&home).unwrap();
-        // A serious talk: most clips are serious, some emotional, a few of the others.
-        let moods = [
-            Mood::Serious, Mood::Serious, Mood::Hype, Mood::Serious, Mood::Emotional, Mood::Serious, Mood::Serious, Mood::Inspiring, Mood::Serious,
-            Mood::Chill, Mood::Serious, Mood::Serious, Mood::Emotional, Mood::Serious, Mood::Hype, Mood::Serious, Mood::Serious, Mood::Inspiring,
-            Mood::Serious, Mood::Serious,
-        ];
+        (home, library)
+    }
+
+    fn clip(id: &str) -> ClipFile {
+        let mut clip = crate::clips::tests::made();
+        clip.id = id.into();
+        clip
+    }
+
+    /// The songs a run of clips of these moods is given, each clip knowing the songs of the ones before it.
+    fn run(home: &Path, library: &Library, moods: &[Mood]) -> Vec<String> {
         let mut used: Vec<String> = Vec::new();
-        let mut chosen: Vec<(Mood, String, String)> = Vec::new();
-        for (number, mood) in moods.into_iter().enumerate() {
-            let mut clip = crate::clips::tests::made();
-            clip.id = format!("{}-clip-about-{}", number + 1, mood.name());
-            let music = bed_for_run(&home, &library, &clip, mood, &used).unwrap();
+        for (number, mood) in moods.iter().enumerate() {
+            let music = bed_for(home, library, &clip(&format!("clip-{number}")), *mood, &used).unwrap();
             used.extend(music.used());
-            clip.set_music(music.clone()).unwrap();
-            let card = crate::music::card::for_clip(&home, &clip).unwrap();
-            chosen.push((mood, music.track, card.backup.unwrap().title));
         }
-        let mut uses: HashMap<&str, usize> = HashMap::new();
-        for (_, track, _) in &chosen {
-            *uses.entry(track).or_default() += 1;
+        used
+    }
+
+    fn uses(songs: &[String]) -> HashMap<&str, usize> {
+        let mut counted = HashMap::new();
+        for song in songs {
+            *counted.entry(song.as_str()).or_default() += 1;
         }
-        // No song on more than two clips while the folder has 16, and nearly all of them are used.
-        assert!(uses.values().all(|count| *count <= MOST_USES), "{uses:?}");
-        assert!(uses.len() >= 12, "{uses:?}");
-        // The serious song is the first serious clip's, and the first emotional clip has the emotional one.
-        assert_eq!(chosen[0].1, "interstellar-main-theme-gacabe");
-        assert_eq!(chosen[4].1, "love-me-not-ravyn-lenae");
-        // Every other serious clip takes a song of a nearest mood (inspiring, chill or hype) the run has not used yet.
-        let second = chosen.iter().filter(|(mood, ..)| *mood == Mood::Serious).nth(1).unwrap();
-        assert_ne!(second.1, "interstellar-main-theme-gacabe");
-        // The backups are not all one song either.
-        let backups: std::collections::HashSet<&String> = chosen.iter().map(|(.., backup)| backup).collect();
-        assert!(backups.len() >= 6, "{backups:?}");
-        // A clip is given the same song and the same backup every time.
-        let mut again = crate::clips::tests::made();
-        again.id = "2-clip-about-serious".into();
-        assert_eq!(bed_for_run(&home, &library, &again, Mood::Serious, &[]).unwrap(), bed_for_run(&home, &library, &again, Mood::Serious, &[]).unwrap());
+        counted
     }
 
     #[test]
-    fn a_song_goes_on_a_third_clip_only_when_no_other_song_is_left_and_a_folder_of_one_song_repeats_it() {
-        let library = library();
-        // Three own songs (a, b: hype; c: emotional); six hype clips use each of the three twice, never a third time before that.
-        let mut used: Vec<String> = Vec::new();
-        for number in 0..6 {
-            let listed = choose_for_run(&library, Mood::Hype, &format!("clip-{number}"), &used).unwrap();
-            used.push(listed.track.id.clone());
-        }
-        for id in ["a", "b", "c"] {
-            assert_eq!(used.iter().filter(|used| *used == id).count(), 2, "{used:?}");
-        }
-        // One song: every clip has it.
-        let one = Library { tracks: vec![track("only", &[Mood::Chill], true)] };
-        assert_eq!(choose_for_run(&one, Mood::Serious, "x", &["only".into(), "only".into(), "only".into()]).unwrap().track.id, "only");
-        assert!(choose_for_run(&Library::default(), Mood::Hype, "x", &[]).is_none());
+    fn a_clip_gets_a_song_of_its_own_mood_before_variety_is_thought_of_and_repeats_one_rather_than_take_another_mood() {
+        // The founder's test: one serious song among many of other moods.
+        let (home, library) = folder(
+            "select-fit",
+            &[
+                ("serious-1", &["serious"]),
+                ("emotional-1", &["emotional"]),
+                ("hype-1", &["hype", "inspiring"]),
+                ("hype-2", &["hype"]),
+                ("hype-3", &["hype", "inspiring"]),
+                ("chill-1", &["chill"]),
+            ],
+        );
+        // Ten serious clips all take the one serious song.
+        assert_eq!(uses(&run(&home, &library, &[Mood::Serious; 10])), HashMap::from([("serious-1", 10)]));
+        // Hype clips go round the three hype songs, the least used first.
+        assert_eq!(uses(&run(&home, &library, &[Mood::Hype; 6])), HashMap::from([("hype-1", 2), ("hype-2", 2), ("hype-3", 2)]));
+        // Two songs of the mood share the clips evenly, and a clip gets the same song every time.
+        let (home, library) = folder("select-two", &[("s-1", &["serious"]), ("s-2", &["serious"]), ("h-1", &["hype"])]);
+        let songs = run(&home, &library, &[Mood::Serious; 9]);
+        let mut counts: Vec<usize> = uses(&songs).values().copied().collect();
+        counts.sort();
+        assert_eq!(counts, [4, 5]);
+        assert!(!songs.contains(&"h-1".to_string()));
+        let again = clip("clip-0");
+        assert_eq!(choose(&home, &library, &again, Mood::Serious, &[]), choose(&home, &library, &again, Mood::Serious, &[]));
     }
 
     #[test]
-    fn only_the_folders_songs_are_chosen_a_mood_with_none_takes_any_of_them_and_no_songs_is_no_music() {
-        let library = library();
+    fn a_mood_the_folder_has_no_song_for_falls_back_to_the_nearest_mood_and_never_to_hype_while_a_calm_song_is_left() {
+        let pick = |songs: &[(&str, &[&str])], mood: Mood| {
+            let (home, library) = folder("select-fallback", songs);
+            choose(&home, &library, &clip("x"), mood, &[]).unwrap().track.id.clone()
+        };
+        let all: &[(&str, &[&str])] = &[
+            ("hype", &["hype"]),
+            ("inspiring", &["inspiring"]),
+            ("emotional", &["emotional"]),
+            ("serious", &["serious"]),
+            ("chill", &["chill"]),
+            ("funny", &["funny"]),
+        ];
+        let without = |gone: &[&str]| all.iter().copied().filter(|(id, _)| !gone.contains(id)).collect::<Vec<_>>();
+        // Each mood with its own song takes it.
         for mood in Mood::ALL {
-            for clip in 0..20 {
-                assert!(choose(&library, mood, &format!("clip-{clip}"), &[]).unwrap().mine);
+            assert_eq!(pick(all, mood), mood.name());
+        }
+        // The written-down order: serious, emotional and chill lean on each other, hype and inspiring on each other, funny goes to chill, then hype.
+        assert_eq!(pick(&without(&["serious"]), Mood::Serious), "emotional");
+        assert_eq!(pick(&without(&["emotional"]), Mood::Emotional), "serious");
+        assert_eq!(pick(&without(&["chill"]), Mood::Chill), "emotional");
+        assert_eq!(pick(&without(&["hype"]), Mood::Hype), "inspiring");
+        assert_eq!(pick(&without(&["inspiring"]), Mood::Inspiring), "hype");
+        assert_eq!(pick(&without(&["funny"]), Mood::Funny), "chill");
+        assert_eq!(pick(&without(&["funny", "chill"]), Mood::Funny), "hype");
+        // Without serious or emotional songs, a serious or emotional clip goes to chill, never to a hype or phonk song.
+        for mood in [Mood::Serious, Mood::Emotional] {
+            assert_eq!(pick(&without(&["serious", "emotional"]), mood), "chill");
+        }
+        // A song tagged hype and chill is not taken for such a clip while a chill song that is not hype is there.
+        let both: &[(&str, &[&str])] = &[("phonk", &["hype", "chill"]), ("quiet", &["chill"]), ("drive", &["hype", "inspiring"])];
+        for mood in [Mood::Serious, Mood::Emotional] {
+            assert_eq!(pick(both, mood), "quiet");
+        }
+        // Only hype and inspiring songs (or untagged files, which are that): any of them is still better than no music.
+        let driving: &[(&str, &[&str])] = &[("a", &["hype", "inspiring"]), ("b", &["hype", "inspiring"])];
+        for mood in Mood::ALL {
+            assert!(["a", "b"].contains(&pick(driving, mood).as_str()), "{mood:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_folders_songs_are_chosen_and_no_songs_is_no_music() {
+        let (home, library) = folder("select-mine", &[("a", &["hype"]), ("b", &["chill"])]);
+        let mut with_bed = library.clone();
+        let mut bed = library.tracks[0].clone();
+        (bed.mine, bed.track.id) = (false, "shipped-bed".into());
+        with_bed.tracks.insert(0, bed.clone());
+        for mood in Mood::ALL {
+            for number in 0..10 {
+                assert!(choose(&home, &with_bed, &clip(&format!("clip-{number}")), mood, &[]).unwrap().mine);
             }
         }
-        // Serious and funny fit only beds: a song of the folder stands in.
-        assert!(["a", "b", "c"].contains(&choose(&library, Mood::Funny, "x", &[]).unwrap().track.id.as_str()));
-        // No folder: nothing to choose, so a clip has no music.
-        let beds = Library { tracks: vec![track("bed-a", &[Mood::Hype], false)] };
-        assert!(choose(&beds, Mood::Hype, "x", &[]).is_none());
-        let home = scratch("select-nofolder");
-        let clip = crate::clips::tests::made();
-        assert!(bed_for(&home, &beds, &clip, Mood::Hype, &[]).is_none());
+        let beds = Library { tracks: vec![bed] };
+        assert!(choose(&home, &beds, &clip("x"), Mood::Hype, &[]).is_none());
+        assert!(bed_for(&home, &beds, &clip("x"), Mood::Hype, &[]).is_none());
+        assert!(choose(&home, &Library::default(), &clip("x"), Mood::Hype, &[]).is_none());
+        // One song: every clip has it.
+        let (home, one) = folder("select-one", &[("only", &["chill"])]);
+        assert_eq!(uses(&run(&home, &one, &[Mood::Serious; 3])), HashMap::from([("only", 3)]));
+    }
+
+    /// Sets what listening to the file of `song` found, as if it had been listened to (the files are not real sound): the file gets a content
+    /// of its own, so that it has its own place in the cache.
+    fn heard(home: &Path, library: &Library, song: &str, drop: Option<f64>, seconds: f64) {
+        use sha2::{Digest, Sha256};
+        let file = &library.find(song).unwrap().path;
+        std::fs::write(file, format!("the sound of {song}")).unwrap();
+        let digest: String = Sha256::digest(std::fs::read(file).unwrap())[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+        let found = Analysis { bpm: 100.0, beats: vec![], seconds, drop };
+        std::fs::create_dir_all(home.join("music-cache")).unwrap();
+        std::fs::write(home.join("music-cache").join(format!("{digest}-v2.json")), serde_json::to_string(&found).unwrap()).unwrap();
     }
 
     #[test]
-    fn a_bed_is_a_song_at_the_moods_level_and_the_card_names_it() {
-        let home = scratch("select-home");
-        own_songs(&home, "select-songs", &[("a", "Song A", Some("Ann"), "hype"), ("b", "Song B", Some("Bo"), "hype")]);
-        let library = Library::open(&home).unwrap();
-        let clip = crate::clips::tests::made();
-        let music = bed_for(&home, &library, &clip, Mood::Hype, &[]).unwrap();
-        assert!(["a", "b"].contains(&music.track.as_str()));
-        assert_eq!((music.mood, music.level, music.song.clone()), (Some(Mood::Hype), -6.0, None));
-        // The next clip of the run gets the other song.
-        let next = bed_for(&home, &library, &clip, Mood::Hype, &[music.track.clone()]).unwrap();
-        assert_ne!(next.track, music.track);
-        let mut with_music = clip.clone();
-        with_music.set_music(music.clone()).unwrap();
-        let card = crate::music::card::for_clip(&home, &with_music).unwrap();
-        assert!(card.song.title.starts_with("Song "));
+    fn a_song_whose_drop_can_land_near_the_peak_comes_before_one_whose_drop_would_play_far_from_it() {
+        let (home, library) = folder("select-drop", &[("early", &["serious"]), ("late", &["serious"]), ("flat", &["serious"])]);
+        // A clip with its strongest line 60% in: a drop at 3 s cannot be put there (the song would have to start before its start), one
+        // 22 s after the line's own time in the song can, and a song with no drop is not held against.
+        let mut clip = clip("a-clip");
+        clip.scorecard.as_mut().unwrap().peak_at = Some(0.6);
+        clip.kept.truncate(1);
+        clip.kept[0].end = clip.kept[0].start + 30.0;
+        let peak_seconds = 0.6 * clip.seconds();
+        assert_eq!(clip.seconds(), 30.0);
+        heard(&home, &library, "early", Some(3.0), LISTEN_SECONDS);
+        heard(&home, &library, "late", Some(peak_seconds + 22.0), LISTEN_SECONDS);
+        heard(&home, &library, "flat", None, LISTEN_SECONDS);
+        let mut used: Vec<String> = Vec::new();
+        for _ in 0..6 {
+            let song = choose(&home, &library, &clip, Mood::Serious, &used).unwrap();
+            assert_ne!(song.track.id, "early");
+            used.push(song.track.id.clone());
+        }
+        assert!(used.iter().any(|song| song == "late") && used.iter().any(|song| song == "flat"), "{used:?}");
+        // With no song that can line up, it is the least used one as before.
+        let (home, library) = folder("select-drop-none", &[("early", &["serious"])]);
+        heard(&home, &library, "early", Some(3.0), LISTEN_SECONDS);
+        assert_eq!(choose(&home, &library, &clip, Mood::Serious, &[]).unwrap().track.id, "early");
     }
 
     #[test]
-    fn the_start_puts_the_drop_at_the_peak_without_starting_before_the_track_or_running_past_its_end(
-    ) {
+    fn a_song_is_started_where_its_drop_meets_the_peak_and_a_longer_song_than_was_heard_is_not_taken_to_end_there() {
         let found = |drop, seconds| Analysis {
             bpm: 120.0,
             beats: vec![],
@@ -374,9 +349,32 @@ mod tests {
         assert_eq!(offset_for(&found(None, 100.0), 40.0, 0.3), 0.0);
         assert_eq!(offset_for(&found(Some(98.0), 100.0), 40.0, 0.3), 60.0);
         // Only the first LISTEN_SECONDS of a longer track are listened to: it goes on past what was heard, so the start is not held back.
-        assert_eq!(
-            offset_for(&found(Some(118.0), LISTEN_SECONDS), 40.0, 0.3),
-            106.0
-        );
+        // Listening comes out a few milliseconds short of that (119.979 s), which is the same.
+        for heard in [LISTEN_SECONDS, 119.979] {
+            assert_eq!(offset_for(&found(Some(118.0), heard), 40.0, 0.3), 106.0);
+            assert_eq!(offset_for(&found(Some(102.1), heard), 38.6, 0.3), 102.1 - 0.3 * 38.6);
+        }
+        // A track that really is a little under two minutes ends there.
+        assert_eq!(offset_for(&found(Some(110.0), 110.0), 40.0, 0.3), 70.0);
+    }
+
+    #[test]
+    fn a_bed_is_a_song_at_the_moods_level_for_the_clips_language_and_the_card_follows_it() {
+        let (home, library) = folder("select-level", &[("a", &["hype"]), ("b", &["serious"])]);
+        let english = clip("a-clip");
+        let mut hindi = english.clone();
+        hindi.video.language = "hi".into();
+        for (mood, usual, in_hindi) in [(Mood::Hype, -6.0, -11.0), (Mood::Serious, -11.0, -13.0)] {
+            let (en, hi) = (bed_for(&home, &library, &english, mood, &[]).unwrap(), bed_for(&home, &library, &hindi, mood, &[]).unwrap());
+            assert_eq!((en.mood, en.level, en.song.clone()), (Some(mood), usual, None));
+            assert_eq!((hi.mood, hi.level, hi.track.as_str()), (Some(mood), in_hindi, en.track.as_str()));
+        }
+        // The card's Instagram volume is worked from the bed's level, so it is lower for the Hindi clip.
+        let volume = |clip: &ClipFile| {
+            let mut with_music = clip.clone();
+            with_music.set_music(bed_for(&home, &library, clip, Mood::Hype, &[]).unwrap()).unwrap();
+            crate::music::card::for_clip(&home, &with_music).unwrap().volume
+        };
+        assert_eq!((volume(&english), volume(&hindi)), (50, 30));
     }
 }
