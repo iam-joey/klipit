@@ -741,6 +741,19 @@ export interface StyleCatalog {
   defaults: Record<StyleKind, Record<StyleGroupId, string>>;
   sections: StyleSection[];
   styles: ReadyMadeStyle[];
+  /** What the engine takes of the words a person types; the window reads its limits and a poll's usual words from here. */
+  limits: StyleLimits;
+}
+
+/** The longest of each typed text (letters) and what a poll says when nothing is typed (`Catalog.limits`). */
+export interface StyleLimits {
+  sub_line: number;
+  handle: number;
+  name: number;
+  question: number;
+  answer: number;
+  comment: number;
+  poll: { question: string; a: string; b: string };
 }
 
 /** One piece of the picture: a place in the video (pixels) and a place on the 1080 x 1920 frame. The names are the layout's own ("picture", "face", "game"). */
@@ -792,8 +805,21 @@ export interface StyleBlocked {
   fix: string;
 }
 
+/** What picking an option sets besides the option itself (a card goes with the Centred frame...): group id to option id. Listed only for options that need something. */
+export interface StylePick {
+  group: string;
+  option: string;
+  set: Partial<Record<StyleGroupId, string>>;
+}
+
+/** What `styleBlocked` says about a choice: the options it switches off, and what picking each option brings along, so that a pick needs no round trip. */
+export interface StyleBlocking {
+  blocked: StyleBlocked[];
+  picks: StylePick[];
+}
+
 export interface StudioLook {
-  clip: Record<string, unknown> & { id: string; kept: { start: number; end: number }[]; parts: StudioPart[]; video: { width: number; height: number } };
+  clip: Record<string, unknown> & { id: string; kept: { start: number; end: number }[]; parts: StudioPart[]; video: { width: number; height: number }; studio_choice?: StyleChoice | null };
   /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
   picture: StudioPicture | null;
   picture_missing: string | null;
@@ -964,8 +990,8 @@ export interface Bridge {
   restyle(key: string, options: RestyleOptions): Promise<JobView>;
   /** The Style Studio list: sections, groups and options with their status and reference reels, and the ready-made styles. */
   styleCatalog(): Promise<StyleCatalog>;
-  /** The options that cannot be picked with what `choice` has (a card with another frame, a card at 1:1), with why in plain words: the window switches them off. */
-  styleBlocked(choice: StyleChoice, kind?: StyleKind): Promise<StyleBlocked[]>;
+  /** The options that cannot be picked with what `choice` has (a card with another frame, a card at 1:1), with why in plain words: the window switches them off. And what picking each option brings along. */
+  styleBlocked(choice: StyleChoice, kind?: StyleKind): Promise<StyleBlocking>;
   /** Makes one clip again with a style choice (a restyle job of that clip; the model is not asked). Rejects with a Problem in plain words (an option not built yet, a missing handle) before anything changes. */
   applyStyle(key: string, clip: string, choice: StyleChoice): Promise<JobView>;
   /** Makes every clip of a video again with a style choice. */

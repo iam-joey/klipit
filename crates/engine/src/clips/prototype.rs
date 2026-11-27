@@ -359,6 +359,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         hook: Hook { lines, highlight },
         layout_settings,
         planned_for: None,
+        studio_choice: None,
         captions: Captions {
             style: clip.style.clone().unwrap_or_else(|| {
                 default_style(if gaming.is_some() {

@@ -538,7 +538,15 @@ fn effects_with(clip: &ClipFile, made: Vec<Effect>) -> Vec<Effect> {
 /// Puts the preset on the clip as one edit: its recipe, caption style, the layout `plan` made (when it has one) and the effects. Says
 /// whether the clip changed (a preset that is on the clip already as it is leaves it alone, with no step).
 pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>, used: &[String]) -> Result<bool> {
+    apply_recorded(clip, preset, recipe, plan, used, None)
+}
+
+/// As [`apply`], recording `choice` (the Style Studio choice the preset was built from) on the clip in the same edit.
+pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>, used: &[String], choice: Option<Value>) -> Result<bool> {
     let mut places: Vec<(String, Option<Value>)> = vec![("/recipe".into(), Some(serde_json::to_value(&recipe)?))];
+    if choice.is_some() {
+        places.push((clips::STUDIO_CHOICE.to_string(), choice));
+    }
     if let Some(style) = &preset.captions.style {
         places.push(("/captions/style".into(), Some(json!(style))));
     }

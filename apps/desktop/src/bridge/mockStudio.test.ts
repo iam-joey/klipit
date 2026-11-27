@@ -56,6 +56,20 @@ describe("applying a style choice", () => {
   });
 });
 
+describe("what the mock says of a choice, as the engine does", () => {
+  it("switches a card off while padding or a background is chosen, and brings along what a card needs", async () => {
+    const b = bridge();
+    const padded = { ...(await defaults(b)), pad: "p" };
+    const { blocked, picks } = await b.styleBlocked(padded);
+    expect(blocked.filter((entry) => entry.group === "template").map((entry) => entry.option).sort()).toEqual(["news", "xdark", "xlight"]);
+    expect(blocked.find((entry) => entry.option === "news")?.reason).toContain("page of its own");
+    expect((await b.styleBlocked({ ...(await defaults(b)), bg: "blur" })).blocked.some((entry) => entry.option === "news")).toBe(true);
+    expect(picks.find((pick) => pick.group === "template" && pick.option === "news")?.set).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
+    // Nothing is blocked on the usual choice but what the frame and the size make impossible.
+    expect((await b.styleBlocked(await defaults(b))).blocked).toEqual([]);
+  });
+});
+
 describe("my style", () => {
   it("is saved, read back and forgotten", async () => {
     const b = bridge();

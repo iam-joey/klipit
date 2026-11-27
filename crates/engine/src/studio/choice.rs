@@ -1,6 +1,8 @@
 //! A style choice: the one value that says how a clip looks, one field for each group of the list and the music's numbers. It is checked in one
 //! place ([`StyleChoice::check`]) and turned into engine settings in one place ([`StyleChoice::build`]), from what the list says for each option.
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
@@ -11,9 +13,9 @@ use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
 
 /// What a poll sticker asks and answers when the person has not typed their own.
-const POLL_QUESTION: &str = "Do you agree with this?";
-const POLL_A: &str = "Yes";
-const POLL_B: &str = "No way";
+pub(super) const POLL_QUESTION: &str = "Do you agree with this?";
+pub(super) const POLL_A: &str = "Yes";
+pub(super) const POLL_B: &str = "No way";
 
 fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
     Problem::new(Code::BadInput, message).fix(fix).into()
@@ -129,6 +131,25 @@ named_fields! {
     }
     numbers { "volume" => music_volume, "peak" => music_peak, "rise" => music_rise }
     typed { handle, logo, sub_line, bg_colour, bg_from, bg_to, bg_image, name, poll_question, poll_a, poll_b, comment_text }
+}
+
+/// What the window needs to know about the choice as it is now (see [`StyleChoice::blocking`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Blocking {
+    /// The options it switches off, and why.
+    pub blocked: Vec<Blocked>,
+    /// What picking each ready option brings along, so that a pick is instant: the window sets these with the option.
+    pub picks: Vec<Pick>,
+}
+
+/// What picking an option sets besides the option itself (see [`StyleChoice::with_pick`]): the other groups it needs a particular option of. Listed
+/// only for the options that need something.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Pick {
+    pub group: String,
+    pub option: String,
+    /// Group id to option id.
+    pub set: BTreeMap<String, String>,
 }
 
 /// An option the window switches off, and why (see [`StyleChoice::blocked`]).
@@ -384,6 +405,30 @@ impl StyleChoice {
             None => {}
         }
         next
+    }
+
+    /// What the window asks about the choice each time it changes: the options that cannot be picked now, and what picking each option brings along.
+    pub fn blocking(&self, kind: &str) -> Blocking {
+        Blocking { blocked: self.blocked(kind), picks: Self::picks(kind) }
+    }
+
+    /// What picking each ready option of `kind` sets besides the option: the same for every choice, since a pick sets what the option needs and nothing else.
+    fn picks(kind: &str) -> Vec<Pick> {
+        let catalog = catalog();
+        let blank = Self::blank();
+        catalog
+            .groups()
+            .flat_map(|group| group.options.iter().filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind)).map(move |option| (group, option)))
+            .filter_map(|(group, option)| {
+                let picked = blank.with_pick(&group.id, &option.id);
+                let set: BTreeMap<String, String> = catalog
+                    .groups()
+                    .filter(|other| other.id != group.id)
+                    .filter_map(|other| Some((other.id.clone(), picked.get(&other.id).filter(|value| !value.is_empty())?.to_string())))
+                    .collect();
+                (!set.is_empty()).then(|| Pick { group: group.id.clone(), option: option.id.clone(), set })
+            })
+            .collect()
     }
 
     /// The options that cannot be picked now, because they do not go with something already chosen even with what they set themselves

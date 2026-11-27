@@ -3,6 +3,7 @@ use std::path::Path;
 
 use super::*;
 use crate::clips::tests::made;
+use serde_json::json;
 use crate::clips::{Background as Behind, CaptionAnim, CaptionPlace, ClipFile, EffectKind, EffectSource, Emph, FollowBadge, Framing, Music, Pad, Rise, Shape, Template, Title};
 use crate::problem::{Code, Problem};
 use crate::process::scratch;
@@ -632,7 +633,7 @@ fn a_rise_that_does_not_end_louder_than_the_bed_sits_and_a_logo_that_is_missing_
 fn the_moves_end_up_on_the_clip_and_a_clip_whose_style_has_none_of_them_is_as_it_always_was() {
     let home = Path::new("/no/such/home");
     let put = |choice: &StyleChoice, clip: &mut ClipFile| {
-        Styler::new(home, choice.build("podcast").unwrap()).unwrap().put_on(clip).unwrap();
+        Styler::new(home, choice.build("podcast").unwrap(), &choice).unwrap().put_on(clip).unwrap();
     };
     // The default style: nothing about the new options is written on the clip, so that its clip file and its render are what they were.
     let mut plain = made();
@@ -687,13 +688,13 @@ fn a_clip_with_a_bed_gets_a_rise_from_the_rise_style_and_loses_it_again_from_the
     rise.music_volume = -14.0;
     rise.music_peak = -2.0;
     rise.music_rise = 6.0;
-    Styler::new(home, rise.build("podcast").unwrap()).unwrap().put_on(&mut clip).unwrap();
+    Styler::new(home, rise.build("podcast").unwrap(), &rise).unwrap().put_on(&mut clip).unwrap();
     // The song, where it starts (its drop on the clip's peak) and its level are the clip's own; only the rise is added.
     let music = clip.music.clone().unwrap();
     assert_eq!((music.track.as_str(), music.offset, music.level), ("a-song", 12.5, -13.0));
     assert_eq!(music.rise, Some(Rise { peak: -2.0, seconds: 6.0 }));
     assert_eq!(music.fault(), None);
-    Styler::new(home, StyleChoice::default().build("podcast").unwrap()).unwrap().put_on(&mut clip).unwrap();
+    Styler::new(home, StyleChoice::default().build("podcast").unwrap(), &StyleChoice::default()).unwrap().put_on(&mut clip).unwrap();
     assert_eq!(clip.music, Some(own), "steady again: the bed as it was before the rise");
     // A style that says nothing of the music leaves a rise alone.
     let mut rising = made();
@@ -758,7 +759,7 @@ fn putting_a_style_on_a_clip_is_what_applying_the_same_preset_does_and_one_edit_
     choice.set("music", "none");
     choice.set("look", "dark");
     let mut styler =
-        Styler::new(Path::new("/no/such/home"), choice.build("podcast").unwrap()).unwrap();
+        Styler::new(Path::new("/no/such/home"), choice.build("podcast").unwrap(), &choice).unwrap();
     let mut clip = made();
     let before = clip.clone();
     assert!(styler.put_on(&mut clip).unwrap());
@@ -806,7 +807,7 @@ fn no_music_takes_the_clips_music_away() {
     let mut choice = StyleChoice::default();
     choice.set("music", "none");
     let mut styler =
-        Styler::new(Path::new("/no/such/home"), choice.build("podcast").unwrap()).unwrap();
+        Styler::new(Path::new("/no/such/home"), choice.build("podcast").unwrap(), &choice).unwrap();
     let mut clip = made();
     clip.set_music(Music::new("a-song")).unwrap();
     assert!(styler.put_on(&mut clip).unwrap());
@@ -1120,4 +1121,79 @@ fn the_studios_music_numbers_agree_with_the_rules_a_clip_file_is_held_to() {
     assert_eq!((rise.min, rise.max), (*crate::clips::RISE_LENGTHS.start(), *crate::clips::RISE_LENGTHS.end()));
     let usual = crate::clips::Rise::default();
     assert_eq!((peak.default, rise.default), (usual.peak, usual.seconds));
+}
+
+#[test]
+fn the_choice_is_recorded_on_the_clip_in_the_same_edit_and_goes_with_it_and_not_into_the_recipe() {
+    let mut choice = StyleChoice::default();
+    choice.set("music", "none");
+    choice.set("look", "dark");
+    choice.set("capAnim", "popin");
+    let mut clip = made();
+    let home = Path::new("/no/such/home");
+    Styler::new(home, choice.build("podcast").unwrap(), &choice).unwrap().put_on(&mut clip).unwrap();
+    // As the person chose it, in the same one edit as the style (so undoing the style takes the record with it).
+    assert_eq!(clip.steps.len(), 1);
+    assert_eq!(serde_json::from_value::<StyleChoice>(clip.studio_choice.clone().unwrap()).unwrap(), choice);
+    // Not in the recipe, which a render's fingerprint reads: the same choice recorded or not leaves the recipe the same.
+    let recipe = serde_json::to_value(clip.recipe.as_ref().unwrap()).unwrap();
+    assert!(!recipe.to_string().contains("studio_choice") && !recipe.to_string().contains("capAnim"));
+    let mut undone = clip.clone();
+    assert!(undone.undo().unwrap().is_some());
+    assert_eq!(undone.studio_choice, None);
+    assert_eq!(undone.recipe, None);
+    // The same choice again changes nothing (no new step).
+    let mut again = clip.clone();
+    assert!(!Styler::new(home, choice.build("podcast").unwrap(), &choice).unwrap().put_on(&mut again).unwrap());
+    assert_eq!(again.steps.len(), 1);
+    // A word fixed does not make it stale; another look put on by an edit of the recipe does, and undoing that brings it back.
+    let mut fixed = clip.clone();
+    fixed.edit(vec![("/words/0/fix".into(), Some(json!({"change": "text", "text": "We"})))]).unwrap();
+    assert!(fixed.studio_choice.is_some());
+    let mut restyled = clip.clone();
+    restyled.edit(vec![("/captions/style".into(), Some(json!("clean")))]).unwrap();
+    assert_eq!(restyled.studio_choice, None);
+    restyled.undo().unwrap();
+    assert!(restyled.studio_choice.is_some());
+    // A clip file written before there was a record still reads, and is written without one.
+    let old = serde_json::to_string(&made()).unwrap();
+    assert!(!old.contains("studio_choice"));
+    assert_eq!(serde_json::from_str::<ClipFile>(&old).unwrap().studio_choice, None);
+}
+
+/// The list as the engine serves it to the window (`style_catalog`): the file the mock engine in the window reads, so that the mock has no copy of what the
+/// engine works out (a ready-made style's status, the limits of typed words). `UPDATE_FIXTURES=1 cargo test --lib studio::` writes it again.
+const SERVED: &str = "../../apps/desktop/src/bridge/servedCatalog.json";
+
+#[test]
+fn the_list_the_window_is_served_is_the_file_the_mock_engine_reads() {
+    let served = serde_json::to_string_pretty(catalog()).unwrap() + "\n";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SERVED);
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        std::fs::write(&path, &served).unwrap();
+    }
+    assert!(std::fs::read_to_string(&path).is_ok_and(|have| have == served), "{SERVED} is not what the engine serves: run `UPDATE_FIXTURES=1 cargo test --lib studio::` and commit it");
+}
+
+#[test]
+fn the_window_is_told_what_picking_each_option_brings_along_with_the_options_that_are_switched_off() {
+    let blocking = StyleChoice::default().blocking("podcast");
+    assert_eq!(blocking.blocked, StyleChoice::default().blocked("podcast"));
+    let set = |group: &str, option: &str| blocking.picks.iter().find(|pick| pick.group == group && pick.option == option).map(|pick| pick.set.clone());
+    let card = BTreeMap::from([("frame".to_string(), "centered".to_string()), ("size".to_string(), "9:16".to_string()), ("capPos".to_string(), "below".to_string())]);
+    assert_eq!(set("template", "xlight"), Some(card.clone()));
+    assert_eq!(set("template", "news"), Some(card));
+    assert_eq!(set("template", "poll"), Some(BTreeMap::from([("frame".to_string(), "solo".to_string())])));
+    for frame in ["split", "pip", "trio"] {
+        assert_eq!(set("frame", frame), Some(BTreeMap::from([("capPos".to_string(), "below".to_string())])), "{frame}");
+    }
+    // Only the options that need something are listed, and what they set is what `with_pick` does to any choice.
+    assert_eq!(set("template", "none"), None);
+    assert_eq!(set("frame", "solo"), None);
+    for pick in &blocking.picks {
+        let picked = choice_with(&pick.group, &pick.option);
+        for (group, option) in &pick.set {
+            assert_eq!(picked.get(group), Some(option.as_str()), "{}:{}", pick.group, pick.option);
+        }
+    }
 }

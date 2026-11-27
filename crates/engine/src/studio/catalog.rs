@@ -228,6 +228,42 @@ fn ready() -> Status {
     Status::Ready
 }
 
+/// What the engine takes of the words a person types, so that the window need not copy it: the longest of each text (letters) and what a poll says
+/// when nothing is typed. Not in the file: it is the engine's own, put in the list when the list is read.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Limits {
+    pub sub_line: usize,
+    pub handle: usize,
+    pub name: usize,
+    pub question: usize,
+    pub answer: usize,
+    pub comment: usize,
+    pub poll: PollWords,
+}
+
+/// A poll sticker's usual words.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PollWords {
+    pub question: &'static str,
+    pub a: &'static str,
+    pub b: &'static str,
+}
+
+impl Limits {
+    fn of_the_engine() -> Self {
+        use crate::clips::{ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+        Self {
+            sub_line: SUB_LINE_LONGEST,
+            handle: HANDLE_LONGEST,
+            name: NAME_LONGEST,
+            question: QUESTION_LONGEST,
+            answer: ANSWER_LONGEST,
+            comment: COMMENT_LONGEST,
+            poll: PollWords { question: super::choice::POLL_QUESTION, a: super::choice::POLL_A, b: super::choice::POLL_B },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
@@ -239,6 +275,9 @@ pub struct Catalog {
     pub defaults: BTreeMap<String, BTreeMap<String, String>>,
     pub sections: Vec<Section>,
     pub styles: Vec<Style>,
+    /// What the engine takes of typed words. Worked out when the list is read, not written in the file.
+    #[serde(skip_deserializing, default = "Limits::of_the_engine")]
+    pub limits: Limits,
 }
 
 /// The list that comes with the engine.

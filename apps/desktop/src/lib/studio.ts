@@ -2,7 +2,7 @@
 // picked, which extra inputs a choice needs, what layout it means, what clip file it would make (for the preview), and, the other way round,
 // which choice a clip already has. Nothing here is written for one option: an option the list switches on starts working by itself.
 
-import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleNumber, StyleOption, StyleSection } from "../bridge/types";
+import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
 export interface Mapping {
@@ -96,16 +96,11 @@ export function styleOfChoice(catalog: StyleCatalog, choice: StyleChoice, styles
 }
 
 /**
- * What an option needs of the rest of the choice, which the engine would otherwise refuse (`StyleChoice::with_pick`): a card goes with the Centred frame,
- * the tall size and captions below, a sticker with the Solo frame, and a frame with several pictures with captions below. Picking one sets these, so it
- * can be picked from the usual choice.
+ * What picking an option sets besides the option, which the engine would otherwise refuse (a card goes with the Centred frame, the tall size and captions
+ * below...). The engine works it out (`StyleChoice::with_pick`) and says it with the options it switches off (`styleBlocked`), so that a pick is instant.
  */
-export function pickNeeds(catalog: StyleCatalog, group: string, option: string): Partial<StyleChoice> {
-  if (group === "frame") return ["split", "pip", "trio"].includes(option) ? { capPos: "below" } : {};
-  if (group !== "template") return {};
-  const kind = (groupsOf(catalog).find((one) => one.id === "template")?.options.find((one) => one.id === option)?.maps_to as Mapping | undefined)?.template?.kind;
-  if (kind === "post" || kind === "news") return { frame: "centered", size: "9:16", capPos: "below" };
-  return kind ? { frame: "solo" } : {};
+export function pickedWith(picks: StylePick[], group: string, option: string): Partial<StyleChoice> {
+  return picks.find((pick) => pick.group === group && pick.option === option)?.set ?? {};
 }
 
 /** The mapping of each option the choice has, in the order of the list. */
@@ -151,25 +146,17 @@ export interface TypedInput {
 
 export type ExtraKey = "subLine" | "handle" | "logo" | "name" | "pollQuestion" | "pollA" | "pollB" | "commentText" | "bgColour" | "bgFrom" | "bgTo" | "bgImage";
 
-/** The longest of each typed text (the engine's own limits, `clips::recipe` and `studio::choice`). */
-const SUB_LINE_LONGEST = 60;
-const HANDLE_LONGEST = 30;
-const NAME_LONGEST = 30;
-const QUESTION_LONGEST = 60;
-const ANSWER_LONGEST = 24;
-const COMMENT_LONGEST = 120;
-
-/** What an option needs from the person, read from what it says it does: the headline's second line, the handle, a logo, the words of a card, a background. */
-export function inputsOf(mapping: Mapping | undefined): TypedInput[] {
+/** What an option needs from the person, read from what it says it does: the headline's second line, the handle, a logo, the words of a card, a background. `limits` are the engine's. */
+export function inputsOf(mapping: Mapping | undefined, limits: StyleLimits): TypedInput[] {
   if (!mapping) return [];
   const found: TypedInput[] = [];
-  if (mapping.title?.mode === "sub") found.push({ key: "subLine", label: "Second line under the headline", kind: "text", max: SUB_LINE_LONGEST, placeholder: "For example: From the full episode", help: "The same second line goes on every clip you apply this to." });
-  if (mapping.end_card) found.push({ key: "handle", label: "Your handle", kind: "text", max: HANDLE_LONGEST, placeholder: "@yourname", help: "Shown on a black card after the clip." });
+  if (mapping.title?.mode === "sub") found.push({ key: "subLine", label: "Second line under the headline", kind: "text", max: limits.sub_line, placeholder: "For example: From the full episode", help: "The same second line goes on every clip you apply this to." });
+  if (mapping.end_card) found.push({ key: "handle", label: "Your handle", kind: "text", max: limits.handle, placeholder: "@yourname", help: "Shown on a black card after the clip." });
   if (mapping.watermark) found.push({ key: "logo", label: "Your logo", kind: "image", help: "A PNG with a see-through background looks best." });
   const kind = mapping.template?.kind;
-  if (kind === "post") found.push({ key: "name", label: "Your name", kind: "text", max: NAME_LONGEST, placeholder: "Sam Rivera" }, { key: "handle", label: "Your handle", kind: "text", max: HANDLE_LONGEST, placeholder: "@samrivera" });
-  if (kind === "poll") found.push({ key: "pollQuestion", label: "Poll question", kind: "text", max: QUESTION_LONGEST, initial: "Do you agree with this?" }, { key: "pollA", label: "First answer", kind: "text", max: ANSWER_LONGEST, initial: "Yes" }, { key: "pollB", label: "Second answer", kind: "text", max: ANSWER_LONGEST, initial: "No way" });
-  if (kind === "comment") found.push({ key: "commentText", label: "The comment the clip answers", kind: "text", max: COMMENT_LONGEST, placeholder: "Is this actually true?" });
+  if (kind === "post") found.push({ key: "name", label: "Your name", kind: "text", max: limits.name, placeholder: "Sam Rivera" }, { key: "handle", label: "Your handle", kind: "text", max: limits.handle, placeholder: "@samrivera" });
+  if (kind === "poll") found.push({ key: "pollQuestion", label: "Poll question", kind: "text", max: limits.question, initial: limits.poll.question }, { key: "pollA", label: "First answer", kind: "text", max: limits.answer, initial: limits.poll.a }, { key: "pollB", label: "Second answer", kind: "text", max: limits.answer, initial: limits.poll.b });
+  if (kind === "comment") found.push({ key: "commentText", label: "The comment the clip answers", kind: "text", max: limits.comment, placeholder: "Is this actually true?" });
   if (mapping.background === "colour") found.push({ key: "bgColour", label: "Background colour", kind: "colour", initial: "#1f3a5f" });
   if (mapping.background === "gradient") found.push({ key: "bgFrom", label: "Gradient, top colour", kind: "colour", initial: "#2b1055" }, { key: "bgTo", label: "Gradient, bottom colour", kind: "colour", initial: "#4a69bd" });
   if (mapping.background === "image") found.push({ key: "bgImage", label: "Background picture", kind: "image" });
@@ -178,7 +165,7 @@ export function inputsOf(mapping: Mapping | undefined): TypedInput[] {
 
 /** The typed things the choice's options need, and the group each belongs under (the group whose chosen option asks for it). */
 export function inputsFor(catalog: StyleCatalog, choice: StyleChoice): { group: StyleGroupId; inputs: TypedInput[] }[] {
-  return groupsOf(catalog).map((group) => ({ group: group.id, inputs: inputsOf(mappingOf(optionIn(group, choice[group.id]))) })).filter((entry) => entry.inputs.length > 0);
+  return groupsOf(catalog).map((group) => ({ group: group.id, inputs: inputsOf(mappingOf(optionIn(group, choice[group.id])), catalog.limits) })).filter((entry) => entry.inputs.length > 0);
 }
 
 /** The choice with the starting colours of what it now needs filled in (a colour cannot be left empty: the engine refuses it). */
@@ -239,14 +226,14 @@ export function toClip(kept: { start: number; end: number }[], source: number): 
 
 export const clipSeconds = (kept: { start: number; end: number }[]): number => kept.reduce((sum, span) => sum + span.end - span.start, 0);
 
-/** A card or sticker with the person's own words in it (the poll's usual ones when none are typed), as `Template` is written in a clip file. */
-function templateWith(template: NonNullable<Mapping["template"]>, choice: StyleChoice): Record<string, unknown> {
+/** A card or sticker with the person's own words in it (the poll's usual ones, the engine's, when none are typed), as `Template` is written in a clip file. */
+function templateWith(template: NonNullable<Mapping["template"]>, choice: StyleChoice, poll: StyleLimits["poll"]): Record<string, unknown> {
   const own = (value: string | null | undefined, usual = "") => value?.trim() || usual;
   switch (template.kind) {
     case "post":
       return { kind: "post", dark: template.dark ?? false, name: own(choice.name), handle: own(choice.handle) };
     case "poll":
-      return { kind: "poll", question: own(choice.pollQuestion, "Do you agree with this?"), a: own(choice.pollA, "Yes"), b: own(choice.pollB, "No way") };
+      return { kind: "poll", question: own(choice.pollQuestion, poll.question), a: own(choice.pollA, poll.a), b: own(choice.pollB, poll.b) };
     case "comment":
       return { kind: "comment", text: own(choice.commentText) };
     default:
@@ -335,7 +322,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : { mode: title.mode } } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
     ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
-    ...(template ? { template: templateWith(template, choice) } : {}),
+    ...(template ? { template: templateWith(template, choice, catalog.limits.poll) } : {}),
     ...(emph ? { emph } : {}),
   };
   const own = (base.effects ?? []).filter((effect) => effect.source !== "auto" && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
@@ -353,11 +340,13 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
 // ------------------------------------------------------------------------------------------------------------------- what a clip has now
 
 /**
- * The choice a clip has now, as far as it can be told from the clip file: for each group, the option whose settings the clip shows. A clip that was
+ * The choice a clip has now. For a clip the studio styled it is the choice recorded on the clip file; for any other it is guessed, as far as it can be told from the clip file: for each group, the option whose settings the clip shows. A clip that was
  * never styled in the studio still has a recipe, a caption style, a layout and effects, so most groups are known; a group with nothing to go on gets
  * the option that does nothing, or the list's default. `ending` and `headline` take their text from the clip too.
  */
 export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], openings: Record<string, Opening>): StyleChoice {
+  // A clip the studio styled has the choice recorded as it was made: nothing to guess.
+  if (clip.studio_choice) return { ...defaultChoice(catalog), ...clip.studio_choice };
   const choice = defaultChoice(catalog);
   const file = clip as unknown as { recipe?: Recipe; captions?: { style?: string }; effects?: Effect[]; music?: unknown; parts: StudioPart[] };
   const recipe = file.recipe;
@@ -418,7 +407,8 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
   if (recipe?.ending?.logo) choice.logo = recipe.ending.logo.image;
   // The music's numbers come from the bed the clip has: how loud it sits, and where and over how long it rises.
   const bed = file.music as { level?: number; rise?: { peak: number; seconds: number } } | undefined;
-  if (bed?.level !== undefined) choice.musicVolume = Math.min(-6, Math.max(-30, bed.level));
+  const volume = catalog.sections.flatMap((section) => section.numbers ?? []).find((spec) => spec.id === "volume");
+  if (bed?.level !== undefined) choice.musicVolume = volume ? Math.min(volume.max, Math.max(volume.min, bed.level)) : bed.level;
   if (bed?.rise) [choice.musicPeak, choice.musicRise] = [bed.rise.peak, bed.rise.seconds];
   if (recipe?.title?.mode === "sub" && recipe.title.text) choice.subLine = recipe.title.text;
   const words = recipe?.template as Record<string, string> | undefined;

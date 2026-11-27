@@ -621,7 +621,7 @@ fn run_phases(
         on_event(Event::Working(
             "Putting the chosen look on each clip".into(),
         ));
-        let mut styler = studio::Styler::new(&home, choice.build(&content_type)?)?;
+        let mut styler = studio::Styler::new(&home, choice.build(&content_type)?, choice)?;
         let mut styled = 0;
         for (file, clip) in &mut loaded {
             if clip.recipe.is_none() && !clip.edited() && styler.put_on(clip)? {

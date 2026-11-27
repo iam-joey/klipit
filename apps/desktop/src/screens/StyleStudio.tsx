@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
-import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleBlocked, StyleCatalog, StyleChoice } from "../bridge/types";
+import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleBlocking, StyleCatalog, StyleChoice } from "../bridge/types";
 import { useBridge } from "../context";
 import { toProblem } from "../lib/problem";
-import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, pickNeeds, withStarts, type Opening, type TypedInput } from "../lib/studio";
+import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, pickedWith, withStarts, type Opening, type TypedInput } from "../lib/studio";
 import { Button, ErrorNotice, Spinner } from "../ui";
 import { MusicNumbers, OptionGroup, Typed } from "./studio/Options";
 import { StudioPreview, type PreviewHandle } from "./studio/Preview";
@@ -59,7 +59,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const [lookProblem, setLookProblem] = useState<Problem | null>(null);
   const [mine, setMine] = useState<StyleChoice | null>(null);
   /** The options that do not go with the choice now (a card with another frame...), asked of the engine each time the choice changes. */
-  const [blocked, setBlocked] = useState<StyleBlocked[]>([]);
+  const [blocking, setBlocking] = useState<StyleBlocking>({ blocked: [], picks: [] });
   const [saidSaved, setSaidSaved] = useState(false);
   const [busy, setBusy] = useState<"clip" | "all" | "mine" | null>(null);
   const [tab, setTab] = useState("styles");
@@ -126,8 +126,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     if (!choice) return;
     let current = true;
     bridge.styleBlocked(choice).then(
-      (found) => current && setBlocked(found),
-      () => current && setBlocked([]),
+      (found) => current && setBlocking(found),
+      () => current && setBlocking({ blocked: [], picks: [] }),
     );
     return () => {
       current = false;
@@ -276,9 +276,9 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                       group={group}
                       choice={choice}
                       labelled={section.groups.length > 1 && group.label !== section.title}
-                      blocked={blocked}
+                      blocked={blocking.blocked}
                       // An option brings what it needs of the rest with it (a card, the frame and size it is made for), so that it can be picked from the usual choice.
-                      onPick={(option) => change({ [group.id]: option, ...pickNeeds(catalog, group.id, option) }, group.play ? { group: group.id } : undefined)}
+                      onPick={(option) => change({ [group.id]: option, ...pickedWith(blocking.picks, group.id, option) }, group.play ? { group: group.id } : undefined)}
                       extra={<Typed inputs={inputs.get(group.id) ?? []} choice={choice} onChange={(patch) => change(patch)} onPickImage={(key) => void pickImage(key)} />}
                     />
                   ))}

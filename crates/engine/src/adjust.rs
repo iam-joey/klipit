@@ -165,7 +165,8 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Resu
     }
     let mut styler = built
         .clone()
-        .map(|built| studio::Styler::new(home, built))
+        .zip(change.studio.as_ref())
+        .map(|(built, choice)| studio::Styler::new(home, built, choice))
         .transpose()?;
     let mut files = clip_files(folder)?;
     if let Some(id) = &change.clip {

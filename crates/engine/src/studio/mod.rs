@@ -32,7 +32,7 @@ pub use catalog::{
     catalog, Background, Catalog, EndCard, Group, Kind, Mapping, NumberSpec, Opt,
     Section, Status, Style,
 };
-pub use choice::{Blocked, Built, StyleChoice};
+pub use choice::{Blocked, Blocking, Built, Pick, StyleChoice};
 pub use look::{look_for_video, preview_copy_for_video, Look, Picture, Planned};
 
 use crate::clips::{self, ClipFile, Opening};
@@ -76,15 +76,18 @@ pub fn clear_my_style(home: &Path) -> Result<()> {
 /// when the style says no music. The layout is not planned here (`Built::layout` is for whoever plans).
 pub struct Styler {
     built: Built,
+    /// The choice `built` was made from, recorded on each clip it is put on.
+    choice: serde_json::Value,
     openings: BTreeMap<String, Opening>,
     /// The tracks the clips styled so far have, so that the music chosen for the next one is another.
     used: Vec<String>,
 }
 
 impl Styler {
-    pub fn new(home: &Path, built: Built) -> Result<Self> {
+    pub fn new(home: &Path, built: Built, choice: &StyleChoice) -> Result<Self> {
         Ok(Self {
             built,
+            choice: serde_json::to_value(choice)?,
             openings: recipes::openings(home)?,
             used: Vec::new(),
         })
@@ -98,7 +101,7 @@ impl Styler {
             ..Customise::default()
         };
         let recipe = recipes::recipe_of(&self.built.preset, &self.openings, &custom)?;
-        let mut changed = recipes::apply(clip, &self.built.preset, recipe, None, &self.used)?;
+        let mut changed = recipes::apply_recorded(clip, &self.built.preset, recipe, None, &self.used, Some(self.choice.clone()))?;
         if self.built.clear_music {
             changed |= clip.clear_music()?;
         }

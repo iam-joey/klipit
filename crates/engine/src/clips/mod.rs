@@ -39,7 +39,7 @@ use crate::picks::{Category, HookType, LengthKind, Pick, Punchline, Scores};
 use crate::problem::{Code, Problem};
 use crate::speech::{in_order, plain, Transcript, Word};
 pub use check::{check, is_plain_name, POST_MOST};
-pub use edit::{Change, Session, Step};
+pub use edit::{Change, Session, Step, STUDIO_CHOICE};
 pub use extend::{around, around_sentences, Around, Extended, Near, LONGEST as EXTEND_LONGEST, MOST_PER_EDGE as EXTEND_MOST};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
 pub use music::{Music, Rise, LEVELS, RISE_LENGTHS, RISE_PEAKS};
@@ -414,6 +414,11 @@ pub struct ClipFile {
     /// In no render's fingerprint, since it changes nothing a render draws.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned_for: Option<crate::layouts::plan::PlannedFor>,
+    /// The Style Studio choice the person made that this clip was styled with (a `studio::StyleChoice`, as it was then), so that the studio shows it
+    /// as it was chosen and need not guess it back from the clip. Cleared by any later edit of how the clip looks. Not in the recipe, which a render's
+    /// fingerprint reads: recording the choice must not make a clip render again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_choice: Option<Value>,
     pub captions: Captions,
     pub zooms: Vec<Zoom>,
     /// What makes the clip look edited (zooms, shakes, flashes, stickers, a colour look): none until someone asks.
@@ -581,6 +586,7 @@ pub fn from_pick(
         patches: Vec::new(),
         layout_settings: BTreeMap::new(),
         planned_for: None,
+        studio_choice: None,
         captions: Captions {
             style: default_style(content_type).into(),
             keywords: pick.keywords.clone(),

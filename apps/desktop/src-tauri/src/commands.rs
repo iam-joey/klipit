@@ -302,9 +302,10 @@ pub fn style_catalog() -> Catalog {
 }
 
 /// The options that cannot be picked with what is chosen now (a card with another frame...), each with why in plain words: the window switches them off.
+/// With them, what picking each option brings along (a card goes with the Centred frame...), so that a pick is instant.
 #[tauri::command]
-pub fn style_blocked(choice: StyleChoice, kind: String) -> Vec<studio::Blocked> {
-    choice.blocked(&kind)
+pub fn style_blocked(choice: StyleChoice, kind: String) -> studio::Blocking {
+    choice.blocking(&kind)
 }
 
 /// A clip of a video as the Style Studio screen draws it: the clip file, where its picture is, and how each layout of the list would place it.

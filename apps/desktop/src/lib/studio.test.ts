@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
 import { studioCatalog } from "../bridge/mockStudio";
+import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
-import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickNeeds, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
 
 const catalog: StyleCatalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -59,7 +60,7 @@ describe("what a choice means", () => {
   });
 
   it("reads further inputs from what an option says it does: a logo, card words, background colours and picture", () => {
-    const keys = (mapping: Mapping) => inputsOf(mapping).map((input) => input.key);
+    const keys = (mapping: Mapping) => inputsOf(mapping, catalog.limits).map((input) => input.key);
     expect(keys({ watermark: true })).toEqual(["logo"]);
     expect(keys({ template: { kind: "post" } })).toEqual(["name", "handle"]);
     expect(keys({ template: { kind: "poll" } })).toEqual(["pollQuestion", "pollA", "pollB"]);
@@ -94,14 +95,46 @@ describe("cards and stickers", () => {
     expect(previewClip(planned, catalog, choiceWith({ template: "xlight", frame: "pip" }), openings).plan).toBe(cardPlan);
   });
 
-  it("bring what they need of the rest of the choice, as `StyleChoice::with_pick` does", () => {
-    expect(pickNeeds(catalog, "template", "xdark")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
-    expect(pickNeeds(catalog, "template", "news")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
-    for (const sticker of ["tiktok", "poll", "comment"]) expect(pickNeeds(catalog, "template", sticker)).toEqual({ frame: "solo" });
-    expect(pickNeeds(catalog, "template", "none")).toEqual({});
-    for (const frame of ["split", "pip", "trio"]) expect(pickNeeds(catalog, "frame", frame)).toEqual({ capPos: "below" });
-    expect(pickNeeds(catalog, "frame", "solo")).toEqual({});
-    expect(pickNeeds(catalog, "size", "1:1")).toEqual({});
+  it("bring what they need of the rest of the choice, as the engine says with the options it switches off", async () => {
+    const { picks } = await createMockBridge("cards", { fast: true, freeze: true }).styleBlocked(choiceWith({}));
+    expect(pickedWith(picks, "template", "xdark")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
+    expect(pickedWith(picks, "template", "news")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
+    for (const sticker of ["tiktok", "poll", "comment"]) expect(pickedWith(picks, "template", sticker)).toEqual({ frame: "solo" });
+    expect(pickedWith(picks, "template", "none")).toEqual({});
+    for (const frame of ["split", "pip", "trio"]) expect(pickedWith(picks, "frame", frame)).toEqual({ capPos: "below" });
+    expect(pickedWith(picks, "frame", "solo")).toEqual({});
+    expect(pickedWith(picks, "size", "1:1")).toEqual({});
+  });
+
+  it("read the limits of typed words and a poll's usual words from the engine's list, not from a copy", () => {
+    const limits = { ...catalog.limits, sub_line: 11, handle: 12, poll: { question: "Q?", a: "Aye", b: "Nay" } };
+    const asked = (mapping: Mapping) => inputsOf(mapping, limits);
+    expect(asked({ title: { mode: "sub" } })[0]?.max).toBe(11);
+    expect(asked({ end_card: { seconds: 2, fade_in: 0.3 } })[0]?.max).toBe(12);
+    expect(asked({ template: { kind: "poll" } }).map((input) => input.initial)).toEqual(["Q?", "Aye", "Nay"]);
+    const poll = previewClip(look, { ...catalog, limits }, choiceWith({ template: "poll", frame: "solo" }), openings).clip.recipe?.template;
+    expect(poll).toEqual({ kind: "poll", question: "Q?", a: "Aye", b: "Nay" });
+  });
+});
+
+describe("the choice a clip has", () => {
+  it("is the one recorded on the clip file when the studio styled it, whatever else the file shows", () => {
+    const chosen = choiceWith({ frame: "solo", capLook: "serif", look: "warm", handle: "@me", musicVolume: -9 });
+    // The file shows the usual podcast look, but it says what was chosen: nothing is guessed.
+    const styled = { ...look.clip, studio_choice: chosen } as typeof look.clip;
+    expect(choiceOfClip(catalog, styled, openings)).toEqual(chosen);
+    // A record from before a group existed is filled in with the list's usual for it.
+    const { capAnim: _left, ...older } = chosen;
+    expect(choiceOfClip(catalog, { ...look.clip, studio_choice: older } as unknown as typeof look.clip, openings).capAnim).toBe(defaultChoice(catalog).capAnim);
+    // A clip never styled in the studio is guessed from the file, as before.
+    expect(choiceOfClip(catalog, look.clip, openings).frame).not.toBe("solo");
+  });
+
+  it("keeps the guessed music volume inside the range the list gives the volume", () => {
+    const volume = catalog.sections.flatMap((s) => s.numbers ?? []).find((n) => n.id === "volume")!;
+    const loud = { ...look.clip, music: { track: "t", level: volume.max + 20 } } as typeof look.clip;
+    const quiet = { ...look.clip, music: { track: "t", level: volume.min - 20 } } as typeof look.clip;
+    expect([choiceOfClip(catalog, loud, openings).musicVolume, choiceOfClip(catalog, quiet, openings).musicVolume]).toEqual([volume.max, volume.min]);
   });
 });
 
