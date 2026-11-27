@@ -733,7 +733,7 @@ mod tests {
         let known = openings(Path::new("/no/such/home")).unwrap();
         assert!(recipe_of(&no_card, &known, &Customise { handle: Some("@me".into()), ..Customise::default() }).is_err());
         // What comes out is what a clip file accepts.
-        assert_eq!(with.captions.words, Some(2));
+        assert_eq!(with.captions.anim, Some(CaptionAnim::Twoatatime));
         let mut clip = made();
         clip.recipe = Some(with);
         assert!(clips::check(&clip).is_ok());

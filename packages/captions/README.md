@@ -94,7 +94,7 @@ lay over black). A style may say `mode` itself (`one_word`, `thin_word`, `neon_p
 The style is the look (`bold`, `serif`, `box`, ...). Three more things are picked beside it, in the same recipe, and drawn the same in the export and in the
 editor's preview. The numbers behind them are rows in `src/animations.ts`.
 
-* `captions.anim`: how the words come. `onebyone` (one word at a time), `popin` (a group of about 3 words, each word popping in as it is said),
+* `captions.anim`: how the words come. `onebyone` (one word at a time), `twoatatime` (two words that move on with each spoken word, each popping in: what Podcast Punch always drew), `popin` (a group of about 3 words, each word popping in as it is said),
   `popline` (the whole group popping in together), `buildup` (a line of up to about 6 words that builds word by word), `highlight` (the group is there
   whole and the word being said is lit: in the style's `highlight.colour`, or on a box when the style has a `highlight.box`; a keyword is not coloured
   then, the lit word is what stands out) and `fullline` (a line of up to about 6 words, shown whole). It sets `mode`, `words` and how words appear itself,
@@ -103,6 +103,16 @@ editor's preview. The numbers behind them are rows in `src/animations.ts`.
   the picture). The room moves along the frame and keeps its size; it keeps clear of the title's room unless the title is `off`, and a layout that does not
   say where its picture is keeps the planned room.
 * `title: { "mode": "sub", "text": "..." }`: the style's own title with a smaller second line under it (the style's `title.sub` says how small and what colour).
+
+* `captions.off: true`: no captions at all (the title stays unless it is `off` too).
+* `template`: a card or sticker the title goes on, in place of the headline (`src/template.ts`). `{kind: "post", dark, name, handle}` (a social post card:
+  avatar with initials, name and handle, the title as the post, the picture in a rounded window, a quiet row of icons, no counts and no tick),
+  `{kind: "news"}` (red banner, the title as a headline block, a ticker with the title that moves one step every frame, captions in news yellow),
+  `{kind: "hook"}` (a white rounded box with the title), `{kind: "poll", question, a, b}` (two answers, no numbers) and `{kind: "comment", text}`.
+  A card is the whole frame: the page, the card and a hole where the picture shows through. The clip must be planned with the card's layout
+  (`post_card`, `news_card`, `crates/engine/src/layouts/kinds/cards.rs`), which says where the window, the title zone and the captions' room are. The
+  captions on a card are below it, in colours that read on its page; a sticker goes in the title zone, over the picture. A 1:1 or 4:5 clip (`recipe.size`)
+  gets a shorter page.
 
 A style file may leave out `caption.highlight` and `title.sub` (older files do).
 

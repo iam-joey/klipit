@@ -11,8 +11,7 @@
 // Where the zone of a layout cannot hold a sticker whole, the sticker is drawn smaller.
 
 import type { Canvas2D } from './canvas.ts';
-import { parseColour } from './contrast.ts';
-import { CANVAS, type ClipFile, type Rect, type RecipeTemplate } from './clipfile.ts';
+import { CANVAS, type ClipFile, type Rect, type RecipeTemplate, type Zones } from './clipfile.ts';
 import { Problem } from './problem.ts';
 
 const SANS = 'Nunito Sans Bold';
@@ -41,7 +40,7 @@ export function pageOf(template: RecipeTemplate | undefined): Page | null {
 }
 
 /** The frame is 1080 wide; this is how tall (a clip that is not 9:16 says so in its recipe). */
-export function frameHeight(clip: ClipFile): number {
+function frameHeight(clip: ClipFile): number {
   const size = (clip.recipe as { size?: string } | undefined)?.size;
   return size === '1:1' ? 1080 : size === '4:5' ? 1350 : CANVAS.height;
 }
@@ -305,10 +304,14 @@ function drawNews(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, heigh
 
 // -------------------------------------------------------------- stickers ---
 
-/** The sticker's box: where it goes in the title zone, and how much of its natural size it can have there. */
-function stickerAt(zone: Rect, width: number, height: number, left?: number): { x: number; y: number; scale: number } {
+/** A sticker may be this much taller than the title zone, if the captions' room starts low enough (the zone is clear of faces, and a little below it is likelier than not). */
+const STICKER_MORE = 1.35;
+
+/** The sticker's box: where it goes in the title zone, and how much of its natural size it can have there (`limit` is the top of the captions' room). */
+function stickerAt(zone: Rect, limit: number, width: number, height: number, left?: number): { x: number; y: number; scale: number } {
   const top = Math.max(zone.y, STICKER_TOP);
-  const scale = Math.min(1, (zone.y + zone.height - top) / height, (zone.width) / width);
+  const bottom = Math.min(zone.y + zone.height * STICKER_MORE, limit - 24);
+  const scale = Math.min(1, (bottom - top) / height, zone.width / width);
   return { x: left ?? zone.x + (zone.width - width * scale) / 2, y: top, scale };
 }
 
@@ -325,14 +328,14 @@ function sticker(ctx: Canvas2D, x: number, y: number, width: number, height: num
   ctx.restore();
 }
 
-function drawHook(ctx: Canvas2D, clip: ClipFile, zone: Rect): void {
+function drawHook(ctx: Canvas2D, clip: ClipFile, zone: Rect, limit: number): void {
   const text = titleOf(clip);
   const room = 940 - 2 * 34;
   const set = setText(ctx, text, SANS_BOLD, room, 4 * 58 * 1.18, 1.18, 58, 36);
   ctx.font = fontOf(SANS_BOLD, set.size);
   const widest = Math.max(...set.lines.map((line) => ctx.measureText(line).width));
   const [width, height] = [widest + 2 * 34, set.lines.length * set.size * 1.18 + 2 * 30];
-  const at = stickerAt(zone, width, height);
+  const at = stickerAt(zone, limit, width, height);
   ctx.save();
   ctx.translate(at.x, at.y);
   ctx.scale(at.scale, at.scale);
@@ -342,11 +345,11 @@ function drawHook(ctx: Canvas2D, clip: ClipFile, zone: Rect): void {
   ctx.restore();
 }
 
-function drawPoll(ctx: Canvas2D, zone: Rect, template: Extract<RecipeTemplate, { kind: 'poll' }>): void {
+function drawPoll(ctx: Canvas2D, zone: Rect, limit: number, template: Extract<RecipeTemplate, { kind: 'poll' }>): void {
   const [width, pad, bar, gap] = [860, 28, 66, 14];
   const question = setText(ctx, template.question, SANS_BOLD, width - 2 * pad, 2 * 40 * 1.2, 1.2, 40, 28);
   const height = pad + question.lines.length * question.size * 1.2 + gap + 2 * bar + gap + pad;
-  const at = stickerAt(zone, width, height);
+  const at = stickerAt(zone, limit, width, height);
   ctx.save();
   ctx.translate(at.x, at.y);
   ctx.scale(at.scale, at.scale);
@@ -373,13 +376,13 @@ function drawPoll(ctx: Canvas2D, zone: Rect, template: Extract<RecipeTemplate, {
   ctx.restore();
 }
 
-function drawComment(ctx: Canvas2D, zone: Rect, template: Extract<RecipeTemplate, { kind: 'comment' }>): void {
+function drawComment(ctx: Canvas2D, zone: Rect, limit: number, template: Extract<RecipeTemplate, { kind: 'comment' }>): void {
   const width = 720;
   const [padX, padY] = [32, 26];
   const label = 30;
   const set = setText(ctx, `“${template.text}”`, SANS_LIGHT, width - 2 * padX, 3 * 42 * 1.25, 1.25, 42, 28);
   const height = padY + label * 1.2 + 6 + set.lines.length * set.size * 1.25 + padY;
-  const at = stickerAt(zone, width, height, 64);
+  const at = stickerAt(zone, limit, width, height, 64);
   ctx.save();
   ctx.translate(at.x, at.y);
   ctx.scale(at.scale, at.scale);
@@ -399,8 +402,9 @@ export interface Drawn {
   paint(ctx: Canvas2D, t: number): void;
 }
 
-/** The template of a part of the clip, drawn in the title zone `zone`. `fps` is the picture's: the ticker moves a whole step every frame. */
-export function drawn(clip: ClipFile, template: RecipeTemplate, part: number, zone: Rect, fps: number): Drawn {
+/** The template of a part of the clip, drawn in the title zone of `zones`. `fps` is the picture's: the ticker moves a whole step every frame. */
+export function drawn(clip: ClipFile, template: RecipeTemplate, part: number, zones: Zones, fps: number): Drawn {
+  const zone = zones.title;
   const height = frameHeight(clip);
   switch (template.kind) {
     case 'post':
@@ -408,10 +412,10 @@ export function drawn(clip: ClipFile, template: RecipeTemplate, part: number, zo
     case 'news':
       return { key: (t) => `news|${tickerAt(t, fps)}`, paint: (ctx, t) => drawNews(ctx, clip, part, zone, height, tickerAt(t, fps)) };
     case 'hook':
-      return { key: () => 'hook', paint: (ctx) => drawHook(ctx, clip, zone) };
+      return { key: () => 'hook', paint: (ctx) => drawHook(ctx, clip, zone, zones.captions.y) };
     case 'poll':
-      return { key: () => 'poll', paint: (ctx) => drawPoll(ctx, zone, template) };
+      return { key: () => 'poll', paint: (ctx) => drawPoll(ctx, zone, zones.captions.y, template) };
     case 'comment':
-      return { key: () => 'comment', paint: (ctx) => drawComment(ctx, zone, template) };
+      return { key: () => 'comment', paint: (ctx) => drawComment(ctx, zone, zones.captions.y, template) };
   }
 }

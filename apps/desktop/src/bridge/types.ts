@@ -652,10 +652,21 @@ export interface StyleChoice {
   handle: string | null;
   /** The line under the headline, for `headline: "sub"` (the same on every clip it is put on); null otherwise. */
   subLine: string | null;
+  /** The display name on a post card (its handle is `handle`); null otherwise. */
+  name: string | null;
+  /** A poll sticker's question and two answers (the usual ones when null). */
+  pollQuestion: string | null;
+  pollA: string | null;
+  pollB: string | null;
+  /** The comment a "reply to a comment" sticker answers; null otherwise. */
+  commentText: string | null;
 }
 
 /** The ids of the groups: the fields of a StyleChoice that hold an option id. */
-export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle">;
+export type StyleGroupId = Exclude<
+  keyof StyleChoice,
+  "musicVolume" | "musicPeak" | "musicRise" | "handle" | "subLine" | "name" | "pollQuestion" | "pollA" | "pollB" | "commentText"
+>;
 
 export interface StyleReel {
   page: string;

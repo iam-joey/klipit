@@ -67,6 +67,11 @@ impl Default for StyleChoice {
     }
 }
 
+/// What a person typed, without the spaces round it; empty when they typed nothing.
+fn typed(value: &Option<String>) -> &str {
+    value.as_deref().map(str::trim).unwrap_or_default()
+}
+
 /// What a choice becomes in the engine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Built {
@@ -313,7 +318,6 @@ impl StyleChoice {
 
     /// The words of the template chosen (the card or sticker): the person's own, in range, and there where they are needed.
     pub(super) fn check_template_words(&self) -> Result<()> {
-        let text = |value: &Option<String>| value.as_deref().map(str::trim).unwrap_or_default().to_string();
         let long = |value: &str, most: usize| value.chars().count() > most || value.chars().any(char::is_control);
         for template in self.mappings().iter().filter_map(|mapping| mapping.template.as_ref()) {
             // The cards are planned on the tall frame (their layouts); the other sizes keep to the frames of the list until a card is made for them.
@@ -325,14 +329,14 @@ impl StyleChoice {
             }
             match template {
                 Template::Post { .. } => {
-                    let (name, handle) = (text(&self.name), text(&self.handle));
+                    let (name, handle) = (typed(&self.name), typed(&self.handle));
                     if name.is_empty() || handle.is_empty() {
                         return Err(bad(
                             "The post card needs your name and your handle.",
                             "Type your name and your handle, for example Sam Rivera and @samrivera.",
                         ));
                     }
-                    if long(&name, NAME_LONGEST) || long(&handle, HANDLE_LONGEST) {
+                    if long(name, NAME_LONGEST) || long(handle, HANDLE_LONGEST) {
                         return Err(bad(
                             "That name or handle is too long for the post card.",
                             format!("Use at most {NAME_LONGEST} letters for the name and {HANDLE_LONGEST} for the handle, on one line."),
@@ -345,18 +349,17 @@ impl StyleChoice {
                         (&self.poll_a, ANSWER_LONGEST, "first answer"),
                         (&self.poll_b, ANSWER_LONGEST, "second answer"),
                     ] {
-                        let own = text(value);
-                        if long(&own, most) {
+                        if long(typed(value), most) {
                             return Err(bad(format!("The poll's {what} is too long."), format!("Use at most {most} letters on one line.")));
                         }
                     }
                 }
                 Template::Comment { .. } => {
-                    let comment = text(&self.comment_text);
+                    let comment = typed(&self.comment_text);
                     if comment.is_empty() {
                         return Err(bad("The comment sticker needs the comment.", "Type the comment the clip answers."));
                     }
-                    if long(&comment, COMMENT_LONGEST) {
+                    if long(comment, COMMENT_LONGEST) {
                         return Err(bad("That comment is too long for the sticker.", format!("Use at most {COMMENT_LONGEST} letters.")));
                     }
                 }
@@ -368,16 +371,15 @@ impl StyleChoice {
 
     /// The template the choice makes, with the person's own words in it.
     fn template(&self, template: &Template) -> Template {
-        let own = |value: &Option<String>, usual: &str| value.as_deref().map(str::trim).filter(|text| !text.is_empty()).unwrap_or(usual).to_string();
-        let (name, handle) = (self.name.as_deref().unwrap_or_default().trim().to_string(), self.handle.as_deref().unwrap_or_default().trim().to_string());
+        let own = |value: &Option<String>, usual: &str| Some(typed(value)).filter(|text| !text.is_empty()).unwrap_or(usual).to_string();
         match template {
-            Template::Post { dark, .. } => Template::Post { dark: *dark, name, handle },
+            Template::Post { dark, .. } => Template::Post { dark: *dark, name: typed(&self.name).into(), handle: typed(&self.handle).into() },
             Template::Poll { .. } => Template::Poll {
                 question: own(&self.poll_question, POLL_QUESTION),
                 a: own(&self.poll_a, POLL_A),
                 b: own(&self.poll_b, POLL_B),
             },
-            Template::Comment { .. } => Template::Comment { text: self.comment_text.as_deref().unwrap_or_default().trim().to_string() },
+            Template::Comment { .. } => Template::Comment { text: typed(&self.comment_text).into() },
             other => other.clone(),
         }
     }
@@ -403,21 +405,15 @@ impl StyleChoice {
             .any(|mapping| mapping.background == Some(Background::Blur));
         // A template decides the frame it needs (the whole picture in a card's window, the full-frame picture for a sticker), over the frame's own.
         let template = mappings.iter().find(|mapping| mapping.template.is_some());
+        let from_frame = || {
+            mappings.iter().find_map(|mapping| {
+                let layout = if blur { mapping.layout_with_blur.as_ref().or(mapping.layout.as_ref()) } else { mapping.layout.as_ref() };
+                layout.cloned()
+            })
+        };
         let layout = template
             .and_then(|mapping| mapping.template.as_ref().and_then(Template::layout).map(String::from).or_else(|| mapping.layout.clone()))
-            .or_else(|| {
-                mappings.iter().find_map(|mapping| {
-                if blur {
-                    mapping
-                        .layout_with_blur
-                        .as_ref()
-                        .or(mapping.layout.as_ref())
-                } else {
-                    mapping.layout.as_ref()
-                }
-                .cloned()
-                })
-            });
+            .or_else(from_frame);
         let end_card = mappings
             .iter()
             .find_map(|mapping| mapping.end_card.as_ref());

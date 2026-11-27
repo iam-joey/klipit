@@ -388,8 +388,9 @@ function templateItems(clip: ClipFile, parts: Bounds, duration: number, fps: num
   for (const [part, bounds] of parts.entries()) {
     const [from, to] = [Math.max(0, bounds.start), Math.min(duration, bounds.end)];
     if (to - from <= EPS) continue;
-    const zone = zonesOf(clip, part).title;
-    const made = drawn(clip, template, part, zone, fps);
+    const zones = zonesOf(clip, part);
+    const zone = zones.title;
+    const made = drawn(clip, template, part, zones, fps);
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
       state: (t) => ({ key: `${made.key(t)}|${part}`, view: { scale: 1, steps: [], at: t } }),

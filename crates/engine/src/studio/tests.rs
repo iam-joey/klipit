@@ -323,12 +323,12 @@ fn every_option_that_is_not_built_is_refused_in_plain_words_naming_it() {
     }
     // Everything not ready is told at once.
     let mut choice = StyleChoice::default();
-    choice.set("frame", "pip");
+    choice.set("pad", "p");
     choice.set("bg", "color");
     choice.set("ending", "logo");
     let message = refused(&choice, "podcast").message;
     assert!(
-        message.contains("Picture in picture")
+        message.contains("Padding")
             && message.contains("Solid colour")
             && message.contains("Logo watermark"),
         "{message}"
@@ -674,7 +674,7 @@ fn my_style_is_saved_read_and_forgotten_and_a_style_that_cannot_be_made_is_refus
     // A file that has gone wrong is the usual style, not an error.
     std::fs::write(home.join(MY_STYLE_FILE), "{").unwrap();
     assert_eq!(my_style(&home), None);
-    std::fs::write(home.join(MY_STYLE_FILE), r#"{"capLook": "none"}"#).unwrap();
+    std::fs::write(home.join(MY_STYLE_FILE), r#"{"bg": "color"}"#).unwrap();
     assert_eq!(my_style(&home), None);
     save_my_style(&home, &StyleChoice::default()).unwrap();
     clear_my_style(&home).unwrap();
