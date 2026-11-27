@@ -257,6 +257,12 @@ pub trait Layout: Sync {
         false
     }
 
+    /// The shapes of frame it is made for. A layout whose places are numbers on the 9:16 frame says that here; the plan, the studio's list of plans and
+    /// the choice's checks all read it.
+    fn shapes(&self) -> &'static [Shape] {
+        &Shape::ALL
+    }
+
     /// Whether a person may pick it as a layout: a card layout (`kinds::cards`) comes with its template instead.
     fn listed(&self) -> bool {
         true
@@ -273,6 +279,14 @@ pub trait Layout: Sync {
     /// there is no room says no here, so that the plan can first try a fit that leaves room.
     fn title_clear(&self, fit: &Fit, settings: &settings::Layouts) -> bool {
         self.zones(&[fit], settings).is_some()
+    }
+}
+
+/// Refuses a frame that `layout` is not made for (`Layout::shapes`): the frame is the one `zones` are for.
+pub fn made_for(layout: &dyn Layout, zones: &settings::Zones) -> Result<(), Reason> {
+    match Shape::of_height(zones.canvas_height) {
+        Some(shape) if layout.shapes().contains(&shape) => Ok(()),
+        _ => Err(Reason::OtherShape),
     }
 }
 

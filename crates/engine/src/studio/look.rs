@@ -77,8 +77,11 @@ fn plan_of_key(key: &str) -> (&str, Option<Framing>) {
 
 /// The frame a clip that has no frame of its own is otherwise shown in.
 const USUAL: &str = "band_on_black";
-/// The layouts that are made for the 9:16 frame only: they are planned there and nowhere else.
-const TALL_ONLY: [&str; 3] = ["post_card", "news_card", "facecam_above_gameplay"];
+
+/// Whether the layout is not made for `shape` (`Layout::shapes`): it is planned on the shapes it is made for and nowhere else.
+fn layout_for_no_other_shape(layout: &str, shape: Shape) -> bool {
+    crate::layouts::slot::find(layout).is_some_and(|found| !found.shapes().contains(&shape))
+}
 
 /// The plans the list's ready options of a kind of video lead to: the layouts they name (with and without a blurred background, and the card
 /// layouts of the templates), and `frame:split`, `frame:pip` and `frame:trio` for the frames that show several people.
@@ -159,10 +162,10 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
         Ok(planner) => {
             for key in layouts_of(kind) {
                 let (layout, frame) = plan_of_key(&key);
-                for shape in [Shape::Tall, Shape::Square, Shape::Portrait] {
+                for shape in Shape::ALL {
                     for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
                         let usual = (shape, pad) == (Shape::Tall, Pad::None);
-                        if !usual && TALL_ONLY.contains(&layout) {
+                        if layout_for_no_other_shape(layout, shape) {
                             continue;
                         }
                         match planner.plan(&recipe_for(&clip, shape, pad, frame), layout) {

@@ -5,7 +5,8 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, Mapping, Status};
-use crate::clips::{is_colour, one_line_within, Background as Behind, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+use crate::clips::{is_colour, one_line_within, Background as Behind, Shape, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+use crate::layouts::slot;
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
 
@@ -332,7 +333,8 @@ impl StyleChoice {
         let sticker = templates.iter().any(|template| !template.is_card());
         let conflict = |group, message: &str, fix: &str| Some((group, message.to_string(), fix.to_string()));
         // The cards are planned on the tall frame (their layouts); the other sizes keep to the frames of the list until a card is made for them.
-        if card && self.size != "9:16" {
+        let made_for_the_size = Shape::from_label(&self.size).is_none_or(|shape| templates.iter().filter_map(|template| template.layout()).filter_map(slot::find).all(|layout| layout.shapes().contains(&shape)));
+        if !made_for_the_size {
             return conflict("size", "The post card and the news card are made for the tall 9:16 frame.", "Pick 9:16 for the size, or no card.");
         }
         // A card shows the whole picture in its window and a sticker goes over the full-frame picture: each decides the frame, and another frame would be quietly dropped.

@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{canvas_height, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH};
+use super::super::slot::{made_for, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use crate::clips::Shape;
 
 pub struct FacecamAboveGameplay;
 
@@ -22,12 +23,14 @@ impl Layout for FacecamAboveGameplay {
         "facecam_above_gameplay"
     }
 
+    /// Its places are numbers on the 1080 x 1920 frame.
+    fn shapes(&self) -> &'static [Shape] {
+        &[Shape::Tall]
+    }
+
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
         let rules = &view.settings.facecam_above_gameplay;
-        // Its places are numbers on the 1080 x 1920 frame.
-        if canvas_height(&view.settings.zones) != CANVAS_HEIGHT {
-            return Err(Reason::OtherShape);
-        }
+        made_for(self, &view.settings.zones)?;
         let camera = view.camera.ok_or(Reason::NoCamera)?;
         let border = camera.border;
         if border.width < 2.0 || border.height < 2.0 {

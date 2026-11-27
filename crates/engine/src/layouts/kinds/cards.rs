@@ -12,7 +12,8 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{Area, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH};
+use super::super::slot::{made_for, Area, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH};
+use crate::clips::Shape;
 
 /// Instagram covers the top and the bottom of the frame with its own marks: nothing of a card goes there.
 const SAFE_TOP: f64 = 120.0;
@@ -74,7 +75,13 @@ impl Layout for PostCard {
         false
     }
 
+    /// The card's places are numbers on the 1080 x 1920 frame.
+    fn shapes(&self) -> &'static [Shape] {
+        &[Shape::Tall]
+    }
+
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
+        made_for(self, &view.settings.zones)?;
         let (picture, w, h) = window(view, WIDE - 2.0 * PAD);
         let height = PAD + AVATAR + GAP + TEXT + GAP + h + GAP + ICONS + PAD;
         // In the middle of what is between the top safe line and the captions.
@@ -107,7 +114,12 @@ impl Layout for NewsCard {
         false
     }
 
+    fn shapes(&self) -> &'static [Shape] {
+        &[Shape::Tall]
+    }
+
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
+        made_for(self, &view.settings.zones)?;
         let (picture, w, h) = window(view, WIDE);
         let y = SAFE_TOP + 10.0 + BANNER + NEWS_GAP + HEADLINE + NEWS_GAP;
         Ok(fit(picture, Area::new(SIDE + (WIDE - w) / 2.0, y, w, h)))
@@ -134,6 +146,17 @@ mod tests {
 
     fn settings() -> Layouts {
         Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here")).unwrap().layouts
+    }
+
+    #[test]
+    fn a_card_is_for_the_9_16_frame_only_and_says_so_on_the_others() {
+        let settings = settings();
+        for card in [&PostCard as &dyn Layout, &NewsCard] {
+            assert_eq!(card.shapes(), [Shape::Tall]);
+            let tuned = settings.for_look(Shape::Square, crate::clips::Pad::None);
+            assert_eq!(card.fit(&view(&tuned, 1920.0, 1080.0)).unwrap_err(), Reason::OtherShape);
+            assert!(card.fit(&view(&settings, 1920.0, 1080.0)).is_ok());
+        }
     }
 
     #[test]

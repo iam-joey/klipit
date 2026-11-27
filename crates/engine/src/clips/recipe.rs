@@ -152,6 +152,8 @@ impl Shape {
         }
     }
 
+    pub const ALL: [Shape; 3] = [Shape::Tall, Shape::Square, Shape::Portrait];
+
     /// How it is written for people.
     pub fn label(self) -> &'static str {
         match self {
@@ -159,6 +161,16 @@ impl Shape {
             Shape::Square => "1:1",
             Shape::Portrait => "4:5",
         }
+    }
+
+    /// The shape written like that (`9:16`, `1:1`, `4:5`).
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|shape| shape.label() == label)
+    }
+
+    /// The shape whose frame is that tall when it is 1080 wide.
+    pub fn of_height(height: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|shape| shape.height() == height)
     }
 }
 
