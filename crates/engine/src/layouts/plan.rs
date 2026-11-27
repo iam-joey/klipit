@@ -77,6 +77,8 @@ pub struct Plan {
     pub parts: Vec<Part>,
     pub zooms: Vec<Zoom>,
     pub layout_settings: BTreeMap<String, BTreeMap<String, Value>>,
+    /// What it was planned for; written on the clip next to the rest.
+    pub planned_for: PlannedFor,
     pub report: Report,
 }
 
@@ -187,6 +189,7 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
         zooms_of(clip, &stretches, scan),
     );
     let layout_settings = layout_settings_of(&stretches, &zones, inputs.camera, &look, &settings.layouts);
+    let planned_for = PlannedFor { version: PLAN_VERSION, look };
     if inputs.wants_camera && camera.is_none() {
         report.asks.push(
             Problem::new(
@@ -209,6 +212,7 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
         parts,
         zooms,
         layout_settings,
+        planned_for,
         report,
     }
 }
@@ -248,7 +252,7 @@ fn single_layout(frame: Framing, blur: bool) -> Option<&'static str> {
 
 /// What a clip's style says about the frame, for planning: the shape, the card's padding, and the frame wanted. A clip with no style has the
 /// usual ones, and its plan is as it always was.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Look {
     pub shape: Shape,
     pub pad: Pad,
@@ -262,36 +266,31 @@ impl Look {
     }
 
     pub fn of_recipe(recipe: Option<&Recipe>) -> Self {
-        recipe.map_or_else(Self::of_nothing, |recipe| Self {
+        recipe.map_or_else(Self::default, |recipe| Self {
             shape: recipe.shape(),
             pad: recipe.padding(),
             frame: recipe.frame,
         })
     }
-
-    /// Whether this is how every clip was planned before there was a choice.
-    fn is_usual(&self) -> bool {
-        *self == Self::of_nothing()
-    }
-
-    fn of_nothing() -> Self {
-        Self {
-            shape: Shape::Tall,
-            pad: Pad::None,
-            frame: None,
-        }
-    }
 }
+
+/// What a clip's layouts were planned for, kept on the clip file (and in no render's fingerprint): the version of the planning and the look of
+/// the frame. A clip planned by an older version, or for another look than its style says now, is planned again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlannedFor {
+    pub version: u32,
+    pub look: Look,
+}
+
+/// The version of the planning: raised when a plan holds something an older one lacked, so that clips planned before are planned again (1: the room
+/// for the title, the captions and a sticker is kept in each layout's settings).
+const PLAN_VERSION: u32 = 1;
 
 /// Whether the clip's layouts were planned for what its style says about the frame (its shape, padding and frame): they are not when the
 /// style was put on after they were planned, or changed since.
 pub fn planned_for_style(clip: &ClipFile, recipe: Option<&Recipe>) -> bool {
     let wanted = Look::of_recipe(recipe);
-    let planned: Vec<_> = clip.parts.iter().filter_map(|part| clip.layout_settings.get(&part.layout)).collect();
-    // A clip planned in the usual way carries no note of its look. One planned before the faces were kept in the settings is planned again, so
-    // that what goes over the picture keeps off them.
-    planned.iter().all(|settings| settings.contains_key(FACES_KEY))
-        && planned.iter().all(|settings| settings.get(LOOK_KEY).and_then(|value| serde_json::from_value::<Look>(value.clone()).ok()).unwrap_or_else(Look::of_nothing) == wanted)
+    clip.planned_for.is_some_and(|planned| planned.version == PLAN_VERSION && planned.look == wanted)
 }
 
 /// The layout that most of the clip is shown with now, of those that show the picture in one piece: what a plan for a new shape or padding
@@ -304,10 +303,6 @@ pub fn usual_layout(clip: &ClipFile) -> &'static str {
         .unwrap_or(BandOnBlack.name())
 }
 
-/// The note in each layout's settings of what it was planned for (written only when that is not the usual 9:16, edge to edge).
-const LOOK_KEY: &str = "look";
-/// The note in each layout's settings of where the faces are on the frame.
-const FACES_KEY: &str = "faces";
 /// Where the room for a sticker starts (a share of the frame's height: under the app's own marks at the top), and the least height it is worth having.
 const STICKER_TOP: f64 = 140.0 / 1920.0;
 const STICKER_LEAST: f64 = 230.0 / 1920.0;
@@ -1092,8 +1087,7 @@ impl Zooming {
 
 /// What each layout used needs besides its crops: where each piece goes on the frame, where the title and the
 /// captions may sit, and for the facecam layout the camera. For a clip with a style that changes the frame: how round the corners of each
-/// piece are (`corners`, in pixels on the frame, half the width for a circle), the white ring round a window (`rings`), and what it was
-/// planned for (`look`).
+/// piece are (`corners`, in pixels on the frame, half the width for a circle) and the white ring round a window (`rings`).
 fn layout_settings_of(
     stretches: &[Stretch],
     zones: &BTreeMap<&'static str, Zones>,
@@ -1106,6 +1100,7 @@ fn layout_settings_of(
         serde_json::to_value(area.to_rect(CANVAS_WIDTH, height)).unwrap_or(Value::Null)
     };
     let mut settings: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+    let mut zoned = std::collections::BTreeSet::new();
     for stretch in stretches {
         let name = stretch.layout.name().to_string();
         let entry = settings.entry(name.clone()).or_default();
@@ -1127,7 +1122,7 @@ fn layout_settings_of(
         });
         // The room for the title and captions, and where the faces are (for what is put over the picture and must never cover one: the follow badge, a
         // sticker), of a layout's first stretch: they hold for all of its stretches.
-        if !entry.contains_key(FACES_KEY) {
+        if zoned.insert(name) {
             let faces = faces_of(stretches, stretch.layout.name());
             if let Some(zones) = zones.get(stretch.layout.name()) {
                 let mut safe = json!({"title": canvas(&zones.title), "captions": canvas(&zones.captions)});
@@ -1136,10 +1131,6 @@ fn layout_settings_of(
                 }
                 entry.insert("safe_zones".to_string(), safe);
             }
-            entry.insert(FACES_KEY.to_string(), json!(faces.iter().map(canvas).collect::<Vec<_>>()));
-        }
-        if !look.is_usual() {
-            entry.entry(LOOK_KEY.to_string()).or_insert_with(|| json!(look));
         }
         let corners = corners_of(stretch, look, &layouts.shapes);
         if !corners.is_empty() {
@@ -1168,7 +1159,7 @@ fn faces_of(stretches: &[Stretch], layout: &str) -> Vec<Area> {
     for face in stretches.iter().filter(|stretch| stretch.layout.name() == layout).flat_map(|stretch| stretch.fit.clear.iter()) {
         let mut joined = *face;
         // Everything the new box touches becomes part of it.
-        while let Some(at) = faces.iter().position(|other| touches(other, &joined)) {
+        while let Some(at) = faces.iter().position(|other| other.overlaps(&joined)) {
             let other = faces.swap_remove(at);
             let (x, y) = (joined.x.min(other.x), joined.y.min(other.y));
             joined = Area::new(x, y, joined.right().max(other.right()) - x, joined.bottom().max(other.bottom()) - y);
@@ -1177,10 +1168,6 @@ fn faces_of(stretches: &[Stretch], layout: &str) -> Vec<Area> {
     }
     faces.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     faces
-}
-
-fn touches(a: &Area, b: &Area) -> bool {
-    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
 /// The room a sticker (the hook box, a poll, a comment) has at the top of the frame, clear of every face and the app's own marks: none when the
@@ -1346,8 +1333,27 @@ mod tests {
             assert!(ty + th <= height && cy + ch <= height && tx + tw <= 1080 && cx + cw <= 1080, "{size} {layout}: the zones are on the frame");
             // The headline is above the captions and the captions are under the picture; neither is over the other.
             assert!(ty + th <= cy && cy >= py + ph, "{size} {layout}: title {ty}+{th}, picture {py}+{ph}, captions {cy}");
-            assert_eq!(entry["look"]["shape"], json!(size));
+            assert_eq!(plan.planned_for.look.shape.label(), size);
         }
+    }
+
+    #[test]
+    fn a_clip_is_planned_again_when_it_was_not_planned_for_its_style_and_the_note_is_not_in_the_layout_settings() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        let mut clip = styled(json!({"size": "1:1"}));
+        let made = plan(&clip, &inputs(&scan, &settings, "podcast"));
+        // What it was planned for is on the clip, not in the settings of any layout (which a render's fingerprint reads).
+        assert!(made.layout_settings.values().all(|entry| !entry.contains_key("look") && !entry.contains_key("faces")));
+        assert!(!planned_for_style(&clip, clip.recipe.as_ref()), "a clip with no note is planned");
+        clip.planned_for = Some(made.planned_for);
+        assert!(planned_for_style(&clip, clip.recipe.as_ref()));
+        // Another shape, or an older version of the planning, is planned again.
+        assert!(!planned_for_style(&clip, styled(json!({"size": "4:5"})).recipe.as_ref()));
+        clip.planned_for = Some(PlannedFor { version: made.planned_for.version + 1, ..made.planned_for });
+        assert!(!planned_for_style(&clip, clip.recipe.as_ref()));
+        // A clip file with none still reads, and the note is left out of the file when there is none.
+        clip.planned_for = None;
+        assert!(!serde_json::to_string(&clip).unwrap().contains("planned_for"));
     }
 
     #[test]

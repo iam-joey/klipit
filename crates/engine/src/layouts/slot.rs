@@ -57,6 +57,11 @@ impl Area {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
 
+    /// Whether the two areas share any room (areas that only meet at an edge do not).
+    pub fn overlaps(&self, other: &Area) -> bool {
+        self.x < other.right() && other.x < self.right() && self.y < other.bottom() && other.y < self.bottom()
+    }
+
     /// The share of `other` that lies inside this area, 0 to 1.
     pub fn holds(&self, other: &Area) -> f64 {
         let wide = (self.right().min(other.right()) - self.x.max(other.x)).max(0.0);

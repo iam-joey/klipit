@@ -410,6 +410,10 @@ pub struct ClipFile {
     pub patches: Vec<Patch>,
     /// What each layout needs besides its crops, by layout name. Empty until a later phase fills it.
     pub layout_settings: BTreeMap<String, BTreeMap<String, Value>>,
+    /// What the layouts were planned for (the planning's version and the look of the frame): none for a clip that was planned before this was kept.
+    /// In no render's fingerprint, since it changes nothing a render draws.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_for: Option<crate::layouts::plan::PlannedFor>,
     pub captions: Captions,
     pub zooms: Vec<Zoom>,
     /// What makes the clip look edited (zooms, shakes, flashes, stickers, a colour look): none until someone asks.
@@ -576,6 +580,7 @@ pub fn from_pick(
         },
         patches: Vec::new(),
         layout_settings: BTreeMap::new(),
+        planned_for: None,
         captions: Captions {
             style: default_style(content_type).into(),
             keywords: pick.keywords.clone(),

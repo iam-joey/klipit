@@ -549,6 +549,7 @@ pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<
         places.push(("/parts".into(), Some(serde_json::to_value(&plan.parts)?)));
         places.push(("/zooms".into(), Some(serde_json::to_value(&plan.zooms)?)));
         places.push(("/layout_settings".into(), Some(serde_json::to_value(&settings)?)));
+        places.push(("/planned_for".into(), Some(serde_json::to_value(plan.planned_for)?)));
     }
     places.push(clip.effects_place(effects_with(clip, effects_of(clip, preset)?))?);
     // The bed that goes with the style, unless the clip has music of its own.
@@ -754,6 +755,7 @@ mod tests {
             parts: vec![part],
             zooms: Vec::<Zoom>::new(),
             layout_settings: settings,
+            planned_for: Default::default(),
             report: Report::default(),
         }
     }

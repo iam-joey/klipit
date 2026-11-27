@@ -358,6 +358,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         words: clip_words(&words, &changed),
         hook: Hook { lines, highlight },
         layout_settings,
+        planned_for: None,
         captions: Captions {
             style: clip.style.clone().unwrap_or_else(|| {
                 default_style(if gaming.is_some() {

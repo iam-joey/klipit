@@ -103,6 +103,15 @@ pub fn select_clips(files: Vec<PathBuf>, prefix: Option<&str>) -> Result<Vec<Pat
     Ok(chosen)
 }
 
+/// The one clip file of a video's work folder whose name starts with `prefix`; more than one is said in words for the person.
+pub fn one_clip(folder: &Path, prefix: &str) -> Result<PathBuf> {
+    let mut files = select_clips(clip_files(folder)?, Some(prefix))?;
+    match (files.pop(), files.is_empty()) {
+        (Some(file), true) => Ok(file),
+        _ => Err(Problem::new(Code::BadInput, "That is more than one clip: say which with more of its name.").into()),
+    }
+}
+
 /// What `run` tells while it works.
 pub enum Event<'a> {
     /// The parts of the video the clips use are coming down.
@@ -336,6 +345,7 @@ fn plan_clip(
     clip.parts = made.parts;
     clip.zooms = made.zooms;
     clip.layout_settings = made.layout_settings;
+    clip.planned_for = Some(made.planned_for);
     // The show's own logos and pop-ups are left as they are: covering them left a visible smudge, and the founder prefers the source
     // picture untouched. The overlay scan still runs (scan.overlays) so a later choice can use it.
     clip.patches = Vec::new();
