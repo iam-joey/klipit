@@ -134,6 +134,15 @@ fn background(out: &str, behind: &Background, blur: &Blur, source: Option<&str>,
     }
 }
 
+/// The background alone, as `frame.frames` frames from nothing to `[{out}]`: for a colour, a gradient or a picture of the person's own, which are what shows
+/// round a picture. `None` for black and for a blurred copy, which are made from the picture itself (or are plain).
+pub fn backdrop(out: &str, behind: &Background, frame: &Frame) -> Option<Vec<String>> {
+    match behind {
+        Background::Black | Background::Blur => None,
+        _ => Some(background(out, behind, &Blur { shrink: 1, radius: 0, plain_from: 0 }, None, frame)),
+    }
+}
+
 /// The filters that put `pieces` on `behind` (`blur` says how a blurred one is made), from the label `[{input}]` (the stretch's picture) to
 /// `[{output}]`. `n` makes the labels its own.
 pub fn compose(n: usize, input: &str, output: &str, pieces: &[Piece], behind: &Background, blur: &Blur, frame: &Frame) -> Vec<String> {

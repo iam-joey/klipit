@@ -978,7 +978,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let opens = opening
         .as_ref()
         .filter(|_| stage != Stage::Base)
-        .and_then(|(open, area)| reveal::opening(open, *area, canvas, "raw", opened));
+        .and_then(|(open, area)| reveal::opening(open, *area, canvas, frames, clip.recipe.as_ref().and_then(|recipe| recipe.bg.as_ref()), "raw", opened));
     let joined_into = if opens.is_some() { "raw" } else { opened };
     let join = if count == 1 {
         String::new()

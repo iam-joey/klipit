@@ -12,7 +12,8 @@
 use std::path::PathBuf;
 
 use super::size::Size;
-use crate::clips::{Ease, EndCard, Opening, OpeningKind, Shape};
+use super::stage::{backdrop, Frame};
+use crate::clips::{Background, Ease, EndCard, Opening, OpeningKind, Shape};
 
 /// The frame the filters are for.
 #[derive(Clone, Copy)]
@@ -86,15 +87,19 @@ pub type Area = (u32, u32, u32, u32);
 
 /// The graph lines that make `input` open as the opening says, as `output`. The opening is on `area` (the picture, where the rest of the
 /// frame is black anyway) for the vertical open, and on the whole frame for the scale-up. `None` for a fade up, which is done at the end.
-pub fn opening(open: &Opening, area: Area, canvas: Canvas, input: &str, output: &str) -> Option<Vec<String>> {
+///
+/// `frames` is how many frames the picture has: the sources of the boxes are as long as that, not as long as the opening. A source that ends long before the
+/// picture does can leave ffmpeg waiting at the end of a long clip. `behind` is what shows round the picture when it is a colour, a gradient or a picture of
+/// the person's own (`None`: black): the opening uncovers the picture over that.
+pub fn opening(open: &Opening, area: Area, canvas: Canvas, frames: i64, behind: Option<&Background>, input: &str, output: &str) -> Option<Vec<String>> {
     match open.kind {
-        OpeningKind::VerticalOpen => Some(vertical_open(open, area, canvas, input, output)),
+        OpeningKind::VerticalOpen => Some(vertical_open(open, area, canvas, frames.max(1), behind, input, output)),
         OpeningKind::ScaleUp => Some(scale_up(open, canvas, input, output)),
         OpeningKind::FadeUp => None,
     }
 }
 
-fn vertical_open(open: &Opening, (x, y, w, h): Area, canvas: Canvas, input: &str, output: &str) -> Vec<String> {
+fn vertical_open(open: &Opening, (x, y, w, h): Area, canvas: Canvas, frames: i64, behind: Option<&Background>, input: &str, output: &str) -> Vec<String> {
     let (width, height) = (f64::from(canvas.width()), f64::from(canvas.height()));
     let (cx, cy) = (f64::from(x) + f64::from(w) / 2.0, f64::from(y) + f64::from(h) / 2.0);
     // The band's half height and half width, as they are at the frame being drawn.
@@ -106,11 +111,22 @@ fn vertical_open(open: &Opening, (x, y, w, h): Area, canvas: Canvas, input: &str
     let boxes = if sides { 4 } else { 2 };
     let until = open.lead + open.seconds + 0.001;
     let enable = format!("enable='lt(t,{until:.4})'");
-    let mut graph = vec![format!(
-        "{},split={boxes}{}",
-        canvas.black(until + 0.5),
+    let stage_frame = Frame { width: canvas.width(), height: canvas.height(), fps_text: canvas.fps_text, frames, resize: "" };
+    let backdrop = behind.and_then(|behind| backdrop("bgo", behind, &stage_frame));
+    // With a background to show, the boxes are drawn on a mask (white where the background shows) and the picture is merged with the background through it.
+    // Without, they are black boxes over the picture.
+    let (colour, from) = if backdrop.is_some() { ("white", "mask") } else { ("black", input) };
+    let mut graph = backdrop.unwrap_or_default();
+    if !graph.is_empty() {
+        graph.push(format!("color=c=black:s={}x{}:r={},format=yuv420p,setsar=1,trim=end_frame={frames}[mask]", canvas.width(), canvas.height(), canvas.fps_text));
+    }
+    graph.push(format!(
+        "color=c={colour}:s={}x{}:r={},format=yuv420p,setsar=1,trim=end_frame={frames},split={boxes}{}",
+        canvas.width(),
+        canvas.height(),
+        canvas.fps_text,
         (0..boxes).map(|n| format!("[k{n}]")).collect::<String>()
-    )];
+    ));
     // Each box is a whole black frame sliding off the band: above it, below it, and (for a band that is narrower than the picture) beside it.
     let moves = [
         ("0".to_string(), format!("{cy:.2}-{half_h}-{height}")),
@@ -118,11 +134,23 @@ fn vertical_open(open: &Opening, (x, y, w, h): Area, canvas: Canvas, input: &str
         (format!("{cx:.2}-{half_w}-{width}"), "0".to_string()),
         (format!("{cx:.2}+{half_w}"), "0".to_string()),
     ];
-    let mut last = input.to_string();
+    let mut last = from.to_string();
+    let merged = !graph.is_empty() && from == "mask";
     for (n, (bx, by)) in moves.iter().take(boxes).enumerate() {
-        let out = if n + 1 == boxes { output.to_string() } else { format!("{output}{n}") };
+        let last_box = n + 1 == boxes;
+        let out = if last_box && !merged { output.to_string() } else if last_box { "maskout".to_string() } else { format!("{output}{n}") };
         graph.push(format!("[{last}][k{n}]overlay=x='{bx}':y='{by}':eof_action=pass:{enable}[{out}]"));
         last = out;
+    }
+    if merged {
+        // The mask is made in the picture's limited range (white is 235): stretched to the whole range, white is all background and black is all picture.
+        graph.push("[maskout]format=gray,lut=y='clip((val-16)*255/219,0,255)'[maskg]".to_string());
+        // Each of the picture's three planes is merged with its own part of the mask (the colour planes are half the size).
+        graph.push("[maskg]split=3[ma][mb][mc]".to_string());
+        graph.push("[mb]scale=iw/2:ih/2:flags=bilinear[mu]".to_string());
+        graph.push("[mc]scale=iw/2:ih/2:flags=bilinear[mv]".to_string());
+        graph.push("[ma][mu][mv]mergeplanes=0x001020:yuv420p[masky]".to_string());
+        graph.push(format!("[{input}][bgo][masky]maskedmerge={enable}[{output}]"));
     }
     graph
 }
@@ -347,7 +375,7 @@ mod tests {
     #[test]
     fn the_vertical_open_is_two_boxes_for_a_band_as_wide_as_the_picture_and_four_for_a_narrow_one() {
         let area = (0, 656, 1080, 608);
-        let graph = opening(&open(OpeningKind::VerticalOpen, 1.766, 0.033, 1.0), area, canvas(), "a", "b").unwrap();
+        let graph = opening(&open(OpeningKind::VerticalOpen, 1.766, 0.033, 1.0), area, canvas(), 1000, None, "a", "b").unwrap();
         let text = graph.join(";");
         assert_eq!(text.matches("overlay=").count(), 2, "{text}");
         assert!(text.starts_with("color=c=black:s=1080x1920:r=30,"), "{text}");
@@ -356,7 +384,7 @@ mod tests {
         assert!(text.contains("enable='lt(t,1.8000)'"), "{text}");
         // The band's middle is the picture's middle: 656 + 304.
         assert!(text.contains("y='960.00-"), "{text}");
-        let narrow = opening(&open(OpeningKind::VerticalOpen, 1.849, 0.04, 0.45), area, canvas(), "a", "b").unwrap().join(";");
+        let narrow = opening(&open(OpeningKind::VerticalOpen, 1.849, 0.04, 0.45), area, canvas(), 1000, None, "a", "b").unwrap().join(";");
         assert_eq!(narrow.matches("overlay=").count(), 4, "{narrow}");
         assert!(narrow.contains("split=4[k0][k1][k2][k3]"));
         assert!(narrow.ends_with("[b]"));
@@ -364,13 +392,13 @@ mod tests {
 
     #[test]
     fn the_scale_up_scales_only_the_first_frames_and_joins_the_rest_on() {
-        let graph = opening(&open(OpeningKind::ScaleUp, 0.5, 0.3, 0.3), (0, 0, 1080, 1920), canvas(), "a", "b").unwrap().join(";");
+        let graph = opening(&open(OpeningKind::ScaleUp, 0.5, 0.3, 0.3), (0, 0, 1080, 1920), canvas(), 1000, None, "a", "b").unwrap().join(";");
         // 0.033 + 0.5 seconds is 16 frames at 30 a second.
         assert!(graph.contains("trim=end_frame=16"), "{graph}");
         assert!(graph.contains("trim=start_frame=16"), "{graph}");
         assert!(graph.contains("eval=frame"), "{graph}");
         assert!(graph.contains("concat=n=2:v=1:a=0[b]"), "{graph}");
-        assert!(opening(&open(OpeningKind::FadeUp, 0.5, 1.0, 1.0), (0, 0, 1, 1), canvas(), "a", "b").is_none());
+        assert!(opening(&open(OpeningKind::FadeUp, 0.5, 1.0, 1.0), (0, 0, 1, 1), canvas(), 1000, None, "a", "b").is_none());
     }
 
     #[test]
@@ -433,7 +461,7 @@ mod tests {
     #[test]
     fn the_vertical_open_really_is_black_then_a_thin_band_then_a_linear_growth_to_the_full_height() {
         let novxy = open(OpeningKind::VerticalOpen, 1.766, 0.033, 1.0);
-        let graph = opening(&novxy, (0, 0, 720, 1280), small(), "raw", "out").unwrap();
+        let graph = opening(&novxy, (0, 0, 720, 1280), small(), 75, None, "raw", "out").unwrap();
         // Frames at 0, 0.04, 1.0, 1.4 and 2.0 seconds.
         let Some(seen) = lit(&graph, &[0, 1, 25, 35, 50], 640) else { return };
         assert_eq!(seen[0].0, 0, "the first frame is black");
@@ -451,7 +479,7 @@ mod tests {
     fn a_band_of_a_picture_in_the_middle_of_the_frame_opens_about_its_own_middle_and_a_narrow_one_widens() {
         // A picture 400 rows tall, 200 from the top: the band is centred on row 400 and stays inside the picture's rows.
         let open = open(OpeningKind::VerticalOpen, 1.0, 0.1, 0.5);
-        let graph = opening(&open, (0, 200, 720, 400), small(), "raw", "out").unwrap();
+        let graph = opening(&open, (0, 200, 720, 400), small(), 75, None, "raw", "out").unwrap();
         let Some(seen) = lit(&graph, &[2, 13, 40], 400) else { return };
         // At 0.08 s: 10% + a little of 400 rows and half the width.
         assert!(seen[0].0 <= 60 && seen[0].1 >= 330 && seen[0].1 <= 400, "{seen:?}");
@@ -462,12 +490,63 @@ mod tests {
     #[test]
     fn the_scale_up_grows_from_a_small_box_in_the_middle_to_the_whole_frame_and_the_rest_is_untouched() {
         let up = open(OpeningKind::ScaleUp, 0.8, 0.3, 0.3);
-        let graph = opening(&up, (0, 0, 720, 1280), small(), "raw", "out").unwrap();
+        let graph = opening(&up, (0, 0, 720, 1280), small(), 75, None, "raw", "out").unwrap();
         let Some(seen) = lit(&graph, &[0, 1, 10, 21, 22, 60], 640) else { return };
         assert_eq!(seen[0].0, 0);
         assert!((seen[1].0 as f64 - 0.3 * 1280.0).abs() <= 8.0 && (seen[1].1 as f64 - 0.3 * 720.0).abs() <= 8.0, "{seen:?}");
         assert!(seen[2].0 > seen[1].0 && seen[3].0 >= seen[2].0);
         assert_eq!(seen[4], (1280, 720), "from the frame after the opening the whole picture is shown");
         assert_eq!(seen[5], (1280, 720));
+    }
+
+    #[test]
+    fn every_source_of_the_vertical_open_is_as_long_as_the_picture_not_as_long_as_the_opening() {
+        // Boxes that end seconds into a long clip, long before the picture does, left ffmpeg waiting at the end of a 45 second clip.
+        let graph = opening(&open(OpeningKind::VerticalOpen, 1.766, 0.033, 1.0), (0, 656, 1080, 608), canvas(), 1353, None, "a", "b").unwrap().join(";");
+        let ends: Vec<&str> = graph.split("trim=end_frame=").skip(1).map(|rest| rest.split(|c: char| !c.is_ascii_digit()).next().unwrap()).collect();
+        assert_eq!(ends, ["1353"], "{graph}");
+        // And with a background to show: its frames and the mask's are as long as the picture too.
+        let behind = Background::Colour { colour: "#1f3a5f".into() };
+        let graph = opening(&open(OpeningKind::VerticalOpen, 1.766, 0.033, 1.0), (0, 656, 1080, 608), canvas(), 1353, Some(&behind), "a", "b").unwrap().join(";");
+        let ends: Vec<&str> = graph.split("trim=end_frame=").skip(1).map(|rest| rest.split(|c: char| !c.is_ascii_digit()).next().unwrap()).collect();
+        assert!(ends.len() >= 3 && ends.iter().all(|end| *end == "1353"), "{graph}");
+        assert!(graph.contains("color=c=0x1f3a5f:s=1080x1920:r=30") && graph.contains("maskedmerge"), "{graph}");
+    }
+
+    /// The red, green and blue of the pixel `(x, y)` of frame `n` of `graph` (from `[raw]`, white, to `[out]`), 720 x 1280 at 25 frames a second.
+    fn pixel(graph: &[String], n: usize, (x, y): (usize, usize)) -> Option<[u8; 3]> {
+        let ffmpeg = crate::intake::media::tool("ffmpeg").ok()?;
+        let out = std::process::Command::new(ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=c=white:s=720x1280:r=25:d=3"])
+            .args(["-filter_complex", &format!("[0:v]format=yuv420p[raw];{}", graph.join(";"))])
+            .args(["-map", "[out]", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+            .output()
+            .ok()?;
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let at = n * 720 * 1280 * 3 + (y * 720 + x) * 3;
+        Some([out.stdout[at], out.stdout[at + 1], out.stdout[at + 2]])
+    }
+
+    #[test]
+    fn over_a_colour_or_a_gradient_the_opening_uncovers_the_picture_with_the_background_round_it_not_black() {
+        let open = open(OpeningKind::VerticalOpen, 1.0, 0.1, 1.0);
+        let near = |found: [u8; 3], wanted: [u8; 3]| found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 6);
+        let colour = Background::Colour { colour: "#2040c0".into() };
+        let graph = opening(&open, (0, 200, 720, 400), small(), 75, Some(&colour), "raw", "out").unwrap();
+        // The first frame is the colour everywhere (the picture has not come in yet); then the band of the picture is white in the middle, the colour above it
+        // and below it; and after the opening it is all picture.
+        let Some(first) = pixel(&graph, 0, (10, 10)) else { return };
+        assert!(near(first, [0x20, 0x40, 0xc0]), "{first:?}");
+        assert!(near(pixel(&graph, 0, (360, 400)).unwrap(), [0x20, 0x40, 0xc0]));
+        assert!(near(pixel(&graph, 10, (360, 400)).unwrap(), [255, 255, 255]), "{:?}", pixel(&graph, 10, (360, 400)));
+        assert!(near(pixel(&graph, 10, (360, 220)).unwrap(), [0x20, 0x40, 0xc0]), "above the band, inside the picture's rows");
+        assert!(near(pixel(&graph, 10, (360, 900)).unwrap(), [0x20, 0x40, 0xc0]), "below the picture");
+        assert!(near(pixel(&graph, 40, (360, 220)).unwrap(), [255, 255, 255]), "after the opening");
+        // A gradient is its own colour at each place: the corner it starts in is its first colour.
+        let gradient = Background::Gradient { from: "#ff0000".into(), to: "#0000ff".into() };
+        let graph = opening(&open, (0, 200, 720, 400), small(), 75, Some(&gradient), "raw", "out").unwrap();
+        let top = pixel(&graph, 0, (2, 2)).unwrap();
+        let bottom = pixel(&graph, 0, (717, 1277)).unwrap();
+        assert!(top[0] > 230 && top[2] < 30 && bottom[2] > 230 && bottom[0] < 30, "{top:?} {bottom:?}");
     }
 }

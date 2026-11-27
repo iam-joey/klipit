@@ -117,8 +117,9 @@ export function openingShare(open: Opening, seconds: number): { height: number; 
 }
 
 /**
- * The black that covers the frame while a vertical open is under way: up to four boxes round the band that is shown, each as wide or as tall as the whole
- * frame, as the export slides whole black frames off the band (`reveal::vertical_open`), so that a background colour is covered too. Empty once it is open.
+ * What covers the frame while a vertical open is under way: up to four boxes round the band that is shown, each as wide or as tall as the whole
+ * frame. They are the background where the clip has one (a colour, a gradient, a picture of the person's own) and black where it has not, as the export
+ * has it (`reveal::vertical_open`). Empty once it is open.
  */
 export function openingBoxes(open: Opening, area: StudioRect, seconds: number, frameHeight: number = FRAME.height): StudioRect[] {
   if (open.kind !== "vertical_open" || seconds >= (open.lead ?? 0.033) + open.seconds) return [];

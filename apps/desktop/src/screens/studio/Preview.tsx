@@ -459,8 +459,18 @@ function drawPicture(ctx: CanvasRenderingContext2D, scale: number, high: number,
     }
     ctx.restore();
   }
-  ctx.fillStyle = "#000";
-  for (const box of boxes) ctx.fillRect(box.x, box.y, box.width, box.height);
+  // What covers the picture while it opens: the background (a colour, a gradient or the person's own picture) where there is one, else black.
+  if (behind) {
+    ctx.save();
+    ctx.beginPath();
+    for (const box of boxes) ctx.rect(box.x, box.y, box.width, box.height);
+    ctx.clip();
+    paintBehind(ctx, high, behind);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = "#000";
+    for (const box of boxes) ctx.fillRect(box.x, box.y, box.width, box.height);
+  }
 }
 
 /** The colour, gradient or picture of the person's own behind the picture; black when there is none. */
