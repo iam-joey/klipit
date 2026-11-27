@@ -35,6 +35,13 @@ async function loadStickers(): Promise<void> {
   );
 }
 
+/** The picture of the person's logo, loaded for the scene: null until it is, or when it cannot be (then the preview shows the clip without it). */
+export function loadLogo(address: string): Promise<HTMLImageElement | null> {
+  const image = new Image();
+  image.src = address;
+  return image.decode().then(() => image, () => null);
+}
+
 /** Loads the caption fonts and sticker pictures once; resolves when they can be drawn with. Never rejects: one that does not load leaves the text in the fallback. */
 export function loadCaptionFonts(): Promise<void> {
   fonts ??= typeof FontFace === "undefined"
@@ -59,10 +66,13 @@ export interface SceneResult {
 }
 
 /** The scene of a clip. A sticker whose picture did not load is left out; any other trouble is said in the Problem's own words. */
-export function sceneOf(clip: ClipFile): SceneResult {
+export function sceneOf(whole: ClipFile, logo?: HTMLImageElement | null): SceneResult {
+  // The logo watermark is drawn once its picture is loaded; until then (or when it cannot be) the clip is drawn without it.
+  const wanted = whole.recipe?.ending?.logo;
+  const clip = wanted && !logo ? ({ ...whole, recipe: { ...whole.recipe, ending: { ...whole.recipe!.ending, logo: undefined } } } as ClipFile) : whole;
   const attempt = (file: ClipFile) => {
     try {
-      return { scene: createScene(file, styles, { fps: 30, stickers }), problem: null };
+      return { scene: createScene(file, styles, { fps: 30, stickers, logo: logo ?? undefined }), problem: null };
     } catch (thrown) {
       return { scene: null, problem: thrown instanceof Problem ? `${thrown.message}${thrown.fix ? ` ${thrown.fix}` : ""}` : "The captions could not be drawn for this clip.", sticker: thrown instanceof Problem && /sticker/i.test(thrown.message) };
     }

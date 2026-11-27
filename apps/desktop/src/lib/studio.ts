@@ -190,7 +190,7 @@ export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, v
 
 // ------------------------------------------------------------------------------------------------------------------- the preview's clip
 
-type Recipe = { name: string; captions?: { anim?: string; place?: string }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number } }; template?: Record<string, unknown>; emph?: string };
+type Recipe = { name: string; captions?: { anim?: string; place?: string }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number }; follow?: { text?: string; seconds?: number }; logo?: { image: string } }; template?: Record<string, unknown>; emph?: string };
 type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
 export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] } };
 
@@ -247,6 +247,32 @@ function effectsOf(mappings: Mapping[], kept: { start: number; end: number }[]):
   return made;
 }
 
+/** The most big moments a clip gets an emphasis on, and the least time between two of them (seconds): the engine's own (`recipes::big_moments`). */
+const EMPH_MOST = 3;
+const EMPH_APART = 3;
+/** Where in a clip its strongest line is when picking found none (`music::select::USUAL_PEAK`). */
+const USUAL_PEAK = 0.3;
+
+/** The moments the preview puts a zoom or a shake on, as seconds of the video: the clip's punchlines that are kept, else its strongest line (`recipes::big_moments`). */
+export function bigMoments(clip: Pick<PreviewClip, "kept"> & { scorecard?: { punchlines?: { start: number }[]; peak_at?: number | null } }): number[] {
+  const kept = (at: number) => clip.kept.some((span) => span.start <= at && at < span.end);
+  const found = (clip.scorecard?.punchlines ?? []).map((punchline) => punchline.start).filter(kept);
+  if (found.length === 0) found.push(toSource(clip.kept, (clip.scorecard?.peak_at ?? USUAL_PEAK) * clipSeconds(clip.kept)));
+  const apart: number[] = [];
+  for (const at of found.sort((a, b) => a - b)) if (apart.length < EMPH_MOST && (apart.length === 0 || at - apart[apart.length - 1]! >= EMPH_APART)) apart.push(at);
+  return apart;
+}
+
+/** The zoom or shake effects an emphasis choice puts on the clip's big moments (`recipes::emphasis_effects`), as the rules' own. */
+function emphasisEffects(emph: string | undefined, clip: PreviewClip): Effect[] {
+  if (emph !== "zoom" && emph !== "shake") return [];
+  const seconds = clipSeconds(clip.kept);
+  return bigMoments(clip as never).map((at) => {
+    const from = toClip(clip.kept, at);
+    return { kind: emph, start: toSource(clip.kept, from), end: toSource(clip.kept, Math.min(seconds, from + USUAL_SECONDS[emph]!)), source: "auto" };
+  });
+}
+
 /** How long an effect lasts when the list does not say (`EffectKind::usual_seconds`). */
 const USUAL_SECONDS: Record<string, number> = { zoom: 1, push_in: 4, shake: 0.4, flash: 0.3, whip: 0.35, emphasis: 0.5, sticker: 1.4 };
 
@@ -266,12 +292,14 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const handle = choice.handle?.trim();
   const template = mappings.find((mapping) => mapping.template)?.template;
   const emph = mappings.find((mapping) => mapping.emph)?.emph;
+  const follow = mappings.find((mapping) => mapping.follow)?.follow;
+  const logo = mappings.some((mapping) => mapping.watermark) ? choice.logo?.trim() : undefined;
   const recipe: Recipe = {
     name: "studio",
     captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim, place: mappings.find((mapping) => mapping.caption_place)?.caption_place },
     ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : { mode: title.mode } } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
-    ...(card ? { ending: { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } } : {}),
+    ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
     ...(template ? { template: templateWith(template, choice) } : {}),
     ...(emph ? { emph } : {}),
   };
@@ -281,7 +309,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(mappings.some((mapping) => mapping.captions_off) ? { words: [] } : {}),
     ...(plan ? { parts: plan.parts, zooms: plan.zooms, layout_settings: { ...base.layout_settings, ...plan.layout_settings } } : {}),
     captions: { ...base.captions, style: mappings.find((mapping) => mapping.caption_style)?.caption_style ?? base.captions.style },
-    effects: [...own, ...effectsOf(mappings, base.kept)],
+    effects: [...own, ...effectsOf(mappings, base.kept), ...emphasisEffects(emph, base)],
     recipe,
   };
   return { clip, layout, plan };
@@ -322,6 +350,10 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || recipe.template.dark === mapping.template.dark));
     if (mapping.emph) checks.push(recipe?.emph === mapping.emph);
     if (mapping.end_card) checks.push(recipe?.ending?.card !== undefined);
+    if (mapping.follow) checks.push(recipe?.ending?.follow !== undefined);
+    if (mapping.watermark) checks.push(recipe?.ending?.logo !== undefined);
+    if (mapping.music?.rise) checks.push(!!(file.music as { rise?: unknown } | undefined)?.rise);
+    if (mapping.steady_music) checks.push(!!file.music && !(file.music as { rise?: unknown }).rise);
     if (mapping.music || mapping.clear_music) checks.push(mapping.clear_music ? !file.music : !!file.music);
     return checks.length === 0 ? undefined : checks.every(Boolean);
   };
@@ -339,6 +371,11 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
   if (blurred) choice.frame = catalog.defaults[kind].frame;
   const card = recipe?.ending?.card;
   if (card?.text) choice.handle = card.text;
+  if (recipe?.ending?.logo) choice.logo = recipe.ending.logo.image;
+  // The music's numbers come from the bed the clip has: how loud it sits, and where and over how long it rises.
+  const bed = file.music as { level?: number; rise?: { peak: number; seconds: number } } | undefined;
+  if (bed?.level !== undefined) choice.musicVolume = Math.min(-6, Math.max(-30, bed.level));
+  if (bed?.rise) [choice.musicPeak, choice.musicRise] = [bed.rise.peak, bed.rise.seconds];
   if (recipe?.title?.mode === "sub" && recipe.title.text) choice.subLine = recipe.title.text;
   const words = recipe?.template as Record<string, string> | undefined;
   if (words?.kind === "post") [choice.name, choice.handle] = [words.name ?? null, words.handle ?? null];
@@ -359,7 +396,8 @@ export function frameHeightOf(choice: StyleChoice): number {
 export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | "effects" | "recipe">): number {
   const seconds = clipSeconds(clip.kept);
   if (group === "opening") return 0;
-  if (group === "ending") return Math.max(0, seconds - 1.5);
+  // An ending is seen from a little before it starts: the follow badge is on for its own last seconds (and slides up first).
+  if (group === "ending") return Math.max(0, seconds - (clip.recipe?.ending?.follow ? (clip.recipe.ending.follow.seconds ?? 2) + 0.5 : 1.5));
   const first = (clip.effects ?? []).filter((effect) => effect.source === "auto" && effect.kind !== "look").sort((a, b) => a.start - b.start)[0];
   return first ? Math.max(0, toClip(clip.kept, first.start) - 0.4) : 0;
 }

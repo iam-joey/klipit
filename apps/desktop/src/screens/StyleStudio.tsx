@@ -3,7 +3,7 @@ import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
 import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StyleCatalog, StyleChoice } from "../bridge/types";
 import { useBridge } from "../context";
 import { toProblem } from "../lib/problem";
-import { backgroundOf, choiceOfClip, choiceOfStyle, forEngine, frameHeightOf, inputsFor, kindIsOpen, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, withStarts, type Opening, type TypedInput } from "../lib/studio";
+import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, forEngine, frameHeightOf, inputsFor, kindIsOpen, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, withStarts, type Opening, type TypedInput } from "../lib/studio";
 import { Button, ErrorNotice, Spinner } from "../ui";
 import { MusicNumbers, OptionGroup, Typed } from "./studio/Options";
 import { StudioPreview, type PreviewHandle } from "./studio/Preview";
@@ -212,7 +212,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                 ))}
               </select>
             </label>
-            <StudioPreview ref={preview} look={look} clip={made.clip} videoUrl={videoUrl} frameHeight={frameHeightOf(choice)} behind={behind} />
+            <StudioPreview ref={preview} look={look} clip={made.clip} videoUrl={videoUrl} frameHeight={frameHeightOf(choice)} behind={behind} logoUrl={choice.logo ? shown[choice.logo] || null : null} />
             <p className="studio-summary muted small">{summaryOf(catalog, choice, ["frame", "capLook", "capAnim", "template", "music"])}</p>
             {unplanned ? <p className="small" style={{ color: "var(--warn)" }}>{unplanned}</p> : null}
           </aside>
@@ -246,7 +246,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                       extra={<Typed inputs={inputs.get(group.id) ?? []} choice={choice} onChange={(patch) => change(patch)} onPickImage={(key) => void pickImage(key)} />}
                     />
                   ))}
-                  <MusicNumbers section={section} choice={choice} onChange={setChoice} />
+                  <MusicNumbers section={section} choice={choice} onChange={setChoice} seconds={made ? clipSeconds(made.clip.kept) : undefined} />
                 </section>
               ) : null,
             )}

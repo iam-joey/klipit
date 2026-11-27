@@ -77,12 +77,12 @@ export function Typed({ inputs, choice, onChange, onPickImage }: { inputs: Typed
 }
 
 /** The music's numbers, with the volume line the song would follow. The preview has no song, so the line is what it shows of the music. */
-export function MusicNumbers({ section, choice, onChange }: { section: StyleSection; choice: StyleChoice; onChange: (next: StyleChoice) => void }) {
+export function MusicNumbers({ section, choice, onChange, seconds }: { section: StyleSection; choice: StyleChoice; onChange: (next: StyleChoice) => void; seconds?: number }) {
   const numbers = numbersOf(section, choice);
   if (numbers.length === 0) return null;
   return (
     <div className="stack" style={{ gap: 10 }}>
-      <VolumeLine music={choice.music} choice={choice} specs={numbers.map((entry) => entry.spec)} />
+      <VolumeLine music={choice.music} choice={choice} specs={numbers.map((entry) => entry.spec)} seconds={seconds} />
       <div className="studio-sliders">
         {numbers.map(({ spec, used }) => (
           <label key={spec.id}>
@@ -100,28 +100,38 @@ export function MusicNumbers({ section, choice, onChange }: { section: StyleSect
 const WIDTH = 320;
 const HEIGHT = 70;
 
-/** How loud the song is across the clip: nothing, one quiet level, or quiet and then louder at the end. The scale is the numbers' own range, in their own unit. */
-function VolumeLine({ music, choice, specs }: { music: string; choice: StyleChoice; specs: StyleNumber[] }) {
-  const low = Math.min(...specs.map((spec) => spec.min));
-  const high = Math.max(...specs.map((spec) => spec.max));
+/** How loud the song is across the clip: nothing, one quiet level, or quiet and then rising to the peak where the voice ends (dB against the voice; the line is drawn as the engine mixes it, eased). */
+function VolumeLine({ music, choice, specs, seconds }: { music: string; choice: StyleChoice; specs: StyleNumber[]; seconds?: number }) {
+  // The height is dB (the volume and the peak); the rise is seconds along the clip.
+  const levels = specs.filter((spec) => spec.id !== "rise");
+  const low = Math.min(...levels.map((spec) => spec.min));
+  const high = Math.max(...levels.map((spec) => spec.max));
   const y = (value: number) => HEIGHT - 6 - ((value - low) / (high - low)) * (HEIGHT - 14);
   const of = (id: StyleNumber["id"]) => numberValue(choice, { id });
   const spec = (id: StyleNumber["id"]) => specs.find((one) => one.id === id);
   const [volume, peak, rise] = [of("volume"), of("peak"), of("rise")];
-  const clipLength = 30;
+  const clipLength = seconds && seconds > 0 ? seconds : 30;
+  const length = Math.min(rise, clipLength);
+  const from = (WIDTH * (clipLength - length)) / clipLength;
   const floor = y(low);
+  // The climb over the last `rise` seconds is eased (slow, quick, slow), as the mix does it.
+  const climb = Array.from({ length: 13 }, (_, step) => {
+    const done = step / 12;
+    return `L${from + (WIDTH - from) * done} ${y(volume + (peak - volume) * done * done * (3 - 2 * done))}`;
+  }).join(" ");
   const line =
     music === "none"
       ? `M0 ${floor} L${WIDTH} ${floor}`
       : music === "rise"
-        ? `M0 ${y(volume)} L${(WIDTH * (clipLength - rise)) / clipLength} ${y(volume)} L${WIDTH} ${y(peak)}`
+        ? `M0 ${y(volume)} L${from} ${y(volume)} ${climb}`
         : `M0 ${y(volume)} L${WIDTH} ${y(volume)}`;
+  const unit = (id: StyleNumber["id"]) => spec(id)?.unit ?? "";
   const words =
     music === "none"
       ? "No music: the voice alone."
       : music === "rise"
-        ? `Starts at ${volume} ${spec("volume")?.unit ?? ""}, rises to ${peak} ${spec("peak")?.unit ?? ""} over the last ${rise} ${spec("rise")?.unit ?? "seconds"}.`
-        : `A song picked to fit the mood stays at ${volume} ${spec("volume")?.unit ?? ""} all the way through.`;
+        ? `Stays at ${volume} ${unit("volume")} (no louder than that, quieter for a calm clip), then over the last ${rise} ${unit("rise")} rises to ${peak} ${unit("peak")}. Under spoken words it rises only a little, so the voice stays clear; the rest comes in the pauses and after the last word.`
+        : `A song picked to fit the mood stays at ${volume} ${unit("volume")} at most all the way through.`;
   return (
     <div className="studio-curve">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={words}>
@@ -129,6 +139,7 @@ function VolumeLine({ music, choice, specs }: { music: string; choice: StyleChoi
         <path d={`${line} L${WIDTH} ${floor} L0 ${floor} Z`} fill="var(--accent-soft)" stroke="none" />
         <path d={line} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" />
         <text x="2" y="10" fontSize="9" fill="var(--text-2)">song volume</text>
+        <text x={WIDTH - 2} y={HEIGHT - 0.5} fontSize="9" fill="var(--text-2)" textAnchor="end">{Math.round(clipLength)} s</text>
       </svg>
       <p className="muted small">{words} The preview has no song; the line shows what the music does.</p>
     </div>

@@ -628,7 +628,7 @@ pub(crate) mod tests {
         // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
         let mut carded = made();
         let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
-        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), music: None, template: Some(post(false)) });
+        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), music: None, emph: None, template: Some(post(false)) });
         let light = drawn_from(&carded, None, Some(25), false);
         assert_ne!(light, before);
         carded.recipe.as_mut().unwrap().template = Some(post(true));
