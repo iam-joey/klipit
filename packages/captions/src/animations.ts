@@ -4,9 +4,9 @@
 import { Problem } from './problem.ts';
 import type { Highlight, Pop, SubLine } from './styles.ts';
 
-/** How the words come: one word at a time, or a group of up to three words whose words each pop in as they are said, the whole group at once,
+/** How the words come: one word at a time, two words that move on with each spoken word, or a group of up to three words whose words each pop in as they are said, the whole group at once,
  * a line of up to six that builds word by word, a group whose spoken word is lit, or a line of up to six shown whole. */
-export type Animation = 'onebyone' | 'popin' | 'popline' | 'buildup' | 'highlight' | 'fullline';
+export type Animation = 'onebyone' | 'twoatatime' | 'popin' | 'popline' | 'buildup' | 'highlight' | 'fullline';
 
 /** Where the captions sit: where the layout planned them, over the lower part of the picture, or in the middle of the picture. */
 export type Place = 'below' | 'over' | 'middle';
@@ -30,6 +30,7 @@ export const POP: Pop = [[0, 0.86], [0.03, 1.04], [0.065, 1]];
 
 export const ANIMATIONS: Record<Animation, Plan> = {
   onebyone: { mode: 'word', words: 1, chars: null, wrap: null, reveal: null, pop: 'group', lit: false },
+  twoatatime: { mode: 'word', words: 2, chars: null, wrap: null, reveal: null, pop: 'group', lit: false },
   popin: { mode: 'phrase', words: 3, chars: null, wrap: null, reveal: { dim: 0, seconds: 0 }, pop: 'word', lit: false },
   popline: { mode: 'phrase', words: 3, chars: null, wrap: null, reveal: null, pop: 'group', lit: false },
   buildup: { mode: 'phrase', words: 6, chars: 40, wrap: true, reveal: { dim: 0, seconds: 0 }, pop: 'word', lit: false },

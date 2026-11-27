@@ -53,7 +53,6 @@ describe("Style Studio", () => {
     const trio = option("Frame", /Trio/) as HTMLButtonElement;
     expect(trio.disabled).toBe(true);
     expect(trio.textContent).toContain("Coming soon");
-    expect(within(screen.getByRole("group", { name: "Card" })).getAllByText("Coming soon").length).toBeGreaterThan(0);
     // Not for podcasts: not shown at all.
     expect(within(screen.getByRole("group", { name: "Frame" })).queryByRole("button", { name: /Picture in picture/ })).toBeNull();
   });
@@ -63,10 +62,6 @@ describe("Style Studio", () => {
     await user.click(option("Frame", "Solo"));
     expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
     expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("false");
-    const presets = screen.getByRole("group", { name: "Filter ready-made styles" });
-    await user.click(within(presets).getByRole("button", { name: "Raw" }));
-    expect(screen.getByRole("button", { name: /Raw cut/ }).hasAttribute("disabled")).toBe(true);
-    await user.click(within(presets).getByRole("button", { name: "All" }));
     await user.click(screen.getByRole("button", { name: /Dark, one word/ }));
     expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
     expect(option("Colour look", "Dark").getAttribute("aria-pressed")).toBe("true");

@@ -74,7 +74,7 @@ pub fn layout_choices() -> Vec<Choice> {
         id: AUTO.into(),
         label: "Automatic".into(),
     })
-    .chain(slot::all().iter().map(|layout| choice(layout.name())))
+    .chain(slot::all().iter().filter(|layout| layout.listed()).map(|layout| choice(layout.name())))
     .collect()
 }
 
@@ -516,7 +516,7 @@ mod tests {
         // Refused: not built yet, not for the kind of video, a layout beside it, a clip that is not there. Nothing is written.
         let written = (clips::load(&file).unwrap(), clips::load(&other).unwrap());
         let mut waiting = choice.clone();
-        waiting.set("capLook", "none");
+        waiting.set("bg", "color");
         let problem =
             Problem::of(&restyle(&folder, &home, &studio(&waiting, None), "podcast").unwrap_err());
         assert!(

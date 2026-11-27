@@ -8,7 +8,7 @@ const bridge = () => createMockBridge("cards", { fast: true, freeze: true });
 async function defaults(b = bridge()): Promise<StyleChoice> {
   const catalog = await b.styleCatalog();
   const numbers = Object.fromEntries(catalog.sections.flatMap((s) => s.numbers ?? []).map((n) => [n.id, n.default]));
-  return { ...catalog.defaults.podcast, musicVolume: numbers.volume, musicPeak: numbers.peak, musicRise: numbers.rise, handle: null, subLine: null } as StyleChoice;
+  return { ...catalog.defaults.podcast, musicVolume: numbers.volume, musicPeak: numbers.peak, musicRise: numbers.rise, handle: null, subLine: null, name: null, pollQuestion: null, pollA: null, pollB: null, commentText: null } as StyleChoice;
 }
 
 describe("the Style Studio list", () => {
@@ -26,7 +26,8 @@ describe("the Style Studio list", () => {
     expect(groups.every((g) => g.options.every((o) => (o.status === "ready") === (o.maps_to !== undefined)))).toBe(true);
     expect(catalog.styles.find((s) => s.id === "punch")?.status).toBe("ready");
     expect(catalog.styles.find((s) => s.id === "dark")?.status).toBe("ready");
-    expect(catalog.styles.find((s) => s.id === "news")?.status).toBe("to_build");
+    expect(catalog.styles.find((s) => s.id === "news")?.status).toBe("ready");
+    expect(catalog.styles.find((s) => s.id === "blur")?.status).toBe("to_build");
   });
 });
 
@@ -42,8 +43,8 @@ describe("applying a style choice", () => {
 
   it("is refused in plain words before anything is made when an option is not built yet", async () => {
     const b = bridge();
-    const choice = { ...(await defaults(b)), capLook: "none" };
-    await expect(b.checkStyle(choice)).rejects.toMatchObject({ code: "bad_input", message: expect.stringContaining("Not ready yet: Look “No captions”") });
+    const choice = { ...(await defaults(b)), bg: "color" };
+    await expect(b.checkStyle(choice)).rejects.toMatchObject({ code: "bad_input", message: expect.stringContaining("Not ready yet: Background “Solid colour”") });
     await expect(b.applyStyleToAll("youtube-startup", choice)).rejects.toMatchObject({ code: "bad_input" });
     await expect(b.saveMyStyle(choice)).rejects.toMatchObject({ code: "bad_input" });
     await expect(b.checkStyle({ ...(await defaults(b)), ending: "handle" })).rejects.toMatchObject({ message: expect.stringContaining("needs your handle") });
