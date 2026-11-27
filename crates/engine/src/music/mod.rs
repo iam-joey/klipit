@@ -16,6 +16,7 @@
 mod beats;
 mod bed;
 mod dsp;
+mod levels;
 mod library;
 mod mood;
 pub mod card;
