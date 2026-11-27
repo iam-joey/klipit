@@ -91,7 +91,7 @@ export interface Recipe {
   title?: RecipeTitle;
   ending?: { card?: EndCard };
   template?: RecipeTemplate;
-  /** How tall the video is: `9:16` (the usual) when not given. */
+  /** The shape of the video: `9:16` (the usual), `1:1` or `4:5`. */
   size?: '9:16' | '1:1' | '4:5';
 }
 
