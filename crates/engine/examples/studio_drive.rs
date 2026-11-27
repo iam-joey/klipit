@@ -145,6 +145,24 @@ fn main() -> anyhow::Result<()> {
             std::fs::create_dir_all(&dir)?;
             std::fs::write(PathBuf::from(dir).join(format!("{name}.json")), serde_json::to_string(&look)?)?;
         }
+        // "export": a size (`1080p`): the clip is then exported at final quality, as the Export button does, and the file is copied out too.
+        if let (Some(size), Some(id)) = (case["export"].as_str(), clip.as_deref()) {
+            let job = runner.submit(Request::Export { video: key.clone(), ids: vec![id.to_string()], size: size.to_string() })?;
+            let exporting = Instant::now();
+            let end = loop {
+                std::thread::sleep(Duration::from_millis(400));
+                if let Some(view) = runner.job(job.id).filter(|view| view.state.is_finished()) {
+                    break view;
+                }
+                anyhow::ensure!(exporting.elapsed() < Duration::from_secs(1800), "{name}: the export took too long");
+            };
+            anyhow::ensure!(end.state == JobState::Done, "{name}: the export {:?}", end.state);
+            let made = clipkit_engine::export::batch::exported_file(&folder, id, (clipkit_engine::export::Mode::Final, clipkit_engine::export::Songs::default()), clipkit_engine::export::Size::parse(size)?);
+            if let Some(file) = made {
+                std::fs::copy(&file, out.join(format!("{name}-final.mp4")))?;
+            }
+            println!("ok   {name}: exported at {size} in {:.0}s", exporting.elapsed().as_secs_f64());
+        }
         let copied = copy_new_previews(&folder, &out, &name, before, false)?;
         for target in &copied {
             println!("ok   {name}: {} in {:.0}s -> {}", clip.as_deref().unwrap_or("all"), started.elapsed().as_secs_f64(), target.display());

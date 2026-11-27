@@ -156,12 +156,28 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
 /// The plan, made with what `Shared::of` worked out once. `lean`: the parts get no backdrop and no burned-in text, which are most of a plan and
 /// which the studio's preview does not draw its frames from.
 pub fn plan_with(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool) -> Plan {
+    let whole = Look::of(clip).whole;
+    let plan = plan_once(clip, inputs, shared, lean, whole);
+    if !whole || plan.report.fallbacks.is_empty() {
+        return plan;
+    }
+    // A picture that fills the frame is blown up more (a low-resolution video cannot take it): when that makes shots fall back to the blurred frame that the
+    // usual solo picture does not, the clip keeps the usual one, with the room under it, as it was before.
+    let usual = plan_once(clip, inputs, shared, lean, false);
+    if usual.report.fallbacks.len() < plan.report.fallbacks.len() {
+        usual
+    } else {
+        plan
+    }
+}
+
+fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill: bool) -> Plan {
     let scan = inputs.scan;
     let size = (f64::from(scan.width), f64::from(scan.height));
     // The zones are those of the clip's shape, with the card's padding when it has one: the layouts read nothing else of either.
     let look = Look::of(clip);
     let tuned = Settings {
-        layouts: inputs.settings.layouts.for_look(look.shape, look.pad, look.whole),
+        layouts: inputs.settings.layouts.for_look(look.shape, look.pad, fill),
         ..inputs.settings.clone()
     };
     let settings = &tuned;
@@ -1803,5 +1819,29 @@ mod tests {
         assert_eq!((&lean.zooms, &lean.layout_settings), (&whole.zooms, &whole.layout_settings));
         // The inputs worked out once give the same whole plan.
         assert_eq!(plan_with(&clip(), &wanted, &shared, false).parts, whole.parts);
+    }
+
+    #[test]
+    fn a_picture_that_fills_the_frame_needs_more_blow_up_and_a_low_resolution_clip_keeps_the_usual_solo_picture_with_its_room_below() {
+        let settings = settings();
+        // 1280 x 720: the usual crop (534 wide) is shown at 2.0 times; the crop for the whole frame (405 wide) at 2.67, over the 2.5 allowed.
+        let mut small = scan(Vec::new(), |_| vec![Face { x: 733.0, y: 133.0, width: 173.0, height: 227.0, ..face(0.0, 0.0, 0.5) }]);
+        (small.width, small.height) = (1280, 720);
+        let mut wanted = inputs(&small, &settings, "podcast");
+        wanted.layout = Some("speaker_focus");
+        let mut off = clip();
+        off.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"off": true}})).unwrap());
+        let made = plan(&off, &wanted);
+        assert!(made.report.fallbacks.is_empty(), "{:?}", made.report.fallbacks);
+        assert!(made.parts.iter().all(|part| part.layout == "speaker_focus"));
+        let picture = &made.layout_settings["speaker_focus"]["placement"]["picture"];
+        assert_eq!(picture["height"], json!(1456), "the room under the picture is kept");
+        // The look still says what the style says, so that the clip is not planned again for it.
+        assert!(made.planned_for.look.whole);
+        // From a picture that takes it, the whole frame is used.
+        let big = scan(Vec::new(), |_| vec![face(1100.0, 300.0, 0.5)]);
+        let mut wanted = inputs(&big, &settings, "podcast");
+        wanted.layout = Some("speaker_focus");
+        assert_eq!(plan(&off, &wanted).layout_settings["speaker_focus"]["placement"]["picture"]["height"], json!(1920));
     }
 }
