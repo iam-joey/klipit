@@ -3,7 +3,7 @@
 // preview and the export draw them the same way. Sizes are shares of the frame's width, so they sit the same on 9:16, 1:1 and 4:5.
 
 import type { Canvas2D } from './canvas.ts';
-import { canvasOf, type ClipFile, type FollowBadge, type Rect } from './clipfile.ts';
+import type { FollowBadge, Rect } from './clipfile.ts';
 import { clamp, easeOutCubic } from './ease.ts';
 import { RED } from './template.ts';
 

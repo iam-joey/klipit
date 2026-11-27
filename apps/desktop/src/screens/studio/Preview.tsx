@@ -13,20 +13,46 @@ export interface PreviewHandle {
   playFrom(seconds: number): void;
 }
 
+/** A row of the matrix that turns a pixel into twice its luma (Rec. 709) in each colour. */
+const LIGHTNESS = "0.4252 1.4304 0.1444";
+
 /** The SVG that makes each colour look (hidden; the picture refers to it). */
 function LookFilters() {
   return (
     <svg width="0" height="0" aria-hidden style={{ position: "absolute" }}>
       {Object.entries(LOOKS).map(([name, look]) => {
         const table = (offset: number) => look.curve.map((v) => Math.min(1, Math.max(0, (v - 0.5) * look.contrast + 0.5 + offset)).toFixed(4)).join(" ");
+        const toning = (
+          <feComponentTransfer>
+            <feFuncR type="table" tableValues={table(look.cast[0])} />
+            <feFuncG type="table" tableValues={table(look.cast[1])} />
+            <feFuncB type="table" tableValues={table(look.cast[2])} />
+          </feComponentTransfer>
+        );
+        const saturation = <feColorMatrix type="saturate" values={String(look.saturate)} />;
+        // The tint by tone: each pixel's lightness (twice its luma, as the export's colour balance has it) looks up how far each colour moves, kept 0.5 up so
+        // that it can be below zero; it is added to the picture, then the colour change and the contrast follow.
+        const tint = (steps: number[]) => steps.map((v) => (v + 0.5).toFixed(4)).join(" ");
         return (
           <filter key={name} id={`studio-look-${name}`} colorInterpolationFilters="sRGB">
-            <feColorMatrix type="saturate" values={String(look.saturate)} />
-            <feComponentTransfer>
-              <feFuncR type="table" tableValues={table(look.cast[0])} />
-              <feFuncG type="table" tableValues={table(look.cast[1])} />
-              <feFuncB type="table" tableValues={table(look.cast[2])} />
-            </feComponentTransfer>
+            {look.balance ? (
+              <>
+                <feColorMatrix type="matrix" values={`${LIGHTNESS} 0 0  ${LIGHTNESS} 0 0  ${LIGHTNESS} 0 0  0 0 0 0 1`} result="lightness" />
+                <feComponentTransfer in="lightness" result="tint">
+                  <feFuncR type="table" tableValues={tint(look.balance[0])} />
+                  <feFuncG type="table" tableValues={tint(look.balance[1])} />
+                  <feFuncB type="table" tableValues={tint(look.balance[2])} />
+                </feComponentTransfer>
+                <feComposite in="SourceGraphic" in2="tint" operator="arithmetic" k1="0" k2="1" k3="1" k4="-0.5" />
+                {saturation}
+                {toning}
+              </>
+            ) : (
+              <>
+                {saturation}
+                {toning}
+              </>
+            )}
           </filter>
         );
       })}

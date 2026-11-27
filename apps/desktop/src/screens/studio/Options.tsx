@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { StyleBlocked, StyleChoice, StyleGroup, StyleKind, StyleNumber, StyleSection } from "../../bridge/types";
+import { smoothstep } from "@captions/ease.ts";
 import { isPickable, numberValue, numbersOf, optionsFor, withNumber, type TypedInput } from "../../lib/studio";
 import { Button } from "../../ui";
 
@@ -126,7 +127,7 @@ function VolumeLine({ music, choice, specs, seconds }: { music: string; choice: 
   // The climb over the last `rise` seconds is eased (slow, quick, slow), as the mix does it.
   const climb = Array.from({ length: 13 }, (_, step) => {
     const done = step / 12;
-    return `L${from + (WIDTH - from) * done} ${y(volume + (peak - volume) * done * done * (3 - 2 * done))}`;
+    return `L${from + (WIDTH - from) * done} ${y(volume + (peak - volume) * smoothstep(done))}`;
   }).join(" ");
   const line =
     music === "none"
