@@ -1657,7 +1657,7 @@ input[type="range"] {
 
 .studio-stage {
   position: relative;
-  width: min(100%, 312px, calc((100vh - 330px) * 0.5625));
+  width: min(100%, 312px, calc((100vh - 370px) * 0.5625));
   min-width: 150px;
   background: #000;
   border-radius: 14px;
@@ -1906,6 +1906,13 @@ input[type="range"] {
   color: var(--bg);
 }
 
+.studio-typed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 4px;
+}
+
 .studio-typed {
   display: flex;
   flex-direction: column;
@@ -1922,9 +1929,15 @@ input[type="range"] {
 .studio-sliders label {
   display: flex;
   flex-direction: column;
+  /* The words may take one line or two: the slider stays at the bottom, so that the three line up. */
+  justify-content: space-between;
   gap: 2px;
   font-size: 12.5px;
   color: var(--text-2);
+}
+
+.studio-sliders label.off {
+  opacity: 0.6;
 }
 
 .studio-sliders output {
@@ -1974,26 +1987,42 @@ input[type="range"] {
 
 .studio.compact .studio-side {
   top: 0;
+  /* The picture on the left; the clip chooser, the play controls and what is chosen, in a line each, on the right. */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  align-items: center;
+  gap: 6px 12px;
   padding: 10px;
   box-shadow: 0 -16px 0 var(--bg), var(--shadow);
 }
 
+.studio.compact .studio-side > :not(.studio-clips, .studio-preview, .studio-summary) {
+  grid-column: 1 / -1;
+}
+
 .studio.compact .studio-preview {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 4px 12px;
+  display: contents;
+}
+
+.studio.compact .studio-clips {
+  grid-column: 2;
+  grid-row: 1;
 }
 
 .studio.compact .studio-stage {
-  grid-row: 1 / span 2;
-  width: min(34vw, 168px, calc((100vh - 400px) * 0.5625));
+  grid-column: 1;
+  grid-row: 1 / span 3;
+  align-self: start;
+  width: min(34vw, 150px, calc((100vh - 400px) * 0.5625));
   min-width: 96px;
   border-radius: 10px;
 }
 
 .studio.compact .studio-summary {
-  display: none;
+  grid-column: 2;
+  grid-row: 3;
+  align-self: start;
 }
 
 .studio.compact .studio-message > .muted {
@@ -2012,8 +2041,10 @@ input[type="range"] {
 }
 
 .studio.compact .studio-transport {
+  grid-column: 2;
+  grid-row: 2;
   flex-wrap: wrap;
-  align-self: end;
+  align-self: start;
 }
 
 .studio.compact .studio-transport input {

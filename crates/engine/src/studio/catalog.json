@@ -568,7 +568,7 @@
         {
           "id": "bg",
           "label": "Background",
-          "hint": "Shows with Centred, Wide clip or padding.",
+          "hint": "A colour, gradient or picture only shows with the Centred frame or Wide clip, or when the video card has padding.",
           "options": [
             {
               "id": "black",
