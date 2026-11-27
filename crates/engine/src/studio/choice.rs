@@ -5,18 +5,14 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, Mapping, Status};
-use crate::clips::{is_colour, Background as Behind, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, NAME_LONGEST, QUESTION_LONGEST};
+use crate::clips::{is_colour, one_line_within, Background as Behind, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
 
-/// The longest handle an end card takes (and a post card).
-const HANDLE_LONGEST: usize = crate::clips::HANDLE_LONGEST;
 /// What a poll sticker asks and answers when the person has not typed their own.
 const POLL_QUESTION: &str = "Do you agree with this?";
 const POLL_A: &str = "Yes";
 const POLL_B: &str = "No way";
-/// The longest second line a headline takes.
-const SUB_LINE_LONGEST: usize = 60;
 
 fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
     Problem::new(Code::BadInput, message).fix(fix).into()
@@ -75,9 +71,63 @@ impl Default for StyleChoice {
     }
 }
 
-/// What a person typed, without the spaces round it; empty when they typed nothing.
+/// What a person typed, without the spaces round it; empty when they typed nothing (a box left empty is the same as one never filled in).
 fn typed(value: &Option<String>) -> &str {
     value.as_deref().map(str::trim).unwrap_or_default()
+}
+
+/// The fields of a [`StyleChoice`] that are looked up by name, listed once: the group ids (`capLook`) and the field that holds the option, and the
+/// music's numbers (`volume`) and the field that holds each, and the typed things that start as nothing.
+macro_rules! named_fields {
+    (groups { $($group:literal => $field:ident),* $(,)? } numbers { $($number:literal => $value:ident),* $(,)? } typed { $($text:ident),* $(,)? }) => {
+        impl StyleChoice {
+            /// A choice with nothing chosen: the groups empty, the numbers 0, nothing typed.
+            fn blank() -> Self {
+                Self { $($field: String::new(),)* $($value: 0.0,)* $($text: None,)* }
+            }
+
+            /// The option chosen for a group, by the group's id.
+            pub fn get(&self, group: &str) -> Option<&str> {
+                Some(match group {
+                    $($group => &self.$field,)*
+                    _ => return None,
+                })
+            }
+
+            /// Chooses an option for a group, by the group's id. Says whether there is such a group.
+            pub fn set(&mut self, group: &str, value: &str) -> bool {
+                let field = match group {
+                    $($group => &mut self.$field,)*
+                    _ => return false,
+                };
+                *field = value.to_string();
+                true
+            }
+
+            fn number(&self, id: &str) -> Option<f64> {
+                match id {
+                    $($number => Some(self.$value),)*
+                    _ => None,
+                }
+            }
+
+            fn set_number(&mut self, id: &str, value: f64) {
+                match id {
+                    $($number => self.$value = value,)*
+                    _ => {}
+                }
+            }
+        }
+    };
+}
+
+named_fields! {
+    groups {
+        "frame" => frame, "size" => size, "capLook" => cap_look, "capAnim" => cap_anim, "capPos" => cap_pos, "headline" => headline, "template" => template,
+        "bg" => bg, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "ending" => ending,
+    }
+    numbers { "volume" => music_volume, "peak" => music_peak, "rise" => music_rise }
+    typed { handle, logo, sub_line, bg_colour, bg_from, bg_to, bg_image, name, poll_question, poll_a, poll_b, comment_text }
 }
 
 /// An option the window switches off, and why (see [`StyleChoice::blocked`]).
@@ -129,41 +179,6 @@ impl StyleChoice {
         choice
     }
 
-    fn blank() -> Self {
-        let empty = String::new;
-        Self {
-            frame: empty(),
-            size: empty(),
-            cap_look: empty(),
-            cap_anim: empty(),
-            cap_pos: empty(),
-            headline: empty(),
-            template: empty(),
-            bg: empty(),
-            pad: empty(),
-            look: empty(),
-            music: empty(),
-            opening: empty(),
-            emph: empty(),
-            ending: empty(),
-            music_volume: 0.0,
-            music_peak: 0.0,
-            music_rise: 0.0,
-            handle: None,
-            logo: None,
-            sub_line: None,
-            bg_colour: None,
-            bg_from: None,
-            bg_to: None,
-            bg_image: None,
-            name: None,
-            poll_question: None,
-            poll_a: None,
-            poll_b: None,
-            comment_text: None,
-        }
-    }
-
     /// A ready-made style: the kind's defaults with the style's choices over them.
     pub fn of_style(id: &str) -> Result<Self> {
         let catalog = catalog();
@@ -178,68 +193,6 @@ impl StyleChoice {
             choice.set(group, value);
         }
         Ok(choice)
-    }
-
-    /// The option chosen for a group, by the group's id.
-    pub fn get(&self, group: &str) -> Option<&str> {
-        Some(match group {
-            "frame" => &self.frame,
-            "size" => &self.size,
-            "capLook" => &self.cap_look,
-            "capAnim" => &self.cap_anim,
-            "capPos" => &self.cap_pos,
-            "headline" => &self.headline,
-            "template" => &self.template,
-            "bg" => &self.bg,
-            "pad" => &self.pad,
-            "look" => &self.look,
-            "music" => &self.music,
-            "opening" => &self.opening,
-            "emph" => &self.emph,
-            "ending" => &self.ending,
-            _ => return None,
-        })
-    }
-
-    /// Chooses an option for a group, by the group's id. Says whether there is such a group.
-    pub fn set(&mut self, group: &str, value: &str) -> bool {
-        let field = match group {
-            "frame" => &mut self.frame,
-            "size" => &mut self.size,
-            "capLook" => &mut self.cap_look,
-            "capAnim" => &mut self.cap_anim,
-            "capPos" => &mut self.cap_pos,
-            "headline" => &mut self.headline,
-            "template" => &mut self.template,
-            "bg" => &mut self.bg,
-            "pad" => &mut self.pad,
-            "look" => &mut self.look,
-            "music" => &mut self.music,
-            "opening" => &mut self.opening,
-            "emph" => &mut self.emph,
-            "ending" => &mut self.ending,
-            _ => return false,
-        };
-        *field = value.to_string();
-        true
-    }
-
-    fn number(&self, id: &str) -> Option<f64> {
-        match id {
-            "volume" => Some(self.music_volume),
-            "peak" => Some(self.music_peak),
-            "rise" => Some(self.music_rise),
-            _ => None,
-        }
-    }
-
-    fn set_number(&mut self, id: &str, value: f64) {
-        match id {
-            "volume" => self.music_volume = value,
-            "peak" => self.music_peak = value,
-            "rise" => self.music_rise = value,
-            _ => {}
-        }
     }
 
     /// Refuses a choice that cannot be made into a clip, in words for the person: a group or option that is not there, one that is not for
@@ -261,6 +214,7 @@ impl StyleChoice {
                 "Their clips keep the look they were made with.",
             ));
         }
+        let mappings = self.mappings(kind);
         let mut waiting: Vec<String> = Vec::new();
         for group in catalog.groups() {
             let value = self.get(&group.id).unwrap_or_default();
@@ -308,27 +262,23 @@ impl StyleChoice {
                 ));
             }
         }
-        if self
-            .mappings(kind)
-            .iter()
-            .any(|mapping| mapping.end_card.is_some())
-        {
-            let handle = self.handle.as_deref().map(str::trim).unwrap_or_default();
+        if mappings.iter().any(|mapping| mapping.end_card.is_some()) {
+            let handle = typed(&self.handle);
             if handle.is_empty() {
                 return Err(bad(
                     "The handle card needs your handle.",
                     "Type your handle, for example @yourname.",
                 ));
             }
-            if handle.chars().count() > HANDLE_LONGEST || handle.chars().any(char::is_control) {
+            if !one_line_within(handle, HANDLE_LONGEST) {
                 return Err(bad(
                     "That handle is too long for the card.",
                     format!("Use at most {HANDLE_LONGEST} letters on one line."),
                 ));
             }
         }
-        if self.mappings(kind).iter().any(|mapping| mapping.watermark) {
-            let logo = self.logo.as_deref().map(str::trim).unwrap_or_default();
+        if mappings.iter().any(|mapping| mapping.watermark) {
+            let logo = typed(&self.logo);
             if logo.is_empty() {
                 return Err(bad(
                     "The logo watermark needs your logo.",
@@ -342,42 +292,42 @@ impl StyleChoice {
                 ));
             }
         }
-        if self.mappings(kind).iter().any(|mapping| mapping.music.as_ref().is_some_and(|music| music.rise.is_some())) && self.music_peak <= self.music_volume {
+        if mappings.iter().any(|mapping| mapping.music.as_ref().is_some_and(|music| music.rise.is_some())) && self.music_peak <= self.music_volume {
             return Err(bad(
                 "The music has to rise to louder than it sits under the voice.",
                 "Pick a higher peak, or a lower volume.",
             ));
         }
-        if self
-            .mappings(kind)
-            .iter()
-            .any(|mapping| matches!(mapping.title, Some(Title::Sub { .. })))
-        {
-            let line = self.sub_line.as_deref().map(str::trim).unwrap_or_default();
+        if mappings.iter().any(|mapping| matches!(mapping.title, Some(Title::Sub { .. }))) {
+            let line = typed(&self.sub_line);
             if line.is_empty() {
                 return Err(bad(
                     "The headline with a second line needs the second line.",
                     "Type the line that goes under the headline.",
                 ));
             }
-            if line.chars().count() > SUB_LINE_LONGEST || line.chars().any(char::is_control) {
+            if !one_line_within(line, SUB_LINE_LONGEST) {
                 return Err(bad(
                     "That second line is too long for under the headline.",
                     format!("Use at most {SUB_LINE_LONGEST} letters on one line."),
                 ));
             }
         }
-        if let Some((_, message, fix)) = self.conflict(kind) {
+        if let Some((_, message, fix)) = self.conflict_in(&mappings) {
             return Err(bad(message, fix));
         }
-        self.check_template_words(kind)?;
-        self.behind(kind).map(drop)
+        self.check_template_words(&mappings)?;
+        self.behind(&mappings).map(drop)
     }
 
     /// The first two choices that cannot go together, as the words for the person (what is wrong, what to do) and the group each is a choice of. Not a
     /// missing word or file: these are choices that make a clip that would not look right, or that one of them would quietly overrule.
     fn conflict(&self, kind: &str) -> Option<(&'static str, String, String)> {
-        let templates: Vec<&Template> = self.mappings(kind).into_iter().filter_map(|mapping| mapping.template.as_ref()).collect();
+        self.conflict_in(&self.mappings(kind))
+    }
+
+    fn conflict_in(&self, mappings: &[&Mapping]) -> Option<(&'static str, String, String)> {
+        let templates: Vec<&Template> = mappings.iter().filter_map(|mapping| mapping.template.as_ref()).collect();
         let card = templates.iter().any(|template| template.is_card());
         let sticker = templates.iter().any(|template| !template.is_card());
         let conflict = |group, message: &str, fix: &str| Some((group, message.to_string(), fix.to_string()));
@@ -400,7 +350,7 @@ impl StyleChoice {
             return conflict("capPos", "Split, Picture in picture and Trio keep the captions under the pictures.", "Pick Below for the captions, or another frame.");
         }
         // The logo is small in the top right corner. The news card has its banner there, and on the square and portrait frames and the frames with several pictures the headline sits there.
-        if self.mappings(kind).iter().any(|mapping| mapping.watermark) {
+        if mappings.iter().any(|mapping| mapping.watermark) {
             if templates.iter().any(|template| matches!(template, Template::News)) {
                 return conflict("ending", "The news card has its banner where the logo goes.", "Pick another ending, or another card.");
             }
@@ -452,9 +402,9 @@ impl StyleChoice {
     }
 
     /// The words of the template chosen (the card or sticker): the person's own, in range, and there where they are needed.
-    pub(super) fn check_template_words(&self, kind: &str) -> Result<()> {
-        let long = |value: &str, most: usize| value.chars().count() > most || value.chars().any(char::is_control);
-        for template in self.mappings(kind).iter().filter_map(|mapping| mapping.template.as_ref()) {
+    fn check_template_words(&self, mappings: &[&Mapping]) -> Result<()> {
+        let long = |value: &str, most: usize| !one_line_within(value, most);
+        for template in mappings.iter().filter_map(|mapping| mapping.template.as_ref()) {
             match template {
                 Template::Post { .. } => {
                     let (name, handle) = (typed(&self.name), typed(&self.handle));
@@ -499,7 +449,7 @@ impl StyleChoice {
 
     /// What is behind the picture when the choice says a colour, a gradient or a picture of the person's own: `None` for black or blur (which the
     /// layout says), a colour that is not one, a file that is not there or not a picture are refused.
-    fn behind(&self, kind: &str) -> Result<Option<Behind>> {
+    fn behind(&self, mappings: &[&Mapping]) -> Result<Option<Behind>> {
         let wrong = |what: &str| {
             bad(
                 format!("The background needs {what}."),
@@ -507,13 +457,13 @@ impl StyleChoice {
             )
         };
         let colour = |value: &Option<String>, what: &str| -> Result<String> {
-            let value = value.as_deref().map(str::trim).unwrap_or_default();
+            let value = typed(value);
             if !is_colour(value) {
                 return Err(wrong(&format!("{what} as a colour such as #1f3a5f")));
             }
             Ok(value.to_string())
         };
-        let Some(background) = self.mappings(kind).iter().find_map(|mapping| mapping.background) else {
+        let Some(background) = mappings.iter().find_map(|mapping| mapping.background) else {
             return Ok(None);
         };
         Ok(match background {
@@ -526,7 +476,7 @@ impl StyleChoice {
                 to: colour(&self.bg_to, "the second colour of the gradient")?,
             }),
             Background::Image => {
-                let file = self.bg_image.as_deref().map(str::trim).unwrap_or_default();
+                let file = typed(&self.bg_image);
                 if !crate::clips::is_picture_path(file) || !std::path::Path::new(file).is_file() {
                     return Err(bad(
                         "The background picture is not a picture file Clipkit can find.",
@@ -570,7 +520,8 @@ impl StyleChoice {
     pub fn build(&self, kind: &str) -> Result<Built> {
         self.check(kind)?;
         let mappings = self.mappings(kind);
-        if let Some(logo) = self.logo.as_deref().map(str::trim).filter(|_| mappings.iter().any(|mapping| mapping.watermark)) {
+        let watermark = mappings.iter().any(|mapping| mapping.watermark);
+        if let Some(logo) = Some(typed(&self.logo)).filter(|_| watermark) {
             if !std::path::Path::new(logo).is_file() {
                 return Err(bad("Your logo is not where it was.", "Pick the picture of your logo again."));
             }
@@ -615,19 +566,12 @@ impl StyleChoice {
                 .iter()
                 .find_map(|mapping| mapping.title.clone())
                 .map(|title| match title {
-                    Title::Sub { .. } => Title::Sub {
-                        text: self
-                            .sub_line
-                            .as_deref()
-                            .unwrap_or_default()
-                            .trim()
-                            .to_string(),
-                    },
+                    Title::Sub { .. } => Title::Sub { text: typed(&self.sub_line).to_string() },
                     other => other,
                 }),
             frame: mappings.iter().find_map(|mapping| mapping.frame),
             size: mappings.iter().find_map(|mapping| mapping.size),
-            bg: self.behind(kind)?,
+            bg: self.behind(&mappings)?,
             pad: mappings.iter().find_map(|mapping| mapping.pad),
             look: first(|mapping| mapping.look.as_ref()),
             opening: first(|mapping| mapping.opening.as_ref()).map(OpeningChoice::Named),
@@ -642,7 +586,7 @@ impl StyleChoice {
                     needs_content: true,
                 }),
                 follow: mappings.iter().find_map(|mapping| mapping.follow.clone()),
-                watermark: mappings.iter().any(|mapping| mapping.watermark),
+                watermark,
             },
             effects: mappings
                 .iter()
@@ -663,16 +607,8 @@ impl StyleChoice {
         Ok(Built {
             layout,
             preset,
-            handle: end_card.and(
-                self.handle
-                    .as_deref()
-                    .map(|handle| handle.trim().to_string()),
-            ),
-            watermark: mappings
-                .iter()
-                .any(|mapping| mapping.watermark)
-                .then(|| self.logo.as_deref().map(|logo| std::path::PathBuf::from(logo.trim())))
-                .flatten(),
+            handle: end_card.and(self.handle.as_deref().map(|handle| handle.trim().to_string())),
+            watermark: watermark.then(|| self.logo.as_deref().map(|logo| std::path::PathBuf::from(logo.trim()))).flatten(),
             clear_music: mappings.iter().any(|mapping| mapping.clear_music),
         })
     }

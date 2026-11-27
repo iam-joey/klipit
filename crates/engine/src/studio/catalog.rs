@@ -2,7 +2,8 @@
 //! gets it through the bridge), so that there is no second copy to keep in sync.
 //!
 //! The file is sections, each with groups, each with options. An option is `ready` when its `maps_to` says how it becomes an engine setting,
-//! and `to_build` (with no `maps_to`) until a later job builds it. The ready-made styles are in the same file, as a choice for each group.
+//! and `to_build` (with no `maps_to`) when the list only shows it: it is switched off in the window and a choice that names it is refused. The
+//! ready-made styles are in the same file, as a choice for each group.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -19,7 +20,7 @@ const BUILT_IN: &str = include_str!("catalog.json");
 pub enum Status {
     /// The engine draws it today.
     Ready,
-    /// In the list so that it can be seen, not made yet.
+    /// Shown in the list, switched off: a choice that names it is refused.
     ToBuild,
 }
 

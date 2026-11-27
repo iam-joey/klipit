@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "comment": "The Style Studio list: what a clip's look is made of, in six sections. Read by the engine (crates/engine/src/studio) and by the desktop app (through the bridge). An option is `ready` when `maps_to` says how it becomes an engine setting, and `to_build` until then. See studio/mod.rs.",
+  "comment": "The Style Studio list: what a clip's look is made of, in six sections of groups of options, with the ready-made styles. The engine reads it (crates/engine/src/studio) and serves it to the desktop app. An option is `ready` when `maps_to` says how it becomes an engine setting; a `to_build` option is shown switched off.",
   "kinds": [
     {
       "id": "podcast",

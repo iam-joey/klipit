@@ -234,7 +234,7 @@ impl Template {
 
     /// What is wrong with the words on it, as the end of "the style settings are not right: ...".
     pub fn fault(&self) -> Option<String> {
-        let words = |text: &str, most: usize| !text.trim().is_empty() && text.chars().count() <= most && !text.chars().any(char::is_control);
+        let words = |text: &str, most: usize| !text.trim().is_empty() && one_line_within(text, most);
         let (ok, what) = match self {
             Template::Post { name, handle, .. } => (words(name, NAME_LONGEST) && words(handle, HANDLE_LONGEST), "the name or the handle of the post card"),
             Template::News | Template::Hook => (true, ""),
@@ -251,6 +251,14 @@ pub const HANDLE_LONGEST: usize = 30;
 pub const QUESTION_LONGEST: usize = 60;
 pub const ANSWER_LONGEST: usize = 24;
 pub const COMMENT_LONGEST: usize = 120;
+/// The most the second line under a headline may be (letters).
+pub const SUB_LINE_LONGEST: usize = 60;
+
+/// Whether a text is one line of at most `most` letters: no control characters, so no line break. The rule for every line of text a person types
+/// for a clip; each caller says for itself whether it may be empty.
+pub fn one_line_within(text: &str, most: usize) -> bool {
+    text.chars().count() <= most && !text.chars().any(char::is_control)
+}
 
 /// What the clip's title is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -475,8 +483,8 @@ impl Recipe {
             return Some("the caption offset is not from -0.5 to 0.5".into());
         }
         if let Some(Title::Sub { text }) = &self.title {
-            if text.trim().is_empty() || text.chars().count() > 60 {
-                return Some("the second line of the title is empty or longer than 60 characters".into());
+            if text.trim().is_empty() || !one_line_within(text, SUB_LINE_LONGEST) {
+                return Some(format!("the second line of the title is empty or longer than {SUB_LINE_LONGEST} characters"));
             }
         }
         if let Some(Title::Bar { text, emoji, .. }) = &self.title {
@@ -528,7 +536,7 @@ impl Recipe {
             }
         }
         if let Some(badge) = &self.ending.follow {
-            if badge.text.as_ref().is_some_and(|text| text.trim().is_empty() || text.chars().count() > FOLLOW_LONGEST || text.chars().any(char::is_control)) {
+            if badge.text.as_ref().is_some_and(|text| text.trim().is_empty() || !one_line_within(text, FOLLOW_LONGEST)) {
                 return Some(format!("the text of the follow badge is empty or longer than {FOLLOW_LONGEST} characters"));
             }
             if badge.seconds.is_some_and(|seconds| !FOLLOW_SECONDS.contains(&seconds)) {

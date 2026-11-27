@@ -25,8 +25,8 @@ pub const DUCKS: std::ops::RangeInclusive<f64> = 0.0..=18.0;
 pub const SWELLS: std::ops::RangeInclusive<f64> = 0.0..=12.0;
 pub const FADES_MS: std::ops::RangeInclusive<u32> = 0..=10_000;
 
-/// Where a rising bed ends up against the voice, in dB, and how long its rise takes, in seconds, when a style does not say (the studio's mock-up
-/// has 85% of the voice's volume and 5 s).
+/// Where a rising bed ends up against the voice, in dB, and how long its rise takes, in seconds, when a style does not say. The ranges are
+/// what the Style Studio's numbers may take (`catalog.json`).
 pub const RISE_PEAK: f64 = -1.5;
 pub const RISE_SECONDS: f64 = 5.0;
 pub const RISE_PEAKS: std::ops::RangeInclusive<f64> = -30.0..=0.0;
