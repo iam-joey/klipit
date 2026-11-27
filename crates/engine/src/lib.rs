@@ -11,6 +11,7 @@ pub mod download;
 pub mod effects;
 pub mod eta;
 pub mod export;
+pub mod gaming;
 pub mod guess;
 pub mod health;
 pub mod intake;

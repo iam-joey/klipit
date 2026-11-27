@@ -37,10 +37,16 @@ pub enum EditStyle {
     Punch,
     TitleBar,
     DarkOneWord,
+    /// A gaming clip: the camera on top, the game below, the title on the seam (the default for a gaming video).
+    Gaming,
+    /// A gaming clip with the game on top and the camera under it.
+    GamingGameTop,
+    /// A gaming clip with the game full frame and the camera as a small window.
+    GamingInset,
 }
 
 impl EditStyle {
-    pub const NAMES: [&'static str; 4] = ["mix", "punch", "title_bar", "dark_one_word"];
+    pub const NAMES: [&'static str; 7] = ["mix", "punch", "title_bar", "dark_one_word", "gaming", "gaming_game_top", "gaming_inset"];
 
     /// A style as a person writes it: "mix", "punch", "title_bar" or "dark_one_word".
     pub fn parse(text: &str) -> Result<Self> {
@@ -49,6 +55,9 @@ impl EditStyle {
             "punch" => Ok(Self::Punch),
             "title_bar" => Ok(Self::TitleBar),
             "dark_one_word" => Ok(Self::DarkOneWord),
+            "gaming" => Ok(Self::Gaming),
+            "gaming_game_top" => Ok(Self::GamingGameTop),
+            "gaming_inset" => Ok(Self::GamingInset),
             _ => Err(Problem::new(Code::BadInput, format!("There is no edit style called \"{}\".", text.trim()))
                 .fix(format!("Use one of: {}.", Self::NAMES.join(", ")))
                 .into()),
@@ -61,6 +70,9 @@ impl EditStyle {
             (Self::Punch, _) | (Self::Mix, Some(LengthKind::Short)) => Some("podcast_punch"),
             (Self::TitleBar, _) | (Self::Mix, Some(LengthKind::Long)) => Some("title_bar_podcast"),
             (Self::DarkOneWord, _) => Some("dark_one_word"),
+            (Self::Gaming, _) => Some("gaming_seam"),
+            (Self::GamingGameTop, _) => Some("gaming_game_top"),
+            (Self::GamingInset, _) => Some("gaming_inset"),
             (Self::Mix, None) => None,
         }
     }
@@ -68,10 +80,14 @@ impl EditStyle {
 
 /// The folder of the Clipkit home folder with a person's own presets, one JSON file each (and `openings.json` for their own openings).
 pub const PRESETS_FOLDER: &str = "style-presets";
-const BUILT_IN: [&str; 3] = [
+const BUILT_IN: [&str; 7] = [
     include_str!("presets/podcast_punch.json"),
     include_str!("presets/title_bar_podcast.json"),
     include_str!("presets/dark_one_word.json"),
+    include_str!("presets/gaming_seam.json"),
+    include_str!("presets/gaming_game_top.json"),
+    include_str!("presets/gaming_inset.json"),
+    include_str!("presets/gaming_nocam.json"),
 ];
 const OPENINGS: &str = include_str!("openings.json");
 /// A person's own openings, in the presets folder.
@@ -98,6 +114,9 @@ pub struct Captions {
     pub side: Option<Side>,
     #[serde(default)]
     pub offset: f64,
+    /// No captions at all.
+    #[serde(default)]
+    pub off: bool,
 }
 
 /// An opening by the name of one in `openings.json` (`"novxy"`), or written out.
@@ -365,6 +384,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
             position: preset.captions.position,
             side: preset.captions.side,
             offset: preset.captions.offset,
+            off: preset.captions.off,
         },
         title,
         opening,
@@ -567,8 +587,10 @@ pub fn assign(home: &Path, folder: &Path, manifest: &Manifest, clips: &mut [(Pat
         let Some(name) = style.preset_for(kind).filter(|_| clip.recipe.is_none() && !clip.edited()) else {
             continue;
         };
+        // A gaming clip's title is the pick's, with its emoji as a picture; a stream with no camera has no camera layout to put on.
+        let (name, custom) = if name.starts_with("gaming") { crate::gaming::style::for_clip(name, clip) } else { (name, Customise::default()) };
         let chosen = preset(home, name)?;
-        let recipe = recipe_of(&chosen, &known, &Customise::default())?;
+        let recipe = recipe_of(&chosen, &known, &custom)?;
         styled += usize::from(put_on(home, folder, manifest, file, clip, &chosen, recipe, &used)?);
         used.extend(clip.music.iter().flat_map(|music| music.used()));
     }
@@ -630,15 +652,23 @@ mod tests {
     }
 
     #[test]
-    fn the_three_presets_are_built_in_and_every_layout_look_opening_and_effect_in_them_exists() {
+    fn the_presets_are_built_in_and_every_layout_look_opening_and_effect_in_them_exists() {
         let home = Path::new("/no/such/home");
         let all = presets(home).unwrap();
-        assert_eq!(all.iter().map(|preset| preset.name.as_str()).collect::<Vec<_>>(), ["podcast_punch", "title_bar_podcast", "dark_one_word"]);
+        assert_eq!(
+            all.iter().map(|preset| preset.name.as_str()).collect::<Vec<_>>(),
+            ["podcast_punch", "title_bar_podcast", "dark_one_word", "gaming_seam", "gaming_game_top", "gaming_inset", "gaming_nocam"]
+        );
         let known = openings(home).unwrap();
         for preset in &all {
             preset.check(&known).unwrap();
             assert!(!preset.label.is_empty() && !preset.description.is_empty());
-            // Every preset says what music goes with it: a family at a level.
+            if preset.name.starts_with("gaming") {
+                // A gaming clip has the stream's own sound only: no captions, no music bed, a title bar for the whole clip.
+                assert!(preset.music.is_none() && preset.captions.off && matches!(preset.title, Some(Title::Bar { .. })));
+                continue;
+            }
+            // Every other preset says what music goes with it: a family at a level.
             let music = preset.music.as_ref().unwrap();
             assert!(music.family.is_some() && (-40.0..=6.0).contains(&music.level));
         }
@@ -662,7 +692,7 @@ mod tests {
         std::fs::write(folder.join("mine.json"), serde_json::to_string(&own).unwrap()).unwrap();
         std::fs::write(folder.join("openings.json"), json!({"quick": {"kind": "vertical_open", "seconds": 0.5}}).to_string()).unwrap();
         let all = presets(&home).unwrap();
-        assert_eq!(all.len(), 4);
+        assert_eq!(all.len(), 8);
         assert_eq!(preset(&home, "podcast_punch").unwrap().captions.words, Some(1));
         let known = openings(&home).unwrap();
         assert_eq!(known["quick"].seconds, 0.5);

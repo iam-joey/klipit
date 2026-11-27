@@ -308,7 +308,7 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
   // A style preset can say how many words are on screen and whether they move on with each word said.
   const wanted = clip.recipe?.captions;
   const caption: CaptionStyle = { ...style.caption, mode: wanted?.mode ?? style.caption.mode, words: wanted?.words ?? style.caption.words };
-  const groups = groupWords(captionWords(clip), caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
+  const groups = wanted?.off ? [] : groupWords(captionWords(clip), caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
 
   const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour) }));
   const items = [...stickerItems(clip, time, snap, options.stickers), ...captionItems(clip, caption, groups, snap, marks), ...titleItems(clip, style.title, parts, time.duration, snap, options.stickers)];

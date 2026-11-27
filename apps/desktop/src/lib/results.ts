@@ -94,7 +94,7 @@ export const SCORE_LABELS: [keyof NonNullable<Card["scores"]>, string][] = [
 
 export const scoreText = (shown: number) => shown.toFixed(1);
 
-const RECIPE_LABELS: Record<string, string> = { podcast_punch: "Podcast Punch", title_bar_podcast: "Title-Bar Podcast", dark_one_word: "Dark One-Word" };
+const RECIPE_LABELS: Record<string, string> = { podcast_punch: "Podcast Punch", title_bar_podcast: "Title-Bar Podcast", dark_one_word: "Dark One-Word", gaming_seam: "Gaming", gaming_game_top: "Gaming: game on top", gaming_inset: "Gaming: game with inset", gaming_nocam: "Gaming: no camera" };
 /** A style preset as a person reads it: "podcast_punch" is "Podcast Punch"; one the app does not know is its name with spaces. */
 export const recipeLabel = (name: string) => RECIPE_LABELS[name] ?? name.replace(/_/g, " ");
 

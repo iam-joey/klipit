@@ -48,8 +48,10 @@ const KEYWORDS_FROM: u32 = 4;
 /// The first method that looks for short and long clips as separate finds. Picks made by an earlier one have one length for all.
 const LENGTHS_FROM: u32 = 6;
 
-/// A clip that is not looking for short or long (a gaming video, or a range the person gave) is 20 to 60 seconds long.
+/// A clip that is not looking for short or long (a gaming video, or a range the person gave) is 20 to 60 seconds long; a gaming clip
+/// is 10 to 30, the lengths the winning reels have (see `gaming::shape`).
 const DEFAULT_LENGTH: (f64, f64) = (20.0, 60.0);
+const GAMING_LENGTH: (f64, f64) = (crate::gaming::shape::SHORTEST, crate::gaming::shape::LONGEST);
 /// About one clip for every five minutes of video, and never fewer than five.
 const SECONDS_PER_CLIP: f64 = 300.0;
 /// "All" asks for a clip for every minute of the video.
@@ -434,6 +436,7 @@ impl Options {
 
     fn settle(&self, duration: f64, content_type: &str) -> Result<Settled> {
         let ((shortest, longest), (from, to)) = self.check(duration)?;
+        let (shortest, longest) = if content_type == "gaming" && self.length.is_none() { GAMING_LENGTH } else { (shortest, longest) };
         let lengths: Vec<LengthKind> = if content_type == "podcast" && self.length.is_none() {
             LengthKind::ALL
                 .into_iter()
@@ -776,7 +779,10 @@ fn make(job: &run::Job, on_progress: &mut dyn FnMut(usize, usize)) -> Result<(Pa
                 .map(|moment: &Moment| (moment.start, moment.end))
                 .collect(),
             settled: job.settled.clone(),
-            prompt: settings::prompt(job.home, &job.settled.content_type)?,
+            prompt: settings::prompt(job.home, &job.settled.content_type)?
+                + &crate::gaming::context(job.folder, &job.settled.content_type)
+                    .map(|(signals, _)| crate::gaming::prompt::fingerprint(&signals))
+                    .unwrap_or_default(),
         },
         weights: settings::weights(job.home, &job.settled.content_type)?,
         lean: settings::lean(job.home, &job.settled.content_type)?,
@@ -925,6 +931,12 @@ mod tests {
         }
     }
 
+    /// The tests' stand-in video is told as gaming and has clips of 40 seconds: its range is the general one (20 to 60 seconds), not the
+    /// 10 to 30 a gaming video has by default.
+    fn old_range(options: &Options) -> Options {
+        Options { length: options.length.or(Some(DEFAULT_LENGTH)), ..options.clone() }
+    }
+
     /// Picks for a transcript of `minutes`, in `folder`, with `home` holding any settings files.
     fn picked(
         folder: &Path,
@@ -935,7 +947,7 @@ mod tests {
     ) -> Result<(Picks, usize)> {
         let meter = usage::Meter::default();
         let (info, transcript) = (info(minutes), talk(minutes));
-        let settled = options.settle(info.duration, "gaming")?;
+        let settled = old_range(options).settle(info.duration, "gaming")?;
         let job = run::Job {
             folder,
             home,
@@ -959,7 +971,7 @@ mod tests {
         );
         let (info, transcript, meter) = (info(40), talk(40), usage::Meter::default());
         let options = Options::default();
-        let settled = options.settle(info.duration, "gaming").unwrap();
+        let settled = old_range(&options).settle(info.duration, "gaming").unwrap();
         let model = Fake::default();
         let job = run::Job {
             folder: &folder,
@@ -1159,7 +1171,7 @@ mod tests {
     #[test]
     fn the_options_are_filled_in_and_checked() {
         let settled = Options::default().settle(7545.0, "gaming").unwrap();
-        // One clip for every five minutes, from 20 to 60 seconds, over the whole video.
+        // One clip for every five minutes, from 10 to 30 seconds (a gaming reel's length), over the whole video.
         assert_eq!(
             (
                 settled.count,
@@ -1168,7 +1180,7 @@ mod tests {
                 settled.from,
                 settled.to
             ),
-            (26, 20.0, 60.0, 0.0, 7545.0)
+            (26, 10.0, 30.0, 0.0, 7545.0)
         );
         assert_eq!(settled.categories.len(), 6);
         assert_eq!(
@@ -1252,7 +1264,7 @@ mod tests {
         let model = Fake::failing_on(2);
         let meter = usage::Meter::default();
         let (info, transcript) = (info(40), talk(40));
-        let settled = Options::default().settle(info.duration, "gaming").unwrap();
+        let settled = old_range(&Options::default()).settle(info.duration, "gaming").unwrap();
         let job = run::Job {
             folder: &folder,
             home: &home,
@@ -1386,7 +1398,7 @@ mod tests {
         let game = Options::default().settle(3600.0, "gaming").unwrap();
         assert_eq!(
             (game.lengths.is_empty(), game.shortest, game.longest),
-            (true, 20.0, 60.0)
+            (true, 10.0, 30.0)
         );
         assert_eq!(LengthKind::parse("Short").unwrap(), LengthKind::Short);
         assert_eq!(

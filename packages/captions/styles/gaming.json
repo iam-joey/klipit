@@ -1,0 +1,40 @@
+{
+  "name": "gaming",
+  "aliases": ["gaming_seam"],
+  "caption": {
+    "font": "League Gothic",
+    "size": 112,
+    "case": "upper",
+    "colour": "#ffffff",
+    "speakerColours": null,
+    "keyword": { "colour": "#ffe23d", "font": null, "size": null, "ownLine": false },
+    "outline": { "width": 9, "colour": "#000000" },
+    "shadow": { "dx": 3, "dy": 5, "blur": 10, "colour": "rgba(0,0,0,0.75)" },
+    "box": null,
+    "glow": null,
+    "lineGap": -6,
+    "words": 3,
+    "chars": 16,
+    "pause": 0.5,
+    "wrap": false,
+    "anchor": 0.5,
+    "pop": [[0, 0.86], [0.03, 1.04], [0.065, 1]],
+    "reveal": null
+  },
+  "title": {
+    "font": "Nunito Sans ExtraBold",
+    "size": 58,
+    "case": "none",
+    "colour": "#0b0b0f",
+    "highlight": null,
+    "outline": null,
+    "shadow": null,
+    "box": { "colour": "#ffffff", "padX": 34, "padY": 20, "radius": 38, "unified": true },
+    "glow": null,
+    "lineGap": 4,
+    "start": 0,
+    "until": 4,
+    "anchor": 0.5,
+    "pop": null
+  }
+}

@@ -1,0 +1,196 @@
+//! The `clipkit gaming ...` commands: the steps that find a stream's moments, one at a time, so that each can be looked at.
+
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+
+use anyhow::{anyhow, Result};
+
+use super::{analyse, look, regions, regions_for, SIGNALS_FILE};
+use crate::intake;
+use crate::layouts::settings::Settings;
+use crate::paths;
+use crate::speech::{self, sources};
+
+/// How many windows the stream's best moments come to by default: about one in every three minutes would be too many to read; the
+/// model is shown these and picks the clips from them.
+pub const DEFAULT_WINDOWS: usize = 120;
+/// The most the speech service is asked to listen to, in hours.
+pub const DEFAULT_HOURS: f64 = 2.5;
+
+/// Measures the sound and reads the chat replay, and says which windows they find.
+pub fn signals(input: &str, chat: Option<PathBuf>, count: usize) -> Result<()> {
+    let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
+    let chat = match chat {
+        Some(file) => Some(file),
+        None if manifest.info.kind == intake::Kind::Link => {
+            super::chat_for(&manifest.info.origin, &folder)?
+        }
+        None => None,
+    };
+    let started = std::time::Instant::now();
+    let signals = analyse(&folder, manifest.info.duration, chat.as_deref())?;
+    eprintln!(
+        "{} s of stream measured in {:.0} s; chat: {}",
+        signals.seconds,
+        started.elapsed().as_secs_f64(),
+        signals
+            .chat
+            .as_ref()
+            .map_or("none".to_string(), |chat| format!(
+                "{} messages",
+                chat.total
+            ))
+    );
+    show(&signals, count);
+    println!("{}", folder.join(SIGNALS_FILE).display());
+    Ok(())
+}
+
+fn show(signals: &super::Signals, count: usize) {
+    for window in signals.balanced(count, 0.0, signals.seconds as f64) {
+        println!("{}", super::describe(&window));
+    }
+}
+
+/// Lists the best windows by every signal measured so far.
+pub fn windows_of(input: &str, count: usize) -> Result<()> {
+    let (folder, _) = intake::fetch(input, &mut |_| {})?;
+    let signals =
+        super::saved(&folder).ok_or_else(|| anyhow!("run `clipkit gaming signals` first"))?;
+    show(&signals, count);
+    Ok(())
+}
+
+/// Writes down only the parts of the stream around the best windows.
+pub fn transcribe(
+    input: &str,
+    model: Option<String>,
+    language: Option<&str>,
+    count: usize,
+    hours: f64,
+) -> Result<()> {
+    let id = match model.as_deref() {
+        Some(id) => id.to_string(),
+        None => sources::default_source()?.to_string(),
+    };
+    let model = speech::open(&id)?;
+    let (folder, _) = intake::fetch(input, &mut |_| {})?;
+    let signals =
+        super::saved(&folder).ok_or_else(|| anyhow!("run `clipkit gaming signals` first"))?;
+    let (kept, regions_found) = regions_for(&signals, count, hours * 3600.0);
+    let seconds = regions::total_seconds(&regions_found);
+    eprintln!(
+        "{} windows, {} regions, {:.0} minutes of {:.0} to be written down ({:.0}% of the stream)",
+        kept.len(),
+        regions_found.len(),
+        seconds / 60.0,
+        signals.seconds as f64 / 60.0,
+        100.0 * seconds / signals.seconds as f64
+    );
+    let mut shown = None;
+    let transcript = regions::transcribe(
+        &folder,
+        model.as_ref(),
+        language,
+        &regions_found,
+        &mut |done| {
+            let percent = (done * 100.0) as u32 / 10 * 10;
+            if shown != Some(percent) {
+                eprintln!("Transcribing {percent}%");
+                shown = Some(percent);
+            }
+        },
+    )?;
+    eprintln!(
+        "{} words in {} sentences, language {}",
+        transcript.words.len(),
+        transcript.sentences.len(),
+        transcript.language
+    );
+    paths::write_atomic(
+        &folder.join("gaming-regions.json"),
+        &serde_json::to_string(&regions_found)?,
+    )?;
+    println!("{}", folder.join(speech::TRANSCRIPT_FILE).display());
+    Ok(())
+}
+
+/// Downloads the picture of the best windows and reads it: the camera, its movement and the game's cuts.
+pub fn look_at(input: &str, count: usize) -> Result<()> {
+    let (folder, _) = intake::fetch(input, &mut |_| {})?;
+    let mut signals =
+        super::saved(&folder).ok_or_else(|| anyhow!("run `clipkit gaming signals` first"))?;
+    let windows = signals.balanced(count, 0.0, signals.seconds as f64);
+    let settings = Settings::load(&paths::home())?;
+    let cancel = AtomicBool::new(false);
+    look(&folder, &mut signals, &windows, &settings, &cancel)?;
+    if let Some(found) = super::camera::saved(&folder) {
+        if found.none {
+            eprintln!(
+                "no camera found in this stream ({} of {} parts found one)",
+                found.votes, found.probes
+            );
+        } else {
+            let c = found.camera;
+            eprintln!(
+                "camera at x {:.0}%, y {:.0}%, {:.0}% wide, {:.0}% tall ({} of {} parts agree)",
+                100.0 * c.x,
+                100.0 * c.y,
+                100.0 * c.width,
+                100.0 * c.height,
+                found.votes,
+                found.probes
+            );
+        }
+    }
+    let after = signals.balanced(count.min(40), 0.0, signals.seconds as f64);
+    for window in &after {
+        println!("{}", super::describe(window));
+    }
+    Ok(())
+}
+
+/// For each clip made from the stream: where it is in the stream, how it was picked, and which signals fire in it (the sound, the chat,
+/// the picture, and the words' pace), as JSON on standard output, for a person to check the clips against.
+pub fn explain(input: &str) -> Result<()> {
+    use crate::clips;
+    use crate::layouts::run::clip_files;
+    let (folder, _) = intake::fetch(input, &mut |_| {})?;
+    let signals =
+        super::saved(&folder).ok_or_else(|| anyhow!("run `clipkit gaming signals` first"))?;
+    let transcript = speech::saved(&folder)?;
+    let strengths = signals.strengths();
+    let rates = super::shape::speech_rates(&transcript.words, signals.seconds);
+    let usual = super::shape::usual_rate(&rates);
+    let mut out = Vec::new();
+    for file in clip_files(&folder)? {
+        let clip = clips::load(&file)?;
+        let (start, end) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+        let (kinds, mut reasons) = signals.reasons(start as usize, end as usize + 1);
+        let payoff = super::shape::payoff(&strengths, start, end).map(|(at, _)| at);
+        let burst = rates[start as usize..(end as usize).min(rates.len())]
+            .iter()
+            .copied()
+            .fold(0.0f32, f32::max);
+        if usual > 0.0 && burst >= 2.0 * usual && burst >= 3.5 {
+            reasons.push(format!("speech-rate burst: {burst:.1} words a second ({:.1}x the stream's usual {usual:.1})", burst / usual));
+        }
+        let card = clip.scorecard.as_ref();
+        out.push(serde_json::json!({
+            "id": clip.id,
+            "start": start,
+            "end": end,
+            "seconds": clip.seconds(),
+            "payoff": payoff,
+            "title": clip.hook.lines.join(" "),
+            "category": card.and_then(|c| c.category).map(|c| c.name()),
+            "why": card.map(|c| c.reason.clone()),
+            "score": card.map(|c| c.total),
+            "layout": clip.parts.first().map(|p| p.layout.clone()),
+            "kinds": kinds,
+            "signals": reasons,
+        }));
+    }
+    println!("{}", serde_json::to_string_pretty(&out)?);
+    Ok(())
+}

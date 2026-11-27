@@ -1,0 +1,13 @@
+{
+  "name": "gaming_seam",
+  "label": "Gaming: camera on top",
+  "description": "A streamer's clip the way the winning reels are made: the camera on top (37% of the frame), the game below, a white rounded title box on the seam between them for the whole clip. No captions (the game's own subtitles stay readable), no music bed, no sound effects: the stream's own sound only.",
+  "layout": "facecam_above_gameplay",
+  "captions": { "style": "gaming", "off": true },
+  "title": { "mode": "bar" },
+  "look": null,
+  "opening": null,
+  "ending": {},
+  "effects": [],
+  "music": null
+}

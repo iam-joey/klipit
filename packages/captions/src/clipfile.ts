@@ -54,6 +54,8 @@ export interface RecipeCaptions {
   position?: 'middle' | 'top' | 'bottom' | 'beside';
   side?: 'left' | 'right';
   offset?: number;
+  /** No captions at all (a gaming clip keeps the game's own subtitles readable). */
+  off?: boolean;
 }
 
 /** The title of the clip: left as the caption style has it, off, or a bar on screen for the whole clip. */

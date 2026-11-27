@@ -289,6 +289,11 @@ enum Commands {
         #[arg(long)]
         to: Option<String>,
     },
+    /// Gaming and streamer clips: find a stream's moments from its sound, its chat and its picture, one step at a time.
+    Gaming {
+        #[command(subcommand)]
+        action: GamingAction,
+    },
     /// Make the finished vertical video of each clip (1080 x 1920, or 720p or 4K with --size), best first, leaving alone any that have not changed (after captions).
     Export {
         /// A video link, or the path of a video file, with its clips already planned and their captions drawn.
@@ -412,6 +417,51 @@ enum Commands {
         /// Seconds to wait for a reply.
         #[arg(long, default_value_t = 600)]
         timeout: u64,
+    },
+}
+
+#[derive(Subcommand)]
+enum GamingAction {
+    /// Measure the stream's sound (shouts, laughs, silences broken) and read its chat replay (a YouTube live's), and list the best windows.
+    Signals {
+        /// A video link, or the path of a video file.
+        input: String,
+        /// The chat replay file (yt-dlp's live_chat json); fetched from a YouTube link when not given.
+        #[arg(long)]
+        chat: Option<PathBuf>,
+        /// How many windows to list.
+        #[arg(long, default_value_t = 30)]
+        windows: usize,
+    },
+    /// List the best windows by what has been measured so far.
+    Windows {
+        input: String,
+        #[arg(long, default_value_t = 30)]
+        windows: usize,
+    },
+    /// Write down only the parts of the stream around the best windows (the speech service is paid by the minute).
+    Transcribe {
+        input: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        language: Option<String>,
+        /// How many windows to write down the setup of.
+        #[arg(long, default_value_t = clipkit_engine::gaming::cli::DEFAULT_WINDOWS)]
+        windows: usize,
+        /// The most hours of sound the speech service is sent.
+        #[arg(long, default_value_t = clipkit_engine::gaming::cli::DEFAULT_HOURS)]
+        hours: f64,
+    },
+    /// For each clip made from the stream: where it is, why it was picked and which signals fire in it, as JSON.
+    Explain {
+        input: String,
+    },
+    /// Download the picture of the best windows and read it: where the streamer's camera is, how it moves, how the game cuts.
+    Look {
+        input: String,
+        #[arg(long, default_value_t = 80)]
+        windows: usize,
     },
 }
 
@@ -649,6 +699,15 @@ fn run(command: Commands) -> Result<()> {
             language,
             quick,
         } => transcribe(&input, model, language.as_deref(), quick),
+        Commands::Gaming { action } => match action {
+            GamingAction::Signals { input, chat, windows } => clipkit_engine::gaming::cli::signals(&input, chat, windows),
+            GamingAction::Windows { input, windows } => clipkit_engine::gaming::cli::windows_of(&input, windows),
+            GamingAction::Transcribe { input, model, language, windows, hours } => {
+                clipkit_engine::gaming::cli::transcribe(&input, model, language.as_deref(), windows, hours)
+            }
+            GamingAction::Explain { input } => clipkit_engine::gaming::cli::explain(&input),
+            GamingAction::Look { input, windows } => clipkit_engine::gaming::cli::look_at(&input, windows),
+        },
         Commands::Moments {
             input,
             content_type,

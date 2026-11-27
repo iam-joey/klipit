@@ -194,3 +194,64 @@ test('a style drawn small for the quick look is the same pictures at half size, 
     assert.deepEqual([picture.width, picture.height], [540, 960], file);
   }
 });
+
+// ---- gaming: the white title box on the seam, for the whole clip, and no captions ----
+
+const seamClip = () =>
+  changed(withRecipe({ name: 'gaming_seam', captions: { off: true }, title: { mode: 'bar', text: 'Speed got EXCITED after finding out GTA 6 put him in the game' } }, 'gaming'), (copy) => {
+    const settings = copy.layout_settings.speaker_focus!;
+    // The seam is at 710: the title zone is centred on it.
+    settings.safe_zones = { title: { x: 60, y: 580, width: 960, height: 260 }, captions: { x: 60, y: 1734, width: 960, height: 160 } };
+  });
+
+test('gaming: no captions at all, and the title is on screen from the first frame to the last', () => {
+  const clip = seamClip();
+  const scene = createScene(clip, styles);
+  assert.equal(scene.shown.filter((shown) => shown.kind === 'caption').length, 0);
+  // One piece for each part of the clip (a layout change starts a new one), end to end from the first frame to the last.
+  const titles = scene.shown.filter((shown) => shown.kind === 'title').sort((a, b) => a.start - b.start);
+  assert.ok(titles.length >= 1);
+  assert.equal(titles[0]!.start, 0);
+  assert.ok(Math.abs(titles[titles.length - 1]!.end - scene.duration) < 1e-6, `${titles[titles.length - 1]!.end} of ${scene.duration}`);
+  for (const [index, title] of titles.entries()) if (titles[index + 1]) assert.ok(Math.abs(title.end - titles[index + 1]!.start) < 1e-6, 'no gap between the pieces');
+  // Without the flag the same clip has its captions.
+  const withCaptions = changed(clip, (copy) => {
+    copy.recipe!.captions = {};
+  });
+  assert.ok(createScene(withCaptions, styles).shown.some((shown) => shown.kind === 'caption'));
+});
+
+test('gaming: one white rounded box round all the lines of the title, black text, centred on the seam', () => {
+  const clip = seamClip();
+  const scene = createScene(clip, styles);
+  const { ctx } = canvas();
+  scene.draw(ctx, 1);
+  const box = inkBox(ctx)!;
+  // Centred on the seam (y 710) and inside the zone; a box wider than the text's lines is one box, not one for each line.
+  assert.ok(Math.abs((box.y0 + box.y1) / 2 - 710) < 8, `${box.y0}-${box.y1}`);
+  assert.ok(box.y0 >= 580 && box.y1 <= 840);
+  assert.ok(box.x0 >= 60 && box.x1 <= 1020);
+  const { data } = ctx.getImageData(0, 0, 1080, 1920);
+  const at = (x: number, y: number) => [...data.slice((y * 1080 + x) * 4, (y * 1080 + x) * 4 + 4)];
+  // The corner is rounded (transparent) and the inside is white, all down the height of the box: no gap between lines.
+  assert.equal(at(box.x0, box.y0)[3], 0, 'the corner is rounded off');
+  const middle = Math.round((box.x0 + box.x1) / 2);
+  const whites = Array.from({ length: box.y1 - box.y0 - 80 }, (_, i) => at(box.x0 + 12, box.y0 + 40 + i));
+  assert.ok(whites.every((pixel) => pixel[0] === 255 && pixel[1] === 255 && pixel[2] === 255 && pixel[3] === 255), 'one white box with no gap between lines');
+  // The text is dark: some pixel in the middle row of the box is nearly black.
+  let dark = 0;
+  for (let x = box.x0; x < box.x1; x++) if (at(x, Math.round((box.y0 + box.y1) / 2))[0]! < 60) dark++;
+  assert.ok(dark > 10, `${dark} dark pixels in the middle of the box (x ${middle})`);
+});
+
+test('gaming: the title has two or three lines for a title of about eight words, and an emoji sticker stays in the box', async () => {
+  const clip = changed(seamClip(), (copy) => {
+    copy.recipe!.title = { mode: 'bar', text: 'Speed shocked after seeing the ending', emoji: 'crying' };
+  });
+  const scene = createScene(clip, styles, { stickers: await loadStickers(['crying']) });
+  const { ctx } = canvas();
+  scene.draw(ctx, 0.5);
+  const box = inkBox(ctx)!;
+  assert.ok(box.y1 - box.y0 < 260 && box.y1 - box.y0 > 60, `height ${box.y1 - box.y0}`);
+  assert.ok(box.x1 - box.x0 <= 960);
+});

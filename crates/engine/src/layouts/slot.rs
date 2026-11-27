@@ -221,10 +221,11 @@ pub trait Layout: Sync {
 }
 
 /// Every layout the engine has.
-pub fn all() -> [&'static dyn Layout; 6] {
+pub fn all() -> [&'static dyn Layout; 8] {
     use super::kinds::{
         band_on_black::BandOnBlack, facecam_above_gameplay::FacecamAboveGameplay,
         full_frame_on_blur::FullFrameOnBlur, full_frame_on_dark::FullFrameOnDark,
+        game_with_inset::GameWithInset, gameplay_above_facecam::GameplayAboveFacecam,
         speaker_focus::SpeakerFocus, two_up::TwoUp,
     };
     [
@@ -234,6 +235,8 @@ pub fn all() -> [&'static dyn Layout; 6] {
         &FullFrameOnBlur,
         &FullFrameOnDark,
         &TwoUp,
+        &GameplayAboveFacecam,
+        &GameWithInset,
     ]
 }
 
@@ -347,7 +350,9 @@ mod tests {
                 "facecam_above_gameplay",
                 "full_frame_on_blur",
                 "full_frame_on_dark",
-                "two_up"
+                "two_up",
+                "gameplay_above_facecam",
+                "game_with_inset"
             ]
         );
         assert!(find(FALLBACK).is_some() && find("nothing").is_none());

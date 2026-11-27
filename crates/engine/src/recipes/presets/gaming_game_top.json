@@ -1,0 +1,13 @@
+{
+  "name": "gaming_game_top",
+  "label": "Gaming: game on top",
+  "description": "The game on top and the streamer's camera under it, with the white rounded title box on the seam between them for the whole clip. No captions (the game's own subtitles stay readable), no music bed, no sound effects: the stream's own sound only.",
+  "layout": "gameplay_above_facecam",
+  "captions": { "style": "gaming", "off": true },
+  "title": { "mode": "bar" },
+  "look": null,
+  "opening": null,
+  "ending": {},
+  "effects": [],
+  "music": null
+}

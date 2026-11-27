@@ -376,13 +376,15 @@ pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &Cl
     }];
     let mut faces = Faces::new(settings.scan.face_finder);
     let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
+    // A layout that shows the camera is given the one the clip was planned with.
+    let camera = CAMERA_LAYOUTS.contains(&layout).then(|| camera_of(clip)).flatten();
     Ok(plan::plan(
         &picked,
         &Inputs {
             scan: &scan,
             settings: &settings,
             content_type: "podcast",
-            camera: None,
+            camera,
             layout: Some(layout),
             wants_camera: false,
             voices: &speakers::read(folder),
@@ -400,11 +402,14 @@ pub fn window(clip: &ClipFile) -> (f64, f64) {
     (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end)
 }
 
+/// The layouts that show the streamer's camera and the game together.
+pub const CAMERA_LAYOUTS: [&str; 3] = [FACECAM_LAYOUT, "gameplay_above_facecam", "game_with_inset"];
+
 fn wants_camera(options: &Options) -> bool {
     options
         .layout
         .map_or(options.content_type == "gaming", |name| {
-            name == FACECAM_LAYOUT
+            CAMERA_LAYOUTS.contains(&name)
         })
 }
 
@@ -424,6 +429,16 @@ fn camera_for(
             confirmed: true,
         }));
     }
+    // A stream's camera stays where it is: when the whole stream was looked at, its answer is the clip's (a stream with no camera
+    // has none), and the clip's own look is not asked.
+    if let Some(stream) = crate::gaming::camera::saved(folder) {
+        let (width, height) = (f64::from(clip.video.width), f64::from(clip.video.height));
+        return Ok((!stream.none).then(|| CameraBox {
+            rect: Area::new(stream.camera.x * width, stream.camera.y * height, stream.camera.width * width, stream.camera.height * height)
+                .to_rect(width, height),
+            confirmed: false,
+        }));
+    }
     let found = facecam::find_in_clip(
         folder,
         manifest,
@@ -440,6 +455,13 @@ fn camera_for(
             .to_rect(f64::from(clip.video.width), f64::from(clip.video.height)),
         confirmed: false,
     }))
+}
+
+/// The camera the clip was planned with, confirmed or found, as it is in the clip file.
+fn camera_of(clip: &ClipFile) -> Option<CameraBox> {
+    let settings = clip.layout_settings.get(FACECAM_LAYOUT)?;
+    let rect: Rect = serde_json::from_value(settings.get("facecam")?.clone()).ok()?;
+    Some(CameraBox { rect, confirmed: settings.get("confirmed").and_then(|c| c.as_bool()).unwrap_or(false) })
 }
 
 /// The camera a person has said is right, in the clip file.

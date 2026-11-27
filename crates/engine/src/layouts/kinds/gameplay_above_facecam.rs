@@ -1,0 +1,171 @@
+//! Gameplay above facecam: the game on top, the streamer below it (10% of the gaming reels in the study, and they did well).
+//!
+//! The game takes the top of the frame, the camera sits under it at the frame's width, at most 29% of the frame's height (a band of the
+//! camera that keeps the face when it is taller), and ends where the app's own buttons begin. The title is a white box on the seam between
+//! the two. The game is cut from the part of the picture that leaves the camera out, so that the streamer is never shown twice.
+
+use std::collections::BTreeMap;
+
+use super::super::settings::Layouts;
+use super::super::slot::{Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::facecam_above_gameplay::{game_outside, seam_title, trimmed};
+
+pub struct GameplayAboveFacecam;
+
+/// The camera is never shown taller than this (29% of the frame's height).
+const FACE_TALLEST: f64 = 560.0;
+/// Where the camera ends: 89% of the frame's height, above the app's own buttons.
+const BOTTOM: f64 = 1710.0;
+/// The game is given at least this much of the frame's height.
+const LEAST_GAME_HEIGHT: f64 = 600.0;
+
+impl Layout for GameplayAboveFacecam {
+    fn name(&self) -> &'static str {
+        "gameplay_above_facecam"
+    }
+
+    fn fit(&self, view: &View) -> Result<Fit, Reason> {
+        let camera: Camera = view.camera.ok_or(Reason::NoCamera)?;
+        let border = camera.border;
+        if border.width < 2.0 || border.height < 2.0 {
+            return Err(Reason::TooSmall);
+        }
+        let face_height = (CANVAS_WIDTH * border.height / border.width)
+            .min(FACE_TALLEST)
+            .round();
+        let face_crop = trimmed(&camera, face_height * border.width / CANVAS_WIDTH);
+        let face_panel = Area::new(0.0, BOTTOM - face_height, CANVAS_WIDTH, face_height);
+        let game_panel = Area::new(0.0, 0.0, CANVAS_WIDTH, face_panel.y);
+        if game_panel.height < LEAST_GAME_HEIGHT {
+            return Err(Reason::NoRoom);
+        }
+        let game_crop = game_outside(
+            &border,
+            view.width,
+            view.height,
+            game_panel.width / game_panel.height,
+        );
+        let enlargement = (CANVAS_WIDTH / face_crop.width).max(CANVAS_WIDTH / game_crop.width);
+        let most = view.settings.facecam_above_gameplay.max_enlargement;
+        if enlargement > most {
+            return Err(Reason::TooBig {
+                needed: enlargement,
+                most,
+            });
+        }
+        let clear = camera
+            .face
+            .map(|face| face.mapped(&face_crop, &face_panel))
+            .into_iter()
+            .collect();
+        Ok(Fit {
+            crops: BTreeMap::from([("face", face_crop), ("game", game_crop)]),
+            placement: BTreeMap::from([("face", face_panel), ("game", game_panel)]),
+            enlargement,
+            clear,
+            zoom: 1.0,
+        })
+    }
+
+    fn zones(&self, fits: &[&Fit], settings: &Layouts) -> Option<Zones> {
+        let fit = fits.first()?;
+        let face = fit.placement["face"];
+        let zones = &settings.zones;
+        Some(Zones {
+            // On the seam, the camera's top edge, where the game ends.
+            title: seam_title(&fit.placement["game"], zones),
+            captions: Area::new(
+                f64::from(zones.side),
+                face.bottom() + f64::from(zones.gap),
+                CANVAS_WIDTH - 2.0 * f64::from(zones.side),
+                f64::from(settings.facecam_above_gameplay.captions_height),
+            ),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::settings::Settings;
+    use super::*;
+
+    fn settings() -> Layouts {
+        Settings::load(&std::env::temp_dir().join("clipkit-test-no-settings-here"))
+            .unwrap()
+            .layouts
+    }
+
+    fn view(settings: &Layouts, camera: Option<Camera>) -> View<'_> {
+        View {
+            width: 1920.0,
+            height: 1080.0,
+            focus: None,
+            partner: None,
+            camera,
+            allow_zoom: false,
+            settings,
+        }
+    }
+
+    fn camera(border: Area) -> Camera {
+        Camera {
+            border,
+            face: Some(Area::new(
+                border.x + border.width * 0.35,
+                border.y + border.height * 0.15,
+                border.width * 0.3,
+                border.height * 0.45,
+            )),
+        }
+    }
+
+    #[test]
+    fn the_game_is_on_top_and_the_camera_under_it_ending_at_1710_and_the_game_never_has_the_camera_in_it(
+    ) {
+        let settings = settings();
+        let fit = GameplayAboveFacecam
+            .fit(&view(
+                &settings,
+                Some(camera(Area::new(0.0, 700.0, 480.0, 270.0))),
+            ))
+            .unwrap();
+        assert_eq!(
+            fit.placement["face"],
+            Area::new(0.0, 1710.0 - 560.0, 1080.0, 560.0)
+        );
+        assert_eq!(fit.placement["game"], Area::new(0.0, 0.0, 1080.0, 1150.0));
+        // The camera is in the corner: the game is cut from beside it.
+        let game = fit.crops["game"];
+        assert!(game.x >= 480.0 || game.bottom() <= 700.0, "{game:?}");
+        // The camera's own band keeps the face.
+        assert_eq!(
+            fit.crops["face"].holds(&camera(Area::new(0.0, 700.0, 480.0, 270.0)).face.unwrap()),
+            1.0
+        );
+    }
+
+    #[test]
+    fn the_title_sits_on_the_seam_between_the_game_and_the_camera() {
+        let settings = settings();
+        let fit = GameplayAboveFacecam
+            .fit(&view(
+                &settings,
+                Some(camera(Area::new(0.0, 700.0, 480.0, 270.0))),
+            ))
+            .unwrap();
+        let zones = GameplayAboveFacecam.zones(&[&fit], &settings).unwrap();
+        let seam = fit.placement["game"].bottom();
+        assert!((zones.title.y + zones.title.height / 2.0 - seam).abs() < 1.0);
+    }
+
+    #[test]
+    fn no_camera_is_refused() {
+        let settings = settings();
+        assert_eq!(
+            GameplayAboveFacecam
+                .fit(&view(&settings, None))
+                .unwrap_err(),
+            Reason::NoCamera
+        );
+    }
+}

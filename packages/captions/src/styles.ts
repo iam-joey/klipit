@@ -5,7 +5,8 @@ import { Problem } from './problem.ts';
 
 export interface Outline { width: number; colour: string }
 export interface Shadow { dx: number; dy: number; blur: number; colour: string }
-export interface Box { colour: string; padX: number; padY: number; radius: number }
+/** `unified`: one box round all the lines (a title card), not one box for each line. */
+export interface Box { colour: string; padX: number; padY: number; radius: number; unified?: boolean }
 /** `blur` is the spread of the halo in pixels; `words` says which words glow. */
 export interface Glow { blur: number; words: 'all' | 'keyword' }
 /** Scale steps of the pop: `[seconds after the text appears, scale]`. */
@@ -130,7 +131,7 @@ const text = {
   colour,
   outline: orNull(shape({ width: num(0), colour })),
   shadow: orNull(shape({ dx: num(), dy: num(), blur: num(0), colour })),
-  box: orNull(shape({ colour, padX: num(0), padY: num(0), radius: num(0) })),
+  box: orNull(shape({ colour, padX: num(0), padY: num(0), radius: num(0) }, { unified: bool })),
   glow: orNull(shape({ blur: num(0), words: oneOf('all', 'keyword') })),
   lineGap: num(),
   anchor: num(0, 1),

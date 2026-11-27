@@ -31,6 +31,8 @@ pub const HEIGHT: u32 = 1920;
 /// Layouts the planner can draw.
 const SPEAKER_FOCUS: &str = "speaker_focus";
 const FACECAM_ABOVE_GAMEPLAY: &str = "facecam_above_gameplay";
+const GAMEPLAY_ABOVE_FACECAM: &str = "gameplay_above_facecam";
+const GAME_WITH_INSET: &str = "game_with_inset";
 const FULL_FRAME_ON_BLUR: &str = "full_frame_on_blur";
 const BAND_ON_BLACK: &str = "band_on_black";
 const FULL_FRAME_ON_DARK: &str = "full_frame_on_dark";
@@ -422,28 +424,47 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
                 place_filter(placement(clip, layout, "picture", size)?, resize, size)
             ));
         }
-        FACECAM_ABOVE_GAMEPLAY => {
+        FACECAM_ABOVE_GAMEPLAY | GAMEPLAY_ABOVE_FACECAM | GAME_WITH_INSET => {
             let (face, game) = (crop_of(part, clip, "face")?, crop_of(part, clip, "game")?);
             let (face_at, game_at) = (
                 placement(clip, layout, "face", size)?,
                 placement(clip, layout, "game", size)?,
             );
             graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
-            graph.push(format!(
-                "[a{n}]{},{}[f{n}]",
-                crop_filter(pixels(face, scale, picture)),
-                place_filter(face_at, resize, size)
-            ));
-            graph.push(format!(
-                "[b{n}]{},scale={}:{}:flags={resize}[g{n}]",
-                crop_filter(pixels(game, scale, picture)),
-                game_at.2,
-                game_at.3
-            ));
-            graph.push(format!(
-                "[f{n}][g{n}]overlay={}:{},setsar=1[s{n}]",
-                game_at.0, game_at.1
-            ));
+            if layout == GAME_WITH_INSET {
+                // The game is placed on the canvas and the camera's small window goes over it.
+                graph.push(format!(
+                    "[b{n}]{},{}[g{n}]",
+                    crop_filter(pixels(game, scale, picture)),
+                    place_filter(game_at, resize, size)
+                ));
+                graph.push(format!(
+                    "[a{n}]{},scale={}:{}:flags={resize}[f{n}]",
+                    crop_filter(pixels(face, scale, picture)),
+                    face_at.2,
+                    face_at.3
+                ));
+                graph.push(format!(
+                    "[g{n}][f{n}]overlay={}:{},setsar=1[s{n}]",
+                    face_at.0, face_at.1
+                ));
+            } else {
+                graph.push(format!(
+                    "[a{n}]{},{}[f{n}]",
+                    crop_filter(pixels(face, scale, picture)),
+                    place_filter(face_at, resize, size)
+                ));
+                graph.push(format!(
+                    "[b{n}]{},scale={}:{}:flags={resize}[g{n}]",
+                    crop_filter(pixels(game, scale, picture)),
+                    game_at.2,
+                    game_at.3
+                ));
+                graph.push(format!(
+                    "[f{n}][g{n}]overlay={}:{},setsar=1[s{n}]",
+                    game_at.0, game_at.1
+                ));
+            }
         }
         // Two people, one band above the other on black: the top band is placed on the canvas, the bottom one over it.
         TWO_UP => {

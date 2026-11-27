@@ -140,10 +140,17 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
         rank_together(job, &basis, &mut answers, &mut drafts)?;
     }
     checks::lean(&mut drafts, job.scores, sentences, &basis.lean);
-    let (picks, chosen) = checks::best_first(
+    let (mut picks, mut chosen) = checks::best_first(
         checks::rank(drafts, sentences, &basis.weights),
         &job.settled,
     );
+    // A gaming clip's payoff, tail and length are set from the signals once it is picked.
+    if let Some((signals, _)) = crate::gaming::context(job.folder, &job.settled.content_type) {
+        crate::gaming::shape::apply(&mut picks, job.transcript, &signals, job.info.duration);
+        // The same reaction picked twice (its two ends differ by a sentence) is one clip.
+        crate::gaming::shape::without_repeats(&mut picks);
+        chosen = job.settled.count.min(picks.len());
+    }
     Ok(Picks {
         windows: plan.len(),
         picks,
@@ -269,6 +276,11 @@ fn ask_window(
         window,
         wanted,
     );
+    // A gaming stream's prompt is shown what the sound, the chat and the picture found, beside the words.
+    let prompt = match crate::gaming::context(job.folder, &job.settled.content_type) {
+        Some((signals, windows)) => crate::gaming::prompt::decorate(&prompt, &signals, job.transcript, &windows),
+        None => prompt,
+    };
     let options = AskOptions {
         system: Some(system.to_string()),
         ..AskOptions::default()
@@ -339,9 +351,14 @@ fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<R
         system: Some(system.to_string()),
         ..AskOptions::default()
     };
+    let mut prompt = prompts::ranking_prompt(job.transcript, drafts, job.settled.instruction.as_deref());
+    if let Some((signals, _)) = crate::gaming::context(job.folder, &job.settled.content_type) {
+        let spans: Vec<(usize, usize)> = drafts.iter().map(|draft| (draft.first, draft.last)).collect();
+        prompt.push_str(&crate::gaming::prompt::ranking_note(&signals, job.transcript, &spans));
+    }
     let reply = model::ask_json(
         &job.meter.step(job.provider, "ranking"),
-        &prompts::ranking_prompt(job.transcript, drafts, job.settled.instruction.as_deref()),
+        &prompt,
         &prompts::ranking_schema(job.settled.instruction.is_some()),
         &options,
     )?;

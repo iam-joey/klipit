@@ -22,7 +22,7 @@ use super::kinds::full_frame_on_blur::FullFrameOnBlur;
 use super::scan::{Face, Scan};
 use super::settings::Settings;
 use super::slot::{
-    self, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH, FALLBACK,
+    self, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH,
 };
 use super::tracks::{self, Person, Point};
 use crate::clips::{ClipFile, Part, Rect, Zoom};
@@ -203,7 +203,8 @@ fn preferred(clip: &ClipFile, inputs: &Inputs, time: f64, has_camera: bool) -> S
     }
     let name = match inputs.content_type {
         "gaming" if has_camera => FACECAM_LAYOUT,
-        "gaming" => FALLBACK,
+        // No camera in the stream: the whole game on a dark canvas with the title above it (nothing is blurred, nothing is covered).
+        "gaming" => "full_frame_on_dark",
         _ => "speaker_focus",
     };
     name.to_string()
@@ -1213,7 +1214,7 @@ mod tests {
             json!(388)
         );
         let without = plan(&clip(), &inputs(&scan, &settings, "gaming"));
-        assert_eq!(without.parts[0].layout, "full_frame_on_blur");
+        assert_eq!(without.parts[0].layout, "full_frame_on_dark", "no camera: the whole game on a dark canvas, nothing blurred");
         assert_eq!(without.report.asks.len(), 1);
         assert_eq!(without.report.asks[0].code, Code::NoFacecam);
         assert!(without.report.asks[0].message.contains(&clip().id));

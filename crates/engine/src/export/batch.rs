@@ -509,8 +509,13 @@ fn cover_file(run: &Run, video: &Path, was: Option<&Path>, clip: &ClipFile) {
     if let Some(old) = was.filter(|old| *old != video) {
         let _ = std::fs::remove_file(cover::file_path(old));
     }
-    let made = cover::ensure(run.home, run.folder, run.manifest, clip)
-        .and_then(|file| Ok(std::fs::copy(file, cover::file_path(video))?));
+    // A gaming clip's cover is a frame of the finished reel (the camera, the game and the title box as they are), not the source picture
+    // with the hook over a face.
+    let made = if crate::gaming::cover::is_gaming(clip) {
+        crate::gaming::cover::from_reel(video, clip, &cover::file_path(video))
+    } else {
+        cover::ensure(run.home, run.folder, run.manifest, clip).and_then(|file| Ok(std::fs::copy(file, cover::file_path(video)).map(|_| ())?))
+    };
     if let Err(error) = made {
         tracing::warn!(clip = clip.id, "the cover was not made: {error:#}");
     }

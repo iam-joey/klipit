@@ -136,7 +136,8 @@ export function layout(ctx: Canvas2D, paragraphs: Run[][], look: Look, maxWidth:
     }
   }
   const width = Math.max(...lines.map((line) => line.width)) + 2 * padX;
-  const height = lines.reduce((sum, line) => sum + line.ascent + line.descent + 2 * padY, 0) + look.lineGap * (lines.length - 1);
+  // One box round all the lines has its padding once, at the top and the bottom; a box for each line has it on every line.
+  const height = lines.reduce((sum, line) => sum + line.ascent + line.descent + (look.box?.unified ? 0 : 2 * padY), 0) + look.lineGap * (lines.length - 1) + (look.box?.unified ? 2 * padY : 0);
   return { lines, width, height, reach: reachOf(look) };
 }
 
@@ -168,16 +169,23 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
   ctx.textBaseline = 'alphabetic';
 
   const baselines: number[] = [];
-  let top = 0;
+  const unified = look.box?.unified === true;
+  if (look.box && unified) {
+    ctx.fillStyle = look.box.colour;
+    ctx.beginPath();
+    ctx.roundRect(0, 0, laid.width, laid.height, look.box.radius);
+    ctx.fill();
+  }
+  let top = unified ? padY : 0;
   for (const line of laid.lines) {
-    baselines.push(top + padY + line.ascent);
-    if (look.box) {
+    baselines.push(top + (unified ? 0 : padY) + line.ascent);
+    if (look.box && !unified) {
       ctx.fillStyle = look.box.colour;
       ctx.beginPath();
       ctx.roundRect((laid.width - line.width) / 2 - padX, top, line.width + 2 * padX, line.ascent + line.descent + 2 * padY, look.box.radius);
       ctx.fill();
     }
-    top += line.ascent + line.descent + 2 * padY + look.lineGap;
+    top += line.ascent + line.descent + (unified ? 0 : 2 * padY) + look.lineGap;
   }
 
   const eachWord = (paint: (placed: Placed, x: number, y: number, alpha: number) => void) => {

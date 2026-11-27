@@ -25,6 +25,7 @@ use crate::paths;
 use crate::picks;
 use crate::post;
 use crate::problem::{Code, Problem};
+use crate::gaming;
 use crate::recipes::{self, EditStyle};
 use crate::sounds;
 use crate::speech::{self, sources};
@@ -316,6 +317,16 @@ fn run_phases(
         ),
     });
     cancel.check()?;
+
+    // A gaming stream's moments are looked for in its sound and its chat as well as in its words (see `gaming`): measured now, so that the
+    // picks have them. Not being able to is no reason to stop; the picks are then made from the words alone.
+    if options.content_type == Some("gaming") {
+        on_event(Event::Working("Listening for the shouts, laughs and chat bursts of the stream".into()));
+        let chat = if manifest.info.kind == intake::Kind::Link { gaming::chat_for(&manifest.info.origin, &folder).unwrap_or(None) } else { None };
+        if let Err(error) = gaming::analyse(&folder, manifest.info.duration, chat.as_deref()) {
+            tracing::warn!("the stream's sound and chat could not be measured: {error:#}");
+        }
+    }
 
     // 2. transcript
     on_event(Event::Starting { number: 2 });
@@ -616,7 +627,14 @@ fn run_phases(
         on_event(Event::Working(
             "Giving each clip the style that goes with its length".into(),
         ));
-        recipes::assign(&home, &folder, &manifest, &mut loaded, options.edit_style)?
+        recipes::assign(
+            &home,
+            &folder,
+            &manifest,
+            &mut loaded,
+            // A gaming video has its own styles; the podcast ones are made for length.
+            if content_type == "gaming" && options.edit_style == EditStyle::Mix { EditStyle::Gaming } else { options.edit_style },
+        )?
     } else {
         0
     };

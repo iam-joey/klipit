@@ -1,9 +1,11 @@
 //! Facecam above gameplay: the streamer on top, the game below.
 //!
 //! The camera is shown at the frame's width, as tall as it naturally is up to a
-//! limit, and trimmed to that height when taller, keeping the face in. The game
-//! gets the rest, taken from a part of the picture that leaves the camera out,
-//! so that the streamer is never shown twice.
+//! limit (37% of the frame's height, which is what the winning reels have), and trimmed to that
+//! height when taller, keeping the face in. The game gets the rest down to where the app's own
+//! buttons begin, taken from a part of the picture that leaves the camera out, so that the
+//! streamer is never shown twice. The title is a white box on the seam between the two, for the
+//! whole clip; the captions (off for gaming unless asked for) go on the empty canvas below the game.
 
 use std::collections::BTreeMap;
 
@@ -14,8 +16,6 @@ pub struct FacecamAboveGameplay;
 
 /// The game is given at least this much of the frame's height.
 const LEAST_GAME_HEIGHT: f64 = 400.0;
-/// The title zone is at least this tall.
-const LEAST_TITLE_HEIGHT: f64 = 100.0;
 
 impl Layout for FacecamAboveGameplay {
     fn name(&self) -> &'static str {
@@ -73,41 +73,34 @@ impl Layout for FacecamAboveGameplay {
     fn zones(&self, fits: &[&Fit], settings: &Layouts) -> Option<Zones> {
         let (rules, zones) = (&settings.facecam_above_gameplay, &settings.zones);
         let fit = fits.first()?;
-        let (face, game) = (fit.placement["face"], fit.placement["game"]);
+        let game = fit.placement["game"];
         let (side, wide, gap) = (
             f64::from(zones.side),
             CANVAS_WIDTH - 2.0 * f64::from(zones.side),
             f64::from(zones.gap),
         );
-        let title_height = face.y - gap - f64::from(zones.top);
-        if title_height < LEAST_TITLE_HEIGHT {
-            return None;
-        }
-        let title = Area::new(
-            side,
-            f64::from(zones.top),
-            wide,
-            title_height.min(f64::from(zones.title_height)),
-        );
-        // The captions sit on the streamer's chest, at the bottom of the camera, unless a face is there.
-        let height = f64::from(rules.captions_height);
-        let chest = Area::new(side, game.y - height, wide, height);
-        let on_face = fits
-            .iter()
-            .flat_map(|fit| fit.clear.iter())
-            .any(|clear| clear.bottom() + gap > chest.y && clear.y < chest.bottom());
-        let captions = if on_face {
-            Area::new(side, game.y + gap, wide, height)
-        } else {
-            chest
-        };
-        Some(Zones { title, captions })
+        Some(Zones {
+            title: seam_title(&fit.placement["face"], zones),
+            // On the empty canvas under the game, so the game's own subtitles are never covered.
+            captions: Area::new(side, game.bottom() + gap, wide, f64::from(rules.captions_height)),
+        })
     }
+}
+
+/// Where the title sits: centred on the seam between the camera above it and the picture below, as wide as the frame allows.
+pub fn seam_title(above: &Area, zones: &super::super::settings::Zones) -> Area {
+    let height = f64::from(zones.title_height) + 40.0;
+    Area::new(
+        f64::from(zones.side),
+        (above.bottom() - height / 2.0).max(0.0),
+        CANVAS_WIDTH - 2.0 * f64::from(zones.side),
+        height,
+    )
 }
 
 /// The camera cut to `height` pixels tall, in the source: the whole border when it is not taller than that,
 /// otherwise a band across it, as near the middle as it can be with the face still in.
-fn trimmed(camera: &Camera, height: f64) -> Area {
+pub(super) fn trimmed(camera: &Camera, height: f64) -> Area {
     let border = camera.border;
     if height >= border.height - 0.5 {
         return border;
@@ -133,7 +126,7 @@ fn trimmed(camera: &Camera, height: f64) -> Area {
 
 /// The largest piece of the picture, with the game panel's shape, that has none of the camera in it:
 /// beside the camera or above or below it. It sits as near the middle of the picture as it can.
-fn game_outside(camera: &Area, width: f64, height: f64, shape: f64) -> Area {
+pub(super) fn game_outside(camera: &Area, width: f64, height: f64, shape: f64) -> Area {
     let regions = [
         Area::new(camera.right(), 0.0, width - camera.right(), height),
         Area::new(0.0, 0.0, camera.x, height),
@@ -216,26 +209,26 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(fit.crops["face"], Area::new(0.0, 472.0, 388.0, 218.0));
-        assert_eq!(fit.placement["face"], Area::new(0.0, 290.0, 1080.0, 607.0));
-        // The game panel is the rest of the frame, and its crop starts where the camera ends, the way the prototype's did.
-        assert_eq!(fit.placement["game"].height, 960.0);
+        assert_eq!(fit.placement["face"], Area::new(0.0, 0.0, 1080.0, 607.0));
+        // The game panel is the rest of the frame down to 1710 (89% of the height with the camera), and its crop starts where the camera ends.
+        assert_eq!(fit.placement["game"].height, 1710.0 - 607.0);
         let game = fit.crops["game"];
-        assert_eq!((game.x, game.y, game.height), (388.0, 0.0, 1080.0));
-        assert!(game.x >= 388.0 && game.width > 1200.0);
+        assert_eq!((game.y, game.height), (0.0, 1080.0));
+        assert!(game.x >= 388.0 && game.width > 1000.0, "{game:?}");
         assert!((fit.enlargement - 1080.0 / 388.0).abs() < 1e-9);
     }
 
     #[test]
     fn a_camera_taller_than_the_panel_is_trimmed_keeping_the_face() {
         let settings = settings();
-        let border = Area::new(1500.0, 100.0, 400.0, 300.0); // 4 : 3, taller than the panel's 16 : 9
+        let border = Area::new(1500.0, 100.0, 400.0, 300.0); // 4 : 3, taller than the panel's 710 pixels
         let mut tall = camera(border);
         tall.face = Some(Area::new(1600.0, 110.0, 120.0, 150.0)); // up in the frame
         let fit = FacecamAboveGameplay
             .fit(&view(&settings, Some(tall)))
             .unwrap();
         let crop = fit.crops["face"];
-        assert_eq!((crop.width, crop.height.round()), (400.0, 225.0));
+        assert_eq!((crop.width, crop.height.round()), (400.0, 263.0));
         assert!(crop.y >= border.y && crop.bottom() <= border.bottom());
         assert!(
             crop.holds(&tall.face.unwrap()) == 1.0,
@@ -265,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn the_captions_sit_on_the_chest_unless_a_face_is_there() {
+    fn the_title_is_centred_on_the_seam_and_the_captions_are_on_the_canvas_under_the_game() {
         let settings = settings();
         let fit = FacecamAboveGameplay
             .fit(&view(
@@ -274,12 +267,21 @@ mod tests {
             ))
             .unwrap();
         let zones = FacecamAboveGameplay.zones(&[&fit], &settings).unwrap();
-        assert_eq!(zones.captions.bottom(), fit.placement["game"].y);
-        assert!(zones.title.bottom() < 290.0);
-        // A face that reaches the bottom of the camera pushes the captions down onto the game.
-        let mut low = fit.clone();
-        low.clear = vec![Area::new(300.0, 500.0, 400.0, 390.0)];
-        let moved = FacecamAboveGameplay.zones(&[&low], &settings).unwrap();
-        assert!(moved.captions.y > fit.placement["game"].y);
+        let seam = fit.placement["face"].bottom();
+        let middle = zones.title.y + zones.title.height / 2.0;
+        assert!((middle - seam).abs() < 1.0, "the title zone is centred on the seam at {seam}: {:?}", zones.title);
+        assert_eq!(fit.placement["game"].y, seam);
+        assert!(zones.captions.y >= fit.placement["game"].bottom());
+        assert!(zones.captions.bottom() <= 1920.0);
+    }
+
+    #[test]
+    fn the_camera_panel_is_37_percent_of_the_frame_at_most_and_the_game_ends_where_the_app_buttons_begin() {
+        let settings = settings();
+        // A 4 : 3 camera would be 810 tall at the frame's width: it is trimmed to 710 (37%).
+        let fit = FacecamAboveGameplay.fit(&view(&settings, Some(camera(Area::new(1440.0, 0.0, 480.0, 360.0))))).unwrap();
+        assert_eq!(fit.placement["face"].height, 710.0);
+        assert_eq!(fit.placement["game"].bottom(), 1710.0);
+        assert!((fit.placement["face"].height / 1920.0 - 0.37).abs() < 0.005);
     }
 }

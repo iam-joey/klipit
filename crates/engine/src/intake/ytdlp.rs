@@ -331,6 +331,30 @@ pub fn details(url: &str) -> Result<Value> {
     Ok(value)
 }
 
+/// The chat replay of a YouTube live that has ended, saved as `live_chat.json` in `folder` (one JSON object a line, each with the
+/// second of the stream it was written at). `None` when the video has no replay.
+pub fn live_chat(url: &str, folder: &Path) -> Result<Option<PathBuf>> {
+    ensure_link(url)?;
+    let kept = folder.join("live_chat.json");
+    if kept.is_file() {
+        return Ok(Some(kept));
+    }
+    let mut command = base_command()?;
+    command
+        .args(["--no-warnings", "--skip-download", "--write-subs", "--sub-langs", "live_chat", "-o"])
+        .arg(folder.join("chat"))
+        .args(["--"])
+        .arg(url);
+    let out = run(&mut command, None, Duration::from_secs(1800))?;
+    let got = folder.join("chat.live_chat.json");
+    if !got.is_file() {
+        // No replay is not a failure; a refusal from the site is.
+        return if out.success { Ok(None) } else { Err(classify(&out.stderr).into()) };
+    }
+    std::fs::rename(&got, &kept)?;
+    Ok(Some(kept))
+}
+
 /// A test hook: with `CLIPKIT_SIMULATE_DOWNLOAD=blocked` every link is refused the way YouTube refuses a robot, without any request.
 fn simulated_block() -> Option<Problem> {
     (std::env::var("CLIPKIT_SIMULATE_DOWNLOAD").as_deref() == Ok("blocked"))

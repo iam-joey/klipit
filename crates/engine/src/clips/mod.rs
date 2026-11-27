@@ -547,7 +547,11 @@ pub fn from_pick(
         .fix("Pick the clips again.")
         .into());
     }
-    let cleaned = cleanup::clean(transcript, pick.first, pick.last, info.duration, rules);
+    let mut cleaned = cleanup::clean(transcript, pick.first, pick.last, info.duration, rules);
+    // A gaming clip is cut at the times the signals set (its payoff and the tail after it), which are not always at a sentence's edge.
+    if content_type == "gaming" {
+        crate::gaming::shape::trim_kept(&mut cleaned, pick.start, pick.end);
+    }
     let first_word = sentences[pick.first - 1].first_word;
     let last = &sentences[pick.last - 1];
     let said = &transcript.words[first_word..last.first_word + last.word_count];

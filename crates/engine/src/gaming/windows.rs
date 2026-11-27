@@ -1,0 +1,377 @@
+//! Candidate windows: the stretches of a stream where something was probably happening, found from the signals that are not
+//! words (the sound, the chat and, once the picture has been read, the streamer's face and the game's cuts). The model then judges
+//! them with the transcript; it is not asked to find them in hours of talk.
+
+use serde::{Deserialize, Serialize};
+
+use super::{audio, chat, visual};
+
+/// A window's peak is this far from the start of the window it gets: setup first, payoff about this many seconds in.
+pub const SETUP: f64 = 14.0;
+/// And the seconds kept after the peak.
+pub const AFTER: f64 = 5.0;
+/// Two windows' peaks are at least this far apart.
+pub const SPACING: f64 = 30.0;
+
+/// Everything the signals found about a stream, second by second.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Signals {
+    pub version: u32,
+    pub seconds: usize,
+    pub audio: audio::Track,
+    pub chat: Option<chat::Track>,
+    pub visual: Option<visual::Track>,
+}
+
+/// Why a window is a candidate: the signals that fired and how strongly (0 to 1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Window {
+    /// The second of the stream the signals peak at: where the payoff probably is.
+    pub peak: f64,
+    /// The stretch to read and to clip from: setup, peak, and the reaction after it.
+    pub start: f64,
+    pub end: f64,
+    pub score: f32,
+    /// The kinds of signal that fired, strongest first: "scream", "laugh", "burst", "chat", "face", "cuts".
+    pub kinds: Vec<String>,
+    /// Each of them in words, with its numbers.
+    pub reasons: Vec<String>,
+}
+
+impl Signals {
+    /// The strength of everything that was measured for `second`, from 0 to 1.
+    pub fn strength(&self, second: usize) -> f32 {
+        if second >= self.seconds {
+            return 0.0;
+        }
+        let sound = self.audio.strength(second);
+        let crowd = self.chat.as_ref().map_or(0.0, |chat| {
+            // The crowd answers a few seconds late: the chat of a moment later is about this second.
+            let later =
+                ((second as f64 + chat::DELAY) as usize).min(chat.seconds().saturating_sub(1));
+            chat.heat.get(later).copied().unwrap_or(0.0)
+        });
+        let face = self
+            .visual
+            .as_ref()
+            .map_or(0.0, |visual| visual.face(second));
+        let combined = 1.0 - (1.0 - sound) * (1.0 - 0.9 * crowd) * (1.0 - 0.5 * face);
+        // The sound and the crowd agreeing is worth more than either on its own.
+        (combined + 0.25 * sound.min(crowd)).clamp(0.0, 1.0)
+    }
+
+    /// The strength of each second, kept for a moment: a payoff is a second or two long, and the second the sound peaks in is not
+    /// always the one the crowd or the face did.
+    pub fn strengths(&self) -> Vec<f32> {
+        let raw: Vec<f32> = (0..self.seconds)
+            .map(|second| self.strength(second))
+            .collect();
+        (0..self.seconds)
+            .map(|at| {
+                raw[at.saturating_sub(1)..(at + 2).min(raw.len())]
+                    .iter()
+                    .copied()
+                    .fold(0.0, f32::max)
+            })
+            .collect()
+    }
+
+    /// The best `count` windows of the part of the stream from `from` to `to`, best first, with their peaks at least [`SPACING`] apart.
+    pub fn windows(&self, count: usize, from: f64, to: f64) -> Vec<Window> {
+        let strengths = self.strengths();
+        let raw: Vec<f32> = (0..self.seconds)
+            .map(|second| self.strength(second))
+            .collect();
+        let mut order: Vec<usize> = (0..self.seconds)
+            .filter(|second| (*second as f64) >= from && (*second as f64) < to)
+            .collect();
+        order.sort_by(|a, b| {
+            strengths[*b]
+                .total_cmp(&strengths[*a])
+                .then(raw[*b].total_cmp(&raw[*a]))
+        });
+        let mut peaks: Vec<usize> = Vec::new();
+        for second in order {
+            if peaks.len() == count || strengths[second] < 0.05 {
+                break;
+            }
+            if peaks
+                .iter()
+                .all(|other| other.abs_diff(second) as f64 >= SPACING)
+            {
+                peaks.push(second);
+            }
+        }
+        peaks
+            .iter()
+            .map(|peak| self.window_at(centre_of(&raw, *peak), strengths[*peak]))
+            .collect()
+    }
+
+    /// The best `count` windows, a third of them chosen by the chat alone when there is a chat: a crowd answers things the sound does not
+    /// show (a silent cutscene, a clip on screen), and the sound's windows would crowd them out.
+    pub fn balanced(&self, count: usize, from: f64, to: f64) -> Vec<Window> {
+        let Some(chat) = self.chat.as_ref().filter(|chat| chat.total > 200) else {
+            return self.windows(count, from, to);
+        };
+        let by_chat = count / 3;
+        let mut found = self.windows(count - by_chat, from, to);
+        // The chat's own best seconds, each taken as the moment a few seconds before it.
+        let mut order: Vec<usize> = (0..chat.seconds())
+            .filter(|s| (*s as f64) >= from && (*s as f64) < to)
+            .collect();
+        order.sort_by(|a, b| chat.heat[*b].total_cmp(&chat.heat[*a]));
+        let mut added = 0;
+        for second in order {
+            if added == by_chat || chat.heat[second] < 0.1 {
+                break;
+            }
+            let peak = second.saturating_sub(chat::DELAY as usize);
+            if found
+                .iter()
+                .all(|w| (w.peak - peak as f64).abs() >= SPACING)
+            {
+                found.push(self.window_at(peak, self.strength(peak).max(chat.heat[second] * 0.9)));
+                added += 1;
+            }
+        }
+        found.sort_by(|a, b| b.score.total_cmp(&a.score));
+        found
+    }
+
+    /// The window round a peak, with the reasons for it.
+    pub fn window_at(&self, peak: usize, score: f32) -> Window {
+        let duration = self.seconds as f64;
+        let (start, end) = (
+            (peak as f64 - SETUP).max(0.0),
+            (peak as f64 + AFTER).min(duration),
+        );
+        let (kinds, reasons) = self.reasons(peak.saturating_sub(2), peak + 3);
+        Window {
+            peak: peak as f64,
+            start,
+            end,
+            score,
+            kinds,
+            reasons,
+        }
+    }
+
+    /// The signals that fire in the seconds `from` to `to` (the strongest value in them), strongest first, with the words for each.
+    pub fn reasons(&self, from: usize, to: usize) -> (Vec<String>, Vec<String>) {
+        let to = to.min(self.seconds);
+        let mut found: Vec<(f32, &str, String)> = Vec::new();
+        if from >= to {
+            return (Vec::new(), Vec::new());
+        }
+        let top = |values: &[f32]| values[from..to].iter().copied().fold(0.0f32, f32::max);
+        let at_top = |values: &[f32]| {
+            (from..to)
+                .max_by(|a, b| values[*a].total_cmp(&values[*b]))
+                .unwrap_or(from)
+        };
+        let a = &self.audio;
+        let scream = top(&a.scream);
+        if scream >= 0.25 {
+            let at = at_top(&a.scream);
+            found.push((
+                scream,
+                "scream",
+                format!(
+                    "a shout: {:.0} dB above the usual level, up in the shouting range",
+                    a.jump[at]
+                ),
+            ));
+        }
+        let laugh = top(&a.laugh);
+        if laugh >= 0.25 {
+            found.push((
+                laugh,
+                "laugh",
+                "laughter-like: a loud sound pulsing at the rhythm of a laugh".to_string(),
+            ));
+        }
+        let burst = top(&a.burst);
+        if burst >= 0.25 {
+            let at = at_top(&a.burst);
+            found.push((
+                burst,
+                "burst",
+                format!(
+                    "quiet, then an explosion ({:.0} dB up out of near silence)",
+                    a.level[at]
+                        - a.level[at.saturating_sub(BEFORE)..at]
+                            .iter()
+                            .copied()
+                            .fold(f32::MAX, f32::min)
+                ),
+            ));
+        }
+        let loud = top(&a.loud);
+        if loud >= 0.3 && scream < 0.25 {
+            let at = at_top(&a.loud);
+            found.push((
+                loud * 0.8,
+                "loud",
+                format!(
+                    "{:.0} dB louder than the usual level, rare for this stream",
+                    a.jump[at]
+                ),
+            ));
+        }
+        if let Some(chat) = &self.chat {
+            let late = |second: usize| ((second as f64 + chat::DELAY) as usize).min(chat.seconds());
+            if let Some(text) = chat.describe(late(from), late(to)) {
+                let heat = chat.heat[late(from).min(chat.seconds().saturating_sub(1))
+                    ..late(to).max(late(from) + 1).min(chat.seconds())]
+                    .iter()
+                    .copied()
+                    .fold(0.0f32, f32::max);
+                found.push((heat.max(0.3), "chat", text));
+            }
+        }
+        if let Some(visual) = &self.visual {
+            if let Some((strength, text)) = visual.describe(from, to) {
+                found.push((strength, "face", text));
+            }
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        (
+            found
+                .iter()
+                .map(|(_, kind, _)| (*kind).to_string())
+                .collect(),
+            found.into_iter().map(|(_, _, text)| text).collect(),
+        )
+    }
+}
+
+/// A reaction that holds its strength for several seconds peaks in the middle of them, not at the first.
+fn centre_of(raw: &[f32], near: usize) -> usize {
+    let (from, to) = (near.saturating_sub(2), (near + 3).min(raw.len()));
+    let top = raw[from..to].iter().copied().fold(0.0f32, f32::max);
+    let tied: Vec<usize> = (from..to)
+        .filter(|second| raw[*second] >= top * 0.98)
+        .collect();
+    tied[tied.len() / 2]
+}
+
+/// Seconds before a burst that its quietest second is looked for in (the same as the sound's own).
+const BEFORE: usize = 3;
+
+/// The windows' stretches joined where they touch, so that nothing is read or heard twice: `(start, end)`, in order.
+pub fn merged(windows: &[Window], before: f64, after: f64, duration: f64) -> Vec<(f64, f64)> {
+    let mut spans: Vec<(f64, f64)> = windows
+        .iter()
+        .map(|w| ((w.start - before).max(0.0), (w.end + after).min(duration)))
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (start, end) in spans {
+        match out.last_mut() {
+            Some(last) if start <= last.1 + 1.0 => last.1 = last.1.max(end),
+            _ => out.push((start, end)),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quiet(seconds: usize) -> Signals {
+        Signals {
+            version: 1,
+            seconds,
+            audio: audio::Track {
+                level: vec![-30.0; seconds],
+                jump: vec![0.0; seconds],
+                loud: vec![0.0; seconds],
+                scream: vec![0.0; seconds],
+                laugh: vec![0.0; seconds],
+                burst: vec![0.0; seconds],
+            },
+            chat: None,
+            visual: None,
+        }
+    }
+
+    #[test]
+    fn windows_sit_on_the_peaks_with_the_setup_before_and_a_little_after_and_stay_apart() {
+        let mut signals = quiet(600);
+        for second in [100usize, 101, 102] {
+            signals.audio.scream[second] = 0.9;
+            signals.audio.jump[second] = 14.0;
+            signals.audio.loud[second] = 1.0;
+        }
+        signals.audio.scream[120] = 0.8; // within 30 s of the first: the same moment
+        signals.audio.scream[400] = 0.6;
+        let windows = signals.windows(5, 0.0, 600.0);
+        assert_eq!(windows.len(), 2, "{windows:?}");
+        assert_eq!(windows[0].peak, 101.0);
+        assert_eq!((windows[0].start, windows[0].end), (87.0, 106.0));
+        assert_eq!(windows[1].peak, 400.0);
+        assert_eq!(windows[0].kinds[0], "scream");
+        assert!(windows[0].reasons[0].contains("shout"));
+    }
+
+    #[test]
+    fn the_crowd_answers_late_so_a_chat_spike_points_at_the_seconds_before_it() {
+        let mut signals = quiet(300);
+        let mut chat = chat::Track {
+            heat: vec![0.0; 300],
+            messages: vec![10.0; 300],
+            laugh: vec![5.0; 300],
+            cheer: vec![0.0; 300],
+            groan: vec![0.0; 300],
+            speed: vec![3.0; 300],
+            total: 3000,
+        };
+        chat.heat[154] = 1.0;
+        signals.chat = Some(chat);
+        let windows = signals.windows(1, 0.0, 300.0);
+        // The spike is at 154 s; the moment it answers is about 150.
+        assert!(
+            (windows[0].peak - 150.0).abs() <= 1.0,
+            "{}",
+            windows[0].peak
+        );
+        assert_eq!(windows[0].kinds, ["chat"]);
+    }
+
+    #[test]
+    fn sound_and_chat_together_beat_either_alone() {
+        let mut signals = quiet(300);
+        signals.audio.scream[50] = 0.7;
+        signals.audio.jump[50] = 10.0;
+        signals.audio.scream[200] = 0.7;
+        signals.audio.jump[200] = 10.0;
+        let mut chat = chat::Track {
+            heat: vec![0.0; 300],
+            messages: vec![10.0; 300],
+            laugh: vec![0.0; 300],
+            cheer: vec![0.0; 300],
+            groan: vec![0.0; 300],
+            speed: vec![1.0; 300],
+            total: 3000,
+        };
+        chat.heat[204] = 0.8;
+        signals.chat = Some(chat);
+        let windows = signals.windows(2, 0.0, 300.0);
+        assert_eq!(windows[0].peak as usize, 200);
+    }
+
+    #[test]
+    fn overlapping_windows_are_joined_for_reading() {
+        let signals = quiet(1000);
+        let windows = [
+            signals.window_at(100, 1.0),
+            signals.window_at(120, 1.0),
+            signals.window_at(500, 1.0),
+        ];
+        let spans = merged(&windows, 30.0, 10.0, 1000.0);
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0], (56.0, 135.0));
+    }
+}

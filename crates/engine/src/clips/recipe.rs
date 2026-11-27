@@ -63,6 +63,9 @@ pub struct CaptionPlan {
     /// Ignored: read from older clips.
     #[serde(default, skip_serializing_if = "plain")]
     pub offset: f64,
+    /// No captions at all (a gaming clip keeps the game's own subtitles readable).
+    #[serde(default, skip_serializing_if = "plain")]
+    pub off: bool,
 }
 
 /// What the clip's title is.
