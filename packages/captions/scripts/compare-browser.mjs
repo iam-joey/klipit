@@ -31,7 +31,7 @@ export function findChrome() {
   return null;
 }
 
-/** Pictures of `moments` ([clip file, style, seconds, recipe]) as Chrome draws them, as PNG data URLs. */
+/** Pictures of `moments` ([clip file, style, seconds, recipe, whole clip with a template]) as Chrome draws them, as PNG data URLs. */
 async function chromeFrames(chrome, moments) {
   const { server, port } = await serve();
   const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--force-device-scale-factor=1'] });
@@ -46,8 +46,8 @@ async function chromeFrames(chrome, moments) {
       canvas.width = 1080; canvas.height = 1920;
       const ctx = canvas.getContext('2d');
       const out = [];
-      for (const [file, style, seconds, recipe] of moments) {
-        const clip = lib.readClipFile(await (await fetch(file)).json());
+      for (const [file, style, seconds, recipe, whole] of moments) {
+        const clip = whole ? lib.readClipFile(whole) : lib.readClipFile(await (await fetch(file)).json());
         if (recipe) clip.recipe = { name: 'compare', ...recipe };
         const scene = lib.createScene(clip, styles, { style });
         scene.draw(ctx, seconds);
@@ -97,7 +97,31 @@ const OPTIONS = [
   { captions: { anim: 'fullline', place: 'over' } },
   { captions: { anim: 'highlight', place: 'middle' } },
   { captions: {}, title: { mode: 'sub', text: 'From the full episode' } },
+  { captions: { anim: 'twoatatime' } },
+  { captions: { off: true } },
 ];
+
+/** The templates: a card needs its layout planned (as `layouts/kinds/cards.rs` does for a 16:9 picture), a sticker is over the picture. */
+const area = (x, y, width, height) => ({ x, y, width, height });
+const TEMPLATES = [
+  { kind: 'post', dark: false, name: 'Sam Rivera', handle: '@samrivera' },
+  { kind: 'post', dark: true, name: 'Sam Rivera', handle: '@samrivera' },
+  { kind: 'news' },
+  { kind: 'hook' },
+  { kind: 'poll', question: 'Do you agree with this?', a: 'Yes', b: 'No way' },
+  { kind: 'comment', text: 'Is this actually true?' },
+];
+const cardLayouts = {
+  post: ['post_card', { placement: { picture: area(98, 466, 884, 498) }, safe_zones: { title: area(98, 204, 884, 262), captions: area(60, 1130, 960, 300) } }],
+  news: ['news_card', { placement: { picture: area(54, 456, 972, 546) }, safe_zones: { title: area(54, 264, 972, 170), captions: area(60, 1110, 960, 300) } }],
+};
+/** The clip with a template on it (a card also gets its layout). */
+function withTemplate(clip, template) {
+  const card = cardLayouts[template.kind];
+  const out = { ...withRecipe(clip, { captions: { anim: 'highlight' }, template }), hook: { ...clip.hook, lines: ['Why most people quit before it works'] } };
+  if (!card) return out;
+  return { ...out, parts: clip.parts.map((part) => ({ ...part, layout: card[0] })), layout_settings: { ...clip.layout_settings, [card[0]]: card[1] } };
+}
 const OPTION_STYLES = ['bold', 'serif', 'box'];
 
 /** The moments to compare: every style on every fixture, at times that show the title and captions in different states, then the options. */
@@ -117,13 +141,14 @@ export function moments(styles) {
       for (const recipe of OPTIONS) {
         const scene = createScene(withRecipe(clip, recipe), styles, { style });
         const captions = scene.shown.filter((s) => s.kind === 'caption');
-        for (const share of [0.3, 0.6]) {
+        for (const share of recipe.captions.off ? [] : [0.3, 0.6]) {
           const one = captions[Math.floor(captions.length * share)];
           out.push([`/test/fixtures/${file}`, style, Math.round((one.start + 0.35 * (one.end - one.start)) * 30) / 30, recipe]);
         }
         out.push([`/test/fixtures/${file}`, style, 1.5, recipe]);
       }
     }
+    for (const [number, template] of TEMPLATES.entries()) out.push([`/test/fixtures/${file}`, 'bold', 2 + (number % 3) * 0.37, null, withTemplate(clip, template)]);
   }
   return out;
 }
@@ -140,14 +165,14 @@ export async function compare() {
   const scratch = createCanvas(1080, 1920);
   const sctx = scratch.getContext('2d');
   const rows = [];
-  for (const [index, [file, style, seconds, recipe]] of list.entries()) {
+  for (const [index, [file, style, seconds, recipe, whole]] of list.entries()) {
     const clip = readClipFile(JSON.parse(readFileSync(join(root, file.slice(1)), 'utf8')));
-    createScene(recipe ? withRecipe(clip, recipe) : clip, styles, { style }).draw(mctx, seconds);
+    createScene(whole ?? (recipe ? withRecipe(clip, recipe) : clip), styles, { style }).draw(mctx, seconds);
     sctx.clearRect(0, 0, 1080, 1920);
     sctx.drawImage(await loadImage(Buffer.from(theirs[index].split(',')[1], 'base64')), 0, 0);
     const a = premultiplied(mctx.getImageData(0, 0, 1080, 1920).data);
     const b = premultiplied(sctx.getImageData(0, 0, 1080, 1920).data);
-    rows.push({ file: file.split('/').pop(), style, seconds, ...(recipe ? { options: JSON.stringify(recipe) } : {}), ...difference(a, b) });
+    rows.push({ file: file.split('/').pop(), style, seconds, ...(recipe || whole ? { options: JSON.stringify(recipe ?? whole.recipe.template) } : {}), ...difference(a, b) });
     if (process.env.DUMP) {
       mkdirSync(process.env.DUMP, { recursive: true });
       writeFileSync(join(process.env.DUMP, `${index}-${style}-chrome.png`), Buffer.from(theirs[index].split(',')[1], 'base64'));

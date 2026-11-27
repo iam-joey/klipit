@@ -5,12 +5,16 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, Mapping, Status};
-use crate::clips::Title;
+use crate::clips::{Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, NAME_LONGEST, QUESTION_LONGEST};
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
 
-/// The longest handle an end card takes.
-const HANDLE_LONGEST: usize = 30;
+/// The longest handle an end card takes (and a post card).
+const HANDLE_LONGEST: usize = crate::clips::HANDLE_LONGEST;
+/// What a poll sticker asks and answers when the person has not typed their own.
+const POLL_QUESTION: &str = "Do you agree with this?";
+const POLL_A: &str = "Yes";
+const POLL_B: &str = "No way";
 /// The longest second line a headline takes.
 const SUB_LINE_LONGEST: usize = 60;
 
@@ -46,6 +50,14 @@ pub struct StyleChoice {
     pub handle: Option<String>,
     /// The second line under the headline, for a "headline + sub-line" headline (the same on every clip it is put on). Not needed by the others.
     pub sub_line: Option<String>,
+    /// The display name on a post card (its handle is `handle`). Needed by the post cards only.
+    pub name: Option<String>,
+    /// The question and the two answers of a poll sticker: the usual ones when not given.
+    pub poll_question: Option<String>,
+    pub poll_a: Option<String>,
+    pub poll_b: Option<String>,
+    /// The comment a "reply to a comment" sticker answers. Needed by that sticker only.
+    pub comment_text: Option<String>,
 }
 
 impl Default for StyleChoice {
@@ -106,6 +118,11 @@ impl StyleChoice {
             music_rise: 0.0,
             handle: None,
             sub_line: None,
+            name: None,
+            poll_question: None,
+            poll_a: None,
+            poll_b: None,
+            comment_text: None,
         }
     }
 
@@ -291,7 +308,78 @@ impl StyleChoice {
                 ));
             }
         }
+        self.check_template_words()
+    }
+
+    /// The words of the template chosen (the card or sticker): the person's own, in range, and there where they are needed.
+    pub(super) fn check_template_words(&self) -> Result<()> {
+        let text = |value: &Option<String>| value.as_deref().map(str::trim).unwrap_or_default().to_string();
+        let long = |value: &str, most: usize| value.chars().count() > most || value.chars().any(char::is_control);
+        for template in self.mappings().iter().filter_map(|mapping| mapping.template.as_ref()) {
+            // The cards are planned on the tall frame (their layouts); the other sizes keep to the frames of the list until a card is made for them.
+            if template.is_card() && self.size != "9:16" {
+                return Err(bad(
+                    "The post card and the news card are made for the tall 9:16 frame.",
+                    "Pick 9:16 for the size, or another card.",
+                ));
+            }
+            match template {
+                Template::Post { .. } => {
+                    let (name, handle) = (text(&self.name), text(&self.handle));
+                    if name.is_empty() || handle.is_empty() {
+                        return Err(bad(
+                            "The post card needs your name and your handle.",
+                            "Type your name and your handle, for example Sam Rivera and @samrivera.",
+                        ));
+                    }
+                    if long(&name, NAME_LONGEST) || long(&handle, HANDLE_LONGEST) {
+                        return Err(bad(
+                            "That name or handle is too long for the post card.",
+                            format!("Use at most {NAME_LONGEST} letters for the name and {HANDLE_LONGEST} for the handle, on one line."),
+                        ));
+                    }
+                }
+                Template::Poll { .. } => {
+                    for (value, most, what) in [
+                        (&self.poll_question, QUESTION_LONGEST, "question"),
+                        (&self.poll_a, ANSWER_LONGEST, "first answer"),
+                        (&self.poll_b, ANSWER_LONGEST, "second answer"),
+                    ] {
+                        let own = text(value);
+                        if long(&own, most) {
+                            return Err(bad(format!("The poll's {what} is too long."), format!("Use at most {most} letters on one line.")));
+                        }
+                    }
+                }
+                Template::Comment { .. } => {
+                    let comment = text(&self.comment_text);
+                    if comment.is_empty() {
+                        return Err(bad("The comment sticker needs the comment.", "Type the comment the clip answers."));
+                    }
+                    if long(&comment, COMMENT_LONGEST) {
+                        return Err(bad("That comment is too long for the sticker.", format!("Use at most {COMMENT_LONGEST} letters.")));
+                    }
+                }
+                Template::News | Template::Hook => {}
+            }
+        }
         Ok(())
+    }
+
+    /// The template the choice makes, with the person's own words in it.
+    fn template(&self, template: &Template) -> Template {
+        let own = |value: &Option<String>, usual: &str| value.as_deref().map(str::trim).filter(|text| !text.is_empty()).unwrap_or(usual).to_string();
+        let (name, handle) = (self.name.as_deref().unwrap_or_default().trim().to_string(), self.handle.as_deref().unwrap_or_default().trim().to_string());
+        match template {
+            Template::Post { dark, .. } => Template::Post { dark: *dark, name, handle },
+            Template::Poll { .. } => Template::Poll {
+                question: own(&self.poll_question, POLL_QUESTION),
+                a: own(&self.poll_a, POLL_A),
+                b: own(&self.poll_b, POLL_B),
+            },
+            Template::Comment { .. } => Template::Comment { text: self.comment_text.as_deref().unwrap_or_default().trim().to_string() },
+            other => other.clone(),
+        }
     }
 
     /// The mapping of each option chosen, in the order of the list. A choice that was not checked may name an option that is not there.
@@ -313,9 +401,12 @@ impl StyleChoice {
         let blur = mappings
             .iter()
             .any(|mapping| mapping.background == Some(Background::Blur));
-        let layout = mappings
-            .iter()
-            .find_map(|mapping| {
+        // A template decides the frame it needs (the whole picture in a card's window, the full-frame picture for a sticker), over the frame's own.
+        let template = mappings.iter().find(|mapping| mapping.template.is_some());
+        let layout = template
+            .and_then(|mapping| mapping.template.as_ref().and_then(Template::layout).map(String::from).or_else(|| mapping.layout.clone()))
+            .or_else(|| {
+                mappings.iter().find_map(|mapping| {
                 if blur {
                     mapping
                         .layout_with_blur
@@ -324,8 +415,9 @@ impl StyleChoice {
                 } else {
                     mapping.layout.as_ref()
                 }
-            })
-            .cloned();
+                .cloned()
+                })
+            });
         let end_card = mappings
             .iter()
             .find_map(|mapping| mapping.end_card.as_ref());
@@ -340,6 +432,7 @@ impl StyleChoice {
                 words: None,
                 anim: mappings.iter().find_map(|mapping| mapping.caption_anim),
                 place: mappings.iter().find_map(|mapping| mapping.caption_place),
+                off: mappings.iter().any(|mapping| mapping.captions_off),
                 position: None,
                 side: None,
                 offset: 0.0,
@@ -376,6 +469,7 @@ impl StyleChoice {
                 .filter_map(|mapping| mapping.effect.clone())
                 .collect(),
             music: mappings.iter().find_map(|mapping| mapping.music.clone()),
+            template: template.and_then(|mapping| mapping.template.as_ref()).map(|template| self.template(template)),
         };
         Ok(Built {
             layout,

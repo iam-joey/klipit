@@ -32,6 +32,16 @@ export interface Canvas2D {
   strokeText(text: string, x: number, y: number): void;
   measureText(text: string): Metrics;
   beginPath(): void;
-  roundRect(x: number, y: number, width: number, height: number, radius: number): void;
-  fill(): void;
+  roundRect(x: number, y: number, width: number, height: number, radius: number | number[]): void;
+  rect(x: number, y: number, width: number, height: number): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  bezierCurveTo(x1: number, y1: number, x2: number, y2: number, x: number, y: number): void;
+  arc(x: number, y: number, radius: number, start: number, end: number): void;
+  closePath(): void;
+  clip(): void;
+  /** `evenodd` leaves out what lies inside a shape drawn inside another: a hole. */
+  fill(rule?: CanvasFillRule): void;
+  stroke(): void;
+  lineCap: CanvasLineCap;
 }

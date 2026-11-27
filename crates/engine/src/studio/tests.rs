@@ -3,7 +3,7 @@ use std::path::Path;
 
 use super::*;
 use crate::clips::tests::made;
-use crate::clips::{CaptionAnim, CaptionPlace, EffectKind, EffectSource, Music, Title};
+use crate::clips::{CaptionAnim, CaptionPlace, EffectKind, EffectSource, Music, Template, Title};
 use crate::problem::{Code, Problem};
 use crate::process::scratch;
 use crate::recipes::{self, Customise, OpeningChoice};
@@ -11,20 +11,18 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 38] = [
+const READY: [&str; 46] = [
     "frame:solo", "frame:split", "frame:centered", "frame:wide", "size:9:16",
-    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capAnim:onebyone", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
+    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
     "capPos:below", "capPos:over", "capPos:middle", "headline:on", "headline:sub", "headline:off",
-    "template:none",
+    "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:black", "bg:blur", "pad:0", "look:natural", "look:dark", "look:bw", "look:warm",
     "music:none", "music:steady",
     "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "ending:stop", "ending:handle",
 ];
 #[rustfmt::skip]
-const TO_BUILD: [&str; 22] = [
+const TO_BUILD: [&str; 15] = [
     "frame:pip", "frame:trio", "size:1:1", "size:4:5",
-    "capLook:none",
-    "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:color", "bg:gradient", "bg:image", "pad:p", "pad:r", "look:teal",
     "music:rise",
     "emph:zoom", "emph:shake", "ending:follow", "ending:logo",
@@ -55,6 +53,11 @@ fn choice_with(group: &str, value: &str) -> StyleChoice {
     }
     if group == "headline" {
         choice.sub_line = Some("From the full episode".into());
+    }
+    if group == "template" {
+        choice.name = Some("Sam Rivera".into());
+        choice.handle = Some("@samrivera".into());
+        choice.comment_text = Some("Is this actually true?".into());
     }
     choice
 }
@@ -110,7 +113,7 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
             .as_object()
             .unwrap()
             .len(),
-        groups.len() + 5
+        groups.len() + 5 + 5
     );
     // Gaming is in the data and off.
     assert_eq!(
@@ -207,8 +210,11 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         .filter(|style| style.status == Status::Ready)
         .map(|style| style.id.as_str())
         .collect();
-    // The others use a card, padding, no captions or another thing not built yet.
-    assert_eq!(ready, ["punch", "dark", "over", "gcap"]);
+    // The others use padding or a frame not built yet (a gaming style is ready, and refused until the studio is open for gaming).
+    assert_eq!(
+        ready,
+        ["punch", "dark", "over", "x", "news", "hook", "raw", "game", "gcap", "gx", "graw"]
+    );
     // The default style is what a new video gets, so it is ready and is the podcast default.
     assert_eq!(
         StyleChoice::of_style("punch").unwrap(),
@@ -236,7 +242,7 @@ fn the_defaults_are_the_podcast_ones_and_can_be_made() {
             ("frame", "centered"),
             ("size", "9:16"),
             ("capLook", "bold"),
-            ("capAnim", "onebyone"),
+            ("capAnim", "twoatatime"),
             ("capPos", "below"),
             ("headline", "on"),
             ("template", "none"),
@@ -317,13 +323,13 @@ fn every_option_that_is_not_built_is_refused_in_plain_words_naming_it() {
     }
     // Everything not ready is told at once.
     let mut choice = StyleChoice::default();
-    choice.set("capLook", "none");
-    choice.set("template", "news");
+    choice.set("frame", "pip");
+    choice.set("bg", "color");
     choice.set("ending", "logo");
     let message = refused(&choice, "podcast").message;
     assert!(
-        message.contains("No captions")
-            && message.contains("Breaking news")
+        message.contains("Picture in picture")
+            && message.contains("Solid colour")
             && message.contains("Logo watermark"),
         "{message}"
     );
@@ -474,6 +480,7 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     assert_eq!(captions("capLook", "clean").style.as_deref(), Some("plain"));
     for (name, anim) in [
         ("onebyone", CaptionAnim::Onebyone),
+        ("twoatatime", CaptionAnim::Twoatatime),
         ("popin", CaptionAnim::Popin),
         ("popline", CaptionAnim::Popline),
         ("buildup", CaptionAnim::Buildup),
@@ -543,25 +550,13 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     );
 }
 
-/// Podcast Punch with its captions as the studio's default says them: "one by one" is the caption animation of that name, one word at a time,
-/// where Podcast Punch's own is two words at a time (mode word, 2 words) and its place the old position.
-fn punch(home: &Path) -> recipes::Preset {
-    let mut punch = recipes::preset(home, "podcast_punch").unwrap();
-    punch.captions.mode = None;
-    punch.captions.words = None;
-    punch.captions.position = None;
-    punch.captions.anim = Some(CaptionAnim::Onebyone);
-    punch.captions.place = Some(CaptionPlace::Below);
-    punch
-}
-
 #[test]
-fn the_podcast_default_with_the_dark_look_is_podcast_punch_apart_from_how_the_words_come() {
+fn the_podcast_default_with_the_dark_look_is_podcast_punch() {
     let home = Path::new("/no/such/home");
     let mut choice = StyleChoice::default();
     choice.set("look", "dark");
     let built = choice.build("podcast").unwrap();
-    let punch = punch(home);
+    let punch = recipes::preset(home, "podcast_punch").unwrap();
     assert_eq!(built.layout, punch.layout);
     assert_eq!(
         (
@@ -575,7 +570,7 @@ fn the_podcast_default_with_the_dark_look_is_podcast_punch_apart_from_how_the_wo
             punch.music.clone()
         )
     );
-    // What the clip file keeps is the same, apart from the name of the preset it came from.
+    // What the clip file keeps is the same, apart from the name of the preset it came from: the studio's default is Podcast Punch, word for word.
     let known = openings();
     let mut ours = recipes::recipe_of(&built.preset, &known, &Customise::default()).unwrap();
     let theirs = recipes::recipe_of(&punch, &known, &Customise::default()).unwrap();
@@ -611,7 +606,7 @@ fn putting_a_style_on_a_clip_is_what_applying_the_same_preset_does_and_one_edit_
     assert!(styler.put_on(&mut clip).unwrap());
     assert_eq!(clip.steps.len(), 1, "one edit, so one undo");
 
-    let mut punch = punch(Path::new("/no/such/home"));
+    let mut punch = recipes::preset(Path::new("/no/such/home"), "podcast_punch").unwrap();
     punch.music = None;
     let mut same = before.clone();
     let recipe = recipes::recipe_of(&punch, &openings(), &Customise::default()).unwrap();
@@ -670,7 +665,7 @@ fn my_style_is_saved_read_and_forgotten_and_a_style_that_cannot_be_made_is_refus
     assert_eq!(my_style(&home), Some(mine.clone()));
     // A choice that is not built yet is refused, and what was saved stays.
     let mut waiting = mine.clone();
-    waiting.set("capLook", "none");
+    waiting.set("bg", "color");
     assert_eq!(
         Problem::of(&save_my_style(&home, &waiting).unwrap_err()).code,
         Code::BadInput
@@ -685,4 +680,139 @@ fn my_style_is_saved_read_and_forgotten_and_a_style_that_cannot_be_made_is_refus
     clear_my_style(&home).unwrap();
     assert_eq!(my_style(&home), None);
     clear_my_style(&home).unwrap();
+}
+
+#[test]
+fn no_captions_is_a_setting_of_the_recipe_and_the_headline_stays() {
+    let mut choice = StyleChoice::default();
+    choice.set("capLook", "none");
+    let built = choice.build("podcast").unwrap();
+    assert!(built.preset.captions.off);
+    assert!(matches!(built.preset.title, Some(Title::Bar { .. })));
+    let recipe = recipes::recipe_of(&built.preset, &openings(), &Customise::default()).unwrap();
+    assert!(recipe.captions.off);
+    assert_eq!(serde_json::to_value(&recipe).unwrap()["captions"]["off"], true);
+    // A clip that has captions says nothing of it.
+    let normal = StyleChoice::default().build("podcast").unwrap();
+    assert!(!normal.preset.captions.off);
+}
+
+#[test]
+fn a_template_decides_its_frame_and_carries_the_persons_own_words() {
+    let built = |template: &str, edit: &dyn Fn(&mut StyleChoice)| {
+        let mut choice = choice_with("template", template);
+        edit(&mut choice);
+        choice.build("podcast")
+    };
+    let nothing = |_: &mut StyleChoice| {};
+    // A card shows the whole picture in its window, whatever frame was chosen (and blur does not matter to it).
+    let post = built("xlight", &|choice| {
+        choice.set("frame", "solo");
+        choice.set("bg", "blur");
+    })
+    .unwrap();
+    assert_eq!(post.layout.as_deref(), Some("post_card"));
+    assert_eq!(
+        post.preset.template,
+        Some(Template::Post {
+            dark: false,
+            name: "Sam Rivera".into(),
+            handle: "@samrivera".into()
+        })
+    );
+    assert!(matches!(
+        built("xdark", &nothing).unwrap().preset.template,
+        Some(Template::Post { dark: true, .. })
+    ));
+    assert_eq!(
+        built("news", &nothing).unwrap().layout.as_deref(),
+        Some("news_card")
+    );
+    // A sticker goes over the full-frame picture.
+    for sticker in ["tiktok", "poll", "comment"] {
+        let made = built(sticker, &|choice| {
+            choice.set("frame", "wide");
+        })
+        .unwrap();
+        assert_eq!(made.layout.as_deref(), Some("speaker_focus"), "{sticker}");
+    }
+    assert_eq!(
+        built("tiktok", &nothing).unwrap().preset.template,
+        Some(Template::Hook)
+    );
+    // The poll has usual words, and the person's own replace them. There are no numbers on it.
+    assert_eq!(
+        built("poll", &nothing).unwrap().preset.template,
+        Some(Template::Poll {
+            question: "Do you agree with this?".into(),
+            a: "Yes".into(),
+            b: "No way".into()
+        })
+    );
+    let own = built("poll", &|choice| {
+        choice.poll_question = Some("  Cats or dogs?  ".into());
+        choice.poll_a = Some("Cats".into());
+        choice.poll_b = Some(" ".into());
+    })
+    .unwrap();
+    assert_eq!(
+        own.preset.template,
+        Some(Template::Poll {
+            question: "Cats or dogs?".into(),
+            a: "Cats".into(),
+            b: "No way".into()
+        })
+    );
+    assert_eq!(
+        built("comment", &nothing).unwrap().preset.template,
+        Some(Template::Comment {
+            text: "Is this actually true?".into()
+        })
+    );
+    // No card: nothing of it, and the frame is the frame's.
+    let plain = StyleChoice::default().build("podcast").unwrap();
+    assert!(plain.preset.template.is_none() && plain.layout.as_deref() == Some("band_on_black"));
+    // What the clip file keeps reads back, and the recipe it makes is accepted.
+    let recipe = recipes::recipe_of(&post.preset, &openings(), &Customise::default()).unwrap();
+    let written = serde_json::to_value(&recipe).unwrap();
+    assert_eq!(
+        written["template"],
+        serde_json::json!({"kind": "post", "dark": false, "name": "Sam Rivera", "handle": "@samrivera"})
+    );
+}
+
+#[test]
+fn a_template_that_needs_the_persons_words_says_so_in_plain_words() {
+    let said = |template: &str, edit: &dyn Fn(&mut StyleChoice)| {
+        let mut choice = choice_with("template", template);
+        edit(&mut choice);
+        Problem::of(&choice.check("podcast").unwrap_err())
+    };
+    let no_name = said("xlight", &|choice| choice.name = None);
+    assert!(no_name.message.contains("name and your handle"), "{}", no_name.message);
+    assert!(said("xdark", &|choice| choice.handle = Some("  ".into())).message.contains("handle"));
+    assert!(said("xlight", &|choice| choice.name = Some("x".repeat(31))).message.contains("too long"));
+    assert!(said("comment", &|choice| choice.comment_text = None).message.contains("needs the comment"));
+    assert!(said("comment", &|choice| choice.comment_text = Some("x".repeat(121))).message.contains("too long"));
+    assert!(said("poll", &|choice| choice.poll_a = Some("x".repeat(25))).message.contains("first answer"));
+    // The cards that have no words of the person's own need none.
+    for template in ["news", "tiktok", "poll"] {
+        let mut choice = StyleChoice::default();
+        choice.set("template", template);
+        choice.check("podcast").unwrap();
+    }
+}
+
+#[test]
+fn a_card_is_for_the_tall_frame_only_and_says_so() {
+    // The sizes are not built yet, so the choice is refused for that anyway; what matters is that a card never gets another size's frame.
+    let mut choice = choice_with("template", "news");
+    choice.size = "1:1".into();
+    assert!(choice.check_template_words().is_err());
+    choice.size = "9:16".into();
+    assert!(choice.check_template_words().is_ok());
+    // A sticker has no such limit: it is drawn over whatever picture there is.
+    let mut sticker = choice_with("template", "hook");
+    sticker.size = "4:5".into();
+    assert!(sticker.check_template_words().is_ok());
 }

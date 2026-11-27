@@ -43,7 +43,7 @@ pub use edit::{Change, Session, Step};
 pub use extend::{around, around_sentences, Around, Extended, Near, LONGEST as EXTEND_LONGEST, MOST_PER_EDGE as EXTEND_MOST};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
 pub use music::{Music, LEVELS};
-pub use recipe::{CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, Ease, EndCard, Ending, Opening, OpeningKind, Position, Recipe, Side, Title};
+pub use recipe::{CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, Ease, EndCard, Ending, Opening, OpeningKind, Position, Recipe, Side, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST};
 pub use settings::{Cleanup, Rules};
 pub use swears::{Censor, Cover, SwearMode};
 pub use timeline::Timeline;

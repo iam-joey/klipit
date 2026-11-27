@@ -206,6 +206,11 @@ pub trait Layout: Sync {
         false
     }
 
+    /// Whether a person may pick it as a layout: a card layout (`kinds::cards`) comes with its template instead.
+    fn listed(&self) -> bool {
+        true
+    }
+
     /// How the layout shows `view`, or why it cannot.
     fn fit(&self, view: &View) -> Result<Fit, Reason>;
 
@@ -221,9 +226,9 @@ pub trait Layout: Sync {
 }
 
 /// Every layout the engine has.
-pub fn all() -> [&'static dyn Layout; 6] {
+pub fn all() -> [&'static dyn Layout; 8] {
     use super::kinds::{
-        band_on_black::BandOnBlack, facecam_above_gameplay::FacecamAboveGameplay,
+        band_on_black::BandOnBlack, cards::{NewsCard, PostCard}, facecam_above_gameplay::FacecamAboveGameplay,
         full_frame_on_blur::FullFrameOnBlur, full_frame_on_dark::FullFrameOnDark,
         speaker_focus::SpeakerFocus, two_up::TwoUp,
     };
@@ -234,6 +239,8 @@ pub fn all() -> [&'static dyn Layout; 6] {
         &FullFrameOnBlur,
         &FullFrameOnDark,
         &TwoUp,
+        &PostCard,
+        &NewsCard,
     ]
 }
 
@@ -347,7 +354,9 @@ mod tests {
                 "facecam_above_gameplay",
                 "full_frame_on_blur",
                 "full_frame_on_dark",
-                "two_up"
+                "two_up",
+                "post_card",
+                "news_card"
             ]
         );
         assert!(find(FALLBACK).is_some() && find("nothing").is_none());

@@ -35,6 +35,8 @@ const FULL_FRAME_ON_BLUR: &str = "full_frame_on_blur";
 const BAND_ON_BLACK: &str = "band_on_black";
 const FULL_FRAME_ON_DARK: &str = "full_frame_on_dark";
 const TWO_UP: &str = "two_up";
+const POST_CARD: &str = "post_card";
+const NEWS_CARD: &str = "news_card";
 
 /// One stretch of the picture that is drawn one way.
 #[derive(Debug, Clone, PartialEq)]
@@ -398,8 +400,8 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     let mut graph = Vec::new();
     match layout {
         // The picture whole (or the close-up) in its place on black: `full_frame_on_dark` has no copy of the picture behind it, so that the
-        // canvas under the picture, where the captions are, is plain.
-        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK => {
+        // canvas under the picture, where the captions are, is plain. The cards' windows are the same (the card is drawn over the black).
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | POST_CARD | NEWS_CARD => {
             let mut crop = crop_of(part, clip, "picture")?;
             if layout == SPEAKER_FOCUS && stretch.zoom > 1.0 {
                 let size = (f64::from(clip.video.width), f64::from(clip.video.height));
