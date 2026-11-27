@@ -1592,3 +1592,424 @@ input[type="range"] {
 .check-row:first-child {
   border-top: 0;
 }
+
+/* Style Studio: a live preview of one clip that stays in view, ready-made styles, and six numbered sections of option buttons. */
+.page.wide.studio-page {
+  max-width: 1120px;
+}
+
+.studio {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.studio-main {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.studio-side {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow);
+}
+
+.studio-clips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio-clips .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.studio-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.studio-stage {
+  position: relative;
+  width: min(100%, 312px, calc((100vh - 290px) * 0.5625));
+  min-width: 150px;
+  background: #000;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.studio-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1080px;
+  transform-origin: 0 0;
+}
+
+.studio-frame canvas,
+.studio-flash {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1080px;
+  height: 100%;
+}
+
+.studio-flash {
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.studio-source {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.studio-nopicture {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.studio-nocaptions {
+  bottom: auto;
+  top: 10px;
+}
+
+.studio-transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 340px;
+}
+
+.studio-transport input {
+  flex: 1 1 0;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.studio-transport .btn {
+  padding: 5px 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.studio-summary,
+.studio-title {
+  text-align: center;
+  text-wrap: balance;
+}
+
+.studio-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.studio-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+}
+
+.studio-panel h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.studio-num {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.studio-glabel {
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.studio-opts,
+.studio-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 8px;
+}
+
+.studio-presets {
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+}
+
+.studio-opt,
+.studio-preset {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  text-align: left;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.studio-opt {
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 9px 12px;
+  border-radius: var(--radius-s);
+  line-height: 1.25;
+}
+
+.studio-opt span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.studio-preset {
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+}
+
+.studio-preset small {
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--text-2);
+}
+
+.studio-opt:hover:not(:disabled),
+.studio-preset:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.studio-opt:focus-visible,
+.studio-preset:focus-visible,
+.studio-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+.studio-opt:disabled,
+.studio-preset:disabled {
+  cursor: not-allowed;
+  background: transparent;
+  border-style: dashed;
+  color: var(--text-2);
+}
+
+.studio-opt[aria-pressed="true"],
+.studio-preset[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.studio-preset[aria-pressed="true"] small {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.studio-soon {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--border-strong);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.studio-chips,
+.studio-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.studio-chip {
+  padding: 4px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.studio-chip[aria-pressed="true"] {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+
+.studio-typed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 420px;
+}
+
+.studio-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.studio-sliders label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.studio-sliders output {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-sliders input {
+  accent-color: var(--accent);
+}
+
+.studio-curve {
+  padding: 10px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+}
+
+.studio-curve svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.studio-bar {
+  align-items: flex-start;
+}
+
+.studio-message {
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+}
+
+.studio-buttons {
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* A narrow window: the preview sits beside its own controls at the top and stays there; one section at a time, chosen from the tabs. */
+.studio.compact .studio-main {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.studio.compact .studio-side {
+  top: 0;
+  padding: 10px;
+  box-shadow: 0 -16px 0 var(--bg), var(--shadow);
+}
+
+.studio.compact .studio-preview {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.studio.compact .studio-stage {
+  grid-row: 1 / span 2;
+  width: min(34vw, 150px, calc((100vh - 360px) * 0.5625));
+  min-width: 96px;
+  border-radius: 10px;
+}
+
+.studio.compact .studio-transport {
+  flex-wrap: wrap;
+  align-self: end;
+}
+
+.studio.compact .studio-transport input {
+  order: 3;
+  flex-basis: 100%;
+}
+
+.studio.compact .studio-summary,
+.studio.compact .studio-title {
+  text-align: left;
+}
+
+.studio.compact .studio-bar {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.studio.compact .studio-buttons .btn {
+  flex: 1 1 0;
+}
+
+.studio.compact .studio-opts,
+.studio.compact .studio-presets {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-stage canvas {
+    transition: none;
+  }
+}

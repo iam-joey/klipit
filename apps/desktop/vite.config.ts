@@ -12,6 +12,8 @@ export default defineConfig({
     react(),
     { name: "app-name", transformIndexHtml: (html) => html.replaceAll("%APP_NAME%", brand.name) },
   ],
+  // The captions package draws the preview's captions and headline with the code the export uses (packages/captions).
+  resolve: { alias: { "@captions": fileURLToPath(new URL("../../packages/captions/src", import.meta.url)) } },
   define: { __APP_NAME__: JSON.stringify(brand.name) },
   // Tauri expects a fixed port and no screen-clearing, so its own messages stay readable.
   clearScreen: false,

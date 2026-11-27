@@ -1,0 +1,228 @@
+// How the preview puts a clip's picture on the 1080 x 1920 frame: which piece of the video goes where, how the opening reveals it, and what the
+// effects do to it. The rectangles are the planner's (`StudioLook.plans`); the rest follows the export (crates/engine/src/export: `plan.rs`, `reveal.rs`,
+// `effects.rs`, with the numbers from `export/settings.json`), written out here for the browser. Pure: nothing here touches the page.
+
+import exportSettings from "../../../../crates/engine/src/export/settings.json";
+import type { StudioPlan, StudioRect } from "../bridge/types";
+import type { Opening, PreviewClip } from "./studio";
+
+export const FRAME = { width: 1080, height: 1920 } as const;
+/** The layout that puts the picture on a blurred copy of itself (the engine's `slot::FALLBACK`). */
+export const BLUR_LAYOUT = "full_frame_on_blur";
+const SPEAKER_FOCUS = "speaker_focus";
+
+const fx = exportSettings.effects;
+const blur = exportSettings.blur;
+
+export interface Piece {
+  /** The layout's name for the piece: "picture", "face", "game"... */
+  key: string;
+  /** Where it is in the video (pixels). */
+  from: StudioRect;
+  /** Where it goes on the frame. */
+  to: StudioRect;
+}
+
+export interface FramePlan {
+  layout: string;
+  pieces: Piece[];
+  /** The rectangle that holds every piece, which is what an opening reveals. */
+  area: StudioRect | null;
+  /** The blurred copy of the picture behind the piece, and how many pixels of the frame it covers from the top. */
+  blurredTo: number | null;
+  /** Where the face is on the frame (a point), for a zoom to grow from. */
+  focus: { x: number; y: number } | null;
+}
+
+const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+const rect = (x: number, y: number, width: number, height: number): StudioRect => ({ x, y, width, height });
+
+/** The part of the clip that holds at a moment of the whole video. */
+export function partAt(parts: StudioPlan["parts"], source: number): number {
+  let found = 0;
+  parts.forEach((part, index) => {
+    if (part.start <= source) found = index;
+  });
+  return found;
+}
+
+/** The zoom a jump cut has at a moment (`export::plan::zoom_at`). */
+export function zoomAt(zooms: StudioPlan["zooms"], source: number): number {
+  let zoom = 1;
+  for (const entry of zooms) if (entry.at <= source + 1e-6) zoom = entry.zoom;
+  return zoom;
+}
+
+/** `crop` zoomed in by `zoom` with `focus` keeping its place inside it (`speaker_focus::zoomed`). */
+export function zoomed(crop: StudioRect, focus: StudioRect, zoom: number, size: { width: number; height: number }): StudioRect {
+  const cx = focus.x + focus.width / 2;
+  const cy = focus.y + focus.height / 2;
+  const insideX = (cx - crop.x) / crop.width;
+  const insideY = (cy - crop.y) / crop.height;
+  const w = crop.width / zoom;
+  const h = crop.height / zoom;
+  return rect(clamp(cx - insideX * w, 0, size.width - w), clamp(cy - insideY * h, 0, size.height - h), w, h);
+}
+
+/** Which piece of the video goes where at a moment of the whole video, as the layout of the part that holds says. */
+export function framePlan(clip: PreviewClip, source: number): FramePlan {
+  const part = clip.parts[partAt(clip.parts, source)];
+  const layout = part?.layout ?? "auto";
+  const placement = clip.layout_settings[layout]?.placement ?? {};
+  const crops = part?.crop ?? {};
+  const zoom = layout === SPEAKER_FOCUS ? zoomAt(clip.zooms, source) : 1;
+  const pieces: Piece[] = [];
+  for (const [key, to] of Object.entries(placement)) {
+    let from = crops[key];
+    if (!from) continue;
+    if (zoom > 1 && key === "picture" && crops.focus) from = zoomed(from, crops.focus, zoom, clip.video);
+    pieces.push({ key, from, to });
+  }
+  const area = pieces.length === 0 ? null : union(pieces.map((piece) => piece.to));
+  const picture = pieces.find((piece) => piece.key === "picture");
+  const focus = picture && crops.focus ? { x: picture.to.x + ((crops.focus.x + crops.focus.width / 2 - picture.from.x) / picture.from.width) * picture.to.width, y: picture.to.y + ((crops.focus.y + crops.focus.height / 2 - picture.from.y) / picture.from.height) * picture.to.height } : null;
+  return { layout, pieces, area, blurredTo: layout === BLUR_LAYOUT && picture ? picture.to.y + picture.to.height : null, focus };
+}
+
+function union(rects: StudioRect[]): StudioRect {
+  const x = Math.min(...rects.map((r) => r.x));
+  const y = Math.min(...rects.map((r) => r.y));
+  const right = Math.max(...rects.map((r) => r.x + r.width));
+  const bottom = Math.max(...rects.map((r) => r.y + r.height));
+  return rect(x, y, right - x, bottom - y);
+}
+
+/** The blurred background is the middle of the picture, as wide as the frame is to its height, made small, blurred and made large again (`reveal`'s `[bg]`). */
+export function blurSource(video: { width: number; height: number }): { crop: StudioRect; smallWidth: number; smallHeight: number; radius: number } {
+  const width = Math.min(video.width, Math.floor((video.height * 9) / 32) * 2);
+  return { crop: rect((video.width - width) / 2, 0, width, video.height), smallWidth: Math.round(FRAME.width / blur.shrink), smallHeight: Math.round(FRAME.height / blur.shrink), radius: blur.radius };
+}
+
+// ------------------------------------------------------------------------------------------------------------------- the opening
+
+const ease = (open: Opening, done: number) => (open.ease === "out" ? 1 - (1 - done) ** 3 : done);
+
+/** How much of its height and width the picture shows `seconds` into the clip: 0 in the lead, then from the start size to the whole (`reveal::share_at`). */
+export function openingShare(open: Opening, seconds: number): { height: number; width: number } {
+  const lead = open.lead ?? 0.033;
+  if (seconds < lead) return { height: 0, width: 0 };
+  const done = ease(open, clamp((seconds - lead) / open.seconds, 0, 1));
+  const [startHeight, startWidth] = [open.start_height ?? 1, open.start_width ?? 1];
+  return { height: startHeight + (1 - startHeight) * done, width: startWidth + (1 - startWidth) * done };
+}
+
+/** The black that covers the picture's area while a vertical open is under way: up to four boxes round the band that is shown. Empty once it is open. */
+export function openingBoxes(open: Opening, area: StudioRect, seconds: number): StudioRect[] {
+  if (open.kind !== "vertical_open" || seconds >= (open.lead ?? 0.033) + open.seconds) return [];
+  const share = openingShare(open, seconds);
+  const halfHeight = (area.height * share.height) / 2;
+  const halfWidth = (area.width * share.width) / 2;
+  const cx = area.x + area.width / 2;
+  const cy = area.y + area.height / 2;
+  const boxes = [rect(area.x, area.y, area.width, Math.max(0, cy - halfHeight - area.y)), rect(area.x, cy + halfHeight, area.width, Math.max(0, area.y + area.height - (cy + halfHeight)))];
+  if (open.start_width !== undefined && open.start_width < 1) {
+    boxes.push(rect(area.x, area.y, Math.max(0, cx - halfWidth - area.x), area.height), rect(cx + halfWidth, area.y, Math.max(0, area.x + area.width - (cx + halfWidth)), area.height));
+  }
+  return boxes.filter((box) => box.width > 0 && box.height > 0);
+}
+
+/** How far a fade up from black has got (0 black, 1 clear); 1 for the other openings. */
+export function fadeUp(open: Opening | undefined, seconds: number): number {
+  return open?.kind === "fade_up" ? clamp(seconds / open.seconds, 0, 1) : 1;
+}
+
+// ------------------------------------------------------------------------------------------------------------------- the effects
+
+export interface Motion {
+  /** The picture grows by this much about the point (the frame's pixels), turns and moves. */
+  scale: number;
+  about: { x: number; y: number };
+  dx: number;
+  dy: number;
+  turn: number;
+  /** How far every pixel is pulled to white (0 to 1). */
+  flash: number;
+}
+
+/** Whether a motion moves the picture at all (the picture is left alone when it does not). */
+export const moves = (motion: Motion): boolean => motion.scale !== 1 || motion.dx !== 0 || motion.dy !== 0 || motion.turn !== 0;
+
+export const STILL: Motion = { scale: 1, about: { x: FRAME.width / 2, y: FRAME.height / 2 }, dx: 0, dy: 0, turn: 0, flash: 0 };
+
+const smooth = (x: number) => {
+  const c = clamp(x, 0, 1);
+  return c * c * (3 - 2 * c);
+};
+
+/** What the clip's zoom, push-in, shake and flash effects do to the picture at a moment of the whole video (`export::effects`). Other effects are not drawn. */
+export function motionAt(clip: PreviewClip, source: number, focus: FramePlan["focus"]): Motion {
+  const motion: Motion = { ...STILL, about: focus ?? STILL.about };
+  for (const effect of clip.effects ?? []) {
+    if (source < effect.start || source >= effect.end) continue;
+    const strength = effect.strength ?? 0.5;
+    const length = effect.end - effect.start;
+    const after = source - effect.start;
+    if (effect.kind === "zoom") {
+      const ein = Math.min(fx.zoom.ease_in, length * 0.4);
+      const eout = Math.min(fx.zoom.ease_out, length * 0.5);
+      const env = (1 - (1 - clamp(after / ein, 0, 1)) ** 3) * (1 - smooth((after - (length - eout)) / eout));
+      motion.scale *= 1 + fx.zoom.peak * strength * env;
+    } else if (effect.kind === "push_in") {
+      motion.scale *= 1 + fx.push_in.peak * strength * smooth(after / length);
+    } else if (effect.kind === "shake") {
+      const env = clamp(1 - after / length, 0, 1) ** fx.shake.decay;
+      const wobble = (a: number, b: number, phase: number) => 0.6 * Math.sin(2 * Math.PI * a * source + phase) + 0.4 * Math.sin(2 * Math.PI * b * source + phase * 2.7);
+      const amplitude = fx.shake.pixels * strength;
+      motion.dx += amplitude * env * wobble(6.1, 10.3, 1.3);
+      motion.dy += amplitude * 1.15 * env * wobble(7.7, 11.3, 0.4);
+      motion.turn += ((fx.shake.degrees * strength * Math.PI) / 180) * env * Math.sin(2 * Math.PI * 5.3 * source + 0.9);
+      motion.scale *= 1 + (2 * amplitude * 1.3 * env) / FRAME.width;
+    } else if (effect.kind === "flash") {
+      const peak = Math.min(0.95, fx.flash.base + fx.flash.range * strength);
+      motion.flash = Math.max(motion.flash, peak * clamp(1 - after / length, 0, 1) ** 2);
+    }
+  }
+  return motion;
+}
+
+/** The CSS transform that does a motion to a canvas that is the whole frame, with `k` the canvas's pixels per frame pixel. */
+export function motionTransform(motion: Motion): string {
+  const { about } = motion;
+  return `translate(${about.x}px, ${about.y}px) translate(${motion.dx}px, ${motion.dy}px) rotate(${motion.turn}rad) scale(${motion.scale}) translate(${-about.x}px, ${-about.y}px)`;
+}
+
+// ------------------------------------------------------------------------------------------------------------------- colour looks
+
+/** A colour look as a table for each of red, green and blue (an SVG filter's transfer table) and how much colour is kept, from the export's own looks. */
+export interface LookTable {
+  /** The tone curve on 17 steps: the look's lightness curve on each of the three colours. */
+  curve: number[];
+  saturate: number;
+  /** Colour cast as an offset of red/green/blue (0 to 1). */
+  cast: [number, number, number];
+  contrast: number;
+}
+
+const wave = (x: number, amount: number) => clamp(x - (amount * Math.sin(2 * Math.PI * x)) / (2 * Math.PI), 0, 1);
+const curveOf = (f: (x: number) => number) => Array.from({ length: 17 }, (_, i) => clamp(f(i / 16), 0, 1));
+
+/**
+ * The look filters as the export writes them (`export/settings.json`, "looks"): a lightness curve (an S-curve of a given strength, or the dark
+ * look's power curve), a chroma change and a small cast. Drawn as an SVG filter on the picture, so it is close to the export, not the same arithmetic:
+ * the export bends lightness only (YUV), the filter bends each colour.
+ */
+export const LOOKS: Record<string, LookTable> = {
+  warm: { curve: curveOf((x) => wave(x, 0.12)), saturate: 1.08, cast: [0.02, 0, -0.025], contrast: 1.02 },
+  cool: { curve: curveOf((x) => wave(x, 0.12)), saturate: 1.02, cast: [-0.02, 0, 0.03], contrast: 1.02 },
+  punchy: { curve: curveOf((x) => wave(x, 0.3)), saturate: 1.14, cast: [0, 0, 0], contrast: 1.03 },
+  bw: { curve: curveOf((x) => wave(x, 0.25)), saturate: 0, cast: [0, 0, 0], contrast: 1 },
+  dark: { curve: curveOf((x) => Math.pow(clamp(x * 1.03 - 0.04, 0, 1), 1.2)), saturate: 0.8, cast: [0, 0, 0], contrast: 1 },
+  film: { curve: curveOf((x) => 0.05 + 0.9 * wave(x, 0.15)), saturate: 0.9, cast: [0.01, 0, -0.005], contrast: 1 },
+};
+
+/** The look an effect list puts on the clip, if one is on. */
+export const lookOf = (clip: PreviewClip): string | null => {
+  const effect = (clip.effects ?? []).find((one) => one.kind === "look");
+  const name = effect?.params?.name;
+  return typeof name === "string" && LOOKS[name] ? name : null;
+};

@@ -307,6 +307,13 @@ pub fn check_style(choice: StyleChoice, kind: String) -> Reply<()> {
     choice.check(&kind).map_err(problem)
 }
 
+/// A clip of a video as the Style Studio screen draws it: the clip file, where its picture is, and how each layout of the list would place it.
+/// Writes nothing; made from the clip's saved scan, so it takes a moment and no picture is cut.
+#[tauri::command]
+pub async fn studio_look(key: String, clip: String) -> Reply<studio::Look> {
+    blocking(move || studio::look_for_video(&key, &clip, "podcast").map_err(problem)).await
+}
+
 /// The style the person saved as their own for new videos, if any.
 #[tauri::command]
 pub fn my_style() -> Option<StyleChoice> {

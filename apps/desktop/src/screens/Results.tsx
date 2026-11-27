@@ -19,6 +19,7 @@ import { FacecamBlock } from "./results/FacecamBlock";
 import { JobPanel } from "./results/JobPanel";
 import { RestyleBar } from "./results/RestyleBar";
 import { RunDetails } from "./results/RunDetails";
+import { StyleStudio } from "./StyleStudio";
 import { Transcript } from "./results/Transcript";
 import { useResults } from "./results/useResults";
 
@@ -41,6 +42,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   // The clip whose chat is open (one at a time), and the clips changed in a chat since this screen opened.
   const [chatClip, setChatClip] = useState<string | null>(null);
   const [edited, setEdited] = useState<Set<string>>(new Set());
+  /** The clip whose Style Studio is open (it takes the whole screen). */
+  const [studioClip, setStudioClip] = useState<string | null>(null);
   /** The quick look of each clip the chat has changed: the card plays it instead of the preview from before the edits. */
   const [looks, setLooks] = useState<Record<string, QuickLook>>({});
   const seen = useRef(new Set<string>());
@@ -108,6 +111,24 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const meta = results ? [formatClock(results.video.duration), results.video.content_type === "gaming" ? "Gaming" : "Podcast", results.picked_with ? `Picked with ${results.picked_with}` : null].filter(Boolean).join(" · ") : "";
   const exportedNow = job?.kind === "export" && job.state === "done";
   const sizes: SizeOption[] = results?.sizes ?? [];
+
+  if (studioClip && key) {
+    return (
+      <div className="page wide studio-page">
+        <StyleStudio
+          videoKey={key}
+          cards={cards}
+          clipId={studioClip}
+          onClose={() => setStudioClip(null)}
+          onStarted={(started) => {
+            // The restyle job runs on this screen like any other; the clips are back here when it is done.
+            setStudioClip(null);
+            follow(started);
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className={`page wide ${chatCard ? "chatting" : ""}`}>
@@ -221,6 +242,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
                   ticked={ticked.has(card.id)}
                   onTick={(on) => tick(card.id, on)}
                   onChat={active ? undefined : () => setChatClip(card.id === chatClip ? null : card.id)}
+                  onStyle={active || results?.video.content_type === "gaming" ? undefined : () => setStudioClip(card.id)}
                   chatting={card.id === chatClip}
                   edited={edited.has(card.id)}
                   look={looks[card.id]}

@@ -750,6 +750,46 @@ export interface StyleCatalog {
   styles: ReadyMadeStyle[];
 }
 
+/** One piece of the picture: a place in the video (pixels) and a place on the 1080 x 1920 frame. The names are the layout's own ("picture", "face", "game"). */
+export interface StudioRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A part of a clip as the engine plans it: from `start` (seconds of the whole video) the layout shows these pieces of the picture. */
+export interface StudioPart {
+  start: number;
+  layout: string;
+  speaker?: string | null;
+  crop?: Record<string, StudioRect>;
+  backdrop?: { from: number; step: number; slices: string[] };
+}
+
+/** How one layout places a clip: what the clip file holds once the clip is made again with it. */
+export interface StudioPlan {
+  parts: StudioPart[];
+  zooms: { at: number; zoom: number }[];
+  /** For each layout the plan uses: `placement` (each piece's rectangle on the frame) and `safe_zones` (room for the headline and captions). */
+  layout_settings: Record<string, { placement?: Record<string, StudioRect>; safe_zones?: { title: StudioRect; captions: StudioRect } } | undefined>;
+}
+
+/**
+ * A clip as the Style Studio screen draws it: the clip file as saved (words, headline, what it looks like now, in the form the captions
+ * package reads: packages/captions/src/clipfile.ts), where its picture is, and how every layout of the list places it. Written by the engine
+ * (`crates/engine/src/studio/look.rs`); nothing is written to the clip.
+ */
+export interface StudioLook {
+  clip: Record<string, unknown> & { id: string; kept: { start: number; end: number }[]; parts: StudioPart[]; video: { width: number; height: number } };
+  /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
+  picture: { file: string; source_start: number } | null;
+  picture_missing: string | null;
+  plans: Record<string, StudioPlan>;
+  /** Layouts that cannot be planned for this clip, with the reason in plain words. */
+  unplanned: Record<string, string>;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The chat editor: one conversation per clip, run by the person's own Claude Code (src-tauri/src/chat.rs, crates/engine/src/chat).
 // ---------------------------------------------------------------------------------------------------------------------
@@ -920,6 +960,8 @@ export interface Bridge {
   saveMyStyle(choice: StyleChoice): Promise<StyleChoice>;
   /** Forgets the saved style: new videos get the usual look again. */
   clearMyStyle(): Promise<void>;
+  /** A clip as the Style Studio screen draws it (see `StudioLook`). Takes a moment: it reads the clip's saved scan and cuts no picture. */
+  studioLook(key: string, clip: string): Promise<StudioLook>;
   /** Makes the next batch of lower-scored clips. */
   showMore(key: string): Promise<JobView>;
   /** Confirms or moves the facecam box (pixels of the video), or null for "use the full frame on blur". Re-renders. */
