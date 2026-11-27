@@ -1,8 +1,9 @@
 // A clip's captions and hook title, ready to draw at any moment of the clip.
 
+import { animation, HIGHLIGHT, place as placeOf, PLACES, POP, SUB_LINE, type Place, type Plan } from './animations.ts';
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
-import { CANVAS, type ClipFile, type Rect, type Zones } from './clipfile.ts';
+import { CANVAS, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
 import { backdropBehind, guard } from './contrast.ts';
@@ -90,6 +91,22 @@ function zonesOf(clip: ClipFile, part: number): Zones {
   return zones;
 }
 
+/**
+ * The room for the captions of a part of the clip. `below` is the one the layout planned. `over` and `middle` put it over the picture (round
+ * a share of the picture's height, no lower than planned), and clear of the room the title has when the clip has one.
+ */
+function captionZone(clip: ClipFile, part: number, where: Place): Rect {
+  const { captions, title } = zonesOf(clip, part);
+  const picture = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement?.picture;
+  if (where === 'below' || !picture) return captions;
+  const lowest = captions.y + captions.height;
+  let y = Math.min(Math.max(0, picture.y + PLACES[where].at * picture.height - captions.height / 2), lowest - captions.height);
+  if (clip.recipe?.title?.mode !== 'off' && y < title.y + title.height && y + captions.height > title.y) {
+    y = title.y + title.height + captions.height <= lowest ? title.y + title.height : Math.max(0, title.y - captions.height);
+  }
+  return { ...captions, y };
+}
+
 const lookOf = (style: CaptionStyle | TitleStyle): block.Look => ({
   outline: style.outline,
   shadow: style.shadow,
@@ -142,15 +159,25 @@ function readable(clip: ClipFile, group: Group, zone: Rect, style: CaptionStyle,
   return { ...look, outline, shadow: look.shadow ?? { dx: 0, dy: 3, blur: 10, colour: 'rgba(0,0,0,0.85)' } };
 }
 
-function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[]): Item[] {
+/** What an animation does beyond the style's own (`createScene`): whether the spoken word is lit, and the pop each word has as it is said. */
+interface Moves {
+  lit: boolean;
+  wordPop: Pop | null;
+}
+
+function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place, moves: Moves): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
+  const light = style.highlight ?? { ...HIGHLIGHT, colour: style.keyword?.colour ?? HIGHLIGHT.colour };
+  const wordPeak = moves.wordPop ? Math.max(...moves.wordPop.map(([, scale]) => scale)) : 1;
   return groups.map((group): Item => {
-    // Always the zone the layout planned, on empty canvas under the picture: captions are never over the video.
-    const zone = zonesOf(clip, group.part).captions;
-    const keyword = style.keyword && group.words.findIndex((word) => keywords.has(norm(word.text)));
+    const zone = captionZone(clip, group.part, where);
+    // The lit word stands out instead of the keyword.
+    const keyword = style.keyword && (moves.lit ? -1 : group.words.findIndex((word) => keywords.has(norm(word.text))));
     // A word is emphasised when the middle of it is said inside one of the stretches.
     const stressed = group.words.map((word) => marks.find((mark) => (word.start + word.end) / 2 >= mark.from - EPS && (word.start + word.end) / 2 <= mark.to + EPS) ?? null);
-    const popping = stressed.some(Boolean);
+    // A style that lights words on a box puts its keyword on one too.
+    const boxed = style.highlight?.box && !moves.lit && typeof keyword === 'number' && keyword >= 0 ? keyword : -1;
+    const popping = stressed.some(Boolean) || moves.lit || moves.wordPop !== null || boxed >= 0;
     const texts = group.words.map((word) => (style.case === 'upper' ? word.text.toUpperCase() : word.text));
     const runs: block.Run[] = texts.map((text, index) => {
       const special = style.keyword !== null && index === keyword;
@@ -161,7 +188,9 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
         colour: special && style.keyword ? style.keyword.colour : (group.speaker && style.speakerColours?.[group.speaker]) || style.colour,
         glows: style.glow !== null && (style.glow.words === 'all' || special),
         // Room for the pop, so that the word jumps over its own space and not over the words round it.
-        peak: stressed[index]?.peak,
+        peak: Math.max(stressed[index]?.peak ?? 1, wordPeak),
+        // And for the box the word may be put on when it is lit.
+        pad: moves.lit || index === boxed ? light.box?.padX : undefined,
       };
     });
     // A keyword on a line of its own splits the group into lines: its own, and those of the words around it.
@@ -185,13 +214,18 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
           : reveal.map(() => 2);
         const scale = stylePop(style.pop, after);
         // Each emphasised word jumps when it is said (to the frame, like the group appears), and keeps its colour from then on.
+        // A word that pops as it comes in does so with the style's pop; the word being said is lit.
+        const said = group.words.map((word) => snap(word.start));
+        const spoken = moves.lit ? Math.max(0, said.findLastIndex((at) => at <= t + EPS)) : -1;
         const marked = popping
-          ? stressed.map((mark, index) => {
-              const said = snap(group.words[index]!.start);
-              return mark && t >= said - EPS ? { scale: Math.round(emphasisScale(mark.peak, t - said) * 500) / 500, colour: mark.colour } : null;
+          ? stressed.map((mark, index): block.Emphasis | null => {
+              const own = mark && t >= said[index]! - EPS ? { scale: Math.round(emphasisScale(mark.peak, t - said[index]!) * 500) / 500, colour: mark.colour } : null;
+              const scale = moves.wordPop ? stylePop(moves.wordPop, t - said[index]!) : 1;
+              if (index === spoken || index === boxed) return { scale, colour: light.box ? light.ink : light.colour, box: light.box && { colour: light.colour, ...light.box } };
+              return scale === 1 ? own : { scale: scale * (own?.scale ?? 1), colour: own?.colour ?? null };
             })
           : undefined;
-        const emphasis = marked ? `|${marked.map((one) => (one ? `${one.scale}${one.colour}` : '-')).join(',')}` : '';
+        const emphasis = marked ? `|${marked.map((one) => (one ? `${one.scale}${one.colour}${one.box ? 'b' : ''}` : '-')).join(',')}` : '';
         return { key: `${id}|${scale}|${steps.join('')}${emphasis}`, view: { scale, steps, marks: marked } };
       },
       paint: (ctx, view) => text.paint(ctx, view.scale, (index) => [0, style.reveal?.dim ?? 1, 1][view.steps[index] ?? 2]!, view.marks ? (index) => view.marks![index] ?? null : undefined),
@@ -209,6 +243,7 @@ function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: 
   if (setting?.mode === 'off') return [];
   // A title bar is on screen from the first frame to the last, not for the first seconds; its text is the clip's hook unless it has its own.
   const bar = setting?.mode === 'bar' ? setting : null;
+  const second = setting?.mode === 'sub' ? setting.text.split(/\s+/).filter(Boolean) : [];
   const lines = (bar?.text ? [bar.text] : clip.hook.lines).map((line) => line.split(/\s+/).filter(Boolean));
   const words = lines.flat();
   if (words.length === 0) return [];
@@ -238,6 +273,11 @@ function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: 
         };
       }),
     );
+    // The second line is smaller, in its own colour when the style has one for it.
+    const line = style.sub ?? SUB_LINE;
+    if (second.length) {
+      paragraphs.push(second.map((word): block.Run => ({ text: style.case === 'upper' ? word.toUpperCase() : word, font: style.font, size: Math.round(style.size * line.size), colour: line.colour ?? style.colour, glows: false })));
+    }
     if (art !== undefined) paragraphs[paragraphs.length - 1]!.push({ text: '', font: style.font, size: style.size, colour: style.colour, glows: false, image: art });
     const text = placed(zone, style.anchor, true, paragraphs, lookOf(style));
     const pop = bar ? null : style.pop;
@@ -253,7 +293,7 @@ function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: 
   return items;
 }
 
-function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stickers | undefined): Item[] {
+function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stickers | undefined, where: Place): Item[] {
   return effectsOf(clip, 'sticker').flatMap((effect, index) => {
     const name = String(effect.params?.emoji ?? '');
     const art = stickers?.get(name);
@@ -265,7 +305,7 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
     const end = snap(kept.end);
     if (end - start <= EPS) return [];
     const part = partAt(clip, effect.start);
-    const zone = zonesOf(clip, part).captions;
+    const zone = captionZone(clip, part, where);
     const size = (typeof effect.params?.size === 'number' ? effect.params.size : 0.24) * CANVAS.width;
     const at = Array.isArray(effect.params?.at) ? (effect.params.at as number[]) : null;
     // By default it sits just over the captions.
@@ -296,6 +336,21 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
   });
 }
 
+/**
+ * The style's captions as a clip's recipe has them: a style preset can say how many words are on screen and whether they move on with each
+ * word said, and a way for the words to come (`anim`, which sets those itself, and how they appear and what pops).
+ */
+function captionOf(own: CaptionStyle, wanted: RecipeCaptions | undefined): { caption: CaptionStyle; moves: Moves } {
+  const plan: Plan | null = wanted?.anim === undefined ? null : animation(wanted.anim);
+  const caption: CaptionStyle = { ...own, mode: plan?.mode ?? wanted?.mode ?? own.mode, words: plan?.words ?? wanted?.words ?? own.words };
+  if (!plan) return { caption, moves: { lit: false, wordPop: null } };
+  const steps = own.pop ?? POP;
+  return {
+    caption: { ...caption, chars: Math.max(own.chars, plan.chars ?? 0), wrap: plan.wrap ?? own.wrap, reveal: plan.reveal, pop: plan.pop === 'group' ? steps : null },
+    moves: { lit: plan.lit, wordPop: plan.pop === 'word' ? steps : null },
+  };
+}
+
 export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOptions = {}): Scene {
   const style = styles.get(options.style ?? clip.captions.style);
   const fps = options.fps ?? 30;
@@ -305,13 +360,12 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
     start: time.outTime(part.start),
     end: index + 1 < clip.parts.length ? time.outTime(clip.parts[index + 1]!.start) : time.duration,
   }));
-  // A style preset can say how many words are on screen and whether they move on with each word said.
-  const wanted = clip.recipe?.captions;
-  const caption: CaptionStyle = { ...style.caption, mode: wanted?.mode ?? style.caption.mode, words: wanted?.words ?? style.caption.words };
+  const { caption, moves } = captionOf(style.caption, clip.recipe?.captions);
+  const where = placeOf(clip.recipe?.captions?.place);
   const groups = groupWords(captionWords(clip), caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
 
   const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour) }));
-  const items = [...stickerItems(clip, time, snap, options.stickers), ...captionItems(clip, caption, groups, snap, marks), ...titleItems(clip, style.title, parts, time.duration, snap, options.stickers)];
+  const items = [...stickerItems(clip, time, snap, options.stickers, where), ...captionItems(clip, caption, groups, snap, marks, where, moves), ...titleItems(clip, style.title, parts, time.duration, snap, options.stickers)];
   const visible = (t: number) => items.filter((item) => item.shown.start - EPS <= t && t < item.shown.end - EPS);
 
   const scene: Scene = {

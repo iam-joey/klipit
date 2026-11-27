@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 use crate::captions;
 use crate::clips::{
-    self, CaptionMode, CaptionPlan, ClipFile, Effect, EffectKind, EffectSource, EndCard, Ending, Opening, Position, Recipe, Side, Title,
+    self, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Effect, EffectKind, EffectSource, EndCard, Ending, Opening, Position, Recipe, Side, Title,
 };
 use crate::intake::Manifest;
 use crate::layouts::{self, plan::Plan, slot};
@@ -92,6 +92,10 @@ pub struct Captions {
     pub mode: Option<CaptionMode>,
     #[serde(default)]
     pub words: Option<u32>,
+    #[serde(default)]
+    pub anim: Option<CaptionAnim>,
+    #[serde(default)]
+    pub place: Option<CaptionPlace>,
     #[serde(default)]
     pub position: Option<Position>,
     #[serde(default)]
@@ -362,6 +366,8 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         captions: CaptionPlan {
             mode: preset.captions.mode,
             words: preset.captions.words,
+            anim: preset.captions.anim,
+            place: preset.captions.place,
             position: preset.captions.position,
             side: preset.captions.side,
             offset: preset.captions.offset,

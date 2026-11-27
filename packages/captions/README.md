@@ -89,10 +89,27 @@ face, with `side` and `offset`; see `src/position.ts`), `title` (`off`, or a `ba
 word in the highlight colour and an optional emoji sticker) and `ending.card.text` (drawn into `endcard.png` beside the caption pictures for the render to
 lay over black). A style may say `mode` itself (`one_word`, `thin_word`, `neon_phrase` do). A clip with no recipe is drawn exactly as before.
 
+#### Options beside the style (the Style Studio's)
+
+The style is the look (`bold`, `serif`, `box`, ...). Three more things are picked beside it, in the same recipe, and drawn the same in the export and in the
+editor's preview. The numbers behind them are rows in `src/animations.ts`.
+
+* `captions.anim`: how the words come. `onebyone` (one word at a time), `popin` (a group of about 3 words, each word popping in as it is said),
+  `popline` (the whole group popping in together), `buildup` (a line of up to about 6 words that builds word by word), `highlight` (the group is there
+  whole and the word being said is lit: in the style's `highlight.colour`, or on a box when the style has a `highlight.box`; a keyword is not coloured
+  then, the lit word is what stands out) and `fullline` (a line of up to about 6 words, shown whole). It sets `mode`, `words` and how words appear itself,
+  over a preset's `captions.mode` and `words`. Leave it out and the style's own way (and the preset's) holds.
+* `captions.place`: `below` (the default: the room the layout planned for them), `over` (over the lower part of the picture) or `middle` (in the middle of
+  the picture). The room moves along the frame and keeps its size; it keeps clear of the title's room unless the title is `off`, and a layout that does not
+  say where its picture is keeps the planned room.
+* `title: { "mode": "sub", "text": "..." }`: the style's own title with a smaller second line under it (the style's `title.sub` says how small and what colour).
+
+A style file may leave out `caption.highlight` and `title.sub` (older files do).
+
 ## Fonts
 
 Bundled look-alikes under the SIL Open Font Licence (`fonts/`, licences in `fonts/licences/`): Inter for
-Helvetica Neue, Nunito Sans for Avenir Next, League Gothic for Futura Condensed, Gelasio for Georgia. See
+Helvetica Neue, Nunito Sans for Avenir Next, League Gothic for Futura Condensed, Gelasio (Bold, and SemiBold Italic for `serif`) for Georgia. See
 `fonts/README.md`.
 
 ## Tests and checks

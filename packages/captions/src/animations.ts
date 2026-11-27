@@ -1,0 +1,72 @@
+// The caption options a person picks from beside the caption style (its look): how the words come, where the captions sit, and
+// the headline's second line. Each is a row of numbers here, not code, the way a style is a file.
+
+import { Problem } from './problem.ts';
+import type { Highlight, Pop, SubLine } from './styles.ts';
+
+/** How the words come: one word at a time, or a group of up to three words whose words each pop in as they are said, the whole group at once,
+ * a line of up to six that builds word by word, a group whose spoken word is lit, or a line of up to six shown whole. */
+export type Animation = 'onebyone' | 'popin' | 'popline' | 'buildup' | 'highlight' | 'fullline';
+
+/** Where the captions sit: where the layout planned them, over the lower part of the picture, or in the middle of the picture. */
+export type Place = 'below' | 'over' | 'middle';
+
+export interface Plan {
+  /** As the style's `mode`, `words`, and, when not null, `chars`, `wrap` and `reveal`: what the animation sets in place of the style's own. */
+  mode: 'phrase' | 'word';
+  words: number;
+  /** A group holds at most this many characters: the larger of this and the style's own (a longer line needs more). */
+  chars: number | null;
+  wrap: boolean | null;
+  /** Words come in one by one: hidden until said (`reveal`), each popping in as it is said (`pop`: 'word'). */
+  reveal: { dim: number; seconds: number } | null;
+  /** What pops: the group when it comes (`group`), each word as it is said (`word`), nothing (null). The steps are the style's own, or `POP`. */
+  pop: 'group' | 'word' | null;
+  /** The word being said is lit (and a keyword is not coloured: the lit word is the one that stands out). */
+  lit: boolean;
+}
+
+export const POP: Pop = [[0, 0.86], [0.03, 1.04], [0.065, 1]];
+
+export const ANIMATIONS: Record<Animation, Plan> = {
+  onebyone: { mode: 'word', words: 1, chars: null, wrap: null, reveal: null, pop: 'group', lit: false },
+  popin: { mode: 'phrase', words: 3, chars: null, wrap: null, reveal: { dim: 0, seconds: 0 }, pop: 'word', lit: false },
+  popline: { mode: 'phrase', words: 3, chars: null, wrap: null, reveal: null, pop: 'group', lit: false },
+  buildup: { mode: 'phrase', words: 6, chars: 40, wrap: true, reveal: { dim: 0, seconds: 0 }, pop: 'word', lit: false },
+  highlight: { mode: 'phrase', words: 3, chars: null, wrap: null, reveal: null, pop: null, lit: true },
+  fullline: { mode: 'phrase', words: 6, chars: 40, wrap: true, reveal: null, pop: null, lit: false },
+};
+
+export interface Placing {
+  /** Where the middle of the caption zone goes, as a share of the picture's height from its top. */
+  at: number;
+}
+
+/** `below` is the zone the layout planned and has no row. */
+export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
+  over: { at: 0.8 },
+  middle: { at: 0.5 },
+};
+
+/** The lit word of a style that does not say how: in its keyword colour (or yellow), on dark ink when boxed. */
+export const HIGHLIGHT: Highlight = { colour: '#ffe23d', ink: '#0e0e12', box: null };
+
+/** The second line of a headline, unless the style says how. */
+export const SUB_LINE: SubLine = { size: 0.68, colour: null };
+
+/** The plan of an animation by name; a name that is not one is a plain problem. */
+export function animation(name: string): Plan {
+  if (!Object.hasOwn(ANIMATIONS, name)) {
+    throw new Problem('bad_input', `"${name}" is not a way for the caption words to come.`, { fix: `Use one of: ${Object.keys(ANIMATIONS).join(', ')}.` });
+  }
+  return ANIMATIONS[name as Animation];
+}
+
+/** The place by name (`below` when not given); a name that is not one is a plain problem. */
+export function place(name: string | undefined): Place {
+  if (name === undefined) return 'below';
+  if (name !== 'below' && !Object.hasOwn(PLACES, name)) {
+    throw new Problem('bad_input', `"${name}" is not a place for the captions.`, { fix: 'Use one of: below, over, middle.' });
+  }
+  return name as Place;
+}
