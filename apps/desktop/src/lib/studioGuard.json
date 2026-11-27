@@ -1,0 +1,1192 @@
+{
+  "cases": [
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "centered",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "the usual choice",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "split",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a split frame with the captions below",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "frame": "split",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "speaker_colour",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "none",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "pip",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a picture in picture frame, no captions",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "off": true,
+          "place": "below"
+        },
+        "frame": "pip",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "centered",
+        "handle": "@samrivera",
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": "Sam Rivera",
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "xdark"
+      },
+      "effects": [],
+      "name": "a post card",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "template": {
+          "dark": true,
+          "handle": "@samrivera",
+          "kind": "post",
+          "name": "Sam Rivera"
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "centered",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "news"
+      },
+      "effects": [],
+      "name": "the news card",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "template": {
+          "kind": "news"
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "solo",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": "Dogs",
+        "pollQuestion": "Cats or dogs?",
+        "size": "9:16",
+        "subLine": null,
+        "template": "poll"
+      },
+      "effects": [],
+      "name": "a poll with its own words",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "template": {
+          "a": "Yes",
+          "b": "Dogs",
+          "kind": "poll",
+          "question": "Cats or dogs?"
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "over",
+        "commentText": "  Is this actually true?  ",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "solo",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "comment"
+      },
+      "effects": [],
+      "name": "a comment, the captions over the picture",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "over"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "template": {
+          "kind": "comment",
+          "text": "Is this actually true?"
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "solo",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "tiktok"
+      },
+      "effects": [],
+      "name": "a hook box sticker",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "template": {
+          "kind": "hook"
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "zoom",
+        "ending": "handle",
+        "frame": "centered",
+        "handle": "@samrivera",
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [
+        {
+          "end": 15.26,
+          "kind": "zoom",
+          "source": "auto",
+          "start": 12.0,
+          "strength": 0.5
+        },
+        {
+          "end": 16.12,
+          "kind": "zoom",
+          "source": "auto",
+          "start": 15.5,
+          "strength": 0.5
+        }
+      ],
+      "name": "a handle end card with the zoom punch",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "emph": "zoom",
+        "ending": {
+          "card": {
+            "fade_in": 0.333,
+            "seconds": 1.85,
+            "text": "@samrivera"
+          }
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "follow",
+        "frame": "centered",
+        "handle": null,
+        "headline": "sub",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": "From the full episode",
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a second line and the follow badge",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "ending": {
+          "follow": {}
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "sub",
+          "text": "From the full episode"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "logo",
+        "frame": "centered",
+        "handle": null,
+        "headline": "on",
+        "logo": "/logos/logo.png",
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "the logo watermark",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "ending": {
+          "logo": {
+            "image": "/logos/logo.png"
+          }
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "gradient",
+        "bgColour": null,
+        "bgFrom": "#2b1055",
+        "bgImage": null,
+        "bgTo": "#7597de",
+        "capAnim": "popin",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "centered",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "flash",
+        "pad": "p",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "1:1",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [
+        {
+          "end": 10.28,
+          "kind": "flash",
+          "source": "auto",
+          "start": 9.88,
+          "strength": 0.5
+        }
+      ],
+      "name": "a gradient background, square, padded",
+      "recipe": {
+        "bg": {
+          "from": "#2b1055",
+          "kind": "gradient",
+          "to": "#7597de"
+        },
+        "captions": {
+          "anim": "popin",
+          "place": "below"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "pad": "padded",
+        "size": "1:1",
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "color",
+        "bgColour": "#1f3a5f",
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "wide",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "r",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "4:5",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a colour background, 4:5, rounded",
+      "recipe": {
+        "bg": {
+          "colour": "#1f3a5f",
+          "kind": "colour"
+        },
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "pad": "rounded",
+        "size": "4:5",
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "image",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": "/logos/logo.png",
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "solo",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a picture of their own behind the clip",
+      "recipe": {
+        "bg": {
+          "file": "/logos/logo.png",
+          "kind": "image"
+        },
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_style": "box",
+      "choice": {
+        "bg": "blur",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "box",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "none",
+        "ending": "stop",
+        "frame": "centered",
+        "handle": null,
+        "headline": "off",
+        "logo": null,
+        "look": "dark",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [
+        {
+          "end": 16.12,
+          "kind": "look",
+          "params": {
+            "name": "dark"
+          },
+          "source": "auto",
+          "start": 9.88,
+          "strength": 0.5
+        }
+      ],
+      "name": "a blurred background, a dark look, box captions, no headline",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "off"
+        }
+      }
+    },
+    {
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "emph": "shake",
+        "ending": "stop",
+        "frame": "centered",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "warm",
+        "music": "rise",
+        "musicPeak": -2.0,
+        "musicRise": 6.0,
+        "musicVolume": -14.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [
+        {
+          "end": 16.12,
+          "kind": "look",
+          "params": {
+            "name": "warm"
+          },
+          "source": "auto",
+          "start": 9.88,
+          "strength": 0.5
+        },
+        {
+          "end": 12.4,
+          "kind": "shake",
+          "source": "auto",
+          "start": 12.0,
+          "strength": 0.5
+        },
+        {
+          "end": 15.9,
+          "kind": "shake",
+          "source": "auto",
+          "start": 15.5,
+          "strength": 0.5
+        }
+      ],
+      "name": "music that rises, warm look, shake",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "emph": "shake",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -14.0,
+          "rise": {
+            "peak": -2.0,
+            "seconds": 6.0
+          },
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    }
+  ],
+  "clip": {
+    "captions": {
+      "keywords": [
+        "wild"
+      ],
+      "style": "speaker_colour",
+      "swears": "show"
+    },
+    "cuts": [
+      {
+        "earliest": 10.3,
+        "hide": "zoom",
+        "latest": 11.0,
+        "reason": "filler"
+      },
+      {
+        "earliest": 12.5,
+        "hide": "zoom",
+        "latest": 15.0,
+        "reason": "pause"
+      }
+    ],
+    "hook": {
+      "highlight": [],
+      "lines": [
+        "That was wild, honestly!"
+      ]
+    },
+    "id": "3-that-was-wild-honestly",
+    "kept": [
+      {
+        "end": 10.42,
+        "start": 9.88
+      },
+      {
+        "end": 12.62,
+        "start": 10.88
+      },
+      {
+        "end": 16.12,
+        "start": 14.88
+      }
+    ],
+    "layout_settings": {},
+    "parts": [
+      {
+        "layout": "auto",
+        "start": 9.88
+      }
+    ],
+    "scorecard": {
+      "category": "funny",
+      "hook_type": "quote",
+      "length_note": "Only 3.5 s after cleanup, under the 10 s minimum.",
+      "mood": "funny",
+      "peak_at": 0.4000000059604645,
+      "punchline": "wild",
+      "punchlines": [
+        {
+          "end": 12.5,
+          "kind": "punchline",
+          "start": 12.0,
+          "words": "wild"
+        },
+        {
+          "end": 15.9,
+          "kind": "punchline",
+          "start": 15.5,
+          "words": "honestly"
+        }
+      ],
+      "reason": "It is funny.",
+      "risky": true,
+      "scores": {
+        "energy": 9,
+        "hook": 8,
+        "moment": 7,
+        "share": 8,
+        "stands_alone": 7
+      },
+      "share_reason": "For anyone who says it is fine.",
+      "total": 7.800000190734863
+    },
+    "sounds": {
+      "auto": true,
+      "cues": [],
+      "on": false,
+      "volume": 1.0
+    },
+    "steps": [],
+    "version": 2,
+    "video": {
+      "duration": 100.0,
+      "height": 1080,
+      "key": "youtube-test",
+      "language": "en",
+      "origin": "https://example.com/watch",
+      "title": "Kai plays",
+      "transcript": "test",
+      "width": 1920
+    },
+    "words": [
+      {
+        "confidence": 0.8999999761581421,
+        "end": 10.3,
+        "start": 10.0,
+        "text": "Honestly,"
+      },
+      {
+        "confidence": 0.8999999761581421,
+        "end": 10.8,
+        "start": 10.5,
+        "text": "um"
+      },
+      {
+        "confidence": 0.8999999761581421,
+        "end": 11.3,
+        "start": 11.0,
+        "text": "that"
+      },
+      {
+        "confidence": 0.8999999761581421,
+        "end": 11.5,
+        "start": 11.3,
+        "text": "was"
+      },
+      {
+        "confidence": 0.8999999761581421,
+        "end": 12.0,
+        "start": 11.5,
+        "text": "fucking"
+      },
+      {
+        "confidence": 0.8999999761581421,
+        "end": 12.5,
+        "start": 12.0,
+        "text": "wild."
+      },
+      {
+        "confidence": 0.8999999761581421,
+        "end": 15.3,
+        "start": 15.0,
+        "text": "Then"
+      },
+      {
+        "confidence": 0.8999999761581421,
+        "end": 15.4,
+        "start": 15.3,
+        "text": "it"
+      },
+      {
+        "confidence": 0.8999999761581421,
+        "end": 16.0,
+        "start": 15.4,
+        "text": "ended."
+      }
+    ],
+    "zooms": []
+  }
+}

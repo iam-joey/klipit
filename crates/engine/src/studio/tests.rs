@@ -1196,3 +1196,94 @@ fn the_window_is_told_what_picking_each_option_brings_along_with_the_list() {
         }
     }
 }
+
+/// What the engine writes into a clip for a choice (its recipe, caption look and effects), for about a dozen varied choices on one clip: the file the window's own
+/// rebuilding of a clip from a choice (`previewClip`, in `apps/desktop/src/lib/studio.ts`) is checked against, so that the preview cannot drift from the export.
+/// `UPDATE_FIXTURES=1 cargo test --lib studio::` writes it again.
+const GUARD: &str = "../../apps/desktop/src/lib/studioGuard.json";
+
+/// The clip the guard is made on: three kept stretches, and two punchlines apart enough for two emphasis moments.
+fn guard_clip() -> ClipFile {
+    let mut clip = made();
+    clip.scorecard.as_mut().unwrap().punchlines.push(crate::picks::Punchline { kind: crate::picks::TagKind::Punchline, words: "honestly".into(), start: 15.5, end: 15.9 });
+    clip
+}
+
+fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
+    let with = |picks: &[(&str, &str)]| {
+        let mut choice = StyleChoice::default();
+        for (group, option) in picks {
+            choice = choice.with_pick(group, option);
+        }
+        choice
+    };
+    let mut handle_end = with(&[("ending", "handle")]);
+    handle_end.handle = Some("@samrivera".into());
+    let mut sub_line = with(&[("headline", "sub"), ("ending", "follow")]);
+    sub_line.sub_line = Some("From the full episode".into());
+    let mut logo = with(&[("ending", "logo")]);
+    logo.logo = Some(GUARD_LOGO.into());
+    let mut post = with(&[("template", "xdark")]);
+    (post.name, post.handle) = (Some("Sam Rivera".into()), Some("@samrivera".into()));
+    let mut poll = with(&[("template", "poll")]);
+    (poll.poll_question, poll.poll_a, poll.poll_b) = (Some("Cats or dogs?".into()), None, Some("Dogs".into()));
+    let mut comment = with(&[("template", "comment"), ("capPos", "over")]);
+    comment.comment_text = Some("  Is this actually true?  ".into());
+    let mut gradient = with(&[("bg", "gradient"), ("size", "1:1"), ("pad", "p"), ("capAnim", "popin"), ("opening", "flash")]);
+    (gradient.bg_from, gradient.bg_to) = (Some("#2b1055".into()), Some("#7597de".into()));
+    let mut colour = with(&[("bg", "color"), ("size", "4:5"), ("pad", "r"), ("frame", "wide")]);
+    colour.bg_colour = Some("#1f3a5f".into());
+    let mut picture = with(&[("bg", "image"), ("frame", "solo")]);
+    picture.bg_image = Some(GUARD_LOGO.into());
+    let mut rise = with(&[("music", "rise"), ("look", "warm"), ("emph", "shake")]);
+    (rise.music_volume, rise.music_peak, rise.music_rise) = (-14.0, -2.0, 6.0);
+    vec![
+        ("the usual choice", StyleChoice::default()),
+        ("a split frame with the captions below", with(&[("frame", "split")])),
+        ("a picture in picture frame, no captions", with(&[("frame", "pip"), ("capLook", "none")])),
+        ("a post card", post),
+        ("the news card", with(&[("template", "news")])),
+        ("a poll with its own words", poll),
+        ("a comment, the captions over the picture", comment),
+        ("a hook box sticker", with(&[("template", "tiktok")])),
+        ("a handle end card with the zoom punch", { let mut choice = handle_end; choice.set("emph", "zoom"); choice }),
+        ("a second line and the follow badge", sub_line),
+        ("the logo watermark", logo),
+        ("a gradient background, square, padded", gradient),
+        ("a colour background, 4:5, rounded", colour),
+        ("a picture of their own behind the clip", picture),
+        ("a blurred background, a dark look, box captions, no headline", with(&[("bg", "blur"), ("look", "dark"), ("capLook", "box"), ("headline", "off")])),
+        ("music that rises, warm look, shake", rise),
+    ]
+}
+
+/// A stand-in for the person's logo, at the same place on every machine: its name is swapped for this one in what is written.
+const GUARD_LOGO: &str = "/logos/logo.png";
+
+#[test]
+fn what_the_engine_writes_into_a_clip_for_a_choice_is_the_file_the_previews_own_rebuilding_is_checked_against() {
+    let home = Path::new("/no/such/home");
+    let real_logo = logo_file();
+    let base = guard_clip();
+    let mut cases = Vec::new();
+    for (name, choice) in guard_choices() {
+        let mut on_disk = choice.clone();
+        on_disk.logo = on_disk.logo.map(|_| real_logo.display().to_string());
+        on_disk.bg_image = on_disk.bg_image.map(|_| real_logo.display().to_string());
+        let mut clip = base.clone();
+        Styler::new(home, on_disk.build("podcast").unwrap(), &on_disk).unwrap().put_on(&mut clip).unwrap();
+        cases.push(json!({
+            "name": name,
+            "choice": choice,
+            "recipe": clip.recipe,
+            "effects": clip.effects,
+            "captions_style": clip.captions.style,
+        }));
+    }
+    let written = serde_json::to_string_pretty(&json!({ "clip": base, "cases": cases })).unwrap().replace(&real_logo.display().to_string(), GUARD_LOGO) + "\n";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(GUARD);
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        std::fs::write(&path, &written).unwrap();
+    }
+    assert!(std::fs::read_to_string(&path).is_ok_and(|have| have == written), "{GUARD} is not what the engine writes: run `UPDATE_FIXTURES=1 cargo test --lib studio::` and commit it");
+}

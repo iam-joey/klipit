@@ -250,12 +250,12 @@ function templateWith(template: NonNullable<Mapping["template"]>, choice: StyleC
 function effectsOf(mappings: Mapping[], kept: { start: number; end: number }[]): Effect[] {
   const made: Effect[] = [];
   const look = mappings.find((mapping) => mapping.look)?.look;
-  if (look) made.push({ kind: "look", start: kept[0]!.start, end: kept[kept.length - 1]!.end, params: { name: look }, source: "auto" });
+  if (look) made.push({ kind: "look", start: kept[0]!.start, end: kept[kept.length - 1]!.end, strength: USUAL_STRENGTH, params: { name: look }, source: "auto" });
   for (const { effect } of mappings) {
     if (!effect) continue;
     const from = effect.from ?? 0;
     const to = effect.to ?? from + (USUAL_SECONDS[effect.kind] ?? clipSeconds(kept));
-    made.push({ kind: effect.kind, start: toSource(kept, from), end: toSource(kept, Math.min(to, clipSeconds(kept))), strength: effect.strength, params: effect.params, source: "auto" });
+    made.push({ kind: effect.kind, start: toSource(kept, from), end: toSource(kept, Math.min(to, clipSeconds(kept))), strength: effect.strength ?? USUAL_STRENGTH, ...(effect.params && Object.keys(effect.params).length > 0 ? { params: effect.params } : {}), source: "auto" });
   }
   return made;
 }
@@ -282,10 +282,12 @@ function emphasisEffects(emph: string | undefined, clip: PreviewClip): Effect[] 
   const seconds = clipSeconds(clip.kept);
   return bigMoments(clip as never).map((at) => {
     const from = toClip(clip.kept, at);
-    return { kind: emph, start: toSource(clip.kept, from), end: toSource(clip.kept, Math.min(seconds, from + USUAL_SECONDS[emph]!)), source: "auto" };
+    return { kind: emph, start: toSource(clip.kept, from), end: toSource(clip.kept, Math.min(seconds, from + USUAL_SECONDS[emph]!)), strength: USUAL_STRENGTH, source: "auto" };
   });
 }
 
+/** How much an effect has when nothing says (`Effect::usual_strength`). */
+const USUAL_STRENGTH = 0.5;
 /** How long an effect lasts when the list does not say (`EffectKind::usual_seconds`). */
 const USUAL_SECONDS: Record<string, number> = { zoom: 1, push_in: 4, shake: 0.4, flash: 0.3, whip: 0.35, emphasis: 0.5, sticker: 1.4 };
 
@@ -323,7 +325,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(size ? { size } : {}),
     ...(pad ? { pad } : {}),
     ...(frame ? { frame } : {}),
-    captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim, place: mappings.find((mapping) => mapping.caption_place)?.caption_place },
+    captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim, place: mappings.find((mapping) => mapping.caption_place)?.caption_place, ...(mappings.some((mapping) => mapping.captions_off) ? { off: true } : {}) },
     ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : { mode: title.mode } } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
     ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
@@ -333,7 +335,6 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const own = (base.effects ?? []).filter((effect) => effect.source !== "auto" && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
   const clip: PreviewClip = {
     ...base,
-    ...(mappings.some((mapping) => mapping.captions_off) ? { words: [] } : {}),
     ...(plan ? { parts: plan.parts, zooms: plan.zooms, layout_settings: { ...base.layout_settings, ...plan.layout_settings } } : {}),
     captions: { ...base.captions, style: mappings.find((mapping) => mapping.caption_style)?.caption_style ?? base.captions.style },
     effects: [...own, ...effectsOf(mappings, base.kept), ...emphasisEffects(emph, base)],
