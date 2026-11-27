@@ -37,7 +37,7 @@ pub use checks::Dropped;
 pub use curve::{label as score_label, look as score_look};
 pub use settings::{lead_in, lead_in_to_cut, skip_lead_in};
 use settings::{Lean, Opening, Weights};
-pub use tags::{norm, LineKeywords, Punchline, Tag, TagKind};
+pub use tags::{norm, Joke, JokeKind, LineKeywords, Punchline, Tag, TagKind};
 
 pub const PICKS_FILE: &str = "picks.json";
 const KIND_FILE: &str = "pick-type.json";
@@ -51,7 +51,7 @@ const LENGTHS_FROM: u32 = 6;
 /// A clip that is not looking for short or long (a gaming video, or a range the person gave) is 20 to 60 seconds long; a gaming clip
 /// is 10 to 30, the lengths the winning reels have (see `gaming::shape`).
 const DEFAULT_LENGTH: (f64, f64) = (20.0, 60.0);
-const GAMING_LENGTH: (f64, f64) = (crate::gaming::shape::SHORTEST, crate::gaming::shape::LONGEST);
+const GAMING_LENGTH: (f64, f64) = (crate::gaming::shape::PICKED_SHORTEST, crate::gaming::shape::LONGEST);
 /// About one clip for every five minutes of video, and never fewer than five.
 const SECONDS_PER_CLIP: f64 = 300.0;
 /// "All" asks for a clip for every minute of the video.
@@ -278,6 +278,9 @@ pub struct Candidate {
     /// Where the laughs and payoffs land, as the model marked them.
     #[serde(default)]
     pub punchlines: Vec<Tag>,
+    /// Why the clip is funny: the line that carries it and the reason. Only asked of a gaming video.
+    #[serde(default)]
+    pub joke: Option<Joke>,
     /// The words it would highlight in each sentence's captions.
     #[serde(default)]
     pub keywords: Vec<LineKeywords>,
@@ -331,6 +334,9 @@ pub struct Pick {
     /// Where the laughs and payoffs land (up to three), each with its kind and time, for the sound effects.
     #[serde(default)]
     pub punchlines: Vec<Punchline>,
+    /// Why a gaming clip is funny (its line, with the time it is said, and the reason). `None` for a podcast clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joke: Option<Joke>,
     /// The words to highlight in the captions, from the sentences of the clip.
     #[serde(default)]
     pub keywords: Vec<String>,
@@ -876,7 +882,7 @@ mod tests {
                 let clip = json!({
                     "first": first + 1, "last": first + 8, "category": "funny",
                     "scores": {"hook": 5 + first / 120 % 5, "moment": 7, "stands_alone": 7, "energy": 7, "share": 7},
-                    "title": format!("Clip after {first}"), "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "mood": "funny", "punchlines": [{"kind": "punchline", "words": "thing"}], "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
+                    "title": format!("Clip after {first}"), "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "mood": "funny", "punchlines": [{"kind": "punchline", "words": "thing"}], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
                 });
                 let mut clip = clip;
                 if prompt.contains("\"on_topic\"") {

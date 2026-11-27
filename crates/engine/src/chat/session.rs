@@ -1066,7 +1066,8 @@ fn params_of(kind: EffectKind) -> String {
         EffectKind::Sticker => "emoji name, at [x,y], size share of width",
         EffectKind::ProgressBar => "colour, position",
         EffectKind::Look => "name",
-        EffectKind::Shake | EffectKind::Flash => "",
+        EffectKind::Pop => "text (one to four words in capitals), at [x,y], size share of width, colour, turn degrees",
+        EffectKind::Shake | EffectKind::Flash | EffectKind::Freeze => "",
     };
     if params.is_empty() {
         String::new()

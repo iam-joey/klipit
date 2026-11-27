@@ -328,6 +328,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         reason: clip.reason.clone().unwrap_or_default(),
         punchline: String::new(),
         punchlines: Vec::new(),
+        joke: None,
         risky: false,
         opening_note: None,
         hook_type: None,

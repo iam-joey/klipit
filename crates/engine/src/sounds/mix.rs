@@ -151,14 +151,16 @@ fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span]) -> String {
             if index > 0 { JOIN / 2.0 } else { 0.0 },
             if index + 1 < parts { JOIN / 2.0 } else { 0.0 },
         );
-        // The clip opens and closes with a short fade, so that it does not click against the silence round it.
+        // The clip opens and closes with a short fade, so that it does not click against the silence round it. A style may ask for a longer
+        // one at the end (a finish for the cut: see `gaming::edit`).
+        let closing = clip.recipe.as_ref().and_then(|recipe| recipe.ending.audio_fade).unwrap_or(0.012).min(span.seconds() + lead);
         let fades = format!(
             "{}{}",
             if index == 0 { ",afade=t=in:d=0.01" } else { "" },
             if index + 1 == parts {
                 format!(
-                    ",afade=t=out:st={:.3}:d=0.012",
-                    (span.seconds() + lead - 0.012).max(0.0)
+                    ",afade=t=out:st={:.3}:d={closing:.3}",
+                    (span.seconds() + lead - closing).max(0.0)
                 )
             } else {
                 String::new()
@@ -293,7 +295,13 @@ fn sound_track(clip: &ClipFile, library: &Library) -> Result<(Vec<f32>, usize)> 
     // The sounds the clip's effects bring (a whoosh with a whip) play even with the sounds turned off: the effect asked for them.
     for cue in clip.sounds.cues.iter().cloned().chain(clip.effect_cues()) {
         let cue = &cue;
-        let sound = library.get(&cue.name)?;
+        // A sound a style's recipe asked for that this library has not (another folder of sounds was chosen since) is left out; a person's own
+        // choice that is missing is an error that names the sounds there are.
+        let sound = match library.find(&cue.name) {
+            Some(sound) => sound,
+            None if cue.by == crate::clips::CueSource::Manual => library.get(&cue.name)?,
+            None => continue,
+        };
         let Some(start) = starts(cue, library, &timeline) else {
             continue;
         };
@@ -894,6 +902,34 @@ mod tests {
             around as f64 <= elsewhere as f64 * 1.15 + 2.0,
             "a click at the join: {around} against {elsewhere} (height {height})"
         );
+    }
+
+    #[test]
+    fn a_style_can_ask_for_the_sound_to_fade_out_over_a_fifth_of_a_second_at_the_end_and_without_it_the_cut_is_only_kept_from_clicking() {
+        let folder = scratch("sounds-ending-fade");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        ffmpeg(&["-f", "lavfi", "-i", "sine=frequency=330:duration=20", "-af", "volume=0.3", "-ar", "48000", &text(&source)]).unwrap();
+        let (mut clip, library) = (clip(), Library::starter().unwrap());
+        clip.sounds.cues.clear();
+        clip.parts[0].start = 1.0;
+        let level = |samples: &[i16], from: f64, to: f64| {
+            let part = &samples[(from * 48000.0) as usize..(to * 48000.0) as usize];
+            (part.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / part.len() as f64).sqrt()
+        };
+        let plain = folder.join("plain.wav");
+        mix(&clip, &library, &source, &plain, &Censor::none()).unwrap();
+        let samples = samples_of(&plain);
+        // Nine seconds kept: the last 20 ms are as loud as the rest but for the click-free 12 ms fade.
+        assert!(level(&samples, 8.95, 8.99) > 0.5 * level(&samples, 4.0, 5.0));
+        clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "gaming_seam", "ending": {"audio_fade": 0.2}})).unwrap());
+        let faded = folder.join("faded.wav");
+        mix(&clip, &library, &source, &faded, &Censor::none()).unwrap();
+        let samples = samples_of(&faded);
+        let (loud, middle, last) = (level(&samples, 4.0, 5.0), level(&samples, 8.85, 8.9), level(&samples, 8.97, 9.0));
+        assert!(middle < 0.8 * loud && middle > 0.3 * loud, "{middle} against {loud}");
+        assert!(last < 0.12 * loud, "{last} against {loud}");
     }
 
     #[test]

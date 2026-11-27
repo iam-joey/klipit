@@ -19,6 +19,8 @@ use crate::problem::{Code, Problem};
 use crate::process::run_bytes;
 
 pub const LABELS_FILE: &str = "labels.json";
+/// The same file under the name a person's own folder of sounds may give it (with a `use` line and a `peak` for each sound).
+pub const CATALOG_FILE: &str = "sounds.json";
 /// The folder of the Clipkit home folder that holds a person's own library.
 pub const FOLDER: &str = "sounds";
 /// Every sound is played at this rate.
@@ -42,10 +44,23 @@ pub enum Kind {
     Fail,
     /// Rising noise that ends on its peak: it leads into its moment.
     Riser,
+    /// A "bruh": a dumb moment or a small fail.
+    Bruh,
+    /// A record scratch: the stop just before the payoff.
+    Scratch,
+    /// An air horn: after a joke has landed.
+    Horn,
+    /// A tape stop: an abrupt end.
+    TapeStop,
+    /// A short crowd laugh.
+    Laugh,
+    /// A sad trombone or violin: after a loss.
+    Sad,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [
+    /// The kinds the starter set has a sound for.
+    pub const CORE: [Kind; 7] = [
         Kind::Hit,
         Kind::Boom,
         Kind::Whoosh,
@@ -54,6 +69,31 @@ impl Kind {
         Kind::Fail,
         Kind::Riser,
     ];
+    pub const ALL: [Kind; 13] = [
+        Kind::Hit,
+        Kind::Boom,
+        Kind::Whoosh,
+        Kind::Pop,
+        Kind::Ding,
+        Kind::Fail,
+        Kind::Riser,
+        Kind::Bruh,
+        Kind::Scratch,
+        Kind::Horn,
+        Kind::TapeStop,
+        Kind::Laugh,
+        Kind::Sad,
+    ];
+
+    /// What stands in for this kind when a library has no sound of it (the starter set has only the first seven kinds): a "bruh" or a
+    /// sad trombone is falling notes, a record scratch a riser into the moment. An air horn or a laugh has no stand-in: it is left out.
+    pub fn fallback(self) -> Option<Kind> {
+        match self {
+            Kind::Bruh | Kind::Sad | Kind::TapeStop => Some(Kind::Fail),
+            Kind::Scratch => Some(Kind::Riser),
+            _ => None,
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -64,6 +104,12 @@ impl Kind {
             Kind::Ding => "ding",
             Kind::Fail => "fail",
             Kind::Riser => "riser",
+            Kind::Bruh => "bruh",
+            Kind::Scratch => "scratch",
+            Kind::Horn => "horn",
+            Kind::TapeStop => "tape_stop",
+            Kind::Laugh => "laugh",
+            Kind::Sad => "sad",
         }
     }
 }
@@ -75,12 +121,29 @@ struct Label {
     file: String,
     kind: Kind,
     loudness: f64,
+    /// Where in the sound its moment lands, in seconds: a hit's first thump, a riser's top. A riser's is its end and any other's its start
+    /// when this is not given.
+    #[serde(default)]
+    peak: Option<f64>,
+    /// What the sound is typically for, in a few words (shown to a person; the rules do not read it).
+    #[serde(default, rename = "use")]
+    uses: Option<String>,
+    /// Where the file came from, its licence and its length: for the person who keeps the folder (the engine does not read them).
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    licence: Option<String>,
+    #[serde(default)]
+    seconds: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Labels {
     sounds: Vec<Label>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    note: Option<String>,
 }
 
 /// One sound, ready to play: mono, at [`RATE`], scaled so its loudest point is 1.
@@ -90,6 +153,10 @@ pub struct Sound {
     pub kind: Kind,
     /// Where the loudest point lands, in dB below full scale.
     pub loudness: f64,
+    /// Where in the sound its moment lands, in seconds: the sound is started that long before the moment it is for.
+    pub peak: f64,
+    /// What it is typically for.
+    pub uses: String,
     pub samples: Vec<f32>,
 }
 
@@ -155,7 +222,11 @@ impl Library {
 
     /// The library in `folder`: its labels file and the sound files it names.
     pub fn load(folder: &Path) -> Result<Self> {
-        let labels_file = folder.join(LABELS_FILE);
+        let labels_file = if folder.join(LABELS_FILE).is_file() || !folder.join(CATALOG_FILE).is_file() {
+            folder.join(LABELS_FILE)
+        } else {
+            folder.join(CATALOG_FILE)
+        };
         let text = std::fs::read_to_string(&labels_file).map_err(|error| Problem::new(Code::BadFile, format!("The sound library {} has no readable {LABELS_FILE}.", folder.display())).fix("A sound library is a folder of sound files with a labels.json that names each one and gives its kind and loudness.").detail(error.to_string()))?;
         let labels: Labels = serde_json::from_str(&text).map_err(|error| {
             Problem::new(
@@ -174,10 +245,15 @@ impl Library {
         Self::build(labels, |file| decode(&folder.join(file)))
     }
 
-    /// The library to use: the person's own in `sounds` inside `home` when there is one, otherwise the starter set.
+    /// The library to use: the folder the person chose in the settings (`sounds_folder`) when it holds one, else their own in `sounds`
+    /// inside `home`, else the starter set. A chosen folder with no sounds in it is the starter set too.
     pub fn open(home: &Path) -> Result<Self> {
+        let holds = |folder: &Path| folder.join(LABELS_FILE).is_file() || folder.join(CATALOG_FILE).is_file();
+        if let Some(chosen) = crate::settings::sounds_folder(home).filter(|folder| holds(folder)) {
+            return Self::load(&chosen);
+        }
         let own = home.join(FOLDER);
-        if own.join(LABELS_FILE).is_file() {
+        if holds(&own) {
             Self::load(&own)
         } else {
             Self::starter()
@@ -213,10 +289,20 @@ impl Library {
                 .into());
             }
             samples.iter_mut().for_each(|sample| *sample /= peak);
+            let seconds = samples.len() as f64 / f64::from(RATE);
+            // A riser builds to its end; any other sound has its moment where it starts unless the labels say otherwise.
+            let moment = label
+                .peak
+                .unwrap_or(if label.kind == Kind::Riser { seconds } else { 0.0 });
+            if !moment.is_finite() || !(0.0..=seconds).contains(&moment) {
+                return Err(Problem::new(Code::BadFile, format!("The peak of \"{}\" must be a time inside the sound, in seconds.", label.name)).into());
+            }
             sounds.push(Sound {
                 name: label.name,
                 kind: label.kind,
                 loudness: label.loudness,
+                peak: moment,
+                uses: label.uses.unwrap_or_default(),
                 samples,
             });
         }
@@ -230,6 +316,15 @@ impl Library {
     /// The first sound of `kind`, in the order of the labels file.
     pub fn first_of(&self, kind: Kind) -> Option<&Sound> {
         self.sounds.iter().find(|sound| sound.kind == kind)
+    }
+
+    /// The sound a recipe asks for: the one called `name`, else the first of `kind`, else the first of the kind that stands in for it
+    /// (see [`Kind::fallback`]), so a recipe written for a folder of meme sounds still works on the starter set. `None` when the library
+    /// has nothing of the kind or its stand-in: that sound is left out.
+    pub fn pick(&self, name: &str, kind: Kind) -> Option<&Sound> {
+        self.find(name)
+            .or_else(|| self.first_of(kind))
+            .or_else(|| kind.fallback().and_then(|other| self.first_of(other)))
     }
 
     /// The sound called `name`, or a problem that names the ones there are.
@@ -339,7 +434,7 @@ mod tests {
     fn the_starter_set_is_seven_sounds_one_of_each_kind_each_scaled_to_its_loudest_point() {
         let library = Library::starter().unwrap();
         assert_eq!(library.sounds.len(), 7);
-        for kind in Kind::ALL {
+        for kind in Kind::CORE {
             assert!(library.first_of(kind).is_some(), "{kind:?}");
         }
         for sound in &library.sounds {
@@ -403,6 +498,63 @@ mod tests {
             std::fs::copy(folder.join(file), home.join(FOLDER).join(file)).unwrap();
         }
         assert_eq!(Library::open(&home).unwrap().sounds.len(), 1);
+    }
+
+    fn tone(frames: usize) -> Vec<u8> {
+        let data: Vec<u8> = (0..frames).flat_map(|index| (((index % 50) as i16 - 25) * 100).to_le_bytes()).collect();
+        let mut file = b"RIFF".to_vec();
+        file.extend((36 + data.len() as u32).to_le_bytes());
+        file.extend(b"WAVEfmt ");
+        file.extend([16u32.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), RATE.to_le_bytes().to_vec(), (RATE * 2).to_le_bytes().to_vec(), 2u16.to_le_bytes().to_vec(), 16u16.to_le_bytes().to_vec()].concat());
+        file.extend(b"data");
+        file.extend((data.len() as u32).to_le_bytes());
+        file.extend(data);
+        file
+    }
+
+    #[test]
+    fn a_sounds_json_with_a_peak_and_a_use_is_read_and_the_chosen_sounds_folder_is_the_one_used_and_an_empty_one_is_the_starter_set() {
+        let folder = crate::process::scratch("sounds-catalog");
+        std::fs::write(folder.join("hit.wav"), tone(48_000)).unwrap();
+        std::fs::write(folder.join("rise.wav"), tone(48_000)).unwrap();
+        std::fs::write(
+            folder.join(CATALOG_FILE),
+            r#"{"note": "private", "sounds": [
+              {"name": "vine_boom", "file": "hit.wav", "kind": "boom", "loudness": -3, "peak": 0.25, "use": "the punchline", "source": "somewhere", "seconds": 1.0},
+              {"name": "rise", "file": "rise.wav", "kind": "riser", "loudness": -8}
+            ]}"#,
+        )
+        .unwrap();
+        let library = Library::load(&folder).unwrap();
+        let boom = library.find("vine_boom").unwrap();
+        assert_eq!((boom.peak, boom.uses.as_str()), (0.25, "the punchline"));
+        // A riser's moment is its end unless it says otherwise, and any other's is its start.
+        assert!((library.find("rise").unwrap().peak - 1.0).abs() < 1e-9);
+        // A peak that is outside the sound is refused.
+        std::fs::write(folder.join(CATALOG_FILE), r#"{"sounds": [{"name": "a", "file": "hit.wav", "kind": "boom", "loudness": -3, "peak": 5}]}"#).unwrap();
+        assert!(Problem::of(&Library::load(&folder).unwrap_err()).message.contains("peak"));
+        std::fs::write(folder.join(CATALOG_FILE), r#"{"sounds": [{"name": "vine_boom", "file": "hit.wav", "kind": "boom", "loudness": -3}]}"#).unwrap();
+
+        // The folder chosen in the settings is used; one with no sounds in it is the starter set; with none chosen the home's own folder, else the starter.
+        let home = crate::process::scratch("sounds-folder-home");
+        assert_eq!(Library::open(&home).unwrap().sounds.len(), 7);
+        let settings = |folder: &std::path::Path| std::fs::write(home.join("settings.json"), serde_json::json!({ "sounds_folder": folder }).to_string()).unwrap();
+        settings(&folder);
+        assert_eq!(Library::open(&home).unwrap().sounds[0].name, "vine_boom");
+        let empty = crate::process::scratch("sounds-folder-empty");
+        settings(&empty);
+        assert_eq!(Library::open(&home).unwrap().sounds.len(), 7);
+    }
+
+    #[test]
+    fn a_recipe_asks_for_a_sound_by_name_then_by_kind_then_by_the_kind_that_stands_in_and_some_have_none() {
+        let starter = Library::starter().unwrap();
+        assert_eq!(starter.pick("vine_boom", Kind::Boom).unwrap().name, "boom");
+        assert_eq!(starter.pick("boom", Kind::Boom).unwrap().name, "boom");
+        assert_eq!(starter.pick("bruh", Kind::Bruh).unwrap().name, "fail");
+        assert_eq!(starter.pick("record_scratch", Kind::Scratch).unwrap().name, "riser");
+        assert!(starter.pick("airhorn", Kind::Horn).is_none() && starter.pick("laugh", Kind::Laugh).is_none());
+        assert_eq!(Kind::ALL.len(), 13);
     }
 
     #[test]

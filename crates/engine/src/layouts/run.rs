@@ -377,7 +377,8 @@ pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &Cl
     let mut faces = Faces::new(settings.scan.face_finder);
     let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
     // A layout that shows the camera is given the one the clip was planned with.
-    let camera = CAMERA_LAYOUTS.contains(&layout).then(|| camera_of(clip)).flatten();
+    let cutout = crate::gaming::camera::saved(folder).is_some_and(|stream| stream.cutout);
+    let camera = CAMERA_LAYOUTS.contains(&layout).then(|| camera_of(clip)).flatten().map(|camera| CameraBox { cutout, ..camera });
     Ok(plan::plan(
         &picked,
         &Inputs {
@@ -427,6 +428,7 @@ fn camera_for(
         return Ok(Some(CameraBox {
             rect: confirmed,
             confirmed: true,
+            cutout: crate::gaming::camera::saved(folder).is_some_and(|stream| stream.cutout),
         }));
     }
     // A stream's camera stays where it is: when the whole stream was looked at, its answer is the clip's (a stream with no camera
@@ -445,6 +447,7 @@ fn camera_for(
         return Ok((!stream.none).then(|| CameraBox {
             rect: Area::new(shares.x * width, shares.y * height, shares.width * width, shares.height * height).to_rect(width, height),
             confirmed: false,
+            cutout: stream.cutout,
         }));
     }
     let found = facecam::find_in_clip(
@@ -462,6 +465,7 @@ fn camera_for(
             .scaled(to_video)
             .to_rect(f64::from(clip.video.width), f64::from(clip.video.height)),
         confirmed: false,
+        cutout: false,
     }))
 }
 
@@ -488,7 +492,7 @@ fn text_in(scan: &scan::Scan) -> Vec<crate::gaming::camera::Words> {
 fn camera_of(clip: &ClipFile) -> Option<CameraBox> {
     let settings = clip.layout_settings.get(FACECAM_LAYOUT)?;
     let rect: Rect = serde_json::from_value(settings.get("facecam")?.clone()).ok()?;
-    Some(CameraBox { rect, confirmed: settings.get("confirmed").and_then(|c| c.as_bool()).unwrap_or(false) })
+    Some(CameraBox { rect, confirmed: settings.get("confirmed").and_then(|c| c.as_bool()).unwrap_or(false), cutout: false })
 }
 
 /// The camera a person has said is right, in the clip file.

@@ -132,6 +132,20 @@ describe("Settings: my music folder", () => {
   });
 });
 
+describe("Settings: my sounds folder", () => {
+  it("says the clips get the app's own sounds until a folder is chosen, then saves it, and takes it away again", async () => {
+    const user = userEvent.setup();
+    const { save } = open();
+    expect(await screen.findByText(/Nothing chosen: clips get the sounds that come with the app\./)).toBeTruthy();
+    await user.click(within(screen.getByText("My sounds folder").closest(".setting") as HTMLElement).getByRole("button", { name: "Choose…" }));
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].sounds_folder).toBe("/Users/you/Desktop/Clips"));
+    expect(await screen.findByText(/Your own sound effects \(audio files and a sounds\.json that names each one\) are used/)).toBeTruthy();
+    await user.click(within(screen.getByText("My sounds folder").closest(".setting") as HTMLElement).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(save.mock.calls.at(-1)?.[0].sounds_folder).toBeNull());
+    expect(await screen.findByText(/Nothing chosen: clips get the sounds/)).toBeTruthy();
+  });
+});
+
 describe("Settings: videos made at the same time", () => {
   const choice = (name: string) => screen.getByRole("button", { name });
 

@@ -122,6 +122,7 @@ mod tests {
             border: Area::new(0.0, 700.0, 480.0, 270.0),
             face: None,
             subtitles: None,
+            cutout: false,
         };
         let fit = GameWithInset.fit(&view(&settings, Some(left))).unwrap();
         let inset = fit.placement["face"];
@@ -135,6 +136,7 @@ mod tests {
             border: Area::new(1440.0, 0.0, 480.0, 270.0),
             face: None,
             subtitles: None,
+            cutout: false,
         };
         assert_eq!(
             GameWithInset
@@ -153,6 +155,7 @@ mod tests {
             border: Area::new(0.0, 700.0, 480.0, 270.0),
             face: None,
             subtitles: None,
+            cutout: false,
         };
         let fit = GameWithInset.fit(&view(&settings, Some(cam))).unwrap();
         let zones = GameWithInset.zones(&[&fit], &settings).unwrap();

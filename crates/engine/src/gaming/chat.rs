@@ -17,9 +17,11 @@ const WINDOW: usize = 5;
 /// What is usual is the middle value of this many seconds each side.
 const USUAL: usize = 150;
 
-const LAUGH: [&str; 19] = [
+const LAUGH: [&str; 27] = [
     "lmao", "lmfao", "lol", "haha", "hahaha", "kek", "lul", "dead", "dying", "crying", "bruh",
     "bro", "💀", "😂", "🤣", "😭", "skull", "rofl", "lmaoo",
+    // Also how Hindi and Hinglish chat laughs: "hahahaha", "xd", "hehe", "lolol", "bhai 😂" (the emoji), "😆", "😹".
+    "hahahaha", "xd", "hehe", "ahaha", "lolol", "😆", "😹", "hasi",
 ];
 const CHEER: [&str; 17] = [
     "w", "goat", "omg", "wtf", "pog", "pogers", "pogchamp", "letsgo", "insane", "crazy", "clip",
@@ -170,7 +172,7 @@ fn collapsed(word: &str) -> String {
 }
 
 fn has_any(text: &str, words: &[&str]) -> bool {
-    let is_emoji = |c: char| "💀😂🤣😭🔥😱🤯🤡💔".contains(c);
+    let is_emoji = |c: char| "💀😂🤣😭🔥😱🤯🤡💔😆😹".contains(c);
     text.split(|c: char| !c.is_alphanumeric() && !is_emoji(c))
         .filter(|word| !word.is_empty())
         .any(|word| words.contains(&word) || words.contains(&collapsed(word).as_str()))
@@ -291,6 +293,11 @@ mod tests {
     fn laughs_cheers_and_groans_are_known_by_their_words_and_stretched_letters() {
         assert!(has_any("lmaooooo", &LAUGH));
         assert!(has_any("he is dead 💀", &LAUGH));
+        // How Hindi and Hinglish chat laughs.
+        for text in ["hahahaha", "XD", "bhai 😂", "ye kya tha 😹😹", "lolol"] {
+            assert!(has_any(&text.to_lowercase(), &LAUGH), "{text}");
+        }
+        assert!(!has_any("bhai kya khel hai", &LAUGH));
         assert!(
             has_any("wwww", &["w"]) && has_any("w streamer", &CHEER) && has_any("poggers", &CHEER)
         );

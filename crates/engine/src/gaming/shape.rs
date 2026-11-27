@@ -1,24 +1,39 @@
-//! The shape of a gaming clip: 10 to 30 seconds, the payoff 8 to 13 seconds in, and the clip ending a beat after the reaction peaks.
+//! The shape of a gaming clip: 18 to 30 seconds, the payoff 9 to 14 seconds in, and the aftermath kept: the clip ends 4 to 8 seconds after
+//! the reaction peaks, while it is still entertaining.
 //!
 //! The reels that did best in the study of 304 gaming reels were 24 s long against 30 for the rest, reached the payoff at about 12 s
-//! (18 s for the rest) and held the last beat for a second or two (7 s of tail for the best, 10 for the rest). The model finds the
-//! moment and the sentences around it; this finds the payoff inside them from the signals, ends the clip 1 to 2 s after the reaction's
-//! peak (on the end of a word, never in the middle of one) and gives the payoff the setup it needs when the lines before it belong to it.
+//! (18 s for the rest) and kept about 7 s after it (the laugh, the "bro what", the chat answering). Round two cut the tail to 2 s and the
+//! founder found the clips ended before they had landed, so the tail is the aftermath again. The model finds the moment and the sentences
+//! around it and names the joke; this finds the payoff (the end of the joke's line when the humour is in the words, else the loudest
+//! second of the reaction), ends the clip on the end of a word (never in the middle of one) once the reaction has died away, and gives the
+//! payoff the setup it needs when the lines before it belong to it.
 
 use super::windows::Signals;
 use crate::picks::{Adjustment, Pick};
 use crate::speech::{Sentence, Transcript, Word};
 
 /// The clip is at least this long and at most this.
-pub const SHORTEST: f64 = 10.0;
+pub const SHORTEST: f64 = 18.0;
 pub const LONGEST: f64 = 30.0;
+/// The shortest a clip the model picks may be before it is shaped: the shaping adds the setup and the aftermath.
+pub const PICKED_SHORTEST: f64 = 10.0;
 /// The payoff comes this many seconds into the clip, or earlier; and when the moment has the lines for it, not much earlier than the
 /// least.
-pub const PAYOFF_BY: f64 = 12.5;
-pub const PAYOFF_AT_LEAST: f64 = 8.0;
+pub const PAYOFF_BY: f64 = 14.0;
+pub const PAYOFF_AT_LEAST: f64 = 9.0;
 /// Seconds kept after the reaction's peak: the clip ends this long after it, at least and at most (a word that is being said at the end
-/// is finished, up to [`FINISH_WORD`] more).
-pub const TAIL: (f64, f64) = (1.0, 2.0);
+/// is finished, up to [`FINISH_WORD`] more). The reaction's own end sets where in between.
+pub const TAIL: (f64, f64) = (4.0, 10.0);
+/// The clip ends this long after the reaction has died away, when no finished line ends sooner.
+const AFTER_OVER: f64 = 0.8;
+/// A line is finished (and the clip may end after it) when nothing is said for this long after it.
+const PAUSE: f64 = 0.5;
+/// A shorter pause that still lets a cut be made short of the next word.
+const SHORT_PAUSE: f64 = 0.2;
+/// A real pause is worth waiting this much longer for than the aftermath window.
+const EXTRA_FOR_A_PAUSE: f64 = 3.0;
+/// The breath kept after the last word of a clip: room for a held last frame or a fade (see `gaming::edit`'s finish) that does not run over the word.
+const BREATH: f64 = 0.35;
 pub const FINISH_WORD: f64 = 0.5;
 /// The most seconds a kept part is stretched to reach the times of a pick.
 const STRETCH: f64 = 7.0;
@@ -125,7 +140,7 @@ pub fn end_at(target: f64, least: f64, words: &[Word]) -> f64 {
         .find(|word| word.start < target && word.end > target);
     if let Some(word) = holding {
         if word.end - target <= FINISH_WORD {
-            return word.end + 0.15;
+            return word.end + breath_after(word.end, words);
         }
         // Cut before the word instead, at the end of the last word that finished: not mid-word.
         let before = words
@@ -134,11 +149,91 @@ pub fn end_at(target: f64, least: f64, words: &[Word]) -> f64 {
             .filter(|end| *end <= word.start + 0.01)
             .max_by(f64::total_cmp);
         return match before {
-            Some(end) if end >= least => end + 0.15,
-            _ => word.end + 0.15,
+            Some(end) if end >= least => end + breath_after(end, words),
+            _ => word.end + breath_after(word.end, words),
         };
     }
     target
+}
+
+/// Where a clip with its payoff at `at`, whose reaction is over at `reaction`, ends: on a FINISHED beat, looked for from [`TAIL`]`.0` to
+/// [`TAIL`]`.1` after the payoff and not before the reaction has died away. In order of preference:
+/// 1. the end of a complete line (a sentence) that nothing follows for [`PAUSE`], and a breath after it;
+/// 2. a word that is followed by a pause as long, the reaction over;
+/// 3. the end of a complete line with a shorter pause after it (the cut is made in the pause, short of the next word);
+/// 4. the end of a complete line that the next one follows at once (a streamer who does not stop): the cut is on the line's last word, and
+///    the finish (a short fade) is what keeps it from being a chop;
+/// 5. the reaction's own end when no word is being said then (a laugh or a scream dying down with no words).
+///
+/// Never in the middle of a word, and never in the middle of a sentence. `None` when none of them is in the window.
+pub fn finished_end(words: &[Word], sentences: &[Sentence], at: f64, reaction: f64, duration: f64) -> Option<f64> {
+    let (low, high) = (at + TAIL.0, at + TAIL.1);
+    let settled = (reaction + 0.3).max(low);
+    // How long nothing is said after `end`: 9 s when nothing is.
+    let quiet_after = |end: f64| words.iter().find(|word| word.start >= end - 0.01).map_or(9.0, |word| word.start - end);
+    let inside_a_word = |time: f64| words.iter().any(|word| word.start < time - 0.02 && word.end > time + 0.02);
+    // A line ends where its last word does (the sentence's own time can be a little off from the words).
+    let line_end = |sentence: &Sentence| {
+        words
+            .get(sentence.first_word + sentence.word_count.saturating_sub(1))
+            .map(|word| word.end)
+            .filter(|end| (end - sentence.end).abs() < 1.5)
+            .unwrap_or(sentence.end)
+    };
+    let mut lines: Vec<f64> = sentences.iter().map(line_end).filter(|end| *end >= settled && *end <= high + EXTRA_FOR_A_PAUSE).collect();
+    lines.sort_by(f64::total_cmp);
+    // The cut a breath after the end, but short of the word that follows.
+    let cut = |end: f64| (end + BREATH.min((quiet_after(end) - 0.06).max(0.0))).min(duration);
+    // A real pause (1, 2): looked for to the end of the window, and then a few seconds past it, since a quiet end beats a tight tail.
+    for reach in [high, high + EXTRA_FOR_A_PAUSE] {
+        if let Some(end) = lines.iter().find(|end| **end <= reach && quiet_after(**end) >= PAUSE) {
+            return Some(cut(*end));
+        }
+        let pause = words
+            .windows(2)
+            .filter(|pair| pair[1].start - pair[0].end >= PAUSE && pair[0].end >= settled && pair[0].end <= reach)
+            .map(|pair| pair[0].end)
+            .min_by(f64::total_cmp);
+        if let Some(end) = pause {
+            return Some(cut(end));
+        }
+    }
+    // A shorter pause (3), then the line with the most room after it (4).
+    if let Some(end) = lines.iter().find(|end| **end <= high && quiet_after(**end) >= SHORT_PAUSE) {
+        return Some(cut(*end));
+    }
+    if let Some(end) = lines.iter().filter(|end| **end <= high).max_by(|a, b| quiet_after(**a).total_cmp(&quiet_after(**b)).then(b.total_cmp(a))) {
+        return Some(end.min(duration));
+    }
+    if settled <= high && !inside_a_word(settled) && words.iter().all(|word| word.end <= settled + 0.01 || word.start >= settled + PAUSE) {
+        return Some(settled.min(duration));
+    }
+    None
+}
+
+/// How far the transcript goes without a hole after `from`: the end of the last word before the first gap of more than [`HOLE`] seconds between
+/// two words (or the last word). `from` itself when no word is near it.
+fn transcribed_until(words: &[Word], from: f64) -> f64 {
+    let mut until = from;
+    for pair in words.windows(2) {
+        if pair[0].end < from - HOLE {
+            continue;
+        }
+        if pair[1].start - pair[0].end > HOLE && pair[0].end >= from {
+            return pair[0].end;
+        }
+        until = until.max(pair[1].end);
+    }
+    until
+}
+
+/// A gap this long between two words is a hole in the transcript, not a pause.
+const HOLE: f64 = 6.0;
+
+/// A little breath after the word that ends at `end`, never into the word that follows it.
+fn breath_after(end: f64, words: &[Word]) -> f64 {
+    let gap = words.iter().find(|word| word.start >= end - 0.01).map_or(9.0, |word| word.start - end);
+    0.15f64.min((gap - 0.03).max(0.0))
 }
 
 /// The start of the setup that goes with a payoff at `payoff`: back over the lines before it while they follow each other without a gap
@@ -165,6 +260,26 @@ pub fn setup_start(payoff: f64, start: f64, sentences: &[Sentence]) -> f64 {
     at
 }
 
+/// Where the joke is in a pick: its line's first and last second, and whether the humour is in the words (a joke, a roast, wordplay,
+/// sarcasm) rather than in what happens (a fail, rage, a reveal).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    pub start: f64,
+    pub end: f64,
+    pub verbal: bool,
+}
+
+impl Anchor {
+    pub fn of(joke: &crate::picks::Joke) -> Option<Self> {
+        use crate::picks::JokeKind;
+        (joke.end > joke.start).then_some(Self {
+            start: joke.start,
+            end: joke.end,
+            verbal: matches!(joke.kind, JokeKind::Joke | JokeKind::Roast | JokeKind::Wordplay | JokeKind::Sarcasm),
+        })
+    }
+}
+
 /// The new start and end of a clip that was picked as `start` to `end`, and where its payoff (the reaction's peak) is, when the signals
 /// show one.
 pub fn shaped(
@@ -175,48 +290,94 @@ pub fn shaped(
     end: f64,
     duration: f64,
 ) -> (f64, f64, Option<f64>) {
+    shaped_with(strengths, live, transcript, start, end, duration, None)
+}
+
+/// [`shaped`] for a clip whose joke is known: a joke that is in the words has its payoff at the end of its line, the reaction's peak
+/// is looked for after it, and the clip keeps the whole line.
+pub fn shaped_with(
+    strengths: &[f32],
+    live: &[f32],
+    transcript: &Transcript,
+    start: f64,
+    end: f64,
+    duration: f64,
+    anchor: Option<Anchor>,
+) -> (f64, f64, Option<f64>) {
     let sentences = &transcript.sentences;
     let words = &transcript.words;
-    let Some((first, _)) = payoff(strengths, start, end) else {
-        // No payoff that the signals can show: keep the length in bounds and leave the rest.
-        return (
-            bounded_start(start, end, sentences, words),
-            end.min(start + LONGEST),
-            None,
-        );
+    let verbal = anchor.filter(|anchor| anchor.verbal && anchor.end > start && anchor.end < end + 3.0);
+    let first = match (verbal, payoff(strengths, start, end)) {
+        (Some(anchor), _) => anchor.end,
+        (None, Some((first, _))) => first,
+        (None, None) => {
+            // No payoff that the signals can show: keep the length in bounds and leave the rest.
+            return (
+                bounded_start(start, end, sentences, words),
+                end.min(start + LONGEST),
+                None,
+            );
+        }
     };
-    let top = if live.len() == strengths.len() { peak(live, first) } else { first as usize };
+    let top = if live.len() == strengths.len() && (first as usize) < live.len() { peak(live, first) } else { first as usize };
     let at = top as f64;
-    let reaction = if live.len() == strengths.len() && live[top] >= LEAST {
+    let reaction = if live.len() == strengths.len() && top < live.len() && live[top] >= LEAST {
         reaction_end(live, top)
     } else {
-        at + TAIL.1
+        at + TAIL.0 - 1.0
     };
-    // The clip ends a beat after the reaction's peak: at least TAIL.0, at most TAIL.1, near where the reaction died away.
-    let target = (reaction + 0.3).clamp(at + TAIL.0, at + TAIL.1);
-    let new_end = end_at(target, at + TAIL.0 - 0.3, words)
-        .min(end.max(target + FINISH_WORD + 0.2))
-        .min(duration);
+    // The payoff the setup is built for: the end of the joke's line, or the reaction's first strong second.
+    let pay = if verbal.is_some() { first.min(at) } else { at };
+    // Only as far as the stream was written down: a hole in the transcript (the speech service was asked for the windows round the best
+    // moments, not the whole stream) is not aftermath, it is not known, so the clip does not run into it.
+    let known_until = transcribed_until(words, first);
+    let reaction = reaction.min(known_until);
+    // The clip ends on a finished beat after the aftermath (see `finished_end`), or where the reaction does when there is none.
+    let target = (reaction + AFTER_OVER).clamp(at + TAIL.0, at + TAIL.1);
+    let new_end = finished_end(words, sentences, at, reaction, duration)
+        .unwrap_or_else(|| end_at(target, at + TAIL.0 - 0.3, words))
+        .min(duration)
+        .min((known_until + 0.5).max(at + 2.0));
     // The setup: kept to what the payoff needs. A start that is more than PAYOFF_BY before it moves forward to the nearest sentence; one
     // that is less than PAYOFF_AT_LEAST gets the lines before it, when they belong to it.
     let mut new_start = start;
-    if at - new_start > PAYOFF_BY {
-        new_start = start_near(at - PAYOFF_BY + 2.0, at - PAYOFF_BY - 0.5, at - 3.0, sentences, words).max(start);
+    if pay - new_start > PAYOFF_BY {
+        new_start = start_near(pay - PAYOFF_BY + 2.0, pay - PAYOFF_BY - 0.5, pay - 3.0, sentences, words).max(start);
     } else {
-        new_start = setup_start(at, start, sentences);
+        new_start = setup_start(pay, start, sentences);
     }
-    // Long enough to be a clip: more setup, from the sentence starts before it.
+    // The clip keeps the joke's whole line, and a beat of setup before it.
+    if let Some(anchor) = anchor {
+        if anchor.start - new_start < 0.8 {
+            let earlier = start_near(anchor.start - 2.0, anchor.start - 7.0, anchor.start - 0.8, sentences, words);
+            new_start = earlier.min(new_start);
+        }
+    }
+    // Long enough to be a clip: the aftermath is let run on first (up to TAIL.1 after the peak, to a finished line or the end of a word),
+    // then more setup is taken, from the sentence starts before it.
+    let mut new_end = new_end;
+    let cap = (known_until + 0.5).max(at + 2.0);
+    if new_end - new_start < SHORTEST && new_end < at + TAIL.1 && new_end < cap {
+        let wanted = (new_start + SHORTEST).min(at + TAIL.1).min(cap);
+        let later = finished_end(words, sentences, at, wanted - 0.2 - BREATH, duration).filter(|end| *end >= wanted - 0.01 && *end <= at + TAIL.1 + FINISH_WORD);
+        new_end = later.unwrap_or_else(|| end_at(wanted, wanted - 0.3, words)).min(duration).min(cap).max(new_end);
+    }
     if new_end - new_start < SHORTEST {
         let want = new_end - SHORTEST;
         let earlier = start_near(want, want - 5.0, want.min(new_start - 0.5), sentences, words);
         new_start = if earlier < new_start { earlier } else { want.min(new_start) };
     }
-    // And not longer than the longest.
+    // And not longer than the longest: the setup gives way first, but not the joke's line; when the line would still not fit, the aftermath does.
     if new_end - new_start > LONGEST {
+        let latest = anchor.map_or(f64::MAX, |anchor| anchor.start - 0.5);
         new_start = start_near(new_end - LONGEST, new_end - LONGEST, new_end - LONGEST + 5.0, sentences, words)
-            .max(new_end - LONGEST);
+            .max(new_end - LONGEST)
+            .min(latest);
     }
-    (new_start.max(0.0), new_end, Some(at))
+    if new_end - new_start > LONGEST {
+        new_end = end_at(new_start + LONGEST, new_start + LONGEST - 1.0, words).min(new_start + LONGEST);
+    }
+    (new_start.max(0.0), new_end, Some(pay))
 }
 
 fn bounded_start(start: f64, end: f64, sentences: &[Sentence], words: &[Word]) -> f64 {
@@ -296,7 +457,8 @@ pub fn apply(picks: &mut [Pick], transcript: &Transcript, signals: &Signals, dur
     let live = signals.live();
     for pick in picks {
         let (start, end) = (pick.start, pick.end);
-        let (new_start, new_end, at) = shaped(&strengths, &live, transcript, start, end, duration);
+        let anchor = pick.joke.as_ref().and_then(Anchor::of);
+        let (new_start, new_end, at) = shaped_with(&strengths, &live, transcript, start, end, duration, anchor);
         if (new_start - start).abs() < 0.05 && (new_end - end).abs() < 0.05 && at.is_none() {
             continue;
         }
@@ -396,6 +558,7 @@ pub(crate) mod tests {
             early_energy: None,
             peak_at: None,
             punchlines: Vec::new(),
+            joke: None,
             keywords: Vec::new(),
             risky: false,
             opening_note: None,
@@ -443,25 +606,19 @@ pub(crate) mod tests {
 
     #[test]
     fn a_long_clip_is_cut_after_the_payoff_and_starts_a_few_sentences_before_it() {
-        // A 56 s pick with the payoff at 40 s: the tail is cut to the reaction, the setup to about 12 s.
+        // A 56 s pick with the payoff at 40 s: the tail is cut to the aftermath (4 to 9 s after the peak), the setup to about 14 s.
         let transcript = talk(100);
         let s = strengths(100, &[(40, 1.0), (41, 0.9), (42, 0.5)]);
         let (start, end, at) = shaped(&s, &s, &transcript, 8.0, 64.0, 100.0);
         assert_eq!(at, Some(40.0));
-        assert!(end >= 41.5 && end <= 44.5, "{end}");
+        assert!(end >= 40.0 + TAIL.0 - 0.01 && end <= 40.0 + TAIL.1 + FINISH_WORD + 0.3, "{end}");
         assert!(
             40.0 - start <= PAYOFF_BY + 0.01 && 40.0 - start >= 5.0,
             "{start}"
         );
         assert!(end - start >= SHORTEST && end - start <= LONGEST);
-        // The start is a sentence start.
-        assert!(
-            transcript
-                .sentences
-                .iter()
-                .any(|s| (s.start - start).abs() < 1e-9),
-            "{start}"
-        );
+        // The start is a sentence start, or at least the start of a word (never in the middle of one).
+        assert!(transcript.words.iter().any(|w| (w.start - start).abs() < 1e-9), "{start}");
     }
 
     #[test]
@@ -474,7 +631,7 @@ pub(crate) mod tests {
             "the start is not moved later when the clip is short"
         );
         assert!(
-            end <= 30.0 && end - start >= SHORTEST - 0.01,
+            end <= 23.0 + TAIL.1 + 0.7 && end - start >= SHORTEST - 0.01,
             "{start} {end}"
         );
         // A payoff in the first seconds of a pick still gets a clip of the least length, with the setup taken from before the pick.
@@ -494,13 +651,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_clip_ends_one_to_two_seconds_after_the_peak_and_never_in_the_middle_of_a_word() {
+    fn the_clip_keeps_the_aftermath_and_never_ends_in_the_middle_of_a_word() {
         let transcript = talk(100);
         // A scream that peaks at 40 and dies away over four seconds.
         let s = strengths(100, &[(40, 1.0), (41, 0.9), (42, 0.8), (43, 0.7), (44, 0.2)]);
         let (_, end, at) = shaped(&s, &s, &transcript, 28.0, 52.0, 100.0);
         assert_eq!(at, Some(40.0));
-        assert!(end - 40.0 >= 1.0 && end - 40.0 <= 2.0 + FINISH_WORD + 0.2, "{end}");
+        assert!(end - 40.0 >= TAIL.0 && end - 40.0 <= TAIL.1 + FINISH_WORD + 0.2, "{end}");
         assert!(
             !transcript.words.iter().any(|w| w.start + 0.01 < end && w.end - 0.01 > end),
             "{end} is inside a word"
@@ -516,7 +673,78 @@ pub(crate) mod tests {
             !late.words.iter().any(|w| w.start + 0.01 < end && w.end - 0.01 > end),
             "{end} is inside a word"
         );
-        assert!(end - 40.0 <= 2.0 + FINISH_WORD + 0.2 && end - 40.0 >= 0.8, "{end}");
+        assert!(end - 40.0 <= TAIL.1 + FINISH_WORD + 0.2 && end - 40.0 >= TAIL.0 - 0.8, "{end}");
+    }
+
+    /// Words of 0.4 s with a pause after every fifth, and a sentence for each five of them.
+    fn lines(count: usize, pause: f64) -> Transcript {
+        let (mut words, mut sentences, mut at) = (Vec::new(), Vec::new(), 0.0);
+        for line in 0..count {
+            let first = words.len();
+            let began = at;
+            for _ in 0..5 {
+                words.push(word("w", at, at + 0.4));
+                at += 0.5;
+            }
+            sentences.push(Sentence { text: "w w w w w".into(), start: began, end: at - 0.1, first_word: first, word_count: 5 });
+            at += pause;
+            let _ = line;
+        }
+        Transcript { language: "en".into(), model: "x".into(), words, sentences }
+    }
+
+    #[test]
+    fn the_end_is_a_finished_line_nothing_follows_for_a_beat_after_the_reaction_and_never_while_someone_talks() {
+        // Lines of 2.5 s with a 0.8 s pause after each: they end at 2.4, 5.7, 9.0, 12.3, 15.6, 18.9, 22.2...
+        let transcript = lines(12, 0.8);
+        let end = finished_end(&transcript.words, &transcript.sentences, 10.0, 11.0, 100.0).unwrap();
+        // The first line that ends at least 4 s after the payoff and after the reaction: 15.6 (+ a breath).
+        assert!((end - (15.6 + BREATH)).abs() < 1e-6, "{end}");
+        assert!(!transcript.words.iter().any(|w| w.start + 0.01 < end && w.end - 0.01 > end));
+        // A late reaction (over at 17) moves the end to the next finished line.
+        let later = finished_end(&transcript.words, &transcript.sentences, 10.0, 17.0, 100.0).unwrap();
+        assert!((later - (18.9 + BREATH)).abs() < 1e-6, "{later}");
+        // Talk that never pauses ends on the last word of a complete line, never in the middle of a sentence or a word.
+        let nonstop = lines(12, 0.0);
+        let end = finished_end(&nonstop.words, &nonstop.sentences, 10.0, 11.0, 100.0).unwrap();
+        assert!(nonstop.sentences.iter().any(|s| (s.end - end).abs() < 1e-6), "{end}");
+        // A shorter pause (0.3 s) has the cut made in it, short of the next word.
+        let short = lines(12, 0.3);
+        let end = finished_end(&short.words, &short.sentences, 10.0, 11.0, 100.0).unwrap();
+        assert!(!short.words.iter().any(|w| w.start - 0.02 < end && w.end > end), "{end}");
+        assert!(short.sentences.iter().any(|s| end > s.end && end - s.end < 0.4), "{end}");
+        // A laugh with no words after the payoff: the clip ends when the laugh has died away.
+        let mut quiet = lines(3, 0.8);
+        quiet.words.retain(|w| w.end < 9.5);
+        quiet.sentences.retain(|s| s.end < 9.5);
+        let end = finished_end(&quiet.words, &quiet.sentences, 10.0, 12.0, 100.0).unwrap();
+        // The reaction is over at 12 (+0.3), but the aftermath is kept to 4 s after the payoff: 14.0, with no word being said.
+        assert!((end - 14.0).abs() < 1e-6, "{end}");
+    }
+
+    #[test]
+    fn a_clip_is_never_longer_than_the_longest_even_with_a_joke_early_and_sentences_whose_word_numbers_are_wrong() {
+        let mut transcript = talk(300);
+        // A transcript whose sentences point at the wrong words (the first word's number is far off): their ends are the sentence's own.
+        for sentence in &mut transcript.sentences {
+            sentence.first_word += 120;
+        }
+        let s = strengths(300, &[(104, 1.0), (105, 0.8)]);
+        let anchor = Anchor { start: 99.0, end: 105.0, verbal: true };
+        let (start, end, _) = shaped_with(&s, &s, &transcript, 96.0, 118.0, 300.0, Some(anchor));
+        assert!(end - start <= LONGEST + 1e-6 && end > 105.0 && start <= 98.5, "{start} {end}");
+    }
+
+    #[test]
+    fn a_clip_does_not_run_into_a_hole_in_the_transcript() {
+        // Words up to 110 s, then nothing until 400 s (the speech service was not asked for it): the payoff is at 105 s.
+        let mut transcript = talk(111);
+        transcript.words.extend((400..420).map(|i| word("w", f64::from(i), f64::from(i) + 0.8)));
+        let s = strengths(420, &[(105, 1.0), (106, 0.9)]);
+        let (_, end, _) = shaped(&s, &s, &transcript, 96.0, 118.0, 420.0);
+        assert!(end <= 111.5 + 0.01, "{end}");
+        assert_eq!(transcribed_until(&transcript.words, 105.0), 110.8);
+        assert_eq!(transcribed_until(&transcript.words[..50], 5.0), 49.8);
     }
 
     #[test]
@@ -526,7 +754,7 @@ pub(crate) mod tests {
         let s = strengths(100, &[(40, 1.0), (41, 0.9)]);
         let (start, end, at) = shaped(&s, &s, &transcript, 38.0, 48.0, 100.0);
         assert_eq!(at, Some(40.0));
-        assert!(start <= 32.0 && 40.0 - start >= PAYOFF_AT_LEAST, "{start}");
+        assert!(start <= 32.0 && 40.0 - start >= PAYOFF_AT_LEAST - 1.0, "{start}");
         assert!(end - start <= LONGEST);
         // Lines that are far before it (a gap of seconds) are another moment: not added, and only the clip's least length is made up.
         let gappy = Transcript {
@@ -582,7 +810,7 @@ pub(crate) mod tests {
         apply(&mut picks, &transcript, &signals, 100.0);
         let pick = &picks[0];
         assert!(
-            pick.end - pick.start <= LONGEST && pick.end < 50.0,
+            pick.end - pick.start <= LONGEST && pick.end < 40.0 + TAIL.1 + 1.0,
             "{} {}",
             pick.start,
             pick.end

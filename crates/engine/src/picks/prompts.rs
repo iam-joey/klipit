@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::checks::Draft;
 use super::settings;
 use super::windows::Window;
-use super::{Category, HookType, LengthKind, Settled, TagKind};
+use super::{Category, HookType, JokeKind, LengthKind, Settled, TagKind};
 use crate::intake::VideoInfo;
 use crate::moments::{self, Moment};
 use crate::music::Mood;
@@ -106,6 +106,23 @@ fn clip_schema(settled: &Settled) -> Value {
             "sponsor_or_intro": {"type": "boolean"},
             "risky": {"type": "boolean"}
     });
+    // A gaming clip is picked for being funny: the model has to say what the joke is, in the words that carry it, and why it is funny.
+    if settled.content_type == "gaming" {
+        required.push("joke");
+        let jokes: Vec<&str> = JokeKind::ALL.iter().map(|kind| kind.name()).collect();
+        properties["joke"] = json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "line", "why", "laugh", "pop"],
+            "properties": {
+                "kind": {"enum": jokes},
+                "line": {"type": "string", "minLength": 1, "maxLength": 240},
+                "why": {"type": "string", "minLength": 1, "maxLength": 240},
+                "laugh": score,
+                "pop": {"type": "string", "maxLength": 30}
+            }
+        });
+    }
     // How well it fits what the person asked for, when they asked for something.
     if topic {
         required.push("on_topic");
@@ -230,6 +247,9 @@ pub fn ranking_prompt(
     if drafts.iter().any(|draft| draft.length_kind.is_some()) {
         text.push_str("A short clip is judged as a short one: its hook is its first line, and it needs no build-up, only a line that lands. Judge its hook by its first sentence alone: a question, a quote or saying, or a short command is a hook (7 to 10); a short bold or contrarian statement is a 4 to 6; a plain statement, a story that starts \"I was\", a bare number or a warm-up is 3 or less. Score its stands_alone down when it ends on a reply (\"yeah\", \"right\", \"exactly\") or a reaction instead of the payoff.\n");
     }
+    if drafts.iter().any(|draft| draft.joke.is_some()) {
+        text.push_str("These are gaming clips, picked to be funny. Score \"moment\" by how funny the named joke really is (a viewer laughing or replaying it), not by how loud it is: a clip whose joke is weak, forced or only an explanation of the game is a 4 or less, and only a joke that would make a stranger laugh out loud is an 8 or more. Judge Hindi and Hinglish humour in the language it is said in. \"share\" is whether a viewer sends it to a friend.\n");
+    }
     text.push_str(language_note(&transcript.language));
     if let Some(instruction) = instruction {
         text.push_str(&format!("The person who asked for these clips wants this: \"{instruction}\". For each clip also give \"on_topic\", from 0 (nothing to do with it) to 10 (exactly it), on one scale for all of them.\n"));
@@ -256,6 +276,9 @@ pub fn ranking_prompt(
                 spoken[0],
                 spoken[spoken.len() - 1]
             ));
+        }
+        if let Some(joke) = &draft.joke {
+            text.push_str(&format!("joke ({}, the picker's laugh score {}): \"{}\" because {}\n", joke.kind.name(), joke.laugh, joke.line, joke.why));
         }
         text.push_str(&format!("{}\n", spoken.join(" ")));
     }
@@ -475,8 +498,29 @@ mod tests {
     }
 
     #[test]
+    fn only_a_gaming_video_is_asked_to_name_the_joke_and_a_podcast_request_and_ranking_are_as_they_were() {
+        let gaming = window_schema(&settled());
+        let podcast = window_schema(&Settled { content_type: "podcast".into(), ..settled() });
+        let required = |schema: &Value| schema.pointer("/properties/clips/items/required").unwrap().as_array().unwrap().iter().map(|name| name.as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert!(required(&gaming).contains(&"joke".to_string()));
+        assert!(!required(&podcast).contains(&"joke".to_string()));
+        assert!(podcast.pointer("/properties/clips/items/properties/joke").is_none());
+        // A podcast reply without a joke is still good, and one with the field is refused by no one: the schema has no place for it.
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "keywords": [], "sponsor_or_intro": false, "risky": false});
+        assert_eq!(crate::model::schema::check(&podcast, &json!({"clips": [clip.clone()]})), Ok(()));
+        assert!(crate::model::schema::check(&gaming, &json!({"clips": [clip]})).unwrap_err().contains("joke"));
+        // The ranking says nothing of jokes unless a draft has one.
+        let words = crate::speech::Transcript { language: "en".into(), model: "x".into(), words: Vec::new(), sentences: vec![crate::speech::Sentence { text: "Hello.".into(), start: 0.0, end: 1.0, first_word: 0, word_count: 1 }] };
+        let draft = |joke: Option<crate::picks::Joke>| Draft { first: 1, last: 1, category: Category::Funny, scores: crate::picks::Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 }, title: "T".into(), reason: "R".into(), hook_type: None, length_kind: None, share_reason: String::new(), mood: None, punchlines: Vec::new(), joke, keywords: Vec::new(), risky: false, dangling_end: false, opens_on_filler: false, ends_on_reply: false, on_topic: None, nudge: 0.0, adjustments: Vec::new(), early_energy: None, peak_at: None, penalty: 0, note: None };
+        assert!(!ranking_prompt(&words, &[draft(None)], None).contains("gaming clips"));
+        let joke = crate::picks::Joke { kind: crate::picks::JokeKind::Roast, line: "Hello.".into(), why: "roast".into(), laugh: 8, pop: String::new(), on_screen: String::new(), start: 0.0, end: 1.0 };
+        let text = ranking_prompt(&words, &[draft(Some(joke))], None);
+        assert!(text.contains("picked to be funny") && text.contains("joke (roast, the picker's laugh score 8)"));
+    }
+
+    #[test]
     fn replies_are_checked_against_the_schema() {
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [{"kind": "bust", "words": "no way"}], "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [{"kind": "bust", "words": "no way"}], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
         let schema = window_schema(&settled());
         assert_eq!(
             crate::model::schema::check(&schema, &json!({"clips": [clip.clone()]})),
@@ -572,7 +616,7 @@ mod tests {
             .unwrap()
             .contains(&json!("on_topic")));
         // Without the topic score a reply is refused, with it the reply is read.
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "keywords": [], "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "keywords": [], "sponsor_or_intro": false, "risky": false});
         let reply = |clip: &Value| {
             crate::model::schema::check(&window_schema(&settled), &json!({"clips": [clip]}))
         };

@@ -54,6 +54,86 @@ pub struct Punchline {
     pub end: f64,
 }
 
+/// What kind of funny a gaming clip is: the model must name one, and the line that carries it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JokeKind {
+    /// A joke or a quotable line.
+    Joke,
+    /// A roast, a put-down, banter that lands.
+    Roast,
+    /// Wordplay, a pun, a twist on a phrase (also in Hinglish).
+    Wordplay,
+    /// Sarcasm, deadpan.
+    Sarcasm,
+    /// A fail the viewer enjoys.
+    Fail,
+    /// An absurd thing happening in the game.
+    Absurd,
+    /// Rage that is funny.
+    Rage,
+    /// The chat is laughing at it.
+    ChatLaugh,
+    /// A strong reaction to a cutscene or a reveal, with no joke in it.
+    Reaction,
+    /// Nothing funny or striking: the clip is dropped.
+    None,
+}
+
+impl JokeKind {
+    pub const ALL: [JokeKind; 10] = [
+        JokeKind::Joke,
+        JokeKind::Roast,
+        JokeKind::Wordplay,
+        JokeKind::Sarcasm,
+        JokeKind::Fail,
+        JokeKind::Absurd,
+        JokeKind::Rage,
+        JokeKind::ChatLaugh,
+        JokeKind::Reaction,
+        JokeKind::None,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            JokeKind::Joke => "joke",
+            JokeKind::Roast => "roast",
+            JokeKind::Wordplay => "wordplay",
+            JokeKind::Sarcasm => "sarcasm",
+            JokeKind::Fail => "fail",
+            JokeKind::Absurd => "absurd",
+            JokeKind::Rage => "rage",
+            JokeKind::ChatLaugh => "chat_laugh",
+            JokeKind::Reaction => "reaction",
+            JokeKind::None => "none",
+        }
+    }
+}
+
+/// Why a gaming clip is funny, as the model named it: the line that carries the joke (copied from the transcript) and why it is funny.
+/// Checked against the clip's words; a clip whose model could not name one is dropped.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Joke {
+    pub kind: JokeKind,
+    /// The exact words of the punchline: the line a viewer laughs at (a few words to one sentence).
+    pub line: String,
+    /// One short sentence on why it is funny.
+    pub why: String,
+    /// 0 to 10: how likely a viewer is to laugh, replay or send it.
+    pub laugh: u8,
+    /// One to three short words in capitals that name the beat, for the pop on the screen ("HITS WALL", "WHO DID THAT?!").
+    #[serde(default)]
+    pub pop: String,
+    /// What is on the screen at the beat, from the frames, when the model looked at them. Empty when it did not.
+    #[serde(default)]
+    pub on_screen: String,
+    /// When the first word of `line` starts and the last ends, in seconds of the source video. 0 until it is checked against the words.
+    #[serde(default)]
+    pub start: f64,
+    #[serde(default)]
+    pub end: f64,
+}
+
 /// The words the model chose to highlight in one sentence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LineKeywords {
@@ -160,6 +240,47 @@ pub fn punchlines_in(tags: &[Tag], words: &[Word]) -> Vec<Punchline> {
         })
     });
     found.take(MOST_PUNCHLINES).collect()
+}
+
+/// `joke` with the times of its line in `words` (the words of the clip), or `None` when the model named no joke, named none that is
+/// funny, gave no reason, or the line is not said in the clip: such a clip is not shown to anyone as funny. A reaction needs to be strong.
+pub fn joke_in(joke: Option<&Joke>, words: &[Word]) -> Option<Joke> {
+    let joke = joke?;
+    if joke.kind == JokeKind::None || joke.why.trim().chars().count() < 6 || (joke.kind == JokeKind::Reaction && joke.laugh < REACTION_LAUGH) {
+        return None;
+    }
+    // With no words to check the line against (a transcript that has none) it is taken as it is, untimed.
+    if words.is_empty() {
+        return Some(Joke { line: joke.line.trim().to_string(), why: joke.why.trim().to_string(), pop: tidy_pop(&joke.pop), ..joke.clone() });
+    }
+    let tag = Tag {
+        kind: TagKind::Punchline,
+        words: joke.line.clone(),
+    };
+    let found = punchlines_in(&[tag], words).into_iter().next()?;
+    Some(Joke {
+        line: joke.line.trim().to_string(),
+        why: joke.why.trim().to_string(),
+        pop: tidy_pop(&joke.pop),
+        start: found.start,
+        end: found.end,
+        ..joke.clone()
+    })
+}
+
+/// A reaction with no joke in it is kept only when the model rates it this high.
+pub const REACTION_LAUGH: u8 = 7;
+
+/// The words of a pop on the screen: one to three, in capitals, with only the marks a caption has.
+fn tidy_pop(text: &str) -> String {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|word| word.chars().filter(|c| c.is_alphanumeric() || "?!'.-$%".contains(*c)).collect::<String>())
+        .filter(|word| !word.is_empty())
+        .take(3)
+        .map(|word| word.to_uppercase())
+        .collect();
+    words.join(" ")
 }
 
 #[cfg(test)]

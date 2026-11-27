@@ -43,16 +43,19 @@ impl Layout for FacecamAboveGameplay {
         if game_panel.height < LEAST_GAME_HEIGHT {
             return Err(Reason::NoRoom);
         }
-        let game_crop = game_outside(
-            &border,
-            view.width,
-            view.height,
-            game_panel.width / game_panel.height,
-        );
+        // A streamer who is cut out over the game has no camera box to keep out of the game's crop: the game is shown from where its action is
+        // (the middle of the picture), with a little of the cut-out in it when that must be, not from beside the cut-out, which cuts the game's
+        // character out of the panel.
+        let game_crop = if camera.cutout {
+            game_centred(&border, view.width, view.height, game_panel.width / game_panel.height)
+        } else {
+            game_outside(&border, view.width, view.height, game_panel.width / game_panel.height)
+        };
         // The game's own subtitles stay whole: the crop is moved to hold the line, or widened (and the panel made shorter) when it is wider
-        // than the crop is.
+        // than the crop is. With a cut-out the crop may take in the cut-out, so it has no side to keep to.
+        let limit = if camera.cutout { Area::new(0.0, 0.0, 0.0, 0.0) } else { border };
         let (game_crop, game_panel) = match camera.subtitles {
-            Some(span) => with_subtitles(game_crop, game_panel, &border, span, view.width),
+            Some(span) => with_subtitles(game_crop, game_panel, &limit, span, view.width),
             None => (game_crop, game_panel),
         };
         let enlargement = (CANVAS_WIDTH / face_crop.width).max(CANVAS_WIDTH / game_crop.width);
@@ -170,6 +173,33 @@ pub(super) fn game_outside(camera: &Area, width: f64, height: f64, shape: f64) -
     )
 }
 
+/// How much of the cut-out's width the game's crop may take in, and how far in from the crop's edge the middle of the picture stays.
+const CUTOUT_IN_CROP: f64 = 0.25;
+const MIDDLE_IN: f64 = 0.22;
+
+/// The game's crop for a stream whose streamer is cut out over it: as tall as the picture, as wide as the panel's shape makes it, centred on
+/// the middle of the picture (where a third-person game keeps its character) and moved away from the cut-out as far as that allows, so that
+/// at most a quarter of the cut-out's width is in it and the middle of the picture is still [`MIDDLE_IN`] of the crop's width from the edge.
+pub(super) fn game_centred(cutout: &Area, width: f64, height: f64, shape: f64) -> Area {
+    let crop_width = ((height * shape).min(width) / 2.0).floor() * 2.0;
+    let (crop_height, middle) = (if crop_width >= width { (width / shape / 2.0).floor() * 2.0 } else { height }, width / 2.0);
+    let centred = middle - crop_width / 2.0;
+    let left = if cutout.x + cutout.width / 2.0 <= middle {
+        // The cut-out is at the left: the crop starts to its right, but never so far that the middle is nearer than MIDDLE_IN to the edge.
+        let wanted = cutout.right() - CUTOUT_IN_CROP * cutout.width;
+        centred.max(wanted.min(middle - MIDDLE_IN * crop_width))
+    } else {
+        let wanted = cutout.x + CUTOUT_IN_CROP * cutout.width - crop_width;
+        centred.min(wanted.max(middle - (1.0 - MIDDLE_IN) * crop_width))
+    };
+    Area::new(
+        left.clamp(0.0, width - crop_width).round(),
+        ((height - crop_height) / 2.0).round(),
+        crop_width,
+        crop_height,
+    )
+}
+
 /// The margin kept either side of a subtitle line, as a share of the picture's width.
 const SUBTITLE_MARGIN: f64 = 0.02;
 
@@ -247,7 +277,35 @@ mod tests {
                 border.height * 0.45,
             )),
             subtitles: None,
+            cutout: false,
         }
+    }
+
+    #[test]
+    fn a_cutout_streamer_leaves_the_games_middle_in_the_panel_with_a_quarter_of_the_cutout_at_most() {
+        let settings = settings();
+        // Carry: the cut-out is at the lower left, 17% to 44% across; the game's character stands in the middle of the picture.
+        let mut cam = camera(Area::new(318.0, 740.0, 516.0, 340.0));
+        cam.cutout = true;
+        let fit = FacecamAboveGameplay.fit(&view(&settings, Some(cam))).unwrap();
+        let game = fit.crops["game"];
+        let (middle, cutout_right) = (960.0, 834.0);
+        // The middle of the picture, and a character's width either side of it, are in the crop: not cut off at its edge.
+        assert!(game.x < 960.0 - 200.0 && game.right() > 960.0 + 200.0, "{game:?}");
+        // No more than a quarter of the cut-out's width (129 px) is in the crop.
+        assert!(cutout_right - game.x <= 0.25 * 516.0 + 2.0, "{game:?}");
+        assert_eq!((game.y, game.height), (0.0, 1080.0));
+        // The same camera not cut out: the game is taken from beside it, as before, and starts at its edge.
+        let mut beside = camera(Area::new(318.0, 740.0, 516.0, 340.0));
+        beside.cutout = false;
+        let old = FacecamAboveGameplay.fit(&view(&settings, Some(beside))).unwrap().crops["game"];
+        assert!(old.x >= 834.0 - 1.0, "{old:?}");
+        // A cut-out at the right goes the other way.
+        let mut right = camera(Area::new(1086.0, 740.0, 516.0, 340.0));
+        right.cutout = true;
+        let mirrored = FacecamAboveGameplay.fit(&view(&settings, Some(right))).unwrap().crops["game"];
+        assert!(mirrored.x < 960.0 - 200.0 && mirrored.right() > 960.0 + 200.0 && mirrored.right() - 1086.0 <= 129.0 + 2.0, "{mirrored:?}");
+        let _ = middle;
     }
 
     #[test]

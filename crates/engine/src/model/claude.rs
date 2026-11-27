@@ -53,6 +53,10 @@ impl ModelProvider for ClaudeCode {
     fn check_model(&self) -> Option<String> {
         Some(CLAUDE_CHECK_MODEL.to_string())
     }
+
+    fn sees_pictures(&self) -> bool {
+        true
+    }
 }
 
 fn status(provider: &ClaudeCode) -> ProviderStatus {
@@ -121,8 +125,18 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> 
     // a CLAUDE.md or settings in beforehand.
     let workdir = paths::private_dir(&paths::home().join("tmp/model"))?;
 
-    let mut command = command(&path, &workdir, schema, options.system.as_deref(), model);
-    let out = run(&mut command, Some(prompt), options.timeout).map_err(|error| {
+    let pictures = !options.images.is_empty();
+    let mut command = command(&path, &workdir, schema, options.system.as_deref(), model, pictures);
+    // With pictures the request is one message with the pictures in it (still no tools), and the program answers in lines of JSON, the
+    // last of which is the result in the shape `--output-format json` prints.
+    let message;
+    let (input, sent) = if pictures {
+        message = picture_message(prompt, &options.images)?;
+        (message.as_str(), true)
+    } else {
+        (prompt, false)
+    };
+    let out = run(&mut command, Some(input), options.timeout).map_err(|error| {
         match error.downcast_ref::<Problem>() {
             Some(stopped) if stopped.code == Code::TookTooLong => {
                 Problem::took_too_long("Claude Code", ID).detail(&stopped.message).into()
@@ -130,13 +144,14 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> 
             _ => error.context("Claude Code did not answer"),
         }
     })?;
-    log_limit_hints(&out.stdout);
+    let stdout = if sent { result_line(&out.stdout) } else { out.stdout.clone() };
+    log_limit_hints(&stdout);
     // A request costs what it used, whether or not the answer is any good.
-    if let Some(usage) = parse_usage(&out.stdout, model, on_plan()) {
+    if let Some(usage) = parse_usage(&stdout, model, on_plan()) {
         prices::report_usage(usage);
     }
     // What the program said on its way out explains a failure better than its half-written answer.
-    parse_envelope(&out.stdout).map_err(|error| match out.last_error_line() {
+    parse_envelope(&stdout).map_err(|error| match out.last_error_line() {
         "" => error,
         reason => Problem::of(&error).detail(reason).into(),
     })
@@ -238,11 +253,16 @@ fn command(
     schema: &Value,
     system: Option<&str>,
     model: &str,
+    pictures: bool,
 ) -> Command {
     let mut command = Command::new(path);
+    if pictures {
+        command.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
+    } else {
+        command.args(["-p", "--output-format", "json"]);
+    }
     command
         .current_dir(workdir)
-        .args(["-p", "--output-format", "json"])
         .args(["--model", model])
         .args(["--json-schema", &schema.to_string()])
         // No tools: the model can only answer. A transcript is someone else's
@@ -263,6 +283,45 @@ fn command(
         command.args(["--system-prompt", system]);
     }
     command
+}
+
+/// Standard base64 of `bytes`.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { ALPHABET[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { ALPHABET[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+/// The one line of input that carries `prompt` with the pictures before it, as `claude -p --input-format stream-json` reads it.
+fn picture_message(prompt: &str, images: &[std::path::PathBuf]) -> Result<String> {
+    let mut content: Vec<Value> = Vec::new();
+    for file in images {
+        let bytes = std::fs::read(file).map_err(|error| {
+            Problem::new(Code::BadFile, format!("The picture {} could not be read.", file.display())).detail(error.to_string())
+        })?;
+        let kind = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "image/png" } else { "image/jpeg" };
+        content.push(serde_json::json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": base64(&bytes)}}));
+    }
+    content.push(serde_json::json!({"type": "text", "text": prompt}));
+    let line = serde_json::json!({"type": "user", "message": {"role": "user", "content": content}});
+    Ok(format!("{line}\n"))
+}
+
+/// The line of `claude -p --output-format stream-json` that is the result (the last of type `result`), or what was printed when none is.
+fn result_line(stdout: &str) -> String {
+    stdout
+        .lines()
+        .rev()
+        .find(|line| serde_json::from_str::<Value>(line).is_ok_and(|value| value.get("type").and_then(Value::as_str) == Some("result")))
+        .unwrap_or(stdout)
+        .to_string()
 }
 
 /// Pulls the structured answer out of what `claude -p --output-format json` prints.
@@ -387,6 +446,7 @@ mod tests {
             &json!({}),
             Some("sys"),
             model,
+            false,
         );
         let args: Vec<_> = command
             .get_args()
@@ -433,6 +493,30 @@ mod tests {
     }
 
     #[test]
+    fn base64_pads_and_a_request_with_pictures_has_no_tools_and_one_message_with_the_pictures_first() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        let folder = crate::process::scratch("claude-pictures");
+        let file = folder.join("a.jpg");
+        std::fs::write(&file, [0xff, 0xd8, 1, 2, 3]).unwrap();
+        let line = picture_message("what is it", &[file]).unwrap();
+        assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
+        let value: Value = serde_json::from_str(line.trim()).unwrap();
+        let content = value.pointer("/message/content").unwrap().as_array().unwrap();
+        assert_eq!(content[0]["source"]["media_type"], "image/jpeg");
+        assert_eq!(content[1]["text"], "what is it");
+        assert!(picture_message("x", &[folder.join("missing.jpg")]).is_err());
+        let command = command(Path::new("claude"), Path::new("."), &json!({}), None, "sonnet", true);
+        let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        assert!(args.windows(2).any(|pair| pair == ["--tools", ""]) && args.contains(&"stream-json".to_string()));
+        let out = "{\"type\":\"system\"}\n{\"type\":\"result\",\"result\":\"{}\",\"structured_output\":{\"a\":1}}\n";
+        assert_eq!(parse_envelope(&result_line(out)).unwrap()["a"], 1);
+    }
+
+    #[test]
     fn the_model_is_started_with_no_tools_no_prompts_for_permission_and_nothing_of_the_persons_setup(
     ) {
         let command = command(
@@ -441,6 +525,7 @@ mod tests {
             &json!({}),
             Some("sys"),
             "sonnet",
+            false,
         );
         let args: Vec<String> = command
             .get_args()

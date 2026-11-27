@@ -170,6 +170,11 @@ pub trait ModelProvider: Sync {
     /// [`ask_json`] checks that and asks again when it is not.
     fn ask_json(&self, prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value>;
 
+    /// Whether a request can carry pictures (`AskOptions::images`). Only Claude Code does.
+    fn sees_pictures(&self) -> bool {
+        false
+    }
+
     /// The model the person chose for this provider in the settings (see [`chosen`]).
     fn chosen_model(&self) -> Option<String> {
         chosen(self.id(), &crate::settings::load().thinking_models)
@@ -225,6 +230,9 @@ pub struct AskOptions {
     /// Provider-specific model name; when not set, the one chosen in the settings.
     pub model: Option<String>,
     pub timeout: Duration,
+    /// JPEG or PNG files the model is shown with the request (only for a provider that [`ModelProvider::sees_pictures`]; the others
+    /// are never given any). Nothing else about the request changes: no tools, no files read by the model.
+    pub images: Vec<PathBuf>,
 }
 
 impl Default for AskOptions {
@@ -233,6 +241,7 @@ impl Default for AskOptions {
             system: None,
             model: None,
             timeout: Duration::from_secs(600),
+            images: Vec::new(),
         }
     }
 }

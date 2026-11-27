@@ -108,6 +108,10 @@ pub struct Camera {
     /// The span (left, right, in pixels of the picture) the game's own subtitles take across it, when it shows any in the clip: a layout
     /// that crops the game keeps the whole of the line in view (see [`super::kinds::facecam_above_gameplay`]).
     pub subtitles: Option<(f64, f64)>,
+    /// The streamer is cut out and laid over the game (there is no camera box): the "border" is the cut-out's own, and the game is behind it. A
+    /// layout then shows the game from where its action is (the middle of the picture), taking in a little of the cut-out when it must, instead
+    /// of from beside it, which cuts the game's character out of the panel.
+    pub cutout: bool,
 }
 
 /// What a layout is given for one stretch of the picture.

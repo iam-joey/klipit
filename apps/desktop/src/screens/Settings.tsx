@@ -169,6 +169,15 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
     }
   }
 
+  async function chooseSoundsFolder() {
+    try {
+      const chosen = await bridge.chooseFolder(settings?.sounds_folder ?? null);
+      if (chosen) update({ sounds_folder: chosen });
+    } catch (thrown) {
+      setProblem(toProblem(thrown));
+    }
+  }
+
   return (
     <div className="page">
       <div className="row spread">
@@ -232,6 +241,23 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
             </Button>
           ) : null}
           <Button onClick={() => void chooseMusicFolder()}>Choose…</Button>
+        </Setting>
+        <Setting
+          title="My sounds folder"
+          help={
+            settings.sounds_folder ? (
+              <span className="path selectable" title={settings.sounds_folder}>{settings.sounds_folder}. Your own sound effects (audio files and a sounds.json that names each one) are used when the clips get sounds. A folder with none in it is the same as no folder.</span>
+            ) : (
+              "Nothing chosen: clips get the sounds that come with the app."
+            )
+          }
+        >
+          {settings.sounds_folder ? (
+            <Button variant="plain" onClick={() => update({ sounds_folder: null })}>
+              Remove
+            </Button>
+          ) : null}
+          <Button onClick={() => void chooseSoundsFolder()}>Choose…</Button>
         </Setting>
         <Setting title="Swear words" help="Nothing is censored unless you choose it. This is the starting choice for new videos; you can change it for one video in More options, or for all its clips on the Results screen.">
           <SwearSelect label="Swear words" value={settings.swears} onChange={(swears) => update({ swears })} />

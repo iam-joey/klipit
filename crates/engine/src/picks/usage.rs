@@ -126,6 +126,10 @@ impl ModelProvider for Metered<'_> {
         self.inner.status()
     }
 
+    fn sees_pictures(&self) -> bool {
+        self.inner.sees_pictures()
+    }
+
     fn ask_json(&self, prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)

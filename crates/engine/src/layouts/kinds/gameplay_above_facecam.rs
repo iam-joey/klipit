@@ -117,6 +117,7 @@ mod tests {
                 border.height * 0.45,
             )),
             subtitles: None,
+            cutout: false,
         }
     }
 

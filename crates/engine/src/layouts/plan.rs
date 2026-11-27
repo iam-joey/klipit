@@ -43,6 +43,8 @@ pub struct CameraBox {
     pub rect: Rect,
     /// A person said this is the camera, so it is not searched for again.
     pub confirmed: bool,
+    /// The streamer is cut out and laid over the game (see [`Camera::cutout`]).
+    pub cutout: bool,
 }
 
 /// What the plan came to, for people to read.
@@ -124,7 +126,7 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
     let to_video = f64::from(clip.video.width) / size.0;
     let camera = inputs
         .camera
-        .map(|camera| camera_in(scan, Area::from(camera.rect).scaled(1.0 / to_video)));
+        .map(|camera| camera_in(scan, Area::from(camera.rect).scaled(1.0 / to_video), camera.cutout));
     let mut report = Report::default();
     let said = active::said(&clip.words, inputs.voices);
     let mut people: BTreeMap<usize, Vec<Person>> = BTreeMap::new();
@@ -245,7 +247,7 @@ fn atoms(clip: &ClipFile, scan: &Scan) -> Vec<Atom> {
 }
 
 /// The camera with the face seen in it.
-fn camera_in(scan: &Scan, border: Area) -> Camera {
+fn camera_in(scan: &Scan, border: Area, cutout: bool) -> Camera {
     let inside: Vec<&Face> = scan
         .samples
         .iter()
@@ -275,6 +277,7 @@ fn camera_in(scan: &Scan, border: Area) -> Camera {
         border,
         face,
         subtitles: subtitle_span(scan, border),
+        cutout,
     }
 }
 
@@ -1239,6 +1242,7 @@ mod tests {
             }]
         });
         let camera = CameraBox {
+            cutout: false,
             rect: Rect {
                 x: 0,
                 y: 472,

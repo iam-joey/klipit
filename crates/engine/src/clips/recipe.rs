@@ -169,6 +169,10 @@ pub struct Ending {
     pub fade_out: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<EndCard>,
+    /// The sound (and only the sound) fades out over this long at the end, in seconds: a finish for a cut that would otherwise be a bare chop.
+    /// The usual is a hundredth of a second, which only keeps the cut from clicking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_fade: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -187,10 +191,15 @@ pub struct Recipe {
     /// The music bed the preset suggested (a track or family and a level), kept as it was given; the bed itself is the clip's `music`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Value>,
+    /// The edit (`gaming::edit`) the style gave the clip: the name of its recipe (raw, sting, freeze-hit...), and how it ends (hold, fade).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_ending: Option<String>,
 }
 
 fn plain_ending(ending: &Ending) -> bool {
-    ending.fade_out.is_none() && ending.card.is_none()
+    ending.fade_out.is_none() && ending.card.is_none() && ending.audio_fade.is_none()
 }
 
 /// The picture files an end card may show.
@@ -252,6 +261,9 @@ impl Recipe {
             .is_some_and(|seconds| !(0.05..=3.0).contains(&seconds))
         {
             return Some("the fade out is not from 0.05 to 3 seconds".into());
+        }
+        if self.ending.audio_fade.is_some_and(|seconds| !(0.05..=0.6).contains(&seconds)) {
+            return Some("the sound's fade out is not from 0.05 to 0.6 seconds".into());
         }
         if let Some(card) = &self.ending.card {
             if !(0.1..=6.0).contains(&card.seconds) || !(0.0..=1.5).contains(&card.fade_in) {

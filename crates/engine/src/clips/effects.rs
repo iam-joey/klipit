@@ -24,7 +24,7 @@ use super::{ClipFile, CueSource, Cut, CutReason, Hide, SoundCue, Span};
 use crate::problem::{Code, Problem};
 
 /// The colour looks, by name.
-pub const LOOKS: [&str; 6] = ["warm", "cool", "punchy", "bw", "film", "dark"];
+pub const LOOKS: [&str; 7] = ["warm", "cool", "punchy", "bw", "film", "dark", "red"];
 
 /// A stretch shorter than this is not worth keeping after a cut, in seconds.
 const SHORTEST_PIECE: f64 = 0.12;
@@ -50,10 +50,14 @@ pub enum EffectKind {
     ProgressBar,
     /// A colour look over the stretch; `name` says which of [`LOOKS`].
     Look,
+    /// The picture holds still on its first frame for the stretch while the sound goes on: a freeze frame on the payoff.
+    Freeze,
+    /// A few words in capitals that pop onto the picture and go, in the style's caption font: "HITS WALL", "WHO DID THAT?!".
+    Pop,
 }
 
 impl EffectKind {
-    pub const ALL: [EffectKind; 9] = [
+    pub const ALL: [EffectKind; 11] = [
         EffectKind::Zoom,
         EffectKind::PushIn,
         EffectKind::Shake,
@@ -63,6 +67,8 @@ impl EffectKind {
         EffectKind::Sticker,
         EffectKind::ProgressBar,
         EffectKind::Look,
+        EffectKind::Freeze,
+        EffectKind::Pop,
     ];
 
     pub fn name(self) -> &'static str {
@@ -76,6 +82,8 @@ impl EffectKind {
             EffectKind::Sticker => "sticker",
             EffectKind::ProgressBar => "progress_bar",
             EffectKind::Look => "look",
+            EffectKind::Freeze => "freeze",
+            EffectKind::Pop => "pop",
         }
     }
 
@@ -101,6 +109,8 @@ impl EffectKind {
             EffectKind::Whip => Some(0.35),
             EffectKind::Emphasis => Some(0.5),
             EffectKind::Sticker => Some(1.4),
+            EffectKind::Freeze => Some(0.45),
+            EffectKind::Pop => Some(0.9),
             EffectKind::ProgressBar | EffectKind::Look => None,
         }
     }
@@ -122,6 +132,10 @@ impl EffectKind {
             EffectKind::Sticker => &["emoji", "at", "size"],
             EffectKind::ProgressBar => &["colour", "position"],
             EffectKind::Look => &["name"],
+            EffectKind::Freeze => &[],
+            // The words (one to three, in capitals), where their middle goes as [x, y] of the frame, how wide the biggest line may be as a
+            // share of the frame's width, a colour, and a turn in degrees.
+            EffectKind::Pop => &["text", "at", "size", "colour", "turn"],
         }
     }
 }
@@ -217,7 +231,7 @@ impl Effect {
     }
 
     /// What is wrong with the effect, as the end of "that effect is not right: ...".
-    pub(super) fn fault(&self, duration: f64) -> Option<String> {
+    pub(crate) fn fault(&self, duration: f64) -> Option<String> {
         let kind = self.kind.name();
         if !(self.start.is_finite() && self.end.is_finite())
             || self.start < 0.0
@@ -324,6 +338,17 @@ impl Effect {
                     return Some("a sticker needs the name of an emoji".into());
                 }
             }
+            EffectKind::Pop => {
+                if !self.text("text").is_some_and(|text| {
+                    let words = text.split_whitespace().count();
+                    (1..=4).contains(&words) && text.chars().count() <= 40
+                }) {
+                    return Some("a pop needs one to four words of text".into());
+                }
+                if self.params.get("turn").is_some_and(|turn| !turn.as_f64().is_some_and(|turn| turn.abs() <= 30.0)) {
+                    return Some("the turn of a pop is a number of degrees from -30 to 30".into());
+                }
+            }
             EffectKind::ProgressBar => {
                 if self
                     .params
@@ -360,6 +385,9 @@ pub(super) fn list_fault(effects: &[Effect]) -> Option<String> {
             }
             if a.kind == EffectKind::Look && b.kind == EffectKind::Look && overlap(a, b) {
                 return Some("two colour looks overlap".into());
+            }
+            if a.kind == EffectKind::Freeze && b.kind == EffectKind::Freeze && overlap(a, b) {
+                return Some("two freeze frames overlap".into());
             }
         }
     }
@@ -528,7 +556,7 @@ impl ClipFile {
     pub fn caption_effects(&self) -> Vec<&Effect> {
         self.effects
             .iter()
-            .filter(|effect| matches!(effect.kind, EffectKind::Emphasis | EffectKind::Sticker))
+            .filter(|effect| matches!(effect.kind, EffectKind::Emphasis | EffectKind::Sticker | EffectKind::Pop))
             .collect()
     }
 
@@ -547,6 +575,24 @@ mod tests {
 
     fn zoom(start: f64, end: f64) -> Effect {
         Effect::new(EffectKind::Zoom, start, end)
+    }
+
+    #[test]
+    fn a_pop_needs_one_to_four_words_a_freeze_and_a_red_look_are_known_and_two_freezes_may_not_overlap() {
+        let pop = |text: &str| Effect::new(EffectKind::Pop, 11.0, 12.0).with("text", json!(text));
+        assert_eq!(pop("HITS WALL").fault(100.0), None);
+        assert!(pop("").fault(100.0).unwrap().contains("a pop needs"));
+        assert!(pop("ONE TWO THREE FOUR FIVE").fault(100.0).unwrap().contains("a pop needs"));
+        assert!(pop("HITS WALL").with("turn", json!(80)).fault(100.0).unwrap().contains("turn"));
+        assert!(pop("X").with("at", json!([0.5, 0.5])).with("size", json!(0.8)).fault(100.0).is_none());
+        assert_eq!(Effect::new(EffectKind::Look, 1.0, 2.0).with("name", json!("red")).fault(100.0), None);
+        assert_eq!(EffectKind::parse("freeze").unwrap(), EffectKind::Freeze);
+        assert!(list_fault(&[Effect::new(EffectKind::Freeze, 1.0, 1.5), Effect::new(EffectKind::Freeze, 1.4, 1.9)]).unwrap().contains("freeze"));
+        assert!(list_fault(&[Effect::new(EffectKind::Freeze, 1.0, 1.5), Effect::new(EffectKind::Freeze, 1.5, 1.9)]).is_none());
+        // A pop is drawn by the captions library, a freeze by the render.
+        let mut clip = made();
+        clip.effects = vec![pop("HITS"), Effect::new(EffectKind::Freeze, 12.0, 12.4)];
+        assert_eq!(clip.caption_effects().len(), 1);
     }
 
     #[test]

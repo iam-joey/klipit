@@ -21,7 +21,9 @@ pub mod camera;
 pub mod chat;
 pub mod cli;
 pub mod cover;
+pub mod edit;
 pub mod face;
+pub mod funny;
 pub mod gate;
 pub mod lag;
 pub mod prompt;
@@ -29,6 +31,7 @@ pub mod regions;
 pub mod shape;
 pub mod style;
 pub mod title;
+pub mod vision;
 pub mod visual;
 pub mod windows;
 

@@ -1,7 +1,7 @@
 {
   "name": "gaming_seam",
   "label": "Gaming: camera on top",
-  "description": "A streamer's clip the way the winning reels are made: the camera on top (37% of the frame), the game below, a white rounded title box on the seam between them for the whole clip. No captions (the game's own subtitles stay readable), no music bed, no sound effects: the stream's own sound only.",
+  "description": "A streamer's clip the way the winning reels are made: the camera on top (37% of the frame), the game below, a white rounded title box on the seam between them for the whole clip. No captions (the game's own subtitles stay readable) and no music bed. The clip is edited by the recipe its moment calls for (raw, sting, freeze-hit, punch-shake, reveal): sounds on the punchline, a freeze, a punch-in, word pops, and a finish on the cut; with no sound library of your own, the sounds that come with the app.",
   "layout": "facecam_above_gameplay",
   "captions": { "style": "gaming", "off": true },
   "title": { "mode": "bar" },
@@ -9,5 +9,6 @@
   "opening": null,
   "ending": {},
   "effects": [],
-  "music": null
+  "music": null,
+  "edits": "gaming"
 }

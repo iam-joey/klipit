@@ -10,6 +10,8 @@
 //!   A zoom holds the face still and grows everything else away from it; a shake and a whip stay inside the picture
 //!   by being zoomed in as far as they move it. A whip adds horizontal blur (`gblur`) in a few steps of strength;
 //! * a flash is `eq`, which pulls every pixel toward white;
+//! * a freeze holds one frame for the stretch with the sound going on: `loop` repeats the frame, `select` drops the frames it replaces, so
+//!   the clip is as long as it was (a stretch made on its own, a piece of a draft, has no freeze);
 //! * a colour look is a chain of colour filters from the export settings;
 //! * the progress bar is a thin picture slid across the bottom of everything, captions included.
 //!
@@ -354,6 +356,19 @@ fn whip(placed: &Placed, frame: Frame, fx: &Effects) -> Vec<String> {
 }
 
 /// A flash that is a hard cut to white: the frame nearest its start, and as many as it says after it, are white, and then the picture is back.
+/// A freeze: the frame the stretch starts on is held for the stretch. `loop` plays that frame again as many times as the stretch has frames
+/// (its `start` counts from 1: `start=21` holds the frame numbered 20) and `select` takes out the frames that follow it, so the frames
+/// after the stretch are where they were; the clock is made again.
+fn freeze(placed: &Placed, frame: Frame) -> Vec<String> {
+    let first = (placed.start * frame.fps).round() as i64;
+    let held = ((placed.seconds() * frame.fps).round() as i64).max(1);
+    vec![
+        format!("loop=loop={held}:size=1:start={}", first + 1),
+        format!("select='not(between(n,{},{}))'", first + held + 1, first + 2 * held),
+        format!("setpts=N/({:.6}*TB)", frame.fps),
+    ]
+}
+
 fn flash_cut(placed: &Placed, frame: Frame) -> String {
     let frames = placed.effect.number("frames").map_or(1.0, f64::round);
     let first = (placed.start * frame.fps).round();
@@ -487,6 +502,12 @@ pub fn build(
         })
         .collect();
     let mut chain: Vec<String> = Vec::new();
+    // Freezes come first: the zoom, the shake and the tints then play over the held frame as they do over the moving picture.
+    if window.is_none() {
+        for p in placed.iter().filter(|p| p.effect.kind == EffectKind::Freeze) {
+            chain.extend(freeze(p, frame));
+        }
+    }
     for kind in [
         EffectKind::Zoom,
         EffectKind::PushIn,
@@ -577,6 +598,22 @@ mod tests {
     #[test]
     fn no_effects_add_nothing_to_the_graph() {
         assert_eq!(built(Vec::new()), Built::default());
+    }
+
+    #[test]
+    fn a_freeze_holds_one_frame_and_takes_out_as_many_after_it_so_the_clip_keeps_its_length() {
+        // 11.0 is 0.64 into the video: frame 16 at 25 a second; 0.4 seconds is 10 frames. `start` counts from 1.
+        let out = built(vec![Effect::new(EffectKind::Freeze, 11.0, 11.4)]);
+        assert_eq!(
+            out.chain,
+            "loop=loop=10:size=1:start=17,select='not(between(n,27,36))',setpts=N/(25.000000*TB)"
+        );
+        // It comes before the effects that play over it, and a piece of a draft has none.
+        let both = built(vec![
+            Effect::new(EffectKind::Zoom, 11.0, 11.8),
+            Effect::new(EffectKind::Freeze, 11.0, 11.4),
+        ]);
+        assert!(both.chain.starts_with("loop="), "{}", both.chain);
     }
 
     #[test]

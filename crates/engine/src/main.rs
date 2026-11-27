@@ -563,6 +563,9 @@ enum StyleAction {
         /// The emoji at the end of the title bar, by the name of its sticker (skull, fire, eyes...).
         #[arg(long)]
         emoji: Option<String>,
+        /// For a gaming style: the edit recipe to give the clip (raw, sting, freeze-hit, punch-shake, reveal) instead of the one its moment calls for.
+        #[arg(long)]
+        edit: Option<String>,
     },
 }
 
@@ -1046,6 +1049,7 @@ fn run(command: Commands) -> Result<()> {
                 system,
                 model,
                 timeout: Duration::from_secs(timeout),
+                ..AskOptions::default()
             };
             let reply = model::ask_json(provider.as_ref(), &prompt, &schema, &options)?;
             println!("{}", serde_json::to_string_pretty(&reply)?);
@@ -2035,8 +2039,10 @@ fn apply_style(input: &str, clip: &str, lazy_captions: bool, action: StyleAction
             logo,
             title,
             emoji,
+            edit,
         } => {
             custom = recipes::Customise {
+                edit: edit.clone(),
                 handle: handle.clone(),
                 logo: logo
                     .as_ref()

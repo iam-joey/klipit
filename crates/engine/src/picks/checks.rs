@@ -4,7 +4,7 @@
 
 use super::endings;
 use super::settings::{Lean, Opening, Weights};
-use super::tags::{keywords_in, punchlines_in, Punchline};
+use super::tags::{joke_in, keywords_in, punchlines_in, Joke, Punchline};
 use super::{Adjustment, Candidate, Category, HookType, LengthKind, Pick, Scores, Settled};
 use crate::music::Mood;
 use crate::speech::{Sentence, Word};
@@ -28,6 +28,9 @@ pub struct Dropped {
     /// Cut off in the middle of a point (its set-up or what explains it was left out) and no end nearby finishes it.
     #[serde(default)]
     pub ending: usize,
+    /// A gaming clip whose model could not name the joke (its line, or a reason it is funny), or named a reaction that is not strong.
+    #[serde(default)]
+    pub no_joke: usize,
 }
 
 impl Dropped {
@@ -39,6 +42,7 @@ impl Dropped {
             + self.overlap
             + self.cold_open
             + self.ending
+            + self.no_joke
     }
 }
 
@@ -57,6 +61,8 @@ pub struct Draft {
     pub share_reason: String,
     pub mood: Option<Mood>,
     pub punchlines: Vec<Punchline>,
+    /// Why a gaming clip is funny, checked against its words.
+    pub joke: Option<Joke>,
     pub keywords: Vec<String>,
     pub risky: bool,
     /// Points added to or taken from the total by [`lean`]; zero until it has run.
@@ -217,6 +223,13 @@ pub fn refine_with(
             let said = words
                 .get(starts.first_word..ends.first_word + ends.word_count)
                 .unwrap_or_default();
+            // A gaming clip is picked for being funny, so the model must name the joke: its line has to be said in the clip, and it has to
+            // say why it is funny. A clip with none that it can name is dropped.
+            let joke = joke_in(clip.joke.as_ref(), said);
+            if settled.content_type == "gaming" && joke.is_none() {
+                dropped.no_joke += 1;
+                continue;
+            }
             let moved = first != clip.first;
             let (opens_on_filler, ends_on_reply) = context.map_or((false, false), |rules| {
                 (
@@ -242,6 +255,7 @@ pub fn refine_with(
                 share_reason: clip.share_reason.trim().to_string(),
                 mood: clip.mood,
                 punchlines: punchlines_in(&clip.punchlines, said),
+                joke,
                 keywords: keywords_in(&clip.keywords, first, last, sentences),
                 risky: clip.risky,
                 dangling_end,
@@ -1086,6 +1100,7 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             early_energy: draft.early_energy,
             peak_at: draft.peak_at,
             punchlines: draft.punchlines,
+            joke: draft.joke,
             keywords: draft.keywords,
             risky: draft.risky,
             opening_note: draft.note,
@@ -1222,6 +1237,7 @@ mod tests {
             on_topic: None,
             mood: None,
             punchlines: Vec::new(),
+            joke: Some(Joke { kind: crate::picks::JokeKind::Joke, line: "x".into(), why: "it is funny".into(), laugh: 6, pop: String::new(), on_screen: String::new(), start: 0.0, end: 0.0 }),
             keywords: Vec::new(),
             sponsor_or_intro: false,
             risky: false,
@@ -1307,6 +1323,7 @@ mod tests {
             share_reason: String::new(),
             mood: None,
             punchlines: Vec::new(),
+            joke: None,
             keywords: Vec::new(),
             risky: false,
             dangling_end: false,
@@ -1382,7 +1399,8 @@ mod tests {
                 category: 1,
                 overlap: 0,
                 cold_open: 0,
-                ending: 0
+                ending: 0,
+                no_joke: 0
             }
         );
     }
@@ -1560,6 +1578,7 @@ mod tests {
             share_reason: String::new(),
             mood: None,
             punchlines: Vec::new(),
+            joke: None,
             keywords: Vec::new(),
             risky: false,
             dangling_end: false,
