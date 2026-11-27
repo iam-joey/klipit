@@ -138,30 +138,6 @@ pub struct Mapping {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Reel {
-    pub page: String,
-    pub views: u64,
-    pub url: String,
-}
-
-/// The reference reels that show an option: from the study of reels, or only from the YIZERGE page (then there are no reels).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Refs {
-    /// "reels" or "yizerge".
-    pub source: String,
-    /// How many reels of the study use it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub count: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub also: Option<String>,
-    pub reels: Vec<Reel>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Opt {
     /// Stable: a choice and the user's saved style name options by it.
     pub id: String,
@@ -175,14 +151,6 @@ pub struct Opt {
     /// How it becomes an engine setting: there when the option is ready, and only then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maps_to: Option<Mapping>,
-    /// For whoever builds on it: what the engine has for it today, or why it is not ready.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refs: Option<Refs>,
-    /// The reels of gaming videos, when they differ.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gaming_refs: Option<Refs>,
 }
 
 impl Opt {

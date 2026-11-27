@@ -673,22 +673,6 @@ export interface StyleChoice {
 /** The ids of the groups: the fields of a StyleChoice that hold an option id. */
 export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle" | "subLine" | "logo" | "name" | "pollQuestion" | "pollA" | "pollB" | "commentText" | "bgColour" | "bgFrom" | "bgTo" | "bgImage">;
 
-export interface StyleReel {
-  page: string;
-  views: number;
-  url: string;
-}
-
-/** The reference reels of an option: from the study of reels, or only from the YIZERGE page (then `reels` is empty). */
-export interface StyleRefs {
-  source: "reels" | "yizerge";
-  /** How many reels of the study use it. */
-  count?: number;
-  note?: string;
-  also?: string;
-  reels: StyleReel[];
-}
-
 export interface StyleOption {
   /** Stable: a choice names an option by it. */
   id: string;
@@ -697,11 +681,6 @@ export interface StyleOption {
   applies: StyleKind[];
   /** For whoever builds on the engine: how a ready option becomes an engine setting. Not for showing. */
   maps_to?: Record<string, unknown>;
-  /** For whoever builds on the engine: what exists today or why it is not ready. Not for showing. */
-  note?: string;
-  refs?: StyleRefs;
-  /** The reels of gaming videos, when they differ. */
-  gaming_refs?: StyleRefs;
 }
 
 export interface StyleGroup {

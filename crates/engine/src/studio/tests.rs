@@ -162,40 +162,9 @@ fn the_audit_says_what_is_ready() {
 }
 
 #[test]
-fn the_reference_reels_and_the_gaming_names_come_with_the_options() {
+fn the_gaming_names_and_the_kinds_an_option_is_for_come_with_the_options() {
     let catalog = catalog();
-    let solo = catalog.option("frame", "solo").unwrap();
-    assert_eq!(solo.gaming_label.as_deref(), Some("Game only"));
-    let refs = solo.refs.as_ref().unwrap();
-    assert_eq!(
-        (refs.source.as_str(), refs.count, refs.reels.len()),
-        ("reels", Some(77), 2)
-    );
-    assert!(
-        refs.reels[0]
-            .url
-            .starts_with("https://www.instagram.com/reel/")
-            && refs.reels[0].views > 0
-    );
-    // Only on the YIZERGE page: no reels.
-    let trio = catalog
-        .option("frame", "trio")
-        .unwrap()
-        .refs
-        .as_ref()
-        .unwrap();
-    assert_eq!((trio.source.as_str(), trio.reels.len()), ("yizerge", 0));
-    // Gaming reels are kept apart when they differ.
-    assert!(
-        catalog
-            .option("capLook", "none")
-            .unwrap()
-            .gaming_refs
-            .as_ref()
-            .unwrap()
-            .count
-            > Some(200)
-    );
+    assert_eq!(catalog.option("frame", "solo").unwrap().gaming_label.as_deref(), Some("Game only"));
     // The mock-up's rules for gaming: split and picture-in-picture are only for it, and its hidden options are not offered to it.
     let applies = |group: &str, value: &str| catalog.option(group, value).unwrap().applies.clone();
     assert_eq!(applies("frame", "split"), ["podcast", "gaming"]);
@@ -1105,4 +1074,16 @@ fn a_typed_thing_left_empty_is_the_same_as_one_left_out() {
         }
     }
     assert!(tried > 40, "{tried}");
+}
+
+#[test]
+fn the_research_file_of_reference_reels_names_options_of_the_list() {
+    // The reels are research, not product: they are in their own file, keyed by "group:option".
+    let file: serde_json::Value = serde_json::from_str(include_str!("../../../../research/studio/reference-reels.json")).unwrap();
+    let options = file["options"].as_object().unwrap();
+    assert!(!options.is_empty());
+    for name in options.keys() {
+        let (group, option) = name.split_once(':').unwrap();
+        assert!(catalog().option(group, option).is_some(), "{name} is not an option of the list");
+    }
 }

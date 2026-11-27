@@ -29,7 +29,7 @@ use std::path::Path;
 use anyhow::Result;
 
 pub use catalog::{
-    catalog, Background, Catalog, EndCard, Group, Kind, Mapping, NumberSpec, Opt, Reel, Refs,
+    catalog, Background, Catalog, EndCard, Group, Kind, Mapping, NumberSpec, Opt,
     Section, Status, Style,
 };
 pub use choice::{Blocked, Built, StyleChoice};

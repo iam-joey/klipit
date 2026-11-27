@@ -70,40 +70,6 @@
               ],
               "maps_to": {
                 "layout": "speaker_focus"
-              },
-              "note": "speaker_focus: a close crop on whoever talks, filling the width.",
-              "refs": {
-                "source": "reels",
-                "count": 77,
-                "reels": [
-                  {
-                    "page": "nathanazareth",
-                    "views": 12200000,
-                    "url": "https://www.instagram.com/reel/DPejelwDoO9/"
-                  },
-                  {
-                    "page": "quinlanwalther",
-                    "views": 8600000,
-                    "url": "https://www.instagram.com/reel/DaQAuDEBTst/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 6,
-                "note": "gaming reels: the stream full frame, no split",
-                "reels": [
-                  {
-                    "page": "speeed.center",
-                    "views": 78200,
-                    "url": "https://www.instagram.com/reel/Df-iyUkM8ik/"
-                  },
-                  {
-                    "page": "wixxey_",
-                    "views": 62700,
-                    "url": "https://www.instagram.com/reel/DgAJPzTzNtG/"
-                  }
-                ]
               }
             },
             {
@@ -121,41 +87,6 @@
                   "layout": "band_on_black",
                   "frame": "split"
                 }
-              },
-              "note": "Podcast: two_up, two people one above the other, only in shots where two are on screen together (else the usual frame: band_on_black). Gaming: facecam_above_gameplay, which needs the camera box of a gaming video.",
-              "refs": {
-                "source": "reels",
-                "count": 126,
-                "note": "gaming reels: face on top, game below",
-                "reels": [
-                  {
-                    "page": "gta6clips846",
-                    "views": 5500000,
-                    "url": "https://www.instagram.com/reel/Df-SVbyx3UT/"
-                  },
-                  {
-                    "page": "clipthat.chatt",
-                    "views": 2000000,
-                    "url": "https://www.instagram.com/reel/Df7mFLBPyX2/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 126,
-                "note": "gaming reels: face on top, game below",
-                "reels": [
-                  {
-                    "page": "gta6clips846",
-                    "views": 5500000,
-                    "url": "https://www.instagram.com/reel/Df-SVbyx3UT/"
-                  },
-                  {
-                    "page": "clipthat.chatt",
-                    "views": 2000000,
-                    "url": "https://www.instagram.com/reel/Df7mFLBPyX2/"
-                  }
-                ]
               }
             },
             {
@@ -169,42 +100,6 @@
               "maps_to": {
                 "layout": "band_on_black",
                 "frame": "pip"
-              },
-              "note": "picture_in_picture: the talker fills the frame, the other person is in a round window in a corner, only in shots where two people are on screen together (else the usual frame). For podcasts; the gaming one (game full, face in a corner) is not built.",
-              "refs": {
-                "source": "reels",
-                "count": 9,
-                "note": "gaming reels: game full screen, face in a corner",
-                "also": "yizerge",
-                "reels": [
-                  {
-                    "page": "aoonoww",
-                    "views": 392000,
-                    "url": "https://www.instagram.com/reel/Df7d86NsEC7/"
-                  },
-                  {
-                    "page": "speeed.center",
-                    "views": 136000,
-                    "url": "https://www.instagram.com/reel/Df_Enp7xDQS/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 9,
-                "note": "gaming reels: game full screen, face in a corner",
-                "reels": [
-                  {
-                    "page": "aoonoww",
-                    "views": 392000,
-                    "url": "https://www.instagram.com/reel/Df7d86NsEC7/"
-                  },
-                  {
-                    "page": "speeed.center",
-                    "views": 136000,
-                    "url": "https://www.instagram.com/reel/Df_Enp7xDQS/"
-                  }
-                ]
               }
             },
             {
@@ -217,11 +112,6 @@
               "maps_to": {
                 "layout": "band_on_black",
                 "frame": "trio"
-              },
-              "note": "three_up: three people stacked, only in shots where exactly three are on screen together (else the usual frame).",
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             },
             {
@@ -236,40 +126,6 @@
               "maps_to": {
                 "layout": "band_on_black",
                 "layout_with_blur": "full_frame_on_blur"
-              },
-              "note": "band_on_black: the picture in a band on black; with a blurred background it is full_frame_on_blur.",
-              "refs": {
-                "source": "reels",
-                "count": 217,
-                "reels": [
-                  {
-                    "page": "nathanazareth",
-                    "views": 8300000,
-                    "url": "https://www.instagram.com/reel/DSbOqP0iNRc/"
-                  },
-                  {
-                    "page": "cortexarchive",
-                    "views": 4000000,
-                    "url": "https://www.instagram.com/reel/DdG5CPezJEm/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 42,
-                "note": "gaming reels: clip in boxes on a black canvas",
-                "reels": [
-                  {
-                    "page": "aoonoww",
-                    "views": 207000,
-                    "url": "https://www.instagram.com/reel/Df5h-EfMkW7/"
-                  },
-                  {
-                    "page": "speeed.center",
-                    "views": 88500,
-                    "url": "https://www.instagram.com/reel/Df5SKvvMA75/"
-                  }
-                ]
               }
             },
             {
@@ -284,40 +140,6 @@
               "maps_to": {
                 "layout": "full_frame_on_dark",
                 "layout_with_blur": "full_frame_on_blur"
-              },
-              "note": "full_frame_on_dark: the whole wide picture on a dark canvas, never refuses; with a blurred background it is full_frame_on_blur.",
-              "refs": {
-                "source": "reels",
-                "count": 90,
-                "reels": [
-                  {
-                    "page": "nathanazareth",
-                    "views": 8300000,
-                    "url": "https://www.instagram.com/reel/DSbOqP0iNRc/"
-                  },
-                  {
-                    "page": "cortexarchive",
-                    "views": 8199999,
-                    "url": "https://www.instagram.com/reel/DYZ6wRAN8pB/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 42,
-                "note": "gaming reels: clip in boxes on a black canvas",
-                "reels": [
-                  {
-                    "page": "aoonoww",
-                    "views": 207000,
-                    "url": "https://www.instagram.com/reel/Df5h-EfMkW7/"
-                  },
-                  {
-                    "page": "speeed.center",
-                    "views": 88500,
-                    "url": "https://www.instagram.com/reel/Df5SKvvMA75/"
-                  }
-                ]
               }
             }
           ]
@@ -334,8 +156,7 @@
                 "podcast",
                 "gaming"
               ],
-              "maps_to": {},
-              "note": "The only shape the engine draws (1080 x 1920; exports at 720, 1080 or 2160 wide)."
+              "maps_to": {}
             },
             {
               "id": "1:1",
@@ -347,11 +168,6 @@
               ],
               "maps_to": {
                 "size": "1:1"
-              },
-              "note": "1080 x 1080: zones, layouts, captions, cover and export are planned on it.",
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             },
             {
@@ -364,11 +180,6 @@
               ],
               "maps_to": {
                 "size": "4:5"
-              },
-              "note": "1080 x 1350: zones, layouts, captions and export are planned on it.",
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             }
           ]
@@ -396,40 +207,6 @@
               ],
               "maps_to": {
                 "caption_style": "bold"
-              },
-              "note": "Caption style bold.",
-              "refs": {
-                "source": "reels",
-                "count": 55,
-                "reels": [
-                  {
-                    "page": "cortexarchive",
-                    "views": 3700000,
-                    "url": "https://www.instagram.com/reel/DWjZzajtwI8/"
-                  },
-                  {
-                    "page": "cortexarchive",
-                    "views": 2500000,
-                    "url": "https://www.instagram.com/reel/DVXgXayE_FJ/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 79,
-                "note": "gaming reels that do have captions",
-                "reels": [
-                  {
-                    "page": "gta6clips846",
-                    "views": 5500000,
-                    "url": "https://www.instagram.com/reel/Df-SVbyx3UT/"
-                  },
-                  {
-                    "page": "speeed.center",
-                    "views": 98400,
-                    "url": "https://www.instagram.com/reel/Df8B6mERk-2/"
-                  }
-                ]
               }
             },
             {
@@ -442,40 +219,6 @@
               ],
               "maps_to": {
                 "caption_style": "plain"
-              },
-              "note": "Caption style plain (white Nunito Sans with an outline). There is no style called clean; minimal and thin_word are other white styles. plain was picked as the closest. To confirm.",
-              "refs": {
-                "source": "reels",
-                "count": 48,
-                "reels": [
-                  {
-                    "page": "novxy.hq",
-                    "views": 457000,
-                    "url": "https://www.instagram.com/reel/DclYe4ePZ5f/"
-                  },
-                  {
-                    "page": "novxy.hq",
-                    "views": 281000,
-                    "url": "https://www.instagram.com/reel/DZPqM7fP1el/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 79,
-                "note": "gaming reels that do have captions",
-                "reels": [
-                  {
-                    "page": "gta6clips846",
-                    "views": 5500000,
-                    "url": "https://www.instagram.com/reel/Df-SVbyx3UT/"
-                  },
-                  {
-                    "page": "speeed.center",
-                    "views": 98400,
-                    "url": "https://www.instagram.com/reel/Df8B6mERk-2/"
-                  }
-                ]
               }
             },
             {
@@ -488,40 +231,6 @@
               ],
               "maps_to": {
                 "caption_style": "box"
-              },
-              "note": "Caption style box.",
-              "refs": {
-                "source": "reels",
-                "count": 29,
-                "reels": [
-                  {
-                    "page": "draxium.7",
-                    "views": 5900000,
-                    "url": "https://www.instagram.com/reel/DfUFd16p4jq/"
-                  },
-                  {
-                    "page": "nathanazareth",
-                    "views": 2600000,
-                    "url": "https://www.instagram.com/reel/DTTshkcDAMa/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 79,
-                "note": "gaming reels that do have captions",
-                "reels": [
-                  {
-                    "page": "gta6clips846",
-                    "views": 5500000,
-                    "url": "https://www.instagram.com/reel/Df-SVbyx3UT/"
-                  },
-                  {
-                    "page": "speeed.center",
-                    "views": 98400,
-                    "url": "https://www.instagram.com/reel/Df8B6mERk-2/"
-                  }
-                ]
               }
             },
             {
@@ -533,23 +242,6 @@
               ],
               "maps_to": {
                 "caption_style": "serif"
-              },
-              "note": "Caption style serif.",
-              "refs": {
-                "source": "reels",
-                "count": 34,
-                "reels": [
-                  {
-                    "page": "hardknockseffects",
-                    "views": 34800000,
-                    "url": "https://www.instagram.com/reel/DfIFAyumGRP/"
-                  },
-                  {
-                    "page": "prime.thinkers",
-                    "views": 174000,
-                    "url": "https://www.instagram.com/reel/DcSf3CXSVc5/"
-                  }
-                ]
               }
             },
             {
@@ -560,40 +252,6 @@
                 "podcast",
                 "gaming"
               ],
-              "note": "Recipe captions off: no captions at all; the headline stays if chosen.",
-              "refs": {
-                "source": "reels",
-                "count": 28,
-                "reels": [
-                  {
-                    "page": "nathanazareth",
-                    "views": 7000000,
-                    "url": "https://www.instagram.com/reel/DXNY91XjHZT/"
-                  },
-                  {
-                    "page": "cortexarchive",
-                    "views": 4000000,
-                    "url": "https://www.instagram.com/reel/DdG5CPezJEm/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 225,
-                "note": "gaming reels with no captions",
-                "reels": [
-                  {
-                    "page": "clipthat.chatt",
-                    "views": 2000000,
-                    "url": "https://www.instagram.com/reel/Df7mFLBPyX2/"
-                  },
-                  {
-                    "page": "speeed.center",
-                    "views": 730000,
-                    "url": "https://www.instagram.com/reel/DgApIQEN6Oh/"
-                  }
-                ]
-              },
               "maps_to": {
                 "captions_off": true
               }
@@ -614,23 +272,6 @@
               ],
               "maps_to": {
                 "caption_anim": "onebyone"
-              },
-              "note": "Recipe captions anim onebyone: one word at a time.",
-              "refs": {
-                "source": "reels",
-                "count": 64,
-                "reels": [
-                  {
-                    "page": "nathanazareth",
-                    "views": 7000000,
-                    "url": "https://www.instagram.com/reel/DQze6xjDC3H/"
-                  },
-                  {
-                    "page": "glazemind",
-                    "views": 6800000,
-                    "url": "https://www.instagram.com/reel/DetnsvBN1fs/"
-                  }
-                ]
               }
             },
             {
@@ -643,8 +284,7 @@
               ],
               "maps_to": {
                 "caption_anim": "twoatatime"
-              },
-              "note": "Recipe captions anim twoatatime: two words on screen that move on with each spoken word, each popping in as it is said. It is what Podcast Punch always did."
+              }
             },
             {
               "id": "popin",
@@ -656,23 +296,6 @@
               ],
               "maps_to": {
                 "caption_anim": "popin"
-              },
-              "note": "Recipe captions anim popin.",
-              "refs": {
-                "source": "reels",
-                "count": 28,
-                "reels": [
-                  {
-                    "page": "cortexarchive",
-                    "views": 1000000,
-                    "url": "https://www.instagram.com/reel/DcwBgE0tpxk/"
-                  },
-                  {
-                    "page": "cortexarchive",
-                    "views": 8199999,
-                    "url": "https://www.instagram.com/reel/DYZ6wRAN8pB/"
-                  }
-                ]
               }
             },
             {
@@ -685,11 +308,6 @@
               ],
               "maps_to": {
                 "caption_anim": "popline"
-              },
-              "note": "Recipe captions anim popline.",
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             },
             {
@@ -702,23 +320,6 @@
               ],
               "maps_to": {
                 "caption_anim": "buildup"
-              },
-              "note": "Recipe captions anim buildup.",
-              "refs": {
-                "source": "reels",
-                "count": 54,
-                "reels": [
-                  {
-                    "page": "viapreneurs",
-                    "views": 26500000,
-                    "url": "https://www.instagram.com/reel/DTp2HjrE4PX/"
-                  },
-                  {
-                    "page": "cuzimroy",
-                    "views": 26500000,
-                    "url": "https://www.instagram.com/reel/DdR_XpIxnSn/"
-                  }
-                ]
               }
             },
             {
@@ -731,11 +332,6 @@
               ],
               "maps_to": {
                 "caption_anim": "highlight"
-              },
-              "note": "Recipe captions anim highlight.",
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             },
             {
@@ -748,23 +344,6 @@
               ],
               "maps_to": {
                 "caption_anim": "fullline"
-              },
-              "note": "Recipe captions anim fullline.",
-              "refs": {
-                "source": "reels",
-                "count": 62,
-                "reels": [
-                  {
-                    "page": "nathanazareth",
-                    "views": 12200000,
-                    "url": "https://www.instagram.com/reel/DPejelwDoO9/"
-                  },
-                  {
-                    "page": "cortexarchive",
-                    "views": 8199999,
-                    "url": "https://www.instagram.com/reel/DYZ6wRAN8pB/"
-                  }
-                ]
               }
             }
           ]
@@ -782,24 +361,6 @@
               ],
               "maps_to": {
                 "caption_place": "below"
-              },
-              "note": "Recipe captions place below: where the layout planned them.",
-              "refs": {
-                "source": "reels",
-                "count": 8,
-                "note": "Hindi reels with captions in the band below the picture; also your own rule from 25 Nov",
-                "reels": [
-                  {
-                    "page": "sucidalpod",
-                    "views": 1200000,
-                    "url": "https://www.instagram.com/reel/DKPM_nyv802/"
-                  },
-                  {
-                    "page": "rajshamaniinspires",
-                    "views": 20500,
-                    "url": "https://www.instagram.com/reel/DU8z8wDDskA/"
-                  }
-                ]
               }
             },
             {
@@ -812,24 +373,6 @@
               ],
               "maps_to": {
                 "caption_place": "over"
-              },
-              "note": "Recipe captions place over.",
-              "refs": {
-                "source": "reels",
-                "count": 152,
-                "note": "Hindi reels with captions over the lower part of the picture",
-                "reels": [
-                  {
-                    "page": "figuringoutrelationship",
-                    "views": 24700000,
-                    "url": "https://www.instagram.com/reel/DfsD8tRRMli/"
-                  },
-                  {
-                    "page": "shamaniflash",
-                    "views": 24100000,
-                    "url": "https://www.instagram.com/reel/Ddsi1R5priL/"
-                  }
-                ]
               }
             },
             {
@@ -842,23 +385,6 @@
               ],
               "maps_to": {
                 "caption_place": "middle"
-              },
-              "note": "Recipe captions place middle.",
-              "refs": {
-                "source": "reels",
-                "count": 472,
-                "reels": [
-                  {
-                    "page": "viapreneurs",
-                    "views": 26500000,
-                    "url": "https://www.instagram.com/reel/DTp2HjrE4PX/"
-                  },
-                  {
-                    "page": "quinlanwalther",
-                    "views": 21400000,
-                    "url": "https://www.instagram.com/reel/DePC4Y8hi5U/"
-                  }
-                ]
               }
             }
           ]
@@ -880,40 +406,6 @@
                 "title": {
                   "mode": "bar"
                 }
-              },
-              "note": "Recipe title bar: the clip hook above the picture.",
-              "refs": {
-                "source": "reels",
-                "count": 59,
-                "reels": [
-                  {
-                    "page": "cortexarchive",
-                    "views": 8199999,
-                    "url": "https://www.instagram.com/reel/DYZ6wRAN8pB/"
-                  },
-                  {
-                    "page": "nathanazareth",
-                    "views": 7000000,
-                    "url": "https://www.instagram.com/reel/DQze6xjDC3H/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 98,
-                "note": "gaming reels with the title box on the seam",
-                "reels": [
-                  {
-                    "page": "gta6clips846",
-                    "views": 5500000,
-                    "url": "https://www.instagram.com/reel/Df-SVbyx3UT/"
-                  },
-                  {
-                    "page": "clipthat.chatt",
-                    "views": 2000000,
-                    "url": "https://www.instagram.com/reel/Df7mFLBPyX2/"
-                  }
-                ]
               }
             },
             {
@@ -928,11 +420,6 @@
                   "mode": "sub",
                   "text": ""
                 }
-              },
-              "note": "Recipe title sub: the style title with a smaller second line. The text of the line is the choice's subLine, which is the same for every clip it is put on.",
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             },
             {
@@ -948,24 +435,6 @@
                 "title": {
                   "mode": "off"
                 }
-              },
-              "note": "Recipe title off.",
-              "gaming_refs": {
-                "source": "reels",
-                "count": 55,
-                "note": "gaming reels with no title",
-                "reels": [
-                  {
-                    "page": "speeed.center",
-                    "views": 339000,
-                    "url": "https://www.instagram.com/reel/Df2yWvwy5nF/"
-                  },
-                  {
-                    "page": "wixxey_",
-                    "views": 24700,
-                    "url": "https://www.instagram.com/reel/DgJizmezQ1A/"
-                  }
-                ]
               }
             }
           ]
@@ -1001,42 +470,6 @@
                 "podcast",
                 "gaming"
               ],
-              "note": "Recipe template post (light): the clip in a post card with your name and handle, the title as the post. Layout post_card. Needs name and handle.",
-              "refs": {
-                "source": "reels",
-                "count": 63,
-                "note": "gaming reels built as a post card around the clip",
-                "also": "yizerge",
-                "reels": [
-                  {
-                    "page": "streamingculture",
-                    "views": 232000,
-                    "url": "https://www.instagram.com/reel/Df4y61BtCQQ/"
-                  },
-                  {
-                    "page": "clipthat.chatt",
-                    "views": 654,
-                    "url": "https://www.instagram.com/reel/Df9v0GJRsfY/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 63,
-                "note": "gaming reels built as a post card around the clip",
-                "reels": [
-                  {
-                    "page": "streamingculture",
-                    "views": 232000,
-                    "url": "https://www.instagram.com/reel/Df4y61BtCQQ/"
-                  },
-                  {
-                    "page": "clipthat.chatt",
-                    "views": 654,
-                    "url": "https://www.instagram.com/reel/Df9v0GJRsfY/"
-                  }
-                ]
-              },
               "maps_to": {
                 "template": {
                   "kind": "post",
@@ -1054,41 +487,6 @@
                 "podcast",
                 "gaming"
               ],
-              "refs": {
-                "source": "reels",
-                "count": 63,
-                "note": "gaming reels built as a post card around the clip",
-                "also": "yizerge",
-                "reels": [
-                  {
-                    "page": "streamingculture",
-                    "views": 232000,
-                    "url": "https://www.instagram.com/reel/Df4y61BtCQQ/"
-                  },
-                  {
-                    "page": "clipthat.chatt",
-                    "views": 654,
-                    "url": "https://www.instagram.com/reel/Df9v0GJRsfY/"
-                  }
-                ]
-              },
-              "gaming_refs": {
-                "source": "reels",
-                "count": 63,
-                "note": "gaming reels built as a post card around the clip",
-                "reels": [
-                  {
-                    "page": "streamingculture",
-                    "views": 232000,
-                    "url": "https://www.instagram.com/reel/Df4y61BtCQQ/"
-                  },
-                  {
-                    "page": "clipthat.chatt",
-                    "views": 654,
-                    "url": "https://www.instagram.com/reel/Df9v0GJRsfY/"
-                  }
-                ]
-              },
               "maps_to": {
                 "template": {
                   "kind": "post",
@@ -1096,8 +494,7 @@
                   "name": "",
                   "handle": ""
                 }
-              },
-              "note": "Recipe template post (dark). Layout post_card. Needs name and handle."
+              }
             },
             {
               "id": "tiktok",
@@ -1106,17 +503,12 @@
               "applies": [
                 "podcast"
               ],
-              "refs": {
-                "source": "yizerge",
-                "reels": []
-              },
               "maps_to": {
                 "layout": "speaker_focus",
                 "template": {
                   "kind": "hook"
                 }
-              },
-              "note": "Recipe template hook: a big white rounded box with the title over the full-frame picture."
+              }
             },
             {
               "id": "news",
@@ -1125,16 +517,11 @@
               "applies": [
                 "podcast"
               ],
-              "refs": {
-                "source": "yizerge",
-                "reels": []
-              },
               "maps_to": {
                 "template": {
                   "kind": "news"
                 }
-              },
-              "note": "Recipe template news: red banner, the title as a headline, a moving ticker with the title. Layout news_card. Captions in news yellow."
+              }
             },
             {
               "id": "poll",
@@ -1143,10 +530,6 @@
               "applies": [
                 "podcast"
               ],
-              "refs": {
-                "source": "yizerge",
-                "reels": []
-              },
               "maps_to": {
                 "layout": "speaker_focus",
                 "template": {
@@ -1155,8 +538,7 @@
                   "a": "",
                   "b": ""
                 }
-              },
-              "note": "Recipe template poll: your question and two answers (no numbers), over the full-frame picture. A question and answers of its own are optional."
+              }
             },
             {
               "id": "comment",
@@ -1165,18 +547,13 @@
               "applies": [
                 "podcast"
               ],
-              "refs": {
-                "source": "yizerge",
-                "reels": []
-              },
               "maps_to": {
                 "layout": "speaker_focus",
                 "template": {
                   "kind": "comment",
                   "text": ""
                 }
-              },
-              "note": "Recipe template comment: a reply-to-a-comment bubble with your comment, over the full-frame picture. Needs the comment."
+              }
             }
           ]
         }
@@ -1203,23 +580,6 @@
               ],
               "maps_to": {
                 "background": "black"
-              },
-              "note": "The band and dark layouts have a black canvas.",
-              "refs": {
-                "source": "reels",
-                "count": 217,
-                "reels": [
-                  {
-                    "page": "nathanazareth",
-                    "views": 8300000,
-                    "url": "https://www.instagram.com/reel/DSbOqP0iNRc/"
-                  },
-                  {
-                    "page": "cortexarchive",
-                    "views": 4000000,
-                    "url": "https://www.instagram.com/reel/DdG5CPezJEm/"
-                  }
-                ]
               }
             },
             {
@@ -1232,23 +592,6 @@
               ],
               "maps_to": {
                 "background": "blur"
-              },
-              "note": "Turns Centred and Wide into full_frame_on_blur, which draws a blurred copy of the picture behind it. Has no effect on Solo or Split.",
-              "refs": {
-                "source": "reels",
-                "count": 90,
-                "reels": [
-                  {
-                    "page": "nathanazareth",
-                    "views": 8300000,
-                    "url": "https://www.instagram.com/reel/DSbOqP0iNRc/"
-                  },
-                  {
-                    "page": "cortexarchive",
-                    "views": 8199999,
-                    "url": "https://www.instagram.com/reel/DYZ6wRAN8pB/"
-                  }
-                ]
               }
             },
             {
@@ -1260,10 +603,6 @@
               ],
               "maps_to": {
                 "background": "colour"
-              },
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             },
             {
@@ -1275,10 +614,6 @@
               ],
               "maps_to": {
                 "background": "gradient"
-              },
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             },
             {
@@ -1290,10 +625,6 @@
               ],
               "maps_to": {
                 "background": "image"
-              },
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             }
           ]
@@ -1310,8 +641,7 @@
                 "podcast",
                 "gaming"
               ],
-              "maps_to": {},
-              "note": "How the engine draws today."
+              "maps_to": {}
             },
             {
               "id": "p",
@@ -1323,10 +653,6 @@
               ],
               "maps_to": {
                 "pad": "padded"
-              },
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             },
             {
@@ -1339,10 +665,6 @@
               ],
               "maps_to": {
                 "pad": "rounded"
-              },
-              "refs": {
-                "source": "yizerge",
-                "reels": []
               }
             }
           ]
@@ -1359,24 +681,7 @@
                 "podcast",
                 "gaming"
               ],
-              "maps_to": {},
-              "note": "No colour look effect.",
-              "refs": {
-                "source": "reels",
-                "count": 271,
-                "reels": [
-                  {
-                    "page": "quinlanwalther",
-                    "views": 21400000,
-                    "url": "https://www.instagram.com/reel/DePC4Y8hi5U/"
-                  },
-                  {
-                    "page": "novxy.hq",
-                    "views": 13400000,
-                    "url": "https://www.instagram.com/reel/DYUehyePQHf/"
-                  }
-                ]
-              }
+              "maps_to": {}
             },
             {
               "id": "dark",
@@ -1388,23 +693,6 @@
               ],
               "maps_to": {
                 "look": "dark"
-              },
-              "note": "Colour look dark.",
-              "refs": {
-                "source": "reels",
-                "count": 188,
-                "reels": [
-                  {
-                    "page": "viapreneurs",
-                    "views": 7100000,
-                    "url": "https://www.instagram.com/reel/DUJEhKvkyl3/"
-                  },
-                  {
-                    "page": "visuals.codex",
-                    "views": 5400000,
-                    "url": "https://www.instagram.com/reel/DemKwwbyRvs/"
-                  }
-                ]
               }
             },
             {
@@ -1417,23 +705,6 @@
               ],
               "maps_to": {
                 "look": "bw"
-              },
-              "note": "Colour look bw.",
-              "refs": {
-                "source": "reels",
-                "count": 23,
-                "reels": [
-                  {
-                    "page": "nathanazareth",
-                    "views": 12200000,
-                    "url": "https://www.instagram.com/reel/DPejelwDoO9/"
-                  },
-                  {
-                    "page": "draxium.7",
-                    "views": 1300000,
-                    "url": "https://www.instagram.com/reel/De_wRCQJFPO/"
-                  }
-                ]
               }
             },
             {
@@ -1446,23 +717,6 @@
               ],
               "maps_to": {
                 "look": "warm"
-              },
-              "note": "Colour look warm.",
-              "refs": {
-                "source": "reels",
-                "count": 55,
-                "reels": [
-                  {
-                    "page": "nathanazareth",
-                    "views": 4800000,
-                    "url": "https://www.instagram.com/reel/DagLhLIOvgW/"
-                  },
-                  {
-                    "page": "glazemind",
-                    "views": 4200000,
-                    "url": "https://www.instagram.com/reel/DeZvCuntZb4/"
-                  }
-                ]
               }
             },
             {
@@ -1475,23 +729,6 @@
               ],
               "maps_to": {
                 "look": "teal"
-              },
-              "note": "Colour look teal: shadows to teal, highlights to orange.",
-              "refs": {
-                "source": "reels",
-                "count": 19,
-                "reels": [
-                  {
-                    "page": "ventormen",
-                    "views": 1600000,
-                    "url": "https://www.instagram.com/reel/Dcn8zhShd0d/"
-                  },
-                  {
-                    "page": "ventormen",
-                    "views": 1400000,
-                    "url": "https://www.instagram.com/reel/DeEop6xh2-9/"
-                  }
-                ]
               }
             }
           ]
@@ -1555,8 +792,7 @@
               ],
               "maps_to": {
                 "clear_music": true
-              },
-              "note": "Takes the clip music away."
+              }
             },
             {
               "id": "steady",
@@ -1572,24 +808,6 @@
                   "level": -6.0
                 },
                 "steady_music": true
-              },
-              "note": "The music bed Podcast Punch puts under a clip: a song of the person's music folder chosen for the clip's mood, kept under the voice for the whole clip. The volume is the most it sits under the voice (the clip's mood and language can make it quieter: Hindi clips are). A bed the clip has that rises is made steady. With no music folder the clip has none.",
-              "refs": {
-                "source": "reels",
-                "count": 307,
-                "note": "Hindi reels with one quiet song under the voice",
-                "reels": [
-                  {
-                    "page": "riyaelitypodcast",
-                    "views": 32799999,
-                    "url": "https://www.instagram.com/reel/DAI54M9vf38/"
-                  },
-                  {
-                    "page": "figuringoutrelationship",
-                    "views": 24700000,
-                    "url": "https://www.instagram.com/reel/DfsD8tRRMli/"
-                  }
-                ]
               }
             },
             {
@@ -1599,11 +817,6 @@
               "applies": [
                 "podcast"
               ],
-              "note": "The same bed, quiet under the voice (the volume number is the most it sits under it), then over the last seconds of the voice it rises to the peak (dB against the voice, reached where the voice ends), so that the clip ends on the music. While someone speaks it rises no more than 3 dB, so the words stay clear to the last one. Where the song starts (its drop on the clip's strongest line) is not changed. The exported video has the music mixed in; an Instagram music card cannot do a rise.",
-              "refs": {
-                "source": "yizerge",
-                "reels": []
-              },
               "maps_to": {
                 "music": {
                   "family": "slowed-phonk",
@@ -1638,24 +851,7 @@
                 "podcast",
                 "gaming"
               ],
-              "maps_to": {},
-              "note": "No opening.",
-              "refs": {
-                "source": "reels",
-                "count": 437,
-                "reels": [
-                  {
-                    "page": "hardknockseffects",
-                    "views": 34800000,
-                    "url": "https://www.instagram.com/reel/DfIFAyumGRP/"
-                  },
-                  {
-                    "page": "cuzimroy",
-                    "views": 26500000,
-                    "url": "https://www.instagram.com/reel/DdR_XpIxnSn/"
-                  }
-                ]
-              }
+              "maps_to": {}
             },
             {
               "id": "vopen",
@@ -1666,23 +862,6 @@
               ],
               "maps_to": {
                 "opening": "novxy"
-              },
-              "note": "Opening novxy (the vertical open Podcast Punch uses).",
-              "refs": {
-                "source": "reels",
-                "count": 94,
-                "reels": [
-                  {
-                    "page": "novxy.hq",
-                    "views": 13400000,
-                    "url": "https://www.instagram.com/reel/DYUehyePQHf/"
-                  },
-                  {
-                    "page": "novxy.hq",
-                    "views": 7500000,
-                    "url": "https://www.instagram.com/reel/DYCllpoI2nP/"
-                  }
-                ]
               }
             },
             {
@@ -1694,18 +873,6 @@
               ],
               "maps_to": {
                 "opening": "fade_up"
-              },
-              "note": "Opening fade_up.",
-              "refs": {
-                "source": "reels",
-                "count": 1,
-                "reels": [
-                  {
-                    "page": "aurelianmind1",
-                    "views": 843000,
-                    "url": "https://www.instagram.com/reel/DfkO83iyuvT/"
-                  }
-                ]
               }
             },
             {
@@ -1722,23 +889,6 @@
                   "from": 0.0,
                   "to": 0.4
                 }
-              },
-              "note": "The flash effect on the first frame: white, fading to the picture over 0.4 s. Looked at on a real clip: the first frame is white and the picture is back by 0.4 s.",
-              "refs": {
-                "source": "reels",
-                "count": 29,
-                "reels": [
-                  {
-                    "page": "prime.thinkers",
-                    "views": 3400000,
-                    "url": "https://www.instagram.com/reel/Db8dLS-qC0p/"
-                  },
-                  {
-                    "page": "quinlanwalther",
-                    "views": 614000,
-                    "url": "https://www.instagram.com/reel/DfhfzdDMzsT/"
-                  }
-                ]
               }
             }
           ]
@@ -1766,23 +916,6 @@
                 "podcast",
                 "gaming"
               ],
-              "note": "A quick zoom toward the face at each of the clip's big moments (its punchlines, else its strongest line): at most 3, at least 3 s apart.",
-              "refs": {
-                "source": "reels",
-                "count": 241,
-                "reels": [
-                  {
-                    "page": "hardknockseffects",
-                    "views": 34800000,
-                    "url": "https://www.instagram.com/reel/DfIFAyumGRP/"
-                  },
-                  {
-                    "page": "cuzimroy",
-                    "views": 26500000,
-                    "url": "https://www.instagram.com/reel/DdR_XpIxnSn/"
-                  }
-                ]
-              },
               "maps_to": {
                 "emph": "zoom"
               }
@@ -1795,23 +928,6 @@
                 "podcast",
                 "gaming"
               ],
-              "note": "A short camera shake at the same moments as the zoom punch.",
-              "refs": {
-                "source": "reels",
-                "count": 163,
-                "reels": [
-                  {
-                    "page": "hardknockseffects",
-                    "views": 34800000,
-                    "url": "https://www.instagram.com/reel/DfIFAyumGRP/"
-                  },
-                  {
-                    "page": "nathanazareth",
-                    "views": 7000000,
-                    "url": "https://www.instagram.com/reel/DXNY91XjHZT/"
-                  }
-                ]
-              },
               "maps_to": {
                 "emph": "shake"
               }
@@ -1831,24 +947,7 @@
                 "podcast",
                 "gaming"
               ],
-              "maps_to": {},
-              "note": "No end card: the clip stops.",
-              "refs": {
-                "source": "reels",
-                "count": 328,
-                "reels": [
-                  {
-                    "page": "hardknockseffects",
-                    "views": 34800000,
-                    "url": "https://www.instagram.com/reel/DfIFAyumGRP/"
-                  },
-                  {
-                    "page": "viapreneurs",
-                    "views": 26500000,
-                    "url": "https://www.instagram.com/reel/DTp2HjrE4PX/"
-                  }
-                ]
-              }
+              "maps_to": {}
             },
             {
               "id": "handle",
@@ -1863,23 +962,6 @@
                   "seconds": 1.85,
                   "fade_in": 0.333
                 }
-              },
-              "note": "The end card of Podcast Punch: the person's handle on black for 1.85 s. Needs the handle typed in the choice.",
-              "refs": {
-                "source": "reels",
-                "count": 143,
-                "reels": [
-                  {
-                    "page": "novxy.hq",
-                    "views": 13400000,
-                    "url": "https://www.instagram.com/reel/DYUehyePQHf/"
-                  },
-                  {
-                    "page": "glazemind",
-                    "views": 6800000,
-                    "url": "https://www.instagram.com/reel/DetnsvBN1fs/"
-                  }
-                ]
               }
             },
             {
@@ -1890,14 +972,9 @@
                 "podcast",
                 "gaming"
               ],
-              "refs": {
-                "source": "yizerge",
-                "reels": []
-              },
               "maps_to": {
                 "follow": {}
-              },
-              "note": "A red \"Follow for more\" badge slides up over the picture, above the captions, for the last 2 seconds."
+              }
             },
             {
               "id": "logo",
@@ -1907,11 +984,6 @@
                 "podcast",
                 "gaming"
               ],
-              "note": "The person's own logo (the choice's `logo`, a picture file) as a small watermark in the top right corner for the whole clip, at most a fifth of the width wide. Needs the logo picked in the choice.",
-              "refs": {
-                "source": "yizerge",
-                "reels": []
-              },
               "maps_to": {
                 "watermark": true
               }
