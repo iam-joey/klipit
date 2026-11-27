@@ -180,6 +180,7 @@ impl Layouts {
             Shape::Square => self.shapes.square.clone(),
             Shape::Portrait => self.shapes.portrait.clone(),
         };
+        made.zones.canvas_height = shape.height();
         if pad != Pad::None {
             made.zones.inset = self.shapes.card.inset;
         }
@@ -292,7 +293,7 @@ pub struct Zones {
     pub captions_height: u32,
     pub gap: u32,
     pub bottom: u32,
-    /// How tall the frame is (the width is 1080): 1920 unless these are the zones of another shape.
+    /// How tall the frame is (the width is 1080): the shape's own (`Shape::height`), which `Layouts::for_look` sets.
     #[serde(default = "tall")]
     pub canvas_height: u32,
     /// How far the picture is kept from the edges of the frame: 0, edge to edge, unless the clip has padding.
@@ -301,7 +302,7 @@ pub struct Zones {
 }
 
 fn tall() -> u32 {
-    1920
+    Shape::Tall.height()
 }
 
 impl Settings {
@@ -361,6 +362,15 @@ mod tests {
     fn the_built_in_settings_are_valid() {
         let settings = Settings::load(&scratch("layout-settings-none")).unwrap();
         assert_eq!(settings.scan.face_fps, 5.0);
+    }
+
+    #[test]
+    fn the_zones_of_every_shape_are_as_tall_as_the_shape() {
+        let settings = Settings::load(&scratch("layout-settings-heights")).unwrap();
+        for shape in [Shape::Tall, Shape::Square, Shape::Portrait] {
+            assert_eq!(settings.layouts.for_look(shape, Pad::None).zones.canvas_height, shape.height(), "{shape:?}");
+        }
+        assert_eq!(settings.layouts.zones.canvas_height, Shape::Tall.height());
     }
 
     #[test]

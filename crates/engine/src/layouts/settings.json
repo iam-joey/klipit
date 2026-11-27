@@ -52,8 +52,8 @@
     "facecam_above_gameplay": { "max_enlargement": 3.0, "face_top": 290, "face_tallest": 608, "game_bottom": 1857, "captions_height": 160 },
     "zones": { "side": 60, "title_height": 220, "captions_height": 300, "gap": 24, "bottom": 140, "top": 60 },
     "shapes": {
-      "square": { "side": 60, "title_height": 150, "captions_height": 190, "gap": 16, "bottom": 50, "top": 40, "canvas_height": 1080 },
-      "portrait": { "side": 60, "title_height": 200, "captions_height": 240, "gap": 20, "bottom": 80, "top": 50, "canvas_height": 1350 },
+      "square": { "side": 60, "title_height": 150, "captions_height": 190, "gap": 16, "bottom": 50, "top": 40 },
+      "portrait": { "side": 60, "title_height": 200, "captions_height": 240, "gap": 20, "bottom": 80, "top": 50 },
       "card": { "inset": 54, "radius": 48 },
       "window": { "diameter": 340, "side": 60, "lift": 40, "ring": 8, "face_share": 0.55 }
     }

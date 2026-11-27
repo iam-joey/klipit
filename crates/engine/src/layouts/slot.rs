@@ -10,11 +10,11 @@
 use std::collections::BTreeMap;
 
 use super::settings;
-use crate::clips::Rect;
+use crate::clips::{Rect, Shape};
 
 /// The frame every layout fills: 1080 wide, and 1920 tall for the usual 9:16 (1080 for 1:1 and 1350 for 4:5, see [`canvas_height`]).
 pub const CANVAS_WIDTH: f64 = 1080.0;
-pub const CANVAS_HEIGHT: f64 = 1920.0;
+pub const CANVAS_HEIGHT: f64 = Shape::Tall.height() as f64;
 
 /// How tall the frame is that `zones` are for.
 pub fn canvas_height(zones: &settings::Zones) -> f64 {

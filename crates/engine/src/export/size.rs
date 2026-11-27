@@ -44,13 +44,10 @@ impl Size {
         self.width() / 9 * 16
     }
 
-    /// How tall a frame of this width is in `shape` (9:16, 1:1 or 4:5): even, since a video's colours are halved.
+    /// How tall a frame of this width is in `shape` (9:16, 1:1 or 4:5): the shape's height at 1080 wide, scaled, and even, since a video's colours
+    /// are halved.
     pub fn frame_height(self, shape: Shape) -> u32 {
-        match shape {
-            Shape::Tall => self.height(),
-            Shape::Square => self.width(),
-            Shape::Portrait => (self.width() * 5 / 4 + 1) & !1,
-        }
+        (self.width() * shape.height() / Size::P1080.width() + 1) & !1
     }
 
     /// How it is written for people: 720p, 1080p, 4K.

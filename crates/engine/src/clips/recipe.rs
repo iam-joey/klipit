@@ -142,8 +142,9 @@ pub enum Shape {
 }
 
 impl Shape {
-    /// How tall the frame is when it is 1080 wide, which is what every layout is planned on.
-    pub fn height(self) -> u32 {
+    /// How tall the frame is when it is 1080 wide, which is what every layout is planned on. The one table of the frame heights: the export's
+    /// size, the layouts' canvas and their zones all derive from it.
+    pub const fn height(self) -> u32 {
         match self {
             Shape::Tall => 1920,
             Shape::Square => 1080,

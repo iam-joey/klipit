@@ -54,8 +54,8 @@ fn choice_with(group: &str, value: &str) -> StyleChoice {
         choice.sub_line = Some("From the full episode".into());
     }
     if group == "bg" {
-        let picture = scratch("studio-own-picture").join("own.png");
-        std::fs::write(&picture, b"not really a picture").unwrap();
+        // A picture of its own each time: the tests run side by side, and a scratch folder is made again when it is asked for.
+        let picture = logo_file();
         choice.bg_colour = Some("#1f3a5f".into());
         choice.bg_from = Some("#2b1055".into());
         choice.bg_to = Some("#7597de".into());
