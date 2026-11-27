@@ -538,6 +538,21 @@ fn run_phases(
 
     // 6. layouts: only the clips that have none yet.
     on_event(Event::Starting { number: 6 });
+    // The look the person chose is put on the clips first, so that each is laid out once, for the shape, padding and frame it has: the
+    // clips that are not laid out for their look are the ones planned below. A clip with a style of its own, or edited, is left alone.
+    let mut styled = 0;
+    if let Some(choice) = options.studio {
+        on_event(Event::Working(
+            "Putting the chosen look on each clip".into(),
+        ));
+        let mut styler = studio::Styler::new(&home, choice.build(&content_type)?, choice)?;
+        for (file, clip) in &mut loaded {
+            if clip.recipe.is_none() && !clip.edited() && styler.put_on(clip)? {
+                clips::save(file, clip)?;
+                styled += 1;
+            }
+        }
+    }
     let unplanned: Vec<PathBuf> = loaded
         .iter()
         .filter(|(_, clip)| {
@@ -617,47 +632,12 @@ fn run_phases(
     // Planning downloads the parts of the video the clips use, which the manifest read at the start does not list.
     let manifest = intake::open(&folder)?;
     // The style that goes with each new clip's length. A layout or caption style chosen by the person is left to them.
-    let styled = if let Some(choice) = options.studio {
-        on_event(Event::Working(
-            "Putting the chosen look on each clip".into(),
-        ));
-        let mut styler = studio::Styler::new(&home, choice.build(&content_type)?, choice)?;
-        let mut styled = 0;
-        for (file, clip) in &mut loaded {
-            if clip.recipe.is_none() && !clip.edited() && styler.put_on(clip)? {
-                clips::save(file, clip)?;
-                styled += 1;
-            }
-        }
-        // A frame with several people, a shape, a background or padding changes how the clip is laid out: those clips are planned again
-        // now that they have it (the scans are kept, so this is quick).
-        let again: Vec<PathBuf> = loaded
-            .iter()
-            .filter(|(_, clip)| !layouts::plan::planned_for_style(clip, clip.recipe.as_ref()))
-            .map(|(file, _)| file.clone())
-            .collect();
-        if !again.is_empty() {
-            let layout_options = layouts::run::Options {
-                content_type: &content_type,
-                layout: options.layout,
-                quality: 1080,
-            };
-            layouts::run::run_files(&home, &folder, again.clone(), &layout_options, cancel.flag(), &mut |_| {})?;
-            for (file, clip) in &mut loaded {
-                if again.contains(file) {
-                    *clip = clips::load(file)?;
-                }
-            }
-        }
-        styled
-    } else if options.layout.is_none() && options.style.is_none() {
+    if options.studio.is_none() && options.layout.is_none() && options.style.is_none() {
         on_event(Event::Working(
             "Giving each clip the style that goes with its length".into(),
         ));
-        recipes::assign(&home, &folder, &manifest, &mut loaded, options.edit_style)?
-    } else {
-        0
-    };
+        styled = recipes::assign(&home, &folder, &manifest, &mut loaded, options.edit_style)?;
+    }
     on_event(Event::Finished {
         number: 6,
         reused: planned_now == 0 && styled == 0,

@@ -7,7 +7,7 @@
 //!
 //! `cases.json` is a list of `{"name", "clip", "style": <ready-made style id, optional>, "choice": <fields of a StyleChoice over it, optional>}`. A case with
 //! `"find": true` makes the video's clips again from its saved picks the way a new video takes a look (`make::Options::studio`; with `"my_style": true` the
-//! choice is saved as the person's own style first and read back).
+//! choice is saved as the person's own style first and read back; with a `"clip"`, only that clip is laid out, drawn and exported).
 //! The scratch home needs the video's folder (`videos/<key>`, with its `video.json`); the video is put in the library from it.
 
 use std::path::PathBuf;
@@ -95,6 +95,7 @@ fn main() -> anyhow::Result<()> {
                 layout: layout.as_deref(),
                 studio: look.as_ref(),
                 keep_style: true,
+                clip: clip.as_deref(),
                 mode: clipkit_engine::export::Mode::Preview,
                 out_in_work_folder: Some(results::PREVIEWS_FOLDER),
                 ..Default::default()
