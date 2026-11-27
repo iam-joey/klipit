@@ -117,12 +117,15 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
     answers.windows.sort_by_key(|answered| answered.index);
     let mut dropped = Dropped::default();
     let mut drafts = Vec::new();
+    // Who says each sentence, when the speech service told the voices apart.
+    let talkers = crate::speech::speakers::of_sentences(&crate::speech::speakers::read(job.folder), sentences);
     for answered in &answers.windows {
-        drafts.extend(checks::refine(
+        drafts.extend(checks::refine_with(
             &answered.clips,
             plan[answered.index].numbers.clone(),
             sentences,
             &job.transcript.words,
+            &talkers,
             &job.settled,
             basis.opening.as_ref(),
             &mut dropped,

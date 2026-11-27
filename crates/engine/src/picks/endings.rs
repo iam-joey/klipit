@@ -7,7 +7,7 @@
 //! * the next sentence carries on with what this one said ("because...", "which means...", "for example..."),
 //! * the speaker is still going: a tag ("Right?") or an "and"/"so"/"but" follows with no pause at all.
 //!
-//! The word lists are English, with the few Roman-Hindi words that mean the same ("kyunki", "isliye"), since a Hindi
+//! The word lists are English, with the Roman-Hindi words that mean the same ("kyunki", "isliye", "lekin", "aur"), since a Hindi
 //! video is written that way.
 
 use crate::speech::Sentence;
@@ -101,20 +101,30 @@ const CONTINUES: &[&str] = &[
     "iska matlab",
     "matlab",
     "yaani",
+    "yani",
     "jaise ki",
+    "isi liye",
+    "isiliye",
+    "is wajah se",
+    "isi wajah se",
+    "iski wajah se",
 ];
 
 /// Words a sentence may start with, before the phrase that shows it goes on: "And the reason...", "So because...".
-const LEAD: &[&str] = &["and", "but", "so", "yeah", "well", "now"];
+const LEAD: &[&str] = &["and", "but", "so", "yeah", "well", "now", "aur", "toh", "haan", "achha", "accha", "dekho"];
 
 /// Words that start a sentence the speaker has not finished with when nothing but a breath lies between: they join to what came before.
 /// ("so" and "like" are left out: they as often open a new thought or are only filler.)
-const JOINS: &[&str] = &["and", "but", "or", "then", "plus", "also", "yet"];
+/// The Roman-Hindi ones are the same: "aur" (and), "lekin", "magar" and "par" (but), "ya" (or), "phir" (then). "toh" (so) and "jaise" (like)
+/// are left out like "so" and "like": they as often open a new thought.
+const JOINS: &[&str] = &[
+    "and", "but", "or", "then", "plus", "also", "yet", "aur", "lekin", "magar", "par", "ya", "phir", "jabki", "warna", "varna", "balki",
+];
 
 /// What a short question after a statement is, when it checks the point just made ("Right?", "You know?"): the speaker's own tag.
 const TAGS: &[&str] = &[
     "right", "yeah", "okay", "ok", "you know", "isn't it", "no", "huh", "see", "correct", "yes",
-    "eh", "na", "hai na",
+    "eh", "na", "hai na", "hain na", "theek hai", "sahi hai", "samjhe", "samjhe na", "samajh gaye", "samajh rahe ho", "dekha", "hai ki nahi",
 ];
 
 /// How sure it is that a clip which ends here is cut off.
@@ -387,5 +397,28 @@ mod tests {
     fn the_last_sentence_of_a_video_is_never_unfinished_for_what_comes_after() {
         assert_eq!(verdict(&[("They rename it.", 0.0)], 1), None);
         assert_eq!(unfinished(&[], 1), None);
+    }
+
+    #[test]
+    fn hinglish_continuations_and_tags_are_found_as_the_english_ones_are() {
+        // The speaker goes straight on with "lekin", "aur", "toh", "par", "jaise": cut off, flowing.
+        for next in ["Lekin woh nahi aaya.", "Aur phir woh chala gaya.", "Phir isliye hum aaye.", "Par kuch nahi hua.", "Magar yeh sach hai.", "Ya phir woh aaye."] {
+            assert_eq!(verdict(&[("Maine usse kaha tha.", 0.0), (next, 0.1)], 1), Some(Cut::Flowing), "{next}");
+        }
+        // With a breath between them they are new sentences.
+        assert_eq!(verdict(&[("Maine usse kaha tha.", 0.0), ("Lekin woh nahi aaya.", 0.8)], 1), None);
+        // What is said next explains it: midway.
+        for next in ["Yani woh darta tha.", "Isi liye hum aaye.", "Jaise ki Delhi mein.", "Is wajah se sab roye."] {
+            assert_eq!(verdict(&[("Maine usse kaha tha.", 0.0), (next, 0.5)], 1), Some(Cut::Midway), "{next}");
+        }
+        // The speaker's own tag in Hinglish.
+        for tag in ["Theek hai?", "Samjhe?", "Hai na?", "Sahi hai?"] {
+            assert_eq!(verdict(&[("Yeh kaam aasaan hai.", 0.0), (tag, 0.0)], 1), Some(Cut::Flowing), "{tag}");
+        }
+        // "Toh" and "jaise" open a new thought as often as they go on: not a cut.
+        assert_eq!(verdict(&[("Maine usse kaha tha.", 0.0), ("Toh woh chala gaya.", 0.1)], 1), None);
+        assert_eq!(verdict(&[("Maine usse kaha tha.", 0.0), ("Jaise main kal gaya tha.", 0.1)], 1), None);
+        // "Aur" after an "Aur"-less sentence with a pause is a fresh thought.
+        assert_eq!(verdict(&[("Yeh kaam aasaan hai.", 0.0), ("Aur woh mushkil hai.", 1.0)], 1), None);
     }
 }

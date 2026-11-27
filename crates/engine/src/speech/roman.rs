@@ -107,6 +107,11 @@ const COMMON: &[(&str, &str)] = &[
     ("रहा", "raha"), ("रही", "rahi"), ("रहे", "rahe"), ("होता", "hota"), ("होती", "hoti"), ("होते", "hote"), ("चाहिए", "chahiye"),
 ];
 
+/// Whether `word` (lower case, no punctuation) is one of the common Hindi words, in the Roman spelling people type it with.
+pub(super) fn is_common_roman(word: &str) -> bool {
+    COMMON.iter().any(|(_, roman)| *roman == word)
+}
+
 /// English words as they are written in Devanagari, in their English spelling.
 const LOANWORDS: &[(&str, &str)] = &[
     ("डॉक्टर", "doctor"), ("बिज़नेस", "business"), ("बिजनेस", "business"), ("पॉडकास्ट", "podcast"), ("ओके", "ok"), ("लाइफ", "life"),
@@ -252,7 +257,7 @@ fn marks_of(word: &str) -> (&str, &str) {
 }
 
 /// `roman` with the punctuation `native` had. The model may have dropped it or written it as it likes.
-fn with_marks_of(native: &str, roman: &str) -> String {
+pub(super) fn with_marks_of(native: &str, roman: &str) -> String {
     let (lead, tail) = marks_of(native);
     let (own_lead, own_tail) = marks_of(roman);
     format!("{}{}{}", plain_marks(lead), &roman[own_lead.len()..roman.len() - own_tail.len()], plain_marks(tail))

@@ -647,6 +647,9 @@ fn sum_for(sums: &str, file: &str) -> Option<String> {
     })
 }
 
+/// How much of a video's description is kept: names and subjects come early, the rest is links and credits.
+const DESCRIPTION_MOST: usize = 3000;
+
 /// Turns yt-dlp's description of a video into ours.
 pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
     let text = |name: &str| value[name].as_str().map(str::to_owned);
@@ -705,6 +708,7 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
         fps: value["fps"].as_f64().unwrap_or(0.0),
         chapters,
         has_captions: has_entries("subtitles") || has_entries("automatic_captions"),
+        description: short("description", DESCRIPTION_MOST).filter(|said| !said.trim().is_empty()),
         // "en-US" -> "en": captions and speech models go by the language alone.
         // It is also handed to yt-dlp as a pattern and to the speech model, so only what a language code is made of is kept.
         language: text("language")
