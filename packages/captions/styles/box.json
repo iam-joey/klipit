@@ -1,0 +1,42 @@
+{
+  "name": "box",
+  "aliases": [],
+  "caption": {
+    "font": "Nunito Sans ExtraBold",
+    "size": 76,
+    "case": "none",
+    "colour": "#ffffff",
+    "speakerColours": null,
+    "keyword": { "colour": "#ffe23d", "font": null, "size": null, "ownLine": false },
+    "outline": null,
+    "shadow": { "dx": 0, "dy": 4, "blur": 16, "colour": "rgba(0,0,0,0.9)" },
+    "box": null,
+    "glow": null,
+    "lineGap": 4,
+    "words": 3,
+    "chars": 22,
+    "pause": 0.5,
+    "wrap": true,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "highlight": { "colour": "#ffe23d", "ink": "#0e0e12", "box": { "padX": 16, "padY": 2, "radius": 14 } }
+  },
+  "title": {
+    "font": "Nunito Sans ExtraBold",
+    "size": 52,
+    "case": "none",
+    "colour": "#0e0e12",
+    "highlight": "#e11d2e",
+    "outline": null,
+    "shadow": null,
+    "box": { "colour": "#ffffff", "padX": 26, "padY": 12, "radius": 22 },
+    "glow": null,
+    "lineGap": -4,
+    "start": 0.12,
+    "until": 4,
+    "anchor": 1,
+    "pop": [[0, 0.86], [0.03, 1.04], [0.065, 1]],
+    "sub": { "size": 0.68, "colour": "#5b5b66" }
+  }
+}

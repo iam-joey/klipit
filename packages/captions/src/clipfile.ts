@@ -1,6 +1,7 @@
 // The part of a clip file (crates/engine/src/clips) that captions are drawn from.
 // All times in the file are seconds of the source video.
 
+import type { Animation, Place } from './animations.ts';
 import { Problem } from './problem.ts';
 
 export interface Rect {
@@ -47,6 +48,10 @@ export interface RecipeCaptions {
   mode?: 'phrase' | 'word';
   /** The most words on screen at once. */
   words?: number;
+  /** How the words come (see `animations.ts`); it sets `mode` and `words` itself. */
+  anim?: Animation;
+  /** Where the captions sit: `below` (the default) is where the layout planned them. */
+  place?: Place;
   /**
    * Read for old clip files and ignored: captions always sit where the layout planned them, on empty canvas under the picture
    * (`side` and `offset` likewise).
@@ -56,8 +61,8 @@ export interface RecipeCaptions {
   offset?: number;
 }
 
-/** The title of the clip: left as the caption style has it, off, or a bar on screen for the whole clip. */
-export type RecipeTitle = { mode: 'off' } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[] };
+/** The title of the clip: left as the caption style has it, off, that with a smaller second line (`text`) under it, or a bar on screen for the whole clip. */
+export type RecipeTitle = { mode: 'off' } | { mode: 'sub'; text: string } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[] };
 
 export interface EndCard {
   seconds: number;

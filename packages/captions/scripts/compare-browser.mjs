@@ -31,7 +31,7 @@ export function findChrome() {
   return null;
 }
 
-/** Pictures of `moments` ([clip file, style, seconds]) as Chrome draws them, as PNG data URLs. */
+/** Pictures of `moments` ([clip file, style, seconds, recipe]) as Chrome draws them, as PNG data URLs. */
 async function chromeFrames(chrome, moments) {
   const { server, port } = await serve();
   const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--force-device-scale-factor=1'] });
@@ -46,8 +46,9 @@ async function chromeFrames(chrome, moments) {
       canvas.width = 1080; canvas.height = 1920;
       const ctx = canvas.getContext('2d');
       const out = [];
-      for (const [file, style, seconds] of moments) {
+      for (const [file, style, seconds, recipe] of moments) {
         const clip = lib.readClipFile(await (await fetch(file)).json());
+        if (recipe) clip.recipe = { name: 'compare', ...recipe };
         const scene = lib.createScene(clip, styles, { style });
         scene.draw(ctx, seconds);
         out.push(canvas.toDataURL('image/png'));
@@ -86,7 +87,22 @@ function difference(a, b) {
   return { meanInk: inkSum / (ink || 1), shareOver32: over / (ink || 1), meanFrame: sum / (a.length / 4), ink };
 }
 
-/** The moments to compare: every style on every fixture, at times that show the title and captions in different states. */
+/** What a person picks beside the style (`recipe.captions`, `recipe.title`), compared on the styles that show it best. */
+const OPTIONS = [
+  { captions: { anim: 'onebyone' } },
+  { captions: { anim: 'popin' } },
+  { captions: { anim: 'popline' } },
+  { captions: { anim: 'buildup' } },
+  { captions: { anim: 'highlight' } },
+  { captions: { anim: 'fullline', place: 'over' } },
+  { captions: { anim: 'highlight', place: 'middle' } },
+  { captions: {}, title: { mode: 'sub', text: 'From the full episode' } },
+];
+const OPTION_STYLES = ['bold', 'serif', 'box'];
+
+/** The moments to compare: every style on every fixture, at times that show the title and captions in different states, then the options. */
+const withRecipe = (clip, recipe) => ({ ...clip, recipe: { name: 'compare', ...recipe } });
+
 export function moments(styles) {
   const out = [];
   for (const file of readdirSync(join(root, 'test/fixtures')).filter((name) => name.endsWith('.json'))) {
@@ -96,6 +112,17 @@ export function moments(styles) {
       const captions = scene.shown.filter((s) => s.kind === 'caption');
       const times = [0.5, 2, 3.5, ...[0.15, 0.4, 0.65, 0.85].map((share) => captions[Math.floor(captions.length * share)].start + 0.5 * (captions[Math.floor(captions.length * share)].end - captions[Math.floor(captions.length * share)].start))];
       for (const t of times) out.push([`/test/fixtures/${file}`, style, Math.round(t * 30) / 30]);
+    }
+    for (const style of OPTION_STYLES) {
+      for (const recipe of OPTIONS) {
+        const scene = createScene(withRecipe(clip, recipe), styles, { style });
+        const captions = scene.shown.filter((s) => s.kind === 'caption');
+        for (const share of [0.3, 0.6]) {
+          const one = captions[Math.floor(captions.length * share)];
+          out.push([`/test/fixtures/${file}`, style, Math.round((one.start + 0.35 * (one.end - one.start)) * 30) / 30, recipe]);
+        }
+        out.push([`/test/fixtures/${file}`, style, 1.5, recipe]);
+      }
     }
   }
   return out;
@@ -113,14 +140,14 @@ export async function compare() {
   const scratch = createCanvas(1080, 1920);
   const sctx = scratch.getContext('2d');
   const rows = [];
-  for (const [index, [file, style, seconds]] of list.entries()) {
+  for (const [index, [file, style, seconds, recipe]] of list.entries()) {
     const clip = readClipFile(JSON.parse(readFileSync(join(root, file.slice(1)), 'utf8')));
-    createScene(clip, styles, { style }).draw(mctx, seconds);
+    createScene(recipe ? withRecipe(clip, recipe) : clip, styles, { style }).draw(mctx, seconds);
     sctx.clearRect(0, 0, 1080, 1920);
     sctx.drawImage(await loadImage(Buffer.from(theirs[index].split(',')[1], 'base64')), 0, 0);
     const a = premultiplied(mctx.getImageData(0, 0, 1080, 1920).data);
     const b = premultiplied(sctx.getImageData(0, 0, 1080, 1920).data);
-    rows.push({ file: file.split('/').pop(), style, seconds, ...difference(a, b) });
+    rows.push({ file: file.split('/').pop(), style, seconds, ...(recipe ? { options: JSON.stringify(recipe) } : {}), ...difference(a, b) });
     if (process.env.DUMP) {
       mkdirSync(process.env.DUMP, { recursive: true });
       writeFileSync(join(process.env.DUMP, `${index}-${style}-chrome.png`), Buffer.from(theirs[index].split(',')[1], 'base64'));
@@ -139,7 +166,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const f = (n, d = 2) => n.toFixed(d);
   const byStyle = new Map();
   for (const row of rows) {
-    const key = `${row.file} ${row.style}`;
+    const key = `${row.file} ${row.style}${row.options ? ' + options' : ''}`;
     byStyle.set(key, [...(byStyle.get(key) ?? []), row]);
   }
   for (const [key, group] of byStyle) {

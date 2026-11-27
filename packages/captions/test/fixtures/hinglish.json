@@ -1,0 +1,274 @@
+{
+ "version": 1,
+ "id": "hinglish-bete",
+ "kept": [
+  {
+   "start": 108.58,
+   "end": 122.58
+  }
+ ],
+ "cuts": [],
+ "words": [
+  {
+   "text": "Ran",
+   "start": 108.7,
+   "end": 109.1
+  },
+  {
+   "text": "chalu,",
+   "start": 109.1,
+   "end": 109.42
+  },
+  {
+   "text": "soot",
+   "start": 109.42,
+   "end": 109.74
+  },
+  {
+   "text": "bhagiyo,",
+   "start": 109.74,
+   "end": 110.7
+  },
+  {
+   "text": "ghanva",
+   "start": 110.7,
+   "end": 111.1
+  },
+  {
+   "text": "lathpath",
+   "start": 111.1,
+   "end": 111.66
+  },
+  {
+   "text": "thay.",
+   "start": 111.66,
+   "end": 112.14
+  },
+  {
+   "text": "Mayad",
+   "start": 112.14,
+   "end": 112.62
+  },
+  {
+   "text": "hanchal",
+   "start": 112.62,
+   "end": 113.02
+  },
+  {
+   "text": "badiya,",
+   "start": 113.02,
+   "end": 113.66
+  },
+  {
+   "text": "dhan",
+   "start": 113.66,
+   "end": 113.98
+  },
+  {
+   "text": "chudo",
+   "start": 113.98,
+   "end": 114.38
+  },
+  {
+   "text": "chatka.",
+   "start": 114.38,
+   "end": 115.02
+  },
+  {
+   "text": "Yo",
+   "start": 115.02,
+   "end": 115.22
+  },
+  {
+   "text": "toh",
+   "start": 115.22,
+   "end": 115.42
+  },
+  {
+   "text": "chalu",
+   "start": 115.42,
+   "end": 115.74
+  },
+  {
+   "text": "tha.",
+   "start": 115.74,
+   "end": 116.06
+  },
+  {
+   "text": "Ghanv",
+   "start": 116.06,
+   "end": 116.38
+  },
+  {
+   "text": "mein",
+   "start": 116.38,
+   "end": 116.54
+  },
+  {
+   "text": "lathpath",
+   "start": 116.54,
+   "end": 116.913
+  },
+  {
+   "text": "ho",
+   "start": 116.913,
+   "end": 117.1
+  },
+  {
+   "text": "rakha.",
+   "start": 117.1,
+   "end": 117.5
+  },
+  {
+   "text": "Bete",
+   "start": 117.5,
+   "end": 117.82
+  },
+  {
+   "text": "ko",
+   "start": 117.82,
+   "end": 117.9
+  },
+  {
+   "text": "laga",
+   "start": 117.9,
+   "end": 118.06
+  },
+  {
+   "text": "marja",
+   "start": 118.06,
+   "end": 118.3
+  },
+  {
+   "text": "hua,",
+   "start": 118.3,
+   "end": 118.492
+  },
+  {
+   "text": "dar",
+   "start": 118.492,
+   "end": 118.62
+  },
+  {
+   "text": "gaya",
+   "start": 118.62,
+   "end": 118.78
+  },
+  {
+   "text": "bechara",
+   "start": 118.78,
+   "end": 119.1
+  },
+  {
+   "text": "yaar",
+   "start": 119.1,
+   "end": 119.26
+  },
+  {
+   "text": "bhaag.",
+   "start": 119.26,
+   "end": 119.9
+  },
+  {
+   "text": "Jaise",
+   "start": 119.9,
+   "end": 120.14
+  },
+  {
+   "text": "ghar",
+   "start": 120.14,
+   "end": 120.46
+  },
+  {
+   "text": "pahuncha,",
+   "start": 120.46,
+   "end": 121.66
+  },
+  {
+   "text": "uski",
+   "start": 121.085,
+   "end": 121.565
+  },
+  {
+   "text": "maa",
+   "start": 121.565,
+   "end": 121.885
+  },
+  {
+   "text": "ne",
+   "start": 121.885,
+   "end": 122.045
+  },
+  {
+   "text": "jab",
+   "start": 122.045,
+   "end": 122.205
+  },
+  {
+   "text": "usko",
+   "start": 122.205,
+   "end": 122.525
+  },
+  {
+   "text": "dekha",
+   "start": 122.525,
+   "end": 122.925
+  }
+ ],
+ "hook": {
+  "lines": [
+   "Bete ko bhaagta dekh maa ne apna brush kaat diya"
+  ],
+  "highlight": []
+ },
+ "parts": [
+  {
+   "start": 108.58,
+   "layout": "full_frame_on_dark",
+   "crop": {
+    "picture": {
+     "x": 0,
+     "y": 0,
+     "width": 1280,
+     "height": 720
+    }
+   }
+  }
+ ],
+ "layout_settings": {
+  "full_frame_on_dark": {
+   "enlargement": 0.84,
+   "placement": {
+    "picture": {
+     "height": 608,
+     "width": 1080,
+     "x": 0,
+     "y": 576
+    }
+   },
+   "safe_zones": {
+    "captions": {
+     "height": 301,
+     "width": 960,
+     "x": 60,
+     "y": 1207
+    },
+    "title": {
+     "height": 221,
+     "width": 960,
+     "x": 60,
+     "y": 332
+    }
+   }
+  }
+ },
+ "captions": {
+  "style": "bold",
+  "keywords": [
+   "bhaag",
+   "maa",
+   "kayar"
+  ]
+ },
+ "zooms": []
+}

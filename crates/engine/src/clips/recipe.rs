@@ -46,6 +46,36 @@ pub enum Side {
     Right,
 }
 
+/// How the words of the captions come (`packages/captions/src/animations.ts` has what each does).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionAnim {
+    /// One word at a time.
+    Onebyone,
+    /// A group of about three words, each word popping in as it is said.
+    Popin,
+    /// The whole group popping in together, when its first word is said.
+    Popline,
+    /// A longer line (up to about six words) that builds up word by word.
+    Buildup,
+    /// The group is there whole and the word being said is lit.
+    Highlight,
+    /// A line of up to about six words, shown whole.
+    Fullline,
+}
+
+/// Where the captions sit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionPlace {
+    /// Where the layout planned them (under the picture, or where it left room).
+    Below,
+    /// Over the lower part of the picture.
+    Over,
+    /// In the middle of the picture.
+    Middle,
+}
+
 /// How the captions of the clip differ from what the caption style says. What is not given is the style's own.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +85,12 @@ pub struct CaptionPlan {
     /// The most words on screen at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<u32>,
+    /// How the words come; it sets `mode` and `words` itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anim: Option<CaptionAnim>,
+    /// Where the captions sit (`below`, the layout's own room, when not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<CaptionPlace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
     /// Ignored: read from older clips.
@@ -71,6 +107,8 @@ pub struct CaptionPlan {
 pub enum Title {
     /// No title.
     Off,
+    /// The caption style's own title, with a smaller second line (`text`) under it.
+    Sub { text: String },
     /// A bar for the whole clip: the clip's hook (or `text`), one word in the highlight colour, and perhaps an emoji (a sticker's name).
     Bar {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,6 +257,11 @@ impl Recipe {
         if !(-0.5..=0.5).contains(&self.captions.offset) {
             return Some("the caption offset is not from -0.5 to 0.5".into());
         }
+        if let Some(Title::Sub { text }) = &self.title {
+            if text.trim().is_empty() || text.chars().count() > 60 {
+                return Some("the second line of the title is empty or longer than 60 characters".into());
+            }
+        }
         if let Some(Title::Bar { text, emoji, .. }) = &self.title {
             if text.as_ref().is_some_and(|text| text.trim().is_empty()) {
                 return Some("the title bar has an empty text".into());
@@ -297,6 +340,18 @@ mod tests {
         assert_eq!(one.ending.card.as_ref().unwrap().fade_in, 0.333);
         assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&one).unwrap()).unwrap(), one);
         assert_eq!(one.fault(), None);
+        // The options of the studio: how the words come, where they sit, a title with a second line.
+        let studio = recipe(json!({
+            "name": "studio",
+            "captions": {"anim": "popline", "place": "middle"},
+            "title": {"mode": "sub", "text": "From the full episode"}
+        }));
+        assert_eq!(studio.captions.anim, Some(CaptionAnim::Popline));
+        assert_eq!(studio.captions.place, Some(CaptionPlace::Middle));
+        assert_eq!(studio.title, Some(Title::Sub { text: "From the full episode".into() }));
+        assert_eq!(studio.fault(), None);
+        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&studio).unwrap()).unwrap(), studio);
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "captions": {"anim": "wobble"}})).is_err());
         // What is not given is not written.
         assert_eq!(
             serde_json::to_value(recipe(json!({"name": "x"}))).unwrap(),
@@ -310,6 +365,7 @@ mod tests {
     fn a_recipe_that_cannot_be_drawn_is_named() {
         let fault = |value: Value| recipe(json!({"name": "x"}).as_object().unwrap().iter().chain(value.as_object().unwrap()).map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into()).fault();
         assert!(fault(json!({"captions": {"words": 20}})).unwrap().contains("caption words"));
+        assert!(fault(json!({"title": {"mode": "sub", "text": " "}})).unwrap().contains("second line"));
         assert!(fault(json!({"opening": {"kind": "scale_up", "seconds": 0.0}})).unwrap().contains("opening"));
         assert!(fault(json!({"ending": {"fade_out": 9.0}})).unwrap().contains("fade out"));
         assert!(fault(json!({"ending": {"card": {"seconds": 99.0}}})).unwrap().contains("end card"));
