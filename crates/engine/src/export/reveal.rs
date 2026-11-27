@@ -111,17 +111,18 @@ fn vertical_open(open: &Opening, (x, y, w, h): Area, canvas: Canvas, frames: i64
     let boxes = if sides { 4 } else { 2 };
     let until = open.lead + open.seconds + 0.001;
     let enable = format!("enable='lt(t,{until:.4})'");
-    let stage_frame = Frame { width: canvas.width(), height: canvas.height(), fps_text: canvas.fps_text, frames, resize: "" };
-    let backdrop = behind.and_then(|behind| backdrop("bgo", behind, &stage_frame));
-    // With a background to show, the boxes are drawn on a mask (white where the background shows) and the picture is merged with the background through it.
-    // Without, they are black boxes over the picture.
-    let merged = backdrop.is_some();
+    // With a background to show, the boxes are drawn on a mask (white where the background shows) and the picture is merged with the background through it, for
+    // the first frames only: the head of the clip is cut off, made as the opening says, and joined to the rest as it is. Without, they are black boxes over the picture.
+    let merged = behind.is_some_and(|behind| !matches!(behind, Background::Black | Background::Blur));
+    let head = if merged { (((until * canvas.fps).ceil() as i64) + 1).min(frames) } else { frames };
+    let cut = merged && head < frames;
+    let stage_frame = Frame { width: canvas.width(), height: canvas.height(), fps_text: canvas.fps_text, frames: head, resize: "" };
     let (colour, from) = if merged { ("white", "mask") } else { ("black", input) };
-    let mut graph = backdrop.unwrap_or_default();
+    let mut graph = behind.and_then(|behind| backdrop("bgo", behind, &stage_frame)).unwrap_or_default();
     if merged {
-        graph.push(format!("{}[mask]", canvas.plain("black", frames)));
+        graph.push(format!("{}[mask]", canvas.plain("black", head)));
     }
-    graph.push(format!("{},split={boxes}{}", canvas.plain(colour, frames), (0..boxes).map(|n| format!("[k{n}]")).collect::<String>()));
+    graph.push(format!("{},split={boxes}{}", canvas.plain(colour, head), (0..boxes).map(|n| format!("[k{n}]")).collect::<String>()));
     // Each box is a whole black frame sliding off the band: above it, below it, and (for a band that is narrower than the picture) beside it.
     let moves = [
         ("0".to_string(), format!("{cy:.2}-{half_h}-{height}")),
@@ -144,7 +145,15 @@ fn vertical_open(open: &Opening, (x, y, w, h): Area, canvas: Canvas, frames: i64
         graph.push("[mb]scale=iw/2:ih/2:flags=bilinear[mu]".to_string());
         graph.push("[mc]scale=iw/2:ih/2:flags=bilinear[mv]".to_string());
         graph.push("[ma][mu][mv]mergeplanes=0x001020:yuv420p[masky]".to_string());
-        graph.push(format!("[{input}][bgo][masky]maskedmerge={enable}[{output}]"));
+        if cut {
+            graph.push(format!("[{input}]split=2[oa][ob]"));
+            graph.push(format!("[oa]{},setpts=PTS-STARTPTS[oh]", end_frames(head)));
+            graph.push(format!("[ob]trim=start_frame={head},setpts=PTS-STARTPTS[ot]"));
+            graph.push("[oh][bgo][masky]maskedmerge[om]".to_string());
+            graph.push(format!("[om][ot]concat=n=2:v=1:a=0[{output}]"));
+        } else {
+            graph.push(format!("[{input}][bgo][masky]maskedmerge[{output}]"));
+        }
     }
     graph
 }
@@ -499,11 +508,13 @@ mod tests {
         let graph = opening(&open(OpeningKind::VerticalOpen, 1.766, 0.033, 1.0), (0, 656, 1080, 608), canvas(), 1353, None, "a", "b").unwrap().join(";");
         let ends: Vec<&str> = graph.split("trim=end_frame=").skip(1).map(|rest| rest.split(|c: char| !c.is_ascii_digit()).next().unwrap()).collect();
         assert_eq!(ends, ["1353"], "{graph}");
-        // And with a background to show: its frames and the mask's are as long as the picture too.
+        // And with a background to show, the opening is made on the head of the clip only (cut off, merged with the background through the mask and joined to the
+        // rest): every source of it is as long as that head, which is the stretch it goes with, and the rest of the clip passes through untouched.
         let behind = Background::Colour { colour: "#1f3a5f".into() };
         let graph = opening(&open(OpeningKind::VerticalOpen, 1.766, 0.033, 1.0), (0, 656, 1080, 608), canvas(), 1353, Some(&behind), "a", "b").unwrap().join(";");
         let ends: Vec<&str> = graph.split("trim=end_frame=").skip(1).map(|rest| rest.split(|c: char| !c.is_ascii_digit()).next().unwrap()).collect();
-        assert!(ends.len() >= 3 && ends.iter().all(|end| *end == "1353"), "{graph}");
+        assert!(ends.len() >= 4 && ends.iter().all(|end| *end == ends[0]) && ends[0].parse::<i64>().unwrap() < 100, "{graph}");
+        assert!(graph.contains("trim=start_frame=") && graph.contains("concat=n=2:v=1:a=0[b]"), "{graph}");
         assert!(graph.contains("color=c=0x1f3a5f:s=1080x1920:r=30") && graph.contains("maskedmerge"), "{graph}");
     }
 
