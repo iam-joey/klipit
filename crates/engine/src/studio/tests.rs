@@ -900,7 +900,7 @@ fn a_template_decides_its_frame_and_carries_the_persons_own_words() {
     })
     .unwrap_err()
     .to_string()
-    .contains("Centred frame"));
+    .contains("needs the Centred frame"));
     let post = built("xlight", &|choice| {
         choice.set("bg", "blur");
     })
@@ -925,7 +925,7 @@ fn a_template_decides_its_frame_and_carries_the_persons_own_words() {
     // A sticker goes over the full-frame picture; another frame is refused, not quietly dropped.
     for sticker in ["tiktok", "poll", "comment"] {
         assert_eq!(built(sticker, &nothing).unwrap().layout.as_deref(), Some("speaker_focus"), "{sticker}");
-        assert!(built(sticker, &|choice| { choice.set("frame", "wide"); }).unwrap_err().to_string().contains("Solo frame"), "{sticker}");
+        assert!(built(sticker, &|choice| { choice.set("frame", "wide"); }).unwrap_err().to_string().contains("needs the Solo frame"), "{sticker}");
     }
     assert_eq!(
         built("tiktok", &nothing).unwrap().preset.template,
@@ -1014,7 +1014,7 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     let card = choice_with("template", "xlight");
     assert_eq!((card.frame.as_str(), card.size.as_str(), card.cap_pos.as_str()), ("centered", "9:16", "below"));
     card.check("podcast").unwrap();
-    for (group, value, words) in [("frame", "pip", "Centred frame"), ("frame", "solo", "Centred frame"), ("size", "4:5", "tall 9:16"), ("capPos", "over", "under the picture")] {
+    for (group, value, words) in [("frame", "pip", "needs the Centred frame"), ("frame", "solo", "needs the Centred frame"), ("size", "4:5", "tall 9:16"), ("capPos", "over", "under the picture")] {
         let mut wrong = card.clone();
         wrong.set(group, value);
         assert!(plain(&wrong).contains(words), "{group} {value}: {}", plain(&wrong));
@@ -1033,7 +1033,7 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     other.with_pick("template", "xlight").check("podcast").unwrap();
     let hook = choice_with("template", "tiktok");
     assert_eq!(hook.frame, "solo");
-    assert!(plain(&{ let mut wrong = hook.clone(); wrong.set("frame", "split"); wrong }).contains("Solo frame"));
+    assert!(plain(&{ let mut wrong = hook.clone(); wrong.set("frame", "split"); wrong }).contains("needs the Solo frame"));
     // A frame with several pictures puts the captions under them: over and middle are switched off for it, and it takes them back below when picked.
     let mut split = usual.clone();
     split.set("capPos", "over");

@@ -854,7 +854,10 @@ export interface StudioPicture {
 export interface StyleBlocked {
   group: string;
   option: string;
+  /** What is wrong, in a short sentence. */
   reason: string;
+  /** What to do about it. */
+  fix: string;
 }
 
 export interface StudioLook {

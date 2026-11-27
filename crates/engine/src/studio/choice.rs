@@ -85,7 +85,9 @@ fn typed(value: &Option<String>) -> &str {
 pub struct Blocked {
     pub group: String,
     pub option: String,
+    /// What is wrong, in a short sentence, and what to do.
     pub reason: String,
+    pub fix: String,
 }
 
 /// The ids of the frames that cards and stickers go with (`catalog.json`).
@@ -385,25 +387,25 @@ impl StyleChoice {
         }
         // A card shows the whole picture in its window and a sticker goes over the full-frame picture: each decides the frame, and another frame would be quietly dropped.
         if card && self.frame != CENTRED {
-            return conflict("frame", "A post card or news card shows the whole picture in its window, so it goes with the Centred frame.", "Pick Centred for the frame, or no card.");
+            return conflict("frame", "A post card or news card needs the Centred frame.", "Pick Centred for the frame, or no card.");
         }
         if sticker && self.frame != SOLO {
-            return conflict("frame", "A hook box, poll or comment goes over the full-frame picture, so it goes with the Solo frame.", "Pick Solo for the frame, or no sticker.");
+            return conflict("frame", "A hook box, poll or comment needs the Solo frame.", "Pick Solo for the frame, or no sticker.");
         }
         // The captions of a card are on its page under the picture, and a frame with several pictures has them under the pictures: "over" and "middle" would be dropped.
         if self.cap_pos != BELOW && card {
-            return conflict("capPos", "The captions of a post card or news card are on the card, under the picture.", "Pick Below for the captions, or no card.");
+            return conflict("capPos", "A post card or news card keeps its captions under the picture.", "Pick Below for the captions, or no card.");
         }
         if self.cap_pos != BELOW && SEVERAL.contains(&self.frame.as_str()) {
-            return conflict("capPos", "Split, Picture in picture and Trio put the captions under the pictures.", "Pick Below for the captions, or another frame.");
+            return conflict("capPos", "Split, Picture in picture and Trio keep the captions under the pictures.", "Pick Below for the captions, or another frame.");
         }
         // The logo is small in the top right corner. The news card has its banner there, and on the square and portrait frames and the frames with several pictures the headline sits there.
         if self.mappings(kind).iter().any(|mapping| mapping.watermark) {
             if templates.iter().any(|template| matches!(template, Template::News)) {
-                return conflict("ending", "The news card has its own banner in the corner where the logo goes.", "Pick another ending, or another card.");
+                return conflict("ending", "The news card has its banner where the logo goes.", "Pick another ending, or another card.");
             }
             if (self.size != "9:16" || SEVERAL.contains(&self.frame.as_str())) && self.headline != "off" {
-                return conflict("ending", "On the square and portrait frames, and with Split, Picture in picture and Trio, the headline sits where the logo goes.", "Turn the headline off, or pick 9:16 and another frame, or another ending.");
+                return conflict("ending", "The headline sits where the logo goes on this frame.", "Turn the headline off, or pick 9:16 and another frame, or another ending.");
             }
         }
         None
@@ -442,7 +444,7 @@ impl StyleChoice {
                     .filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind) && self.get(&group.id) != Some(option.id.as_str()))
                     .filter_map(|option| {
                         let (_, message, fix) = self.with_pick(&group.id, &option.id).conflict(kind)?;
-                        Some(Blocked { group: group.id.clone(), option: option.id.clone(), reason: format!("{message} {fix}") })
+                        Some(Blocked { group: group.id.clone(), option: option.id.clone(), reason: message, fix })
                     })
                     .collect::<Vec<_>>()
             })

@@ -29,6 +29,24 @@ async function openStudio() {
 const option = (group: string, name: RegExp | string) => within(screen.getByRole("group", { name: group })).getByRole("button", { name });
 
 describe("Style Studio", () => {
+  it("brings a card or sticker's frame with it, and switches off what does not go with it, saying why", async () => {
+    const { user } = await openStudio();
+    // From the usual choice a hook box can be picked at once: it sets the Solo frame itself.
+    await user.click(option("Card", /Hook box/));
+    expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
+    expect((option("Frame", /Split/) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/switched off\. A hook box, poll or comment needs the Solo frame/)).toBeTruthy();
+    // A post card is made for the tall frame with the captions under the picture: the others are off, with the reason.
+    await user.click(option("Card", /Post card, light/));
+    expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("true");
+    expect((option("Size", /Square/) as HTMLButtonElement).disabled).toBe(true);
+    expect((option("Position", /Over the picture/) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getAllByText(/switched off\. The post card and the news card are made for the tall 9:16 frame/).length).toBeGreaterThan(0);
+    // With no card, they can be picked again.
+    await user.click(option("Card", /No card/));
+    expect((option("Size", /Square/) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("is opened from a clip's Style button, on that clip", async () => {
     await openStudio();
     const clip = screen.getByRole("combobox", { name: "Choose a clip" }) as HTMLSelectElement;

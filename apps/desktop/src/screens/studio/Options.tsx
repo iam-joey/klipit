@@ -10,7 +10,7 @@ export function OptionGroup({ group, kind, choice, labelled, blocked = [], onPic
   if (options.length === 0) return null;
   // An option that does not go with the rest of the choice is switched off, and the group says why (once for each reason).
   const mine = blocked.filter((entry) => entry.group === group.id);
-  const reasons = [...new Set(mine.map((entry) => entry.reason))].map((reason) => ({ reason, names: mine.filter((entry) => entry.reason === reason).map((entry) => options.find((option) => option.id === entry.option)?.label ?? entry.option) }));
+  const reasons = [...new Set(mine.map((entry) => `${entry.reason} ${entry.fix}`))].map((reason) => ({ reason, names: mine.filter((entry) => `${entry.reason} ${entry.fix}` === reason).map((entry) => options.find((option) => option.id === entry.option)?.label ?? entry.option) }));
   return (
     <div className="studio-group">
       {labelled ? <p className="studio-glabel">{group.label}</p> : null}
@@ -19,7 +19,7 @@ export function OptionGroup({ group, kind, choice, labelled, blocked = [], onPic
           const switchedOff = mine.find((entry) => entry.option === option.id);
           const pickable = isPickable(option, kind) && !switchedOff;
           return (
-            <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} title={switchedOff?.reason} onClick={() => onPick(option.id)}>
+            <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} title={switchedOff ? `${switchedOff.reason} ${switchedOff.fix}` : undefined} onClick={() => onPick(option.id)}>
               <span>{kind === "gaming" && option.gaming_label ? option.gaming_label : option.label}</span>
               {pickable ? null : <span className="studio-soon">{switchedOff ? "Not with your choices" : "Coming soon"}</span>}
             </button>
@@ -28,7 +28,7 @@ export function OptionGroup({ group, kind, choice, labelled, blocked = [], onPic
       </div>
       {reasons.map(({ reason, names }) => (
         <p key={reason} className="muted small">
-          {names.join(", ")} {names.length === 1 ? "is" : "are"} switched off: {reason}
+          {names.join(", ")} {names.length === 1 ? "is" : "are"} switched off. {reason}
         </p>
       ))}
       {group.hint ? <p className="muted small">{group.hint}</p> : null}

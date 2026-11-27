@@ -48,12 +48,12 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
     const card = kind === "post" || kind === "news";
     const sticker = kind !== undefined && !card;
     if (card && choice.size !== "9:16") return { message: "The post card and the news card are made for the tall 9:16 frame.", fix: "Pick 9:16 for the size, or no card." };
-    if (card && choice.frame !== "centered") return { message: "A post card or news card shows the whole picture in its window, so it goes with the Centred frame.", fix: "Pick Centred for the frame, or no card." };
-    if (sticker && choice.frame !== "solo") return { message: "A hook box, poll or comment goes over the full-frame picture, so it goes with the Solo frame.", fix: "Pick Solo for the frame, or no sticker." };
-    if (card && choice.capPos !== "below") return { message: "The captions of a post card or news card are on the card, under the picture.", fix: "Pick Below for the captions, or no card." };
-    if (several.includes(choice.frame) && choice.capPos !== "below") return { message: "Split, Picture in picture and Trio put the captions under the pictures.", fix: "Pick Below for the captions, or another frame." };
-    if (choice.ending === "logo" && kind === "news") return { message: "The news card has its own banner in the corner where the logo goes.", fix: "Pick another ending, or another card." };
-    if (choice.ending === "logo" && (choice.size !== "9:16" || several.includes(choice.frame)) && choice.headline !== "off") return { message: "On the square and portrait frames, and with Split, Picture in picture and Trio, the headline sits where the logo goes.", fix: "Turn the headline off, or pick 9:16 and another frame, or another ending." };
+    if (card && choice.frame !== "centered") return { message: "A post card or news card needs the Centred frame.", fix: "Pick Centred for the frame, or no card." };
+    if (sticker && choice.frame !== "solo") return { message: "A hook box, poll or comment needs the Solo frame.", fix: "Pick Solo for the frame, or no sticker." };
+    if (card && choice.capPos !== "below") return { message: "A post card or news card keeps its captions under the picture.", fix: "Pick Below for the captions, or no card." };
+    if (several.includes(choice.frame) && choice.capPos !== "below") return { message: "Split, Picture in picture and Trio keep the captions under the pictures.", fix: "Pick Below for the captions, or another frame." };
+    if (choice.ending === "logo" && kind === "news") return { message: "The news card has its banner where the logo goes.", fix: "Pick another ending, or another card." };
+    if (choice.ending === "logo" && (choice.size !== "9:16" || several.includes(choice.frame)) && choice.headline !== "off") return { message: "The headline sits where the logo goes on this frame.", fix: "Turn the headline off, or pick 9:16 and another frame, or another ending." };
     return null;
   };
   const picked = (choice: StyleChoice, group: string, option: string): StyleChoice => {
@@ -69,7 +69,7 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
       : catalog.sections.flatMap((s) => s.groups).flatMap((group) =>
           group.options.filter((o) => o.status === "ready" && o.id !== choice[group.id as StyleGroupId]).flatMap((option) => {
             const found = conflict(picked(choice, group.id, option.id));
-            return found ? [{ group: group.id, option: option.id, reason: `${found.message} ${found.fix}` }] : [];
+            return found ? [{ group: group.id, option: option.id, reason: found.message, fix: found.fix }] : [];
           }),
         );
 
