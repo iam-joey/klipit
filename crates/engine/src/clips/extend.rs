@@ -76,8 +76,18 @@ pub fn around(
     after: usize,
 ) -> Result<Around> {
     let (first, last) = edges(clip, transcript)?;
-    let sentences = &transcript.sentences;
     let (from, to) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+    Ok(around_sentences(&transcript.sentences, (first, last), (from, to), before, after))
+}
+
+/// [`around`] for a clip that is known by the numbers (from 1) of its first and last sentence and where it starts and ends in the video.
+pub fn around_sentences(
+    sentences: &[Sentence],
+    (first, last): (usize, usize),
+    (from, to): (f64, f64),
+    before: usize,
+    after: usize,
+) -> Around {
     let near = |number: usize, by: f64| Near {
         number,
         text: sentences[number - 1].text.clone(),
@@ -85,7 +95,7 @@ pub fn around(
         end: sentences[number - 1].end,
         by,
     };
-    Ok(Around {
+    Around {
         before: (first.saturating_sub(before).max(1)..first)
             .rev()
             .map(|number| near(number, (from - sentences[number - 1].start).max(0.0)))
@@ -97,7 +107,7 @@ pub fn around(
         last: sentences[last - 1].clone(),
         from,
         to,
-    })
+    }
 }
 
 /// What an extension did.

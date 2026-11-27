@@ -634,7 +634,7 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
         text(name).map(|said| said.chars().take(most).collect::<String>())
     };
     let id = text("id").ok_or_else(|| anyhow!("yt-dlp did not say which video this is"))?;
-    let chapters = value["chapters"]
+    let chapters: Vec<Chapter> = value["chapters"]
         .as_array()
         .map(|list| {
             list.iter()
@@ -654,6 +654,13 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
                 .collect()
         })
         .unwrap_or_default();
+    // Timestamps typed into the description by the creator are chapters too, when the site did not read them as such.
+    let duration = value["duration"].as_f64().unwrap_or(0.0);
+    let chapters = if chapters.is_empty() {
+        value["description"].as_str().map_or_else(Vec::new, |said| super::chapters::from_description(said, duration))
+    } else {
+        chapters
+    };
     let has_entries = |name: &str| {
         value[name]
             .as_object()
@@ -678,7 +685,7 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
         origin: url.to_string(),
         title: short("title", 300).unwrap_or_else(|| id.chars().take(300).collect()),
         channel: short("channel", 200).or_else(|| short("uploader", 200)),
-        duration: value["duration"].as_f64().unwrap_or(0.0),
+        duration,
         width,
         height,
         fps: value["fps"].as_f64().unwrap_or(0.0),
@@ -1002,6 +1009,23 @@ mod tests {
     }
     use crate::problem::Code;
     use serde_json::json;
+
+    #[test]
+    fn chapters_typed_into_the_description_are_read_when_the_site_gave_none_and_the_sites_own_win() {
+        let typed = json!({
+            "id": "abc", "extractor_key": "Youtube", "title": "T", "duration": 900,
+            "description": "In this one:\n00:00 - Intro\n05:03 - Why Tigers Are Gentlemen\n08:14 - Tiger vs Lion"
+        });
+        let info = parse_info(&typed, "https://youtu.be/abc").unwrap();
+        let seen: Vec<(f64, f64, &str)> = info.chapters.iter().map(|c| (c.start, c.end, c.title.as_str())).collect();
+        assert_eq!(seen, [(0.0, 303.0, "Intro"), (303.0, 494.0, "Why Tigers Are Gentlemen"), (494.0, 900.0, "Tiger vs Lion")]);
+        let given = json!({
+            "id": "abc", "extractor_key": "Youtube", "title": "T", "duration": 900,
+            "chapters": [{"start_time": 0.0, "end_time": 900.0, "title": "All of it"}],
+            "description": "00:00 - Intro\n05:03 - Two\n08:14 - Three"
+        });
+        assert_eq!(parse_info(&given, "https://youtu.be/abc").unwrap().chapters.len(), 1);
+    }
 
     #[test]
     fn reads_a_videos_details() {
