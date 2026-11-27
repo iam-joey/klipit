@@ -23,6 +23,7 @@ mod reveal;
 mod settings;
 pub mod size;
 pub mod source;
+pub mod stage;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -231,6 +232,7 @@ pub fn render(
             &partial,
             Expected {
                 size: inputs.size,
+                shape: inputs.clip.shape(),
                 fps: inputs.picture.fps_value(),
                 frames: job.frames,
                 seconds: inputs.clip.seconds() + job.extra_seconds,

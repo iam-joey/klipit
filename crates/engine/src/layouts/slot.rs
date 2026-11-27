@@ -12,9 +12,19 @@ use std::collections::BTreeMap;
 use super::settings;
 use crate::clips::Rect;
 
-/// The vertical frame every layout fills.
+/// The frame every layout fills: 1080 wide, and 1920 tall for the usual 9:16 (1080 for 1:1 and 1350 for 4:5, see [`canvas_height`]).
 pub const CANVAS_WIDTH: f64 = 1080.0;
 pub const CANVAS_HEIGHT: f64 = 1920.0;
+
+/// How tall the frame is that `zones` are for.
+pub fn canvas_height(zones: &settings::Zones) -> f64 {
+    f64::from(zones.canvas_height)
+}
+
+/// The width the picture may have: the frame's, less the padding of a card on each side.
+pub fn picture_width(zones: &settings::Zones) -> f64 {
+    CANVAS_WIDTH - 2.0 * f64::from(zones.inset)
+}
 
 /// A rectangle with fractions of a pixel, for working things out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,6 +118,7 @@ pub struct Camera {
 }
 
 /// What a layout is given for one stretch of the picture.
+#[derive(Clone, Copy)]
 pub struct View<'a> {
     /// The size of the picture, in pixels.
     pub width: f64,
@@ -117,6 +128,8 @@ pub struct View<'a> {
     pub focus: Option<Area>,
     /// The face of the other person, for a layout that shows two.
     pub partner: Option<Area>,
+    /// The face of a third person, for a layout that shows three.
+    pub third: Option<Area>,
     pub camera: Option<Camera>,
     /// Whether the layout may leave room to zoom in on jump cuts.
     pub allow_zoom: bool,
@@ -221,11 +234,12 @@ pub trait Layout: Sync {
 }
 
 /// Every layout the engine has.
-pub fn all() -> [&'static dyn Layout; 6] {
+pub fn all() -> [&'static dyn Layout; 8] {
     use super::kinds::{
         band_on_black::BandOnBlack, facecam_above_gameplay::FacecamAboveGameplay,
         full_frame_on_blur::FullFrameOnBlur, full_frame_on_dark::FullFrameOnDark,
-        speaker_focus::SpeakerFocus, two_up::TwoUp,
+        picture_in_picture::PictureInPicture, speaker_focus::SpeakerFocus, three_up::ThreeUp,
+        two_up::TwoUp,
     };
     [
         &SpeakerFocus,
@@ -234,6 +248,8 @@ pub fn all() -> [&'static dyn Layout; 6] {
         &FullFrameOnBlur,
         &FullFrameOnDark,
         &TwoUp,
+        &PictureInPicture,
+        &ThreeUp,
     ]
 }
 
@@ -254,11 +270,11 @@ pub fn stack_extras(zones: &settings::Zones) -> f64 {
 /// margins.
 pub fn whole_picture(view: &View) -> (Area, Area, f64) {
     let zones = &view.settings.zones;
-    let room = CANVAS_HEIGHT - f64::from(zones.top) - f64::from(zones.bottom);
+    let room = canvas_height(zones) - f64::from(zones.top) - f64::from(zones.bottom);
     let picture = view
         .focus
         .unwrap_or_else(|| Area::new(0.0, 0.0, view.width, view.height));
-    let scale = (CANVAS_WIDTH / picture.width).min((room - stack_extras(zones)) / picture.height);
+    let scale = (picture_width(zones) / picture.width).min((room - stack_extras(zones)) / picture.height);
     let (width, height) = (picture.width * scale, picture.height * scale);
     let stack = height + stack_extras(zones);
     let top = f64::from(zones.top) + (room - stack) / 2.0 + f64::from(zones.title_height) + f64::from(zones.gap);
@@ -302,7 +318,7 @@ pub fn above_and_below(shown: &Area, zones: &settings::Zones) -> Zones {
     );
     let title_y = (shown.y - gap - title_height).max(f64::from(zones.top));
     let captions_y =
-        (shown.bottom() + gap).min(CANVAS_HEIGHT - f64::from(zones.bottom) - captions_height);
+        (shown.bottom() + gap).min(canvas_height(zones) - f64::from(zones.bottom) - captions_height);
     Zones {
         title: Area::new(side, title_y, wide, title_height),
         captions: Area::new(side, captions_y, wide, captions_height),
@@ -347,7 +363,9 @@ mod tests {
                 "facecam_above_gameplay",
                 "full_frame_on_blur",
                 "full_frame_on_dark",
-                "two_up"
+                "two_up",
+                "picture_in_picture",
+                "three_up"
             ]
         );
         assert!(find(FALLBACK).is_some() && find("nothing").is_none());

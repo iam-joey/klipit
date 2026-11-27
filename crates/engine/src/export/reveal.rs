@@ -12,12 +12,13 @@
 use std::path::PathBuf;
 
 use super::size::Size;
-use crate::clips::{Ease, EndCard, Opening, OpeningKind};
+use crate::clips::{Ease, EndCard, Opening, OpeningKind, Shape};
 
 /// The frame the filters are for.
 #[derive(Clone, Copy)]
 pub struct Canvas<'a> {
     pub size: Size,
+    pub shape: Shape,
     pub fps: f64,
     /// The frame rate as ffmpeg is told it (`30000/1001` for 29.97).
     pub fps_text: &'a str,
@@ -29,7 +30,7 @@ impl Canvas<'_> {
     }
 
     fn height(&self) -> u32 {
-        self.size.height()
+        self.size.frame_height(self.shape)
     }
 
     /// A black frame, as many frames long as `seconds` (and at least one).
@@ -318,6 +319,7 @@ mod tests {
     fn canvas<'a>() -> Canvas<'a> {
         Canvas {
             size: Size::P1080,
+            shape: Shape::Tall,
             fps: 30.0,
             fps_text: "30",
         }
@@ -425,7 +427,7 @@ mod tests {
     }
 
     fn small() -> Canvas<'static> {
-        Canvas { size: Size::P720, fps: 25.0, fps_text: "25" }
+        Canvas { size: Size::P720, shape: Shape::Tall, fps: 25.0, fps_text: "25" }
     }
 
     #[test]

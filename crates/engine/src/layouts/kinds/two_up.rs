@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 
 use super::super::settings::{self, Layouts};
 use super::super::slot::{
-    above_and_below, stack_extras, Area, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT,
-    CANVAS_WIDTH,
+    above_and_below, canvas_height, picture_width, stack_extras, Area, Fit, Layout, Reason, View,
+    Zones,
 };
 
 pub struct TwoUp;
 
-/// The black between the two bands.
+/// The black between the bands.
 const BAND_GAP: f64 = 12.0;
 /// How much of a band's height a face is, and where its middle sits in the band.
 const FACE_SHARE: f64 = 0.5;
@@ -23,68 +23,79 @@ impl Layout for TwoUp {
     }
 
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
-        let (top, bottom) = (
-            view.focus.ok_or(Reason::NoFace)?,
-            view.partner.ok_or(Reason::NoFace)?,
-        );
-        let rules = &view.settings.speaker_focus;
-        let bands = bands(&view.settings.zones);
-        let mut crops = BTreeMap::new();
-        let mut placement = BTreeMap::new();
-        let mut clear = Vec::new();
-        let mut enlargement: f64 = 0.0;
-        for ((piece, face), band) in [("top", top), ("bottom", bottom)].into_iter().zip(bands) {
-            let crop = crop_for(&face, &band, (view.width, view.height));
-            if crop.holds(&face) < rules.face_fit {
-                return Err(Reason::FaceCut);
-            }
-            let scale = band.width / crop.width;
-            if scale > rules.max_enlargement {
-                return Err(Reason::TooBig {
-                    needed: scale,
-                    most: rules.max_enlargement,
-                });
-            }
-            let landing = face.height * scale;
-            if landing < rules.smallest_face {
-                return Err(Reason::FaceSmall { landing });
-            }
-            enlargement = enlargement.max(scale);
-            clear.push(face.mapped(&crop, &band));
-            crops.insert(piece, crop);
-            placement.insert(piece, band);
-        }
-        Ok(Fit {
-            crops,
-            placement,
-            enlargement,
-            clear,
-            zoom: 1.0,
-        })
+        stacked_fit(
+            view,
+            &[
+                view.focus.ok_or(Reason::NoFace)?,
+                view.partner.ok_or(Reason::NoFace)?,
+            ],
+            &["top", "bottom"],
+        )
     }
 
     fn zones(&self, fits: &[&Fit], settings: &Layouts) -> Option<Zones> {
-        let (top, bottom) = (
-            fits.first()?.placement.get("top")?,
-            fits.first()?.placement.get("bottom")?,
-        );
-        let both = Area::new(top.x, top.y, top.width, bottom.bottom() - top.y);
-        Some(above_and_below(&both, &settings.zones))
+        stack_zones(fits.first()?, &["top", "bottom"], settings)
     }
 }
 
-/// Where the two bands are on the frame: one above the other, as tall as the title above and two lines of captions below leave room for.
-fn bands(zones: &settings::Zones) -> [Area; 2] {
-    let room = CANVAS_HEIGHT - f64::from(zones.top) - f64::from(zones.bottom);
-    let height = ((room - stack_extras(zones) - BAND_GAP) / 2.0).floor();
+/// People one above the other, each in a band of their own between the title and the captions: `faces` are shown top to bottom as `names`.
+pub(super) fn stacked_fit(view: &View, faces: &[Area], names: &[&'static str]) -> Result<Fit, Reason> {
+    let rules = &view.settings.speaker_focus;
+    let bands = bands(&view.settings.zones, faces.len());
+    let mut crops = BTreeMap::new();
+    let mut placement = BTreeMap::new();
+    let mut clear = Vec::new();
+    let mut enlargement: f64 = 0.0;
+    for ((piece, face), band) in names.iter().zip(faces).zip(bands) {
+        let crop = crop_for(face, &band, (view.width, view.height));
+        if crop.holds(face) < rules.face_fit {
+            return Err(Reason::FaceCut);
+        }
+        let scale = band.width / crop.width;
+        if scale > rules.max_enlargement {
+            return Err(Reason::TooBig {
+                needed: scale,
+                most: rules.max_enlargement,
+            });
+        }
+        let landing = face.height * scale;
+        if landing < rules.smallest_face {
+            return Err(Reason::FaceSmall { landing });
+        }
+        enlargement = enlargement.max(scale);
+        clear.push(face.mapped(&crop, &band));
+        crops.insert(*piece, crop);
+        placement.insert(*piece, band);
+    }
+    Ok(Fit {
+        crops,
+        placement,
+        enlargement,
+        clear,
+        zoom: 1.0,
+    })
+}
+
+/// The title above a stack of bands and the captions below it.
+pub(super) fn stack_zones(fit: &Fit, names: &[&str], settings: &Layouts) -> Option<Zones> {
+    let (top, bottom) = (fit.placement.get(names.first()?)?, fit.placement.get(names.last()?)?);
+    let both = Area::new(top.x, top.y, top.width, bottom.bottom() - top.y);
+    Some(above_and_below(&both, &settings.zones))
+}
+
+/// Where the `count` bands are on the frame: one above the other, as tall as the title above and two lines of captions below leave room for.
+fn bands(zones: &settings::Zones, count: usize) -> Vec<Area> {
+    let room = canvas_height(zones) - f64::from(zones.top) - f64::from(zones.bottom);
+    let (inset, wide) = (f64::from(zones.inset), picture_width(zones));
+    let gaps = BAND_GAP * (count as f64 - 1.0);
+    let height = ((room - stack_extras(zones) - gaps) / count as f64).floor();
     let first = f64::from(zones.top)
-        + (room - (2.0 * height + BAND_GAP + stack_extras(zones))) / 2.0
+        + (room - (count as f64 * height + gaps + stack_extras(zones))) / 2.0
         + f64::from(zones.title_height)
         + f64::from(zones.gap);
-    [
-        Area::new(0.0, first, CANVAS_WIDTH, height),
-        Area::new(0.0, first + height + BAND_GAP, CANVAS_WIDTH, height),
-    ]
+    (0..count)
+        .map(|at| Area::new(inset, first + at as f64 * (height + BAND_GAP), wide, height))
+        .collect()
 }
 
 /// The part of the picture shown in a band: the band's shape, as tall as makes the face `FACE_SHARE` of it (no smaller than the most
@@ -124,6 +135,7 @@ mod tests {
             height: 1080.0,
             focus: top,
             partner: bottom,
+            third: None,
             camera: None,
             allow_zoom: false,
             settings,

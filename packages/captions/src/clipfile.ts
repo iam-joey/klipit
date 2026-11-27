@@ -73,6 +73,8 @@ export interface EndCard {
 }
 
 export interface Recipe {
+  /** The shape of the video: `9:16` (the usual), `1:1` or `4:5`. */
+  size?: '9:16' | '1:1' | '4:5';
   name: string;
   captions?: RecipeCaptions;
   title?: RecipeTitle;
@@ -93,8 +95,16 @@ export interface ClipFile {
   recipe?: Recipe;
 }
 
-/** The frame every layout is planned on. */
+/** The frame every layout is planned on: 1080 wide, and 1920 tall for 9:16 (see {@link canvasOf} for the other shapes). */
 export const CANVAS = { width: 1080, height: 1920 } as const;
+
+/** How tall the frame is, by the shape a clip's style gives it (`recipe.size`). */
+const HEIGHTS: Record<string, number> = { '9:16': 1920, '1:1': 1080, '4:5': 1350 };
+
+/** The frame of a clip: 1080 wide, and as tall as its shape says (9:16 when its style says nothing). */
+export function canvasOf(clip: ClipFile): { width: number; height: number } {
+  return { width: CANVAS.width, height: HEIGHTS[clip.recipe?.size ?? '9:16'] ?? CANVAS.height };
+}
 
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 

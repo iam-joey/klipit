@@ -28,11 +28,12 @@ function whereItFailed(error: unknown): string[] {
 
 /** `cover`: the Instagram cover of a clip, from the picture the engine made (see cover.ts). */
 async function cover(args: string[]): Promise<void> {
-  const { values } = parseArgs({ args, options: { picture: { type: 'string' }, hook: { type: 'string' }, accent: { type: 'string', multiple: true }, out: { type: 'string' } } });
+  const { values } = parseArgs({ args, options: { picture: { type: 'string' }, hook: { type: 'string' }, accent: { type: 'string', multiple: true }, size: { type: 'string' }, out: { type: 'string' } } });
   if (!values.picture || !values.hook || !values.out) throw new Problem('bad_input', 'Usage: cli.ts cover --picture <file> --hook <text> [--accent <word>]... --out <file.jpg>');
   registerFonts();
   drawing = 'drawing a cover';
-  const set = await drawCover({ picture: values.picture, hook: values.hook, accent: values.accent, out: values.out });
+  const size = values.size === '1:1' || values.size === '4:5' ? values.size : '9:16';
+  const set = await drawCover({ picture: values.picture, hook: values.hook, accent: values.accent, size, out: values.out });
   console.log(JSON.stringify({ cover: values.out, size: set.size, lines: set.lines.length }));
 }
 

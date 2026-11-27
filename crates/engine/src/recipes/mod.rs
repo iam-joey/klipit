@@ -21,7 +21,8 @@ use serde_json::{json, Value};
 
 use crate::captions;
 use crate::clips::{
-    self, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Effect, EffectKind, EffectSource, EndCard, Ending, Opening, Position, Recipe, Side, Title,
+    self, Background, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Effect, EffectKind, EffectSource, EndCard, Ending, Framing, Opening, Pad, Position, Recipe, Shape,
+    Side, Title,
 };
 use crate::intake::Manifest;
 use crate::layouts::{self, plan::Plan, slot};
@@ -177,6 +178,17 @@ pub struct Preset {
     /// What the title is: the caption style's own when not given.
     #[serde(default)]
     pub title: Option<Title>,
+    /// How the people sit in the frame (`recipe.frame`): the layout above, or what is planned for the clips otherwise, where there are not
+    /// enough people on screen for the frame.
+    #[serde(default)]
+    pub frame: Option<Framing>,
+    /// How tall the video is (`recipe.size`), what is behind the picture (`recipe.bg`) and the padding round it (`recipe.pad`).
+    #[serde(default)]
+    pub size: Option<Shape>,
+    #[serde(default)]
+    pub bg: Option<Background>,
+    #[serde(default)]
+    pub pad: Option<Pad>,
     /// A colour look for the whole clip (`clips::LOOKS`).
     #[serde(default)]
     pub look: Option<String>,
@@ -383,6 +395,10 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
             fade_out: preset.ending.fade_out,
             card,
         },
+        frame: preset.frame,
+        size: preset.size,
+        bg: preset.bg.clone(),
+        pad: preset.pad,
         music: preset.music.as_ref().map(serde_json::to_value).transpose()?,
     })
 }
@@ -556,8 +572,15 @@ pub fn run(home: &Path, folder: &Path, manifest: &Manifest, options: &Options, a
 
 /// Puts the preset on the clip, planning its layout first when the clip is not laid out that way, and saves the clip when it changed.
 fn put_on(home: &Path, folder: &Path, manifest: &Manifest, file: &Path, clip: &mut ClipFile, chosen: &Preset, recipe: Recipe, used: &[String]) -> Result<bool> {
-    let layout = chosen.layout.as_deref().filter(|layout| !laid_out(clip, layout));
-    let plan = layout.map(|layout| layouts::run::replan(home, folder, manifest, clip, layout)).transpose()?;
+    // The plan is made again when the layout is not the clip's yet, or what the style says about the frame (its shape, padding, a frame with
+    // several people) is not what the clip was planned for.
+    let wants_look = !layouts::plan::planned_for_style(clip, Some(&recipe));
+    let layout = match chosen.layout.as_deref() {
+        Some(layout) if wants_look || !laid_out(clip, layout) => Some(layout),
+        None if wants_look => Some(layouts::plan::usual_layout(clip)),
+        _ => None,
+    };
+    let plan = layout.map(|layout| layouts::run::replan(home, folder, manifest, clip, &recipe, layout)).transpose()?;
     let changed = apply(clip, chosen, recipe, plan, used)?;
     if changed {
         clips::save(file, clip)?;

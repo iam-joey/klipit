@@ -6,7 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas';
-import { CANVAS, readClipFile, type ClipFile } from './clipfile.ts';
+import { CANVAS, canvasOf, readClipFile, type ClipFile } from './clipfile.ts';
 import { Problem } from './problem.ts';
 import { missingSticker, stickerNames, type StickerIndex, type Stickers } from './effects.ts';
 import { drawEndCard, endCardText } from './endcard.ts';
@@ -117,7 +117,7 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
   const stickers = sceneOptions.stickers ?? (names.length ? await loadStickers(names) : undefined);
   const scene = createScene(clip, styles, { ...sceneOptions, stickers });
   const width = Math.round(CANVAS.width * scale);
-  const height = Math.round(CANVAS.height * scale);
+  const height = Math.round(canvasOf(clip).height * scale);
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
   // Everything is laid out in the 1080 x 1920 frame; a smaller picture is that frame drawn smaller.

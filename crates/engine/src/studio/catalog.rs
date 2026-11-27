@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clips::{CaptionAnim, CaptionPlace, Title};
+use crate::clips::{CaptionAnim, CaptionPlace, Framing, Pad, Shape, Title};
 use crate::recipes::{EffectTemplate, PresetMusic};
 
 const BUILT_IN: &str = include_str!("catalog.json");
@@ -39,6 +39,12 @@ pub struct Kind {
 pub enum Background {
     Black,
     Blur,
+    /// One colour, the person's (`StyleChoice::bg_colour`).
+    Colour,
+    /// Two colours, the person's (`StyleChoice::bg_from` and `bg_to`).
+    Gradient,
+    /// A picture of the person's own (`StyleChoice::bg_image`).
+    Image,
 }
 
 /// The end card of a "handle" ending: the person's handle on black.
@@ -60,9 +66,23 @@ pub struct Mapping {
     /// The layout to use instead when the background is blurred.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_with_blur: Option<String>,
-    /// What is behind the picture. It only picks between `layout` and `layout_with_blur`.
+    /// What is behind the picture. Black and blur pick between `layout` and `layout_with_blur`; a colour, a gradient and a picture are
+    /// `recipe.bg`, with the colours or the file of the choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
+    /// How the people sit in the frame (`recipe.frame`), for a frame that shows several of them at once; `layout` is then what is used
+    /// where there are not enough people on screen for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Framing>,
+    /// How tall the video is (`recipe.size`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<Shape>,
+    /// The padding round the picture (`recipe.pad`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad: Option<Pad>,
+    /// What the option is on a podcast video, when that differs from the above (a frame that is a layout for gaming and another for podcasts).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub podcast: Option<Box<Mapping>>,
     /// A caption style (`packages/captions/styles`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption_style: Option<String>,

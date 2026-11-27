@@ -21,7 +21,7 @@ use super::plan::{part_at, placement};
 use super::settings::Effects;
 use super::size::Size;
 use super::source::FrameSpan;
-use crate::clips::{ClipFile, Effect, EffectKind, Timeline};
+use crate::clips::{ClipFile, Effect, EffectKind, Shape, Timeline};
 
 /// The finished video's clock against the source video's: the kept parts as frames, laid end to end.
 pub struct Clock {
@@ -77,6 +77,7 @@ pub struct Bar {
 #[derive(Clone, Copy)]
 pub struct Frame {
     pub size: Size,
+    pub shape: Shape,
     pub fps: f64,
 }
 
@@ -86,7 +87,7 @@ impl Frame {
     }
 
     fn height(self) -> f64 {
-        f64::from(self.size.height())
+        f64::from(self.size.frame_height(self.shape))
     }
 
     /// The frame's width against the 1080 the settings' pixels are for.
@@ -164,7 +165,7 @@ fn perspective(prelude: &str, corners: [(String, String); 4], enable: &str) -> S
 pub fn focus(clip: &ClipFile, at: f64, size: Size) -> (f64, f64) {
     let middle = (
         f64::from(size.width()) / 2.0,
-        f64::from(size.height()) / 2.0,
+        f64::from(size.frame_height(clip.shape())) / 2.0,
     );
     let Some(part) = clip.parts.get(part_at(&clip.parts, at)) else {
         return middle;
@@ -422,7 +423,7 @@ fn top_level_commas(chain: &str) -> Vec<String> {
 }
 
 fn progress_bar(placed: &Placed, frame: Frame, fx: &Effects, matrix: &str) -> Bar {
-    let (w, h) = (frame.size.width(), frame.size.height());
+    let (w, h) = (frame.size.width(), frame.size.frame_height(frame.shape));
     let bar = (fx.bar.height * frame.scale() / 2.0).round().max(1.0) as u32 * 2;
     let colour = placed
         .effect
@@ -541,6 +542,7 @@ mod tests {
     fn frame() -> Frame {
         Frame {
             size: Size::P1080,
+            shape: Shape::Tall,
             fps: 25.0,
         }
     }

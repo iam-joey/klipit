@@ -41,6 +41,7 @@
       "punchy": "lutyuv=y='st(0,clip((val-16)/219,0,1));16+219*clip(ld(0)-0.3*sin(2*PI*ld(0))/(2*PI),0,1)',eq=saturation=1.14:contrast=1.03",
       "bw": "lutyuv=y='st(0,clip((val-16)/219,0,1));16+219*clip(ld(0)-0.25*sin(2*PI*ld(0))/(2*PI),0,1)':u=128:v=128",
       "dark": "lutyuv=y='st(0,clip((val-16)/219,0,1));16+219*pow(clip(ld(0)*1.03-0.04,0,1),1.2)':u='128+(val-128)*0.8':v='128+(val-128)*0.8'",
+      "teal": "colorbalance=rs=-0.14:bs=0.14:rm=-0.04:bm=0.04:rh=0.16:gh=0.03:bh=-0.14,eq=saturation=1.18:contrast=1.05",
       "film": "lutyuv=y='st(0,clip((val-16)/219,0,1));16+219*(0.05+0.9*clip(ld(0)-0.15*sin(2*PI*ld(0))/(2*PI),0,1))':u='clip(val+2,16,240)':v='clip(val-1,16,240)',eq=saturation=0.9,vignette=angle=0.4"
     }
   },

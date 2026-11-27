@@ -112,12 +112,17 @@
               "gaming_label": "Face on top, game below",
               "status": "ready",
               "applies": [
+                "podcast",
                 "gaming"
               ],
               "maps_to": {
-                "layout": "facecam_above_gameplay"
+                "layout": "facecam_above_gameplay",
+                "podcast": {
+                  "layout": "band_on_black",
+                  "frame": "split"
+                }
               },
-              "note": "facecam_above_gameplay. Needs the camera box of a gaming video, so it is for gaming only.",
+              "note": "Podcast: two_up, two people one above the other, only in shots where two are on screen together (else the usual frame: band_on_black). Gaming: facecam_above_gameplay, which needs the camera box of a gaming video.",
               "refs": {
                 "source": "reels",
                 "count": 126,
@@ -157,11 +162,15 @@
               "id": "pip",
               "label": "Picture in picture",
               "gaming_label": "Game full, face in corner",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
-                "gaming"
+                "podcast"
               ],
-              "note": "No layout draws the game full frame with the face in a corner.",
+              "maps_to": {
+                "layout": "band_on_black",
+                "frame": "pip"
+              },
+              "note": "picture_in_picture: the talker fills the frame, the other person is in a round window in a corner, only in shots where two people are on screen together (else the usual frame). For podcasts; the gaming one (game full, face in a corner) is not built.",
               "refs": {
                 "source": "reels",
                 "count": 9,
@@ -201,11 +210,15 @@
             {
               "id": "trio",
               "label": "Trio",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
-              "note": "No layout for three people. (two_up, two people stacked, exists but is not in the mock-up.)",
+              "maps_to": {
+                "layout": "band_on_black",
+                "frame": "trio"
+              },
+              "note": "three_up: three people stacked, only in shots where exactly three are on screen together (else the usual frame).",
               "refs": {
                 "source": "yizerge",
                 "reels": []
@@ -327,12 +340,15 @@
             {
               "id": "1:1",
               "label": "1:1 Square",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "No square export.",
+              "maps_to": {
+                "size": "1:1"
+              },
+              "note": "1080 x 1080: zones, layouts, captions, cover and export are planned on it.",
               "refs": {
                 "source": "yizerge",
                 "reels": []
@@ -341,12 +357,15 @@
             {
               "id": "4:5",
               "label": "4:5 Portrait",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "No 4:5 export.",
+              "maps_to": {
+                "size": "4:5"
+              },
+              "note": "1080 x 1350: zones, layouts, captions and export are planned on it.",
               "refs": {
                 "source": "yizerge",
                 "reels": []
@@ -1171,10 +1190,13 @@
             {
               "id": "color",
               "label": "Solid colour",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
+              "maps_to": {
+                "background": "colour"
+              },
               "refs": {
                 "source": "yizerge",
                 "reels": []
@@ -1183,10 +1205,13 @@
             {
               "id": "gradient",
               "label": "Gradient",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
+              "maps_to": {
+                "background": "gradient"
+              },
               "refs": {
                 "source": "yizerge",
                 "reels": []
@@ -1195,10 +1220,13 @@
             {
               "id": "image",
               "label": "Your own image",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast"
               ],
+              "maps_to": {
+                "background": "image"
+              },
               "refs": {
                 "source": "yizerge",
                 "reels": []
@@ -1224,11 +1252,14 @@
             {
               "id": "p",
               "label": "Padding",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
+              "maps_to": {
+                "pad": "padded"
+              },
               "refs": {
                 "source": "yizerge",
                 "reels": []
@@ -1237,11 +1268,14 @@
             {
               "id": "r",
               "label": "Padding + rounded",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
+              "maps_to": {
+                "pad": "rounded"
+              },
               "refs": {
                 "source": "yizerge",
                 "reels": []
@@ -1370,12 +1404,15 @@
             {
               "id": "teal",
               "label": "Teal and orange",
-              "status": "to_build",
+              "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
-              "note": "No teal-and-orange look. The engine has cool (a blue shift), punchy and film, which the mock-up does not list.",
+              "maps_to": {
+                "look": "teal"
+              },
+              "note": "Colour look teal: shadows to teal, highlights to orange.",
               "refs": {
                 "source": "reels",
                 "count": 19,

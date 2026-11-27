@@ -3,7 +3,7 @@
 import { animation, HIGHLIGHT, place as placeOf, PLACES, POP, SUB_LINE, type Place, type Plan } from './animations.ts';
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
-import { CANVAS, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
+import { canvasOf, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
 import { backdropBehind, guard } from './contrast.ts';
@@ -306,11 +306,12 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
     if (end - start <= EPS) return [];
     const part = partAt(clip, effect.start);
     const zone = captionZone(clip, part, where);
-    const size = (typeof effect.params?.size === 'number' ? effect.params.size : 0.24) * CANVAS.width;
+    const canvas = canvasOf(clip);
+    const size = (typeof effect.params?.size === 'number' ? effect.params.size : 0.24) * canvas.width;
     const at = Array.isArray(effect.params?.at) ? (effect.params.at as number[]) : null;
     // By default it sits just over the captions.
-    const cx = at ? at[0]! * CANVAS.width : CANVAS.width / 2;
-    const cy = at ? at[1]! * CANVAS.height : Math.max(size * 0.6, zone.y - size * 0.62);
+    const cx = at ? at[0]! * canvas.width : canvas.width / 2;
+    const cy = at ? at[1]! * canvas.height : Math.max(size * 0.6, zone.y - size * 0.62);
     return [
       {
         shown: { kind: 'sticker' as const, start, end, text: name, words: [], zone, part },
@@ -378,7 +379,8 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
         .map((item) => item.state(t).key)
         .join(';'),
     draw(ctx, t) {
-      ctx.clearRect(0, 0, CANVAS.width, CANVAS.height);
+      const canvas = canvasOf(clip);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const item of visible(t)) item.paint(ctx, item.state(t).view);
     },
     changes() {

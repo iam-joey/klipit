@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::settings::Checks;
 use super::size::Size;
 use super::source::fraction;
+use crate::clips::Shape;
 use crate::intake::media::{tool, OPEN_ONLY};
 use crate::problem::{Code, Problem};
 use crate::process::run;
@@ -44,6 +45,7 @@ impl Report {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Expected {
     pub size: Size,
+    pub shape: Shape,
     pub fps: f64,
     pub frames: i64,
     /// The clip's length by the clip file.
@@ -107,7 +109,7 @@ pub fn check(file: &Path, expected: Expected, rules: &Checks) -> Result<Report> 
         problems: Vec::new(),
     };
     let mut wrong = |text: String| report.problems.push(text);
-    let (width, height) = (expected.size.width(), expected.size.height());
+    let (width, height) = (expected.size.width(), expected.size.frame_height(expected.shape));
     if (report.width, report.height) != (width, height) {
         wrong(format!(
             "The picture is {} x {}, not {width} x {height}.",

@@ -5,7 +5,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, Mapping, Status};
-use crate::clips::Title;
+use crate::clips::{is_colour, Background as Behind, Title};
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
 
@@ -46,6 +46,12 @@ pub struct StyleChoice {
     pub handle: Option<String>,
     /// The second line under the headline, for a "headline + sub-line" headline (the same on every clip it is put on). Not needed by the others.
     pub sub_line: Option<String>,
+    /// The colour of a solid background (`#1f3a5f`), the two of a gradient, and the full path of the picture of "your own image". Each is
+    /// needed only by its own option.
+    pub bg_colour: Option<String>,
+    pub bg_from: Option<String>,
+    pub bg_to: Option<String>,
+    pub bg_image: Option<String>,
 }
 
 impl Default for StyleChoice {
@@ -106,6 +112,10 @@ impl StyleChoice {
             music_rise: 0.0,
             handle: None,
             sub_line: None,
+            bg_colour: None,
+            bg_from: None,
+            bg_to: None,
+            bg_image: None,
         }
     }
 
@@ -254,7 +264,7 @@ impl StyleChoice {
             }
         }
         if self
-            .mappings()
+            .mappings(kind)
             .iter()
             .any(|mapping| mapping.end_card.is_some())
         {
@@ -273,7 +283,7 @@ impl StyleChoice {
             }
         }
         if self
-            .mappings()
+            .mappings(kind)
             .iter()
             .any(|mapping| matches!(mapping.title, Some(Title::Sub { .. })))
         {
@@ -291,22 +301,67 @@ impl StyleChoice {
                 ));
             }
         }
-        Ok(())
+        self.behind(kind).map(drop)
+    }
+
+    /// What is behind the picture when the choice says a colour, a gradient or a picture of the person's own: `None` for black or blur (which the
+    /// layout says), a colour that is not one, a file that is not there or not a picture are refused.
+    fn behind(&self, kind: &str) -> Result<Option<Behind>> {
+        let wrong = |what: &str| {
+            bad(
+                format!("The background needs {what}."),
+                "Pick it in the background section.",
+            )
+        };
+        let colour = |value: &Option<String>, what: &str| -> Result<String> {
+            let value = value.as_deref().map(str::trim).unwrap_or_default();
+            if !is_colour(value) {
+                return Err(wrong(&format!("{what} as a colour such as #1f3a5f")));
+            }
+            Ok(value.to_string())
+        };
+        let Some(background) = self.mappings(kind).iter().find_map(|mapping| mapping.background) else {
+            return Ok(None);
+        };
+        Ok(match background {
+            Background::Black | Background::Blur => None,
+            Background::Colour => Some(Behind::Colour {
+                colour: colour(&self.bg_colour, "its colour")?,
+            }),
+            Background::Gradient => Some(Behind::Gradient {
+                from: colour(&self.bg_from, "the first colour of the gradient")?,
+                to: colour(&self.bg_to, "the second colour of the gradient")?,
+            }),
+            Background::Image => {
+                let file = self.bg_image.as_deref().map(str::trim).unwrap_or_default();
+                if !crate::clips::is_picture_path(file) || !std::path::Path::new(file).is_file() {
+                    return Err(bad(
+                        "The background picture is not a picture file Clipkit can find.",
+                        "Pick a PNG, JPEG or WebP file.",
+                    ));
+                }
+                Some(Behind::Image { file: file.to_string() })
+            }
+        })
     }
 
     /// The mapping of each option chosen, in the order of the list. A choice that was not checked may name an option that is not there.
-    fn mappings(&self) -> Vec<&'static Mapping> {
+    fn mappings(&self, kind: &str) -> Vec<&'static Mapping> {
         catalog()
             .groups()
             .filter_map(|group| group.option(self.get(&group.id)?))
             .filter_map(|option| option.maps_to.as_ref())
+            .map(|mapping| match (kind, &mapping.podcast) {
+                ("podcast", Some(own)) => &**own,
+                _ => mapping,
+            })
             .collect()
     }
 
     /// What the choice is in the engine's own terms, after checking it for `kind`.
     pub fn build(&self, kind: &str) -> Result<Built> {
         self.check(kind)?;
-        let mappings = self.mappings();
+        let mappings = self.mappings(kind);
         let first = |pick: fn(&Mapping) -> Option<&String>| {
             mappings.iter().find_map(|mapping| pick(mapping)).cloned()
         };
@@ -358,6 +413,10 @@ impl StyleChoice {
                     },
                     other => other,
                 }),
+            frame: mappings.iter().find_map(|mapping| mapping.frame),
+            size: mappings.iter().find_map(|mapping| mapping.size),
+            bg: self.behind(kind)?,
+            pad: mappings.iter().find_map(|mapping| mapping.pad),
             look: first(|mapping| mapping.look.as_ref()),
             opening: first(|mapping| mapping.opening.as_ref()).map(OpeningChoice::Named),
             ending: PresetEnding {

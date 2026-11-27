@@ -7,6 +7,7 @@
 
 use anyhow::Result;
 
+use crate::clips::Shape;
 use crate::intake::{VideoInfo, Want};
 use crate::problem::{Code, Problem};
 
@@ -41,6 +42,15 @@ impl Size {
 
     pub fn height(self) -> u32 {
         self.width() / 9 * 16
+    }
+
+    /// How tall a frame of this width is in `shape` (9:16, 1:1 or 4:5): even, since a video's colours are halved.
+    pub fn frame_height(self, shape: Shape) -> u32 {
+        match shape {
+            Shape::Tall => self.height(),
+            Shape::Square => self.width(),
+            Shape::Portrait => (self.width() * 5 / 4 + 1) & !1,
+        }
     }
 
     /// How it is written for people: 720p, 1080p, 4K.
@@ -196,6 +206,14 @@ pub fn choose(info: &VideoInfo, wanted: Option<Size>) -> Result<Size> {
 mod tests {
     use super::*;
     use crate::intake::Kind;
+
+    #[test]
+    fn a_square_and_a_4_5_frame_are_as_wide_as_the_size_and_even_tall() {
+        let tall: Vec<u32> = [Size::P540, Size::P720, Size::P1080, Size::P2160].iter().map(|size| size.frame_height(Shape::Tall)).collect();
+        assert_eq!(tall, [960, 1280, 1920, 3840], "9:16 is the height it always was");
+        assert_eq!([Size::P720, Size::P1080, Size::P2160].map(|size| size.frame_height(Shape::Square)), [720, 1080, 2160]);
+        assert_eq!([Size::P540, Size::P720, Size::P1080, Size::P2160].map(|size| size.frame_height(Shape::Portrait)), [676, 900, 1350, 2700]);
+    }
 
     fn video(width: u32, height: u32) -> VideoInfo {
         VideoInfo {

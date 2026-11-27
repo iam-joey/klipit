@@ -4,5 +4,7 @@ pub mod band_on_black;
 pub mod facecam_above_gameplay;
 pub mod full_frame_on_blur;
 pub mod full_frame_on_dark;
+pub mod picture_in_picture;
 pub mod speaker_focus;
+pub mod three_up;
 pub mod two_up;

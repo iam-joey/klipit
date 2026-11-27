@@ -3,7 +3,7 @@
 
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
-import { CANVAS, type ClipFile } from './clipfile.ts';
+import { canvasOf, type ClipFile } from './clipfile.ts';
 import type { Style } from './styles.ts';
 
 /** The size of the handle, and how much of the frame's width it may take. */
@@ -18,7 +18,8 @@ export function endCardText(clip: ClipFile): string | null {
 
 /** Draws the text of the end card on `ctx`, clearing it first. */
 export function drawEndCard(ctx: Canvas2D, clip: ClipFile, style: Style): void {
-  ctx.clearRect(0, 0, CANVAS.width, CANVAS.height);
+  const canvas = canvasOf(clip);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
   const card = clip.recipe?.ending?.card;
   const text = endCardText(clip);
   if (!card || !text) return;
@@ -27,6 +28,6 @@ export function drawEndCard(ctx: Canvas2D, clip: ClipFile, style: Style): void {
   const look: block.Look = { outline: null, shadow: null, box: null, glow: { blur: 14, words: 'all' }, lineGap: 8 };
   const laid = block.layout(ctx, paragraphs, look, null);
   const ink = block.inkSize(laid);
-  const scale = Math.min(1, (CANVAS.width * WIDEST) / ink.width);
-  block.draw(ctx, laid, look, CANVAS.width / 2, CANVAS.height / 2, scale, () => 1);
+  const scale = Math.min(1, (canvas.width * WIDEST) / ink.width);
+  block.draw(ctx, laid, look, canvas.width / 2, canvas.height / 2, scale, () => 1);
 }

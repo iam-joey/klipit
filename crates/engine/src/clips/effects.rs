@@ -24,7 +24,7 @@ use super::{ClipFile, CueSource, Cut, CutReason, Hide, SoundCue, Span};
 use crate::problem::{Code, Problem};
 
 /// The colour looks, by name.
-pub const LOOKS: [&str; 6] = ["warm", "cool", "punchy", "bw", "film", "dark"];
+pub const LOOKS: [&str; 7] = ["warm", "cool", "punchy", "bw", "film", "dark", "teal"];
 
 /// A stretch shorter than this is not worth keeping after a cut, in seconds.
 const SHORTEST_PIECE: f64 = 0.12;

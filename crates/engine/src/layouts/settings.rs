@@ -7,6 +7,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::clips::{Pad, Shape};
 use crate::paths;
 use crate::problem::{Code, Problem};
 
@@ -162,7 +163,71 @@ pub struct Layouts {
     pub speaker_focus: SpeakerFocus,
     pub band_on_black: Enlargement,
     pub facecam_above_gameplay: FacecamAboveGameplay,
+    /// Where the title and the captions may sit on the usual 1080 x 1920 frame.
     pub zones: Zones,
+    /// What differs on the other shapes and in a card, a window and a stack of three: see [`Shapes`].
+    #[serde(default)]
+    pub shapes: Shapes,
+}
+
+impl Layouts {
+    /// The settings for a clip of `shape` whose picture has `pad` round it: the same, with the zones of that shape (the usual ones for
+    /// 9:16) and the room the card leaves. The layouts read only `zones`, so they plan for the shape without knowing it.
+    pub fn for_look(&self, shape: Shape, pad: Pad) -> Layouts {
+        let mut made = self.clone();
+        made.zones = match shape {
+            Shape::Tall => self.zones.clone(),
+            Shape::Square => self.shapes.square.clone(),
+            Shape::Portrait => self.shapes.portrait.clone(),
+        };
+        if pad != Pad::None {
+            made.zones.inset = self.shapes.card.inset;
+        }
+        made
+    }
+}
+
+/// The numbers of the frames that are not 9:16, and of the pieces new layouts add. Every length is on the frame, which is 1080 wide.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shapes {
+    /// The zones of a 1:1 frame (1080 x 1080): less room for the title and the captions, which have to share it with the picture.
+    pub square: Zones,
+    /// And of a 4:5 frame (1080 x 1350).
+    pub portrait: Zones,
+    /// A picture with padding: how far it is from the edges, and how round its corners are (a share of nothing: pixels).
+    pub card: Card,
+    /// The round window of picture in picture.
+    pub window: Window,
+}
+
+impl Default for Shapes {
+    fn default() -> Self {
+        serde_json::from_str::<Settings>(include_str!("settings.json"))
+            .map(|settings| settings.layouts.shapes)
+            .expect("the built-in layout settings read")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Card {
+    pub inset: u32,
+    pub radius: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Window {
+    /// The window's width and height.
+    pub diameter: u32,
+    /// How far it is from the side of the frame, and above the room kept for the captions.
+    pub side: u32,
+    pub lift: u32,
+    /// The white ring round it.
+    pub ring: u32,
+    /// How much of the window the face fills, top to chin.
+    pub face_share: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -227,6 +292,16 @@ pub struct Zones {
     pub captions_height: u32,
     pub gap: u32,
     pub bottom: u32,
+    /// How tall the frame is (the width is 1080): 1920 unless these are the zones of another shape.
+    #[serde(default = "tall")]
+    pub canvas_height: u32,
+    /// How far the picture is kept from the edges of the frame: 0, edge to edge, unless the clip has padding.
+    #[serde(default)]
+    pub inset: u32,
+}
+
+fn tall() -> u32 {
+    1920
 }
 
 impl Settings {

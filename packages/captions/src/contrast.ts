@@ -3,7 +3,7 @@
 // The engine keeps the colours of the picture on the frame in bands (`Part.backdrop`, made by `crates/engine/src/layouts/backdrop.rs`). A caption in a colour that is close in lightness to what is behind it (neon green over yellow-green plants, white over a
 // bright window) gets a dark outline, which reads over any picture.
 
-import { CANVAS, type ClipFile } from './clipfile.ts';
+import { canvasOf, type ClipFile } from './clipfile.ts';
 import type { Outline } from './styles.ts';
 
 /** The bands of a backdrop are this tall on the frame (the engine's `BAND`). */
@@ -45,7 +45,7 @@ export function backdropBehind(clip: ClipFile, part: number, from: number, to: n
   if (!backdrop || backdrop.slices.length === 0) return null;
   const first = Math.max(0, Math.floor((from - backdrop.from) / backdrop.step));
   const last = Math.min(backdrop.slices.length - 1, Math.max(first, Math.ceil((to - backdrop.from) / backdrop.step) - 1));
-  const bands = [Math.max(0, Math.floor(top / BAND)), Math.min(Math.ceil(CANVAS.height / BAND) - 1, Math.floor(bottom / BAND))] as const;
+  const bands = [Math.max(0, Math.floor(top / BAND)), Math.min(Math.ceil(canvasOf(clip).height / BAND) - 1, Math.floor(bottom / BAND))] as const;
   const sum = [0, 0, 0];
   let count = 0;
   for (let slice = Math.min(first, backdrop.slices.length - 1); slice <= last; slice++) {

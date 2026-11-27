@@ -70,7 +70,17 @@ export interface CoverText {
   lines: string[][];
 }
 
+/** The cover of a shape: the frame 1080 wide and as tall as the shape, the picture below and the hook above it, in the 9:16 cover's shares. */
+export function coverFor(size: '9:16' | '1:1' | '4:5' = '9:16'): { width: number; height: number; pictureTop: number; textTop: number; textBottom: number } {
+  const height = { '9:16': 1920, '1:1': 1080, '4:5': 1350 }[size] ?? 1920;
+  if (height === COVER.height) return { ...COVER };
+  const by = (value: number) => Math.round((value / COVER.height) * height);
+  return { width: COVER.width, height, pictureTop: height - 2 * Math.round(((COVER.height - COVER.pictureTop) / COVER.height) * height / 2), textTop: by(COVER.textTop), textBottom: by(COVER.textBottom) };
+}
+
 export interface CoverOptions {
+  /** The shape of the cover: `9:16` (the usual), `1:1` or `4:5`. */
+  size?: '9:16' | '1:1' | '4:5';
   /** The 1080 x 1120 picture for the lower part, as a PNG or JPEG file. */
   picture: string;
   hook: string;
@@ -83,7 +93,7 @@ export interface CoverOptions {
 
 /** Draws the cover and writes it. Returns how the hook was set, for the log. */
 export async function drawCover(options: CoverOptions): Promise<CoverText & { accent: string }> {
-  const { width, height, pictureTop, textTop, textBottom } = COVER;
+  const { width, height, pictureTop, textTop, textBottom } = coverFor(options.size);
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#000000';

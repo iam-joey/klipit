@@ -17,6 +17,7 @@ use super::reveal;
 use super::settings::Settings;
 use super::size::Size;
 use super::source::{frame_spans, total_frames, Colour, FrameSpan, Picture};
+use super::stage::{self, Behind, Piece};
 use super::Mode;
 use crate::clips::{ClipFile, Opening, OpeningKind, Part, Rect, Zoom};
 use crate::intake::media::guard_inputs;
@@ -35,6 +36,8 @@ const FULL_FRAME_ON_BLUR: &str = "full_frame_on_blur";
 const BAND_ON_BLACK: &str = "band_on_black";
 const FULL_FRAME_ON_DARK: &str = "full_frame_on_dark";
 const TWO_UP: &str = "two_up";
+const THREE_UP: &str = "three_up";
+const PICTURE_IN_PICTURE: &str = "picture_in_picture";
 
 /// One stretch of the picture that is drawn one way.
 #[derive(Debug, Clone, PartialEq)]
@@ -317,15 +320,14 @@ fn crop_filter((x, y, w, h): (u32, u32, u32, u32)) -> String {
 }
 
 /// Scales to the size of a placement and, when that is not the whole frame, puts it on black.
-fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str, size: Size) -> String {
+fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str, size: Size, frame_height: u32) -> String {
     let scale = format!("scale={w}:{h}:flags={resize}");
-    if (x, y, w, h) == (0, 0, size.width(), size.height()) {
+    if (x, y, w, h) == (0, 0, size.width(), frame_height) {
         scale
     } else {
         format!(
-            "{scale},pad={}:{}:{x}:{y}:color=black",
-            size.width(),
-            size.height()
+            "{scale},pad={}:{frame_height}:{x}:{y}:color=black",
+            size.width()
         )
     }
 }
@@ -395,6 +397,10 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     );
     let layout = part.layout.as_str();
     let size = wanted.size;
+    let frame_height = size.frame_height(clip.shape());
+    if staged(clip, layout) {
+        return draw_staged(n, stretch, wanted, settings);
+    }
     let mut graph = Vec::new();
     match layout {
         // The picture whole (or the close-up) in its place on black: `full_frame_on_dark` has no copy of the picture behind it, so that the
@@ -419,7 +425,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             graph.push(format!(
                 "[t{n}]{},{},setsar=1[s{n}]",
                 crop_filter(pixels(crop, scale, picture)),
-                place_filter(placement(clip, layout, "picture", size)?, resize, size)
+                place_filter(placement(clip, layout, "picture", size)?, resize, size, frame_height)
             ));
         }
         FACECAM_ABOVE_GAMEPLAY => {
@@ -432,7 +438,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             graph.push(format!(
                 "[a{n}]{},{}[f{n}]",
                 crop_filter(pixels(face, scale, picture)),
-                place_filter(face_at, resize, size)
+                place_filter(face_at, resize, size, frame_height)
             ));
             graph.push(format!(
                 "[b{n}]{},scale={}:{}:flags={resize}[g{n}]",
@@ -456,7 +462,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             graph.push(format!(
                 "[a{n}]{},{}[f{n}]",
                 crop_filter(pixels(top, scale, picture)),
-                place_filter(top_at, resize, size)
+                place_filter(top_at, resize, size, frame_height)
             ));
             graph.push(format!(
                 "[b{n}]{},scale={}:{}:flags={resize}[g{n}]",
@@ -474,13 +480,16 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             let (x, y, w, h) = placement(clip, layout, "picture", size)?;
             let blur = &settings.blur;
             graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
+            // The crop is the frame's own shape: for 9:16 that is `9/32`, for 1:1 `1/2` and for 4:5 `2/5` of the picture's height, twice.
+            let (shape_width, shape_height) = (WIDTH, clip.shape().height());
             graph.push(format!(
-                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,boxblur={}:1,scale={}:{}:flags=bicubic{}[bg{n}]",
+                "[a{n}]crop='min(iw,trunc(ih*{shape_width}/{})*2)':ih,scale={}:{}:flags=bilinear,boxblur={}:1,scale={}:{}:flags=bicubic{}[bg{n}]",
+                shape_height * 2,
                 WIDTH / blur.shrink.max(1),
-                HEIGHT / blur.shrink.max(1),
+                shape_height / blur.shrink.max(1),
                 blur.radius,
                 size.width(),
-                size.height(),
+                frame_height,
                 plain_below(y + h)
             ));
             graph.push(format!(
@@ -491,6 +500,107 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
         }
         other => return Err(bad_layout(clip, other).into()),
     }
+    Ok(graph)
+}
+
+/// Whether a layout is drawn by [`stage`]: one that has a background or corners the plain filters cannot make (a background of the clip's
+/// style, a card with rounded corners, a window), or that is made of more pieces than they place.
+fn staged(clip: &ClipFile, layout: &str) -> bool {
+    matches!(layout, THREE_UP | PICTURE_IN_PICTURE)
+        || clip.recipe.as_ref().is_some_and(|recipe| recipe.bg.is_some())
+        || clip
+            .layout_settings
+            .get(layout)
+            .is_some_and(|settings| settings.contains_key("corners"))
+}
+
+/// The pieces a layout is made of, by the names its placements and its parts' crops use.
+fn pieces_of(layout: &str) -> Option<&'static [&'static str]> {
+    Some(match layout {
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | FULL_FRAME_ON_BLUR => &["picture"],
+        FACECAM_ABOVE_GAMEPLAY => &["face", "game"],
+        TWO_UP => &["top", "bottom"],
+        THREE_UP => &["top", "middle", "bottom"],
+        PICTURE_IN_PICTURE => &["picture", "window"],
+        _ => return None,
+    })
+}
+
+/// A number of the layout's settings that is about a piece (`corners` and `rings`: pixels on the 1080 frame), at the size of the export.
+fn pixels_of(clip: &ClipFile, layout: &str, key: &str, piece: &str, size: Size) -> u32 {
+    let at_1080 = clip
+        .layout_settings
+        .get(layout)
+        .and_then(|settings| settings.get(key))
+        .and_then(|values| values.get(piece))
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0);
+    if at_1080 <= 0.0 {
+        0
+    } else {
+        ((at_1080 * size.scale()).round() as u32).max(1)
+    }
+}
+
+/// The filters that draw one stretch of a layout that is staged: each piece cropped, scaled, rounded and put on the background.
+fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Result<Vec<String>> {
+    let (clip, picture) = (wanted.clip, wanted.picture);
+    let part = &clip.parts[stretch.part];
+    let (layout, size) = (part.layout.as_str(), wanted.size);
+    let scale = (
+        f64::from(picture.width) / f64::from(clip.video.width),
+        f64::from(picture.height) / f64::from(clip.video.height),
+    );
+    let names = pieces_of(layout).ok_or_else(|| bad_layout(clip, layout))?;
+    let mut pieces = Vec::new();
+    for name in names {
+        let mut crop = crop_of(part, clip, name)?;
+        if layout == SPEAKER_FOCUS && *name == "picture" && stretch.zoom > 1.0 {
+            let video = (f64::from(clip.video.width), f64::from(clip.video.height));
+            let closer = zoomed(&Area::from(crop), &Area::from(crop_of(part, clip, "focus")?), stretch.zoom, video);
+            crop = Rect {
+                x: closer.x as u32,
+                y: closer.y as u32,
+                width: closer.width as u32,
+                height: closer.height as u32,
+            };
+        }
+        pieces.push(Piece {
+            crop: crop_filter(pixels(crop, scale, picture)),
+            at: placement(clip, layout, name, size)?,
+            radius: pixels_of(clip, layout, "corners", name, size),
+            ring: pixels_of(clip, layout, "rings", name, size),
+        });
+    }
+    let lowest = pieces.iter().map(|piece| piece.at.1 + piece.at.3).max().unwrap_or(0);
+    let blur = &settings.blur;
+    let blurred = || Behind::Blur {
+        shrink: blur.shrink,
+        radius: blur.radius,
+        plain_from: lowest,
+    };
+    let behind = stage::Behind::of(clip.recipe.as_ref().and_then(|recipe| recipe.bg.as_ref()), blur.shrink, blur.radius, lowest)
+        .unwrap_or_else(|| if layout == FULL_FRAME_ON_BLUR { blurred() } else { Behind::Black });
+    if let Behind::Image(file) = &behind {
+        if !stage::readable(file) {
+            return Err(Problem::new(Code::BadFile, "The background picture of the clip's style is not there.")
+                .detail(file.clone())
+                .fix("Pick the picture again in the background section, or pick another background.")
+                .about(clip.id.clone())
+                .into());
+        }
+    }
+    let fps = picture.fps_text();
+    let frame = stage::Frame {
+        width: size.width(),
+        height: size.frame_height(clip.shape()),
+        fps_text: &fps,
+        frames: stretch.frames,
+        resize: settings.resize(wanted.mode),
+    };
+    let mut graph = stage::compose(n, &format!("t{n}"), &format!("s{n}"), &pieces, &behind, &frame);
+    // `compose` ends with the last overlay into `[s{n}]`.
+    graph.shrink_to_fit();
     Ok(graph)
 }
 
@@ -696,6 +806,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let fps_text = picture.fps_text();
     let canvas = reveal::Canvas {
         size: wanted.size,
+        shape: clip.shape(),
         fps,
         fps_text: &fps_text,
     };
@@ -830,6 +941,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             &effects::Clock::new(&spans, fps),
             effects::Frame {
                 size: wanted.size,
+                shape: clip.shape(),
                 fps,
             },
             &settings.effects,
@@ -892,7 +1004,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         let resize = if list.width.unwrap_or(WIDTH) == wanted.size.width() {
             String::new()
         } else {
-            format!("format=gbrap,premultiply=inplace=1,scale={}:{}:flags=lanczos,unpremultiply=inplace=1,", wanted.size.width(), wanted.size.height())
+            format!("format=gbrap,premultiply=inplace=1,scale={}:{}:flags=lanczos,unpremultiply=inplace=1,", wanted.size.width(), wanted.size.frame_height(clip.shape()))
         };
         graph.push(format!("[1:v]fps={},{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
         graph.push(format!(
@@ -1111,7 +1223,7 @@ fn finishing(
 
 /// The rectangle of the frame an opening uncovers: the picture, when it sits on black in the middle of the frame; else the whole frame.
 fn reveal_area(clip: &ClipFile, size: Size) -> reveal::Area {
-    let whole = (0, 0, size.width(), size.height());
+    let whole = (0, 0, size.width(), size.frame_height(clip.shape()));
     let Some(part) = clip.parts.get(part_at(&clip.parts, clip.kept[0].start)) else {
         return whole;
     };
@@ -1621,6 +1733,33 @@ mod tests {
                 && graph.contains("scale=1080:608:flags=lanczos"),
             "{graph}"
         );
+    }
+
+    #[test]
+    fn a_clip_without_a_background_or_rounded_corners_is_drawn_as_it_always_was_and_with_them_by_the_stage() {
+        let mut clip = planned();
+        clip.parts[0].layout = BAND_ON_BLACK.into();
+        clip.parts[0].crop.clear();
+        clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
+        clip.layout_settings.entry(BAND_ON_BLACK.into()).or_default().insert("placement".into(), json!({"picture": {"x": 54, "y": 656, "width": 972, "height": 547}}));
+        clip.kept = vec![Span { start: 10.0, end: 11.0 }];
+        clip.cuts.clear();
+        let plain = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        assert!(graph_of(&plain).contains("scale=972:546:flags=lanczos+accurate_rnd+full_chroma_int,pad=1080:1920:54:656:color=black"), "{}", graph_of(&plain));
+        assert!(!graph_of(&plain).contains("alphamerge"));
+        // Rounded corners and a background of the clip's style: the stage puts the picture on it.
+        clip.layout_settings.get_mut(BAND_ON_BLACK).unwrap().insert("corners".into(), json!({"picture": 48}));
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "bg": {"kind": "colour", "colour": "#1f3a5f"}, "pad": "rounded"})).unwrap());
+        let staged = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&staged);
+        assert!(graph.contains("color=c=0x1f3a5f:s=1080x1920") && graph.contains("alphamerge") && graph.contains("overlay=54:656"), "{graph}");
+        // At 4K the corners are twice as round.
+        let big = build(&Wanted { size: Size::P2160, ..wanted(&clip, &picture(), Mode::Final) }, &settings()).unwrap();
+        assert!(graph_of(&big).contains("W/2-96"), "{}", graph_of(&big));
+        // A square clip is a square frame: the colour source and the caption pictures are as tall as it is wide.
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "bg": {"kind": "black"}, "size": "1:1"})).unwrap());
+        let square = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        assert!(graph_of(&square).contains("s=1080x1080"), "{}", graph_of(&square));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::{self, Layouts};
-use super::super::slot::{Area, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH};
+use super::super::slot::{canvas_height, Area, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
 
 pub struct SpeakerFocus;
 
@@ -25,32 +25,33 @@ impl Layout for SpeakerFocus {
         let focus = view.focus.ok_or(Reason::NoFace)?;
         // The crop is as tall as the picture shown above the captions, and as wide as the frame: the tallest crop of that shape the
         // picture has, with an even width.
-        let shown_height = picture_height(&view.settings.zones);
+        let frame = picture_area(&view.settings.zones);
+        let (frame_width, shown_height) = (frame.width, frame.height);
         let height = view
             .height
-            .min(view.width * shown_height / CANVAS_WIDTH)
+            .min(view.width * shown_height / frame_width)
             .floor();
-        let mut width = ((height * CANVAS_WIDTH / shown_height) / 2.0).floor() * 2.0;
+        let mut width = ((height * frame_width / shown_height) / 2.0).floor() * 2.0;
         let mut height = height;
         if width < 2.0 {
             return Err(Reason::TooSmall);
         }
         // A small face (a wide shot of a group) is shown closer, or not close at all when even that leaves it tiny.
-        let landing = focus.height * CANVAS_WIDTH / width;
+        let landing = focus.height * frame_width / width;
         if landing < rules.min_face {
-            let closer = (CANVAS_WIDTH / (rules.min_face / focus.height).min(rules.max_close) / 2.0)
+            let closer = (frame_width / (rules.min_face / focus.height).min(rules.max_close) / 2.0)
                 .floor()
                 * 2.0;
             if closer < width {
                 width = closer;
-                height = (width * shown_height / CANVAS_WIDTH).floor();
+                height = (width * shown_height / frame_width).floor();
             }
-            let landing = focus.height * CANVAS_WIDTH / width;
+            let landing = focus.height * frame_width / width;
             if landing < rules.smallest_face {
                 return Err(Reason::FaceSmall { landing });
             }
         }
-        let enlargement = CANVAS_WIDTH / width;
+        let enlargement = frame_width / width;
         if enlargement > rules.max_enlargement {
             return Err(Reason::TooBig {
                 needed: enlargement,
@@ -69,7 +70,6 @@ impl Layout for SpeakerFocus {
         if crop.holds(&focus) < rules.face_fit {
             return Err(Reason::FaceCut);
         }
-        let frame = Area::new(0.0, 0.0, CANVAS_WIDTH, shown_height);
         let mut clear = vec![focus.mapped(&crop, &frame)];
         // With room to zoom, the face is also shown larger, still where it was in the crop.
         let mut zoom = 1.0;
@@ -126,10 +126,17 @@ impl Layout for SpeakerFocus {
 
 /// How tall the picture is on the frame: all of it above the strip kept for the captions and the bottom margin.
 fn picture_height(zones: &settings::Zones) -> f64 {
-    CANVAS_HEIGHT
+    canvas_height(zones)
         - f64::from(zones.bottom)
         - f64::from(zones.captions_height)
         - f64::from(zones.gap)
+}
+
+/// Where the picture is on the frame: the whole width and the height above the captions, or, with a card's padding, that much less on the
+/// sides and at the top.
+pub fn picture_area(zones: &settings::Zones) -> Area {
+    let inset = f64::from(zones.inset);
+    Area::new(inset, inset, CANVAS_WIDTH - 2.0 * inset, picture_height(zones) - inset)
 }
 
 /// The lowest edge of any face the fits show, on the frame.

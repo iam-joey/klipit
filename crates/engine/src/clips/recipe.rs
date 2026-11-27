@@ -76,6 +76,96 @@ pub enum CaptionPlace {
     Middle,
 }
 
+/// How the people sit in the frame (the list's own ids, `studio/catalog.json`). `solo`, `centered` and `wide` show the picture in one
+/// piece; `split`, `pip` and `trio` show two or three people at once, and only in shots where that many are really on screen together:
+/// in any other shot the clip's usual frame is used, and nobody is invented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Framing {
+    /// A close crop on whoever talks, filling the width.
+    Solo,
+    /// The picture in a band in the middle, the headline above it and the captions below (the usual podcast look).
+    Centered,
+    /// The whole wide picture, the headline above it and the captions below.
+    Wide,
+    /// Two people, one above the other.
+    Split,
+    /// The talker fills the frame, the other person sits in a round window in a corner.
+    Pip,
+    /// Three people, stacked.
+    Trio,
+}
+
+impl Framing {
+    /// Whether the frame shows two or three people at once (rather than the picture in one piece).
+    pub fn shows_several(self) -> bool {
+        matches!(self, Framing::Split | Framing::Pip | Framing::Trio)
+    }
+}
+
+/// The shape of the finished video: its width is always the size's (720, 1080, 2160); this is how tall it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shape {
+    /// 9:16, for Reels, Shorts and TikTok.
+    #[default]
+    #[serde(rename = "9:16")]
+    Tall,
+    /// 1:1.
+    #[serde(rename = "1:1")]
+    Square,
+    /// 4:5.
+    #[serde(rename = "4:5")]
+    Portrait,
+}
+
+impl Shape {
+    /// How tall the frame is when it is 1080 wide, which is what every layout is planned on.
+    pub fn height(self) -> u32 {
+        match self {
+            Shape::Tall => 1920,
+            Shape::Square => 1080,
+            Shape::Portrait => 1350,
+        }
+    }
+
+    /// How it is written for people.
+    pub fn label(self) -> &'static str {
+        match self {
+            Shape::Tall => "9:16",
+            Shape::Square => "1:1",
+            Shape::Portrait => "4:5",
+        }
+    }
+}
+
+/// What shows behind the picture, where the picture does not cover the frame (a band, a card with padding, the room round a window).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Background {
+    Black,
+    /// A blurred copy of the video.
+    Blur,
+    /// One colour, such as `#1f3a5f`.
+    Colour { colour: String },
+    /// Two colours, from the top left to the bottom right.
+    Gradient { from: String, to: String },
+    /// A picture of the person's own (the full path of a PNG, JPEG or WebP file), scaled to cover the frame.
+    Image { file: String },
+}
+
+/// The card the picture sits on when it does not run to the edges.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pad {
+    /// Edge to edge, as it always was.
+    #[default]
+    None,
+    /// Room all round the picture.
+    Padded,
+    /// Room all round, and the corners of the picture rounded.
+    Rounded,
+}
+
 /// How the captions of the clip differ from what the caption style says. What is not given is the style's own.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -219,6 +309,18 @@ pub struct Recipe {
     pub opening: Option<Opening>,
     #[serde(default, skip_serializing_if = "plain_ending")]
     pub ending: Ending,
+    /// How the people sit in the frame; the layout the clip was planned with when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Framing>,
+    /// How tall the video is (`9:16` when not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<Shape>,
+    /// What shows behind the picture (the layout's own, black or blurred, when not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<Background>,
+    /// Padding round the picture, and rounded corners (edge to edge when not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad: Option<Pad>,
     /// The music bed the preset suggested (a track or family and a level), kept as it was given; the bed itself is the clip's `music`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Value>,
@@ -303,17 +405,49 @@ impl Recipe {
             if card.colour.as_ref().is_some_and(|colour| !is_colour(colour)) {
                 return Some("the colour of the end card is not a colour such as #ffffff".into());
             }
-            if let Some(image) = &card.image {
-                let known = std::path::Path::new(image)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| PICTURE_TYPES.contains(&extension.to_lowercase().as_str()));
-                if !std::path::Path::new(image).is_absolute() || !known {
-                    return Some("the logo of the end card is not the full path of a PNG, JPEG or WebP file".into());
-                }
+            if card.image.as_ref().is_some_and(|image| !is_picture_path(image)) {
+                return Some("the logo of the end card is not the full path of a PNG, JPEG or WebP file".into());
             }
         }
+        match &self.bg {
+            Some(Background::Colour { colour }) if !is_colour(colour) => {
+                return Some("the background colour is not a colour such as #1f3a5f".into());
+            }
+            Some(Background::Gradient { from, to }) if !is_colour(from) || !is_colour(to) => {
+                return Some("a colour of the background gradient is not a colour such as #1f3a5f".into());
+            }
+            Some(Background::Image { file }) if !is_picture_path(file) => {
+                return Some("the background picture is not the full path of a PNG, JPEG or WebP file".into());
+            }
+            _ => {}
+        }
         None
+    }
+
+    /// How tall the video is.
+    pub fn shape(&self) -> Shape {
+        self.size.unwrap_or_default()
+    }
+
+    /// The padding round the picture.
+    pub fn padding(&self) -> Pad {
+        self.pad.unwrap_or_default()
+    }
+}
+
+/// Whether `path` is the full path of a picture file a recipe may use (PNG, JPEG or WebP).
+pub fn is_picture_path(path: &str) -> bool {
+    let known = std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| PICTURE_TYPES.contains(&extension.to_lowercase().as_str()));
+    std::path::Path::new(path).is_absolute() && known
+}
+
+impl ClipFile {
+    /// How tall the video is: 9:16 unless the clip's style says another shape.
+    pub fn shape(&self) -> Shape {
+        self.recipe.as_ref().map_or_else(Shape::default, Recipe::shape)
     }
 }
 
@@ -352,6 +486,23 @@ mod tests {
         assert_eq!(studio.fault(), None);
         assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&studio).unwrap()).unwrap(), studio);
         assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "captions": {"anim": "wobble"}})).is_err());
+        // The frame, shape, background and padding of the studio, and a clip's own shape.
+        let framed = recipe(json!({
+            "name": "studio",
+            "frame": "pip",
+            "size": "4:5",
+            "bg": {"kind": "gradient", "from": "#2b1055", "to": "#7597de"},
+            "pad": "rounded"
+        }));
+        assert_eq!((framed.frame, framed.size, framed.pad), (Some(Framing::Pip), Some(Shape::Portrait), Some(Pad::Rounded)));
+        assert_eq!(framed.fault(), None);
+        assert_eq!((framed.shape().height(), framed.padding()), (1350, Pad::Rounded));
+        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&framed).unwrap()).unwrap(), framed);
+        assert_eq!((recipe(json!({"name": "x"})).shape(), recipe(json!({"name": "x"})).padding()), (Shape::Tall, Pad::None));
+        assert_eq!(recipe(json!({"name": "x", "size": "1:1"})).shape().label(), "1:1");
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "size": "16:9"})).is_err());
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "frame": "wobble"})).is_err());
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "bg": {"kind": "video"}})).is_err());
         // What is not given is not written.
         assert_eq!(
             serde_json::to_value(recipe(json!({"name": "x"}))).unwrap(),
@@ -374,5 +525,11 @@ mod tests {
         assert!(fault(json!({"ending": {"card": {"seconds": 1.0, "colour": "red"}}})).unwrap().contains("colour"));
         assert!(fault(json!({"title": {"mode": "bar", "emoji": "../x"}})).unwrap().contains("sticker"));
         assert_eq!(fault(json!({"ending": {"card": {"seconds": 1.0, "image": "/a/b.PNG"}}})), None);
+        assert!(fault(json!({"bg": {"kind": "colour", "colour": "navy"}})).unwrap().contains("background colour"));
+        assert!(fault(json!({"bg": {"kind": "gradient", "from": "#fff", "to": "blue"}})).unwrap().contains("gradient"));
+        assert!(fault(json!({"bg": {"kind": "image", "file": "pic.jpg"}})).unwrap().contains("background picture"));
+        assert!(fault(json!({"bg": {"kind": "image", "file": "/a/b.gif"}})).unwrap().contains("background picture"));
+        assert_eq!(fault(json!({"bg": {"kind": "image", "file": "/a/b.webp"}})), None);
+        assert_eq!(fault(json!({"bg": {"kind": "colour", "colour": "#1f3a5f"}, "size": "1:1", "pad": "padded", "frame": "trio"})), None);
     }
 }

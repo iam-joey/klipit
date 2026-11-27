@@ -233,6 +233,7 @@ pub fn draw_cover(
     picture: &Path,
     hook: &str,
     accent: Option<&str>,
+    shape: crate::clips::Shape,
     out: &Path,
 ) -> Result<()> {
     let missing = || {
@@ -260,6 +261,7 @@ pub fn draw_cover(
     if let Some(accent) = accent {
         command.arg(format!("--accent={}", crate::speech::roman::transliterate_text(accent)));
     }
+    command.arg(format!("--size={}", shape.label()));
     command.arg(format!("--out={}", out.display()));
     let output = process::run(&mut command, None, LIMIT)?;
     if output.success {

@@ -356,7 +356,7 @@ fn plan_clip(
 
 /// The plan of the clip with `layout` for all of it, as a person's pick: made from the clip's saved scan (and scanned now when it has none),
 /// and not written anywhere, so that the caller can record it as one edit that can be undone.
-pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &ClipFile, layout: &str) -> Result<plan::Plan> {
+pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &ClipFile, recipe: &clips::Recipe, layout: &str) -> Result<plan::Plan> {
     check_layout(&Options {
         content_type: "podcast",
         layout: Some(layout),
@@ -364,6 +364,8 @@ pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &Cl
     })?;
     let settings = Settings::load(home)?;
     let mut picked = clip.clone();
+    // The plan is made for the style that is about to be put on the clip: its shape, padding and frame.
+    picked.recipe = Some(recipe.clone());
     picked.parts = vec![clips::Part {
         start: clip.kept[0].start,
         layout: layout.to_string(),
