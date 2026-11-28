@@ -9,7 +9,7 @@ import { Button } from "../../ui";
  * switched off too, with the reason. `labelled`: the group has its name above it (not when the section already says it). Drawn again only when its own props
  * change, so `onPick` and `blocked` must be the same from one render to the next.
  */
-export const OptionGroup = memo(function OptionGroup({ group, choice, labelled, blocked = NOT_BLOCKED, onPick, extra }: { group: StyleGroup; choice: StyleChoice; labelled: boolean; blocked?: StyleBlocked[]; onPick: (group: StyleGroup, option: string) => void; extra?: React.ReactNode }) {
+export const OptionGroup = memo(function OptionGroup({ group, choice, labelled, blocked = NOT_BLOCKED, note, onPick, extra }: { group: StyleGroup; choice: StyleChoice; labelled: boolean; blocked?: StyleBlocked[]; note?: string; onPick: (group: StyleGroup, option: string) => void; extra?: React.ReactNode }) {
   const options = optionsFor(group);
   if (options.length === 0) return null;
   // An option that does not go with the rest of the choice is switched off, and the group says why (once for each reason).
@@ -23,7 +23,7 @@ export const OptionGroup = memo(function OptionGroup({ group, choice, labelled, 
           const switchedOff = mine.find((entry) => entry.option === option.id);
           const pickable = isPickable(option) && !switchedOff;
           return (
-            <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} title={switchedOff ? `${switchedOff.reason} ${switchedOff.fix}` : undefined} onClick={() => onPick(group, option.id)}>
+            <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} title={switchedOff ? `${switchedOff.reason} ${switchedOff.fix}`.trim() : option.tip} onClick={() => onPick(group, option.id)}>
               <span>{option.label}</span>
               {pickable ? null : <span className="studio-soon">{switchedOff ? "Not with your choices" : "Coming soon"}</span>}
             </button>
@@ -35,6 +35,7 @@ export const OptionGroup = memo(function OptionGroup({ group, choice, labelled, 
           {names.join(", ")} {names.length === 1 ? "is" : "are"} switched off. {reason}
         </p>
       ))}
+      {note ? <p className="muted small" role="status">{note}</p> : null}
       {group.hint ? <p className="muted small">{group.hint}</p> : null}
       {extra}
     </div>

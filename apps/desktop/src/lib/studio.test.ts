@@ -4,7 +4,7 @@ import { studioCatalog } from "../bridge/mockStudio";
 import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
-import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, planKeyOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
 
 const catalog: StyleCatalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -14,9 +14,16 @@ const group = (id: string) => catalog.sections.flatMap((s) => s.groups).find((g)
 
 describe("what can be picked", () => {
   it("offers only options built and for podcasts, and hides the ones for another kind of video", () => {
-    const frame = group("frame");
-    // Split, picture in picture and trio are for podcasts too, where two or three people are on screen together.
-    for (const id of ["split", "pip", "trio"]) expect(optionsFor(frame).map((o) => o.id)).toContain(id);
+    // One list for a shot with one person, and one each for the shots with two, three and four people; the frames that are for gaming videos only are not shown.
+    expect(optionsFor(group("frame")).map((o) => o.label)).toEqual(["Full screen", "Tall window", "Square window", "Wide close-up", "Whole shot"]);
+    expect(optionsFor(group("frame2")).map((o) => o.label)).toEqual(["Speaker only", "Stacked", "Side by side", "Picture in picture", "Whole shot"]);
+    expect(optionsFor(group("frame3")).map((o) => o.label)).toEqual(["Speaker only", "Three stacked", "Whole shot"]);
+    expect(optionsFor(group("frame4")).map((o) => o.label)).toEqual(["Speaker only", "Grid of four", "Whole shot"]);
+    // No paragraph under the frames: a few words on each option instead.
+    for (const id of ["frame", "frame2", "frame3", "frame4"]) {
+      expect(group(id).hint).toBeUndefined();
+      for (const option of optionsFor(group(id))) expect(option.tip, `${id}:${option.id}`).toBeTruthy();
+    }
     for (const option of catalog.sections.flatMap((s) => s.groups).flatMap((g) => optionsFor(g))) expect(isPickable(option)).toBe(option.status === "ready");
   });
 
@@ -40,7 +47,7 @@ describe("what can be picked", () => {
   });
 
   it("describes a choice in a line", () => {
-    expect(summaryOf(catalog, defaultChoice(catalog), ["frame", "capLook"])).toBe("Centred · Bold Caps");
+    expect(summaryOf(catalog, defaultChoice(catalog), ["frame", "capLook"])).toBe("Whole shot · Bold Caps");
   });
 });
 
@@ -89,31 +96,56 @@ describe("cards and stickers", () => {
     expect(layoutOf(catalog, choiceWith({ template: "xlight" }))).toBe("post_card");
     expect(layoutOf(catalog, choiceWith({ template: "news" }))).toBe("news_card");
     expect(layoutOf(catalog, choiceWith({ template: "poll", frame: "solo" }))).toBe("speaker_focus");
-    expect(layoutOf(catalog, choiceWith({ template: "none", frame: "wide" }))).toBe("full_frame_on_dark");
     const cardPlan = { parts: look.clip.parts, zooms: [], layout_settings: { post_card: { placement: { picture: { x: 98, y: 466, width: 884, height: 498 } } } } };
-    const planned = { ...look, plans: { ...look.plans, post_card: cardPlan, "frame:pip": { ...cardPlan, layout_settings: {} } } } as unknown as typeof look;
-    expect(previewClip(planned, catalog, choiceWith({ template: "xlight", frame: "pip" }), openings).plan).toBe(cardPlan);
+    const planned = { ...look, groups: { frame2: { shots: 2, uncut: 0 } }, plans: { ...look.plans, post_card: cardPlan, "frame:centered+2pip": { ...cardPlan, layout_settings: {} } } } as unknown as typeof look;
+    expect(previewClip(planned, catalog, choiceWith({ template: "xlight", frame2: "pip" }), openings).plan).toBe(cardPlan);
   });
 
-  it("uses the solo frame's whole-frame plan when the captions are off or over the picture, and the usual plan when they are below", () => {
-    const plan = (label: string) => ({ parts: look.clip.parts, zooms: [], layout_settings: { speaker_focus: { placement: { picture: { x: 0, y: 0, width: 1080, height: label === "whole" ? 1920 : 1456 } } } } });
-    const planned = { ...look, plans: { ...look.plans, speaker_focus: plan("usual") }, shaped: { "9:16|none|whole": { speaker_focus: plan("whole") } } } as unknown as typeof look;
-    const height = (patch: Partial<StyleChoice>) => previewClip(planned, catalog, choiceWith({ frame: "solo", ...patch }), openings).plan?.layout_settings.speaker_focus?.placement?.picture?.height;
-    expect(height({ capPos: "below" })).toBe(1456);
-    expect(height({ capPos: "over" })).toBe(1920);
-    expect(height({ capPos: "middle" })).toBe(1920);
-    expect(height({ capPos: "below", capLook: "none" })).toBe(1920);
-    // Another frame keeps its own plan whatever the captions do.
-    expect(previewClip(planned, catalog, choiceWith({ frame: "centered", capPos: "over" }), openings).plan?.layout_settings.speaker_focus).toBeUndefined();
+  it("fills the frame with the full-screen picture wherever the captions are, and takes a window's own plan for captions over it", () => {
+    const plan = (y: number) => ({ parts: look.clip.parts, zooms: [], layout_settings: { speaker_focus: { placement: { picture: { x: 0, y: 0, width: 1080, height: 1920 } }, safe_zones: { title: { x: 0, y, width: 1, height: 1 }, captions: { x: 0, y, width: 1, height: 1 } } } } });
+    const planned = { ...look, plans: { ...look.plans, "frame:solo": plan(1), "frame:tall": plan(2) }, shaped: { "9:16|none|whole": { "frame:tall": plan(3) } } } as unknown as typeof look;
+    const taken = (patch: Partial<StyleChoice>) => previewClip(planned, catalog, choiceWith(patch), openings);
+    const mark = (patch: Partial<StyleChoice>) => taken(patch).plan?.layout_settings.speaker_focus?.safe_zones?.captions.y;
+    // Full screen: one plan, the whole frame, with the captions below (on the picture, under the face), over it, or off.
+    for (const patch of [{ capPos: "below" }, { capPos: "over" }, { capPos: "middle" }, { capPos: "below", capLook: "none" }]) {
+      expect([mark({ frame: "solo", ...patch }), taken({ frame: "solo", ...patch }).whole]).toEqual([1, true]);
+      expect(taken({ frame: "solo", ...patch }).plan?.layout_settings.speaker_focus?.placement?.picture?.height).toBe(1920);
+    }
+    // A window has the captions under it, or over it: each has its plan.
+    expect([mark({ frame: "tall", capPos: "below" }), taken({ frame: "tall", capPos: "below" }).whole]).toEqual([2, false]);
+    expect([mark({ frame: "tall", capPos: "over" }), taken({ frame: "tall", capPos: "over" }).whole]).toEqual([3, true]);
+  });
+
+  it("names the plan by the one-person frame and the choice for each group the clip has shots for, and offers only those groups", () => {
+    const choice = choiceWith({ frame: "solo", frame2: "stacked", frame3: "speaker", frame4: "grid" });
+    expect(planKeyOf(catalog, choice, { groups: {} })).toBe("frame:solo");
+    expect(planKeyOf(catalog, choice, { groups: { frame2: { shots: 3, uncut: 0 } } })).toBe("frame:solo+2stacked");
+    expect(planKeyOf(catalog, choice, { groups: { frame4: { shots: 1, uncut: 0 }, frame2: { shots: 3, uncut: 0 } } })).toBe("frame:solo+2stacked+4grid");
+    expect(planKeyOf(catalog, choiceWith({ template: "news" }), { groups: { frame2: { shots: 3, uncut: 0 } } })).toBe("news_card");
+    const two = { groups: { frame2: { shots: 3, uncut: 0 } } };
+    expect(["frame", "frame2", "frame3", "frame4", "size", "capLook"].filter((id) => groupIsFor(two, id))).toEqual(["frame", "frame2", "size", "capLook"]);
+    expect(["frame", "frame2", "frame3", "frame4"].filter((id) => groupIsFor(look, id))).toEqual(["frame"]);
+    // The mock clip has one person in every shot: every option for several people is switched off for it, with the reason.
+    expect(look.blocked?.find((entry) => entry.group === "frame2" && entry.option === "stacked")?.reason).toBe("This clip has no shot with two people on screen.");
+  });
+
+  it("says in plain words when shots could not be cut, and nothing when all could", () => {
+    expect(frameNotes({ uncut: {} })).toEqual([]);
+    expect(frameNotes(null)).toEqual([]);
+    expect(frameNotes({ uncut: { frame2: { shots: 9, uncut: 2 } } })).toEqual([{ group: "frame2", note: "In 2 of 9 shots the people are too small to cut out; those show the whole shot." }]);
+    expect(frameNotes({ uncut: { frame3: { shots: 4, uncut: 1 } } })[0]!.note).toBe("In 1 of 4 shots the people are too small to cut out; that one shows the whole shot.");
+    expect(frameNotes({ uncut: { frame4: { shots: 3, uncut: 3 } } })[0]!.note).toBe("In all 3 of these shots the people are too small to cut out, so they show the whole shot.");
+    expect(frameNotes({ uncut: { frame2: { shots: 1, uncut: 1 } } })[0]!.note).toBe("In this shot the people are too small to cut out, so it shows the whole shot.");
   });
 
   it("bring what they need of the rest of the choice, as the engine says with the list", async () => {
     const { picks } = await createMockBridge("cards", { fast: true, freeze: true }).styleCatalog();
-    expect(pickedWith(picks, "template", "xdark")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
-    expect(pickedWith(picks, "template", "news")).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
-    for (const sticker of ["tiktok", "poll", "comment"]) expect(pickedWith(picks, "template", sticker)).toEqual({ frame: "solo" });
+    const card = { frame: "centered", frame2: "whole", frame3: "whole", frame4: "whole", size: "9:16", capPos: "below" };
+    expect(pickedWith(picks, "template", "xdark")).toEqual(card);
+    expect(pickedWith(picks, "template", "news")).toEqual(card);
+    for (const sticker of ["tiktok", "poll", "comment"]) expect(pickedWith(picks, "template", sticker)).toEqual({ frame: "solo", frame2: "speaker", frame3: "speaker", frame4: "speaker" });
     expect(pickedWith(picks, "template", "none")).toEqual({});
-    for (const frame of ["split", "pip", "trio"]) expect(pickedWith(picks, "frame", frame)).toEqual({ capPos: "below" });
+    for (const option of ["stacked", "side", "pip"]) expect(pickedWith(picks, "frame2", option)).toEqual({});
     expect(pickedWith(picks, "frame", "solo")).toEqual({});
     expect(pickedWith(picks, "size", "1:1")).toEqual({});
   });
@@ -155,8 +187,8 @@ describe("the clip the preview draws", () => {
     const { clip, layout, plan } = previewClip(look, catalog, choiceWith({ frame: "solo", capLook: "serif", capAnim: "fullline", capPos: "over" }), openings);
     expect(layout).toBe("speaker_focus");
     expect(plan?.parts).toHaveLength(2);
-    expect(clip.parts).toEqual(look.plans.speaker_focus!.parts);
-    expect(clip.layout_settings.speaker_focus?.placement?.picture?.height).toBe(1456);
+    expect(clip.parts).toEqual(look.plans["frame:solo"]!.parts);
+    expect(clip.layout_settings.speaker_focus?.placement?.picture?.height).toBe(1920);
     expect(clip.captions.style).toBe("serif");
     expect(clip.recipe).toMatchObject({ name: "studio", captions: { anim: "fullline", place: "over" }, title: { mode: "bar" } });
   });
@@ -240,7 +272,7 @@ describe("the clip the preview draws", () => {
 describe("the shape, padding and frame of a choice", () => {
   /** A plan that has `y` for the picture, so that which plan was taken can be told. */
   const planAt = (y: number, extra: Record<string, unknown> = {}) => ({ parts: look.clip.parts, zooms: [], layout_settings: { band_on_black: { placement: { picture: { x: 0, y, width: 1080, height: 600 } }, ...extra } } });
-  const shaped = { ...look, plans: { ...look.plans, band_on_black: planAt(1), "frame:pip": planAt(9) }, shaped: { "1:1|rounded": { band_on_black: planAt(2, { corners: { picture: 48 } }) }, "4:5|none": { band_on_black: planAt(3) } } } as unknown as typeof look;
+  const shaped = { ...look, groups: { frame2: { shots: 2, uncut: 0 } }, plans: { ...look.plans, "frame:centered+2whole": planAt(1), "frame:centered+2pip": planAt(9) }, shaped: { "1:1|rounded": { "frame:centered+2whole": planAt(2, { corners: { picture: 48 } }) }, "4:5|none": { "frame:centered+2whole": planAt(3) } } } as unknown as typeof look;
   const placed = (clip: { layout_settings: Record<string, unknown> }) => (clip.layout_settings.band_on_black as { placement: { picture: { y: number } } }).placement.picture.y;
 
   it("takes the plan made for the shape and the padding, and says them in the clip's recipe so that the captions are drawn on that frame", () => {
@@ -256,17 +288,18 @@ describe("the shape, padding and frame of a choice", () => {
     expect(placed(previewClip(shaped, catalog, choiceWith({ size: "1:1", pad: "p" }), openings).clip)).toBe(1);
   });
 
-  it("takes the plan of a frame with several people, which is the usual frame where the shot has not the people", () => {
-    const { clip, layout } = previewClip(shaped, catalog, choiceWith({ frame: "pip" }), openings);
-    expect(layout).toBe("band_on_black");
+  it("takes the plan of the choice for the shots with several people, and says the choice in the clip's recipe", () => {
+    const { clip, key } = previewClip(shaped, catalog, choiceWith({ frame2: "pip" }), openings);
+    expect(key).toBe("frame:centered+2pip");
     expect(placed(clip)).toBe(9);
-    expect(clip.recipe).toMatchObject({ frame: "pip" });
+    expect(clip.recipe).toMatchObject({ frame: "centered", several: { two: "pip", three: "whole", four: "whole" } });
   });
 
   it("reads the shape, the padding, the frame and the background a clip has from its recipe", () => {
-    const own = { ...look, clip: { ...look.clip, recipe: { name: "studio", size: "4:5", pad: "rounded", frame: "trio", bg: { kind: "gradient", from: "#2b1055", to: "#7597de" } } } } as unknown as typeof look;
+    const own = { ...look, clip: { ...look.clip, recipe: { name: "studio", size: "4:5", pad: "rounded", frame: "centered", several: { two: "side", three: "stacked", four: "grid" }, bg: { kind: "gradient", from: "#2b1055", to: "#7597de" } } } } as unknown as typeof look;
     const found = choiceOfClip(catalog, own.clip, openings);
-    expect([found.size, found.pad, found.frame, found.bg]).toEqual(["4:5", "r", "trio", "gradient"]);
+    expect([found.size, found.pad, found.frame, found.bg]).toEqual(["4:5", "r", "centered", "gradient"]);
+    expect([found.frame2, found.frame3, found.frame4]).toEqual(["side", "stacked", "grid"]);
     expect([found.bgFrom, found.bgTo]).toEqual(["#2b1055", "#7597de"]);
   });
 });
@@ -274,7 +307,9 @@ describe("the shape, padding and frame of a choice", () => {
 describe("the choice a clip has now", () => {
   const choices: Partial<StyleChoice>[] = [
     {},
-    { frame: "solo", look: "dark", capPos: "over", headline: "off", opening: "fade" },
+    { frame: "solo", frame2: "speaker", frame3: "speaker", frame4: "speaker", look: "dark", capPos: "over", headline: "off", opening: "fade" },
+    { frame: "solo", frame2: "stacked", frame3: "whole", frame4: "grid", capPos: "below" },
+    { frame: "square", frame2: "side", frame3: "speaker", frame4: "whole", bg: "blur" },
     { frame: "centered", bg: "blur", capLook: "box", capAnim: "highlight" },
     { capLook: "serif", capAnim: "popline", headline: "sub", subLine: "From the full episode", ending: "handle", handle: "@yourname", look: "warm" },
   ];
@@ -303,9 +338,16 @@ describe("the choice a clip has now", () => {
     expect(choiceOfClip(catalog, on, openings).capLook).toBe("serif");
   });
 
-  it("cannot tell a wide frame on a blurred background from a centred one (the clip file has one layout for both), and says centred", () => {
-    const { clip } = previewClip(look, catalog, choiceWith({ frame: "wide", bg: "blur" }), openings);
-    expect(choiceOfClip(catalog, clip, openings)).toMatchObject({ frame: "centered", bg: "blur" });
+  it("reads a clip all on the engine's own blurred layout, with no style that says its frame, as the whole shot on a blurred background", () => {
+    const part = { ...look.clip.parts[0]!, layout: "full_frame_on_blur" };
+    const old = { ...look.clip, recipe: { name: "podcast_punch" }, parts: [part] } as unknown as typeof look.clip;
+    expect(choiceOfClip(catalog, old, openings)).toMatchObject({ frame: "centered", bg: "blur", frame2: "whole" });
+  });
+
+  it("reads a clip made before a style said its frame from its layout: a close crop on the speaker is full screen, following the speaker", () => {
+    const part = { ...look.clip.parts[0]!, layout: "speaker_focus" };
+    const old = { ...look.clip, recipe: { name: "podcast_punch" }, parts: [part] } as unknown as typeof look.clip;
+    expect(choiceOfClip(catalog, old, openings)).toMatchObject({ frame: "solo", frame2: "speaker", frame3: "speaker", frame4: "speaker" });
   });
 
   it("uses the list's defaults for what a clip made long ago cannot tell", () => {
@@ -329,7 +371,9 @@ describe("the options taken from the study of reels", () => {
     expect([pushes[0]!.start, pushes[0]!.end, pushes[0]!.source]).toEqual([kept[0]!.start, kept[kept.length - 1]!.end, "auto"]);
     const top = made({ frame: "solo", capPos: "top" });
     expect([top.clip.recipe?.captions?.place, top.whole]).toEqual(["top", true]);
-    expect(made({ frame: "solo", capPos: "below" }).whole).toBe(false);
+    // Full screen fills the frame with the captions below too; the whole shot keeps its band.
+    expect(made({ frame: "solo", capPos: "below" }).whole).toBe(true);
+    expect(made({ frame: "centered", capPos: "below" }).whole).toBe(false);
     // What is not chosen is as it was: no push-in, no flare, the captions where the layout planned them.
     expect((made({}).clip.effects ?? []).some((effect) => effect.kind === "push_in")).toBe(false);
   });

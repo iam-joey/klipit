@@ -25,7 +25,7 @@ async function openStudio(prepare: (bridge: ReturnType<typeof createMockBridge>)
   const buttons = await screen.findAllByRole("button", { name: /^Change the style of/ });
   await user.click(buttons[1]!);
   await screen.findByRole("heading", { name: "Style Studio" });
-  if (waitForScreen) await screen.findByRole("group", { name: "Frame" });
+  if (waitForScreen) await screen.findByRole("group", { name: "One person on screen" });
   return { bridge, user };
 }
 
@@ -34,14 +34,14 @@ const option = (group: string, name: RegExp | string) => within(screen.getByRole
 describe("Style Studio", () => {
   it("brings a card or sticker's frame with it, and switches off what does not go with it, saying why", async () => {
     const { user } = await openStudio();
-    // From the usual choice a hook box can be picked at once: it sets the Solo frame itself.
+    // From the usual choice a hook box can be picked at once: it sets the Full screen frame itself.
     await user.click(option("Card", /Hook box/));
-    expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
-    expect((option("Frame", /Split/) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/switched off\. A hook box, poll or comment needs the Solo frame/)).toBeTruthy();
+    expect(option("One person on screen", "Full screen").getAttribute("aria-pressed")).toBe("true");
+    expect((option("One person on screen", /Whole shot/) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/switched off\. A hook box, poll or comment needs the Full screen frame/)).toBeTruthy();
     // A post card is made for the tall frame with the captions under the picture: the others are off, with the reason.
     await user.click(option("Card", /Post card, light/));
-    expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("true");
+    expect(option("One person on screen", "Whole shot").getAttribute("aria-pressed")).toBe("true");
     expect((option("Size", /Square/) as HTMLButtonElement).disabled).toBe(true);
     expect((option("Position", /Over the picture/) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByText(/switched off\. The post card and the news card are made for the tall 9:16 frame/).length).toBeGreaterThan(0);
@@ -53,11 +53,11 @@ describe("Style Studio", () => {
   it("brings what a card needs with it even when what is switched off has not been answered yet", async () => {
     // The answer for the usual choice never comes: a pick in the first moments still brings the frame, size and captions' place.
     const { user } = await openStudio((bridge) => void vi.spyOn(bridge, "styleBlocked").mockReturnValue(new Promise(() => {})));
-    await user.click(option("Frame", "Solo"));
+    await user.click(option("One person on screen", "Full screen"));
     await user.click(option("Size", /Square/));
     await user.click(option("Position", /Over the picture/));
     await user.click(option("Card", /Post card, light/));
-    expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("true");
+    expect(option("One person on screen", "Whole shot").getAttribute("aria-pressed")).toBe("true");
     expect(option("Size", /9:16/).getAttribute("aria-pressed")).toBe("true");
     expect(option("Position", /Below the picture/).getAttribute("aria-pressed")).toBe("true");
   });
@@ -76,9 +76,9 @@ describe("Style Studio", () => {
       copy = vi.spyOn(bridge, "studioPreviewCopy");
     }, false);
     await waitFor(() => expect(copy).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("group", { name: "Frame" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "One person on screen" })).toBeNull();
     release();
-    await screen.findByRole("group", { name: "Frame" });
+    await screen.findByRole("group", { name: "One person on screen" });
     // The look comes back (its picture here is one the window plays), and the copy is not asked for again.
     expect(copy).toHaveBeenCalledTimes(1);
   });
@@ -102,7 +102,7 @@ describe("Style Studio", () => {
 
   it("selects the default look and shows what is not built yet switched off, marked Coming soon", async () => {
     await openStudio();
-    expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("true");
+    expect(option("One person on screen", "Whole shot").getAttribute("aria-pressed")).toBe("true");
     expect(option("Look", "Bold Caps").getAttribute("aria-pressed")).toBe("true");
     // An option the list has not built yet is shown switched off (whichever it is now), and the frames built for podcasts can be picked.
     const catalog = await (await import("../bridge/mock")).createMockBridge("cards", { fast: true, freeze: true }).styleCatalog();
@@ -112,17 +112,21 @@ describe("Style Studio", () => {
       expect(unbuilt.disabled).toBe(true);
       expect(unbuilt.textContent).toContain("Coming soon");
     }
-    expect((option("Frame", /Picture in picture/) as HTMLButtonElement).disabled).toBe(false);
-    expect((option("Frame", /Trio/) as HTMLButtonElement).disabled).toBe(false);
+    // The frame is one short list in plain words, with no paragraph under it; the lists for two, three and four people are not there for a clip that has
+    // one person in every shot.
+    expect(within(screen.getByRole("group", { name: "One person on screen" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Full screen", "Tall window", "Square window", "Wide close-up", "Whole shot"]);
+    for (const name of ["Two people on screen", "Three people on screen", "Four people on screen"]) expect(screen.queryByRole("group", { name })).toBeNull();
+    expect(screen.queryByText(/Tall window and Square window show the speaker/)).toBeNull();
+    expect(option("One person on screen", "Full screen").getAttribute("title")).toContain("fills the whole screen");
   });
 
   it("picks an option on a press, and a ready-made style sets every section, with the unbuilt ones switched off", async () => {
     const { user } = await openStudio();
-    await user.click(option("Frame", "Solo"));
-    expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
-    expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("false");
+    await user.click(option("One person on screen", "Full screen"));
+    expect(option("One person on screen", "Full screen").getAttribute("aria-pressed")).toBe("true");
+    expect(option("One person on screen", "Whole shot").getAttribute("aria-pressed")).toBe("false");
     await user.click(screen.getByRole("button", { name: /Dark, one word/ }));
-    expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
+    expect(option("One person on screen", "Full screen").getAttribute("aria-pressed")).toBe("true");
     expect(option("Colour look", "Dark").getAttribute("aria-pressed")).toBe("true");
     expect(option("Headline", "No headline").getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: /Dark, one word/ }).getAttribute("aria-pressed")).toBe("true");
@@ -139,7 +143,7 @@ describe("Style Studio", () => {
   it("applies to this clip: the restyle job starts for that clip with the choice, and the screen goes back to the clips with the job's steps", async () => {
     const { bridge, user } = await openStudio();
     const apply = vi.spyOn(bridge, "applyStyle");
-    await user.click(option("Frame", "Solo"));
+    await user.click(option("One person on screen", "Full screen"));
     await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
     const [key, clip, choice] = apply.mock.calls[0]!;
@@ -180,7 +184,7 @@ describe("Style Studio", () => {
 
   it("saves the choice as the person's own style, says so, and shows how to stop using it", async () => {
     const { bridge, user } = await openStudio();
-    await user.click(option("Frame", "Solo"));
+    await user.click(option("One person on screen", "Full screen"));
     await user.click(screen.getByRole("button", { name: "Save as my style" }));
     expect(await screen.findByText("Saved. New videos you make will use this style.")).toBeTruthy();
     expect((await bridge.myStyle())?.frame).toBe("solo");
@@ -191,11 +195,11 @@ describe("Style Studio", () => {
 
   it("changes the clip from the picker without losing the choice", async () => {
     const { user } = await openStudio();
-    await user.click(option("Frame", "Solo"));
+    await user.click(option("One person on screen", "Full screen"));
     const clip = screen.getByRole("combobox", { name: "Choose a clip" });
     await user.selectOptions(clip, (clip as HTMLSelectElement).options[3]!.value);
-    await screen.findByRole("group", { name: "Frame" });
-    expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
+    await screen.findByRole("group", { name: "One person on screen" });
+    expect(option("One person on screen", "Full screen").getAttribute("aria-pressed")).toBe("true");
   });
 
   it("asks the engine what is switched off only when a group's pick changes, not for words typed or the music's numbers", async () => {
@@ -210,7 +214,7 @@ describe("Style Studio", () => {
     expect((screen.getByRole("slider", { name: /^Music volume/ }) as HTMLInputElement).value).toBe(quieter);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(asked).toHaveBeenCalledTimes(1);
-    await user.click(option("Frame", "Solo"));
+    await user.click(option("One person on screen", "Full screen"));
     await waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
   });
 
@@ -219,7 +223,7 @@ describe("Style Studio", () => {
     const apply = vi.spyOn(bridge, "applyStyle");
     const volume = screen.getByRole("slider", { name: /^Music volume/ }) as HTMLInputElement;
     fireEvent.change(volume, { target: { value: "-20" } });
-    await user.click(option("Frame", "Solo"));
+    await user.click(option("One person on screen", "Full screen"));
     await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
     await waitFor(() => expect(apply).toHaveBeenCalled());
     expect(apply.mock.calls[0]![2]).toMatchObject({ frame: "solo", musicVolume: -20 });

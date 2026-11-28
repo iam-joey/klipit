@@ -634,7 +634,11 @@ export type StyleStatus = "ready" | "to_build";
 
 /** One choice per group of the list, by the group's id, plus the music's numbers. The window and the saved file use these names. */
 export interface StyleChoice {
+  /** How a shot with one person is shown; `frame2`, `frame3` and `frame4` are how the shots with two, three and four people are. */
   frame: string;
+  frame2: string;
+  frame3: string;
+  frame4: string;
   size: string;
   capLook: string;
   capAnim: string;
@@ -682,6 +686,8 @@ export interface StyleOption {
   /** Stable: a choice names an option by it. */
   id: string;
   label: string;
+  /** A few words for a tooltip: what the option shows. */
+  tip?: string;
   status: StyleStatus;
   applies: StyleKind[];
   /** For whoever builds on the engine: how a ready option becomes an engine setting. Not for showing. */
@@ -788,6 +794,8 @@ export interface StudioPlan {
   zooms: { at: number; zoom: number }[];
   /** For each layout the plan uses: `placement` (each piece's rectangle on the frame) and `safe_zones` (room for the headline and captions). */
   layout_settings: Record<string, { placement?: Record<string, StudioRect>; safe_zones?: { title: StudioRect; captions: StudioRect } } | undefined>;
+  /** The shots this plan shows whole because the people in them are too small to cut out, by group of the list (`frame2`...): how many, of how many such shots. */
+  uncut?: Record<string, { shots: number; uncut: number }>;
 }
 
 /**
@@ -824,10 +832,15 @@ export interface StudioLook {
   /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
   picture: StudioPicture | null;
   picture_missing: string | null;
-  /** By layout name, and `frame:split`, `frame:pip`, `frame:trio` for the frames that show several people (the usual frame where the shot has not). */
+  /** By plan key: `frame:{one-person frame}` followed by `+{people}{option}` for each group the clip has shots for (`frame:solo+2stacked`), and a card's layout name. */
   plans: Record<string, StudioPlan>;
   /** Layouts that cannot be planned for this clip, with the reason in plain words. */
   unplanned: Record<string, string>;
+  /** The shots of the clip with two, three and four people on screen together, by the group of the list that says how they are shown (`frame2`, `frame3`, `frame4`).
+   * A group that is not here has no such shot in this clip, and is not offered. */
+  groups?: Record<string, { shots: number; uncut: number }>;
+  /** The options that are not for this clip (every option of a group it has no shots for), with the reason in plain words. */
+  blocked?: StyleBlocked[];
   /** The same plans for each shape and padding, by `"{size}|{pad}"` (`"1:1|rounded"`: size `9:16`, `1:1` or `4:5`; pad `none`, `padded` or `rounded`), except the usual
    * `9:16|none`, which is `plans`. A layout made for 9:16 only (the cards) is not in them. Missing in an older engine: then `plans` are used. All plan the captions under the
    * picture; `"{size}|{pad}|whole"` holds the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when its picture fills the frame. */

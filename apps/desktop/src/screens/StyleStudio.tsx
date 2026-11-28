@@ -4,7 +4,7 @@ import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture,
 import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { toProblem } from "../lib/problem";
-import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, pickedWith, withStarts, type Opening, type TypedInput } from "../lib/studio";
+import { backgroundOf, frameNotes, groupIsFor, choiceOfClip, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, pickedWith, withStarts, type Opening, type TypedInput } from "../lib/studio";
 import { neighbour } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
@@ -212,7 +212,10 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const shownLook = useMemo(() => (look ? { ...look, picture } : null), [look, picture]);
   const wanted = useMemo(() => (catalog && seen ? backgroundOf(catalog, seen) : null), [catalog, seen]);
   const behind = useMemo(() => (wanted?.kind === "image" ? (shown[wanted.file] ? { kind: "image" as const, file: shown[wanted.file]! } : null) : wanted), [wanted, shown]);
-  const unplanned = made?.layout ? look?.unplanned[made.layout] : null;
+  const unplanned = made ? (look?.unplanned[made.key] ?? null) : null;
+  // What is not for this clip (a frame for two people when no shot has two) is switched off with the rest; and what the clip could not be cut for is said.
+  const allBlocked = useMemo(() => [...blocked, ...(look?.blocked ?? [])], [blocked, look]);
+  const notes = useMemo(() => new Map(frameNotes(made?.plan).map((entry) => [entry.group, entry.note])), [made]);
   const summary = useMemo(() => (catalog && picks ? summaryOf(catalog, picks, ["frame", "capLook", "capAnim", "template", "music"]) : ""), [catalog, picks]);
   const seconds = useMemo(() => (made ? clipSeconds(made.clip.kept) : undefined), [made]);
   const inputsOfGroup = useMemo(() => new Map<string, TypedInput[]>(catalog && picks ? inputsFor(catalog, picks).map((entry) => [entry.group, entry.inputs]) : []), [catalog, picks]);
@@ -374,9 +377,11 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                     {section.title}
                   </h2>
                   <p className="muted">{section.sub}</p>
-                  {section.groups.map((group) => (
-                    <OptionGroup key={group.id} group={group} choice={groupPicks!} labelled={section.groups.length > 1 && group.label !== section.title} blocked={blocked} onPick={pick} extra={extras.get(group.id)} />
-                  ))}
+                  {section.groups
+                    .filter((group) => groupIsFor(look, group.id))
+                    .map((group) => (
+                      <OptionGroup key={group.id} group={group} choice={groupPicks!} labelled={section.groups.length > 1 && group.label !== section.title} blocked={allBlocked} note={notes.get(group.id)} onPick={pick} extra={extras.get(group.id)} />
+                    ))}
                   <MusicNumbers section={section} choice={full} onChange={(next) => setMusic(musicOf(next))} seconds={seconds} />
                 </section>
               ) : null,

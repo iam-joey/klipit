@@ -35,7 +35,7 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
   };
 
   /** `StyleChoice::conflict` and `with_pick`: choices that do not go together (a card or sticker decides the frame; a card is for the tall frame and has its captions under the picture). */
-  const several = ["split", "pip", "trio"];
+  const several = ["frame2", "frame3", "frame4"] as const;
   const optionOf = (group: string, id: string) => groups.find((g) => g.id === group)?.options.find((o) => o.id === id);
   const templateKind = (id: string) => (optionOf("template", id)?.maps_to?.template as { kind?: string } | undefined)?.kind;
   const conflict = (choice: StyleChoice): { message: string; fix: string } | null => {
@@ -43,14 +43,15 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
     const card = kind === "post" || kind === "news";
     const sticker = kind !== undefined && !card;
     if (card && choice.size !== "9:16") return { message: "The post card and the news card are made for the tall 9:16 frame.", fix: "Pick 9:16 for the size, or no card." };
-    if (card && choice.frame !== "centered") return { message: "A post card or news card needs the Centred frame.", fix: "Pick Centred for the frame, or no card." };
-    if (sticker && choice.frame !== "solo") return { message: "A hook box, poll or comment needs the Solo frame.", fix: "Pick Solo for the frame, or no sticker." };
+    if (card && choice.frame !== "centered") return { message: "A post card or news card needs the Whole shot frame.", fix: "Pick Whole shot for the frame, or no card." };
+    if (sticker && choice.frame !== "solo") return { message: "A hook box, poll or comment needs the Full screen frame.", fix: "Pick Full screen for the frame, or no sticker." };
+    if (card && several.some((group) => choice[group] !== "whole")) return { message: "A post card or news card shows the whole shot in its window.", fix: "Pick Whole shot for the shots with several people, or no card." };
+    if (sticker && several.some((group) => choice[group] !== "speaker")) return { message: "A hook box, poll or comment goes over one full-screen picture.", fix: "Pick Speaker only for the shots with several people, or no sticker." };
     if (card && choice.capPos !== "below") return { message: "A post card or news card keeps its captions under the picture.", fix: "Pick Below for the captions, or no card." };
     if (card && choice.pad !== "0") return { message: "A post card or news card has a page of its own, so padding round the picture would not show.", fix: "Pick Edge to edge for the video card, or no card." };
     if (card && choice.bg !== "black") return { message: "A post card or news card has a page of its own, so a background behind the picture would not show.", fix: "Pick Black for the background, or no card." };
-    if (several.includes(choice.frame) && choice.capPos !== "below") return { message: "Split, Picture in picture and Trio keep the captions under the pictures.", fix: "Pick Below for the captions, or another frame." };
     if (choice.ending === "logo" && kind === "news") return { message: "The news card has its banner where the logo goes.", fix: "Pick another ending, or another card." };
-    if (choice.ending === "logo" && (choice.size !== "9:16" || several.includes(choice.frame)) && choice.headline !== "off") return { message: "The headline sits where the logo goes on this frame.", fix: "Turn the headline off, or pick 9:16 and another frame, or another ending." };
+    if (choice.ending === "logo" && choice.size !== "9:16" && choice.headline !== "off") return { message: "The headline sits where the logo goes on this frame.", fix: "Turn the headline off, or pick 9:16 and another frame, or another ending." };
     return null;
   };
   /** What picking an option sets besides the option: the engine's own list (`StyleChoice::picks`, served with the catalog). */
