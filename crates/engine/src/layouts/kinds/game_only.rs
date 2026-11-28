@@ -23,6 +23,11 @@ impl Layout for GameOnly {
         "game_only"
     }
 
+    /// It comes with the studio's "Game only" frame, not as a layout of the plain menu.
+    fn listed(&self) -> bool {
+        false
+    }
+
     /// Its places are numbers on the 1080 x 1920 frame.
     fn shapes(&self) -> &'static [Shape] {
         &[Shape::Tall]

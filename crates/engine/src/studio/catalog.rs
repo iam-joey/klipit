@@ -481,6 +481,7 @@ impl Mapping {
         if self.clear_music && self.music.is_some() {
             return Err("it both sets and takes away the music".into());
         }
-        Ok(())
+        // What the option is on a podcast video names things that exist too.
+        self.podcast.as_ref().map_or(Ok(()), |own| own.check())
     }
 }

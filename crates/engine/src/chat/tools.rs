@@ -17,8 +17,8 @@ use super::session::ClipChat;
 use crate::clips::{EffectKind, LOOKS};
 use crate::problem::Problem;
 
-/// The most characters the tool list may take (about 4 a token). A test holds the list to it.
-pub const LIST_BUDGET: usize = 7600;
+/// The most characters the tool list may take (about 4 a token; 100 more than it was for the names of the two layouts of the gaming frames). A test holds the list to it.
+pub const LIST_BUDGET: usize = 7700;
 
 /// What a tool does with the arguments it was called with (already checked against its schema).
 pub type Run = fn(&mut ClipChat, &Map<String, Value>) -> Result<String>;

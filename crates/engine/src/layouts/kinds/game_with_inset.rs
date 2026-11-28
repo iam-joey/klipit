@@ -138,6 +138,11 @@ impl Layout for GameWithWindow {
         "game_with_window"
     }
 
+    /// It comes with the studio's "Game full, face in corner" frame, not as a layout of the plain menu.
+    fn listed(&self) -> bool {
+        false
+    }
+
     fn shapes(&self) -> &'static [Shape] {
         &[Shape::Tall]
     }
