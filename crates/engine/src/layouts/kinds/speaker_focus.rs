@@ -149,11 +149,15 @@ fn picture_height(zones: &settings::Zones) -> f64 {
 /// Where the headline goes on a picture that fills the frame: above the head when there is room (it is then not over the chest, where the captions' light and the
 /// picture's bright shirt make it hard to read). `None` for the usual picture, or when there is no room above the head or no face: the headline goes below it then.
 fn title_above(fits: &[&Fit], zones: &settings::Zones) -> Option<f64> {
-    let highest = highest_face(fits).filter(|_| zones.whole_frame)?;
+    // The hair is above the face's box: the headline stays off it too.
+    let highest = fits.iter().flat_map(|fit| fit.clear.iter()).map(|face| face.y - HAIR * face.height).min_by(f64::total_cmp).filter(|_| zones.whole_frame)?;
     let (title_height, gap) = (f64::from(zones.title_height), f64::from(zones.gap));
     let y = (highest - gap - title_height).max(f64::from(zones.top));
     (y + title_height + gap <= highest).then_some(y)
 }
+
+/// How far hair reaches over a face's box, as a share of its height.
+const HAIR: f64 = 0.2;
 
 /// How far the captions of a window stay from its bottom edge when they are over it, and the least room worth having for a headline above a window or captions under it.
 const WINDOW_EDGE: f64 = 24.0;
