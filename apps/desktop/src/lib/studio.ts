@@ -301,6 +301,8 @@ function emphasisEffects(emph: string | undefined, clip: PreviewClip): Effect[] 
 /** The colours a big moment's line is written in, by turns, and how long the line of a moment with no marked words is (`recipes::LINE_COLOURS`, `LINE_SECONDS`). */
 const LINE_COLOURS = ["#ffd21f", "#ff2a2a"];
 const LINE_SECONDS = 1.5;
+/** How wide the skull after the last line is, as a share of the frame's width (`recipes::LINE_SKULL`). */
+const LINE_SKULL = 0.15;
 
 /** The lines of the clip's big moments, and with `skull` a skull after the last (`recipes::line_effects`). */
 function lineEffects(clip: PreviewClip, skull: boolean): Effect[] {
@@ -320,7 +322,7 @@ function lineEffects(clip: PreviewClip, skull: boolean): Effect[] {
   }
   if (skull && last !== null) {
     const to = Math.min(seconds, last + USUAL_SECONDS.sticker!);
-    if (to > last) made.push({ kind: "sticker", start: toSource(clip.kept, last), end: toSource(clip.kept, to), strength: USUAL_STRENGTH, params: { emoji: "skull" }, source: "auto" });
+    if (to > last) made.push({ kind: "sticker", start: toSource(clip.kept, last), end: toSource(clip.kept, to), strength: USUAL_STRENGTH, params: { emoji: "skull", size: LINE_SKULL }, source: "auto" });
   }
   return made;
 }

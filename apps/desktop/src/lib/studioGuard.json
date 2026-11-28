@@ -1564,6 +1564,242 @@
           "mode": "off"
         }
       }
+    },
+    {
+      "captions_on_picture": true,
+      "captions_style": "stack_glow",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "lightup",
+        "capLook": "stackglow",
+        "capPos": "beside",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "lineskull",
+        "ending": "stop",
+        "frame": "wide",
+        "handle": null,
+        "headline": "off",
+        "logo": null,
+        "look": "dark",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "hard",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [
+        {
+          "end": 16.12,
+          "kind": "look",
+          "params": {
+            "name": "dark"
+          },
+          "source": "auto",
+          "start": 9.88,
+          "strength": 0.5
+        },
+        {
+          "end": 12.499,
+          "kind": "emphasis",
+          "params": {
+            "colour": "#ffd21f",
+            "line": true,
+            "scale": 1.0
+          },
+          "source": "auto",
+          "start": 12.0,
+          "strength": 0.5
+        },
+        {
+          "end": 15.899,
+          "kind": "emphasis",
+          "params": {
+            "colour": "#ff2a2a",
+            "line": true,
+            "scale": 1.0
+          },
+          "source": "auto",
+          "start": 15.5,
+          "strength": 0.5
+        },
+        {
+          "end": 16.12,
+          "kind": "sticker",
+          "params": {
+            "emoji": "skull",
+            "size": 0.15
+          },
+          "source": "auto",
+          "start": 15.899,
+          "strength": 0.5
+        }
+      ],
+      "name": "a glowing stack in the free space by the faces, the big moments as glowing lines and a skull",
+      "recipe": {
+        "captions": {
+          "anim": "lightup",
+          "place": "beside"
+        },
+        "emph": "line_skull",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "title": {
+          "mode": "off"
+        }
+      }
+    },
+    {
+      "captions_on_picture": true,
+      "captions_style": "big_word",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "softin",
+        "capLook": "bigword",
+        "capPos": "middle",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "laugh",
+        "ending": "stop",
+        "frame": "solo",
+        "handle": null,
+        "headline": "off",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [
+        {
+          "end": 15.66,
+          "kind": "sticker",
+          "params": {
+            "emoji": "laughing"
+          },
+          "source": "auto",
+          "start": 12.0,
+          "strength": 0.5
+        },
+        {
+          "end": 16.12,
+          "kind": "sticker",
+          "params": {
+            "emoji": "laughing"
+          },
+          "source": "auto",
+          "start": 15.5,
+          "strength": 0.5
+        }
+      ],
+      "name": "a big light word that fades in, an emoji at the big moments",
+      "recipe": {
+        "captions": {
+          "anim": "softin",
+          "place": "middle"
+        },
+        "emph": "laugh",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "off"
+        }
+      }
+    },
+    {
+      "captions_on_picture": true,
+      "captions_style": "speaker_colour",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "none",
+        "capPos": "below",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "solo",
+        "handle": null,
+        "headline": "seriftwo",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "hard",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a two-line serif title and no captions",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "off": true,
+          "place": "below"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "title": {
+          "look": "serif_two",
+          "mode": "bar"
+        }
+      }
     }
   ],
   "clip": {

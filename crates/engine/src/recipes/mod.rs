@@ -508,6 +508,8 @@ fn big_moments(clip: &ClipFile) -> Vec<f64> {
 
 /// The colours a big moment's line is written in, by turns: a warm yellow and a red.
 const LINE_COLOURS: [&str; 2] = ["#ffd21f", "#ff2a2a"];
+/// How wide the skull after the last line is, as a share of the frame's width: small, as the reel has it.
+const LINE_SKULL: f64 = 0.15;
 /// How long the line of a big moment that picking marked no words for is (seconds).
 const LINE_SECONDS: f64 = 1.5;
 
@@ -531,7 +533,7 @@ fn line_effects(clip: &ClipFile, skull: bool) -> Vec<Effect> {
         let to = (from + EffectKind::Sticker.usual_seconds().unwrap_or(1.4)).min(clip.seconds());
         let (start, end) = crate::effects::to_source(clip, from, to);
         if end > start {
-            made.push(Effect::new(EffectKind::Sticker, start, end).with("emoji", json!("skull")));
+            made.push(Effect::new(EffectKind::Sticker, start, end).with("emoji", json!("skull")).with("size", json!(LINE_SKULL)));
         }
     }
     made

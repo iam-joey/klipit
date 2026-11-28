@@ -11,7 +11,7 @@
     "pop": null,
     "reveal": null,
     "font": "League Gothic",
-    "size": 82,
+    "size": 92,
     "case": "upper",
     "colour": "#ffffff",
     "shadow": {
@@ -26,12 +26,12 @@
       "colour": "#ffffff",
       "passes": 2
     },
-    "lineGap": -10,
+    "lineGap": -12,
     "words": 5,
     "chars": 20,
     "wrap": true,
     "mode": "phrase",
-    "column": 300
+    "column": 330
   },
   "title": {
     "font": "Inter Bold",

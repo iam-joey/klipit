@@ -1398,6 +1398,9 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
         ("a tall window with rounded corners, a small yellow word at its bottom, a plain headline with an emoji", with(&[("frame", "tall"), ("pad", "c"), ("capLook", "softyellow"), ("capAnim", "onebyone"), ("capPos", "low"), ("headline", "plainemoji")])),
         ("a square window, slanted glowing captions, small capitals above it", with(&[("frame", "square"), ("capLook", "glowslant"), ("capAnim", "buildup"), ("capPos", "over"), ("headline", "plaincaps")])),
         ("a serif glow line under the face of a full frame", with(&[("frame", "solo"), ("capLook", "serifglow"), ("capAnim", "fullline"), ("capPos", "chest"), ("headline", "off")])),
+        ("a glowing stack in the free space by the faces, the big moments as glowing lines and a skull", StyleChoice::of_style("stack_glow").unwrap()),
+        ("a big light word that fades in, an emoji at the big moments", with(&[("frame", "solo"), ("capLook", "bigword"), ("capAnim", "softin"), ("capPos", "middle"), ("headline", "off"), ("emph", "laugh")])),
+        ("a two-line serif title and no captions", StyleChoice::of_style("serif_title").unwrap()),
     ]
 }
 

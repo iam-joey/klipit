@@ -359,7 +359,7 @@ function halves(words: string[]): string[][] {
 /** How tall the room of a title over the picture is (pixels of the frame). */
 const TITLE_OVER = 230;
 
-/** The room of a title that sits over the picture: its middle at a share of the picture's height, under the lowest face when it would touch one and there is room. */
+/** The room of a title that sits over the picture: its middle at a share of the picture's height, under the lowest face when it would touch one. */
 function titleOver(clip: ClipFile, part: number, at: number): Rect {
   const zones = zonesOf(clip, part);
   const picture = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement?.picture;
@@ -367,7 +367,8 @@ function titleOver(clip: ClipFile, part: number, at: number): Rect {
   const zone = { x: zones.captions.x, width: zones.captions.width, height: TITLE_OVER, y: Math.min(picture.y + at * picture.height - TITLE_OVER / 2, picture.y + picture.height - TITLE_OVER) };
   const faces = clip.parts[part]?.faces ?? [];
   const below = Math.max(...faces.map((face) => face.y + face.height)) + FACE_GAP;
-  if (touchesFace(zone, faces, FACE_GAP) && below + TITLE_OVER <= picture.y + picture.height) zone.y = below;
+  // Under the face; where the picture ends too soon for that, as low in the picture as it goes.
+  if (touchesFace(zone, faces, FACE_GAP)) zone.y = Math.min(below, picture.y + picture.height - TITLE_OVER);
   return zone;
 }
 
@@ -458,9 +459,14 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
     const canvas = canvasOf(clip);
     const size = (typeof effect.params?.size === 'number' ? effect.params.size : 0.24) * canvas.width;
     const at = Array.isArray(effect.params?.at) ? (effect.params.at as number[]) : null;
-    // By default it sits just over the captions.
-    const cx = at ? at[0]! * canvas.width : canvas.width / 2;
-    const cy = at ? at[1]! * canvas.height : Math.max(size * 0.6, zone.y - size * 0.62);
+    // By default it sits just over the captions. Where the captions are in the free space by the faces that is level with a face, so it goes on the chest
+    // of the biggest face instead: under it, inside the picture.
+    const faces = where === 'beside' && !at ? (clip.parts[part]?.faces ?? []) : [];
+    const face = faces.length ? faces.reduce((best, one) => (one.width * one.height > best.width * best.height ? one : best)) : null;
+    const picture = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement?.picture;
+    const floor = picture ? picture.y + picture.height : canvas.height;
+    const cx = at ? at[0]! * canvas.width : face ? face.x + face.width / 2 : canvas.width / 2;
+    const cy = at ? at[1]! * canvas.height : face ? Math.min(face.y + face.height + FACE_GAP + size * 0.55, floor - size * 0.5) : Math.max(size * 0.6, zone.y - size * 0.62);
     return [
       {
         shown: { kind: 'sticker' as const, start, end, text: name, words: [], zone, part },
