@@ -526,7 +526,7 @@ struct ExportArgs {
     #[arg(long, default_value = "final")]
     mode: String,
     /// For a final export: `with` (the clip's song mixed under the voice, ready to post) or `clean` (the voice alone, to add the song in Instagram). Either way the
-    /// song to add is in a text file next to each video; a clean video's name ends in " (clean)".
+    /// song to add is in a text file in each clip's folder; a clean video's name ends in " (clean)".
     #[arg(long, default_value = "with")]
     music: String,
     /// The size of the videos: 720, 1080 (the usual one) or 2160 (4K). A video offers only the sizes its picture can fill (`clipkit fetch` and
