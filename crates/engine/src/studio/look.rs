@@ -60,6 +60,8 @@ pub struct Look {
     /// Where the picture is (`picture` and `picture_missing` in the JSON).
     #[serde(flatten)]
     pub found: PictureFound,
+    /// The video's frames a second, to the nearest whole: the window draws a move at a cut in whole frames, as the export does.
+    pub fps: u32,
     /// Every layout the list can use for this kind of video, planned for this clip, by layout name.
     pub plans: BTreeMap<String, Planned>,
     /// The layouts that could not be planned for this clip, with the reason in words for the person.
@@ -230,6 +232,7 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
         }
     }
     Look {
+        fps: crate::captions::fps_of(&manifest.info),
         clip,
         found,
         plans,

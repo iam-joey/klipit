@@ -5,7 +5,8 @@ import settings from "../../../../crates/engine/src/export/settings.json";
 import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
-import { BLUR_LAYOUT, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
+import guard from "./studioGuard.json";
+import { BLUR_LAYOUT, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, slideArea, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
 
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -171,13 +172,27 @@ describe("the colour looks of the preview", () => {
 describe("the moves at a cut and the cards the picture fades into", () => {
   const parts = (list: [number, string, number][]) => list.map(([start, layout, x]) => ({ start, layout, crop: { picture: { x, y: 0, width: 600, height: 1080 } } }));
 
-  it("finds a cut where a stretch was cut out, the layout changes, the crop moves far or the zoom changes, and nowhere else", () => {
-    const clip = { kept: [{ start: 10, end: 30 }, { start: 40, end: 50 }], parts: parts([[0, "speaker_focus", 100], [14, "speaker_focus", 130], [18, "speaker_focus", 700], [22, "full_frame_on_blur", 700]]), zooms: [{ at: 25, zoom: 1.12 }] };
-    // 14 s is the same person a little moved: no cut. The crop jumps at 18, the layout changes at 22, the zoom at 25, and 20 s into the clip a stretch was cut out.
-    expect(cutTimes(clip)).toEqual([8, 12, 15, 20]);
-    // A cut right at the start or the end, or right after another, stays hard.
-    expect(cutTimes({ kept: [{ start: 0, end: 0.2 }, { start: 5, end: 9 }, { start: 20, end: 20.2 }, { start: 30, end: 34 }, { start: 50, end: 50.1 }], parts: parts([[0, "speaker_focus", 100]]), zooms: [] })).toEqual([4.2]);
-    expect(cutTimes({ kept: [{ start: 0, end: 30 }], parts: parts([[0, "speaker_focus", 100]]), zooms: [] })).toEqual([]);
+  it("finds the cuts where the engine finds them: a stretch cut out, another layout, a crop that moved far, and no zoom punch", () => {
+    // What `export::cuts::frames_of` says for a few clips (written by the engine into the guard file): the window's list is within a frame of it.
+    const engine = (guard as unknown as { cuts: { name: string; kept: PreviewClip["kept"]; parts: PreviewClip["parts"]; seconds: number[] }[] }).cuts;
+    expect(engine.length).toBeGreaterThanOrEqual(4);
+    expect(engine.some((one) => one.seconds.length >= 2)).toBe(true);
+    for (const one of engine) {
+      const found = cutTimes(one);
+      expect(found.length, one.name).toBe(one.seconds.length);
+      found.forEach((at, index) => expect(Math.abs(at - one.seconds[index]!), one.name).toBeLessThanOrEqual(1 / 25));
+    }
+    // A zoom toward the face at a part's start is no cut either.
+    expect(cutTimes({ kept: [{ start: 0, end: 30 }], parts: parts([[0, "speaker_focus", 100], [12, "speaker_focus", 110]]) })).toEqual([]);
+  });
+
+  it("slides inside the picture's window when every part has the same one, and over the whole frame when they differ", () => {
+    const window = { x: 0, y: 576, width: 1080, height: 608 };
+    const settings = { band_on_black: { placement: { picture: window } }, speaker_focus: { placement: { picture: { x: 0, y: 0, width: 1080, height: 1920 } } } };
+    const clip = (layouts: string[]) => ({ parts: layouts.map((layout, index) => ({ start: index * 5, layout })), layout_settings: settings });
+    expect(slideArea(clip(["band_on_black", "band_on_black"]))).toEqual(window);
+    expect(slideArea(clip(["band_on_black", "speaker_focus"]))).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+    expect(slideArea(clip(["band_on_black", "nowhere"]), 1350)).toEqual({ x: 0, y: 0, width: 1080, height: 1350 });
   });
 
   it("draws the dissolve as three blended frames, the slide as two moving ones that slow, and the dip as one black frame, as the export does", () => {
@@ -190,6 +205,9 @@ describe("the moves at a cut and the cards the picture fades into", () => {
     expect(at("slide", 1)?.left).toBeCloseTo(0.037, 4);
     expect(at("slide", 2)).toBeNull();
     expect([at("dip", 0)?.black, at("dip", 1)]).toEqual([true, null]);
+    // At 25 frames a second the dissolve is two blended frames, and at 60 the dip is two black ones: whole frames of the video, as the export draws them.
+    expect([0, 1, 2].map((frame) => cutMoveAt("dissolve", [8], 8 + frame / 25, 25)?.old)).toEqual([1 - 1 / 3, 1 - 2 / 3, undefined]);
+    expect([0, 1, 2].map((frame) => cutMoveAt("dip", [8], 8 + frame / 60, 60)?.black)).toEqual([true, true, undefined]);
     // The second cut is drawn too, and a moment between two cuts is not.
     expect(cutMoveAt("dissolve", [8, 12], 12.03)?.cut).toBe(12);
     expect(cutMoveAt("dissolve", [8, 12], 10)).toBeNull();

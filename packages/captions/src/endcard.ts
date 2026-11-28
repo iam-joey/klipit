@@ -6,9 +6,8 @@ import type { Canvas2D } from './canvas.ts';
 import { canvasOf, type ClipFile } from './clipfile.ts';
 import type { Style } from './styles.ts';
 
-/** The size of the handle, and how much of the frame's width it may take. */
-const SIZE = 132;
-const WIDEST = 0.84;
+/** The handle as it always was: the caption style's title letters (`font: null`) at this size, at most this share of the frame's width, with a strong glow. */
+const HANDLE = { font: null, size: 132, width: 0.84, glow: { blur: 14, words: 'all' } } as const;
 /**
  * The `mark` look, as the reels end on their page's own mark (viapreneurs, DSkmPnOk6mG): heavy upright letters that fill six tenths of the frame's width, at
  * most this tall, with only a breath of glow.
@@ -29,12 +28,12 @@ export function drawEndCard(ctx: Canvas2D, clip: ClipFile, style: Style): void {
   const text = endCardText(clip);
   if (!card || !text) return;
   const colour = card.colour ?? '#ffffff';
-  const mark = card.look === 'mark';
-  const paragraphs = text.split('\n').map((line) => [{ text: line, font: mark ? MARK.font : style.title.font, size: mark ? MARK.size : SIZE, colour, glows: true } satisfies block.Run]);
-  const look: block.Look = { outline: null, shadow: null, box: null, glow: mark ? MARK.glow : { blur: 14, words: 'all' }, lineGap: 8 };
+  const letters = card.look === 'mark' ? MARK : HANDLE;
+  const paragraphs = text.split('\n').map((line) => [{ text: line, font: letters.font ?? style.title.font, size: letters.size, colour, glows: true } satisfies block.Run]);
+  const look: block.Look = { outline: null, shadow: null, box: null, glow: letters.glow, lineGap: 8 };
   const laid = block.layout(ctx, paragraphs, look, null);
   const ink = block.inkSize(laid);
-  // A mark is as wide as its share of the frame, unless that would make it taller than its size; the handle is its own size, made smaller when it is too wide.
-  const scale = Math.min(1, (canvas.width * (mark ? MARK.width : WIDEST)) / ink.width);
+  // The text is its own size, made smaller when it is wider than its share of the frame.
+  const scale = Math.min(1, (canvas.width * letters.width) / ink.width);
   block.draw(ctx, laid, look, canvas.width / 2, canvas.height / 2, scale, () => 1);
 }

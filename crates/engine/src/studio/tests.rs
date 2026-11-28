@@ -585,7 +585,7 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     for ending in ["glow", "fadecard"] {
         let mut choice = choice_with("ending", ending);
         choice.handle = None;
-        assert!(choice.check("podcast").is_err_and(|error| error.to_string().contains("handle")), "{ending}");
+        assert_eq!(Problem::of(&choice.check("podcast").unwrap_err()).message, "This card needs your handle.", "{ending}");
         choice.handle = Some("@samrivera".into());
         choice.set("music", "none");
         let mut clip = made();
@@ -1456,6 +1456,36 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
     ]
 }
 
+/// Where the engine says the cuts of a few clips are (`export::cuts::frames_of`, the places a dissolve, a slide or a dip is drawn), for the window's own list
+/// (`cutTimes`) to be held to: three kept stretches; one stretch whose crop moves a little, then far, whose layout changes and which is zoomed; cuts too near
+/// the ends and each other; and the first again at 29.97 frames a second.
+fn guard_cuts() -> Vec<serde_json::Value> {
+    use crate::clips::{Rect, Span, Zoom};
+    let part = |start: f64, layout: &str, x: u32| {
+        let mut part = made().parts[0].clone();
+        (part.start, part.layout) = (start, layout.into());
+        part.crop.insert("picture".into(), Rect { x, y: 0, width: 600, height: 1080 });
+        part
+    };
+    let spans = |list: &[(f64, f64)]| list.iter().map(|(start, end)| Span { start: *start, end: *end }).collect::<Vec<_>>();
+    let one = [part(0.0, "speaker_focus", 100)];
+    let moving = [part(0.0, "speaker_focus", 100), part(8.0, "speaker_focus", 130), part(15.0, "speaker_focus", 700), part(22.0, "full_frame_on_blur", 700)];
+    let clips = [
+        ("three kept stretches", spans(&[(10.0, 20.0), (25.0, 40.0), (50.0, 60.0)]), &one[..], vec![], (25, 1)),
+        ("a crop that moves, another layout and a zoom punch", spans(&[(0.0, 40.0)]), &moving[..], vec![Zoom { at: 30.0, zoom: 1.12 }, Zoom { at: 33.0, zoom: 1.0 }], (25, 1)),
+        ("cuts too near the ends and each other", spans(&[(0.0, 0.2), (5.0, 9.0), (20.0, 20.2), (30.0, 34.0), (50.0, 50.1)]), &one[..], vec![], (25, 1)),
+        ("three kept stretches at 29.97", spans(&[(10.0, 20.0), (25.0, 40.0), (50.0, 60.0)]), &one[..], vec![], (30000, 1001)),
+    ];
+    clips
+        .into_iter()
+        .map(|(name, kept, parts, zooms, fps)| {
+            let mut clip = made();
+            (clip.kept, clip.parts, clip.zooms) = (kept, parts.to_vec(), zooms);
+            json!({"name": name, "kept": clip.kept, "parts": clip.parts, "zooms": clip.zooms, "seconds": crate::export::cuts::seconds_of(&clip, fps)})
+        })
+        .collect()
+}
+
 /// A stand-in for the person's logo, at the same place on every machine: its name is swapped for this one in what is written.
 const GUARD_LOGO: &str = "/logos/logo.png";
 
@@ -1480,7 +1510,7 @@ fn what_the_engine_writes_into_a_clip_for_a_choice_is_the_file_the_previews_own_
             "captions_on_picture": clip.recipe.as_ref().is_some_and(|recipe| recipe.captions_on_picture()),
         }));
     }
-    let written = serde_json::to_string_pretty(&json!({ "clip": base, "cases": cases })).unwrap().replace(&real_logo.display().to_string(), GUARD_LOGO) + "\n";
+    let written = serde_json::to_string_pretty(&json!({ "clip": base, "cases": cases, "cuts": guard_cuts() })).unwrap().replace(&real_logo.display().to_string(), GUARD_LOGO) + "\n";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(GUARD);
     if std::env::var_os("UPDATE_FIXTURES").is_some() {
         std::fs::write(&path, &written).unwrap();

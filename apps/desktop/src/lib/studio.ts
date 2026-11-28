@@ -5,7 +5,7 @@
 import { heightOf, type ClipFile, type Recipe as CaptionsRecipe, type RecipeCaptions, type RecipeTemplate, type RecipeTitle, type Shape } from "@captions/clipfile.ts";
 import { leakStarts } from "@captions/leak.ts";
 import { timeline } from "@captions/timeline.ts";
-import { cutTimes } from "./studioFrame";
+import { cutMoveOf, cutTimes } from "./studioFrame";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
@@ -453,8 +453,12 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || (recipe.template.kind === "post" && recipe.template.dark === mapping.template.dark)));
     if (mapping.emph) checks.push(recipe?.emph === mapping.emph);
     if (mapping.cuts) checks.push(recipe?.cuts === mapping.cuts);
-    // The cards are told apart by how long they are and how they fade.
-    if (mapping.end_card) checks.push(recipe?.ending?.card?.seconds === mapping.end_card.seconds && (recipe.ending.card.fade_out ?? 0) === (mapping.end_card.fade_out ?? 0) && (recipe.ending.fade_out ?? 0) === (mapping.end_card.picture_fade ?? 0));
+    // A card is told from the others by the look of its text and by whether it fades away and the picture fades before it, never by its numbers: a clip made
+    // before a card's lengths were tuned, or by a preset with a card of another length, still reads as the card it is. (Two of a kind: the nearest length, below.)
+    if (mapping.end_card) {
+      const [has, wanted] = [recipe?.ending?.card, mapping.end_card];
+      checks.push(!!has && (has.look ?? null) === (wanted.text_look ?? null) && !!has.fade_out === !!wanted.fade_out && !!recipe?.ending?.fade_out === !!wanted.picture_fade);
+    }
     if (mapping.follow) checks.push(recipe?.ending?.follow !== undefined);
     if (mapping.watermark) checks.push(recipe?.ending?.logo !== undefined);
     if (mapping.music?.rise) checks.push(!!(file.music as { rise?: unknown } | undefined)?.rise);
@@ -466,8 +470,9 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
   for (const group of groupsOf(catalog)) {
     const options = optionsFor(group).filter((option) => option.status === "ready");
     const matching = options.filter((option) => shows(mappingOf(option) ?? {}) === true);
-    // Two matches: the one that says more (a blurred layout over a plain one).
-    const best = matching.sort((a, b) => Object.keys(mappingOf(b) ?? {}).length - Object.keys(mappingOf(a) ?? {}).length)[0];
+    // Two matches: the one that says more (a blurred layout over a plain one); of two cards of a kind, the one whose length is nearest the clip's.
+    const cardGap = (option: StyleOption) => Math.abs((mappingOf(option)?.end_card?.seconds ?? 0) - (recipe?.ending?.card?.seconds ?? 0));
+    const best = matching.sort((a, b) => Object.keys(mappingOf(b) ?? {}).length - Object.keys(mappingOf(a) ?? {}).length || cardGap(a) - cardGap(b))[0];
     const plain = options.find((option) => Object.keys(mappingOf(option) ?? {}).length === 0);
     const found = best ?? plain;
     if (found) choice[group.id as StyleGroupId] = found.id;
@@ -506,7 +511,7 @@ export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | 
   if (group === "cuts") {
     if (!clip.parts) return 0;
     // A dissolve, a slide and a dip are at the clip's own cuts; the flare has places of its own (and one at the start of a clip with no cut).
-    const first = clip.recipe?.cuts && clip.recipe.cuts !== "leak" ? cutTimes({ kept: clip.kept, parts: clip.parts, zooms: clip.zooms ?? [] })[0] : leakStarts(clip as unknown as ClipFile, timeline(clip.kept))[0];
+    const first = cutMoveOf(clip) ? cutTimes({ kept: clip.kept, parts: clip.parts })[0] : leakStarts(clip as unknown as ClipFile, timeline(clip.kept))[0];
     return Math.max(0, (first ?? 0) - 0.6);
   }
   // An ending is seen from a little before it starts: the follow badge is on for its own last seconds (and slides up first).

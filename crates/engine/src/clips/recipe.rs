@@ -5,7 +5,7 @@
 //!   in the zone the clip's layout planned; `position`, `side` and `offset` of older clips are read and ignored);
 //! * `title`: the caption style's own title, none, or a bar for the whole clip with one word in colour and perhaps an emoji;
 //! * `opening`: how the picture comes in (the vertical open, a scale-up, a fade up from black);
-//! * `ending`: a fade to black, an end card (a handle or a logo on black, 1 to 2.4 s), a "Follow for more" badge over the last seconds of the
+//! * `ending`: a fade to black, an end card (a handle or a logo on black, up to 6 s, which may fade in and away again), a "Follow for more" badge over the last seconds of the
 //!   picture and the person's own logo as a small watermark for the whole clip (the badge and the watermark are drawn with the captions);
 //! * `emph`: what happens at the clip's big moments (a zoom punch or a shake);
 //! * `cuts`: what the picture does at a cut (a light leak, a quick dissolve, a quick slide, a dip to black).
@@ -463,7 +463,7 @@ pub struct EndCard {
     pub fade_in: f64,
     /// Its content fades away again over this long at the end of the card (with `fade_in`, one slow breath in and out); 0, as when not given, for content
     /// that stays to the last frame.
-    #[serde(default, skip_serializing_if = "is_none_at_all")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub fade_out: f64,
     /// How the text is written: the caption style's title letters with a strong glow when not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -478,7 +478,8 @@ pub enum CardLook {
     Mark,
 }
 
-fn is_none_at_all(value: &f64) -> bool {
+/// Whether a number of seconds is none at all: such a fade is left out of the file.
+pub(crate) fn is_zero(value: &f64) -> bool {
     *value == 0.0
 }
 

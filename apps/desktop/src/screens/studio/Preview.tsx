@@ -1,7 +1,7 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { StudioLook } from "../../bridge/types";
 import { clipSeconds, toClip, toSource, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
-import { FRAME, LOOKS, fadeUp, vignetteOf, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, type CutMove, type FramePlan } from "../../lib/studioFrame";
+import { FRAME, LOOKS, fadeUp, vignetteOf, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove, type FramePlan } from "../../lib/studioFrame";
 import { Button } from "../../ui";
 import type { Scene } from "@captions/scene.ts";
 import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
@@ -85,6 +85,7 @@ interface Latest {
   /** The move the style draws on the picture at the clip's cuts (a dissolve, a slide, a dip), and where the cuts are (seconds into the clip). */
   cutMove: CutMove | null;
   cuts: number[];
+  fps: number;
   sourceStart: number;
   hasVideo: boolean;
   frameHeight: number;
@@ -158,7 +159,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   // Where the player is, kept out of React state: it changes every frame. `dirty`: the picture must be drawn again whether or not the video has a new frame;
   // `frames` and `painted`: the video frames put up so far, and the count the picture was last drawn at.
   const live = useRef({ playing: true, t: 0, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, heldFor: null as number | null });
-  const given: Latest = { clip, scene, seconds, cardSeconds, card, cutMove, cuts, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news" };
+  const given: Latest = { clip, scene, seconds, cardSeconds, card, cutMove, cuts, fps: look.fps ?? 30, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news" };
   const latest = useRef(given);
   latest.current = given;
   live.current.playing = playing;
@@ -226,7 +227,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       element.style[property] = value;
     };
     const draw = (nowMs: number): boolean => {
-      const { clip: now, scene: current, seconds: length, cardSeconds: tail, card: ending, cutMove: cutKind, cuts: cutList, sourceStart: start, hasVideo, frameHeight: high, behind: back, blurPieces: blurred, badges: slides, ticker } = latest.current;
+      const { clip: now, scene: current, seconds: length, cardSeconds: tail, card: ending, cutMove: cutKind, cuts: cutList, fps, sourceStart: start, hasVideo, frameHeight: high, behind: back, blurPieces: blurred, badges: slides, ticker } = latest.current;
       const element = video.current;
       const kept = now.kept;
 
@@ -289,7 +290,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         return true;
       }
       // A move at a cut: the dip is black over the captions too.
-      const cutting = cutKind ? cutMoveAt(cutKind, cutList, t) : null;
+      const cutting = cutKind ? cutMoveAt(cutKind, cutList, t, fps) : null;
       put("over", over, "opacity", cutting?.black ? "0" : "1");
 
       const plan = framePlan(now, source);
@@ -302,7 +303,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         player.dirty = false;
         player.painted = player.frames;
         drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? element : null, plan, now, blurred, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
-        if (cutKind) drawCutMove(ctx, canvas, cutting, player, cutList.find((cut) => cut > t), t, plan.area ? { x: plan.area.x * scale, y: plan.area.y * scale, width: plan.area.width * scale, height: plan.area.height * scale } : null);
+        if (cutKind) drawCutMove(ctx, canvas, cutting, player, cutList.find((cut) => cut > t), t, scaled(slideArea(now, high), scale));
         const name = lookOf(now);
         put("filter", canvas, "filter", name ? `url(#studio-look-${name})` : "");
         put("vignette", vignette.current, "backgroundImage", (name && VIGNETTES[name]) || "none");
@@ -530,6 +531,8 @@ const pictures = new Map<string, HTMLImageElement>();
 /** Called when a background picture has loaded, so that the preview draws it. */
 let onPictureLoaded: () => void = () => {};
 
+const scaled = (area: { x: number; y: number; width: number; height: number }, by: number) => ({ x: area.x * by, y: area.y * by, width: area.width * by, height: area.height * by });
+
 /** How long before a cut the picture starts being kept for the move over it, in seconds. */
 const HOLD_BEFORE = 0.5;
 
@@ -538,7 +541,7 @@ const HOLD_BEFORE = 0.5;
  * before it, shows through the new one (the dissolve) or stays while the new one slides up over it inside `area` (the slide); the dip is black. Between
  * cuts the picture is kept for the next one. A cut that was jumped to (the slider, a pause) has no picture kept and is drawn hard.
  */
-function drawCutMove(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, move: ReturnType<typeof cutMoveAt>, player: { heldFor: number | null }, next: number | undefined, t: number, area: { x: number; y: number; width: number; height: number } | null) {
+function drawCutMove(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, move: ReturnType<typeof cutMoveAt>, player: { heldFor: number | null }, next: number | undefined, t: number, area: { x: number; y: number; width: number; height: number }) {
   const held = shrunk(canvas.width, canvas.height, 2);
   if (!move) {
     if (next !== undefined && next - t < HOLD_BEFORE) {
@@ -558,12 +561,11 @@ function drawCutMove(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, m
   } else if (player.heldFor === move.cut && move.left > 0) {
     const fresh = shrunk(canvas.width, canvas.height, 3);
     fresh.getContext("2d")!.drawImage(canvas, 0, 0);
-    const inside = area ?? { x: 0, y: 0, width: canvas.width, height: canvas.height };
     ctx.drawImage(held, 0, 0);
     ctx.beginPath();
-    ctx.rect(inside.x, inside.y, inside.width, inside.height);
+    ctx.rect(area.x, area.y, area.width, area.height);
     ctx.clip();
-    ctx.drawImage(fresh, 0, Math.round(move.left * inside.height));
+    ctx.drawImage(fresh, 0, Math.round(move.left * area.height));
   }
   ctx.restore();
 }

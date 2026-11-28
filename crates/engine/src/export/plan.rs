@@ -1036,12 +1036,8 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     };
     let cut_move = cut_move.filter(|_| stage != Stage::Base);
     let cut_graph = cut_move.and_then(|kind| cuts::picture(kind, &cut_frames, cut_frame, "cut", joined_into));
-    let dip = cut_move.and_then(|kind| cuts::over_all(kind, &cut_frames, cut_frame)).map(|dip| format!(",{dip}")).unwrap_or_default();
-    let (joined_into, dip_here) = match (&cut_graph, captions.is_some()) {
-        (Some(_), _) => ("cut", ""),
-        (None, false) => (joined_into, dip.as_str()),
-        (None, true) => (joined_into, ""),
-    };
+    let dip = cut_move.and_then(|kind| cuts::over_all(kind, &cut_frames, cut_frame));
+    let joined_into = if cut_graph.is_some() { "cut" } else { joined_into };
     let join = if count == 1 {
         String::new()
     } else {
@@ -1058,7 +1054,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         format!("{joined}{join}{stand_ins}")
     };
     graph.push(format!(
-        "{source}fps={},format=yuv420p{effects_chain}{dip_here}[{}]",
+        "{source}fps={},format=yuv420p{effects_chain}[{}]",
         picture.fps_text(),
         if stage == Stage::Base {
             "vout"
@@ -1093,7 +1089,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             "base"
         };
         graph.push(format!(
-            "[{under}][cap]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p{dip}[{finished}]"
+            "[{under}][cap]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[{finished}]"
         ));
         listing = Some(caption_listing(folder, list)?);
     }
@@ -1108,6 +1104,14 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let card_image = card_image.filter(|_| window.is_none());
     if let Some(tail) = &tail {
         graph.extend(reveal::finish(tail, canvas, "comp", "vout", card_image.as_ref().map(|_| card_input), matrix(&picture.colour)));
+    }
+
+    // The dip is black over everything the clip shows (the captions, the progress bar, an opening): it is the last filter of the picture.
+    if let Some(dip) = dip {
+        let last_line = graph.iter_mut().rfind(|line| line.ends_with("[vout]")).expect("the graph ends in the output");
+        last_line.truncate(last_line.len() - "[vout]".len());
+        last_line.push_str("[dipped]");
+        graph.push(format!("[dipped]{dip}[vout]"));
     }
 
     let mut args = job_header();
@@ -1667,7 +1671,7 @@ mod tests {
         let (slide, _) = graph_with("slide", Stage::Whole);
         assert!(slide.contains("[cutb]tpad=start=2:start_mode=clone[cutz]") && slide.contains("shortest=1"), "{slide}");
         let (dip, _) = graph_with("dip", Stage::Whole);
-        assert!(dip.ends_with("fps=25/1,format=yuv420p,drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='between(t,0.50000,0.54000)+between(t,2.26000,2.30000)'[vout]"), "{dip}");
+        assert!(dip.ends_with("fps=25/1,format=yuv420p[dipped];[dipped]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='between(t,0.50000,0.54000)+between(t,2.26000,2.30000)'[vout]"), "{dip}");
         // The light leak is drawn with the captions, and the picture alone (the base of a draft's piece) has no move on it: both are the graph of a clip with hard cuts.
         let hard = graph_with("leak", Stage::Whole).0;
         assert_eq!(hard, graph_of(&plain));
@@ -1679,12 +1683,17 @@ mod tests {
         let folder = crate::process::scratch("plan-dip");
         std::fs::write(folder.join("0000.png"), b"x").unwrap();
         let list = CaptionList { frames: vec![CaptionFrame { start: 0.0, end: 3.0, file: "0000.png".into() }], ..Default::default() };
-        let clip = with_recipe(json!({"name": "x", "cuts": "dip"}));
+        // With captions, a progress bar and an opening the dip is still one filter, the last: black over all of them.
+        let mut clip = with_recipe(json!({"name": "x", "cuts": "dip", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}));
+        clip.effects.push(crate::clips::Effect::new(crate::clips::EffectKind::ProgressBar, 9.88, 16.12));
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((&folder, &list));
         let over = build(&job, &settings()).unwrap();
-        assert!(graph_of(&over).contains("overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p,drawbox="), "{}", graph_of(&over));
-        // The pieces of a draft that meet at the cut are made as one for a dissolve or a slide, and stay two for a dip.
+        let graph = graph_of(&over);
+        assert!(graph.contains("[bar]") && graph.contains("[cap]overlay=0:0") && graph.contains("[k0]overlay="), "{graph}");
+        assert_eq!(graph.matches("drawbox=x=0:y=0:w=iw:h=ih:color=black").count(), 1, "{graph}");
+        assert!(graph.rsplit(';').next().unwrap().starts_with("[dipped]drawbox=") && graph.ends_with("[vout]") && graph.matches("[vout]").count() == 1, "{graph}");
+        // The pieces of a draft that meet at a cut are cut a little after it for a dissolve or a slide, and where they were for a dip.
         let spans = frame_spans(&clip, &picture);
         assert_eq!(held_cuts(&clip, &spans, 25.0), (vec![], 0));
         assert_eq!(held_cuts(&with_recipe(json!({"name": "x", "cuts": "dissolve"})), &spans, 25.0), (vec![13, 57], 3));

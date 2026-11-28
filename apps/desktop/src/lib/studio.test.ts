@@ -238,7 +238,7 @@ describe("the clip the preview draws", () => {
 
   it("plays a dissolve, a slide or a dip from a moment before the clip's first cut, and tells the three cards with a handle apart", () => {
     // Two kept stretches: the cut is 20 s into the clip.
-    const cut = { kept: [{ start: 10, end: 30 }, { start: 40, end: 60 }], parts: [{ start: 0, layout: "speaker_focus" }], zooms: [], effects: [] };
+    const cut = { kept: [{ start: 10, end: 30 }, { start: 40, end: 60 }], parts: [{ start: 0, layout: "speaker_focus" }], effects: [] };
     for (const cuts of ["dissolve", "slide", "dip"] as const) expect(moveStart("cuts", { ...cut, recipe: { name: "x", cuts } })).toBeCloseTo(19.4);
     for (const ending of ["handle", "glow", "fadecard"]) {
       const made = previewClip(look, catalog, choiceWith({ ending, handle: "@samrivera" }), openings).clip;
@@ -247,6 +247,13 @@ describe("the clip the preview draws", () => {
     const glow = previewClip(look, catalog, choiceWith({ ending: "glow", handle: "@samrivera" }), openings).clip.recipe!.ending!;
     expect(glow).toEqual({ fade_out: 0.166, card: { seconds: 2.55, fade_in: 0.47, fade_out: 0.5, look: "mark", text: "@samrivera" } });
     for (const cuts of ["dissolve", "slide", "dip"]) expect(choiceOfClip(catalog, previewClip(look, catalog, choiceWith({ cuts }), openings).clip, openings).cuts).toBe(cuts);
+    // A card is known by its kind, not its numbers: the short black card of the "dark, one word" preset (0.4 s, nothing on it) is still the handle card, as it
+    // always read, and a glow card whose lengths were tuned since the clip was made is still the glow card, not the fade to the card.
+    const withCard = (ending: unknown) => ({ ...look.clip, recipe: { name: "dark_one_word", ending } }) as typeof look.clip;
+    expect(choiceOfClip(catalog, withCard({ card: { seconds: 0.4, fade_in: 0 } }), openings).ending).toBe("handle");
+    expect(choiceOfClip(catalog, withCard({ fade_out: 0.3, card: { seconds: 2.6, fade_in: 0.5, fade_out: 0.6, look: "mark", text: "@me" } }), openings).ending).toBe("glow");
+    expect(choiceOfClip(catalog, withCard({ fade_out: 0.3, card: { seconds: 2.45, fade_in: 0.2, fade_out: 0.1, look: "mark", text: "@me" } }), openings).ending).toBe("fadecard");
+    expect(choiceOfClip(catalog, withCard({}), openings).ending).toBe("stop");
   });
 });
 

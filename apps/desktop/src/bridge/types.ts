@@ -824,6 +824,8 @@ export interface StudioLook {
   /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
   picture: StudioPicture | null;
   picture_missing: string | null;
+  /** The video's frames a second, to the nearest whole (30 when an older engine does not say): a move at a cut is drawn in whole frames. */
+  fps?: number;
   /** By layout name, and `frame:split`, `frame:pip`, `frame:trio` for the frames that show several people (the usual frame where the shot has not). */
   plans: Record<string, StudioPlan>;
   /** Layouts that cannot be planned for this clip, with the reason in plain words. */

@@ -55,19 +55,16 @@ pub struct EndCard {
     pub seconds: f64,
     pub fade_in: f64,
     /// The handle fades away again over this long at the end of the card (`EndCard::fade_out` of the recipe); it stays when not given.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "crate::clips::is_zero")]
     pub fade_out: f64,
     /// The picture fades to black over this long before the card (`recipe.ending.fade_out`); it cuts to the card when not given.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "crate::clips::is_zero")]
     pub picture_fade: f64,
     /// A look of its own for the handle (`clips::CardLook`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_look: Option<crate::clips::CardLook>,
 }
 
-fn is_zero(value: &f64) -> bool {
-    *value == 0.0
-}
 
 /// How a ready option becomes an engine setting: the fields of a style preset (`recipes::Preset`) and the layout, which the studio puts
 /// together from the options chosen. What an option does not say it leaves as it is.

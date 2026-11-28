@@ -7,7 +7,8 @@
 //!   thirds of the way on its first frame, nearly there on the second, home on the third: 100 ms, fast and slowing;
 //! * the dip (novxy.hq, DYUehyePQHf at 4.82 s): one black frame of a thirtieth of a second, over everything.
 //!
-//! A cut is where the picture jumps: a stretch of the video was cut out, the layout changes, the crop moves to someone else, the zoom changes. The moves
+//! A cut is where the source really jumps or the shot changes: a stretch of the video was cut out, the layout changes, the crop moves to someone else. A
+//! zoom toward the face is the same shot a little closer, and is no cut here (the light leak, which has its own list, flares at one). The moves
 //! are on the picture only (the captions are laid over it afterwards), except the dip, which is over the captions too. Nothing here touches the sound or
 //! the length of the clip: the frames are the ones a hard cut shows, drawn differently for a few frames after the cut. A clip with no choice, or with the
 //! light leak, gets no filter from here.
@@ -21,13 +22,13 @@ pub const SLIDE_SECONDS: f64 = 0.1;
 pub const DIP_SECONDS: f64 = 1.0 / 30.0;
 /// A cut this close to either end of the clip, or to the cut before it, is left hard.
 const EDGE_SECONDS: f64 = 0.4;
-/// How far the crop must move across the picture between two parts for it to be a cut (a share of the crop's width), and how much the zoom must change.
+/// How far the crop must move across the picture between two parts for it to be a cut (a share of the crop's width).
 const JUMP: f64 = 0.2;
-const ZOOM_STEP: f64 = 0.05;
 
 /// The steps a move takes at `fps`: the frame after the last step shows the new picture alone (so a move of `n` steps draws `n - 1` frames). 0 for a
-/// move that has no steps (the dip, and the light leak, which is drawn elsewhere).
-fn steps(kind: Cuts, fps: f64) -> i64 {
+/// move that has no steps (the dip, and the light leak, which is drawn elsewhere). It is also how many frames before a cut, and after it, the move needs in
+/// the same job: a piece of a draft that starts or ends nearer a cut than this cannot draw it.
+pub fn reach(kind: Cuts, fps: f64) -> i64 {
     let seconds = match kind {
         Cuts::Dissolve => DISSOLVE_SECONDS,
         Cuts::Slide => SLIDE_SECONDS,
@@ -39,14 +40,6 @@ fn steps(kind: Cuts, fps: f64) -> i64 {
 /// How many frames a dip is black for at `fps`.
 fn dip_frames(fps: f64) -> i64 {
     ((DIP_SECONDS * fps).round() as i64).max(1)
-}
-
-/// How many frames before a cut, and after it, a move needs in the same job: a piece of a draft that starts or ends nearer a cut than this cannot draw it.
-pub fn reach(kind: Cuts, fps: f64) -> i64 {
-    match kind {
-        Cuts::Dissolve | Cuts::Slide => steps(kind, fps),
-        Cuts::Dip | Cuts::Leak => 0,
-    }
 }
 
 /// The cuts of the clip, in order: for each, the number of the first frame after it, counting the frames of the finished clip from 0.
@@ -67,9 +60,8 @@ pub fn frames_of(clip: &ClipFile, all: &[Stretch], fps: f64) -> Vec<i64> {
             }
             _ => false,
         };
-        let zoomed = (after.zoom - before.zoom).abs() >= ZOOM_STEP;
         let far = found.last().is_none_or(|last| at - last >= edge);
-        if (jumped || moved || zoomed) && at >= edge && at <= total - edge && far {
+        if (jumped || moved) && at >= edge && at <= total - edge && far {
             found.push(at);
         }
     }
@@ -108,9 +100,9 @@ pub struct Frame {
 /// The graph lines that draw the dissolve or the slide on `[input]` as `[output]`, before the captions go over it; `None` when there is nothing to draw
 /// (a hard cut, a move drawn elsewhere, no cut in these frames). The lines in between are named `cut` and a letter.
 pub fn picture(kind: Cuts, cuts: &[i64], frame: Frame, input: &str, output: &str) -> Option<Vec<String>> {
-    let steps = steps(kind, frame.fps);
+    let steps = reach(kind, frame.fps);
     let cuts = inside(kind, cuts, frame.from, frame.frames, frame.fps);
-    if cuts.is_empty() || steps < 2 {
+    if cuts.is_empty() {
         return None;
     }
     let drawn = steps - 1;
@@ -131,7 +123,7 @@ pub fn picture(kind: Cuts, cuts: &[i64], frame: Frame, input: &str, output: &str
             let left: String = cuts.iter().map(|at| format!("{}*pow(1-(t*{:.5}-{at}+1)/{steps},3)", on(*at, drawn - 1, frame.fps), frame.fps)).collect::<Vec<_>>().join("+");
             let down = format!("overlay=x=0:y='2*round({h}*({left})/2)':eval=frame:shortest=1:format=yuv420");
             let mut graph = vec![
-                format!("[{input}]split={}{}", if whole { 2 } else { 3 }, if whole { format!("[cuta][cutb]") } else { format!("[cuta][cutb][cutc]") }),
+                format!("[{input}]split={}[cuta][cutb]{}", if whole { 2 } else { 3 }, if whole { "" } else { "[cutc]" }),
                 format!("[cutb]tpad=start={drawn}:start_mode=clone[cutz]"),
             ];
             if whole {
@@ -140,7 +132,8 @@ pub fn picture(kind: Cuts, cuts: &[i64], frame: Frame, input: &str, output: &str
                 graph.push(format!("[cutz]crop={w}:{h}:{x}:{y}[cuto]"));
                 graph.push(format!("[cutc]crop={w}:{h}:{x}:{y}[cutn]"));
                 graph.push(format!("[cuto][cutn]{down}[cutp]"));
-                graph.push(format!("[cuta][cutp]overlay=x={x}:y={y}:format=yuv420,format=yuv420p[{output}]"));
+                // The window is laid back on the frame only while it slides: every other frame passes as it is.
+                graph.push(format!("[cuta][cutp]overlay=x={x}:y={y}:enable='{}':format=yuv420,format=yuv420p[{output}]", during(&cuts, drawn - 1, frame.fps)));
             }
             Some(graph)
         }
@@ -157,15 +150,27 @@ pub fn over_all(kind: Cuts, cuts: &[i64], frame: Frame) -> Option<String> {
     (!cuts.is_empty()).then(|| format!("drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='{}'", during(&cuts, dip_frames(frame.fps) - 1, frame.fps)))
 }
 
-/// How far the slide has left to go on the frame `after` the cut (0 for its first frame), as a share of the height: what the filter says, for the tests and
-/// for the studio's window to be checked against.
+/// How far the slide has left to go on the frame `after` the cut (0 for its first frame), as a share of the height: the filter's expression worked out in
+/// Rust, for the tests here to hold the filter to. The window's copy (`cutMoveAt` in `apps/desktop/src/lib/studioFrame.ts`) has the same numbers in a test
+/// of its own; where the cuts are is what the guard file ties the window to (`cutTimes` against `frames_of`).
 #[cfg(test)]
 pub fn slide_left(after: i64, fps: f64) -> f64 {
-    let steps = steps(Cuts::Slide, fps);
+    let steps = reach(Cuts::Slide, fps);
     if after < 0 || after >= steps - 1 {
         return 0.0;
     }
     (1.0 - (after + 1) as f64 / steps as f64).powi(3)
+}
+
+/// Where the cuts of `clip` are, in seconds of the finished clip, for a picture of `fps` (a fraction) that starts with the video: `frames_of` on the clip's own
+/// stretches, for the file the studio's window is checked against.
+#[cfg(test)]
+pub(crate) fn seconds_of(clip: &ClipFile, fps: (u32, u32)) -> Vec<f64> {
+    use super::source::{frame_spans, Colour, Picture};
+    let picture = Picture { file: "p.mp4".into(), source_start: 0.0, width: clip.video.width, height: clip.video.height, fps, first_frame_at: 0.0, colour: Colour::standard() };
+    let rate = picture.fps_value();
+    let all = super::plan::stretches(clip, &frame_spans(clip, &picture), rate);
+    frames_of(clip, &all, rate).into_iter().map(|frame| frame as f64 / rate).collect()
 }
 
 #[cfg(test)]
@@ -193,7 +198,7 @@ mod tests {
     const FRAME: Frame = Frame { fps: 30.0, size: (720, 1280), area: (0, 0, 720, 1280), from: 0, frames: 900 };
 
     #[test]
-    fn a_cut_is_a_stretch_cut_out_another_layout_a_crop_that_moved_far_or_a_zoom_and_nothing_else() {
+    fn a_cut_is_a_stretch_cut_out_another_layout_or_a_crop_that_moved_far_and_a_zoom_punch_is_none() {
         let clip = clip_with(vec![part(0.0, "speaker_focus", 100), part(4.0, "speaker_focus", 130), part(8.0, "speaker_focus", 700), part(12.0, "full_frame_on_blur", 700)]);
         let all = [
             stretch(0, 120, 0, 1.0),
@@ -203,12 +208,12 @@ mod tests {
             stretch(240, 120, 2, 1.0),
             // Another layout.
             stretch(360, 90, 3, 1.0),
-            // A zoom.
+            // A zoom toward the face: the same shot, no cut.
             stretch(450, 90, 3, 1.12),
             // A stretch of the video cut out.
             stretch(900, 120, 3, 1.12),
         ];
-        assert_eq!(frames_of(&clip, &all, 30.0), [240, 360, 450, 540]);
+        assert_eq!(frames_of(&clip, &all, 30.0), [240, 360, 540]);
         // A cut right at the start or the end, or right after another, stays hard.
         let close = [stretch(0, 6, 0, 1.0), stretch(100, 100, 0, 1.0), stretch(300, 8, 0, 1.0), stretch(400, 100, 0, 1.0), stretch(600, 5, 0, 1.0)];
         assert_eq!(frames_of(&clip, &close, 30.0), [106]);
@@ -225,7 +230,7 @@ mod tests {
         assert!(!graph.contains("crop="), "the whole frame slides when the picture fills it: {graph}");
         // A picture in a window slides inside its window.
         let window = picture(Cuts::Slide, &[240], Frame { area: (0, 300, 720, 600), ..FRAME }, "in", "out").unwrap().join(";");
-        assert!(window.contains("crop=720:600:0:300") && window.contains("overlay=x=0:y=300:"), "{window}");
+        assert!(window.contains("crop=720:600:0:300") && window.contains("overlay=x=0:y=300:enable='between(t,7.98333,8.05000)':"), "{window}");
         // About two thirds of the way on the first frame and nearly there on the second, as the reel has it.
         assert!((slide_left(0, 30.0) - 0.296).abs() < 0.001 && (slide_left(1, 30.0) - 0.037).abs() < 0.001 && slide_left(2, 30.0) == 0.0);
         // Hard cuts, the light leak and the dip draw nothing on the picture; the dip is one black frame over everything, two at 60 frames a second.

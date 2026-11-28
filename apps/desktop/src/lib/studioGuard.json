@@ -2170,5 +2170,195 @@
       }
     ],
     "zooms": []
-  }
+  },
+  "cuts": [
+    {
+      "kept": [
+        {
+          "end": 20.0,
+          "start": 10.0
+        },
+        {
+          "end": 40.0,
+          "start": 25.0
+        },
+        {
+          "end": 60.0,
+          "start": 50.0
+        }
+      ],
+      "name": "three kept stretches",
+      "parts": [
+        {
+          "crop": {
+            "picture": {
+              "height": 1080,
+              "width": 600,
+              "x": 100,
+              "y": 0
+            }
+          },
+          "layout": "speaker_focus",
+          "start": 0.0
+        }
+      ],
+      "seconds": [
+        10.0,
+        25.0
+      ],
+      "zooms": []
+    },
+    {
+      "kept": [
+        {
+          "end": 40.0,
+          "start": 0.0
+        }
+      ],
+      "name": "a crop that moves, another layout and a zoom punch",
+      "parts": [
+        {
+          "crop": {
+            "picture": {
+              "height": 1080,
+              "width": 600,
+              "x": 100,
+              "y": 0
+            }
+          },
+          "layout": "speaker_focus",
+          "start": 0.0
+        },
+        {
+          "crop": {
+            "picture": {
+              "height": 1080,
+              "width": 600,
+              "x": 130,
+              "y": 0
+            }
+          },
+          "layout": "speaker_focus",
+          "start": 8.0
+        },
+        {
+          "crop": {
+            "picture": {
+              "height": 1080,
+              "width": 600,
+              "x": 700,
+              "y": 0
+            }
+          },
+          "layout": "speaker_focus",
+          "start": 15.0
+        },
+        {
+          "crop": {
+            "picture": {
+              "height": 1080,
+              "width": 600,
+              "x": 700,
+              "y": 0
+            }
+          },
+          "layout": "full_frame_on_blur",
+          "start": 22.0
+        }
+      ],
+      "seconds": [
+        15.0,
+        22.0
+      ],
+      "zooms": [
+        {
+          "at": 30.0,
+          "zoom": 1.12
+        },
+        {
+          "at": 33.0,
+          "zoom": 1.0
+        }
+      ]
+    },
+    {
+      "kept": [
+        {
+          "end": 0.2,
+          "start": 0.0
+        },
+        {
+          "end": 9.0,
+          "start": 5.0
+        },
+        {
+          "end": 20.2,
+          "start": 20.0
+        },
+        {
+          "end": 34.0,
+          "start": 30.0
+        },
+        {
+          "end": 50.1,
+          "start": 50.0
+        }
+      ],
+      "name": "cuts too near the ends and each other",
+      "parts": [
+        {
+          "crop": {
+            "picture": {
+              "height": 1080,
+              "width": 600,
+              "x": 100,
+              "y": 0
+            }
+          },
+          "layout": "speaker_focus",
+          "start": 0.0
+        }
+      ],
+      "seconds": [
+        4.2
+      ],
+      "zooms": []
+    },
+    {
+      "kept": [
+        {
+          "end": 20.0,
+          "start": 10.0
+        },
+        {
+          "end": 40.0,
+          "start": 25.0
+        },
+        {
+          "end": 60.0,
+          "start": 50.0
+        }
+      ],
+      "name": "three kept stretches at 29.97",
+      "parts": [
+        {
+          "crop": {
+            "picture": {
+              "height": 1080,
+              "width": 600,
+              "x": 100,
+              "y": 0
+            }
+          },
+          "layout": "speaker_focus",
+          "start": 0.0
+        }
+      ],
+      "seconds": [
+        10.01,
+        24.991633333333333
+      ],
+      "zooms": []
+    }
+  ]
 }
