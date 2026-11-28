@@ -4,7 +4,7 @@ use std::path::Path;
 use super::*;
 use crate::clips::tests::made;
 use serde_json::json;
-use crate::clips::{Background as Behind, CaptionAnim, CaptionPlace, ClipFile, Cuts, EffectKind, EffectSource, Emph, FollowBadge, Framing, Music, Pad, Rise, Shape, Template, Title};
+use crate::clips::{Background as Behind, CaptionAnim, CaptionPlace, ClipFile, Cuts, EffectKind, EffectSource, Emph, FollowBadge, Framing, Music, Pad, Rise, Shape, Template, Title, TitleLook};
 use crate::problem::{Code, Problem};
 use crate::process::scratch;
 use crate::recipes::{self, Customise, OpeningChoice};
@@ -544,8 +544,7 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
             text: None,
             emoji: None,
             highlight: None,
-            plain: false,
-            upper: false
+            look: None
         })
     ));
     // Colour and moves.
@@ -630,10 +629,10 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     }
     assert_eq!(built("capPos", "low").preset.captions.place, Some(CaptionPlace::Low));
     assert_eq!(built("capPos", "chest").preset.captions.place, Some(CaptionPlace::Chest));
-    let bar = |plain, upper, emoji: Option<&str>| Some(Title::Bar { text: None, emoji: emoji.map(String::from), highlight: None, plain, upper });
-    assert_eq!(built("headline", "plain").preset.title, bar(true, false, None));
-    assert_eq!(built("headline", "plainemoji").preset.title, bar(true, false, Some("skull")));
-    assert_eq!(built("headline", "plaincaps").preset.title, bar(true, true, Some("skull")));
+    let bar = |look, emoji: Option<&str>| Some(Title::Bar { text: None, emoji: emoji.map(String::from), highlight: None, look: Some(look) });
+    assert_eq!(built("headline", "plain").preset.title, bar(TitleLook::Plain, None));
+    assert_eq!(built("headline", "plainemoji").preset.title, bar(TitleLook::Plain, Some("skull")));
+    assert_eq!(built("headline", "plaincaps").preset.title, bar(TitleLook::PlainCaps, Some("skull")));
     assert_eq!(built("look", "teal").preset.look.as_deref(), Some("teal"));
     let mut own = choice_with("bg", "color");
     own.bg_colour = Some("#1f3a5f".into());
@@ -1450,7 +1449,10 @@ fn a_window_frame_is_for_the_tall_size_and_brings_it_along() {
 #[test]
 fn a_clip_file_written_before_the_plain_headline_reads_as_the_styles_own_bar() {
     let old: Title = serde_json::from_value(serde_json::json!({"mode": "bar", "emoji": "skull"})).unwrap();
-    assert_eq!(old, Title::Bar { text: None, emoji: Some("skull".into()), highlight: None, plain: false, upper: false });
+    assert_eq!(old, Title::Bar { text: None, emoji: Some("skull".into()), highlight: None, look: None });
     // And a bar that is not plain is written as it always was.
     assert_eq!(serde_json::to_value(&old).unwrap(), serde_json::json!({"mode": "bar", "emoji": "skull"}));
+    // A look is one name.
+    let plain = Title::Bar { text: None, emoji: None, highlight: None, look: Some(TitleLook::PlainCaps) };
+    assert_eq!(serde_json::to_value(&plain).unwrap(), serde_json::json!({"mode": "bar", "look": "plain_caps"}));
 }

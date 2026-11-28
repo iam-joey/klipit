@@ -1,7 +1,7 @@
 // The part of a clip file (crates/engine/src/clips) that captions are drawn from.
 // All times in the file are seconds of the source video.
 
-import type { Animation, Place } from './animations.ts';
+import type { Animation, Place, TitleLookName } from './animations.ts';
 import { Problem } from './problem.ts';
 
 export interface Rect {
@@ -79,7 +79,7 @@ export type RecipeTemplate =
   | { kind: 'comment'; text: string };
 
 /** The title of the clip: left as the caption style has it, off, that with a smaller second line (`text`) under it, or a bar on screen for the whole clip. */
-export type RecipeTitle = { mode: 'off' } | { mode: 'sub'; text: string } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[]; /** A small plain white line with the coloured word in red (in capitals with `upper`), in place of the style's own title look. */ plain?: boolean; upper?: boolean };
+export type RecipeTitle = { mode: 'off' } | { mode: 'sub'; text: string } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[]; /** A look of its own for the bar (`TITLE_LOOKS`), in place of the caption style's title look. */ look?: TitleLookName };
 
 export interface EndCard {
   seconds: number;

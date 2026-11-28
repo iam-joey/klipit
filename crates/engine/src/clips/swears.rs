@@ -174,7 +174,7 @@ impl Censor {
                 *keyword = starred;
             }
         }
-        for line in &mut view.hook.lines {
+        for line in view.hook.texts_mut() {
             if let Some(starred) = star(&self.stems, line) {
                 *line = starred;
             }
@@ -316,6 +316,7 @@ mod tests {
         // A title with a swear in it is starred too, and a caption a person wrote.
         let mut written = clip.clone();
         written.hook.lines = vec!["What the fuck".into()];
+        written.hook.short = Some("Fuck that".into());
         written.words[4].fix = Some(Fix::Text {
             text: "Fucking".into(),
         });
@@ -324,6 +325,7 @@ mod tests {
             (view.hook.lines[0].as_str(), shown(&view, 4).as_deref()),
             ("What the f***", Some("F***ing"))
         );
+        assert_eq!(view.hook.short.as_deref(), Some("F*** that"), "the short title is starred as the lines are");
     }
 
     #[test]

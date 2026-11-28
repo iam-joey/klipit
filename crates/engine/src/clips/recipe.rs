@@ -340,6 +340,17 @@ pub fn one_line_within(text: &str, most: usize) -> bool {
     text.chars().count() <= most && !text.chars().any(char::is_control)
 }
 
+/// A look a title bar has whatever the caption style is (`packages/captions/src/animations.ts`, `TITLE_LOOKS`, has what each is). A new one is a name here and
+/// a row there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleLook {
+    /// A small white line with the coloured word in red.
+    Plain,
+    /// The same in capitals, a little smaller.
+    PlainCaps,
+}
+
 /// What the clip's title is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
@@ -357,12 +368,9 @@ pub enum Title {
         /// Which words are in colour, counted from 0: the hook's own when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         highlight: Option<Vec<usize>>,
-        /// A small plain white line with the coloured word in red, in place of the caption style's own title look (its box and its font).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        plain: bool,
-        /// The plain line in capitals.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        upper: bool,
+        /// A look of its own for the bar, in place of the caption style's title look (its box and its font); the style's when not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<TitleLook>,
     },
 }
 

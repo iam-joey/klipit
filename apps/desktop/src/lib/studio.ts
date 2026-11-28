@@ -20,8 +20,8 @@ export interface Mapping {
   caption_style?: string;
   caption_anim?: string;
   caption_place?: string;
-  /** `plain`: a bar drawn as a small white line (in capitals with `upper`), with the emoji named after it. */
-  title?: { mode: string; text?: string; plain?: boolean; upper?: boolean; emoji?: string };
+  /** `look`: a look of its own for the bar (the plain white line, `TITLE_LOOKS`), with the emoji named after it. */
+  title?: { mode: string; text?: string; look?: string; emoji?: string };
   look?: string;
   opening?: string;
   effect?: { kind: string; from?: number; to?: number; strength?: number; params?: Record<string, unknown> };
@@ -403,10 +403,10 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.caption_anim) checks.push(recipe?.captions?.anim === mapping.caption_anim);
     if (mapping.caption_place) checks.push(recipe?.captions?.place === mapping.caption_place);
     if (mapping.title) {
-      // The plain bars are told from the style's own bar, and from each other by their capitals and emoji.
+      // A bar with a look of its own is told from the style's own bar by the look, and from the others of its look by its emoji.
       const has = recipe?.title as Mapping["title"] | undefined;
-      const plain = !!mapping.title.plain;
-      checks.push(has?.mode === mapping.title.mode && !!has.plain === plain && (!plain || (!!has.upper === !!mapping.title.upper && (has.emoji ?? null) === (mapping.title.emoji ?? null))));
+      const look = mapping.title.look;
+      checks.push(has?.mode === mapping.title.mode && has.look === look && (!look || (has.emoji ?? null) === (mapping.title.emoji ?? null)));
     }
     if (mapping.look) checks.push(looks.has(mapping.look));
     if (mapping.opening) checks.push(same(canonicalOpening(recipe?.opening), canonicalOpening(openings[mapping.opening])));

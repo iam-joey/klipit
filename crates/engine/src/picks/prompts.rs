@@ -67,7 +67,6 @@ fn clip_schema(settled: &Settled) -> Value {
         "category",
         "scores",
         "title",
-        "short_title",
         "reason",
         "hook_type",
         "share_reason",
@@ -89,7 +88,8 @@ fn clip_schema(settled: &Settled) -> Value {
                 "properties": {"hook": score, "moment": score, "stands_alone": score, "energy": score, "share": score}
             },
             "title": {"type": "string", "minLength": 1, "maxLength": 90},
-            "short_title": {"type": "string", "minLength": 1, "maxLength": 40},
+            // Not required, and loose: a reply without one, or with one too long, is still a reply (the check drops what cannot be a short line).
+            "short_title": {"type": "string", "maxLength": 2 * super::checks::SHORT_TITLE_LETTERS},
             "reason": {"type": "string", "minLength": 1, "maxLength": 300},
             "hook_type": {"enum": hooks},
             "share_reason": {"type": "string", "minLength": 1, "maxLength": 160},
@@ -540,6 +540,23 @@ mod tests {
                 .unwrap_err()
                 .contains("too many")
         );
+        // A short title is not asked for by force: a reply without one, with an empty one or with one too long for the line is still a reply (the check
+        // drops what cannot be a short line), and only one made to be enormous is refused.
+        let short = |value: Option<&str>| {
+            let mut one = clip.clone();
+            match value {
+                Some(text) => one["short_title"] = json!(text),
+                None => drop(one.as_object_mut().unwrap().remove("short_title")),
+            }
+            crate::model::schema::check(&schema, &json!({"clips": [one]}))
+        };
+        let limit = super::super::checks::SHORT_TITLE_LETTERS;
+        assert_eq!((short(None), short(Some("")), short(Some(&"x".repeat(limit + 1)))), (Ok(()), Ok(()), Ok(())));
+        assert!(short(Some(&"x".repeat(2 * limit + 1))).is_err());
+        for kind in ["podcast", "gaming"] {
+            let prompt = include_str!("prompts/podcast.md").to_string() + include_str!("prompts/gaming.md");
+            assert!(prompt.matches(&format!("at most {limit} characters")).count() == 2, "{kind}: the prompts say the limit the check keeps to");
+        }
         let mut long_title = clip.clone();
         long_title["title"] = json!("x".repeat(91));
         assert!(

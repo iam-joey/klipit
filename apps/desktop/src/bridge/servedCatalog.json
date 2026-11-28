@@ -602,7 +602,7 @@
               "maps_to": {
                 "title": {
                   "mode": "bar",
-                  "plain": true
+                  "look": "plain"
                 }
               }
             },
@@ -617,7 +617,7 @@
                 "title": {
                   "mode": "bar",
                   "emoji": "skull",
-                  "plain": true
+                  "look": "plain"
                 }
               }
             },
@@ -632,8 +632,7 @@
                 "title": {
                   "mode": "bar",
                   "emoji": "skull",
-                  "plain": true,
-                  "upper": true
+                  "look": "plain_caps"
                 }
               }
             },

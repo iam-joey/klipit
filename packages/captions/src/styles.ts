@@ -89,6 +89,8 @@ export interface TitleStyle extends Text {
   start: number;
   until: number;
   sub?: SubLine;
+  /** Another size for the title in a part of the clip with that layout (the seam title of a gaming clip, `facecam_above_gameplay`). */
+  sizeIn?: Record<string, number>;
 }
 
 export interface Style {
@@ -141,6 +143,10 @@ const colours: Rule = (value, path, source) => {
   if (!isObject(value)) return fail(path, 'a list of colours by name', source);
   for (const [key, one] of Object.entries(value)) colour(one, `${path}.${key}`, source);
 };
+const sizes: Rule = (value, path, source) => {
+  if (!isObject(value)) return fail(path, 'a list of sizes by layout', source);
+  for (const [key, one] of Object.entries(value)) num(1)(one, `${path}.${key}`, source);
+};
 /** `optional` are settings a file may leave out (older files do), so that adding one does not break the styles people made. */
 const shape = (fields: Record<string, Rule>, optional: Record<string, Rule> = {}): Rule => (value, path, source) => {
   if (!isObject(value)) return fail(path, 'an object', source);
@@ -181,7 +187,7 @@ const rules = shape({
     },
     { mode: oneOf('phrase', 'word'), highlight: shape({ colour, ink: colour, box: orNull(shape({ padX: num(0), padY: num(0), radius: num(0) })) }), slant: num(-30, 30), tail: shape({ words: num(1), size: num(1), colour: orNull(colour) }) },
   ),
-  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }), slant: num(-30, 30) }),
+  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }), slant: num(-30, 30), sizeIn: sizes }),
 });
 
 /** A style from parsed JSON, checked. `source` names the file, for the message. */

@@ -852,7 +852,7 @@ mod tests {
         assert!(cut.ending.card.is_some_and(|card| !card.has_content() && card.fade_in == 0.0));
         // A title of one's own needs a title bar to go in (dark_one_word has none), and a handle a card.
         let bar = recipe("title_bar_podcast", &Customise { title: Some("Hello".into()), emoji: Some("fire".into()), ..Customise::default() }).unwrap();
-        assert_eq!(bar.title, Some(Title::Bar { text: Some("Hello".into()), emoji: Some("fire".into()), highlight: None, plain: false, upper: false }));
+        assert_eq!(bar.title, Some(Title::Bar { text: Some("Hello".into()), emoji: Some("fire".into()), highlight: None, look: None }));
         assert!(recipe("dark_one_word", &Customise { title: Some("Hello".into()), ..Customise::default() }).is_err());
         // Podcast Punch carries the hook as a title bar now, so a title of one's own goes in it.
         assert!(recipe("podcast_punch", &Customise { title: Some("Hello".into()), ..Customise::default() }).is_ok());

@@ -112,10 +112,23 @@ pub fn fps_of(info: &VideoInfo) -> u32 {
     info.fps.round().max(1.0) as u32
 }
 
+/// The built-in caption styles whose look has changed since clips were first drawn in them, by each name a clip file may say, and how many times: the fingerprint
+/// holds a style's name and not what is in its file, so without this a clip already drawn would keep its old pictures. Raise the number (or add the style) when a
+/// built-in style file is changed. `bold`: its title went from 86 to 62.
+const STYLE_REVISIONS: [(&str, u32); 3] = [("bold", 1), ("bold_keyword", 1), ("gaming_bold", 1)];
+
+fn style_revision(style: &str) -> Option<u32> {
+    STYLE_REVISIONS.iter().find(|(name, _)| *name == style).map(|(_, revision)| *revision)
+}
+
 /// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
 /// are planned after it and change the clip file, which must not make the captions be drawn again.
 fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Look) -> String {
     let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
+    // A built-in style whose look was changed draws new pictures; the clips of every other style are drawn from what they always were.
+    if let Some(revision) = style_revision(style.unwrap_or(&clip.captions.style)) {
+        whole["style_revision"] = json!(revision);
+    }
     // Emphasis and stickers are drawn with the captions; a clip without them is drawn from what it always was.
     let drawn = clip.caption_effects();
     if !drawn.is_empty() {
@@ -420,7 +433,7 @@ fn in_roman_letters(mut view: ClipFile) -> ClipFile {
             *text = roman(text);
         }
     }
-    for text in view.captions.keywords.iter_mut().chain(&mut view.hook.lines) {
+    for text in view.captions.keywords.iter_mut().chain(view.hook.texts_mut()) {
         *text = roman(text);
     }
     view
@@ -632,12 +645,14 @@ pub(crate) mod tests {
         clip.words[1].fix = Some(Fix::Text { text: "बहुत".into() });
         clip.captions.keywords = vec!["पैसा".into(), "money".into()];
         clip.hook.lines = vec!["पैसा कमाना easy है".into()];
+        clip.hook.short = Some("पैसा easy है".into());
         clips::save(&file, &clip).unwrap();
         let view = clips::load(&write_view(&home, &folder, CAPTIONS_FOLDER, &file, &clips::load(&file).unwrap()).unwrap()).unwrap();
         assert_eq!(view.words[0].text, "nahi,");
         assert_eq!(clips::caption(&view.words[1]), Some("bahut"));
         assert_eq!(view.captions.keywords, ["paisa", "money"]);
         assert_eq!(view.hook.lines, ["paisa kamaana easy hai"]);
+        assert_eq!(view.hook.short.as_deref(), Some("paisa easy hai"), "the short title is drawn too");
         assert_eq!(view.words[2].text, clip.words[2].text, "words with no Devanagari are as they were");
         assert_eq!(clips::load(&file).unwrap().words[0].text, "नहीं,", "the clip file is left alone");
     }
@@ -699,6 +714,34 @@ pub(crate) mod tests {
 
     /// The fingerprints of clips that use none of the options added since are what they were before them, so that updating the app does not draw the
     /// captions of every clip again. (Numbers made with the code before the light leak.)
+    /// A built-in style whose file was changed (the title of `bold` is smaller) draws its clips again, by any name a clip file says it, and no other clip.
+    #[test]
+    fn a_clip_in_a_style_whose_look_was_changed_is_drawn_again_and_the_others_are_not() {
+        let with_style = |name: &str| {
+            let mut clip = made();
+            clip.captions.style = name.into();
+            clip
+        };
+        let print = |clip: &ClipFile, style: Option<&str>| {
+            let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": Some(25), "v": 2});
+            if let Some(effects) = Some(clip.caption_effects()).filter(|drawn| !drawn.is_empty()) {
+                whole["effects"] = json!(effects);
+            }
+            format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
+        };
+        // What the fingerprint was before styles had revisions: still that of every style that has none.
+        for name in ["speaker_colour", "plain", "glow_slant"] {
+            assert_eq!(drawn_from(&with_style(name), None, Some(25), &USUAL), print(&with_style(name), None), "{name}");
+        }
+        for name in ["bold", "bold_keyword", "gaming_bold"] {
+            assert_ne!(drawn_from(&with_style(name), None, Some(25), &USUAL), print(&with_style(name), None), "{name}");
+        }
+        // A style the export is told to draw every clip in counts the same way.
+        assert_ne!(drawn_from(&with_style("plain"), Some("bold"), Some(25), &USUAL), print(&with_style("plain"), Some("bold")));
+        assert_eq!(drawn_from(&with_style("bold"), Some("plain"), Some(25), &USUAL), print(&with_style("bold"), Some("plain")));
+        assert_eq!((style_revision("bold"), style_revision("serif")), (Some(1), None));
+    }
+
     #[test]
     fn a_clip_that_uses_no_new_option_has_the_fingerprint_it_always_had() {
         let plain = made();

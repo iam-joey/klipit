@@ -64,11 +64,8 @@ export const HIGHLIGHT: Highlight = { colour: '#ffe23d', ink: '#0e0e12', box: nu
 /** How a caption style lights the spoken word: its own highlight, else the usual one in its keyword's colour. */
 export const litWord = (style: { highlight?: Highlight; keyword: { colour: string } | null }): Highlight => style.highlight ?? { ...HIGHLIGHT, colour: style.keyword?.colour ?? HIGHLIGHT.colour };
 
-/**
- * The plain headline (`recipe.title.plain`): a small white line with one word in red, in place of the caption style's own title look. In capitals it is a little
- * smaller, as the reels have it.
- */
-export const PLAIN_TITLE: TitleStyle = {
+/** A small white line with one word in red: the plain headline. */
+const PLAIN_TITLE: TitleStyle = {
   font: 'Nunito Sans ExtraBold',
   size: 64,
   case: 'none',
@@ -84,7 +81,30 @@ export const PLAIN_TITLE: TitleStyle = {
   anchor: 1,
   pop: null,
 };
-export const PLAIN_TITLE_UPPER: TitleStyle = { ...PLAIN_TITLE, case: 'upper', size: 42 };
+
+/** A look a title bar has whatever the caption style is (`recipe.title.look`), in place of the style's own title look. */
+export interface TitleLook {
+  style: TitleStyle;
+  /** The most lines it has: a longer title is made smaller. */
+  lines: number;
+  /** It shows the clip's short title (`hook.short`) when the clip has one, on one line. */
+  short: boolean;
+}
+
+/** The looks by name (`clips::TitleLook` in the engine has the same names). In capitals the plain line is a little smaller, as the reels have it. */
+export const TITLE_LOOKS = {
+  plain: { style: PLAIN_TITLE, lines: 2, short: true },
+  plain_caps: { style: { ...PLAIN_TITLE, case: 'upper', size: 42 }, lines: 2, short: true },
+} satisfies Record<string, TitleLook>;
+export type TitleLookName = keyof typeof TITLE_LOOKS;
+
+/** The title look by name; a name that is not one is a plain problem. */
+export function titleLook(name: string): TitleLook {
+  if (!Object.hasOwn(TITLE_LOOKS, name)) {
+    throw new Problem('bad_input', `"${name}" is not a look for the title.`, { fix: `Use one of: ${Object.keys(TITLE_LOOKS).join(', ')}.` });
+  }
+  return TITLE_LOOKS[name as TitleLookName];
+}
 
 /** The second line of a headline, unless the style says how. */
 export const SUB_LINE: SubLine = { size: 0.68, colour: null };

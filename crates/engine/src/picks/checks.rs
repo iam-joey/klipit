@@ -1171,7 +1171,7 @@ pub fn lean(drafts: &mut [Draft], seconds: &[f32], sentences: &[Sentence], rules
 }
 
 /// The most letters and words a short title may have: it is one small line above the picture.
-const SHORT_TITLE_LETTERS: usize = 40;
+pub const SHORT_TITLE_LETTERS: usize = 40;
 const SHORT_TITLE_WORDS: usize = 6;
 
 /// The short title as it is kept: trimmed, and dropped (empty) when it is not one short line of words, so that the headline falls back to the full title.

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createScene, type ClipFile, type Place, type RecipeCaptions, type RecipeTitle } from '../src/index.ts';
-import { PLAIN_TITLE, PLAIN_TITLE_UPPER } from '../src/animations.ts';
+import { TITLE_LOOKS } from '../src/animations.ts';
 import { canvas, changed, fixture, inkBox, styles } from './helpers.ts';
 
 const withRecipe = (clip: ClipFile, recipe: { captions?: RecipeCaptions; title?: RecipeTitle }, style?: string): ClipFile =>
@@ -63,7 +63,7 @@ test('the slanted glow look puts the last words of a group on a bigger line of t
 test('the plain headline is a small white line with one red word, whatever the caption style, and the usual bar is as it was', () => {
   const clip = windowed();
   const usual = createScene(withRecipe(clip, { title: { mode: 'bar' } }, 'bold'), styles);
-  const plain = createScene(withRecipe(clip, { title: { mode: 'bar', plain: true } }, 'bold'), styles);
+  const plain = createScene(withRecipe(clip, { title: { mode: 'bar', look: 'plain' } }, 'bold'), styles);
   const titles = (scene: ReturnType<typeof createScene>) => scene.shown.filter((one) => one.kind === 'title');
   // Both are on screen for the whole clip (a piece for each part of it), in the room above the window.
   for (const scene of [usual, plain]) assert.deepEqual([titles(scene)[0]!.start, titles(scene).at(-1)!.end, titles(scene)[0]!.zone.y], [0, scene.duration, 60]);
@@ -84,12 +84,15 @@ test('the plain headline is a small white line with one red word, whatever the c
   const [box, line] = [colours(usual), colours(plain)];
   assert.ok(box.yellow > 5000, `the yellow box of Bold Caps: ${JSON.stringify(box)}`);
   assert.ok(line.yellow === 0 && line.white > 1000 && line.red > 100, `white with a red word: ${JSON.stringify(line)}`);
-  assert.ok(PLAIN_TITLE_UPPER.case === 'upper' && PLAIN_TITLE_UPPER.size < PLAIN_TITLE.size);
+  const { plain: small, plain_caps: caps } = TITLE_LOOKS;
+  assert.ok(caps.style.case === 'upper' && caps.style.size < small.style.size && small.lines === 2 && small.short);
+  // A look that is not one is a plain problem that names the ones there are.
+  assert.throws(() => createScene(withRecipe(clip, { title: { mode: 'bar', look: 'fancy' as 'plain' } }, 'bold'), styles), (error: unknown) => error instanceof Error && /not a look for the title/.test(error.message) && /plain, plain_caps/.test((error as { fix?: string }).fix ?? ''));
 });
 
 test('the plain headline is the short title of the clip on one line, and the full title on at most two lines when the clip has none', () => {
   const lines = (clip: ClipFile) => {
-    const scene = createScene(withRecipe(clip, { title: { mode: 'bar', plain: true } }, 'bold'), styles);
+    const scene = createScene(withRecipe(clip, { title: { mode: 'bar', look: 'plain' } }, 'bold'), styles);
     const { ctx } = canvas();
     scene.draw(ctx, 1);
     const { data } = ctx.getImageData(0, 60, 1080, 201);
@@ -115,4 +118,22 @@ test('the plain headline is the short title of the clip on one line, and the ful
   // The style's own bar keeps the full title, whatever the clip's short one is.
   const usual = createScene(withRecipe(changed(long, (copy) => void (copy.hook.short = 'AI ne kutta bachaya')), { title: { mode: 'bar' } }, 'bold'), styles);
   assert.equal(usual.shown.find((one) => one.kind === 'title')!.words.length, 15);
+});
+
+test('the yellow box title is 62 on a podcast clip and keeps 86 on the seam of a gaming clip', () => {
+  const { title } = styles.get('bold');
+  assert.deepEqual([title.size, title.sizeIn], [62, { facecam_above_gameplay: 86 }]);
+  // The height of the box of a one-line title, drawn: it follows the size of the part's layout.
+  const boxHeight = (name: string) => {
+    const clip = changed(fixture(name), (copy) => {
+      copy.hook = { lines: ['One line'], highlight: [] };
+      copy.captions.style = 'bold';
+    });
+    const { ctx } = canvas();
+    createScene(withRecipe(clip, { title: { mode: 'bar' }, captions: { off: true } }), styles).draw(ctx, 1);
+    const box = inkBox(ctx, 250)!;
+    return box.y1 - box.y0;
+  };
+  const [podcast, gaming] = [boxHeight('podcast'), boxHeight('gaming')];
+  assert.ok(Math.abs(gaming / podcast - 86 / 62) < 0.12, `${podcast} and ${gaming}`);
 });

@@ -7,7 +7,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, Mapping, Status};
-use crate::clips::{is_colour, one_line_within, Background as Behind, Pad, Shape, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+use crate::clips::{is_colour, one_line_within, Background as Behind, Framing, Pad, Shape, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 use crate::layouts::slot;
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
@@ -160,10 +160,14 @@ const SOLO: &str = "solo";
 /// The frames that show several pictures, and the captions' place that goes with them.
 const SEVERAL: [&str; 3] = ["split", "pip", "trio"];
 const BELOW: &str = "below";
-/// The frames that show the speaker in a window in the middle of the tall frame, and the size they are made for.
-const WINDOWS: [&str; 2] = ["tall", "square"];
+/// The size the frames that show the speaker in a window (`Framing::window`) are made for, and the cards.
 const TALL_SIZE: &str = "9:16";
 
+
+/// Whether the frame with that id shows the speaker in a window in the middle of the tall frame.
+fn is_window(frame: &str) -> bool {
+    Framing::from_name(frame).is_some_and(|frame| frame.window().is_some())
+}
 
 /// What a choice becomes in the engine.
 #[derive(Debug, Clone, PartialEq)]
@@ -354,7 +358,7 @@ impl StyleChoice {
             return conflict("size", "The post card and the news card are made for the tall 9:16 frame.", "Pick 9:16 for the size, or no card.");
         }
         // A window sits in the middle of the tall frame with black above and under it: the square and portrait frames have no room for that.
-        if WINDOWS.contains(&self.frame.as_str()) && self.size != TALL_SIZE {
+        if is_window(&self.frame) && self.size != TALL_SIZE {
             return conflict("size", "The tall window and the square window are made for the tall 9:16 frame.", "Pick 9:16 for the size, or another frame.");
         }
         // A card shows the whole picture in its window and a sticker goes over the full-frame picture: each decides the frame, and another frame would be quietly dropped.
@@ -383,7 +387,7 @@ impl StyleChoice {
             if templates.iter().any(|template| matches!(template, Template::News)) {
                 return conflict("ending", "The news card has its banner where the logo goes.", "Pick another ending, or another card.");
             }
-            if (self.size != "9:16" || SEVERAL.contains(&self.frame.as_str())) && self.headline != "off" {
+            if (self.size != TALL_SIZE || SEVERAL.contains(&self.frame.as_str())) && self.headline != "off" {
                 return conflict("ending", "The headline sits where the logo goes on this frame.", "Turn the headline off, or pick 9:16 and another frame, or another ending.");
             }
         }
@@ -398,10 +402,10 @@ impl StyleChoice {
         next.set(group, option);
         let template = (group == "template").then(|| catalog().group(group)).flatten().and_then(|found| found.option(option)).and_then(|found| found.maps_to.as_ref()).and_then(|mapping| mapping.template.as_ref());
         match template {
-            Some(template) if template.is_card() => (next.frame, next.size, next.cap_pos) = (CENTRED.into(), "9:16".into(), BELOW.into()),
+            Some(template) if template.is_card() => (next.frame, next.size, next.cap_pos) = (CENTRED.into(), TALL_SIZE.into(), BELOW.into()),
             Some(_) => next.frame = SOLO.into(),
             None if group == "frame" && SEVERAL.contains(&option) => next.cap_pos = BELOW.into(),
-            None if group == "frame" && WINDOWS.contains(&option) => next.size = TALL_SIZE.into(),
+            None if group == "frame" && is_window(option) => next.size = TALL_SIZE.into(),
             None => {}
         }
         next

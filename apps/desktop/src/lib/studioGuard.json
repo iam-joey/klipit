@@ -1439,8 +1439,8 @@
         "pad": "corners",
         "title": {
           "emoji": "skull",
-          "mode": "bar",
-          "plain": true
+          "look": "plain",
+          "mode": "bar"
         }
       }
     },
@@ -1501,9 +1501,8 @@
         },
         "title": {
           "emoji": "skull",
-          "mode": "bar",
-          "plain": true,
-          "upper": true
+          "look": "plain_caps",
+          "mode": "bar"
         }
       }
     },

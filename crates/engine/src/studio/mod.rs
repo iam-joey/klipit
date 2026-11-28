@@ -132,6 +132,15 @@ impl Styler {
 //    checks that every ready option makes a preset the engine accepts, so a wrong layout or look name fails there.
 // 4. Extend `tests::a_ready_option_is_what_its_existing_setting_makes` with the option's equivalent existing setting.
 //
+// What two kinds of option needed besides the list, when they were added:
+//
+// * A frame (the tall and square windows): a name in `clips::Framing` (and what it is, `Framing::window`), its layout in `layouts::plan::single_layout`,
+//   the zones it plans with (`layouts::settings::Tuning`, read by its layout), a plan of its own for the preview when its layout's name does not say it
+//   (`look.rs`: `planned_by_frame`, `plan_of_key`), and what it does not go with in `choice.rs` (`conflict_in`, `with_pick`). The window's preview and the
+//   export draw it from the plan, with no code of their own.
+// * A place for the captions: a name in `clips::CaptionPlace` and a row in `PLACES` (`packages/captions/src/animations.ts`), with the same name. A caption
+//   look is a file in `packages/captions/styles`, and a title look a name in `clips::TitleLook` and a row in `TITLE_LOOKS` (the same file as `PLACES`).
+//
 // To switch on a kind of video (gaming): set `enabled` to true on its entry in `kinds`, and make the pipeline hand the kind to `check`.
 
 #[cfg(test)]

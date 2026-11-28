@@ -1,6 +1,6 @@
 // A clip's captions and hook title, ready to draw at any moment of the clip.
 
-import { animation, HIGHLIGHT, litWord, place as placeOf, PLACES, PLAIN_TITLE, PLAIN_TITLE_UPPER, POP, SUB_LINE, type Place, type Plan } from './animations.ts';
+import { animation, HIGHLIGHT, litWord, place as placeOf, PLACES, POP, SUB_LINE, titleLook, type Place, type Plan } from './animations.ts';
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
 import { canvasOf, CANVAS, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
@@ -57,8 +57,6 @@ export interface Scene {
   changes(): { start: number; end: number; key: string }[];
 }
 
-/** The most lines the plain headline has: a longer title is made smaller. */
-const PLAIN_TITLE_LINES = 2;
 /** Floating point noise in times that sit on the frame grid. */
 const EPS = 1e-6;
 /** How far captions that keep off faces stay from one, in pixels of the frame. */
@@ -130,18 +128,14 @@ function captionZone(clip: ClipFile, part: number, where: Place): Rect {
   if (titled && y < title.y + title.height && y + height > title.y) {
     y = title.y + title.height + height <= lowest ? title.y + title.height : Math.max(0, title.y - height);
   }
-  const faces = placing.clearOfFaces ? (clip.parts[part]?.faces ?? []) : [];
+  const faces = placing.clearOfFaces || placing.underFaces ? (clip.parts[part]?.faces ?? []) : [];
   if (touchesFace({ ...captions, y, height }, faces, FACE_GAP)) {
     const floor = titled && title.y + title.height <= y + height ? title.y + title.height : 0;
     const above = Math.min(...faces.map((face) => face.y)) - FACE_GAP - height;
     const below = Math.max(...faces.map((face) => face.y + face.height)) + FACE_GAP;
-    if (above >= floor) y = above;
+    // Above the faces when there is room (not for a place that only goes under them), else under them when there is room there.
+    if (!placing.underFaces && above >= floor) y = above;
     else if (below + height <= lowest) y = below;
-  }
-  if (placing.underFaces) {
-    const faces = clip.parts[part]?.faces ?? [];
-    const below = faces.length ? Math.max(...faces.map((face) => face.y + face.height)) + FACE_GAP : 0;
-    if (touchesFace({ ...captions, y, height }, faces, FACE_GAP) && below + height <= lowest) y = below;
   }
   return { ...captions, y, height };
 }
@@ -239,20 +233,24 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
       };
     });
     // A style with a tail puts the last words of the group on a line of their own, bigger: one word of a short group, and never all of a longer one.
-    const tailed = style.tail ? (runs.length <= 2 ? 1 : Math.min(style.tail.words, runs.length - 1)) : 0;
-    for (const run of runs.slice(runs.length - tailed)) {
-      run.size = style.tail!.size;
-      run.colour = style.tail!.colour ?? run.colour;
-    }
-    // A keyword on a line of its own splits the group into lines: its own, and those of the words around it.
     const paragraphs: block.Run[][] = [];
-    if (tailed) paragraphs.push(...[runs.slice(0, runs.length - tailed), runs.slice(runs.length - tailed)].filter((line) => line.length > 0));
-    for (const [index, run] of tailed ? [] : runs.entries()) {
-      const own = style.keyword?.ownLine === true && index === keyword;
-      const last = paragraphs[paragraphs.length - 1];
-      const lastIsOwn = style.keyword?.ownLine === true && index - 1 === keyword;
-      if (last && !own && !lastIsOwn) last.push(run);
-      else paragraphs.push([run]);
+    const tail = style.tail;
+    if (tail) {
+      const split = runs.length - (runs.length <= 2 ? 1 : Math.min(tail.words, runs.length - 1));
+      for (const run of runs.slice(split)) {
+        run.size = tail.size;
+        run.colour = tail.colour ?? run.colour;
+      }
+      paragraphs.push(...[runs.slice(0, split), runs.slice(split)].filter((line) => line.length > 0));
+    } else {
+      // A keyword on a line of its own splits the group into lines: its own, and those of the words around it.
+      for (const [index, run] of runs.entries()) {
+        const own = style.keyword?.ownLine === true && index === keyword;
+        const last = paragraphs[paragraphs.length - 1];
+        const lastIsOwn = style.keyword?.ownLine === true && index - 1 === keyword;
+        if (last && !own && !lastIsOwn) last.push(run);
+        else paragraphs.push([run]);
+      }
     }
     const reveal = group.words.map((word, index) => (index === 0 ? 0 : snap(word.start) - group.start));
     const text = placed(zone, style.anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs, flat));
@@ -293,14 +291,14 @@ function longest(words: string[]): number {
 function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: number, snap: Snap, stickers: Stickers | undefined): Item[] {
   const setting = clip.recipe?.title;
   if (setting?.mode === 'off') return [];
-  // A plain bar is drawn in its own look, whatever the caption style's title is.
-  const style = setting?.mode === 'bar' && setting.plain ? (setting.upper ? PLAIN_TITLE_UPPER : PLAIN_TITLE) : own;
   // A title bar is on screen from the first frame to the last, not for the first seconds; its text is the clip's hook unless it has its own.
   const bar = setting?.mode === 'bar' ? setting : null;
+  // A bar with a look of its own is drawn in it, whatever the caption style's title is.
+  const look = bar?.look ? titleLook(bar.look) : null;
+  const style = look?.style ?? own;
   const second = setting?.mode === 'sub' ? setting.text.split(/\s+/).filter(Boolean) : [];
-  // The plain bar is one short line: the clip's short title when it has one, else its full title on at most two lines.
-  const plain = bar?.plain === true;
-  const short = plain && !bar?.text ? clip.hook.short?.trim() : undefined;
+  // A look that shows the short title is one short line: the clip's short title when it has one, else its full title on the lines the look allows.
+  const short = look?.short && !bar?.text ? clip.hook.short?.trim() : undefined;
   const lines = (bar?.text ? [bar.text] : short ? [short] : clip.hook.lines).map((line) => line.split(/\s+/).filter(Boolean));
   const words = lines.flat();
   if (words.length === 0) return [];
@@ -318,6 +316,8 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
     const to = Math.min(end, bounds.end);
     if (to - from <= EPS) continue;
     const zone = zonesOf(clip, part).title;
+    // The style may have another size for the title in this part's layout.
+    const size = style.sizeIn?.[clip.parts[part]?.layout ?? ''] ?? style.size;
     let counter = 0;
     const paragraphs = lines.map((line) =>
       line.map((word): block.Run => {
@@ -325,7 +325,7 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
         return {
           text: style.case === 'upper' ? word.toUpperCase() : word,
           font: style.font,
-          size: style.size,
+          size,
           colour: (lit && style.highlight) || style.colour,
           glows: style.glow !== null && (style.glow.words === 'all' || lit),
         };
@@ -334,10 +334,10 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
     // The second line is smaller, in its own colour when the style has one for it.
     const line = style.sub ?? SUB_LINE;
     if (second.length) {
-      paragraphs.push(second.map((word): block.Run => ({ text: style.case === 'upper' ? word.toUpperCase() : word, font: style.font, size: Math.round(style.size * line.size), colour: line.colour ?? style.colour, glows: false })));
+      paragraphs.push(second.map((word): block.Run => ({ text: style.case === 'upper' ? word.toUpperCase() : word, font: style.font, size: Math.round(size * line.size), colour: line.colour ?? style.colour, glows: false })));
     }
-    if (art !== undefined) paragraphs[paragraphs.length - 1]!.push({ text: '', font: style.font, size: style.size, colour: style.colour, glows: false, image: art });
-    const text = placed(zone, style.anchor, true, paragraphs, lookOf(style), plain ? PLAIN_TITLE_LINES : undefined);
+    if (art !== undefined) paragraphs[paragraphs.length - 1]!.push({ text: '', font: style.font, size, colour: style.colour, glows: false, image: art });
+    const text = placed(zone, style.anchor, true, paragraphs, lookOf(style), look?.lines);
     const pop = bar ? null : style.pop;
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },

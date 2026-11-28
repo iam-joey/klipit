@@ -114,13 +114,13 @@ describe("what the effects do", () => {
   });
 });
 
-/** Every colour look the catalog can put on a clip (`"look": "warm"` in a mapping), without the "natural" one, which puts none. */
+/** Every colour look the catalog can put on a clip (`"look": "warm"` in a mapping), without the "natural" one, which puts none. A title's `look` is the title's own, not a colour. */
 function catalogLooks(node: unknown, found = new Set<string>()): Set<string> {
   if (Array.isArray(node)) node.forEach((one) => catalogLooks(one, found));
   else if (node && typeof node === "object") {
     for (const [key, value] of Object.entries(node)) {
       if (key === "look" && typeof value === "string" && value !== "natural") found.add(value);
-      else catalogLooks(value, found);
+      else if (key !== "title") catalogLooks(value, found);
     }
   }
   return found;

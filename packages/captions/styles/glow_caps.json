@@ -19,8 +19,7 @@
     "glow": {
       "blur": 10,
       "words": "all",
-      "colour": "#ff9d00",
-      "passes": 2
+      "colour": "#ff9d00"
     },
     "lineGap": 4,
     "words": 3,
