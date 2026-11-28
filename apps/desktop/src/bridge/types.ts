@@ -297,8 +297,8 @@ export type Cleanup = "auto" | "pauses_and_fillers" | "fillers_only" | "nothing"
 export type ClipCount = "auto" | "3" | "5" | "10" | "all";
 /** Which clips to look for in a podcast: short ones (15-25 s, Podcast Punch), long ones (35-60 s, Title-Bar) or both. */
 export type ClipLength = "short" | "long" | "both";
-/** The edit style the new clips get: "mix" gives each the style that goes with its length. */
-export type EditStyle = "mix" | "punch" | "title_bar" | "dark_one_word";
+/** The edit style the new clips get, when one is chosen. Not chosen (null) gives each clip the style that goes with its length, or the person's own saved style. */
+export type EditStyle = "punch" | "title_bar" | "dark_one_word";
 
 /** Everything the Home screen sends with "Find clips". */
 export interface FindOptions {
@@ -310,8 +310,8 @@ export interface FindOptions {
   length: [number, number] | null;
   /** Short clips, long clips or both. Podcasts only; a length range in `length` takes its place. */
   lengths: ClipLength;
-  /** Podcasts only; not used when `layout` or `style` is chosen. */
-  edit_style: EditStyle;
+  /** Podcasts only; not used when `layout` or `style` is chosen. null: not chosen. */
+  edit_style: EditStyle | null;
   /** The part of the video to look at, in seconds. null: from the start / to the end. */
   from: number | null;
   to: number | null;
@@ -332,7 +332,7 @@ export interface FindOptions {
   subtitles?: string | null;
   /**
    * A look from Style Studio for the new clips. Podcasts only; not used when `layout` or `style` is chosen. null or left out: the
-   * person's own saved style (`myStyle()`) when they have one and `edit_style` is "mix", else the edit style.
+   * person's own saved style (`myStyle()`) when they have one and no `edit_style` is chosen, else the edit style.
    */
   studio?: StyleChoice | null;
 }

@@ -7,7 +7,7 @@ import { rememberFind } from "../lib/find";
 import { Results } from "./Results";
 import { SendReport } from "./SendReport";
 
-const options = { input: "https://youtu.be/x", content_type: "podcast" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: "mix" as const, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
+const options = { input: "https://youtu.be/x", content_type: "podcast" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
 
 /** A find that fails the way the scenario says, on the Results screen, with a Setup screen to go to. */
 async function failed(scenario: Scenario) {

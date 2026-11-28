@@ -83,9 +83,11 @@ pub struct FindOptions {
     /// The clips to look for in a podcast: "short", "long" or "both". Ignored when `length` is given.
     #[serde(default = "both")]
     pub lengths: String,
-    /// The edit style of the clips: "mix", "punch", "title_bar" or "dark_one_word". Ignored when a layout or caption style is chosen.
-    #[serde(default = "mix")]
-    pub edit_style: String,
+    /// The edit style of the clips: "punch", "title_bar" or "dark_one_word". `None`: the person did not choose one, and the clips are a mix of them (a
+    /// short clip's and a long clip's own), or have the person's saved style. Ignored when a layout or caption style is chosen. A find saved before this said
+    /// "mix" for none, and is read as none.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "chosen_edit_style")]
+    pub edit_style: Option<String>,
     #[serde(default)]
     pub from: Option<f64>,
     #[serde(default)]
@@ -127,7 +129,7 @@ impl FindOptions {
             return None;
         }
         self.studio.clone().or_else(|| {
-            let untouched = self.edit_style == "mix" && self.content_type == "podcast";
+            let untouched = self.edit_style.is_none() && self.content_type == "podcast";
             untouched.then(|| studio::my_style(home)).flatten()
         })
     }
@@ -149,8 +151,9 @@ fn both() -> String {
     "both".into()
 }
 
-fn mix() -> String {
-    "mix".into()
+/// Reads the edit style asked for, with the "mix" that finds saved before there was an absent value wrote for "not chosen" as none.
+fn chosen_edit_style<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.filter(|style| style != "mix"))
 }
 
 fn full() -> f64 {
@@ -1236,7 +1239,9 @@ impl Runner {
             })?),
         };
         // A style that is not one there is refused now, not after the video is fetched.
-        EditStyle::parse(&options.edit_style)?;
+        if let Some(style) = &options.edit_style {
+            EditStyle::parse(style)?;
+        }
         if let Some(choice) = &options.studio {
             choice.check(&options.content_type)?;
         }
@@ -1514,7 +1519,7 @@ impl Look {
                     .filter(|layout| layout != adjust::AUTO)
             }),
             style: options.style.clone(),
-            edit_style: EditStyle::parse(&options.edit_style).unwrap_or_default(),
+            edit_style: options.edit_style.as_deref().and_then(|style| EditStyle::parse(style).ok()).unwrap_or_default(),
             sounds_on: Some(options.sounds_on),
             sounds_volume: Some(options.sounds_volume),
             swears: Some(options.swears),
@@ -2012,7 +2017,7 @@ mod tests {
             count: "auto".into(),
             length: None,
             lengths: "both".into(),
-            edit_style: "mix".into(),
+            edit_style: None,
             from: None,
             to: None,
             instruction: None,
@@ -2081,7 +2086,7 @@ mod tests {
         // A layout or caption style chosen on the Home screen, an edit style other than the usual, or another kind of video, leaves the saved style out.
         assert_eq!(own(|o| o.layout = Some("speaker_focus".into())).studio_look(&home), None);
         assert_eq!(own(|o| o.style = Some("glow".into())).studio_look(&home), None);
-        assert_eq!(own(|o| o.edit_style = "punch".into()).studio_look(&home), None);
+        assert_eq!(own(|o| o.edit_style = Some("punch".into())).studio_look(&home), None);
         assert_eq!(own(|o| o.content_type = "gaming".into()).studio_look(&home), None);
         // "Automatic" is not a choice of layout.
         assert_eq!(own(|o| o.layout = Some(adjust::AUTO.into())).studio_look(&home), Some(mine));
@@ -2094,6 +2099,15 @@ mod tests {
         assert_eq!(look.layout.as_deref(), Some("speaker_focus"));
         assert!(look.studio.is_some());
         assert_eq!(Look::of(&options).layout, None);
+        // A find saved before there was an absent edit style said "mix" for it: it is read as not chosen, and a style that was chosen is kept.
+        let mut saved = serde_json::to_value(&options).unwrap();
+        assert!(!saved.as_object().unwrap().contains_key("edit_style"), "none is not written");
+        for (written, expected) in [(serde_json::json!("mix"), None), (serde_json::json!(null), None), (serde_json::json!("punch"), Some("punch"))] {
+            saved["edit_style"] = written;
+            assert_eq!(serde_json::from_value::<FindOptions>(saved.clone()).unwrap().edit_style.as_deref(), expected);
+        }
+        saved.as_object_mut().unwrap().remove("edit_style");
+        assert_eq!(serde_json::from_value::<FindOptions>(saved).unwrap().edit_style, None);
         // A find saved before the studio is read as having no look.
         let mut old = serde_json::to_value(&options).unwrap();
         old.as_object_mut().unwrap().remove("studio");
