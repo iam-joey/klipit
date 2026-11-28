@@ -29,7 +29,11 @@ const CLIP_FIELDS = ["handle", "subLine", "logo", "name", "pollQuestion", "pollA
 const JUST_STEPPED_MS = 500;
 /** How long the engine may take to hand over a frame for the stills (milliseconds) before the video the window plays is tried instead. */
 const FRAME_MS = 8000;
-const FILTER_NAMES: Record<string, string> = { hindi: "Hindi", cards: "Cards", moves: "Moves" };
+/** The chips over the templates, in the order they are shown: by how the picture sits, and the cards. */
+const FILTER_NAMES: Record<string, string> = { full: "Full screen", window: "Window", whole: "Whole shot", cards: "Cards" };
+const FILTER_ORDER = Object.keys(FILTER_NAMES);
+/** A tag the list above does not name goes after the named ones. */
+const filterRank = (tag: string) => (FILTER_ORDER.indexOf(tag) + 1 || FILTER_ORDER.length + 1);
 /** The two ways to choose: a whole look at once, or one thing at a time. */
 type Mode = "templates" | "manual";
 
@@ -48,7 +52,7 @@ const Gallery = memo(function Gallery({ styles, tags, current, choiceOf, onPick,
     <>
       {tags.length > 0 ? (
         <div className="studio-chips" role="group" aria-label="Filter the templates">
-          {["all", ...tags].map((tag) => (
+          {["all", ...[...tags].sort((a, b) => filterRank(a) - filterRank(b))].map((tag) => (
             <button key={tag} type="button" className="studio-chip" aria-pressed={filter === tag} onClick={() => setFilter(tag)}>
               {tag === "all" ? "All" : (FILTER_NAMES[tag] ?? tag.charAt(0).toUpperCase() + tag.slice(1))}
             </button>
