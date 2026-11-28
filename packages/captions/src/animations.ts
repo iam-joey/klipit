@@ -8,8 +8,8 @@ import type { Highlight, Pop, SubLine } from './styles.ts';
  * a line of up to six that builds word by word, a group whose spoken word is lit, or a line of up to six shown whole. */
 export type Animation = 'onebyone' | 'twoatatime' | 'popin' | 'popline' | 'buildup' | 'highlight' | 'fullline';
 
-/** Where the captions sit: where the layout planned them, over the lower part of the picture, or in the middle of the picture. */
-export type Place = 'below' | 'over' | 'middle';
+/** Where the captions sit: where the layout planned them, over the lower part of the picture, in the middle of the picture, or near its top. */
+export type Place = 'below' | 'over' | 'middle' | 'top';
 
 export interface Plan {
   /** As the style's `mode`, `words`, and, when not null, `chars`, `wrap` and `reveal`: what the animation sets in place of the style's own. */
@@ -47,6 +47,7 @@ export interface Placing {
 export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
   over: { at: 0.8 },
   middle: { at: 0.5 },
+  top: { at: 0.2 },
 };
 
 /** The lit word of a style that does not say how: in its keyword colour (or yellow), on dark ink when boxed. */
@@ -70,7 +71,7 @@ export function animation(name: string): Plan {
 export function place(name: string | undefined): Place {
   if (name === undefined) return 'below';
   if (name !== 'below' && !Object.hasOwn(PLACES, name)) {
-    throw new Problem('bad_input', `"${name}" is not a place for the captions.`, { fix: 'Use one of: below, over, middle.' });
+    throw new Problem('bad_input', `"${name}" is not a place for the captions.`, { fix: 'Use one of: below, over, middle, top.' });
   }
   return name as Place;
 }

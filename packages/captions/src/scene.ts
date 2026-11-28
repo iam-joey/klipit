@@ -6,6 +6,7 @@ import type { Canvas2D } from './canvas.ts';
 import { canvasOf, CANVAS, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type StickerArt, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
+import { drawLeak, LEAK_SECONDS, leakStarts } from './leak.ts';
 import { backdropBehind, contrast, guard, parseColour, READABLE } from './contrast.ts';
 import { BADGE_GAP, badgeBox, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, FOLLOW_TEXT, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
@@ -28,7 +29,7 @@ export interface SceneOptions {
 
 /** Something on screen from `start` to `end` (seconds of the clip), and where it may sit. */
 export interface Shown {
-  kind: 'caption' | 'title' | 'sticker' | 'badge' | 'logo';
+  kind: 'caption' | 'title' | 'sticker' | 'badge' | 'logo' | 'leak';
   start: number;
   end: number;
   /** The words as they are written on screen. */
@@ -355,6 +356,25 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
   });
 }
 
+/** The light leaks over the cuts of the clip, when its style says so: drawn under the captions, a flare from one side and then the other. */
+function leakItems(clip: ClipFile, time: Timeline, parts: Bounds, snap: Snap): Item[] {
+  if (clip.recipe?.cuts !== 'leak') return [];
+  const { width, height } = canvasOf(clip);
+  return leakStarts(clip, time).flatMap((at, index): Item[] => {
+    const start = snap(at);
+    const end = Math.min(time.duration, start + LEAK_SECONDS);
+    if (end - start <= EPS) return [];
+    const side = index % 2 === 0 ? 0 : 1;
+    return [
+      {
+        shown: { kind: 'leak', start, end, text: '', words: [], zone: { x: 0, y: 0, width, height }, part: Math.max(0, parts.findLastIndex((part) => part.start <= start + EPS)) },
+        state: (t) => ({ key: `k${index}|${(t - start).toFixed(3)}`, view: { scale: 1, steps: [], at: t - start } }),
+        paint: (ctx, view) => drawLeak(ctx, width, height, view.at ?? 0, side),
+      },
+    ];
+  });
+}
+
 /** The moves of the clip's ending that are drawn over the picture: the follow badge over its last seconds, and the logo for all of it. */
 function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, where: Place, frame: Frame, logo: StickerArt | undefined, drawn: Item[], onCard: boolean): Item[] {
   const items: Item[] = [];
@@ -481,6 +501,7 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
   const made = [
     ...card.items,
     ...stickerItems(clip, time, snap, options.stickers, where),
+    ...leakItems(clip, time, parts, snap),
     ...captionItems(clip, caption, groups, snap, marks, where, moves, flat),
     ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),
   ];

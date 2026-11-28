@@ -110,6 +110,8 @@ export interface Recipe {
   template?: RecipeTemplate;
   /** The shape of the video: `9:16` (the usual), `1:1` or `4:5`. */
   size?: Shape;
+  /** What the picture does at a cut: `leak`, a warm flare over it (`leak.ts`). Hard cuts when not given. */
+  cuts?: 'leak';
 }
 
 export interface ClipFile {
@@ -118,6 +120,8 @@ export interface ClipFile {
   words: ClipWord[];
   hook: { lines: string[]; highlight: number[] };
   parts: Part[];
+  /** The close-up the picture is cut in to from a moment of the video on (1 is the whole crop): `[{at, zoom}]`, `at` in seconds of the video. */
+  zooms?: { at: number; zoom: number }[];
   layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect>; corners?: Record<string, number> } | undefined>;
   captions: { style: string; keywords: string[] };
   /** Only the emphasis and sticker effects are drawn here; the rest is the video's. */
