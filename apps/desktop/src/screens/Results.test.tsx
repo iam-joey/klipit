@@ -41,7 +41,7 @@ describe("Results keyboard shortcuts", () => {
     expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
   });
 
-  it("plays the clip the keys are on, moves to the next clip with K or Down and hands a playing clip over, steps with the arrows and mutes with M", async () => {
+  it("plays the clip the keys are on, moves to the next clip with J or Down and hands a playing clip over, steps with the arrows and mutes with M", async () => {
     const user = userEvent.setup();
     const state = new Map<HTMLMediaElement, boolean>();
     vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(function (this: HTMLMediaElement) {
@@ -63,8 +63,8 @@ describe("Results keyboard shortcuts", () => {
     expect(cards.some((card) => card.classList.contains("current"))).toBe(false);
     await user.keyboard(" ");
     expect(state.get(videos[0]!)).toBe(false);
-    // K goes to the next clip; the one that was playing hands over to it.
-    await user.keyboard("k");
+    // J goes to the next clip; the one that was playing hands over to it.
+    await user.keyboard("j");
     expect(cards[1]!.classList.contains("current")).toBe(true);
     expect(state.get(videos[0]!)).toBe(true);
     expect(state.get(videos[1]!)).toBe(false);
@@ -81,7 +81,7 @@ describe("Results keyboard shortcuts", () => {
     expect(videos[1]!.muted).toBe(true);
     await user.keyboard("m");
     expect(videos[1]!.muted).toBe(false);
-    // J and Up go back; a pause on Space.
+    // K and Up go back; a pause on Space.
     await user.keyboard("{ArrowUp}");
     expect(cards[0]!.classList.contains("current")).toBe(true);
     expect(state.get(videos[0]!)).toBe(false);

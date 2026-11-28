@@ -5,7 +5,8 @@ import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { toProblem } from "../lib/problem";
 import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, pickedWith, withStarts, type Opening, type TypedInput } from "../lib/studio";
-import { stepSeconds, useShortcuts } from "../lib/shortcuts";
+import { neighbour } from "../lib/results";
+import { useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
 import { ShortcutsDialog, ShortcutsLink } from "../ui/Shortcuts";
 import { MusicNumbers, OptionGroup, Typed } from "./studio/Options";
@@ -294,17 +295,14 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   }
   /** The clip `by` places on in the list, when there is one. */
   const moveClip = (by: number) => {
-    const next = cards[cards.findIndex((one) => one.id === clip) + by];
-    if (next && !loading) setClip(next.id);
+    const next = neighbour(cards.map((one) => one.id), clip, by);
+    if (next && !loading) setClip(next);
   };
   const apply = (which: "clip" | "mine") => full && busy === null && void run(which);
   useShortcuts("studio", {
     help: () => setHelp(true),
     play: () => preview.current?.togglePlay(),
-    back: () => preview.current?.step(stepSeconds(false, false)),
-    forward: () => preview.current?.step(stepSeconds(false, true)),
-    backMore: () => preview.current?.step(stepSeconds(true, false)),
-    forwardMore: () => preview.current?.step(stepSeconds(true, true)),
+    step: (seconds) => preview.current?.step(seconds),
     sound: () => preview.current?.toggleSound(),
     previousClip: () => moveClip(-1),
     nextClip: () => moveClip(1),

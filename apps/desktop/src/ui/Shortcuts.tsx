@@ -5,7 +5,7 @@ import { Dialog } from "./Dialog";
 /** The keys of one shortcut as keycaps, with "or" between ways of doing the same. */
 function Keys({ shortcut }: { shortcut: Shortcut }) {
   return (
-    <span className="keys">
+    <span>
       {shortcut.keys.map((key, index) => (
         <span key={keyName(key)}>
           {index > 0 ? <span className="muted small"> or </span> : null}

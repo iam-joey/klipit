@@ -121,3 +121,10 @@ export function restyleChanges(now: { layout: string; style: string; soundsOn: b
   if (now.swears !== was.swears) changes.swears = now.swears;
   return changes;
 }
+
+/** The id `by` places on in `ids` from `id` (negative: back), stopping at the ends; the first or last when `id` is not in the list (or none is given). null when there are none. */
+export function neighbour(ids: string[], id: string | null, by: number): string | null {
+  if (ids.length === 0) return null;
+  const at = id === null ? -1 : ids.indexOf(id);
+  return ids[Math.min(ids.length - 1, Math.max(0, (at === -1 ? (by > 0 ? -1 : ids.length) : at) + by))] ?? null;
+}

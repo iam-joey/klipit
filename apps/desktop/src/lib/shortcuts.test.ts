@@ -2,7 +2,9 @@ import { renderHook } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { RESERVED, SHORTCUTS, keyName, matchShortcut, shortcutsFor, useShortcuts, type Key, type Screen } from "./shortcuts";
-import { neighbour } from "../screens/results/playback";
+import catalog from "../../../../crates/engine/src/studio/catalog.json";
+import { neighbour } from "./results";
+import { cardOf } from "../screens/results/playback";
 
 const press = (key: string, extra: Partial<Parameters<typeof matchShortcut>[0]> = {}, screen: Screen = "clips", target: EventTarget | null = document.body) =>
   matchShortcut({ key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, repeat: false, target, ...extra }, screen, true)?.id ?? null;
@@ -34,11 +36,19 @@ describe("the table of shortcuts", () => {
     expect(shortcutsFor("studio").map((s) => s.id)).toContain("close");
   });
 
+  it("names the six sections as the studio's catalog does, in the same order", () => {
+    const sections = (catalog as { sections: { number: string; title: string }[] }).sections;
+    const listed = SHORTCUTS.filter((s) => s.id.startsWith("section"));
+    expect(listed.map((s) => s.label)).toEqual(sections.map((section) => `Go to ${Number(section.number)}. ${section.title}`));
+    expect(listed.map((s) => s.keys[0]!.key)).toEqual(sections.map((section) => String(Number(section.number))));
+  });
+
   it("writes keys as the keycaps are", () => {
     expect(SHORTCUTS.find((s) => s.id === "play")!.keys.map(keyName)).toEqual(["Space"]);
     expect(SHORTCUTS.find((s) => s.id === "backMore")!.keys.map(keyName)).toEqual(["Shift ←"]);
     expect(SHORTCUTS.find((s) => s.id === "saveAsMine")!.keys.map(keyName)).toEqual(["⌘ S"]);
-    expect(SHORTCUTS.find((s) => s.id === "nextClip")!.keys.map(keyName)).toEqual(["↓", "K"]);
+    expect(SHORTCUTS.find((s) => s.id === "nextClip")!.keys.map(keyName)).toEqual(["↓", "J"]);
+    expect(SHORTCUTS.find((s) => s.id === "previousClip")!.keys.map(keyName)).toEqual(["↑", "K"]);
   });
 });
 
@@ -48,8 +58,8 @@ describe("reading a key press", () => {
     expect(press("ArrowLeft")).toBe("back");
     expect(press("ArrowRight", { shiftKey: true })).toBe("forwardMore");
     expect(press("ArrowUp")).toBe("previousClip");
-    expect(press("j")).toBe("previousClip");
-    expect(press("K")).toBe("nextClip");
+    expect(press("k")).toBe("previousClip");
+    expect(press("J")).toBe("nextClip");
     expect(press("m")).toBe("sound");
     expect(press("?", { shiftKey: true })).toBe("help");
     expect(press("?")).toBe("help");
@@ -83,7 +93,7 @@ describe("reading a key press", () => {
     expect(press("ArrowDown", {}, "clips", element("video"))).toBeNull();
     // A letter is not used by those: it still works, and so do the arrows on a button.
     expect(press("m", {}, "clips", element("button"))).toBe("sound");
-    expect(press("j", {}, "clips", element("video"))).toBe("previousClip");
+    expect(press("k", {}, "clips", element("video"))).toBe("previousClip");
     expect(press("ArrowDown", {}, "clips", element("button"))).toBe("nextClip");
   });
 
@@ -95,11 +105,11 @@ describe("reading a key press", () => {
     expect(press("m", { altKey: true })).toBeNull();
     expect(press("m", { ctrlKey: true })).toBeNull();
     expect(press("s", { ctrlKey: true }, "studio")).toBeNull();
-    expect(press("j", { shiftKey: true })).toBeNull();
+    expect(press("k", { shiftKey: true })).toBeNull();
     expect(press("m", { repeat: true })).toBeNull();
     expect(press(" ", { repeat: true })).toBeNull();
     expect(press("ArrowRight", { repeat: true })).toBe("forward");
-    expect(press("k", { repeat: true })).toBe("nextClip");
+    expect(press("j", { repeat: true })).toBe("nextClip");
   });
 });
 
@@ -116,7 +126,27 @@ describe("moving between clips", () => {
   });
 });
 
+describe("the clip card on the screen", () => {
+  it("is found by its id, whatever characters the id has", () => {
+    const card = document.createElement("article");
+    card.dataset.clipId = 'a"b\\c-1';
+    document.body.append(card);
+    expect(cardOf('a"b\\c-1')).toBe(card);
+    expect(cardOf("other")).toBeNull();
+    card.remove();
+  });
+});
+
 describe("useShortcuts", () => {
+  it("gives the one step handler the seconds of the key: 2 for an arrow, 10 with Shift, back as a negative number", async () => {
+    const user = userEvent.setup();
+    const step = vi.fn();
+    const { unmount } = renderHook(() => useShortcuts("clips", { step }));
+    await user.keyboard("{ArrowRight}{ArrowLeft}{Shift>}{ArrowRight}{ArrowLeft}{/Shift}");
+    expect(step.mock.calls).toEqual([[2], [-2], [10], [-10]]);
+    unmount();
+  });
+
   it("runs the handler of the key, keeps the page from doing its own, and lets a button pressed with the mouse go so that Space still plays", async () => {
     const user = userEvent.setup();
     const play = vi.fn();

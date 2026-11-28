@@ -10,6 +10,9 @@ import { useEffect, useRef } from "react";
 
 export type Screen = "clips" | "studio";
 
+/** The numbers of the Style Studio's sections: the keys 1 to 6. */
+type SectionNumber = 1 | 2 | 3 | 4 | 5 | 6;
+
 export type ShortcutId =
   | "play"
   | "back"
@@ -19,12 +22,7 @@ export type ShortcutId =
   | "previousClip"
   | "nextClip"
   | "sound"
-  | "section1"
-  | "section2"
-  | "section3"
-  | "section4"
-  | "section5"
-  | "section6"
+  | `section${SectionNumber}`
   | "applyToClip"
   | "saveAsMine"
   | "close"
@@ -48,27 +46,25 @@ export interface Shortcut {
   group: "Watching" | "Style Studio" | "Help";
   /** Holding the key repeats it (a step, the next clip). */
   repeats?: boolean;
+  /** For a step: how many seconds it moves the playing position, back (negative) or forward. The handler is given this number. */
+  step?: number;
   /** A native control uses this key itself when it has the focus: a button is pressed by Space, a slider moved by the arrows, a video played by Space. */
   nativeOn?: "activate" | "arrows";
 }
 
-/** How far a step goes, in seconds. */
-export const STEP_SECONDS = 2;
-export const BIG_STEP_SECONDS = 10;
-/** The seconds a step moves by: small or big, back (negative) or forward. */
-export const stepSeconds = (big: boolean, forward: boolean) => (big ? BIG_STEP_SECONDS : STEP_SECONDS) * (forward ? 1 : -1);
-
 const both: Screen[] = ["clips", "studio"];
-const section = (n: number, label: string): Shortcut => ({ id: `section${n}` as ShortcutId, keys: [{ key: String(n) }], label: `Go to ${n}. ${label}`, screens: ["studio"], group: "Style Studio" });
+const section = (n: SectionNumber, label: string): Shortcut => ({ id: `section${n}`, keys: [{ key: String(n) }], label: `Go to ${n}. ${label}`, screens: ["studio"], group: "Style Studio" });
+/** A step of `seconds` (negative: back), on the key given: the number is the handler's and the words of the list's. */
+const stepper = (id: ShortcutId, key: Key, seconds: number): Shortcut => ({ id, keys: [key], step: seconds, label: `${seconds < 0 ? "Back" : "Forward"} ${Math.abs(seconds)} seconds`, screens: both, group: "Watching", repeats: true, nativeOn: "arrows" });
 
 export const SHORTCUTS: Shortcut[] = [
   { id: "play", keys: [{ key: " " }], label: "Play or pause", screens: both, group: "Watching", nativeOn: "activate" },
-  { id: "back", keys: [{ key: "ArrowLeft" }], label: `Back ${STEP_SECONDS} seconds`, screens: both, group: "Watching", repeats: true, nativeOn: "arrows" },
-  { id: "forward", keys: [{ key: "ArrowRight" }], label: `Forward ${STEP_SECONDS} seconds`, screens: both, group: "Watching", repeats: true, nativeOn: "arrows" },
-  { id: "backMore", keys: [{ key: "ArrowLeft", shift: true }], label: `Back ${BIG_STEP_SECONDS} seconds`, screens: both, group: "Watching", repeats: true, nativeOn: "arrows" },
-  { id: "forwardMore", keys: [{ key: "ArrowRight", shift: true }], label: `Forward ${BIG_STEP_SECONDS} seconds`, screens: both, group: "Watching", repeats: true, nativeOn: "arrows" },
-  { id: "previousClip", keys: [{ key: "ArrowUp" }, { key: "j" }], label: "Previous clip", screens: both, group: "Watching", repeats: true, nativeOn: "arrows" },
-  { id: "nextClip", keys: [{ key: "ArrowDown" }, { key: "k" }], label: "Next clip", screens: both, group: "Watching", repeats: true, nativeOn: "arrows" },
+  stepper("back", { key: "ArrowLeft" }, -2),
+  stepper("forward", { key: "ArrowRight" }, 2),
+  stepper("backMore", { key: "ArrowLeft", shift: true }, -10),
+  stepper("forwardMore", { key: "ArrowRight", shift: true }, 10),
+  { id: "previousClip", keys: [{ key: "ArrowUp" }, { key: "k" }], label: "Previous clip", screens: both, group: "Watching", repeats: true, nativeOn: "arrows" },
+  { id: "nextClip", keys: [{ key: "ArrowDown" }, { key: "j" }], label: "Next clip", screens: both, group: "Watching", repeats: true, nativeOn: "arrows" },
   { id: "sound", keys: [{ key: "m" }], label: "Sound on or off", screens: both, group: "Watching" },
   section(1, "Frame"),
   section(2, "Captions"),
@@ -134,8 +130,11 @@ export function matchShortcut(event: Pick<KeyboardEvent, "key" | "shiftKey" | "m
   return null;
 }
 
+/** What a screen does for its shortcuts: one handler for each, and for the four steps one `step`, which is given the seconds to move by. */
+export type Handlers = Partial<Record<ShortcutId, () => void>> & { step?: (seconds: number) => void };
+
 /** Runs the handler of the shortcut a key press is (and keeps the page from also doing what the key does by itself). Nothing runs while a box is open over the screen. */
-export function useShortcuts(screen: Screen, handlers: Partial<Record<ShortcutId, () => void>>) {
+export function useShortcuts(screen: Screen, handlers: Handlers) {
   const latest = useRef(handlers);
   latest.current = handlers;
   useEffect(() => {
@@ -143,7 +142,8 @@ export function useShortcuts(screen: Screen, handlers: Partial<Record<ShortcutId
       if (event.defaultPrevented || event.isComposing) return;
       if (document.querySelector('[role="dialog"]')) return;
       const found = matchShortcut(event, screen);
-      const run = found && latest.current[found.id];
+      const seconds = found?.step;
+      const run = found && (seconds === undefined ? latest.current[found.id] : latest.current.step && (() => latest.current.step?.(seconds)));
       if (!run) return;
       event.preventDefault();
       run();

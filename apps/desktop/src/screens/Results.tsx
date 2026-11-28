@@ -6,8 +6,8 @@ import { findAgainWith, lastFind } from "../lib/find";
 import { fixesFor } from "../lib/fixes";
 import { toProblem } from "../lib/problem";
 import { tookText } from "../lib/format";
-import { categoriesOf, formatClock, isActive, isWaiting, plural, visibleCards } from "../lib/results";
-import { stepSeconds, useShortcuts } from "../lib/shortcuts";
+import { categoriesOf, formatClock, isActive, isWaiting, neighbour, plural, visibleCards } from "../lib/results";
+import { useShortcuts } from "../lib/shortcuts";
 import { Button, Card, ErrorNotice } from "../ui";
 import { ShortcutsDialog, ShortcutsLink } from "../ui/Shortcuts";
 import { DeleteVideoDialog } from "./DeleteVideoDialog";
@@ -23,7 +23,7 @@ import { RestyleBar } from "./results/RestyleBar";
 import { RunDetails } from "./results/RunDetails";
 import { StyleStudio } from "./StyleStudio";
 import { Transcript } from "./results/Transcript";
-import { neighbour, stepBy, toggleSound, togglePlay, videoOf } from "./results/playback";
+import { cardOf, stepBy, toggleSound, togglePlay, videoOf } from "./results/playback";
 import { useResults } from "./results/useResults";
 
 const MIN_SCORES = [0, 6, 7, 8, 9];
@@ -85,21 +85,16 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
     if (!next || next === currentId) return;
     const wasPlaying = currentId !== null && videoOf(currentId)?.paused === false;
     setCurrent(next);
-    const card = [...document.querySelectorAll<HTMLElement>("[data-clip-id]")].find((one) => one.dataset.clipId === next);
-    card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    cardOf(next)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     if (wasPlaying) togglePlay(next);
   }
-  const onClips = showCards && !studioClip && currentId !== null;
   // The studio, when open, has its own keys: this screen's are off.
   useShortcuts("clips", studioClip ? {} : {
     help: () => setHelp(true),
-    ...(onClips
+    ...(showCards && currentId !== null
       ? {
           play: () => togglePlay(currentId),
-          back: () => stepBy(currentId, stepSeconds(false, false)),
-          forward: () => stepBy(currentId, stepSeconds(false, true)),
-          backMore: () => stepBy(currentId, stepSeconds(true, false)),
-          forwardMore: () => stepBy(currentId, stepSeconds(true, true)),
+          step: (seconds: number) => stepBy(currentId, seconds),
           sound: () => toggleSound(currentId),
           previousClip: () => moveTo(-1),
           nextClip: () => moveTo(1),
