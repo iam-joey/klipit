@@ -101,6 +101,25 @@ pub struct Transcript {
     pub sentences: Vec<Sentence>,
 }
 
+/// The start of the name a transcript made from the person's own subtitles has in `model` (the rest tells one file from another).
+const SUBTITLES_PREFIX: &str = "subtitles-";
+
+impl Transcript {
+    /// Whether it was read from the person's own subtitle file rather than made by listening.
+    pub fn from_subtitles(&self) -> bool {
+        self.model.starts_with(SUBTITLES_PREFIX)
+    }
+
+    /// Who wrote it, in words for people: "from your subtitles", or "by deepgram".
+    pub fn written(&self) -> String {
+        if self.from_subtitles() {
+            "from your subtitles".to_string()
+        } else {
+            format!("by {}", self.model)
+        }
+    }
+}
+
 /// What a speech model made of a sound file.
 #[derive(Debug, Clone)]
 pub struct Heard {
@@ -191,7 +210,7 @@ pub fn saved(folder: &Path) -> Result<Transcript> {
 
 /// What a transcript made from a person's subtitle file is called as its "model": the same file gives the same name, a changed one another.
 fn subtitles_id(bytes: &[u8]) -> String {
-    format!("subtitles-{:08x}", intake::fnv1a(bytes) & 0xFFFF_FFFF)
+    format!("{SUBTITLES_PREFIX}{:08x}", intake::fnv1a(bytes) & 0xFFFF_FFFF)
 }
 
 /// The words of the video in `folder` read from the subtitle file `file`, saved as its transcript, with no speech model asked. `language` is the

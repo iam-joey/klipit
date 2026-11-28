@@ -358,64 +358,62 @@ fn run_phases(
     } else {
         // 2. transcript
         on_event(Event::Starting { number: 2 });
-        // The person's own subtitles, when given, are the words of the video: nothing is listened to, and nothing saved before stands in their way.
-        let own = options.subtitles.map(|file| speech::use_subtitles(&folder, file, options.language, &manifest.info)).transpose()?;
-        let mut saved = speech::saved(&folder)
-            .ok()
-            .filter(|_| options.speech_model.is_none() && options.language.is_none() && own.is_none());
-        // A transcript of Hindi made before it was written in Roman letters is written so now.
-        if let Some(transcript) = saved.as_mut() {
-            speech::roman::ensure(&folder, transcript)?;
-        }
-        let reused = saved.is_some();
-        let own_warning = own.as_ref().and_then(|(_, warning)| warning.clone());
-        let transcript = match (saved, own) {
-            (Some(transcript), _) => transcript,
-            (None, Some((transcript, _))) => transcript,
-            (None, None) => {
-                let id = match options.speech_model {
-                    Some(id) => id,
-                    None => sources::default_source()?,
-                };
-                let model = speech::open(id)?;
-                on_event(Event::Transcribing {
-                    cloud: speech::services::find(id).is_some(),
-                });
-                let mut shown = None;
-                speech::transcribe(&folder, model.as_ref(), options.language, &mut |done| {
-                    on_event(Event::Progress {
-                        number: 2,
-                        fraction: done,
-                    });
-                    let percent = (done * 100.0) as u32 / 10 * 10;
-                    if shown != Some(percent) {
-                        shown = Some(percent);
-                        on_event(Event::Working(format!(
-                            "Writing down what is said: {percent}%"
-                        )));
+        // The person's own subtitles, when given, are the words of the video: nothing is listened to, and nothing saved before stands in their way. Without
+        // them, a transcript saved from subtitles earlier is not the video's words any more: the video is listened to.
+        let (transcript, reused, warning) = match options.subtitles {
+            Some(file) => {
+                let (transcript, warning) = speech::use_subtitles(&folder, file, options.language, &manifest.info)?;
+                (transcript, false, warning)
+            }
+            None => {
+                let mut saved = speech::saved(&folder)
+                    .ok()
+                    .filter(|saved| options.speech_model.is_none() && options.language.is_none() && !saved.from_subtitles());
+                // A transcript of Hindi made before it was written in Roman letters is written so now.
+                if let Some(transcript) = saved.as_mut() {
+                    speech::roman::ensure(&folder, transcript)?;
+                }
+                match saved {
+                    Some(transcript) => (transcript, true, None),
+                    None => {
+                        let id = match options.speech_model {
+                            Some(id) => id,
+                            None => sources::default_source()?,
+                        };
+                        let model = speech::open(id)?;
+                        on_event(Event::Transcribing {
+                            cloud: speech::services::find(id).is_some(),
+                        });
+                        let mut shown = None;
+                        let (_, transcript) = speech::transcribe(&folder, model.as_ref(), options.language, &mut |done| {
+                            on_event(Event::Progress {
+                                number: 2,
+                                fraction: done,
+                            });
+                            let percent = (done * 100.0) as u32 / 10 * 10;
+                            if shown != Some(percent) {
+                                shown = Some(percent);
+                                on_event(Event::Working(format!(
+                                    "Writing down what is said: {percent}%"
+                                )));
+                            }
+                        })?;
+                        (transcript, false, None)
                     }
-                })?
-                .1
+                }
             }
         };
         on_event(Event::Transcript(&transcript));
         on_event(Event::Finished {
             number: 2,
             reused,
-            note: match (&options.subtitles, own_warning) {
-                (Some(_), warning) => format!(
-                    "{} words, language {}, from your subtitles{}",
-                    transcript.words.len(),
-                    transcript.language,
-                    warning.map_or_else(String::new, |warning| format!(". {warning}"))
-                ),
-                (None, _) => format!(
-                    "{} words, language {}, by {}",
-                    transcript.words.len(),
-                    transcript.language,
-                    transcript.model
-                ),
-            },
+            note: format!(
+                "{} words, language {}, {}{}",
+                transcript.words.len(),
+                transcript.language,
+                transcript.written(),
+                warning.map_or_else(String::new, |warning| format!(". {warning}"))
+            ),
         });
         cancel.check()?;
         if options.stop_after == Some(2) {
@@ -973,7 +971,12 @@ mod tests {
             result.unwrap();
             assert_eq!(notes.len(), 1);
             assert!(notes[0].0.contains("from your subtitles") && notes[0].0.contains("language en"), "{}", notes[0].0);
+            assert!(!notes[0].0.contains("subtitles-"), "the note says who wrote it in words: {}", notes[0].0);
             assert!(!notes[0].1);
+            // The same video found again without the subtitles is listened to, not given the words of the file: here that means the (missing) speech model is opened.
+            let again = Options { speech_model: Some("there-is-no-such-model"), stop_after: Some(2), ..Default::default() };
+            let problem = run_phases(&input, &again, &Cancel::default(), &mut |_| {}).map(|_| ()).unwrap_err();
+            assert!(Problem::of(&problem).message.contains("there-is-no-such-model"), "{problem:#}");
             // Subtitles for a longer cut are refused before anything else is done, saying what is wrong.
             let (result, notes) = run(&wrong);
             let problem = result.unwrap_err();
