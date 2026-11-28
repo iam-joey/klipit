@@ -1,0 +1,54 @@
+{
+  "name": "soft_yellow",
+  "aliases": [],
+  "caption": {
+    "font": "Inter Medium",
+    "size": 48,
+    "case": "none",
+    "colour": "#ffe94a",
+    "speakerColours": null,
+    "keyword": null,
+    "outline": {
+      "width": 2,
+      "colour": "rgba(0,0,0,0.85)"
+    },
+    "shadow": {
+      "dx": 0,
+      "dy": 2,
+      "blur": 6,
+      "colour": "rgba(0,0,0,0.85)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 4,
+    "words": 1,
+    "chars": 18,
+    "pause": 0.5,
+    "wrap": false,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "mode": "word"
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffd23f",
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 3,
+      "blur": 10,
+      "colour": "rgba(0,0,0,0.8)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 14,
+    "start": 0,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

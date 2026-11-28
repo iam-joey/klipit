@@ -1,0 +1,50 @@
+{
+  "name": "soft",
+  "aliases": [],
+  "caption": {
+    "font": "Nunito Sans Bold",
+    "size": 50,
+    "case": "none",
+    "colour": "#ffffff",
+    "speakerColours": null,
+    "keyword": null,
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 2,
+      "blur": 10,
+      "colour": "rgba(0,0,0,0.85)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 4,
+    "words": 3,
+    "chars": 26,
+    "pause": 0.5,
+    "wrap": true,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffd23f",
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 3,
+      "blur": 10,
+      "colour": "rgba(0,0,0,0.8)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 14,
+    "start": 0,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

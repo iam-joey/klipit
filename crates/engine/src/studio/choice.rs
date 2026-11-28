@@ -160,6 +160,9 @@ const SOLO: &str = "solo";
 /// The frames that show several pictures, and the captions' place that goes with them.
 const SEVERAL: [&str; 3] = ["split", "pip", "trio"];
 const BELOW: &str = "below";
+/// The frames that show the speaker in a window in the middle of the tall frame, and the size they are made for.
+const WINDOWS: [&str; 2] = ["tall", "square"];
+const TALL_SIZE: &str = "9:16";
 
 
 /// What a choice becomes in the engine.
@@ -350,6 +353,10 @@ impl StyleChoice {
         if !made_for_the_size {
             return conflict("size", "The post card and the news card are made for the tall 9:16 frame.", "Pick 9:16 for the size, or no card.");
         }
+        // A window sits in the middle of the tall frame with black above and under it: the square and portrait frames have no room for that.
+        if WINDOWS.contains(&self.frame.as_str()) && self.size != TALL_SIZE {
+            return conflict("size", "The tall window and the square window are made for the tall 9:16 frame.", "Pick 9:16 for the size, or another frame.");
+        }
         // A card shows the whole picture in its window and a sticker goes over the full-frame picture: each decides the frame, and another frame would be quietly dropped.
         if card && self.frame != CENTRED {
             return conflict("frame", "A post card or news card needs the Centred frame.", "Pick Centred for the frame, or no card.");
@@ -385,7 +392,7 @@ impl StyleChoice {
 
     /// The choice with `option` picked for `group`, and what that option needs of the rest set with it, so that it can be picked from the usual
     /// choice: a card goes with the Centred frame, the tall size and captions below, a sticker with the Solo frame, and a frame with several
-    /// pictures with captions below.
+    /// pictures with captions below, and a window with the tall size.
     pub fn with_pick(&self, group: &str, option: &str) -> Self {
         let mut next = self.clone();
         next.set(group, option);
@@ -394,6 +401,7 @@ impl StyleChoice {
             Some(template) if template.is_card() => (next.frame, next.size, next.cap_pos) = (CENTRED.into(), "9:16".into(), BELOW.into()),
             Some(_) => next.frame = SOLO.into(),
             None if group == "frame" && SEVERAL.contains(&option) => next.cap_pos = BELOW.into(),
+            None if group == "frame" && WINDOWS.contains(&option) => next.size = TALL_SIZE.into(),
             None => {}
         }
         next

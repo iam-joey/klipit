@@ -1,0 +1,59 @@
+{
+  "name": "small_caps",
+  "aliases": [],
+  "caption": {
+    "font": "League Gothic",
+    "size": 66,
+    "case": "upper",
+    "colour": "#ffffff",
+    "speakerColours": null,
+    "keyword": {
+      "colour": "#ffe23d",
+      "font": null,
+      "size": null,
+      "ownLine": false
+    },
+    "outline": {
+      "width": 4,
+      "colour": "#000000"
+    },
+    "shadow": {
+      "dx": 0,
+      "dy": 3,
+      "blur": 8,
+      "colour": "rgba(0,0,0,0.7)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 0,
+    "words": 1,
+    "chars": 18,
+    "pause": 0.5,
+    "wrap": false,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "mode": "word"
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffd23f",
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 3,
+      "blur": 10,
+      "colour": "rgba(0,0,0,0.8)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 14,
+    "start": 0,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

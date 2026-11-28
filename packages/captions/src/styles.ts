@@ -6,8 +6,8 @@ import { Problem } from './problem.ts';
 export interface Outline { width: number; colour: string }
 export interface Shadow { dx: number; dy: number; blur: number; colour: string }
 export interface Box { colour: string; padX: number; padY: number; radius: number }
-/** `blur` is the spread of the halo in pixels; `words` says which words glow. */
-export interface Glow { blur: number; words: 'all' | 'keyword' }
+/** `blur` is the spread of the halo in pixels; `words` says which words glow. `colour` is the halo's (the word's own when not given), and `passes` how many times it is laid down (2 when not given: more is a stronger halo). */
+export interface Glow { blur: number; words: 'all' | 'keyword'; colour?: string; passes?: number }
 /** Scale steps of the pop: `[seconds after the text appears, scale]`. */
 export type Pop = [number, number][];
 
@@ -24,6 +24,16 @@ interface Text {
   /** Where the block sits in its zone: 0 at the top, 1 at the bottom. */
   anchor: number;
   pop: Pop | null;
+  /** The text leans to the right by this many degrees (none when not given). */
+  slant?: number;
+}
+
+/** The last words of a group go on a line of their own, in another size and colour: a small line with the words that land under it bigger. */
+export interface Tail {
+  /** How many words, at most (a group always keeps a word on the small line when it has more than two). */
+  words: number;
+  size: number;
+  colour: string | null;
 }
 
 export interface Keyword {
@@ -69,6 +79,7 @@ export interface CaptionStyle extends Text {
    */
   mode?: 'phrase' | 'word';
   highlight?: Highlight;
+  tail?: Tail;
 }
 
 export interface TitleStyle extends Text {
@@ -149,7 +160,7 @@ const text = {
   outline: orNull(shape({ width: num(0), colour })),
   shadow: orNull(shape({ dx: num(), dy: num(), blur: num(0), colour })),
   box: orNull(shape({ colour, padX: num(0), padY: num(0), radius: num(0) })),
-  glow: orNull(shape({ blur: num(0), words: oneOf('all', 'keyword') })),
+  glow: orNull(shape({ blur: num(0), words: oneOf('all', 'keyword') }, { colour, passes: num(1, 6) })),
   lineGap: num(),
   anchor: num(0, 1),
   pop: orNull(list(step)),
@@ -168,9 +179,9 @@ const rules = shape({
       wrap: bool,
       reveal: orNull(shape({ dim: num(0, 1), seconds: num(0) })),
     },
-    { mode: oneOf('phrase', 'word'), highlight: shape({ colour, ink: colour, box: orNull(shape({ padX: num(0), padY: num(0), radius: num(0) })) }) },
+    { mode: oneOf('phrase', 'word'), highlight: shape({ colour, ink: colour, box: orNull(shape({ padX: num(0), padY: num(0), radius: num(0) })) }), slant: num(-30, 30), tail: shape({ words: num(1), size: num(1), colour: orNull(colour) }) },
   ),
-  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }) }),
+  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }), slant: num(-30, 30) }),
 });
 
 /** A style from parsed JSON, checked. `source` names the file, for the message. */

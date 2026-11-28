@@ -2,14 +2,14 @@
 // the headline's second line. Each is a row of numbers here, not code, the way a style is a file.
 
 import { Problem } from './problem.ts';
-import type { Highlight, Pop, SubLine } from './styles.ts';
+import type { Highlight, Pop, SubLine, TitleStyle } from './styles.ts';
 
 /** How the words come: one word at a time, two words that move on with each spoken word, or a group of up to three words whose words each pop in as they are said, the whole group at once,
  * a line of up to six that builds word by word, a group whose spoken word is lit, or a line of up to six shown whole. */
 export type Animation = 'onebyone' | 'twoatatime' | 'popin' | 'popline' | 'buildup' | 'highlight' | 'fullline';
 
-/** Where the captions sit: where the layout planned them, over the lower part of the picture, in the middle of the picture, or near its top. */
-export type Place = 'below' | 'over' | 'middle' | 'top';
+/** Where the captions sit: where the layout planned them, over the lower part of the picture, in the middle of the picture, near its top, at its bottom edge, or just under the face. */
+export type Place = 'below' | 'over' | 'middle' | 'top' | 'low' | 'chest';
 
 export interface Plan {
   /** As the style's `mode`, `words`, and, when not null, `chars`, `wrap` and `reveal`: what the animation sets in place of the style's own. */
@@ -45,6 +45,8 @@ export interface Placing {
   room?: number;
   /** The zone keeps off the faces: above the highest of them when there is room, else under the lowest. */
   clearOfFaces?: boolean;
+  /** The zone goes under the lowest face when it would touch one and there is room there; else it stays. */
+  underFaces?: boolean;
 }
 
 /** `below` is the zone the layout planned and has no row. */
@@ -52,6 +54,8 @@ export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
   over: { at: 0.8 },
   middle: { at: 0.5 },
   top: { at: 0.2, room: 220, clearOfFaces: true },
+  low: { at: 0.93, room: 130 },
+  chest: { at: 0.62, room: 180, underFaces: true },
 };
 
 /** The lit word of a style that does not say how: in its keyword colour (or yellow), on dark ink when boxed. */
@@ -59,6 +63,28 @@ export const HIGHLIGHT: Highlight = { colour: '#ffe23d', ink: '#0e0e12', box: nu
 
 /** How a caption style lights the spoken word: its own highlight, else the usual one in its keyword's colour. */
 export const litWord = (style: { highlight?: Highlight; keyword: { colour: string } | null }): Highlight => style.highlight ?? { ...HIGHLIGHT, colour: style.keyword?.colour ?? HIGHLIGHT.colour };
+
+/**
+ * The plain headline (`recipe.title.plain`): a small white line with one word in red, in place of the caption style's own title look. In capitals it is a little
+ * smaller, as the reels have it.
+ */
+export const PLAIN_TITLE: TitleStyle = {
+  font: 'Nunito Sans ExtraBold',
+  size: 50,
+  case: 'none',
+  colour: '#ffffff',
+  highlight: '#ff2b2b',
+  outline: null,
+  shadow: null,
+  box: null,
+  glow: null,
+  lineGap: 4,
+  start: 0,
+  until: 4,
+  anchor: 1,
+  pop: null,
+};
+export const PLAIN_TITLE_UPPER: TitleStyle = { ...PLAIN_TITLE, case: 'upper', size: 42 };
 
 /** The second line of a headline, unless the style says how. */
 export const SUB_LINE: SubLine = { size: 0.68, colour: null };

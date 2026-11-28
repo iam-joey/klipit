@@ -1,6 +1,6 @@
 // A clip's captions and hook title, ready to draw at any moment of the clip.
 
-import { animation, HIGHLIGHT, litWord, place as placeOf, PLACES, POP, SUB_LINE, type Place, type Plan } from './animations.ts';
+import { animation, HIGHLIGHT, litWord, place as placeOf, PLACES, PLAIN_TITLE, PLAIN_TITLE_UPPER, POP, SUB_LINE, type Place, type Plan } from './animations.ts';
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
 import { canvasOf, CANVAS, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
@@ -111,7 +111,7 @@ function titleRoom(clip: ClipFile, part: number): Rect {
 }
 
 /**
- * The room for the captions of a part of the clip. `below` is the one the layout planned. `over`, `middle` and `top` put it over the picture (round
+ * The room for the captions of a part of the clip. `below` is the one the layout planned. The other places put it over the picture (round
  * a share of the picture's height, no lower than planned), and clear of the room the title has when the clip has one. What else a place does (a room
  * of its own height, keeping off the faces) is in its row of `PLACES`.
  */
@@ -136,6 +136,11 @@ function captionZone(clip: ClipFile, part: number, where: Place): Rect {
     if (above >= floor) y = above;
     else if (below + height <= lowest) y = below;
   }
+  if (placing.underFaces) {
+    const faces = clip.parts[part]?.faces ?? [];
+    const below = faces.length ? Math.max(...faces.map((face) => face.y + face.height)) + FACE_GAP : 0;
+    if (touchesFace({ ...captions, y, height }, faces, FACE_GAP) && below + height <= lowest) y = below;
+  }
   return { ...captions, y, height };
 }
 
@@ -145,6 +150,7 @@ const lookOf = (style: CaptionStyle | TitleStyle): block.Look => ({
   box: style.box,
   glow: style.glow,
   lineGap: style.lineGap,
+  ...(style.slant ? { slant: style.slant } : {}),
 });
 
 /**
@@ -226,9 +232,16 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
         pad: moves.lit || index === boxed ? light.box?.padX : undefined,
       };
     });
+    // A style with a tail puts the last words of the group on a line of their own, bigger: one word of a short group, and never all of a longer one.
+    const tailed = style.tail ? (runs.length <= 2 ? 1 : Math.min(style.tail.words, runs.length - 1)) : 0;
+    for (const run of runs.slice(runs.length - tailed)) {
+      run.size = style.tail!.size;
+      run.colour = style.tail!.colour ?? run.colour;
+    }
     // A keyword on a line of its own splits the group into lines: its own, and those of the words around it.
     const paragraphs: block.Run[][] = [];
-    for (const [index, run] of runs.entries()) {
+    if (tailed) paragraphs.push(...[runs.slice(0, runs.length - tailed), runs.slice(runs.length - tailed)].filter((line) => line.length > 0));
+    for (const [index, run] of tailed ? [] : runs.entries()) {
       const own = style.keyword?.ownLine === true && index === keyword;
       const last = paragraphs[paragraphs.length - 1];
       const lastIsOwn = style.keyword?.ownLine === true && index - 1 === keyword;
@@ -271,9 +284,11 @@ function longest(words: string[]): number {
   return words.reduce((best, word, index) => (word.length > words[best]!.length ? index : best), 0);
 }
 
-function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: number, snap: Snap, stickers: Stickers | undefined): Item[] {
+function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: number, snap: Snap, stickers: Stickers | undefined): Item[] {
   const setting = clip.recipe?.title;
   if (setting?.mode === 'off') return [];
+  // A plain bar is drawn in its own look, whatever the caption style's title is.
+  const style = setting?.mode === 'bar' && setting.plain ? (setting.upper ? PLAIN_TITLE_UPPER : PLAIN_TITLE) : own;
   // A title bar is on screen from the first frame to the last, not for the first seconds; its text is the clip's hook unless it has its own.
   const bar = setting?.mode === 'bar' ? setting : null;
   const second = setting?.mode === 'sub' ? setting.text.split(/\s+/).filter(Boolean) : [];

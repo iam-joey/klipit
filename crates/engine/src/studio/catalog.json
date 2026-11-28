@@ -143,8 +143,33 @@
                 "layout": "full_frame_on_dark",
                 "layout_with_blur": "full_frame_on_blur"
               }
+            },
+            {
+              "id": "tall",
+              "label": "Tall window",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "layout": "speaker_focus",
+                "frame": "tall"
+              }
+            },
+            {
+              "id": "square",
+              "label": "Square window",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "layout": "speaker_focus",
+                "frame": "square"
+              }
             }
-          ]
+          ],
+          "hint": "Tall window and Square window show the speaker close in a window as wide as the frame, in the middle of black, as most podcast reels do."
         },
         {
           "id": "size",
@@ -277,6 +302,72 @@
               ],
               "maps_to": {
                 "caption_style": "glow_phrase"
+              }
+            },
+            {
+              "id": "glowslant",
+              "label": "Slanted glow",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "glow_slant"
+              }
+            },
+            {
+              "id": "glowone",
+              "label": "Glowing word",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "glow_word"
+              }
+            },
+            {
+              "id": "smallcaps",
+              "label": "Small capitals",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "small_caps"
+              }
+            },
+            {
+              "id": "soft",
+              "label": "Soft small",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "soft"
+              }
+            },
+            {
+              "id": "softyellow",
+              "label": "Soft yellow",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "soft_yellow"
+              }
+            },
+            {
+              "id": "serifglow",
+              "label": "Serif glow",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "serif_glow"
               }
             },
             {
@@ -432,6 +523,28 @@
               "maps_to": {
                 "caption_place": "top"
               }
+            },
+            {
+              "id": "low",
+              "label": "Bottom of the picture",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "low"
+              }
+            },
+            {
+              "id": "chest",
+              "label": "Under the face",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "chest"
+              }
             }
           ],
           "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin."
@@ -466,6 +579,51 @@
                 "title": {
                   "mode": "sub",
                   "text": ""
+                }
+              }
+            },
+            {
+              "id": "plain",
+              "label": "Small white line",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "plain": true
+                }
+              }
+            },
+            {
+              "id": "plainemoji",
+              "label": "Small white line + emoji",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "plain": true,
+                  "emoji": "skull"
+                }
+              }
+            },
+            {
+              "id": "plaincaps",
+              "label": "Small capitals + emoji",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "plain": true,
+                  "upper": true,
+                  "emoji": "skull"
                 }
               }
             },
@@ -712,6 +870,18 @@
               ],
               "maps_to": {
                 "pad": "rounded"
+              }
+            },
+            {
+              "id": "c",
+              "label": "Rounded corners",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "pad": "corners"
               }
             }
           ]
@@ -1269,13 +1439,14 @@
       "id": "hi_glow_window",
       "kind": "podcast",
       "label": "Glow word, in a window",
-      "description": "Picture in the middle, capitals with one glowing word, low on the picture.",
+      "description": "The speaker in a tall window on black, small slanted glowing capitals low on the picture with the last words bigger.",
       "tags": [
         "hindi"
       ],
       "set": {
-        "capLook": "neon",
-        "capAnim": "highlight",
+        "frame": "tall",
+        "capLook": "glowslant",
+        "capAnim": "buildup",
         "capPos": "over",
         "headline": "off",
         "opening": "hard"
@@ -1285,15 +1456,15 @@
       "id": "hi_glow_full",
       "kind": "podcast",
       "label": "Glow word, full frame",
-      "description": "Full frame, capitals with one glowing word, low on the picture.",
+      "description": "Full frame, one glowing word in capitals at a time under the face.",
       "tags": [
         "hindi"
       ],
       "set": {
         "frame": "solo",
-        "capLook": "neon",
-        "capAnim": "highlight",
-        "capPos": "over",
+        "capLook": "glowone",
+        "capAnim": "onebyone",
+        "capPos": "chest",
         "headline": "off",
         "opening": "hard"
       }
@@ -1302,15 +1473,15 @@
       "id": "hi_caps_full",
       "kind": "podcast",
       "label": "Capitals, one yellow word",
-      "description": "Full frame, capitals building up line by line with one word in yellow.",
+      "description": "Full frame, one small white capital word at a time under the face, the clip's key words in yellow.",
       "tags": [
         "hindi"
       ],
       "set": {
         "frame": "solo",
-        "capLook": "bold",
-        "capAnim": "buildup",
-        "capPos": "over",
+        "capLook": "smallcaps",
+        "capAnim": "onebyone",
+        "capPos": "chest",
         "headline": "off",
         "opening": "hard"
       }
@@ -1319,14 +1490,16 @@
       "id": "hi_title_band",
       "kind": "podcast",
       "label": "Title band, soft captions",
-      "description": "A short title on top, the picture below it, plain captions low on the picture.",
+      "description": "A small white title above a square window, small plain captions at the bottom of the picture.",
       "tags": [
         "hindi"
       ],
       "set": {
-        "capLook": "clean",
+        "frame": "square",
+        "capLook": "soft",
         "capAnim": "popline",
-        "capPos": "over",
+        "capPos": "low",
+        "headline": "plain",
         "opening": "hard"
       }
     },
@@ -1334,15 +1507,16 @@
       "id": "hi_soft_window",
       "kind": "podcast",
       "label": "Soft captions, rounded window",
-      "description": "The picture in a rounded window on black, plain captions one word at a time, no title.",
+      "description": "The speaker in a tall window with rounded corners on black, one small yellow word at a time at the bottom of the picture, no title.",
       "tags": [
         "hindi"
       ],
       "set": {
-        "pad": "r",
-        "capLook": "clean",
+        "frame": "tall",
+        "pad": "c",
+        "capLook": "softyellow",
         "capAnim": "onebyone",
-        "capPos": "over",
+        "capPos": "low",
         "headline": "off",
         "opening": "hard"
       }
@@ -1351,13 +1525,14 @@
       "id": "hi_title_only",
       "kind": "podcast",
       "label": "Title only, no captions",
-      "description": "The picture in a rounded window on black with a short title on top and no captions.",
+      "description": "The speaker in a tall window on black with a small white title and an emoji above it, no captions.",
       "tags": [
         "hindi"
       ],
       "set": {
-        "pad": "r",
+        "frame": "tall",
         "capLook": "none",
+        "headline": "plainemoji",
         "opening": "hard"
       }
     },
@@ -1408,6 +1583,38 @@
         "look": "film",
         "emph": "pushin",
         "cuts": "leak"
+      }
+    },
+    {
+      "id": "red_word_title",
+      "kind": "podcast",
+      "label": "Red word title",
+      "description": "Small white capitals with one red word and an emoji above a square window, glowing capitals low on the picture.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "frame": "square",
+        "capLook": "glowone",
+        "capAnim": "popline",
+        "capPos": "over",
+        "headline": "plaincaps",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "serif_glow_line",
+      "kind": "podcast",
+      "label": "Serif glow line",
+      "description": "Full frame, a white serif line with a soft glow under the face.",
+      "tags": [],
+      "set": {
+        "frame": "solo",
+        "capLook": "serifglow",
+        "capAnim": "fullline",
+        "capPos": "chest",
+        "headline": "off",
+        "opening": "hard"
       }
     }
   ]

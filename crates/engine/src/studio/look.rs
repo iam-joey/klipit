@@ -64,8 +64,8 @@ pub struct Look {
     pub plans: BTreeMap<String, Planned>,
     /// The layouts that could not be planned for this clip, with the reason in words for the person.
     pub unplanned: BTreeMap<String, String>,
-    /// The same plans for each shape and padding of the frame the person can pick, by `"{size}|{pad}"` (`9:16`, `1:1` or `4:5`, and `none`, `padded` or
-    /// `rounded`), except the usual `9:16|none` that `plans` holds. They hold only what the window draws the frame from: each part's start, layout, faces,
+    /// The same plans for each shape and padding of the frame the person can pick, by `"{size}|{pad}"` (`9:16`, `1:1` or `4:5`, and `none`, `padded`,
+    /// `rounded` or `corners`), except the usual `9:16|none` that `plans` holds. They hold only what the window draws the frame from: each part's start, layout, faces,
     /// speaker and crops, the zooms, and each layout's placements, zones, corners and rings (`layout_settings`). All of them plan the captions under the picture;
     /// `"{size}|{pad}|whole"` has the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when the picture fills the frame.
     pub shaped: BTreeMap<String, BTreeMap<String, Planned>>,
@@ -74,12 +74,19 @@ pub struct Look {
 /// The key a frame that shows several people has in `plans` and `shaped`: the plan of the clip with that frame, which is made of `two_up`,
 /// `picture_in_picture` or `three_up` where the shot has the people and of the usual frame everywhere else.
 pub fn frame_key(frame: Framing) -> Option<String> {
-    frame.shows_several().then(|| format!("frame:{}", frame.name()))
+    planned_by_frame(frame).then(|| format!("frame:{}", frame.name()))
+}
+
+/// Whether a frame has a plan of its own, which its layout's name does not say: the frames that show several people, and the window frames.
+fn planned_by_frame(frame: Framing) -> bool {
+    frame.shows_several() || frame.window().is_some()
 }
 
 /// What a plan key plans: the layout the clip is otherwise shown in, and the frame that is wanted of it.
 fn plan_of_key(key: &str) -> (&str, Option<Framing>) {
-    match key.strip_prefix("frame:").and_then(Framing::from_name).filter(|frame| frame.shows_several()) {
+    match key.strip_prefix("frame:").and_then(Framing::from_name).filter(|frame| planned_by_frame(*frame)) {
+        // A window is the solo frame's crop, shown in a window.
+        Some(frame) if frame.window().is_some() => (WHOLE_FRAME_LAYOUT, Some(frame)),
         Some(frame) => (USUAL, Some(frame)),
         None => (key, None),
     }
@@ -179,8 +186,10 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
                 // The solo frame (`speaker_focus`) fills the frame when the captions are off or over the picture: planned that way too, as `{size}|{pad}|whole`.
                 let ways: &[bool] = if layout == WHOLE_FRAME_LAYOUT { &[false, true] } else { &[false] };
                 for &whole in ways {
-                    for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(layout, shape)) {
-                        for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
+                    // A window frame is for the tall frame only (`StyleChoice::conflict`).
+                    let windowed = frame.is_some_and(|frame| frame.window().is_some());
+                    for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(layout, shape) && (!windowed || shape == Shape::Tall)) {
+                        for pad in Pad::ALL {
                             let usual = is_usual(shape, pad) && !whole;
                             let mut recipe = recipe_for(&clip, shape, pad, frame);
                             recipe.captions.off = whole;

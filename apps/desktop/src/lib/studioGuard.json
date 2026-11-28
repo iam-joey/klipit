@@ -1380,6 +1380,191 @@
           "mode": "bar"
         }
       }
+    },
+    {
+      "captions_on_picture": true,
+      "captions_style": "soft_yellow",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "onebyone",
+        "capLook": "softyellow",
+        "capPos": "low",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "tall",
+        "handle": null,
+        "headline": "plainemoji",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "c",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a tall window with rounded corners, a small yellow word at its bottom, a plain headline with an emoji",
+      "recipe": {
+        "captions": {
+          "anim": "onebyone",
+          "place": "low"
+        },
+        "frame": "tall",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "pad": "corners",
+        "title": {
+          "emoji": "skull",
+          "mode": "bar",
+          "plain": true
+        }
+      }
+    },
+    {
+      "captions_on_picture": true,
+      "captions_style": "glow_slant",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "buildup",
+        "capLook": "glowslant",
+        "capPos": "over",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "square",
+        "handle": null,
+        "headline": "plaincaps",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a square window, slanted glowing captions, small capitals above it",
+      "recipe": {
+        "captions": {
+          "anim": "buildup",
+          "place": "over"
+        },
+        "frame": "square",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "emoji": "skull",
+          "mode": "bar",
+          "plain": true,
+          "upper": true
+        }
+      }
+    },
+    {
+      "captions_on_picture": true,
+      "captions_style": "serif_glow",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "fullline",
+        "capLook": "serifglow",
+        "capPos": "chest",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "solo",
+        "handle": null,
+        "headline": "off",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a serif glow line under the face of a full frame",
+      "recipe": {
+        "captions": {
+          "anim": "fullline",
+          "place": "chest"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "off"
+        }
+      }
     }
   ],
   "clip": {

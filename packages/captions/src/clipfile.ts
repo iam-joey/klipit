@@ -79,7 +79,7 @@ export type RecipeTemplate =
   | { kind: 'comment'; text: string };
 
 /** The title of the clip: left as the caption style has it, off, that with a smaller second line (`text`) under it, or a bar on screen for the whole clip. */
-export type RecipeTitle = { mode: 'off' } | { mode: 'sub'; text: string } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[] };
+export type RecipeTitle = { mode: 'off' } | { mode: 'sub'; text: string } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[]; /** A small plain white line with the coloured word in red (in capitals with `upper`), in place of the style's own title look. */ plain?: boolean; upper?: boolean };
 
 export interface EndCard {
   seconds: number;

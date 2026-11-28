@@ -12,15 +12,16 @@ export interface Mapping {
   layout?: string;
   layout_with_blur?: string;
   background?: string;
-  /** How the people sit in the frame, for the frames that show several of them (`pip`, `split`, `trio`): the plan is `frame:{frame}`. */
+  /** How the people sit in the frame, for the frames that have a plan of their own (`pip`, `split`, `trio`, and the windows `tall` and `square`): the plan is `frame:{frame}`. */
   frame?: string;
-  /** The shape of the video (`1:1`, `4:5`) and the padding round the picture (`padded`, `rounded`). */
+  /** The shape of the video (`1:1`, `4:5`) and the padding round the picture (`padded`, `rounded`, or `corners` for rounded corners alone). */
   size?: string;
   pad?: string;
   caption_style?: string;
   caption_anim?: string;
   caption_place?: string;
-  title?: { mode: string; text?: string };
+  /** `plain`: a bar drawn as a small white line (in capitals with `upper`), with the emoji named after it. */
+  title?: { mode: string; text?: string; plain?: boolean; upper?: boolean; emoji?: string };
   look?: string;
   opening?: string;
   effect?: { kind: string; from?: number; to?: number; strength?: number; params?: Record<string, unknown> };
@@ -347,7 +348,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(pad ? { pad } : {}),
     ...(frame ? { frame } : {}),
     captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim as RecipeCaptions["anim"], place: place as RecipeCaptions["place"], ...(captionsOff ? { off: true } : {}) },
-    ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : { mode: title.mode } as RecipeTitle } : {}),
+    ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : ({ ...title } as RecipeTitle) } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
     ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
     ...(template ? { template: templateWith(template, choice, catalog.limits.poll) } : {}),
@@ -401,7 +402,12 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     else if (mapping.caption_style) checks.push(file.captions?.style === mapping.caption_style && recipe?.captions?.off !== true);
     if (mapping.caption_anim) checks.push(recipe?.captions?.anim === mapping.caption_anim);
     if (mapping.caption_place) checks.push(recipe?.captions?.place === mapping.caption_place);
-    if (mapping.title) checks.push(recipe?.title?.mode === mapping.title.mode);
+    if (mapping.title) {
+      // The plain bars are told from the style's own bar, and from each other by their capitals and emoji.
+      const has = recipe?.title as Mapping["title"] | undefined;
+      const plain = !!mapping.title.plain;
+      checks.push(has?.mode === mapping.title.mode && !!has.plain === plain && (!plain || (!!has.upper === !!mapping.title.upper && (has.emoji ?? null) === (mapping.title.emoji ?? null))));
+    }
     if (mapping.look) checks.push(looks.has(mapping.look));
     if (mapping.opening) checks.push(same(canonicalOpening(recipe?.opening), canonicalOpening(openings[mapping.opening])));
     if (mapping.effect) checks.push(kinds.has(mapping.effect.kind));
