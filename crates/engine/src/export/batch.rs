@@ -22,7 +22,7 @@ use serde_json::json;
 use super::check::Report;
 use super::size::{self, draws_own_captions, Size};
 use super::source::{aligned, probe, Picture};
-use super::{read_captions, render, Cancel, Inputs, Mode, Progress, Settings, Songs};
+use super::{read_captions_stamped, render, CaptionList, Cancel, Inputs, Mode, Progress, Settings, Songs};
 use crate::captions::{self, CAPTIONS_FOLDER};
 use crate::clips::{self, Censor, ClipFile};
 use crate::cover;
@@ -266,6 +266,14 @@ struct Run<'a> {
     settings: String,
     options: &'a Options<'a>,
     cancel: &'a Cancel,
+    /// The kind of video, read from its picks the first time a clip needs it (only a 4K export, which draws its own captions) and kept for the rest.
+    content_type: std::cell::OnceCell<String>,
+}
+
+impl Run<'_> {
+    fn content_type(&self) -> &str {
+        self.content_type.get_or_init(|| crate::effects::content_type_of(self.folder))
+    }
 }
 
 /// What the sound track of a clip is made from, besides the voice: the sounds on it, by their audio, and their levels.
@@ -304,9 +312,9 @@ fn fingerprint(
     censor: &Censor,
     (picture, source_start): (&Path, f64),
     captions: &Path,
+    (list, list_print): &(CaptionList, u64),
 ) -> Result<String> {
     let sounds = sounds_fingerprint(&run.library, clip)?;
-    let list = read_captions(captions)?;
     let mut pictures: Vec<&str> = list
         .frames
         .iter()
@@ -332,7 +340,7 @@ fn fingerprint(
         "picture": file_stamp(picture),
         "source_start": source_start,
         "audio": file_stamp(&run.audio),
-        "captions": [fnv1a(&std::fs::read(captions.join("list.json"))?), drawn.join(";")],
+        "captions": [list_print, drawn.join(";")],
     });
     // A file with its captions drawn at its own size (4K: the same words in the same places, but not enlarged) is not the file a 1080 drawing made; every
     // other export is made, and fingerprinted, as it always was.
@@ -416,6 +424,7 @@ pub fn run(
         settings: Settings::text(home)?,
         options,
         cancel,
+        content_type: std::cell::OnceCell::new(),
     };
     let out = options
         .out
@@ -557,13 +566,11 @@ fn small_picture_warning(picture: &Picture, size: Size, own_captions: bool) -> S
 }
 
 /// Draws the captions of `clip` as wide as the frame of this export (2160 for 4K), in the style and at the frame rate of the usual pictures (`usual`: their
-/// folder, whose list says both), and returns the folder they are in. The text, the title and the end card are drawn at that size, not enlarged from 1080.
-fn draw_big(run: &Run, clip: &ClipFile, usual: &Path, pictures: &captions::BigPictures) -> Result<PathBuf> {
+/// folder, whose list `drawn` says both), and returns the folder they are in. The text, the title and the end card are drawn at that size, not enlarged from 1080.
+fn draw_big(run: &Run, clip: &ClipFile, drawn: &CaptionList, pictures: &captions::BigPictures) -> Result<PathBuf> {
     let file = run.files.get(&clip.id).ok_or_else(|| anyhow::anyhow!("the file of the clip {} is not known", clip.id))?;
-    let drawn = read_captions(usual)?;
-    let content_type = crate::effects::content_type_of(run.folder);
     let options = captions::Options {
-        content_type: &content_type,
+        content_type: run.content_type(),
         style: drawn.style.as_deref(),
         fps: drawn.fps.map(|fps| fps.round() as u32),
     };
@@ -573,12 +580,12 @@ fn draw_big(run: &Run, clip: &ClipFile, usual: &Path, pictures: &captions::BigPi
 
 /// Runs `render` with the folder of the caption pictures an export of `clip` is made from: the usual ones, or (for an export that draws its own, see
 /// [`draws_own_captions`]) pictures drawn for it now, which are taken away when `render` is done, whether it finished, failed or was stopped.
-fn with_captions<T>(run: &Run, clip: &ClipFile, usual: &Path, render: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+fn with_captions<T>(run: &Run, clip: &ClipFile, (usual, list): (&Path, &CaptionList), render: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
     if !draws_own_captions(run.options.mode, run.size) {
         return render(usual);
     }
     let pictures = captions::BigPictures::new(run.folder, run.size);
-    let drawn = draw_big(run, clip, usual, &pictures)?;
+    let drawn = draw_big(run, clip, list, &pictures)?;
     render(&drawn)
 }
 
@@ -604,7 +611,8 @@ fn export_one(
     let found = part_for(folder, run.manifest, reach_from, reach_to, run.size.width())?;
     let source_start = found.source_start;
     let censor = Censor::for_clip(run.home, clip)?;
-    let print = fingerprint(run, clip, &censor, (&found.file, source_start), &captions)?;
+    let usual_list = read_captions_stamped(&captions)?;
+    let print = fingerprint(run, clip, &censor, (&found.file, source_start), &captions, &usual_list)?;
     let finished = |status, report: Report, warning, mix_took, render_took| Exported {
         id: clip.id.clone(),
         file: target.to_path_buf(),
@@ -666,7 +674,7 @@ fn export_one(
             "{text}"
         );
     }
-    let (rendered, mix_took) = with_captions(run, clip, &captions, |drawn_in| paths::in_scratch_dir("export-sound", |scratch| {
+    let (rendered, mix_took) = with_captions(run, clip, (&captions, &usual_list.0), |drawn_in| paths::in_scratch_dir("export-sound", |scratch| {
         let started = Instant::now();
         let sound = scratch.join("sound.wav");
         mix_for_export(
@@ -714,7 +722,7 @@ fn export_one(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::export::Cancel;
+    use crate::export::{read_captions, Cancel};
     use crate::process::scratch;
 
     const FINAL: (Mode, Songs, Size) = (Mode::Final, Songs::With, Size::P1080);
@@ -1115,11 +1123,12 @@ mod tests {
             settings: String::new(),
             options: &options,
             cancel: &cancel,
+            content_type: Default::default(),
         };
         let usual = folder.join(CAPTIONS_FOLDER).join(&clip.id);
         let big = folder.join(captions::big_folder(Size::P2160));
         // A success: the render is given pictures drawn at 2160, and they are gone when it is done.
-        let seen = with_captions(&make(Size::P2160), &clip, &usual, |drawn| {
+        let seen = with_captions(&make(Size::P2160), &clip, (&usual, &read_captions(&usual).unwrap()), |drawn| {
             let list = read_captions(drawn)?;
             Ok((list.width, list.style, list.fps, drawn.starts_with(&big)))
         })
@@ -1127,7 +1136,7 @@ mod tests {
         assert_eq!(seen, (Some(2160), Some("minimal".to_string()), Some(25.0), true));
         assert!(!big.exists(), "nothing is left after a success");
         // A render that fails or is stopped (it gives its error back): the pictures are gone.
-        let stopped = with_captions(&make(Size::P2160), &clip, &usual, |drawn| {
+        let stopped = with_captions(&make(Size::P2160), &clip, (&usual, &read_captions(&usual).unwrap()), |drawn| {
             assert!(drawn.join("list.json").is_file());
             Err::<(), _>(anyhow::anyhow!("stopped"))
         });
@@ -1147,12 +1156,13 @@ mod tests {
             settings: String::new(),
             options: &options2,
             cancel: &cancel,
+            content_type: Default::default(),
         };
-        let failed = with_captions(&run2, &clip2, &folder2.join(CAPTIONS_FOLDER).join(&clip2.id), |_| Ok(()));
+        let failed = { let usual2 = folder2.join(CAPTIONS_FOLDER).join(&clip2.id); with_captions(&run2, &clip2, (&usual2, &read_captions(&usual2).unwrap()), |_| Ok(())) };
         assert!(failed.is_err());
         assert!(!folder2.join(captions::big_folder(Size::P2160)).exists(), "nothing is left after a failed draw");
         // Another size, or a preview, is given the usual pictures and draws nothing.
-        let untouched = with_captions(&make(Size::P1080), &clip, &usual, |drawn| Ok(drawn.to_path_buf())).unwrap();
+        let untouched = with_captions(&make(Size::P1080), &clip, (&usual, &read_captions(&usual).unwrap()), |drawn| Ok(drawn.to_path_buf())).unwrap();
         assert_eq!(untouched, usual);
         assert!(!big.exists());
         // What an export cut off in the middle left is swept at the start of the next.
