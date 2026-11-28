@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
 use super::super::slot::{canvas_height, made_for, picture_width, Area, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
-use super::facecam_above_gameplay::{game_centred, game_crop_for};
+use super::facecam_above_gameplay::{game_centred, game_crop_and_panel};
 use crate::clips::Shape;
 
 pub struct GameOnly;
@@ -34,11 +34,10 @@ impl Layout for GameOnly {
         let (left, wide) = (f64::from(zones.inset), picture_width(zones));
         let bottom = if zones.whole_frame { canvas_height(zones) } else { GAME_BOTTOM };
         let panel = Area::new(left, left, wide, bottom - left);
-        let shape = panel.width / panel.height;
-        let crop = match view.camera {
-            Some(camera) => game_crop_for(&camera, view, shape),
+        let (crop, panel) = match view.camera {
+            Some(camera) => game_crop_and_panel(&camera, view, panel),
             // No camera: the middle of the picture, where the action is.
-            None => game_centred(&Area::new(0.0, 0.0, 0.0, 0.0), view.width, view.height, shape),
+            None => (game_centred(&Area::new(0.0, 0.0, 0.0, 0.0), view.width, view.height, panel.width / panel.height), panel),
         };
         let enlargement = wide / crop.width;
         let most = view.settings.facecam_above_gameplay.max_enlargement;

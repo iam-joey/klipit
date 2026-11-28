@@ -55,14 +55,7 @@ impl Layout for FacecamAboveGameplay {
         // A streamer who is cut out over the game has no camera box to keep out of the game's crop: the game is shown from where its action is
         // (the middle of the picture), with a little of the cut-out in it when that must be, not from beside the cut-out, which cuts the game's
         // character out of the panel.
-        let game_crop = game_crop_for(&camera, view, game_panel.width / game_panel.height);
-        // The game's own subtitles stay whole: the crop is moved to hold the line, or widened (and the panel made shorter) when it is wider
-        // than the crop is. With a cut-out the crop may take in the cut-out, so it has no side to keep to.
-        let limit = if camera.cutout { Area::new(0.0, 0.0, 0.0, 0.0) } else { border };
-        let (game_crop, game_panel) = match camera.subtitles {
-            Some(span) => with_subtitles(game_crop, game_panel, &limit, span, view.width),
-            None => (game_crop, game_panel),
-        };
+        let (game_crop, game_panel) = game_crop_and_panel(&camera, view, game_panel);
         let enlargement = (wide / face_crop.width).max(wide / game_crop.width);
         if enlargement > rules.max_enlargement {
             return Err(Reason::TooBig {
@@ -125,6 +118,17 @@ pub(super) fn game_crop_for(camera: &Camera, view: &View, shape: f64) -> Area {
         game_centred(&camera.border, view.width, view.height, shape)
     } else {
         game_outside(&camera.border, view.width, view.height, shape)
+    }
+}
+
+/// The game's crop for `panel`, and the panel itself: the game's own subtitles stay whole, so the crop is moved to hold the line, or widened (and the panel
+/// made shorter, from its bottom edge up) when the line is wider than the crop is. With a cut-out the crop may take in the cut-out, so it has no side to keep to.
+pub(super) fn game_crop_and_panel(camera: &Camera, view: &View, panel: Area) -> (Area, Area) {
+    let crop = game_crop_for(camera, view, panel.width / panel.height);
+    let limit = if camera.cutout { Area::new(0.0, 0.0, 0.0, 0.0) } else { camera.border };
+    match camera.subtitles {
+        Some(span) => with_subtitles(crop, panel, &limit, span, view.width),
+        None => (crop, panel),
     }
 }
 

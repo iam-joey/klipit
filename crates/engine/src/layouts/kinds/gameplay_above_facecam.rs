@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
 use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
-use super::facecam_above_gameplay::{game_crop_for, trimmed};
+use super::facecam_above_gameplay::{game_crop_and_panel, trimmed};
 use crate::clips::Shape;
 
 pub struct GameplayAboveFacecam;
@@ -51,7 +51,9 @@ impl Layout for GameplayAboveFacecam {
         if game_panel.height < LEAST_GAME_HEIGHT {
             return Err(Reason::NoRoom);
         }
-        let game_crop = game_crop_for(&camera, view, game_panel.width / game_panel.height);
+        // The game's subtitles stay whole; a panel made shorter for them stays against the camera under it.
+        let (game_crop, shorter) = game_crop_and_panel(&camera, view, game_panel);
+        let game_panel = Area::new(shorter.x, game_panel.bottom() - shorter.height, shorter.width, shorter.height);
         let enlargement = (wide / face_crop.width).max(wide / game_crop.width);
         let most = view.settings.facecam_above_gameplay.max_enlargement;
         if enlargement > most {

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
 use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
-use super::facecam_above_gameplay::game_crop_for;
+use super::facecam_above_gameplay::game_crop_and_panel;
 use crate::clips::Shape;
 
 pub struct GameWithInset;
@@ -45,7 +45,7 @@ fn fit_inset(view: &View, layout: &dyn Layout, inset: Inset) -> Result<Fit, Reas
     }
     // With the padding of a card the pictures are as much narrower, and start that far down.
     let (left, wide) = (f64::from(view.settings.zones.inset), picture_width(&view.settings.zones));
-    let game_panel = Area::new(left, GAME_TOP, wide, GAME_BOTTOM - GAME_TOP);
+    let (game_crop, game_panel) = game_crop_and_panel(&camera, view, Area::new(left, GAME_TOP, wide, GAME_BOTTOM - GAME_TOP));
     // What of the camera is shown, and how big it is on the frame.
     let (crop, size) = match inset {
         Inset::Box => (border, (INSET_WIDTH, (INSET_WIDTH * border.height / border.width).round())),
@@ -54,15 +54,15 @@ fn fit_inset(view: &View, layout: &dyn Layout, inset: Inset) -> Result<Fit, Reas
             (window_crop(&camera, view.settings.shapes.window.face_share), (diameter, diameter))
         }
     };
-    // On the side of the frame the camera is on in the source, at the bottom of the game.
+    // On the side of the frame the camera is on in the source, at the bottom of the game, where the game's own subtitles are not: they are at the bottom, so the
+    // window goes to the top corner when the clip has some.
     let at_left = border.centre().0 < view.width / 2.0;
     let place = Area::new(
         if at_left { game_panel.x + INSET_MARGIN } else { game_panel.right() - size.0 - INSET_MARGIN },
-        game_panel.bottom() - size.1 - INSET_MARGIN,
+        if camera.subtitles.is_some() { game_panel.y + INSET_MARGIN } else { game_panel.bottom() - size.1 - INSET_MARGIN },
         size.0,
         size.1,
     );
-    let game_crop = game_crop_for(&camera, view, game_panel.width / game_panel.height);
     let enlargement = (place.width / crop.width).max(wide / game_crop.width);
     let most = view.settings.facecam_above_gameplay.max_enlargement;
     if enlargement > most {
@@ -267,5 +267,17 @@ mod tests {
         let square = settings.for_look(Shape::Square, crate::clips::Pad::None, false);
         assert_eq!(GameWithWindow.fit(&view(&square, Some(camera))).unwrap_err(), Reason::OtherShape);
         assert_eq!(GameWithInset.fit(&view(&square, Some(camera))).unwrap_err(), Reason::OtherShape);
+    }
+
+    #[test]
+    fn with_the_games_own_subtitles_at_the_bottom_the_window_goes_to_the_top_corner_and_the_line_stays_whole() {
+        let settings = settings();
+        let camera = Camera { border: Area::new(0.0, 700.0, 480.0, 270.0), face: None, subtitles: Some((500.0, 1300.0)), cutout: false };
+        let fit = GameWithWindow.fit(&view(&settings, Some(camera))).unwrap();
+        let (game, window) = (fit.placement["game"], fit.placement["window"]);
+        assert_eq!(window.y, game.y + 24.0);
+        // The line is in the crop, which is wider than the panel is tall for, so the panel is shorter.
+        assert!(fit.crops["game"].x <= 500.0 && fit.crops["game"].right() >= 1300.0, "{:?}", fit.crops["game"]);
+        assert!(game.height < 1380.0);
     }
 }

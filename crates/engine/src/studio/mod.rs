@@ -1,4 +1,4 @@
-//! Style Studio: choosing how a clip looks from a list, in six sections (frame, captions, templates, background and colour, music, moves).
+//! Style Studio: choosing how a clip looks from a list, in six sections (frame, captions, templates, background and colour, music, moves), for a podcast or a gaming video.
 //!
 //! * [`catalog`] is the list as data (`catalog.json`): sections, groups and options with their plain labels, whether each is `ready` or
 //!   `to_build`, how a ready one becomes an engine setting (`maps_to`), which kinds of video it is for, its reference reels, and the
@@ -139,7 +139,9 @@ impl Styler {
 //    checks that every ready option makes a preset the engine accepts, so a wrong layout or look name fails there.
 // 4. Extend `tests::a_ready_option_is_what_its_existing_setting_makes` with the option's equivalent existing setting.
 //
-// To switch on a kind of video (gaming): set `enabled` to true on its entry in `kinds`, and make the pipeline hand the kind to `check`.
+// To switch a kind of video on or off: `enabled` on its entry in `kinds`. The kind of the video is handed to `StyleChoice::check`, `build`, `blocked` and `picks`,
+// to `look_for_video` and to `served` (the restyle job reads it from the library; the window asks for the list of the kind of the video it is opened for), so there is
+// nothing else to change. An option that is for one kind only has that kind alone in `applies`; one that is another thing on a podcast video says so in `podcast`.
 
 #[cfg(test)]
 mod tests;
