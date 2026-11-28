@@ -403,14 +403,14 @@ impl<'a> Replanner<'a> {
 
     /// The plan of the clip as `recipe` says (its shape, padding and frame) with `layout` as the frame it is otherwise shown in.
     pub fn plan(&self, recipe: &clips::Recipe, layout: &str) -> Result<plan::Plan> {
-        self.plan_on(&mut self.blank(), &Job { recipe: recipe.clone(), layout: layout.to_string(), lean: false })
+        self.plan_on(&mut self.blank(), recipe, layout, false)
     }
 
     /// Every job's plan, in the order of the jobs, made on all of the Mac's cores.
     pub fn plan_all(&self, jobs: &[Job]) -> Vec<Result<plan::Plan>> {
         // Not every core: the window and the preview copy's encoder are working at the same time.
         let workers = thread::available_parallelism().map_or(1, |cores| usize::from(cores).saturating_sub(1).clamp(1, 4));
-        parallel::map_parallel_with(jobs, workers, || self.blank(), |picked, job| self.plan_on(picked, job))
+        parallel::map_parallel_with(jobs, workers, || self.blank(), |picked, job| self.plan_on(picked, &job.recipe, &job.layout, job.lean))
     }
 
     /// The clip with one part that is a person's pick, for [`Self::plan_on`] to put a style on.
@@ -429,16 +429,18 @@ impl<'a> Replanner<'a> {
         picked
     }
 
-    /// The plan the job asks of `picked` (a clip from [`Self::blank`], which is changed to the job's style and layout and can be used again).
-    fn plan_on(&self, picked: &mut ClipFile, job: &Job) -> Result<plan::Plan> {
+    /// The plan of a job (the style `recipe`, the frame `layout`, `lean`) asked of `picked` (a clip from [`Self::blank`], which is changed to the job's style and layout and
+    /// can be used again).
+    fn plan_on(&self, picked: &mut ClipFile, recipe: &clips::Recipe, layout: &str, lean: bool) -> Result<plan::Plan> {
         check_layout(&Options {
             content_type: "podcast",
-            layout: Some(&job.layout),
+            layout: Some(layout),
             quality: 1080,
         })?;
         // The plan is made for the style that is about to be put on the clip: its shape, padding and frame.
-        picked.recipe = Some(job.recipe.clone());
-        picked.parts[0].layout.clone_from(&job.layout);
+        picked.recipe = Some(recipe.clone());
+        picked.parts[0].layout.clear();
+        picked.parts[0].layout.push_str(layout);
         Ok(plan::plan_with(
             picked,
             &Inputs {
@@ -446,12 +448,12 @@ impl<'a> Replanner<'a> {
                 settings: &self.settings,
                 content_type: "podcast",
                 camera: None,
-                layout: Some(&job.layout),
+                layout: Some(layout),
                 wants_camera: false,
                 voices: &self.voices,
             },
             &self.shared,
-            job.lean,
+            lean,
         ))
     }
 }

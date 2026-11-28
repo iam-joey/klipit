@@ -137,6 +137,9 @@ pub struct Shared {
     said: Vec<Said>,
     people: BTreeMap<usize, Vec<Person>>,
     tones: backdrop::Tones,
+    /// The settings a plan is made with, for each shape, padding and whole-frame there has been a plan for (the zones are the only thing that differs): made once,
+    /// from the settings the first such plan is given, which are those of the clip's one scan (as `people` already assumes).
+    tuned: std::sync::Mutex<Vec<((Shape, Pad, bool), std::sync::Arc<Settings>)>>,
 }
 
 impl Shared {
@@ -152,7 +155,19 @@ impl Shared {
             said: active::said(&clip.words, voices),
             people,
             tones: backdrop::Tones::of(scan),
+            tuned: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    /// `settings` with the zones of a clip of `shape` whose picture has `pad` round it (see [`settings::Layouts::for_look`]), made the first time it is asked for.
+    fn tuned(&self, settings: &Settings, shape: Shape, pad: Pad, whole: bool) -> std::sync::Arc<Settings> {
+        let mut made = self.tuned.lock().expect("planning does not panic");
+        if let Some((_, found)) = made.iter().find(|(key, _)| *key == (shape, pad, whole)) {
+            return found.clone();
+        }
+        let tuned = std::sync::Arc::new(Settings { layouts: settings.layouts.for_look(shape, pad, whole), ..settings.clone() });
+        made.push(((shape, pad, whole), tuned.clone()));
+        tuned
     }
 }
 
@@ -183,11 +198,8 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let size = (f64::from(scan.width), f64::from(scan.height));
     // The zones are those of the clip's shape, with the card's padding when it has one: the layouts read nothing else of either.
     let look = Look::of(clip);
-    let tuned = Settings {
-        layouts: inputs.settings.layouts.for_look(look.shape, look.pad, fill),
-        ..inputs.settings.clone()
-    };
-    let settings = &tuned;
+    let tuned = shared.tuned(inputs.settings, look.shape, look.pad, fill);
+    let settings = &*tuned;
     // Everything is worked out in pixels of the part that was scanned; the file gets pixels of the video.
     let to_video = f64::from(clip.video.width) / size.0;
     let camera = inputs
@@ -1419,6 +1431,17 @@ mod tests {
         // A clip file with none still reads, and the note is left out of the file when there is none.
         clip.planned_for = None;
         assert!(!serde_json::to_string(&clip).unwrap().contains("planned_for"));
+    }
+
+    #[test]
+    fn the_settings_tuned_for_a_shape_and_padding_are_made_once_and_are_what_for_look_makes() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        let shared = Shared::of(&clip(), &scan, &settings, &[]);
+        let first = shared.tuned(&settings, Shape::Square, Pad::Rounded, false);
+        assert!(std::sync::Arc::ptr_eq(&first, &shared.tuned(&settings, Shape::Square, Pad::Rounded, false)));
+        assert!(!std::sync::Arc::ptr_eq(&first, &shared.tuned(&settings, Shape::Square, Pad::Rounded, true)));
+        assert!(!std::sync::Arc::ptr_eq(&first, &shared.tuned(&settings, Shape::Tall, Pad::Rounded, false)));
+        assert_eq!(*first, Settings { layouts: settings.layouts.for_look(Shape::Square, Pad::Rounded, false), ..settings.clone() });
     }
 
     #[test]
