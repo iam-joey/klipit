@@ -17,6 +17,8 @@ export interface Run {
   peak?: number;
   /** Room kept at each side of the word, for the box it may be put on (see `Emphasis.box`). */
   pad?: number;
+  /** The word keeps its own colour in a block whose letters are a blend of two. */
+  plain?: boolean;
 }
 
 /** How the whole block is dressed. */
@@ -28,6 +30,12 @@ export interface Look {
   lineGap: number;
   /** The block leans to the right by this many degrees, about its middle. */
   slant?: number;
+  /** The letters are filled with a blend of two colours from the left of the block to its right (words that stand out keep their own colour). */
+  gradient?: [string, string];
+  /** The words of a line are spread to the block's width. */
+  justify?: boolean;
+  /** The lines start at the left of the block. */
+  align?: 'left';
 }
 
 interface Placed {
@@ -189,14 +197,22 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
     top += line.ascent + line.descent + 2 * padY + look.lineGap;
   }
 
+  // A line that is spread has the room it is short of shared out between its words; else it is centred, or starts at the left.
+  const spread = (line: Line) => (look.justify && line.placed.length > 1 ? (laid.width - 2 * padX - line.width) / (line.placed.length - 1) : 0);
+  const blend = look.gradient ? ctx.createLinearGradient(0, 0, laid.width, 0) : null;
+  if (blend && look.gradient) {
+    blend.addColorStop(0, look.gradient[0]);
+    blend.addColorStop(1, look.gradient[1]);
+  }
   const eachWord = (paint: (placed: Placed, x: number, y: number, alpha: number, line: Line) => void) => {
     for (const [row, line] of laid.lines.entries()) {
-      const left = (laid.width - line.width) / 2;
-      for (const placed of line.placed) {
+      const gap = spread(line);
+      const left = gap || look.align === 'left' ? padX : (laid.width - line.width) / 2;
+      for (const [position, placed] of line.placed.entries()) {
         const alpha = opacity(placed.index);
         if (alpha <= 0) continue;
         ctx.font = fontOf(placed.run);
-        const x = left + placed.x;
+        const x = left + placed.x + gap * position;
         const stand = emphasis?.(placed.index);
         if (stand && stand.scale !== 1) {
           // The word grows about its own middle.
@@ -269,7 +285,7 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
     } else {
       stroked(placed, x, y);
     }
-    ctx.fillStyle = stand?.colour ?? placed.run.colour;
+    ctx.fillStyle = stand?.colour ?? (blend && !placed.run.plain ? blend : placed.run.colour);
     ctx.fillText(placed.run.text, x, y);
   });
   ctx.restore();

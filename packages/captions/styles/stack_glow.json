@@ -1,0 +1,57 @@
+{
+  "name": "stack_glow",
+  "aliases": [],
+  "caption": {
+    "speakerColours": null,
+    "keyword": null,
+    "outline": null,
+    "box": null,
+    "pause": 0.5,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "font": "League Gothic",
+    "size": 82,
+    "case": "upper",
+    "colour": "#ffffff",
+    "shadow": {
+      "dx": 0,
+      "dy": 2,
+      "blur": 6,
+      "colour": "rgba(0,0,0,0.6)"
+    },
+    "glow": {
+      "blur": 10,
+      "words": "all",
+      "colour": "#ffffff",
+      "passes": 2
+    },
+    "lineGap": -10,
+    "words": 5,
+    "chars": 20,
+    "wrap": true,
+    "mode": "phrase",
+    "column": 300
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffd23f",
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 3,
+      "blur": 14,
+      "colour": "rgba(0,0,0,0.6)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 10,
+    "start": 0.12,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

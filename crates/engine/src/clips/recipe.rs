@@ -67,6 +67,10 @@ pub enum CaptionAnim {
     Highlight,
     /// A line of up to about six words, shown whole.
     Fullline,
+    /// One word at a time, each fading in softly, a little big at first.
+    Softin,
+    /// A group that builds word by word, each word dim at first and then lit.
+    Lightup,
 }
 
 /// Where the captions sit.
@@ -85,6 +89,10 @@ pub enum CaptionPlace {
     Low,
     /// Just under the face (the chest of a close-up), a little below the middle.
     Chest,
+    /// Beside the face, at the side with more room, level with it; under the face where neither side has room for words.
+    Beside,
+    /// A tall room for very big words, near the top of the picture and clear of the face (under it where there is no room above).
+    Banner,
 }
 
 /// How the people sit in the frame (the list's own ids, `studio/catalog.json`). `solo`, `centered` and `wide` show the picture in one
@@ -349,6 +357,8 @@ pub enum TitleLook {
     Plain,
     /// The same in capitals, a little smaller.
     PlainCaps,
+    /// Two lines of narrow serif letters over the lower middle of the picture, the first white and the second blue with a mark after it.
+    SerifTwo,
 }
 
 /// What the clip's title is.
@@ -458,6 +468,15 @@ pub enum Emph {
     Zoom,
     /// A short camera shake (the `shake` effect).
     Shake,
+    /// A laughing emoji pops up over the captions (the `sticker` effect).
+    Laugh,
+    /// A skull emoji pops up over the captions.
+    Skull,
+    /// The words of the moment are written as one glowing line low on the picture, in yellow and in red by turns, in place of their captions (an `emphasis`
+    /// effect that says `line`).
+    Line,
+    /// The same, and a skull emoji pops up after the last of them.
+    LineSkull,
 }
 
 /// What the picture does at its cuts. A clip with no choice has hard cuts.

@@ -14,7 +14,8 @@ export type Pop = [number, number][];
 interface Text {
   font: string;
   size: number;
-  case: 'none' | 'upper';
+  /** As written, in capitals, in small letters, or each word with a capital first letter. */
+  case: 'none' | 'upper' | 'lower' | 'title';
   colour: string;
   outline: Outline | null;
   shadow: Shadow | null;
@@ -34,6 +35,11 @@ export interface Tail {
   words: number;
   size: number;
   colour: string | null;
+  /** Another font for those words (a handwritten one), and how they are written (`lower`: in small letters whatever the style's case is). */
+  font?: string;
+  case?: 'lower';
+  /** They stay on the line of the words before them, and only a group of two words or more has them. */
+  sameLine?: boolean;
 }
 
 export interface Keyword {
@@ -80,6 +86,20 @@ export interface CaptionStyle extends Text {
   mode?: 'phrase' | 'word';
   highlight?: Highlight;
   tail?: Tail;
+  /** The block is made as wide as its room (wall to wall), however short the words are, as long as it is no taller than the room. */
+  fill?: boolean;
+  /** The letters are filled with a blend of these two colours, from the left of the block to its right, in place of `colour`. */
+  gradient?: [string, string];
+  /** Never more than this many words on screen, whatever the way the words come says. */
+  most?: number;
+  /** The lines are no wider than this (pixels of the frame), however wide the room is: a narrow stack of short lines. */
+  column?: number;
+  /** At most this many words on a line. */
+  perLine?: number;
+  /** The words of each line are spread to the width of the widest line, with gaps between them. */
+  justify?: boolean;
+  /** The lines start at the left of the block (centred when not given). */
+  align?: 'left';
 }
 
 export interface TitleStyle extends Text {
@@ -143,6 +163,10 @@ const colours: Rule = (value, path, source) => {
   if (!isObject(value)) return fail(path, 'a list of colours by name', source);
   for (const [key, one] of Object.entries(value)) colour(one, `${path}.${key}`, source);
 };
+const pair: Rule = (value, path, source) => {
+  if (!Array.isArray(value) || value.length !== 2) return fail(path, 'two colours', source);
+  value.forEach((one, index) => colour(one, `${path}[${index}]`, source));
+};
 const sizes: Rule = (value, path, source) => {
   if (!isObject(value)) return fail(path, 'a list of sizes by layout', source);
   for (const [key, one] of Object.entries(value)) num(1)(one, `${path}.${key}`, source);
@@ -161,7 +185,7 @@ const shape = (fields: Record<string, Rule>, optional: Record<string, Rule> = {}
 const text = {
   font: str,
   size: num(1),
-  case: oneOf('none', 'upper'),
+  case: oneOf('none', 'upper', 'lower', 'title'),
   colour,
   outline: orNull(shape({ width: num(0), colour })),
   shadow: orNull(shape({ dx: num(), dy: num(), blur: num(0), colour })),
@@ -185,7 +209,15 @@ const rules = shape({
       wrap: bool,
       reveal: orNull(shape({ dim: num(0, 1), seconds: num(0) })),
     },
-    { mode: oneOf('phrase', 'word'), highlight: shape({ colour, ink: colour, box: orNull(shape({ padX: num(0), padY: num(0), radius: num(0) })) }), slant: num(-30, 30), tail: shape({ words: num(1), size: num(1), colour: orNull(colour) }) },
+    { mode: oneOf('phrase', 'word'), highlight: shape({ colour, ink: colour, box: orNull(shape({ padX: num(0), padY: num(0), radius: num(0) })) }), slant: num(-30, 30), tail: shape({ words: num(1), size: num(1), colour: orNull(colour) }, { font: str, case: oneOf('lower'), sameLine: bool }),
+      fill: bool,
+      gradient: pair,
+      most: num(1),
+      column: num(1),
+      perLine: num(1),
+      justify: bool,
+      align: oneOf('left'),
+    },
   ),
   title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }), slant: num(-30, 30), sizeIn: sizes }),
 });
@@ -220,4 +252,12 @@ export class StyleSet {
     }
     return found;
   }
+}
+
+/** A word as a style writes it. */
+export function cased(word: string, how: Text['case']): string {
+  if (how === 'upper') return word.toUpperCase();
+  if (how === 'lower') return word.toLowerCase();
+  if (how === 'title') return word.replace(/\p{L}/u, (letter) => letter.toUpperCase());
+  return word;
 }

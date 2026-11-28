@@ -506,11 +506,46 @@ fn big_moments(clip: &ClipFile) -> Vec<f64> {
     apart
 }
 
-/// The effects for what a style does at the clip's big moments: a zoom or a shake at each; none for `None` or no choice.
+/// The colours a big moment's line is written in, by turns: a warm yellow and a red.
+const LINE_COLOURS: [&str; 2] = ["#ffd21f", "#ff2a2a"];
+/// How long the line of a big moment that picking marked no words for is (seconds).
+const LINE_SECONDS: f64 = 1.5;
+
+/// The lines of the clip's big moments: an emphasis effect over the words of each (the punchline that starts there, as far as it is kept), which says `line` and
+/// its colour; with `skull`, a skull that pops up when the last of them has been said.
+fn line_effects(clip: &ClipFile, skull: bool) -> Vec<Effect> {
+    let timeline = crate::clips::Timeline::new(clip);
+    let mut made = Vec::new();
+    let mut last = None;
+    for (index, at) in big_moments(clip).into_iter().enumerate() {
+        let Some(from) = timeline.clip_time(at) else { continue };
+        let said = clip.scorecard.iter().flat_map(|card| card.punchlines.iter()).find(|punchline| punchline.start == at).and_then(|punchline| timeline.clip_time(punchline.end - 1e-3));
+        let to = said.filter(|to| *to > from).unwrap_or(from + LINE_SECONDS).min(clip.seconds());
+        let (start, end) = crate::effects::to_source(clip, from, to);
+        if end > start {
+            made.push(Effect::new(EffectKind::Emphasis, start, end).with("colour", json!(LINE_COLOURS[index % LINE_COLOURS.len()])).with("scale", json!(1.0)).with("line", json!(true)));
+            last = Some(to);
+        }
+    }
+    if let (true, Some(from)) = (skull, last) {
+        let to = (from + EffectKind::Sticker.usual_seconds().unwrap_or(1.4)).min(clip.seconds());
+        let (start, end) = crate::effects::to_source(clip, from, to);
+        if end > start {
+            made.push(Effect::new(EffectKind::Sticker, start, end).with("emoji", json!("skull")));
+        }
+    }
+    made
+}
+
+/// The effects for what a style does at the clip's big moments: a zoom, a shake or an emoji that pops up at each, or the moment's words as a glowing line; none for `None` or no choice.
 fn emphasis_effects(clip: &ClipFile, emph: Option<Emph>) -> Vec<Effect> {
-    let kind = match emph {
-        Some(Emph::Zoom) => EffectKind::Zoom,
-        Some(Emph::Shake) => EffectKind::Shake,
+    let (kind, emoji) = match emph {
+        Some(Emph::Line) => return line_effects(clip, false),
+        Some(Emph::LineSkull) => return line_effects(clip, true),
+        Some(Emph::Zoom) => (EffectKind::Zoom, None),
+        Some(Emph::Shake) => (EffectKind::Shake, None),
+        Some(Emph::Laugh) => (EffectKind::Sticker, Some("laughing")),
+        Some(Emph::Skull) => (EffectKind::Sticker, Some("skull")),
         Some(Emph::None) | None => return Vec::new(),
     };
     let timeline = crate::clips::Timeline::new(clip);
@@ -520,7 +555,10 @@ fn emphasis_effects(clip: &ClipFile, emph: Option<Emph>) -> Vec<Effect> {
             let from = timeline.clip_time(at)?;
             let to = (from + kind.usual_seconds().unwrap_or(1.0)).min(clip.seconds());
             let (start, end) = crate::effects::to_source(clip, from, to);
-            (end > start).then(|| Effect::new(kind, start, end))
+            (end > start).then(|| match emoji {
+                Some(name) => Effect::new(kind, start, end).with("emoji", json!(name)),
+                None => Effect::new(kind, start, end),
+            })
         })
         .collect()
 }
@@ -1037,6 +1075,19 @@ mod tests {
         let shakes = emphasis_effects(&clip, Some(Emph::Shake));
         assert!(shakes.iter().all(|effect| effect.kind == EffectKind::Shake && (effect.end - effect.start) < 0.5));
         assert!(emphasis_effects(&clip, Some(Emph::None)).is_empty() && emphasis_effects(&clip, None).is_empty());
+        // A line is an emphasis over the words of each moment, yellow and then red; with the skull, one sticker after the last.
+        let lines = emphasis_effects(&clip, Some(Emph::Line));
+        assert_eq!(lines.iter().map(|effect| (effect.kind, effect.text("colour"), effect.params.get("line").and_then(Value::as_bool))).collect::<Vec<_>>(), vec![(EffectKind::Emphasis, Some("#ffd21f"), Some(true)), (EffectKind::Emphasis, Some("#ff2a2a"), Some(true))]);
+        assert!(lines.iter().all(|effect| effect.end > effect.start));
+        let with_skull = emphasis_effects(&clip, Some(Emph::LineSkull));
+        assert_eq!(with_skull.len(), 3);
+        assert!(with_skull[2].kind == EffectKind::Sticker && with_skull[2].text("emoji") == Some("skull") && with_skull[2].start >= lines[1].end - 1e-6);
+        // An emoji pops up at each moment for the sticker's usual time, and is one the captions have a picture of.
+        for (emph, name) in [(Emph::Laugh, "laughing"), (Emph::Skull, "skull")] {
+            let pops = emphasis_effects(&clip, Some(emph));
+            assert_eq!(pops.len(), 2);
+            assert!(pops.iter().all(|effect| effect.kind == EffectKind::Sticker && effect.text("emoji") == Some(name) && effect.end > effect.start), "{pops:?}");
+        }
     }
 
     #[test]

@@ -381,6 +381,94 @@
               }
             },
             {
+              "id": "scriptaccent",
+              "label": "Red caps, script line",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "script_accent"
+              }
+            },
+            {
+              "id": "redwall",
+              "label": "Red wall caps",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "red_wall"
+              }
+            },
+            {
+              "id": "bigword",
+              "label": "Big light word",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "big_word"
+              }
+            },
+            {
+              "id": "giantcaps",
+              "label": "Giant caps",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "giant_caps"
+              }
+            },
+            {
+              "id": "thinside",
+              "label": "Thin condensed",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "thin_beside"
+              }
+            },
+            {
+              "id": "scatter",
+              "label": "Scattered thin words",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "scatter"
+              }
+            },
+            {
+              "id": "floating",
+              "label": "Clean floating words",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "floating"
+              }
+            },
+            {
+              "id": "stackglow",
+              "label": "Glowing stack",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "stack_glow"
+              }
+            },
+            {
               "id": "none",
               "label": "No captions",
               "status": "ready",
@@ -481,13 +569,37 @@
               "maps_to": {
                 "caption_anim": "fullline"
               }
+            },
+            {
+              "id": "softin",
+              "label": "Soft fade-in",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "caption_anim": "softin"
+              }
+            },
+            {
+              "id": "lightup",
+              "label": "Dim, then lit",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "caption_anim": "lightup"
+              }
             }
           ]
         },
         {
           "id": "capPos",
           "label": "Position",
-          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin.",
+          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin. In the free space by the faces puts the words beside the speaker, or between two people: it needs a frame with room there (Wide clip).",
           "options": [
             {
               "id": "below",
@@ -555,6 +667,28 @@
               ],
               "maps_to": {
                 "caption_place": "chest"
+              }
+            },
+            {
+              "id": "beside",
+              "label": "In the free space by the faces",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "beside"
+              }
+            },
+            {
+              "id": "banner",
+              "label": "Big, clear of the face",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "banner"
               }
             }
           ]
@@ -633,6 +767,20 @@
                   "mode": "bar",
                   "emoji": "skull",
                   "look": "plain_caps"
+                }
+              }
+            },
+            {
+              "id": "seriftwo",
+              "label": "Two serif lines",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "look": "serif_two"
                 }
               }
             },
@@ -1190,6 +1338,50 @@
                   "params": {}
                 }
               }
+            },
+            {
+              "id": "laugh",
+              "label": "Emoji pop",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "emph": "laugh"
+              }
+            },
+            {
+              "id": "skull",
+              "label": "Skull pop",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "emph": "skull"
+              }
+            },
+            {
+              "id": "line",
+              "label": "Glowing line",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "emph": "line"
+              }
+            },
+            {
+              "id": "lineskull",
+              "label": "Glowing line + skull",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "emph": "line_skull"
+              }
             }
           ]
         },
@@ -1652,6 +1844,106 @@
         "capPos": "chest",
         "frame": "solo",
         "headline": "off",
+        "opening": "hard"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "big_light_word",
+      "kind": "podcast",
+      "label": "Big light word",
+      "description": "Full frame, one big pale blue word at a time over the middle of the picture, fading in softly.",
+      "tags": [],
+      "set": {
+        "capAnim": "softin",
+        "capLook": "bigword",
+        "capPos": "middle",
+        "frame": "solo",
+        "headline": "off",
+        "opening": "hard"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "giant_wall",
+      "kind": "podcast",
+      "label": "Giant caps",
+      "description": "Full frame, one giant cream word in capitals at a time, wall to wall, clear of the face.",
+      "tags": [],
+      "set": {
+        "capAnim": "onebyone",
+        "capLook": "giantcaps",
+        "capPos": "banner",
+        "frame": "solo",
+        "headline": "off",
+        "opening": "hard"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "red_wall_caps",
+      "kind": "podcast",
+      "label": "Red wall caps",
+      "description": "Full frame, a wall of tall red capitals with a small white line under it, clear of the face.",
+      "tags": [],
+      "set": {
+        "capAnim": "fullline",
+        "capLook": "redwall",
+        "capPos": "banner",
+        "frame": "solo",
+        "headline": "off",
+        "opening": "hard"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "thin_side",
+      "kind": "podcast",
+      "label": "Thin words by the face",
+      "description": "The whole wide picture on black, thin white words beside the speaker.",
+      "tags": [],
+      "set": {
+        "capAnim": "popline",
+        "capLook": "thinside",
+        "capPos": "beside",
+        "frame": "wide",
+        "headline": "off",
+        "opening": "hard"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "serif_title",
+      "kind": "podcast",
+      "label": "Serif title, no captions",
+      "description": "Full frame, a two-line serif title over the lower middle of the picture, white then blue, and no captions.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "capLook": "none",
+        "frame": "solo",
+        "headline": "seriftwo",
+        "opening": "hard"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "stack_glow",
+      "kind": "podcast",
+      "label": "Glowing stack, big lines",
+      "description": "The whole wide picture on black with a dark look, glowing white capitals stacked in the free space by the faces, each word dim and then lit; the big moments as one glowing line in yellow or red, and a skull at the end.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "capAnim": "lightup",
+        "capLook": "stackglow",
+        "capPos": "beside",
+        "emph": "lineskull",
+        "frame": "wide",
+        "headline": "off",
+        "look": "dark",
         "opening": "hard"
       },
       "status": "ready"

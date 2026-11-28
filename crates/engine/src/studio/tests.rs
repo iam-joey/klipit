@@ -12,14 +12,14 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 84] = [
+const READY: [&str; 101] = [
     "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "frame:tall", "frame:square", "size:9:16", "size:1:1", "size:4:5",
-    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
-    "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "headline:on", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:off",
+    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:scriptaccent", "capLook:redwall", "capLook:bigword", "capLook:giantcaps", "capLook:thinside", "capLook:scatter", "capLook:floating", "capLook:stackglow", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline", "capAnim:softin", "capAnim:lightup",
+    "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "capPos:beside", "capPos:banner", "headline:on", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:seriftwo", "headline:off",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "pad:c", "look:natural", "look:dark", "look:bw", "look:warm", "look:film", "look:teal",
     "music:none", "music:steady", "music:rise",
-    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "emph:pushin", "cuts:hard", "cuts:leak", "ending:stop", "ending:handle", "ending:follow", "ending:logo",
+    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "emph:pushin", "emph:laugh", "emph:skull", "emph:line", "emph:lineskull", "cuts:hard", "cuts:leak", "ending:stop", "ending:handle", "ending:follow", "ending:logo",
 ];
 /// Nothing is left to build: every option of the list is ready. An option added later goes here until it is built.
 #[rustfmt::skip]
@@ -188,7 +188,8 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         [
             "punch", "dark", "over", "blur", "x", "news", "hook", "raw", "game", "gcap", "gpip",
             "gx", "graw", "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band",
-            "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak", "red_word_title", "serif_glow_line"
+            "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak", "red_word_title", "serif_glow_line",
+            "big_light_word", "giant_wall", "red_wall_caps", "thin_side", "serif_title", "stack_glow"
         ]
     );
     let ready: Vec<&str> = catalog
@@ -202,7 +203,8 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         ready,
         [
             "punch", "dark", "over", "blur", "x", "news", "hook", "raw", "game", "gcap", "gpip", "gx", "graw",
-            "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band", "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak", "red_word_title", "serif_glow_line"
+            "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band", "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak", "red_word_title", "serif_glow_line",
+            "big_light_word", "giant_wall", "red_wall_caps", "thin_side", "serif_title", "stack_glow"
         ]
     );
     // The default style is what a new video gets, so it is ready and is the podcast default.
@@ -633,6 +635,19 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     assert_eq!(built("headline", "plain").preset.title, bar(TitleLook::Plain, None));
     assert_eq!(built("headline", "plainemoji").preset.title, bar(TitleLook::Plain, Some("skull")));
     assert_eq!(built("headline", "plaincaps").preset.title, bar(TitleLook::PlainCaps, Some("skull")));
+    // The looks of the second reel study: seven caption looks, the soft fade-in, two places, the two-line serif title and the emoji that pops up.
+    for (value, style) in [("scriptaccent", "script_accent"), ("redwall", "red_wall"), ("bigword", "big_word"), ("giantcaps", "giant_caps"), ("thinside", "thin_beside"), ("scatter", "scatter"), ("floating", "floating"), ("stackglow", "stack_glow")] {
+        assert_eq!(built("capLook", value).preset.captions.style.as_deref(), Some(style));
+    }
+    assert_eq!(built("capAnim", "softin").preset.captions.anim, Some(CaptionAnim::Softin));
+    assert_eq!(built("capPos", "beside").preset.captions.place, Some(CaptionPlace::Beside));
+    assert_eq!(built("capPos", "banner").preset.captions.place, Some(CaptionPlace::Banner));
+    assert_eq!(built("headline", "seriftwo").preset.title, bar(TitleLook::SerifTwo, None));
+    assert_eq!(built("emph", "laugh").preset.emph, Some(Emph::Laugh));
+    assert_eq!(built("emph", "skull").preset.emph, Some(Emph::Skull));
+    assert_eq!(built("capAnim", "lightup").preset.captions.anim, Some(CaptionAnim::Lightup));
+    assert_eq!(built("emph", "line").preset.emph, Some(Emph::Line));
+    assert_eq!(built("emph", "lineskull").preset.emph, Some(Emph::LineSkull));
     assert_eq!(built("look", "teal").preset.look.as_deref(), Some("teal"));
     let mut own = choice_with("bg", "color");
     own.bg_colour = Some("#1f3a5f".into());

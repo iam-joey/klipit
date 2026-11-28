@@ -34,11 +34,11 @@ test('every font a style uses is bundled with its licence', () => {
   const fonts = JSON.parse(readFileSync(join(root, 'fonts/fonts.json'), 'utf8'));
   for (const name of styles.names()) {
     const style = styles.get(name);
-    const used = [style.caption.font, style.title.font, style.caption.keyword?.font].filter(Boolean) as string[];
+    const used = [style.caption.font, style.title.font, style.caption.keyword?.font, style.caption.tail?.font].filter(Boolean) as string[];
     for (const font of used) assert.ok(font in fonts, `${name} uses ${font}`);
   }
   const licences = readFileSync(join(root, 'fonts/README.md'), 'utf8');
-  for (const family of ['Inter', 'Nunito Sans', 'League Gothic', 'Gelasio']) assert.match(licences, new RegExp(family));
+  for (const family of ['Inter', 'Nunito Sans', 'League Gothic', 'Gelasio', 'Great Vibes', 'Barlow Condensed', 'Quicksand', 'Noto Serif']) assert.match(licences, new RegExp(family));
 });
 
 test('a style file with a mistake says where, and a new file is a new style', () => {
@@ -47,7 +47,7 @@ test('a style file with a mistake says where, and a new file is a new style', ()
   writeFileSync(join(dir, 'quiet.json'), JSON.stringify({ ...style, name: 'quiet' }));
   const set = loadStyles(STYLES_DIR, dir, join(dir, 'there-is-no-such-folder'));
   assert.equal(set.get('quiet').caption.font, 'Inter Medium');
-  assert.equal(set.names().length, 21);
+  assert.equal(set.names().length, 29);
 
   writeFileSync(join(dir, 'minimal.json'), JSON.stringify({ ...style, caption: { ...style.caption, size: 30 } }));
   assert.equal(loadStyles(STYLES_DIR, dir).get('minimal').caption.size, 30, 'a file of the same name replaces the built-in one');

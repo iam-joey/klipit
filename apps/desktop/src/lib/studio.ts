@@ -288,13 +288,45 @@ export function bigMoments(clip: Pick<PreviewClip, "kept"> & { scorecard?: { pun
 
 /** The zoom or shake effects an emphasis choice puts on the clip's big moments (`recipes::emphasis_effects`), as the rules' own. */
 function emphasisEffects(emph: string | undefined, clip: PreviewClip): Effect[] {
-  if (emph !== "zoom" && emph !== "shake") return [];
+  if (emph === "line" || emph === "line_skull") return lineEffects(clip, emph === "line_skull");
+  if (emph === undefined || !Object.hasOwn(EMPH_EFFECTS, emph)) return [];
+  const { kind, emoji } = EMPH_EFFECTS[emph]!;
   const seconds = clipSeconds(clip.kept);
   return bigMoments(clip as never).map((at) => {
     const from = toClip(clip.kept, at);
-    return { kind: emph, start: toSource(clip.kept, from), end: toSource(clip.kept, Math.min(seconds, from + USUAL_SECONDS[emph]!)), strength: USUAL_STRENGTH, source: "auto" };
+    return { kind, start: toSource(clip.kept, from), end: toSource(clip.kept, Math.min(seconds, from + USUAL_SECONDS[kind]!)), strength: USUAL_STRENGTH, ...(emoji ? { params: { emoji } } : {}), source: "auto" };
   });
 }
+
+/** The colours a big moment's line is written in, by turns, and how long the line of a moment with no marked words is (`recipes::LINE_COLOURS`, `LINE_SECONDS`). */
+const LINE_COLOURS = ["#ffd21f", "#ff2a2a"];
+const LINE_SECONDS = 1.5;
+
+/** The lines of the clip's big moments, and with `skull` a skull after the last (`recipes::line_effects`). */
+function lineEffects(clip: PreviewClip, skull: boolean): Effect[] {
+  const seconds = clipSeconds(clip.kept);
+  const punchlines = (clip as { scorecard?: { punchlines?: { start: number; end: number }[] } }).scorecard?.punchlines ?? [];
+  const kept = (at: number) => clip.kept.some((span) => span.start <= at && at <= span.end);
+  const made: Effect[] = [];
+  let last: number | null = null;
+  for (const [index, at] of bigMoments(clip as never).entries()) {
+    const from = toClip(clip.kept, at);
+    const end = punchlines.find((punchline) => punchline.start === at)?.end;
+    const said = end !== undefined && kept(end - 1e-3) ? toClip(clip.kept, end - 1e-3) : null;
+    const to = Math.min(seconds, said !== null && said > from ? said : from + LINE_SECONDS);
+    if (to <= from) continue;
+    made.push({ kind: "emphasis", start: toSource(clip.kept, from), end: toSource(clip.kept, to), strength: USUAL_STRENGTH, params: { colour: LINE_COLOURS[index % LINE_COLOURS.length]!, line: true, scale: 1 }, source: "auto" });
+    last = to;
+  }
+  if (skull && last !== null) {
+    const to = Math.min(seconds, last + USUAL_SECONDS.sticker!);
+    if (to > last) made.push({ kind: "sticker", start: toSource(clip.kept, last), end: toSource(clip.kept, to), strength: USUAL_STRENGTH, params: { emoji: "skull" }, source: "auto" });
+  }
+  return made;
+}
+
+/** What each emphasis is as an effect: a zoom, a shake, or an emoji that pops up over the captions (a sticker). */
+const EMPH_EFFECTS: Record<string, { kind: string; emoji?: string }> = { zoom: { kind: "zoom" }, shake: { kind: "shake" }, laugh: { kind: "sticker", emoji: "laughing" }, skull: { kind: "sticker", emoji: "skull" } };
 
 /** How much an effect has when nothing says (`Effect::usual_strength`). */
 const USUAL_STRENGTH = 0.5;

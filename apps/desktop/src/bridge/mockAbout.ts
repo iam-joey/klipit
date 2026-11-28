@@ -13,7 +13,7 @@ const licences: Licences = {
     { name: "yt-dlp 2026.10.26 (yt-dlp)", licence: "The Unlicense (public domain)", details: "Source: https://github.com/yt-dlp/yt-dlp" },
     { name: "Certificate authorities (tools/cacert.pem)", licence: "MPL-2.0", details: "Mozilla's list of trusted certificate authorities, as published by curl." },
     { name: "Caption drawing program (captions/)", licence: "MIT and BSD-3-Clause (@napi-rs/canvas and Skia)", details: "https://github.com/Brooooooklyn/canvas" },
-    { name: "Caption fonts (captions/fonts)", licence: "SIL Open Font Licence 1.1", details: "Inter, Nunito Sans, League Gothic and Gelasio." },
+    { name: "Caption fonts (captions/fonts)", licence: "SIL Open Font Licence 1.1", details: "Inter, Nunito Sans, League Gothic, Gelasio, Great Vibes, Barlow Condensed, Quicksand and Noto Serif." },
     { name: "YuNet face model (built into the program)", licence: "MIT", details: "From OpenCV Zoo. https://github.com/opencv/opencv_zoo" },
     { name: "MediaPipe Face Landmarker models (built into the program)", licence: "Apache-2.0", details: "Google's face landmark and blendshape models, converted to ONNX. Licence text: licenses/mediapipe-LICENSE.txt. https://github.com/google-ai-edge/mediapipe" },
     { name: "Starter sound effects (built into the program)", licence: "none needed", details: "The seven sounds are made by code, not recorded or taken from anywhere." },

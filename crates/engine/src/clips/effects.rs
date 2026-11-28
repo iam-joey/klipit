@@ -115,8 +115,9 @@ impl EffectKind {
             EffectKind::Whip => &["direction"],
             // "fade" (the usual) or "cut"; for a cut, how many frames of white (1 to 4, one when not given).
             EffectKind::Flash => &["mode", "frames"],
-            // A colour such as "#ffe23d" (the style's keyword colour when not given), and how big the word gets (1.25).
-            EffectKind::Emphasis => &["colour", "scale"],
+            // A colour such as "#ffe23d" (the style's keyword colour when not given), and how big the word gets (1.25). With `line` true the words said in
+            // it are written as one glowing line low on the picture in that colour, in place of their captions.
+            EffectKind::Emphasis => &["colour", "scale", "line"],
             // The name of the emoji (see the stickers folder of the captions), where its middle goes as [x, y] of the
             // frame (above the captions when not given) and how wide it is as a share of the frame's width.
             EffectKind::Sticker => &["emoji", "at", "size"],
