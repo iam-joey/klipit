@@ -16,7 +16,7 @@ function Keys({ shortcut }: { shortcut: Shortcut }) {
   );
 }
 
-/** The keyboard shortcuts of a screen, read from the table they are handled from. Every one is also a button on the screen. */
+/** The keyboard shortcuts of a screen, read from the table they are handled from. Every one can also be done with the mouse. */
 export function ShortcutsDialog({ screen, onClose }: { screen: Screen; onClose: () => void }) {
   const all = shortcutsFor(screen);
   const groups = [...new Set(all.map((shortcut) => shortcut.group))];
@@ -39,7 +39,7 @@ export function ShortcutsDialog({ screen, onClose }: { screen: Screen; onClose: 
           </dl>
         </section>
       ))}
-      <p className="muted small">They do not work while you are typing in a box. Everything here is also a button on the screen.</p>
+      <p className="muted small">They do not work while you are typing in a box. Everything here can also be done with the mouse.</p>
       <div className="dialog-actions">
         <Button variant="primary" onClick={onClose}>
           Close

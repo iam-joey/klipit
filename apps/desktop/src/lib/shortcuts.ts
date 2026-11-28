@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
  * (`useShortcuts`) and the list the person reads (`ShortcutsDialog`) both come from it.
  *
  * Plain keys only, except two with Cmd that the app menu does not use (the menu has Cmd+, Cmd+1 Cmd+2 and the usual Mac ones: see `RESERVED`).
- * A shortcut never runs while a person types in a field, and every one of them is a button on the screen too.
+ * A shortcut never runs while a person types in a field, and every one of them can be done with the mouse too (a button, the video's own controls, or a click on a clip).
  */
 
 export type Screen = "clips" | "studio";
