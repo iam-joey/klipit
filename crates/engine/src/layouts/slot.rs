@@ -10,11 +10,21 @@
 use std::collections::BTreeMap;
 
 use super::settings;
-use crate::clips::Rect;
+use crate::clips::{Rect, Shape};
 
-/// The vertical frame every layout fills.
+/// The frame every layout fills: 1080 wide, and 1920 tall for the usual 9:16 (1080 for 1:1 and 1350 for 4:5, see [`canvas_height`]).
 pub const CANVAS_WIDTH: f64 = 1080.0;
-pub const CANVAS_HEIGHT: f64 = 1920.0;
+pub const CANVAS_HEIGHT: f64 = Shape::Tall.height() as f64;
+
+/// How tall the frame is that `zones` are for.
+pub fn canvas_height(zones: &settings::Zones) -> f64 {
+    f64::from(zones.canvas_height)
+}
+
+/// The width the picture may have: the frame's, less the padding of a card on each side.
+pub fn picture_width(zones: &settings::Zones) -> f64 {
+    CANVAS_WIDTH - 2.0 * f64::from(zones.inset)
+}
 
 /// A rectangle with fractions of a pixel, for working things out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +55,11 @@ impl Area {
 
     pub fn centre(&self) -> (f64, f64) {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+
+    /// Whether the two areas share any room (areas that only meet at an edge do not).
+    pub fn overlaps(&self, other: &Area) -> bool {
+        self.x < other.right() && other.x < self.right() && self.y < other.bottom() && other.y < self.bottom()
     }
 
     /// The share of `other` that lies inside this area, 0 to 1.
@@ -115,6 +130,7 @@ pub struct Camera {
 }
 
 /// What a layout is given for one stretch of the picture.
+#[derive(Clone, Copy)]
 pub struct View<'a> {
     /// The size of the picture, in pixels.
     pub width: f64,
@@ -124,6 +140,8 @@ pub struct View<'a> {
     pub focus: Option<Area>,
     /// The face of the other person, for a layout that shows two.
     pub partner: Option<Area>,
+    /// The face of a third person, for a layout that shows three.
+    pub third: Option<Area>,
     pub camera: Option<Camera>,
     /// Whether the layout may leave room to zoom in on jump cuts.
     pub allow_zoom: bool,
@@ -150,6 +168,38 @@ pub enum Reason {
     FaceSmall {
         landing: f64,
     },
+    /// The layout is made for the 9:16 frame only.
+    OtherShape,
+}
+
+/// The limits a crop of a face is held to, one by one: the face fits in the crop; the crop is not enlarged past the most allowed; the face does not
+/// land smaller than the smallest allowed (its height on the frame, in pixels).
+pub fn face_fits(rules: &settings::SpeakerFocus, crop: &Area, face: &Area) -> Result<(), Reason> {
+    if crop.holds(face) < rules.face_fit {
+        return Err(Reason::FaceCut);
+    }
+    Ok(())
+}
+
+pub fn not_too_big(rules: &settings::SpeakerFocus, scale: f64) -> Result<(), Reason> {
+    if scale > rules.max_enlargement {
+        return Err(Reason::TooBig { needed: scale, most: rules.max_enlargement });
+    }
+    Ok(())
+}
+
+pub fn not_too_small(rules: &settings::SpeakerFocus, landing: f64) -> Result<(), Reason> {
+    if landing < rules.smallest_face {
+        return Err(Reason::FaceSmall { landing });
+    }
+    Ok(())
+}
+
+/// All three, in that order, for a face shown in `crop` at `scale` times its size in the picture.
+pub fn face_crop_is_fine(rules: &settings::SpeakerFocus, crop: &Area, face: &Area, scale: f64) -> Result<(), Reason> {
+    face_fits(rules, crop, face)?;
+    not_too_big(rules, scale)?;
+    not_too_small(rules, face.height * scale)
 }
 
 impl std::fmt::Display for Reason {
@@ -167,6 +217,7 @@ impl std::fmt::Display for Reason {
                 "no room for the title and captions without covering a face"
             ),
             Reason::TooSmall => write!(f, "the picture is too small"),
+            Reason::OtherShape => write!(f, "the layout is only for the 9:16 frame"),
             Reason::FaceSmall { landing } => write!(
                 f,
                 "the face would be only {landing:.0} pixels tall even in a close crop"
@@ -213,6 +264,23 @@ pub trait Layout: Sync {
         false
     }
 
+    /// The shapes of frame it is made for. A layout whose places are numbers on the 9:16 frame says that here; the plan, the studio's list of plans and
+    /// the choice's checks all read it.
+    fn shapes(&self) -> &'static [Shape] {
+        &Shape::ALL
+    }
+
+    /// How round the corners of the window are, for a layout that is a card: the page it draws leaves the picture showing through a window of this radius,
+    /// and the clip file says so (`corners`, as for any piece) for whatever else draws the picture.
+    fn window_radius(&self) -> Option<u32> {
+        None
+    }
+
+    /// Whether a person may pick it as a layout: a card layout (`kinds::cards`) comes with its template instead.
+    fn listed(&self) -> bool {
+        true
+    }
+
     /// How the layout shows `view`, or why it cannot.
     fn fit(&self, view: &View) -> Result<Fit, Reason>;
 
@@ -227,13 +295,22 @@ pub trait Layout: Sync {
     }
 }
 
+/// Refuses a frame that `layout` is not made for (`Layout::shapes`): the frame is the one `zones` are for.
+pub fn made_for(layout: &dyn Layout, zones: &settings::Zones) -> Result<(), Reason> {
+    match Shape::of_height(zones.canvas_height) {
+        Some(shape) if layout.shapes().contains(&shape) => Ok(()),
+        _ => Err(Reason::OtherShape),
+    }
+}
+
 /// Every layout the engine has.
-pub fn all() -> [&'static dyn Layout; 8] {
+pub fn all() -> [&'static dyn Layout; 12] {
     use super::kinds::{
-        band_on_black::BandOnBlack, facecam_above_gameplay::FacecamAboveGameplay,
+        band_on_black::BandOnBlack, cards::{NewsCard, PostCard}, facecam_above_gameplay::FacecamAboveGameplay,
         full_frame_on_blur::FullFrameOnBlur, full_frame_on_dark::FullFrameOnDark,
         game_with_inset::GameWithInset, gameplay_above_facecam::GameplayAboveFacecam,
-        speaker_focus::SpeakerFocus, two_up::TwoUp,
+        picture_in_picture::PictureInPicture, speaker_focus::SpeakerFocus, three_up::ThreeUp,
+        two_up::TwoUp,
     };
     [
         &SpeakerFocus,
@@ -242,6 +319,10 @@ pub fn all() -> [&'static dyn Layout; 8] {
         &FullFrameOnBlur,
         &FullFrameOnDark,
         &TwoUp,
+        &PictureInPicture,
+        &ThreeUp,
+        &PostCard,
+        &NewsCard,
         &GameplayAboveFacecam,
         &GameWithInset,
     ]
@@ -264,11 +345,11 @@ pub fn stack_extras(zones: &settings::Zones) -> f64 {
 /// margins.
 pub fn whole_picture(view: &View) -> (Area, Area, f64) {
     let zones = &view.settings.zones;
-    let room = CANVAS_HEIGHT - f64::from(zones.top) - f64::from(zones.bottom);
+    let room = canvas_height(zones) - f64::from(zones.top) - f64::from(zones.bottom);
     let picture = view
         .focus
         .unwrap_or_else(|| Area::new(0.0, 0.0, view.width, view.height));
-    let scale = (CANVAS_WIDTH / picture.width).min((room - stack_extras(zones)) / picture.height);
+    let scale = (picture_width(zones) / picture.width).min((room - stack_extras(zones)) / picture.height);
     let (width, height) = (picture.width * scale, picture.height * scale);
     let stack = height + stack_extras(zones);
     let top = f64::from(zones.top) + (room - stack) / 2.0 + f64::from(zones.title_height) + f64::from(zones.gap);
@@ -312,7 +393,7 @@ pub fn above_and_below(shown: &Area, zones: &settings::Zones) -> Zones {
     );
     let title_y = (shown.y - gap - title_height).max(f64::from(zones.top));
     let captions_y =
-        (shown.bottom() + gap).min(CANVAS_HEIGHT - f64::from(zones.bottom) - captions_height);
+        (shown.bottom() + gap).min(canvas_height(zones) - f64::from(zones.bottom) - captions_height);
     Zones {
         title: Area::new(side, title_y, wide, title_height),
         captions: Area::new(side, captions_y, wide, captions_height),
@@ -358,6 +439,10 @@ mod tests {
                 "full_frame_on_blur",
                 "full_frame_on_dark",
                 "two_up",
+                "picture_in_picture",
+                "three_up",
+                "post_card",
+                "news_card",
                 "gameplay_above_facecam",
                 "game_with_inset"
             ]

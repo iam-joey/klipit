@@ -17,13 +17,14 @@
 //!
 //! Captions and stickers are not here: they are pictures drawn by the captions library, which reads the same effects.
 
+use super::bound::end_frames;
 use std::fmt::Write;
 
 use super::plan::{part_at, placement};
 use super::settings::Effects;
 use super::size::Size;
 use super::source::FrameSpan;
-use crate::clips::{ClipFile, Effect, EffectKind, Timeline};
+use crate::clips::{ClipFile, Effect, EffectKind, Shape, Timeline};
 
 /// The finished video's clock against the source video's: the kept parts as frames, laid end to end.
 pub struct Clock {
@@ -79,6 +80,7 @@ pub struct Bar {
 #[derive(Clone, Copy)]
 pub struct Frame {
     pub size: Size,
+    pub shape: Shape,
     pub fps: f64,
 }
 
@@ -88,7 +90,7 @@ impl Frame {
     }
 
     fn height(self) -> f64 {
-        f64::from(self.size.height())
+        f64::from(self.size.frame_height(self.shape))
     }
 
     /// The frame's width against the 1080 the settings' pixels are for.
@@ -166,7 +168,7 @@ fn perspective(prelude: &str, corners: [(String, String); 4], enable: &str) -> S
 pub fn focus(clip: &ClipFile, at: f64, size: Size) -> (f64, f64) {
     let middle = (
         f64::from(size.width()) / 2.0,
-        f64::from(size.height()) / 2.0,
+        f64::from(size.frame_height(clip.shape())) / 2.0,
     );
     let Some(part) = clip.parts.get(part_at(&clip.parts, at)) else {
         return middle;
@@ -436,8 +438,8 @@ fn top_level_commas(chain: &str) -> Vec<String> {
     out.into_iter().filter(|part| !part.is_empty()).collect()
 }
 
-fn progress_bar(placed: &Placed, frame: Frame, fx: &Effects, matrix: &str) -> Bar {
-    let (w, h) = (frame.size.width(), frame.size.height());
+fn progress_bar(placed: &Placed, frame: Frame, fx: &Effects, matrix: &str, seconds: f64) -> Bar {
+    let (w, h) = (frame.size.width(), frame.size.frame_height(frame.shape));
     let bar = (fx.bar.height * frame.scale() / 2.0).round().max(1.0) as u32 * 2;
     let colour = placed
         .effect
@@ -456,8 +458,10 @@ fn progress_bar(placed: &Placed, frame: Frame, fx: &Effects, matrix: &str) -> Ba
             fx.bar.track
         ),
         source: format!(
-            "color=c=0x{colour}:s={w}x{bar}:r={:.6},format=rgb24,scale=out_color_matrix={matrix}:out_range=tv:flags=bicubic,format=yuv420p[bar]",
-            frame.fps
+            "color=c=0x{colour}:s={w}x{bar}:r={:.6},format=rgb24,scale=out_color_matrix={matrix}:out_range=tv:flags=bicubic,format=yuv420p,{}[bar]",
+            frame.fps,
+            // As long as the clip (a window of it is shorter), so that it ends with the picture and not before or never.
+            end_frames((seconds * frame.fps).ceil() as i64 + 1)
         ),
         overlay: format!(
             "overlay=x='-{w}+{w}*clip((t-{:.5})/{:.5},0,1)':y={y}:eof_action=pass:{enable}",
@@ -542,7 +546,7 @@ pub fn build(
         bar: placed
             .iter()
             .find(|p| p.effect.kind == EffectKind::ProgressBar)
-            .map(|p| progress_bar(p, frame, fx, matrix)),
+            .map(|p| progress_bar(p, frame, fx, matrix, clock.seconds)),
     }
 }
 
@@ -562,6 +566,7 @@ mod tests {
     fn frame() -> Frame {
         Frame {
             size: Size::P1080,
+            shape: Shape::Tall,
             fps: 25.0,
         }
     }

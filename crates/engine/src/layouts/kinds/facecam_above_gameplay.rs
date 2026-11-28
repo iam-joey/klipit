@@ -10,7 +10,8 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::super::slot::{made_for, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use crate::clips::Shape;
 
 pub struct FacecamAboveGameplay;
 
@@ -22,8 +23,14 @@ impl Layout for FacecamAboveGameplay {
         "facecam_above_gameplay"
     }
 
+    /// Its places are numbers on the 1080 x 1920 frame.
+    fn shapes(&self) -> &'static [Shape] {
+        &[Shape::Tall]
+    }
+
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
         let rules = &view.settings.facecam_above_gameplay;
+        made_for(self, &view.settings.zones)?;
         let camera = view.camera.ok_or(Reason::NoCamera)?;
         let border = camera.border;
         if border.width < 2.0 || border.height < 2.0 {
@@ -261,6 +268,7 @@ mod tests {
             height: 1080.0,
             focus: None,
             partner: None,
+            third: None,
             camera,
             allow_zoom: false,
             settings,
@@ -306,6 +314,17 @@ mod tests {
         let mirrored = FacecamAboveGameplay.fit(&view(&settings, Some(right))).unwrap().crops["game"];
         assert!(mirrored.x < 960.0 - 200.0 && mirrored.right() > 960.0 + 200.0 && mirrored.right() - 1086.0 <= 129.0 + 2.0, "{mirrored:?}");
         let _ = middle;
+    }
+
+    #[test]
+    fn its_places_are_for_the_9_16_frame_only_so_a_square_or_4_5_frame_refuses_it() {
+        let settings = settings();
+        let camera = Some(camera(Area::new(0.0, 472.0, 388.0, 218.0)));
+        for shape in [crate::clips::Shape::Square, crate::clips::Shape::Portrait] {
+            let tuned = settings.for_look(shape, crate::clips::Pad::None, false);
+            assert_eq!(FacecamAboveGameplay.fit(&view(&tuned, camera)).unwrap_err(), Reason::OtherShape);
+        }
+        assert!(FacecamAboveGameplay.fit(&view(&settings, camera)).is_ok());
     }
 
     #[test]

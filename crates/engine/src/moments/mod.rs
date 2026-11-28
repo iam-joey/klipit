@@ -165,20 +165,19 @@ pub fn lines_for_model(
     moments: &[Moment],
     numbers: std::ops::RangeInclusive<usize>,
 ) -> String {
-    let mut text = String::new();
-    for number in numbers {
-        let sentence = &transcript.sentences[number - 1];
-        let strong = moments
-            .iter()
-            .any(|moment| sentence.start < moment.end && sentence.end > moment.start);
-        let marker = if strong { ">>" } else { "  " };
-        text.push_str(&format!(
-            "{number} [{}] {marker} {}\n",
-            clock(sentence.start),
-            sentence.text
-        ));
-    }
-    text
+    numbers
+        .map(|number| line_for_model(transcript, moments, number))
+        .collect()
+}
+
+/// One line of [`lines_for_model`]: sentence `number` (counted from 1).
+pub fn line_for_model(transcript: &Transcript, moments: &[Moment], number: usize) -> String {
+    let sentence = &transcript.sentences[number - 1];
+    let strong = moments
+        .iter()
+        .any(|moment| sentence.start < moment.end && sentence.end > moment.start);
+    let marker = if strong { ">>" } else { "  " };
+    format!("{number} [{}] {marker} {}\n", clock(sentence.start), sentence.text)
 }
 
 /// The signals that make up a second's score.

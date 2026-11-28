@@ -49,6 +49,16 @@ export const tauriBridge: Bridge = {
   cancelJob: (id) => ask("cancel_job", { id }),
   setTicks: (key, ids) => ask("set_ticks", { key, ids }),
   restyle: (key, options) => ask("restyle", { key, options }),
+  styleCatalog: () => ask("style_catalog"),
+  styleBlocked: (choice, kind = "podcast") => ask("style_blocked", { choice, kind }),
+  applyStyle: (key, clip, choice) => ask("restyle", { key, options: { studio: choice, clip } }),
+  applyStyleToAll: (key, choice) => ask("restyle", { key, options: { studio: choice } }),
+  studioLook: (key, clip) => ask("studio_look", { key, clip }),
+  studioPicture: (key, clip) => ask("studio_picture", { key, clip }),
+  studioPreviewCopy: (key, clip) => ask("studio_preview_copy", { key, clip }),
+  myStyle: () => ask("my_style"),
+  saveMyStyle: (choice) => ask("save_my_style", { choice }),
+  clearMyStyle: () => ask("clear_my_style"),
   showMore: (key) => ask("show_more", { key }),
   setCamera: (key, box) => ask("set_camera", { key, rect: box }),
   exportClips: (key, ids, size) => ask("export_clips", { key, ids, size }),
@@ -81,9 +91,21 @@ export const tauriBridge: Bridge = {
     const chosen = await open({ multiple: false, title: "Choose a video", filters: [{ name: "Video", extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mp3", "m4a", "wav"] }] });
     return typeof chosen === "string" ? chosen : null;
   },
+  async chooseSubtitles() {
+    const chosen = await open({ multiple: false, title: "Choose a subtitle file", filters: [{ name: "Subtitles", extensions: ["srt", "vtt"] }] });
+    return typeof chosen === "string" ? chosen : null;
+  },
   onFileDrop: (listener) => getCurrentWebview().onDragDropEvent((event) => {
     if (event.payload.type === "drop" && event.payload.paths[0]) listener(event.payload.paths[0]);
   }),
+  async chooseImage() {
+    const chosen = await open({ multiple: false, title: "Choose a picture", filters: [{ name: "Picture", extensions: ["png", "jpg", "jpeg", "webp"] }] });
+    return typeof chosen === "string" ? chosen : null;
+  },
+  async showPicture(path) {
+    await ask("allow_picture", { path });
+    return convertFileSrc(path);
+  },
   async chooseFolder(start) {
     const chosen = await open({ directory: true, multiple: false, defaultPath: start ?? undefined, title: "Choose a folder" });
     return typeof chosen === "string" ? chosen : null;

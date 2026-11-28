@@ -650,7 +650,11 @@ mod tests {
             source_start: 0.0,
             match_score: 1.0,
         };
+        // A video that has a 4K picture: a 4K frame is cut from the tallest part (a 1080p video's would be cut from its 1080 one).
+        let mut uhd = manifest.info.clone();
+        (uhd.width, uhd.height) = (3840, 2160);
         let manifest = Manifest {
+            info: uhd,
             sections: vec![
                 more("sections/c.mp4", 2160),
                 more("sections/a.mp4", 1080),

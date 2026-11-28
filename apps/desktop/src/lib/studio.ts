@@ -1,0 +1,474 @@
+// What the Style Studio screen knows about a choice, all of it read from the list (`catalog.json`, through the bridge): which options can be
+// picked, which extra inputs a choice needs, what layout it means, what clip file it would make (for the preview), and, the other way round,
+// which choice a clip already has. Nothing here is written for one option: an option the list switches on starts working by itself.
+
+import { heightOf, type ClipFile, type Shape } from "@captions/clipfile.ts";
+import { leakStarts } from "@captions/leak.ts";
+import { timeline } from "@captions/timeline.ts";
+import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
+
+/** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
+export interface Mapping {
+  layout?: string;
+  layout_with_blur?: string;
+  background?: string;
+  /** How the people sit in the frame, for the frames that show several of them (`pip`, `split`, `trio`): the plan is `frame:{frame}`. */
+  frame?: string;
+  /** The shape of the video (`1:1`, `4:5`) and the padding round the picture (`padded`, `rounded`). */
+  size?: string;
+  pad?: string;
+  caption_style?: string;
+  caption_anim?: string;
+  caption_place?: string;
+  title?: { mode: string; text?: string };
+  look?: string;
+  opening?: string;
+  effect?: { kind: string; from?: number; to?: number; strength?: number; params?: Record<string, unknown> };
+  end_card?: { seconds: number; fade_in: number };
+  music?: { family?: string; level?: number; rise?: { peak: number; seconds: number } };
+  clear_music?: boolean;
+  steady_music?: boolean;
+  captions_off?: boolean;
+  /** A card or sticker the headline goes on; its words are the choice's own (see `inputsOf`). */
+  template?: { kind: string; dark?: boolean; name?: string; handle?: string; question?: string; a?: string; b?: string; text?: string };
+  emph?: string;
+  /** What the picture does at a cut: `leak`, a warm flare over it (drawn with the captions). */
+  cuts?: string;
+  follow?: Record<string, unknown>;
+  /** The person's logo as a watermark (the choice's `logo`). */
+  watermark?: boolean;
+  /** What the option is on a podcast video, when that differs from the rest of the mapping. */
+  podcast?: Mapping;
+}
+
+export interface Opening {
+  kind: string;
+  seconds: number;
+  start_height?: number;
+  start_width?: number;
+  lead?: number;
+  ease?: string;
+}
+
+/** An opening with what the clip file leaves out when it is the usual written in (`recipe::Opening`: a whole height and width, a first frame of lead, a linear ease). */
+const canonicalOpening = (open: Opening | undefined) => open && { kind: open.kind, seconds: open.seconds, start_height: open.start_height ?? 1, start_width: open.start_width ?? 1, lead: open.lead ?? 0.033, ease: open.ease ?? null };
+
+/** What an option does on a podcast video (the studio is for podcasts): its mapping, or the part of it that says what it is for podcasts. */
+export const mappingOf = (option: StyleOption | undefined): Mapping | undefined => {
+  const mapping = option?.maps_to as Mapping | undefined;
+  return mapping?.podcast ?? mapping;
+};
+
+export const groupsOf = (catalog: StyleCatalog): StyleGroup[] => catalog.sections.flatMap((section) => section.groups);
+
+const optionIn = (group: StyleGroup, id: string | null | undefined) => group.options.find((option) => option.id === id);
+
+/** The studio is open for podcasts only (gaming is switched off); the engine is asked about this kind of video. */
+const KIND: StyleKind = "podcast";
+
+/** The options of a group that exist for podcasts (the others are not for them, and are not shown at all). */
+export const optionsFor = (group: StyleGroup): StyleOption[] => group.options.filter((option) => option.applies.includes(KIND));
+
+/** Whether an option can be picked: the engine draws it today, and it is for podcasts. */
+export const isPickable = (option: StyleOption): boolean => option.status === "ready" && option.applies.includes(KIND);
+
+/** The sections that have something to show for podcasts. */
+export const sectionsFor = (catalog: StyleCatalog): StyleSection[] => catalog.sections.filter((section) => section.groups.some((group) => optionsFor(group).length > 0));
+
+/** The choice a new video gets when nothing else is chosen, with the music's numbers at their usual. */
+export function defaultChoice(catalog: StyleCatalog, kind: StyleKind = KIND): StyleChoice {
+  const choice = { ...catalog.defaults[kind], musicVolume: 0, musicPeak: 0, musicRise: 0, handle: null, subLine: null } as unknown as StyleChoice;
+  for (const section of catalog.sections) for (const spec of section.numbers ?? []) choice[numberField(spec)] = spec.default;
+  return choice;
+}
+
+const numberField = (spec: Pick<StyleNumber, "id">) => (({ volume: "musicVolume", peak: "musicPeak", rise: "musicRise" }) as const)[spec.id];
+
+/** A ready-made style: the kind's defaults with the style's choices over them. The person's own handle and second line stay. */
+export function choiceOfStyle(catalog: StyleCatalog, style: ReadyMadeStyle, keep: Pick<StyleChoice, "handle" | "subLine">): StyleChoice {
+  return { ...defaultChoice(catalog, style.kind), ...style.set, handle: keep.handle, subLine: keep.subLine } as StyleChoice;
+}
+
+/** The ready-made style whose choices the choice is, if it is one (the options only; the music's numbers and typed lines are the person's own). */
+export function styleOfChoice(catalog: StyleCatalog, choice: StyleChoice, styles: ReadyMadeStyle[]): ReadyMadeStyle | null {
+  const groups = groupsOf(catalog);
+  return (
+    styles.find((style) => {
+      const wanted = { ...catalog.defaults[style.kind], ...style.set };
+      return groups.every((group) => choice[group.id] === wanted[group.id]);
+    }) ?? null
+  );
+}
+
+/**
+ * What picking an option sets besides the option, which the engine would otherwise refuse (a card goes with the Centred frame, the tall size and captions
+ * below...). The engine works it out (`StyleChoice::with_pick`) and serves it with the list (`StyleCatalog.picks`), so that a pick is instant and there is no
+ * moment after the screen opens in which it is not known.
+ */
+export function pickedWith(picks: StylePick[], group: string, option: string): Partial<StyleChoice> {
+  return picks.find((pick) => pick.group === group && pick.option === option)?.set ?? {};
+}
+
+/** The mapping of each option the choice has, in the order of the list. */
+export function mappingsOf(catalog: StyleCatalog, choice: StyleChoice): Mapping[] {
+  return groupsOf(catalog).flatMap((group) => {
+    const mapping = mappingOf(optionIn(group, choice[group.id]));
+    return mapping ? [mapping] : [];
+  });
+}
+
+/** The layout each card needs (`Template::layout`): the picture whole in its window. A sticker has none of its own. */
+const CARD_LAYOUTS: Record<string, string> = { post: "post_card", news: "news_card" };
+
+/**
+ * The layout the choice means, as `StyleChoice::build` has it: a card's own layout, or the layout of a sticker's option (the full-frame picture), over the
+ * frame's; else the frame's layout, or the one for a blurred background when the choice blurs it.
+ */
+export function layoutOf(catalog: StyleCatalog, choice: StyleChoice): string | null {
+  const mappings = mappingsOf(catalog, choice);
+  const templated = mappings.find((mapping) => mapping.template);
+  const own = templated?.template ? (CARD_LAYOUTS[templated.template.kind] ?? templated.layout) : undefined;
+  if (own) return own;
+  const blur = mappings.some((mapping) => mapping.background === "blur");
+  for (const mapping of mappings) {
+    const layout = blur ? (mapping.layout_with_blur ?? mapping.layout) : mapping.layout;
+    if (layout) return layout;
+  }
+  return null;
+}
+
+/** Something the person types or picks for an option: its words, colours or a picture. `key` is the field of the choice that holds it. */
+export interface TypedInput {
+  key: ExtraKey;
+  label: string;
+  kind: "text" | "colour" | "image";
+  /** The longest text the engine takes. */
+  max?: number;
+  placeholder?: string;
+  /** What is used when nothing is typed (the poll's usual question) or what a colour starts as. */
+  initial?: string;
+  help?: string;
+}
+
+export type ExtraKey = "subLine" | "handle" | "logo" | "name" | "pollQuestion" | "pollA" | "pollB" | "commentText" | "bgColour" | "bgFrom" | "bgTo" | "bgImage";
+
+/** What an option needs from the person, read from what it says it does: the headline's second line, the handle, a logo, the words of a card, a background. `limits` are the engine's. */
+export function inputsOf(mapping: Mapping | undefined, limits: StyleLimits): TypedInput[] {
+  if (!mapping) return [];
+  const found: TypedInput[] = [];
+  if (mapping.title?.mode === "sub") found.push({ key: "subLine", label: "Second line under the headline", kind: "text", max: limits.sub_line, placeholder: "For example: From the full episode", help: "The same second line goes on every clip you apply this to." });
+  if (mapping.end_card) found.push({ key: "handle", label: "Your handle", kind: "text", max: limits.handle, placeholder: "@yourname", help: "Shown on a black card after the clip." });
+  if (mapping.watermark) found.push({ key: "logo", label: "Your logo", kind: "image", help: "A PNG with a see-through background looks best." });
+  const kind = mapping.template?.kind;
+  if (kind === "post") found.push({ key: "name", label: "Your name", kind: "text", max: limits.name, placeholder: "Sam Rivera" }, { key: "handle", label: "Your handle", kind: "text", max: limits.handle, placeholder: "@samrivera" });
+  if (kind === "poll") found.push({ key: "pollQuestion", label: "Poll question", kind: "text", max: limits.question, initial: limits.poll.question }, { key: "pollA", label: "First answer", kind: "text", max: limits.answer, initial: limits.poll.a }, { key: "pollB", label: "Second answer", kind: "text", max: limits.answer, initial: limits.poll.b });
+  if (kind === "comment") found.push({ key: "commentText", label: "The comment the clip answers", kind: "text", max: limits.comment, placeholder: "Is this actually true?" });
+  if (mapping.background === "colour") found.push({ key: "bgColour", label: "Background colour", kind: "colour", initial: "#1f3a5f" });
+  if (mapping.background === "gradient") found.push({ key: "bgFrom", label: "Gradient, top colour", kind: "colour", initial: "#2b1055" }, { key: "bgTo", label: "Gradient, bottom colour", kind: "colour", initial: "#4a69bd" });
+  if (mapping.background === "image") found.push({ key: "bgImage", label: "Background picture", kind: "image" });
+  return found.filter((input, index) => found.findIndex((other) => other.key === input.key) === index);
+}
+
+/** The typed things the choice's options need, and the group each belongs under (the group whose chosen option asks for it). */
+export function inputsFor(catalog: StyleCatalog, choice: StyleChoice): { group: StyleGroupId; inputs: TypedInput[] }[] {
+  return groupsOf(catalog).map((group) => ({ group: group.id, inputs: inputsOf(mappingOf(optionIn(group, choice[group.id])), catalog.limits) })).filter((entry) => entry.inputs.length > 0);
+}
+
+/** The choice with the starting colours of what it now needs filled in (a colour cannot be left empty: the engine refuses it). */
+export function withStarts(catalog: StyleCatalog, choice: StyleChoice): StyleChoice {
+  const next = { ...choice };
+  for (const { inputs } of inputsFor(catalog, choice)) for (const input of inputs) if (input.kind === "colour" && !next[input.key]) next[input.key] = input.initial ?? "#000000";
+  return next;
+}
+
+/** What is behind the picture when the choice says a colour, a gradient or a picture of the person's own. */
+export type Behind = { kind: "colour"; colour: string } | { kind: "gradient"; from: string; to: string } | { kind: "image"; file: string };
+
+/** What is behind the picture when the choice says a colour, a gradient or a picture of the person's own; null for black or blur (the layout says). */
+export function backgroundOf(catalog: StyleCatalog, choice: StyleChoice): Behind | null {
+  const kind = mappingsOf(catalog, choice).find((mapping) => mapping.background)?.background;
+  if (kind === "colour" && choice.bgColour) return { kind, colour: choice.bgColour };
+  if (kind === "gradient" && choice.bgFrom && choice.bgTo) return { kind, from: choice.bgFrom, to: choice.bgTo };
+  if (kind === "image" && choice.bgImage) return { kind, file: choice.bgImage };
+  return null;
+}
+
+/** The music's numbers of a section, each with whether the options chosen use it now. */
+export function numbersOf(section: StyleSection, choice: StyleChoice): { spec: StyleNumber; used: boolean }[] {
+  const chosen = section.groups.map((group) => choice[group.id]);
+  return (section.numbers ?? []).map((spec) => ({ spec, used: spec.used_by.some((id) => chosen.includes(id)) }));
+}
+
+export const numberValue = (choice: StyleChoice, spec: Pick<StyleNumber, "id">): number => choice[numberField(spec)];
+
+export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, value: number): StyleChoice {
+  return { ...choice, [numberField(spec)]: value };
+}
+
+// ------------------------------------------------------------------------------------------------------------------- the preview's clip
+
+type Recipe = { name: string; size?: string; pad?: string; frame?: string; bg?: Record<string, string>; captions?: { anim?: string; place?: string; off?: boolean }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number }; follow?: { text?: string; seconds?: number }; logo?: { image: string } }; template?: Record<string, unknown>; emph?: string; cuts?: string };
+type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
+export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] } };
+
+/** Seconds of the clip to seconds of the whole video, over the kept parts. */
+export function toSource(kept: { start: number; end: number }[], clipSeconds: number): number {
+  let left = Math.max(0, clipSeconds);
+  for (const span of kept) {
+    const length = span.end - span.start;
+    if (left <= length) return span.start + left;
+    left -= length;
+  }
+  return kept[kept.length - 1]!.end;
+}
+
+/** Seconds of the whole video to seconds of the clip (a moment that was cut out is where the cut closes). */
+export function toClip(kept: { start: number; end: number }[], source: number): number {
+  let at = 0;
+  for (const span of kept) {
+    if (source <= span.start) return at;
+    if (source <= span.end) return at + source - span.start;
+    at += span.end - span.start;
+  }
+  return at;
+}
+
+export const clipSeconds = (kept: { start: number; end: number }[]): number => kept.reduce((sum, span) => sum + span.end - span.start, 0);
+
+/** A card or sticker with the person's own words in it (the poll's usual ones, the engine's, when none are typed), as `Template` is written in a clip file. */
+function templateWith(template: NonNullable<Mapping["template"]>, choice: StyleChoice, poll: StyleLimits["poll"]): Record<string, unknown> {
+  const own = (value: string | null | undefined, usual = "") => value?.trim() || usual;
+  switch (template.kind) {
+    case "post":
+      return { kind: "post", dark: template.dark ?? false, name: own(choice.name), handle: own(choice.handle) };
+    case "poll":
+      return { kind: "poll", question: own(choice.pollQuestion, poll.question), a: own(choice.pollA, poll.a), b: own(choice.pollB, poll.b) };
+    case "comment":
+      return { kind: "comment", text: own(choice.commentText) };
+    default:
+      return { kind: template.kind };
+  }
+}
+
+/** The effects the choice puts on a clip (the colour look over all of it, and each option's own), as `recipes::effects_of` writes them. */
+function effectsOf(mappings: Mapping[], kept: { start: number; end: number }[]): Effect[] {
+  const made: Effect[] = [];
+  const look = mappings.find((mapping) => mapping.look)?.look;
+  if (look) made.push({ kind: "look", start: kept[0]!.start, end: kept[kept.length - 1]!.end, strength: USUAL_STRENGTH, params: { name: look }, source: "auto" });
+  for (const { effect } of mappings) {
+    if (!effect) continue;
+    const from = effect.from ?? 0;
+    const to = effect.to ?? from + (USUAL_SECONDS[effect.kind] ?? clipSeconds(kept));
+    made.push({ kind: effect.kind, start: toSource(kept, from), end: toSource(kept, Math.min(to, clipSeconds(kept))), strength: effect.strength ?? USUAL_STRENGTH, ...(effect.params && Object.keys(effect.params).length > 0 ? { params: effect.params } : {}), source: "auto" });
+  }
+  return made;
+}
+
+/** The most big moments a clip gets an emphasis on, and the least time between two of them (seconds): the engine's own (`recipes::big_moments`). */
+const EMPH_MOST = 3;
+const EMPH_APART = 3;
+/** Where in a clip its strongest line is when picking found none (`music::select::USUAL_PEAK`). */
+const USUAL_PEAK = 0.3;
+
+/** The moments the preview puts a zoom or a shake on, as seconds of the video: the clip's punchlines that are kept, else its strongest line (`recipes::big_moments`). */
+export function bigMoments(clip: Pick<PreviewClip, "kept"> & { scorecard?: { punchlines?: { start: number }[]; peak_at?: number | null } }): number[] {
+  const kept = (at: number) => clip.kept.some((span) => span.start <= at && at < span.end);
+  const found = (clip.scorecard?.punchlines ?? []).map((punchline) => punchline.start).filter(kept);
+  if (found.length === 0) found.push(toSource(clip.kept, (clip.scorecard?.peak_at ?? USUAL_PEAK) * clipSeconds(clip.kept)));
+  const apart: number[] = [];
+  for (const at of found.sort((a, b) => a - b)) if (apart.length < EMPH_MOST && (apart.length === 0 || at - apart[apart.length - 1]! >= EMPH_APART)) apart.push(at);
+  return apart;
+}
+
+/** The zoom or shake effects an emphasis choice puts on the clip's big moments (`recipes::emphasis_effects`), as the rules' own. */
+function emphasisEffects(emph: string | undefined, clip: PreviewClip): Effect[] {
+  if (emph !== "zoom" && emph !== "shake") return [];
+  const seconds = clipSeconds(clip.kept);
+  return bigMoments(clip as never).map((at) => {
+    const from = toClip(clip.kept, at);
+    return { kind: emph, start: toSource(clip.kept, from), end: toSource(clip.kept, Math.min(seconds, from + USUAL_SECONDS[emph]!)), strength: USUAL_STRENGTH, source: "auto" };
+  });
+}
+
+/** How much an effect has when nothing says (`Effect::usual_strength`). */
+const USUAL_STRENGTH = 0.5;
+/** How long an effect lasts when the list does not say (`EffectKind::usual_seconds`). */
+const USUAL_SECONDS: Record<string, number> = { zoom: 1, push_in: 4, shake: 0.4, flash: 0.3, whip: 0.35, emphasis: 0.5, sticker: 1.4 };
+
+/** Whether the captions are not on the empty canvas under the picture (off, or in any place over the picture): `Recipe::captions_on_picture`, which the engine plans the solo frame with. */
+export const onPicture = (captionsOff: boolean, place: string | undefined): boolean => captionsOff || (place !== undefined && place !== "below");
+
+/**
+ * The plan of a layout (or of a frame with several people, `frame:pip`) at a shape and padding: from `look.shaped`, or the usual 9:16 edge-to-edge one.
+ * `whole`: the captions are off or over the picture, and the solo frame's picture then fills the frame (`Recipe::captions_on_picture`): its own plans.
+ */
+export function planFor(look: StudioLook, key: string | null, size: string, pad: string, whole = false): StudioPlan | null {
+  if (!key) return null;
+  const filled = whole ? look.shaped?.[`${size}|${pad}|whole`]?.[key] : undefined;
+  if (filled) return filled;
+  const usual = size === "9:16" && pad === "none";
+  return (usual ? null : look.shaped?.[`${size}|${pad}`]?.[key]) ?? look.plans[key] ?? null;
+}
+
+/**
+ * The clip as it would be once the choice is put on it, in the form the captions package reads: the layout's plan, the caption style, and the recipe
+ * (how captions arrive and where they sit, the headline, the opening, the end card). What `Styler::put_on` and the planner write, without writing.
+ * `plan` is null when the choice has no layout of its own (the clip keeps the one it has). The clip's own effects stay, except those the rules put there.
+ */
+export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: StyleChoice, openings: Record<string, Opening>): { clip: PreviewClip; layout: string | null; plan: StudioPlan | null; whole: boolean } {
+  const layout = layoutOf(catalog, choice);
+  const mappings = mappingsOf(catalog, choice);
+  const frame = mappings.find((mapping) => mapping.frame)?.frame;
+  const size = mappings.find((mapping) => mapping.size)?.size;
+  const pad = mappings.find((mapping) => mapping.pad)?.pad;
+  // A card or sticker has its own layout, over the frame's (the frames that show several people are for the usual layouts).
+  const place = mappings.find((mapping) => mapping.caption_place)?.caption_place;
+  const captionsOff = mappings.some((mapping) => mapping.captions_off);
+  const whole = onPicture(captionsOff, place);
+  const plan = planFor(look, frame && !mappings.some((mapping) => mapping.template) ? `frame:${frame}` : layout, size ?? "9:16", pad ?? "none", whole);
+  const base = look.clip as PreviewClip;
+  const title = mappings.find((mapping) => mapping.title)?.title;
+  const card = mappings.find((mapping) => mapping.end_card)?.end_card;
+  const opening = mappings.find((mapping) => mapping.opening)?.opening;
+  const handle = choice.handle?.trim();
+  const template = mappings.find((mapping) => mapping.template)?.template;
+  const emph = mappings.find((mapping) => mapping.emph)?.emph;
+  const cuts = mappings.find((mapping) => mapping.cuts)?.cuts;
+  const follow = mappings.find((mapping) => mapping.follow)?.follow;
+  const logo = mappings.some((mapping) => mapping.watermark) ? choice.logo?.trim() : undefined;
+  const recipe: Recipe = {
+    name: "studio",
+    ...(size ? { size } : {}),
+    ...(pad ? { pad } : {}),
+    ...(frame ? { frame } : {}),
+    captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim, place, ...(captionsOff ? { off: true } : {}) },
+    ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : { mode: title.mode } } : {}),
+    ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
+    ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
+    ...(template ? { template: templateWith(template, choice, catalog.limits.poll) } : {}),
+    ...(emph ? { emph } : {}),
+    ...(cuts ? { cuts } : {}),
+  };
+  const own = (base.effects ?? []).filter((effect) => effect.source !== "auto" && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
+  const clip: PreviewClip = {
+    ...base,
+    ...(plan ? { parts: plan.parts, zooms: plan.zooms, layout_settings: { ...base.layout_settings, ...plan.layout_settings } } : {}),
+    captions: { ...base.captions, style: mappings.find((mapping) => mapping.caption_style)?.caption_style ?? base.captions.style },
+    effects: [...own, ...effectsOf(mappings, base.kept), ...emphasisEffects(emph, base)],
+    recipe,
+  };
+  return { clip, layout, plan, whole };
+}
+
+// ------------------------------------------------------------------------------------------------------------------- what a clip has now
+
+/**
+ * The choice a clip has now. For a clip the studio styled it is the choice recorded on the clip file; for any other it is guessed, as far as it can be told from the clip file: for each group, the option whose settings the clip shows. A clip that was
+ * never styled in the studio still has a recipe, a caption style, a layout and effects, so most groups are known; a group with nothing to go on gets
+ * the option that does nothing, or the list's default. `ending` and `headline` take their text from the clip too.
+ */
+export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], openings: Record<string, Opening>): StyleChoice {
+  // A clip the studio styled has the choice recorded as it was made: nothing to guess.
+  if (clip.studio_choice) return { ...defaultChoice(catalog), ...clip.studio_choice };
+  const choice = defaultChoice(catalog);
+  const file = clip as unknown as { recipe?: Recipe; captions?: { style?: string }; effects?: Effect[]; music?: unknown; parts: StudioPart[] };
+  const recipe = file.recipe;
+  const layouts = new Set(file.parts.map((part) => part.layout));
+  const blurred = layouts.has("full_frame_on_blur") && [...layouts].every((layout) => layout === "full_frame_on_blur");
+  const looks = new Set((file.effects ?? []).filter((effect) => effect.kind === "look").map((effect) => String(effect.params?.name ?? "")));
+  const kinds = new Set((file.effects ?? []).map((effect) => effect.kind));
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+  /** Whether the clip shows what the mapping says (only the things the clip file records). Undefined: the mapping says nothing the file can answer. */
+  const shows = (mapping: Mapping): boolean | undefined => {
+    const checks: boolean[] = [];
+    if (mapping.layout || mapping.layout_with_blur) {
+      const plain = mapping.layout !== undefined && layouts.has(mapping.layout) && !blurred;
+      checks.push(plain || (mapping.layout_with_blur !== undefined && layouts.has(mapping.layout_with_blur) && blurred));
+    }
+    if (mapping.background === "black" || mapping.background === "blur") checks.push((mapping.background === "blur") === blurred && !recipe?.bg?.colour && !recipe?.bg?.from && !recipe?.bg?.file);
+    else if (mapping.background) checks.push(recipe?.bg?.kind === mapping.background);
+    if (mapping.size) checks.push(recipe?.size === mapping.size);
+    if (mapping.pad) checks.push(recipe?.pad === mapping.pad);
+    if (mapping.frame) checks.push(recipe?.frame === mapping.frame);
+    // No captions is a flag of the recipe (the clip file keeps the caption style it had); any look is not shown while it is on.
+    if (mapping.captions_off) checks.push(recipe?.captions?.off === true);
+    else if (mapping.caption_style) checks.push(file.captions?.style === mapping.caption_style && recipe?.captions?.off !== true);
+    if (mapping.caption_anim) checks.push(recipe?.captions?.anim === mapping.caption_anim);
+    if (mapping.caption_place) checks.push(recipe?.captions?.place === mapping.caption_place);
+    if (mapping.title) checks.push(recipe?.title?.mode === mapping.title.mode);
+    if (mapping.look) checks.push(looks.has(mapping.look));
+    if (mapping.opening) checks.push(same(canonicalOpening(recipe?.opening), canonicalOpening(openings[mapping.opening])));
+    if (mapping.effect) checks.push(kinds.has(mapping.effect.kind));
+    if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || recipe.template.dark === mapping.template.dark));
+    if (mapping.emph) checks.push(recipe?.emph === mapping.emph);
+    if (mapping.cuts) checks.push(recipe?.cuts === mapping.cuts);
+    if (mapping.end_card) checks.push(recipe?.ending?.card !== undefined);
+    if (mapping.follow) checks.push(recipe?.ending?.follow !== undefined);
+    if (mapping.watermark) checks.push(recipe?.ending?.logo !== undefined);
+    if (mapping.music?.rise) checks.push(!!(file.music as { rise?: unknown } | undefined)?.rise);
+    if (mapping.steady_music) checks.push(!!file.music && !(file.music as { rise?: unknown }).rise);
+    if (mapping.music || mapping.clear_music) checks.push(mapping.clear_music ? !file.music : !!file.music);
+    return checks.length === 0 ? undefined : checks.every(Boolean);
+  };
+
+  for (const group of groupsOf(catalog)) {
+    const options = optionsFor(group).filter((option) => option.status === "ready");
+    const matching = options.filter((option) => shows(mappingOf(option) ?? {}) === true);
+    // Two matches: the one that says more (a blurred layout over a plain one).
+    const best = matching.sort((a, b) => Object.keys(mappingOf(b) ?? {}).length - Object.keys(mappingOf(a) ?? {}).length)[0];
+    const plain = options.find((option) => Object.keys(mappingOf(option) ?? {}).length === 0);
+    const found = best ?? plain;
+    if (found) choice[group.id as StyleGroupId] = found.id;
+  }
+  // The matching above cannot tell a centred frame from a wide one on a blurred background (one layout serves both): keep the list's own.
+  if (blurred) choice.frame = catalog.defaults[KIND].frame;
+  if (recipe?.bg?.kind === "colour") choice.bgColour = recipe.bg.colour ?? null;
+  if (recipe?.bg?.kind === "gradient") [choice.bgFrom, choice.bgTo] = [recipe.bg.from ?? null, recipe.bg.to ?? null];
+  if (recipe?.bg?.kind === "image") choice.bgImage = recipe.bg.file ?? null;
+  const card = recipe?.ending?.card;
+  if (card?.text) choice.handle = card.text;
+  if (recipe?.ending?.logo) choice.logo = recipe.ending.logo.image;
+  // The music's numbers come from the bed the clip has: how loud it sits, and where and over how long it rises.
+  const bed = file.music as { level?: number; rise?: { peak: number; seconds: number } } | undefined;
+  const volume = catalog.sections.flatMap((section) => section.numbers ?? []).find((spec) => spec.id === "volume");
+  if (bed?.level !== undefined) choice.musicVolume = volume ? Math.min(volume.max, Math.max(volume.min, bed.level)) : bed.level;
+  if (bed?.rise) [choice.musicPeak, choice.musicRise] = [bed.rise.peak, bed.rise.seconds];
+  if (recipe?.title?.mode === "sub" && recipe.title.text) choice.subLine = recipe.title.text;
+  const words = recipe?.template as Record<string, string> | undefined;
+  if (words?.kind === "post") [choice.name, choice.handle] = [words.name ?? null, words.handle ?? null];
+  if (words?.kind === "poll") [choice.pollQuestion, choice.pollA, choice.pollB] = [words.question ?? null, words.a ?? null, words.b ?? null];
+  if (words?.kind === "comment") choice.commentText = words.text ?? null;
+  return choice;
+}
+
+type StudioPart = StudioLook["clip"]["parts"][number];
+
+/** How tall the frame the choice makes is (1080 wide): the captions package's table of frame heights, which the engine's `Shape::height` is the table of. */
+export const frameHeightOf = (choice: StyleChoice): number => heightOf(choice.size as Shape);
+
+/** Where in the clip (seconds) to start playing when a move is clicked, so that the move is the first thing seen: an opening at the start, an emphasis or a cut a moment before it, an ending shortly before the end. */
+export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | "effects" | "recipe"> & Partial<Pick<PreviewClip, "parts" | "zooms">>): number {
+  const seconds = clipSeconds(clip.kept);
+  if (group === "opening") return 0;
+  // A cut is seen from a little before the first flare.
+  if (group === "cuts") return clip.parts ? Math.max(0, (leakStarts(clip as unknown as ClipFile, timeline(clip.kept))[0] ?? 0) - 0.6) : 0;
+  // An ending is seen from a little before it starts: the follow badge is on for its own last seconds (and slides up first).
+  if (group === "ending") return Math.max(0, seconds - (clip.recipe?.ending?.follow ? (clip.recipe.ending.follow.seconds ?? 2) + 0.5 : 1.5));
+  const first = (clip.effects ?? []).filter((effect) => effect.source === "auto" && effect.kind !== "look").sort((a, b) => a.start - b.start)[0];
+  return first ? Math.max(0, toClip(clip.kept, first.start) - 0.4) : 0;
+}
+
+/** The ready-made styles for podcasts, and the tags they can be filtered by (in the order first met). */
+export function stylesOfKind(catalog: StyleCatalog): { styles: ReadyMadeStyle[]; tags: string[] } {
+  const styles = catalog.styles.filter((style) => style.kind === KIND);
+  return { styles, tags: [...new Set(styles.flatMap((style) => style.tags))] };
+}
+
+/** The labels of the options chosen in some groups, for the line under the preview. */
+export function summaryOf(catalog: StyleCatalog, choice: StyleChoice, groups: StyleGroupId[]): string {
+  return groups
+    .map((id) => catalog.sections.flatMap((section) => section.groups).find((group) => group.id === id)?.options.find((option) => option.id === choice[id])?.label)
+    .filter(Boolean)
+    .join(" · ");
+}

@@ -6,7 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas';
-import { CANVAS, readClipFile, type ClipFile } from './clipfile.ts';
+import { CANVAS, canvasOf, readClipFile, type ClipFile } from './clipfile.ts';
 import { Problem } from './problem.ts';
 import { missingSticker, stickerNames, type StickerIndex, type Stickers } from './effects.ts';
 import { drawEndCard, endCardText } from './endcard.ts';
@@ -64,6 +64,15 @@ export async function loadStickers(names: string[], dir = STICKERS_DIR): Promise
   return found;
 }
 
+/** The picture of the person's logo (a PNG, JPEG or WebP file); one that cannot be read is a plain problem. */
+export async function loadLogo(path: string): Promise<unknown> {
+  try {
+    return await loadImage(path);
+  } catch (error) {
+    throw new Problem('bad_input', `The logo ${path} could not be read as a picture.`, { fix: 'Pick the logo again (a PNG with a see-through background works best).', detail: String(error) });
+  }
+}
+
 /** The clip file at `path`, checked; a file that cannot be read or is not JSON is a plain problem. */
 export function readClipFileAt(path: string): ClipFile {
   const where = `The clip file ${resolve(path)}`;
@@ -97,16 +106,19 @@ export interface Rendered {
   frames: Frame[];
   /** The picture of the end card's text, when the clip has one (laid over black after the last line). */
   endcard?: string;
+  /** The news ticker, when the clip has one: a strip, drawn once, to be slid to the left under the pictures above (see `Ticker`). Sizes are those of the 1080-wide frame; the strip itself is drawn at the pictures' own width. */
+  ticker?: { file: string; y: number; height: number; speed: number; period: number; fps: number };
 }
 
 const BLANK = 'blank.png';
 const END_CARD = 'endcard.png';
+const TICKER = 'ticker.png';
 /** How many images are being encoded and written at once: encoding is the slow part and runs off the main thread. */
 const IN_FLIGHT = 8;
 
 export interface RenderOptions extends SceneOptions {
-  /** The pictures are this share of the usual 1080 x 1920 (0.5 for a quick look at 540 x 960): drawn small, not scaled down afterwards,
-   * which makes them several times cheaper to draw and encode. */
+  /** The pictures are this share of the usual 1080 x 1920: 0.5 for a quick look at 540 x 960 (drawn small, not scaled down afterwards, which makes
+   * them several times cheaper to draw and encode), 2 for a 4K export at 2160 x 3840 (drawn big, not scaled up, so the text is sharp). */
   scale?: number;
 }
 
@@ -115,9 +127,11 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
   const { scale = 1, ...sceneOptions } = options;
   const names = stickerNames(clip).filter(Boolean);
   const stickers = sceneOptions.stickers ?? (names.length ? await loadStickers(names) : undefined);
-  const scene = createScene(clip, styles, { ...sceneOptions, stickers });
+  const logoFile = clip.recipe?.ending?.logo?.image;
+  const logo = sceneOptions.logo ?? (logoFile ? await loadLogo(logoFile) : undefined);
+  const scene = createScene(clip, styles, { ...sceneOptions, stickers, logo });
   const width = Math.round(CANVAS.width * scale);
-  const height = Math.round(CANVAS.height * scale);
+  const height = Math.round(canvasOf(clip).height * scale);
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
   // Everything is laid out in the 1080 x 1920 frame; a smaller picture is that frame drawn smaller.
@@ -149,7 +163,18 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
     drawEndCard(ctx, clip, scene.style);
     await writeFile(join(folder, endcard), await canvas.encode('png', { compressionLevel: 1 }));
   }
-  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width, height, fps: scene.fps, duration: scene.duration, images, frames, ...(endcard ? { endcard } : {}) };
+  let ticker: Rendered['ticker'];
+  if (scene.ticker) {
+    const size = scene.ticker.measure(ctx);
+    const { width: across, period } = size;
+    const strip = createCanvas(Math.round(across * scale), Math.round(scene.ticker.height * scale));
+    const stripCtx = strip.getContext('2d');
+    if (scale !== 1) stripCtx.scale(scale, scale);
+    scene.ticker.draw(stripCtx, size);
+    await writeFile(join(folder, TICKER), await strip.encode('png', { compressionLevel: 1 }));
+    ticker = { file: TICKER, y: scene.ticker.y, height: scene.ticker.height, speed: scene.ticker.speed, period, fps: scene.ticker.fps };
+  }
+  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width, height, fps: scene.fps, duration: scene.duration, images, frames, ...(endcard ? { endcard } : {}), ...(ticker ? { ticker } : {}) };
   writeFileSync(join(folder, 'list.json'), JSON.stringify(rendered, null, 1) + '\n');
   return rendered;
 }

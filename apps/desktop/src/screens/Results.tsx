@@ -6,8 +6,10 @@ import { findAgainWith, lastFind } from "../lib/find";
 import { fixesFor } from "../lib/fixes";
 import { toProblem } from "../lib/problem";
 import { tookText } from "../lib/format";
-import { categoriesOf, formatClock, isActive, isWaiting, plural, visibleCards } from "../lib/results";
+import { categoriesOf, formatClock, isActive, isWaiting, neighbour, plural, visibleCards } from "../lib/results";
+import { useShortcuts } from "../lib/shortcuts";
 import { Button, Card, ErrorNotice } from "../ui";
+import { ShortcutsDialog, ShortcutsLink } from "../ui/Shortcuts";
 import { DeleteVideoDialog } from "./DeleteVideoDialog";
 import { ProblemPanel } from "./ProblemPanel";
 import type { ResultsTarget } from "./Home";
@@ -19,7 +21,9 @@ import { FacecamBlock } from "./results/FacecamBlock";
 import { JobPanel } from "./results/JobPanel";
 import { RestyleBar } from "./results/RestyleBar";
 import { RunDetails } from "./results/RunDetails";
+import { StyleStudio } from "./StyleStudio";
 import { Transcript } from "./results/Transcript";
+import { cardOf, stepBy, toggleSound, togglePlay, videoOf } from "./results/playback";
 import { useResults } from "./results/useResults";
 
 const MIN_SCORES = [0, 6, 7, 8, 9];
@@ -41,8 +45,13 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   // The clip whose chat is open (one at a time), and the clips changed in a chat since this screen opened.
   const [chatClip, setChatClip] = useState<string | null>(null);
   const [edited, setEdited] = useState<Set<string>>(new Set());
+  /** The clip whose Style Studio is open (it takes the whole screen). */
+  const [studioClip, setStudioClip] = useState<string | null>(null);
   /** The quick look of each clip the chat has changed: the card plays it instead of the preview from before the edits. */
   const [looks, setLooks] = useState<Record<string, QuickLook>>({});
+  /** The clip the keyboard acts on: the one last played, clicked or moved to; the first until then. */
+  const [current, setCurrent] = useState<string | null>(null);
+  const [help, setHelp] = useState(false);
   const seen = useRef(new Set<string>());
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -68,6 +77,30 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   // clips are made in the background and appear as they finish.
   const waitingForBest = job?.kind === "find" && active && !opened;
   const showCards = cards.length > 0 && !waitingForBest;
+  const currentId = shown.some((card) => card.id === current) ? current : (shown[0]?.id ?? null);
+
+  /** Moves the keyboard to the next or previous clip; a clip that was playing hands over to it. */
+  function moveTo(by: number) {
+    const next = neighbour(shown.map((card) => card.id), currentId, by);
+    if (!next || next === currentId) return;
+    const wasPlaying = currentId !== null && videoOf(currentId)?.paused === false;
+    setCurrent(next);
+    cardOf(next)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (wasPlaying) togglePlay(next);
+  }
+  // The studio, when open, has its own keys: this screen's are off.
+  useShortcuts("clips", studioClip ? {} : {
+    help: () => setHelp(true),
+    ...(showCards && currentId !== null
+      ? {
+          play: () => togglePlay(currentId),
+          step: (seconds: number) => stepBy(currentId, seconds),
+          sound: () => toggleSound(currentId),
+          previousClip: () => moveTo(-1),
+          nextClip: () => moveTo(1),
+        }
+      : {}),
+  });
 
   function tick(id: string, on: boolean) {
     const next = new Set(ticked);
@@ -109,11 +142,32 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   const exportedNow = job?.kind === "export" && job.state === "done";
   const sizes: SizeOption[] = results?.sizes ?? [];
 
+  if (studioClip && key) {
+    return (
+      <div className="page wide studio-page">
+        <StyleStudio
+          videoKey={key}
+          cards={cards}
+          clipId={studioClip}
+          onClose={() => setStudioClip(null)}
+          onStarted={(started) => {
+            // The restyle job runs on this screen like any other; the clips are back here when it is done.
+            setStudioClip(null);
+            follow(started);
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className={`page wide ${chatCard ? "chatting" : ""}`}>
-      <Button variant="plain" className="back" onClick={onBack}>
-        ← Back to Home
-      </Button>
+      <div className="row spread">
+        <Button variant="plain" className="back" onClick={onBack}>
+          ← Back to Home
+        </Button>
+        {showCards ? <ShortcutsLink onClick={() => setHelp(true)} /> : null}
+      </div>
       <header className="page-header">
         <h1>{title}</h1>
         {meta ? <p className="muted">{meta}</p> : null}
@@ -221,9 +275,12 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
                   ticked={ticked.has(card.id)}
                   onTick={(on) => tick(card.id, on)}
                   onChat={active ? undefined : () => setChatClip(card.id === chatClip ? null : card.id)}
+                  onStyle={active || results?.video.content_type === "gaming" ? undefined : () => setStudioClip(card.id)}
                   chatting={card.id === chatClip}
                   edited={edited.has(card.id)}
                   look={looks[card.id]}
+                  current={current !== null && card.id === currentId}
+                  onCurrent={() => setCurrent(card.id)}
                 />
               ))}
             </div>
@@ -270,6 +327,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
           }}
         />
       ) : null}
+
+      {help ? <ShortcutsDialog screen="clips" onClose={() => setHelp(false)} /> : null}
 
       {exporting && results && key ? (
         <ExportDialog

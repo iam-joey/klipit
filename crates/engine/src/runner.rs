@@ -35,6 +35,7 @@ use crate::paths;
 use crate::picks::{self, LengthKind};
 use crate::problem::{Code, Problem};
 use crate::recipes::EditStyle;
+use crate::studio::{self, StyleChoice};
 use crate::results::{self, Results};
 use crate::speech;
 
@@ -109,9 +110,28 @@ pub struct FindOptions {
     /// The language spoken, as a two-letter code ("en", "hi" for Hindi and Hinglish). Found from the sound when not given or "auto".
     #[serde(default)]
     pub language: Option<String>,
+    /// The full path of a subtitle file (.srt or .vtt) of the person's own, read as the words of the video instead of listening to it.
+    #[serde(default)]
+    pub subtitles: Option<String>,
+    /// A look from Style Studio for the new clips (see `studio`). Ignored when a layout or caption style is chosen. When it is not given
+    /// and the person has saved a style of their own, new clips get that one, unless an edit style other than "mix" was asked for.
+    #[serde(default)]
+    pub studio: Option<StyleChoice>,
 }
 
 impl FindOptions {
+    /// The look from Style Studio the new clips get: the one asked for, else (when nothing about the look was chosen here) the person's
+    /// own saved style. `None` leaves the clips to the edit style, as they always were.
+    fn studio_look(&self, home: &std::path::Path) -> Option<StyleChoice> {
+        if self.layout.as_deref().is_some_and(|layout| layout != adjust::AUTO) || self.style.is_some() {
+            return None;
+        }
+        self.studio.clone().or_else(|| {
+            let untouched = self.edit_style == "mix" && self.content_type == "podcast";
+            untouched.then(|| studio::my_style(home)).flatten()
+        })
+    }
+
     /// The language to hear the video in as a lower-case code, or `None` to find it from the sound ("auto", empty or not given).
     fn spoken_language(&self) -> Option<String> {
         self.language
@@ -1148,14 +1168,19 @@ impl Runner {
             Request::Find(options) => self.find(options, cancel, tracker, stage),
             Request::Restyle { video, change } => {
                 let folder = results::folder_of(video);
-                let layout = adjust::restyle(&folder, &home, change)?;
+                let kind = Library::open()?
+                    .video(video)?
+                    .and_then(|found| found.content_type)
+                    .unwrap_or_else(|| "podcast".into());
+                let layout = adjust::restyle(&folder, &home, change, &kind)?;
                 let look = Look {
                     layout,
                     sounds_on: change.sounds_on,
                     sounds_volume: change.sounds_volume,
                     ..Look::default()
                 };
-                self.remake(video, &look, &[], cancel, tracker)
+                let only: Vec<String> = change.clip.iter().cloned().collect();
+                self.remake(video, &look, &only, true, cancel, tracker)
             }
             Request::More { video } => {
                 let folder = results::folder_of(video);
@@ -1168,7 +1193,7 @@ impl Runner {
                 let shown = results::shown_ids(video)?;
                 let chosen = adjust::more(&home, &folder, &shown, look.cleanup)?;
                 // Only the clips chosen are made: the ones shown already are left as they are.
-                self.remake(video, &look, &chosen, cancel, tracker)
+                self.remake(video, &look, &chosen, false, cancel, tracker)
             }
             Request::Camera { video, rect } => {
                 let layout =
@@ -1180,6 +1205,7 @@ impl Runner {
                         ..Look::default()
                     },
                     &[],
+                    true,
                     cancel,
                     tracker,
                 )?;
@@ -1211,6 +1237,18 @@ impl Runner {
         };
         // A style that is not one there is refused now, not after the video is fetched.
         EditStyle::parse(&options.edit_style)?;
+        if let Some(choice) = &options.studio {
+            choice.check(&options.content_type)?;
+        }
+        // The look is settled once and kept with the find, so that "Show more clips" later gives the same look even if the saved style changed.
+        let resolved;
+        let options = match options.studio_look(&paths::home()) {
+            Some(look) if options.studio.is_none() => {
+                resolved = FindOptions { studio: Some(look), ..options.clone() };
+                &resolved
+            }
+            _ => options,
+        };
         let pick = picks::Options {
             instruction: options
                 .instruction
@@ -1262,6 +1300,7 @@ impl Runner {
             (stage != Stage::Make).then_some(options.content_type.as_str()),
             &Look::of(options),
             &[],
+            None,
             part,
             cancel,
             tracker,
@@ -1275,6 +1314,7 @@ impl Runner {
         key: &str,
         look: &Look,
         only: &[String],
+        saved_only: bool,
         cancel: &Cancel,
         tracker: &mut Tracker,
     ) -> Result<()> {
@@ -1284,13 +1324,15 @@ impl Runner {
                 "Go back to Home and find clips again.",
             )
         })?;
-        // The saved picks are found again as they are: nothing is asked for, so nothing is picked again.
+        // The saved picks are found again as they are: nothing is asked for, so nothing is picked again. A look is put on the clip files as they are
+        // (their words, titles and captions are in them), whatever kind the picks were saved in.
         self.run_make(
             &video.origin,
             picks::Options::default(),
-            None,
+            video.content_type.as_deref().filter(|_| saved_only),
             look,
             only,
+            saved_only.then_some(key),
             Part::default(),
             cancel,
             tracker,
@@ -1305,11 +1347,13 @@ impl Runner {
         content_type: Option<&str>,
         look: &Look,
         only: &[String],
+        saved_only: Option<&str>,
         part: Part,
         cancel: &Cancel,
         tracker: &mut Tracker,
     ) -> Result<()> {
         let options = make::Options {
+            saved_only,
             stop_after: part.stop_after,
             picked: part.picked,
             pick,
@@ -1317,12 +1361,14 @@ impl Runner {
             layout: look.layout.as_deref(),
             style: look.style.as_deref(),
             edit_style: look.edit_style,
+            studio: look.studio.as_ref(),
             keep_style: true,
             sounds_on: look.sounds_on,
             sounds_volume: look.sounds_volume,
             swears: look.swears,
             cleanup: look.cleanup,
             language: look.language.as_deref(),
+            subtitles: look.subtitles.as_deref().map(std::path::Path::new),
             only,
             mode: Mode::Preview,
             out_in_work_folder: Some(results::PREVIEWS_FOLDER),
@@ -1422,6 +1468,7 @@ fn picks_differ(before: &FindOptions, now: &FindOptions) -> bool {
         &before.to,
         &before.content_type,
         &before.spoken_language(),
+        &before.subtitles,
     ) != (
         &now.instruction,
         &now.length,
@@ -1431,6 +1478,7 @@ fn picks_differ(before: &FindOptions, now: &FindOptions) -> bool {
         &now.to,
         &now.content_type,
         &now.spoken_language(),
+        &now.subtitles,
     )
 }
 
@@ -1440,21 +1488,31 @@ struct Look {
     layout: Option<String>,
     style: Option<String>,
     edit_style: EditStyle,
+    /// A look from Style Studio for the clips made now; its layout is `layout`.
+    studio: Option<StyleChoice>,
     sounds_on: Option<bool>,
     sounds_volume: Option<f64>,
     swears: Option<SwearMode>,
     cleanup: Cleanup,
     /// The language to hear the video in; found from the sound when `None`.
     language: Option<String>,
+    /// The person's own subtitle file, taken as the words of the video.
+    subtitles: Option<String>,
 }
 
 impl Look {
     fn of(options: &FindOptions) -> Self {
+        // Checked when the find was asked for, so a choice that cannot be built here is simply left out.
+        let studio = options.studio.clone().filter(|_| options.layout.is_none() && options.style.is_none());
+        let studio_layout = studio.as_ref().and_then(|choice| choice.layout(&options.content_type));
         Self {
-            layout: options
-                .layout
-                .clone()
-                .filter(|layout| layout != adjust::AUTO),
+            studio,
+            layout: studio_layout.or_else(|| {
+                options
+                    .layout
+                    .clone()
+                    .filter(|layout| layout != adjust::AUTO)
+            }),
             style: options.style.clone(),
             edit_style: EditStyle::parse(&options.edit_style).unwrap_or_default(),
             sounds_on: Some(options.sounds_on),
@@ -1462,6 +1520,7 @@ impl Look {
             swears: Some(options.swears),
             cleanup: options.cleanup,
             language: options.spoken_language(),
+            subtitles: options.subtitles.clone().filter(|file| !file.trim().is_empty()),
         }
     }
 }
@@ -1964,7 +2023,24 @@ mod tests {
             sounds_volume: 1.0,
             swears: SwearMode::Show,
             language: None,
+            studio: None,
+            subtitles: None,
         })
+    }
+
+    #[test]
+    fn the_persons_own_subtitles_make_new_picks_and_a_find_from_before_has_none() {
+        let Request::Find(options) = find("/v/talk.mp4") else { unreachable!() };
+        assert_eq!(Look::of(&options).subtitles, None);
+        let with = FindOptions { subtitles: Some("/s/talk.srt".into()), ..options.clone() };
+        assert_eq!(Look::of(&with).subtitles.as_deref(), Some("/s/talk.srt"));
+        // A blank path is no subtitles. Words from a file are not the words that were heard, so the picks are made again; the same file is the same picks.
+        assert_eq!(Look::of(&FindOptions { subtitles: Some("  ".into()), ..options.clone() }).subtitles, None);
+        assert!(picks_differ(&options, &with));
+        assert!(!picks_differ(&with, &FindOptions { sounds_on: true, ..with.clone() }));
+        let mut old = serde_json::to_value(&options).unwrap();
+        old.as_object_mut().unwrap().remove("subtitles");
+        assert_eq!(serde_json::from_value::<FindOptions>(old).unwrap().subtitles, None);
     }
 
     #[test]
@@ -1985,6 +2061,43 @@ mod tests {
         let mut old = serde_json::to_value(&options).unwrap();
         old.as_object_mut().unwrap().remove("language");
         assert_eq!(serde_json::from_value::<FindOptions>(old).unwrap().language, None);
+    }
+
+    #[test]
+    fn new_clips_get_the_studio_look_asked_for_else_the_saved_style_and_never_over_a_layout_or_style_the_person_chose() {
+        let home = crate::process::scratch("runner-studio-home");
+        let Request::Find(options) = find("https://youtu.be/a") else { unreachable!() };
+        // Nobody has opened the studio: the clips are as they always were.
+        assert_eq!(options.studio_look(&home), None);
+        let mut mine = StyleChoice::default();
+        mine.set("look", "warm");
+        studio::save_my_style(&home, &mine).unwrap();
+        assert_eq!(options.studio_look(&home), Some(mine.clone()));
+        let own = |patch: fn(&mut FindOptions)| {
+            let mut changed = options.clone();
+            patch(&mut changed);
+            changed
+        };
+        // A layout or caption style chosen on the Home screen, an edit style other than the usual, or another kind of video, leaves the saved style out.
+        assert_eq!(own(|o| o.layout = Some("speaker_focus".into())).studio_look(&home), None);
+        assert_eq!(own(|o| o.style = Some("glow".into())).studio_look(&home), None);
+        assert_eq!(own(|o| o.edit_style = "punch".into()).studio_look(&home), None);
+        assert_eq!(own(|o| o.content_type = "gaming".into()).studio_look(&home), None);
+        // "Automatic" is not a choice of layout.
+        assert_eq!(own(|o| o.layout = Some(adjust::AUTO.into())).studio_look(&home), Some(mine));
+        // A look asked for with this find wins over the saved one, and its layout is the one the clips are planned with.
+        let mut asked = StyleChoice::default();
+        asked.set("frame", "solo");
+        let find = own(|o| o.studio = Some(StyleChoice::default()));
+        assert_eq!(find.studio_look(&home), Some(StyleChoice::default()));
+        let look = Look::of(&FindOptions { studio: Some(asked), ..find.clone() });
+        assert_eq!(look.layout.as_deref(), Some("speaker_focus"));
+        assert!(look.studio.is_some());
+        assert_eq!(Look::of(&options).layout, None);
+        // A find saved before the studio is read as having no look.
+        let mut old = serde_json::to_value(&options).unwrap();
+        old.as_object_mut().unwrap().remove("studio");
+        assert_eq!(serde_json::from_value::<FindOptions>(old).unwrap().studio, None);
     }
 
     #[test]

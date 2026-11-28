@@ -10,22 +10,26 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::active::{self, Said, Who};
 use super::kinds::band_on_black::BandOnBlack;
+use super::kinds::full_frame_on_dark::FullFrameOnDark;
+use super::kinds::picture_in_picture::PictureInPicture;
 use super::kinds::speaker_focus::SpeakerFocus;
+use super::kinds::three_up::ThreeUp;
 use super::kinds::two_up::TwoUp;
 use super::{backdrop, burned};
 use super::frames::median;
 use super::kinds::full_frame_on_blur::FullFrameOnBlur;
 use super::scan::{Face, Scan};
-use super::settings::Settings;
+use super::settings::{self, Settings};
 use super::slot::{
-    self, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH,
+    self, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH, FALLBACK,
 };
 use super::tracks::{self, Person, Point};
-use crate::clips::{ClipFile, Part, Rect, Zoom};
+use crate::clips::{Background, ClipFile, Framing, Pad, Part, Rect, Recipe, Shape, Zoom};
 use crate::speech::speakers::Voice;
 use crate::problem::{Code, Problem};
 
@@ -33,6 +37,13 @@ use crate::problem::{Code, Problem};
 pub const FACECAM_LAYOUT: &str = "facecam_above_gameplay";
 /// A stretch that follows a person is never cut shorter than this when the person drifts out of the crop.
 const LEAST_STRETCH: f64 = 1.0;
+/// With the picture over the whole frame, a stretch is aimed at where the face is over its first moments (not at the middle of the whole shot, which a person
+/// who moves is far from at the start), and the face keeps this share of its own size as room round it inside the crop.
+const AIM_AHEAD: f64 = 1.5 * LEAST_STRETCH;
+const AIM_WINDOWS: [f64; 4] = [AIM_AHEAD, LEAST_STRETCH, 0.5 * LEAST_STRETCH, 0.2];
+const FACE_MARGIN: f64 = 0.05;
+/// ...and it is looked at from this long after a stretch starts, so that a face too big for its room cannot move the crop on again and again.
+const LOOK_AFTER: f64 = 0.5;
 /// A zoom smaller than this is not worth making.
 const LEAST_ZOOM: f64 = 1.04;
 
@@ -75,6 +86,8 @@ pub struct Plan {
     pub parts: Vec<Part>,
     pub zooms: Vec<Zoom>,
     pub layout_settings: BTreeMap<String, BTreeMap<String, Value>>,
+    /// What it was planned for; written on the clip next to the rest.
+    pub planned_for: PlannedFor,
     pub report: Report,
 }
 
@@ -116,39 +129,85 @@ struct Stretch {
 struct Shown {
     focus: Option<Area>,
     partner: Option<Area>,
+    third: Option<Area>,
     camera: Option<Camera>,
 }
 
+/// What a plan reads that does not depend on the style it is made for: who said each word, the people of each camera shot, and the colour grids
+/// of the scan. The studio plans one clip dozens of ways and works these out once.
+pub struct Shared {
+    said: Vec<Said>,
+    people: BTreeMap<usize, Vec<Person>>,
+    tones: backdrop::Tones,
+}
+
+impl Shared {
+    pub fn of(clip: &ClipFile, scan: &Scan, settings: &Settings, voices: &[Voice]) -> Self {
+        let mut people: BTreeMap<usize, Vec<Person>> = BTreeMap::new();
+        for atom in atoms(clip, scan) {
+            people.entry(atom.shot).or_insert_with(|| {
+                let (from, to) = scan.shot_span(atom.shot);
+                tracks::people(scan, from, to, &settings.people)
+            });
+        }
+        Self {
+            said: active::said(&clip.words, voices),
+            people,
+            tones: backdrop::Tones::of(scan),
+        }
+    }
+}
+
 pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
+    plan_with(clip, inputs, &Shared::of(clip, inputs.scan, inputs.settings, inputs.voices), false)
+}
+
+/// The plan, made with what `Shared::of` worked out once. `lean`: the parts get no backdrop and no burned-in text, which are most of a plan and
+/// which the studio's preview does not draw its frames from.
+pub fn plan_with(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool) -> Plan {
+    let whole = Look::of(clip).whole;
+    let plan = plan_once(clip, inputs, shared, lean, whole);
+    if !whole || plan.report.fallbacks.is_empty() {
+        return plan;
+    }
+    // A picture that fills the frame is blown up more (a low-resolution video cannot take it): when that makes shots fall back to the blurred frame that the
+    // usual solo picture does not, the clip keeps the usual one, with the room under it, as it was before.
+    let usual = plan_once(clip, inputs, shared, lean, false);
+    if usual.report.fallbacks.len() < plan.report.fallbacks.len() {
+        usual
+    } else {
+        plan
+    }
+}
+
+fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill: bool) -> Plan {
     let scan = inputs.scan;
     let size = (f64::from(scan.width), f64::from(scan.height));
+    // The zones are those of the clip's shape, with the card's padding when it has one: the layouts read nothing else of either.
+    let look = Look::of(clip);
+    let tuned = Settings {
+        layouts: inputs.settings.layouts.for_look(look.shape, look.pad, fill),
+        ..inputs.settings.clone()
+    };
+    let settings = &tuned;
     // Everything is worked out in pixels of the part that was scanned; the file gets pixels of the video.
     let to_video = f64::from(clip.video.width) / size.0;
     let camera = inputs
         .camera
         .map(|camera| camera_in(scan, Area::from(camera.rect).scaled(1.0 / to_video), camera.cutout));
     let mut report = Report::default();
-    let said = active::said(&clip.words, inputs.voices);
-    let mut people: BTreeMap<usize, Vec<Person>> = BTreeMap::new();
+    let (said, people) = (&shared.said, &shared.people);
     let mut stretches: Vec<Stretch> = Vec::new();
     for atom in atoms(clip, scan) {
-        let people = people.entry(atom.shot).or_insert_with(|| {
-            let (from, to) = scan.shot_span(atom.shot);
-            tracks::people(scan, from, to, &inputs.settings.people)
-        });
+        let people = people.get(&atom.shot).map_or(&[][..], Vec::as_slice);
         let wanted = preferred(clip, inputs, atom.start, camera.is_some());
-        let made = match slot::find(&wanted) {
-            Some(layout) => stretches_of(
-                layout,
-                &atom,
-                people,
-                &said,
-                size,
-                camera,
-                inputs.settings,
-                &mut report.fallbacks,
-            ),
-            None => Err(format!("there is no layout called \"{wanted}\"")),
+        let ground = Ground { atom: &atom, people, said, size, camera, settings };
+        // A frame with several people is used only where that many are on screen together; anywhere else the usual frame is.
+        let several = look.frame.and_then(|frame| several(frame, &ground, &mut report.fallbacks));
+        let made = match (several, slot::find(&wanted)) {
+            (Some(made), _) => Ok(made),
+            (None, Some(layout)) => stretches_of(layout, &ground, &mut report.fallbacks),
+            (None, None) => Err(format!("there is no layout called \"{wanted}\"")),
         };
         match made {
             Ok(made) => stretches.extend(made),
@@ -158,17 +217,18 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
                     wanted,
                     reason,
                 });
-                stretches.push(whole(&atom, size, inputs.settings));
+                stretches.push(whole(&atom, size, settings));
             }
         }
     }
-    settle(&mut stretches, size, inputs.settings, &mut report);
-    let zones = zones_of(&stretches, inputs.settings);
+    settle(&mut stretches, size, settings, &mut report);
+    let zones = zones_of(&stretches, settings);
     let (parts, zooms) = (
-        parts_of(clip, &stretches, &people, scan, to_video),
+        parts_of(clip, &stretches, people, (scan, &shared.tones), to_video, &settings.layouts, lean),
         zooms_of(clip, &stretches, scan),
     );
-    let layout_settings = layout_settings_of(&stretches, &zones, inputs.camera);
+    let layout_settings = layout_settings_of(&stretches, &zones, inputs.camera, &look, &settings.layouts);
+    let planned_for = PlannedFor { version: PLAN_VERSION, look };
     if inputs.wants_camera && camera.is_none() {
         report.asks.push(
             Problem::new(
@@ -191,6 +251,7 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
         parts,
         zooms,
         layout_settings,
+        planned_for,
         report,
     }
 }
@@ -199,6 +260,12 @@ pub fn plan(clip: &ClipFile, inputs: &Inputs) -> Plan {
 fn preferred(clip: &ClipFile, inputs: &Inputs, time: f64, has_camera: bool) -> String {
     if let Some(name) = inputs.layout {
         return name.to_string();
+    }
+    // A frame that shows the picture in one piece is its layout.
+    if let Some(recipe) = &clip.recipe {
+        if let Some(name) = recipe.frame.and_then(|frame| single_layout(frame, recipe.bg == Some(Background::Blur))) {
+            return name.to_string();
+        }
     }
     if let Some(part) = picked_part(clip, time) {
         return part.layout.clone();
@@ -211,6 +278,80 @@ fn preferred(clip: &ClipFile, inputs: &Inputs, time: f64, has_camera: bool) -> S
     };
     name.to_string()
 }
+
+/// The layout of a frame that shows the picture in one piece (`blur`: with a blurred copy of it behind).
+fn single_layout(frame: Framing, blur: bool) -> Option<&'static str> {
+    match (frame, blur) {
+        (Framing::Solo, _) => Some(SpeakerFocus.name()),
+        (Framing::Centered, false) => Some(BandOnBlack.name()),
+        (Framing::Wide, false) => Some(FullFrameOnDark.name()),
+        (Framing::Centered | Framing::Wide, true) => Some(FALLBACK),
+        _ => None,
+    }
+}
+
+/// What a clip's style says about the frame, for planning: the shape, the card's padding, and the frame wanted. A clip with no style has the
+/// usual ones, and its plan is as it always was.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Look {
+    pub shape: Shape,
+    pub pad: Pad,
+    #[serde(default)]
+    pub frame: Option<Framing>,
+    /// The captions are off, or over the picture (see `Recipe::captions_on_picture`): the solo picture fills the frame. Written on a clip only when it is so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
+}
+
+impl Look {
+    pub fn of(clip: &ClipFile) -> Self {
+        Self::of_recipe(clip.recipe.as_ref())
+    }
+
+    pub fn of_recipe(recipe: Option<&Recipe>) -> Self {
+        recipe.map_or_else(Self::default, |recipe| Self {
+            shape: recipe.shape(),
+            pad: recipe.padding(),
+            frame: recipe.frame,
+            whole: recipe.captions_on_picture(),
+        })
+    }
+}
+
+/// What a clip's layouts were planned for, kept on the clip file (and in no render's fingerprint): the version of the planning and the look of
+/// the frame. A clip planned by an older version, or for another look than its style says now, is planned again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlannedFor {
+    pub version: u32,
+    pub look: Look,
+}
+
+/// The version of the planning: raised when a plan holds something an older one lacked, so that clips planned before are planned again (1: the room
+/// for the title, the captions and a sticker is kept in each layout's settings).
+const PLAN_VERSION: u32 = 1;
+
+/// Whether the clip's layouts were planned for what its style says about the frame (its shape, padding and frame): they are not when the
+/// style was put on after they were planned, or changed since.
+pub fn planned_for_style(clip: &ClipFile, recipe: Option<&Recipe>) -> bool {
+    let wanted = Look::of_recipe(recipe);
+    clip.planned_for.is_some_and(|planned| planned.version == PLAN_VERSION && planned.look == wanted)
+}
+
+/// The layout that most of the clip is shown with now, of those that show the picture in one piece: what a plan for a new shape or padding
+/// keeps as the clip's usual frame.
+pub fn usual_layout(clip: &ClipFile) -> &'static str {
+    [SpeakerFocus.name(), BandOnBlack.name(), FullFrameOnDark.name(), FALLBACK]
+        .into_iter()
+        .max_by_key(|name| clip.parts.iter().filter(|part| part.layout == *name).count())
+        .filter(|name| clip.parts.iter().any(|part| part.layout == *name))
+        .unwrap_or(BandOnBlack.name())
+}
+
+/// Where the room for a sticker starts (a share of the frame's height: under the app's own marks at the top), and the least height it is worth having.
+const STICKER_TOP: f64 = 140.0 / 1920.0;
+const STICKER_LEAST: f64 = 230.0 / 1920.0;
+/// How far hair reaches over a face's box (a share of its height).
+const HAIR: f64 = 0.3;
 
 /// The part a person picked the layout of, that holds `time`.
 fn picked_part(clip: &ClipFile, time: f64) -> Option<&Part> {
@@ -318,48 +459,69 @@ fn subtitle_span(scan: &Scan, camera: Area) -> Option<(f64, f64)> {
     Some((percentile(&mut lefts, 0.1), percentile(&mut rights, 0.9)))
 }
 
-/// The stretches `layout` makes of `atom`, or why it cannot. Where several people are in the shot, who is shown (one, two, the whole
-/// group) is decided beat by beat ([`active::beats`]); a beat that cannot be shown as wanted is shown wide, and noted in `notes`.
-#[allow(clippy::too_many_arguments)]
-fn stretches_of(
-    layout: &'static dyn Layout,
-    atom: &Atom,
-    people: &[Person],
-    said: &[Said],
+/// What a stretch of one camera shot is made from: the shot, the people found in it, what they said, the picture's size, the camera and the settings.
+#[derive(Clone, Copy)]
+struct Ground<'a> {
+    atom: &'a Atom,
+    people: &'a [Person],
+    said: &'a [Said],
     size: (f64, f64),
     camera: Option<Camera>,
-    settings: &Settings,
-    notes: &mut Vec<Fallback>,
-) -> Result<Vec<Stretch>, String> {
+    settings: &'a Settings,
+}
+
+impl Ground<'_> {
+    /// How `layout` shows `shown` from `start` to `end`, or why it cannot.
+    fn stretch(&self, layout: &'static dyn Layout, (start, end): (f64, f64), shown: Shown, speaker: Option<String>, allow_zoom: bool) -> Result<Stretch, Reason> {
+        let (size, settings) = (self.size, self.settings);
+        let fit = layout.fit(&View {
+            width: size.0,
+            height: size.1,
+            focus: shown.focus,
+            partner: shown.partner,
+            third: shown.third,
+            camera: shown.camera,
+            allow_zoom,
+            settings: &settings.layouts,
+        })?;
+        // A title that would sit over a face is a layout that has no room for it.
+        if !allow_zoom && !layout.title_clear(&fit, &settings.layouts) {
+            return Err(Reason::NoRoom);
+        }
+        Ok(Stretch {
+            start,
+            end,
+            shot: self.atom.shot,
+            layout,
+            view: shown,
+            fit,
+            speaker,
+        })
+    }
+
+    /// The face of `person` as a box over `span`, in pixels of the picture.
+    fn box_at(&self, person: usize, (from, to): (f64, f64)) -> Option<Area> {
+        self.people[person].usual(from, to).map(|point| box_of(&point))
+    }
+}
+
+/// The stretches `layout` makes of the shot, or why it cannot. Where several people are in the shot, who is shown (one, two, the whole
+/// group) is decided beat by beat ([`active::beats`]); a beat that cannot be shown as wanted is shown wide, and noted in `notes`.
+fn stretches_of(layout: &'static dyn Layout, ground: &Ground, notes: &mut Vec<Fallback>) -> Result<Vec<Stretch>, String> {
+    let Ground { atom, people, said, size, camera, settings } = *ground;
     let show = |layout: &'static dyn Layout,
                 start: f64,
                 end: f64,
                 (focus, partner): (Option<Area>, Option<Area>),
                 speaker: Option<String>|
      -> Result<Stretch, Reason> {
-        let view = Shown {
+        let shown = Shown {
             focus,
             partner,
+            third: None,
             camera,
         };
-        let fit = layout.fit(&View {
-            width: size.0,
-            height: size.1,
-            focus,
-            partner,
-            camera,
-            allow_zoom: true,
-            settings: &settings.layouts,
-        })?;
-        Ok(Stretch {
-            start,
-            end,
-            shot: atom.shot,
-            layout,
-            view,
-            fit,
-            speaker,
-        })
+        ground.stretch(layout, (start, end), shown, speaker, true)
     };
     // A layout that shows the whole picture still frames who is talking when the shot holds a group.
     let framing_people = if layout.follows_person() {
@@ -410,6 +572,7 @@ fn stretches_of(
                         }
                     },
                     face_fit,
+                    settings.layouts.zones.whole_frame,
                 )
             };
             let wide = || {
@@ -459,6 +622,107 @@ fn stretches_of(
         Ok(made)
     })();
     result.map_err(|reason| reason.to_string())
+}
+
+/// A person is on screen for a stretch when their face was found in at least this share of the looks in it.
+const TOGETHER: f64 = 0.6;
+
+/// How much of a stretch a person's face was found in, 0 to 1 (faces are looked for `fps` times a second).
+fn presence(person: &Person, (start, end): (f64, f64), fps: f64) -> f64 {
+    let seen = person
+        .track
+        .iter()
+        .filter(|point| point.t >= start - 1e-6 && point.t < end)
+        .count() as f64;
+    (seen / ((end - start) * fps).max(1.0)).min(1.0)
+}
+
+/// The stretches that show several people at once (`frame`: split, picture in picture or trio) for a stretch of the clip in one camera shot,
+/// when that many people are really on screen together in it: two for split and picture in picture, three for trio. `None` when they are not,
+/// or when the layout cannot show them as they are, and then the usual frame is used (a second person is never made up).
+fn several(frame: Framing, ground: &Ground, notes: &mut Vec<Fallback>) -> Option<Vec<Stretch>> {
+    if !frame.shows_several() {
+        return None;
+    }
+    let here = together(frame, ground)?;
+    let made = match frame {
+        Framing::Pip => picture_in_picture(ground, &here),
+        _ => stacked(frame, ground, &here),
+    };
+    match made {
+        Ok(made) => Some(made),
+        Err(reason) => {
+            notes.push(Fallback {
+                at: ground.atom.start,
+                wanted: frame.name().to_string(),
+                reason: reason.to_string(),
+            });
+            None
+        }
+    }
+}
+
+/// The people on screen together in the whole shot, most in the shot first, when there are as many as `frame` shows: two for split and picture in
+/// picture, exactly three for trio.
+fn together(frame: Framing, ground: &Ground) -> Option<Vec<usize>> {
+    let (people, span) = (ground.people, (ground.atom.start, ground.atom.end));
+    let mut here: Vec<usize> = (0..people.len())
+        .filter(|&person| presence(&people[person], span, ground.settings.scan.face_fps) >= TOGETHER)
+        .filter(|&person| ground.box_at(person, span).is_some())
+        .collect();
+    here.sort_by(|a, b| people[*b].share.total_cmp(&people[*a].share));
+    let wanted = if frame == Framing::Trio { 3 } else { 2 };
+    (here.len() >= wanted && !(frame == Framing::Trio && here.len() > wanted)).then_some(here)
+}
+
+/// Whoever talks fills the frame, and the person nearest them in the picture sits in a round window, beat by beat.
+fn picture_in_picture(ground: &Ground, here: &[usize]) -> Result<Vec<Stretch>, Reason> {
+    let Ground { atom, people, said, camera, settings, .. } = *ground;
+    let beats = active::beats(people, said, (atom.start, atom.end), &settings.speaker);
+    let mut made = Vec::new();
+    for beat in beats {
+        let (start, end) = (beat.start, beat.end);
+        // With crosstalk, or nobody to be told, the person most in the shot talks.
+        let talker = match beat.who {
+            Who::One(person) | Who::Pair(person, _) if here.contains(&person) => person,
+            _ => here[0],
+        };
+        let (mx, _) = ground.box_at(talker, (start, end)).ok_or(Reason::NoFace)?.centre();
+        // The window shows the person nearest the talker in the picture.
+        let other = *here
+            .iter()
+            .filter(|&&person| person != talker)
+            .min_by(|a, b| {
+                let near = |person: &&usize| ground.box_at(**person, (start, end)).map_or(f64::MAX, |face| (face.centre().0 - mx).abs());
+                near(a).total_cmp(&near(b))
+            })
+            .ok_or(Reason::NoFace)?;
+        let window = ground.box_at(other, (start, end)).ok_or(Reason::NoFace)?;
+        let label = Some(format!("{} and {}", position_name(talker, people.len()), position_name(other, people.len())));
+        made.extend(follow(
+            &people[talker],
+            (start, end),
+            label,
+            &|from, to, face, label| ground.stretch(&PictureInPicture, (from, to), Shown { focus: face, partner: Some(window), third: None, camera }, label, false),
+            settings.layouts.speaker_focus.face_fit,
+            false,
+        )?);
+    }
+    Ok(made)
+}
+
+/// Two or three people one above the other (split, trio), left to right in the picture as top to bottom, for the whole shot.
+fn stacked(frame: Framing, ground: &Ground, here: &[usize]) -> Result<Vec<Stretch>, Reason> {
+    let (atom, people, camera) = (ground.atom, ground.people, ground.camera);
+    let span = (atom.start, atom.end);
+    let wanted = if frame == Framing::Trio { 3 } else { 2 };
+    let left = |person: &usize| people[*person].usual(span.0, span.1).map_or(0.0, |point| point.x);
+    let mut ids: Vec<usize> = here.iter().copied().take(wanted).collect();
+    ids.sort_by(|a, b| left(a).total_cmp(&left(b)));
+    let faces: Vec<Area> = ids.iter().map(|&person| ground.box_at(person, span).ok_or(Reason::NoFace)).collect::<Result<_, _>>()?;
+    let label = Some(ids.iter().map(|&person| position_name(person, people.len())).collect::<Vec<_>>().join(", "));
+    let (layout, third): (&'static dyn Layout, Option<Area>) = if frame == Framing::Trio { (&ThreeUp, Some(faces[2])) } else { (&TwoUp, None) };
+    Ok(vec![ground.stretch(layout, span, Shown { focus: Some(faces[0]), partner: Some(faces[1]), third, camera }, label, false)?])
 }
 
 /// From this many people a shot is a group, for a layout that shows the whole picture.
@@ -538,28 +802,61 @@ const CLUSTER_SHAPE: f64 = 16.0 / 9.0;
 const CLUSTER_NARROWEST: f64 = 0.4;
 const CLUSTER_WIDEST: f64 = 0.85;
 
-/// The stretches that show one person from `start` to `end`: one crop, moved on only if the face drifts out of it.
+/// The stretches that show one person from `start` to `end`: one crop, moved on only if the face drifts out of it. With `whole` (the picture fills the frame,
+/// so a face cut by its edge is plain to see) the crop is aimed at the face's place just after the stretch starts, and the face must stay whole inside it with
+/// a little room round it: a face that leaves it moves the crop on at once, and not only after the least stretch.
 fn follow(
     person: &Person,
     (start, end): (f64, f64),
     label: Option<String>,
     show: &dyn Fn(f64, f64, Option<Area>, Option<String>) -> Result<Stretch, Reason>,
     face_fit: f64,
+    whole: bool,
 ) -> Result<Vec<Stretch>, Reason> {
-    let mut made = Vec::new();
+    let mut made: Vec<Stretch> = Vec::new();
     let mut from = start;
     while from < end - 1e-6 {
+        let aimed = if whole { (from + AIM_AHEAD).min(end) } else { end };
         let usual = person
-            .usual(from, end)
+            .usual(from, aimed)
+            .or_else(|| person.usual(from, end))
             .or_else(|| person.usual(f64::MIN, f64::MAX))
             .ok_or(Reason::NoFace)?;
-        let first = show(from, end, Some(box_of(&usual)), label.clone())?;
+        // With the picture over the whole frame the crop is made for all the places the face is in over the first moments, when one crop can hold them all: over
+        // the longest of a few windows that it can, and, a face that moves too much for any, for where the face is at the start.
+        let held = |window: f64| {
+            person.raw.iter().filter(|point| point.t >= from && point.t < (from + window).min(end)).map(box_of).reduce(|a, b| {
+                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                Area::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+            })
+        };
+        let first = if whole {
+            AIM_WINDOWS.iter().find_map(|&window| held(window).and_then(|reach| show(from, end, Some(reach), label.clone()).ok())).map_or_else(|| show(from, end, Some(box_of(&usual)), label.clone()), Ok)?
+        } else {
+            show(from, end, Some(box_of(&usual)), label.clone())?
+        };
         let crop = first.fit.crops["picture"];
-        let left = person
-            .track
-            .iter()
-            .filter(|point| point.t >= from + LEAST_STRETCH && point.t < end)
-            .find(|point| crop.holds(&box_of(point)) < face_fit);
+        // Aimed again at the same crop, the face is no better held: it stays.
+        if whole && made.last().is_some_and(|last| last.fit.crops["picture"] == crop) {
+            let last = made.last_mut().expect("there is one");
+            last.end = end;
+            break;
+        }
+        let kept = |point: &Point| {
+            if whole {
+                let face = box_of(point);
+                let (room_x, room_y) = (face.width * FACE_MARGIN, face.height * FACE_MARGIN);
+                crop.holds(&Area::new(face.x - room_x, face.y - room_y, face.width + 2.0 * room_x, face.height + 2.0 * room_y)) >= 1.0 - 1e-9
+            } else {
+                crop.holds(&box_of(point)) >= face_fit
+            }
+        };
+        // The first moments of a stretch are looked at too when the picture fills the frame; otherwise a crop may be wrong for the least stretch.
+        let looking_from = from + if whole { LOOK_AFTER } else { LEAST_STRETCH };
+        let seen = if whole { &person.raw } else { &person.track };
+        let mut out = seen.iter().filter(|point| point.t >= looking_from && point.t < end).filter(|point| !kept(point));
+        // The points are not in the order of the time, so with the picture over the whole frame it is the earliest of those that left that moves the crop on.
+        let left = if whole { out.min_by(|a, b| a.t.total_cmp(&b.t)) } else { out.next() };
         match left {
             Some(point) => {
                 made.push(Stretch {
@@ -592,6 +889,7 @@ fn whole(atom: &Atom, size: (f64, f64), settings: &Settings) -> Stretch {
     let view = Shown {
         focus: None,
         partner: None,
+        third: None,
         camera: None,
     };
     Stretch {
@@ -612,6 +910,7 @@ fn blur_fit(size: (f64, f64), settings: &Settings) -> Fit {
             height: size.1,
             focus: None,
             partner: None,
+            third: None,
             camera: None,
             allow_zoom: false,
             settings: &settings.layouts,
@@ -634,6 +933,7 @@ fn settle(stretches: &mut [Stretch], size: (f64, f64), settings: &Settings, repo
             height: size.1,
             focus: stretch.view.focus,
             partner: stretch.view.partner,
+            third: stretch.view.third,
             camera: stretch.view.camera,
             allow_zoom: false,
             settings: &settings.layouts,
@@ -689,8 +989,10 @@ fn parts_of(
     clip: &ClipFile,
     stretches: &[Stretch],
     people: &BTreeMap<usize, Vec<Person>>,
-    scan: &Scan,
+    (scan, tones): (&Scan, &backdrop::Tones),
     to_video: f64,
+    layouts: &settings::Layouts,
+    lean: bool,
 ) -> Vec<Part> {
     let mut parts: Vec<Part> = Vec::new();
     // Where the picture of each part is on the frame, and which part of the scanned video it is.
@@ -708,7 +1010,7 @@ fn parts_of(
                 )
             })
             .collect();
-        let faces = faces_on_frame(stretch, people.get(&stretch.shot).map_or(&[], Vec::as_slice));
+        let faces = faces_on_frame(stretch, people.get(&stretch.shot).map_or(&[], Vec::as_slice), layouts);
         let part = Part {
             start: stretch.start,
             layout: stretch.layout.name().to_string(),
@@ -749,8 +1051,8 @@ fn parts_of(
         .chain(clip.kept.last().map(|span| span.end))
         .collect();
     for ((part, shown), end) in parts.iter_mut().zip(shown).zip(ends) {
-        if let Some((crop, placed)) = shown {
-            part.backdrop = backdrop::backdrop(scan, part.start, end, &crop, &placed);
+        if let Some((crop, placed)) = shown.filter(|_| !lean) {
+            part.backdrop = backdrop::backdrop(scan, tones, part.start, end, &crop, &placed);
             part.burned = burned::burned_in(scan, part.start, end, &crop, &placed);
         }
     }
@@ -760,7 +1062,7 @@ fn parts_of(
 /// The faces of the people in the camera shot of `stretch`, where they land on the frame while it plays: the box each one's
 /// face covered over the stretch (its highest to its lowest), mapped through the picture's crop and placement. Nothing for a
 /// layout that shows no one picture.
-fn faces_on_frame(stretch: &Stretch, people: &[Person]) -> Vec<Rect> {
+fn faces_on_frame(stretch: &Stretch, people: &[Person], layouts: &settings::Layouts) -> Vec<Rect> {
     let (Some(crop), Some(shown)) = (
         stretch.fit.crops.get("picture"),
         stretch.fit.placement.get("picture"),
@@ -783,7 +1085,7 @@ fn faces_on_frame(stretch: &Stretch, people: &[Person]) -> Vec<Rect> {
             (!seen.is_empty()).then(|| {
                 Area::new(left, top, right - left, bottom - top)
                     .mapped(crop, shown)
-                    .to_rect(CANVAS_WIDTH, CANVAS_HEIGHT)
+                                .to_rect(CANVAS_WIDTH, slot::canvas_height(&layouts.zones))
             })
         })
         .filter(|face| face.y + face.height > 0 && face.height > 1)
@@ -886,16 +1188,21 @@ impl Zooming {
 }
 
 /// What each layout used needs besides its crops: where each piece goes on the frame, where the title and the
-/// captions may sit, and for the facecam layout the camera.
+/// captions may sit, and for the facecam layout the camera. For a clip with a style that changes the frame: how round the corners of each
+/// piece are (`corners`, in pixels on the frame, half the width for a circle) and the white ring round a window (`rings`).
 fn layout_settings_of(
     stretches: &[Stretch],
     zones: &BTreeMap<&'static str, Zones>,
     camera: Option<CameraBox>,
+    look: &Look,
+    layouts: &settings::Layouts,
 ) -> BTreeMap<String, BTreeMap<String, Value>> {
+    let height = slot::canvas_height(&layouts.zones);
     let canvas = |area: &Area| {
-        serde_json::to_value(area.to_rect(CANVAS_WIDTH, CANVAS_HEIGHT)).unwrap_or(Value::Null)
+        serde_json::to_value(area.to_rect(CANVAS_WIDTH, height)).unwrap_or(Value::Null)
     };
     let mut settings: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+    let mut zoned = std::collections::BTreeSet::new();
     for stretch in stretches {
         let name = stretch.layout.name().to_string();
         let entry = settings.entry(name.clone()).or_default();
@@ -915,10 +1222,24 @@ fn layout_settings_of(
                     .collect(),
             )
         });
-        if let Some(zones) = zones.get(stretch.layout.name()) {
-            entry.entry("safe_zones".to_string()).or_insert_with(
-                || json!({"title": canvas(&zones.title), "captions": canvas(&zones.captions)}),
-            );
+        // The room for the title and captions, and where the faces are (for what is put over the picture and must never cover one: the follow badge, a
+        // sticker), of a layout's first stretch: they hold for all of its stretches.
+        if zoned.insert(name) {
+            let faces = faces_of(stretches, stretch.layout.name());
+            if let Some(zones) = zones.get(stretch.layout.name()) {
+                let mut safe = json!({"title": canvas(&zones.title), "captions": canvas(&zones.captions)});
+                if let Some(top) = sticker_zone(&faces, &layouts.zones) {
+                    safe["sticker"] = canvas(&top);
+                }
+                entry.insert("safe_zones".to_string(), safe);
+            }
+        }
+        let corners = corners_of(stretch, look, &layouts.shapes);
+        if !corners.is_empty() {
+            entry.entry("corners".to_string()).or_insert_with(|| json!(corners));
+        }
+        if stretch.fit.placement.contains_key("window") {
+            entry.entry("rings".to_string()).or_insert_with(|| json!({"window": layouts.shapes.window.ring}));
         }
     }
     // The camera belongs to the facecam layout whether or not it was used: a person confirms or moves it there.
@@ -931,6 +1252,57 @@ fn layout_settings_of(
         entry.insert("confirmed".into(), json!(camera.confirmed));
     }
     settings
+}
+
+/// Where the faces of every stretch that uses `layout` land on the frame, with the boxes that touch joined, so that a face that moves a little
+/// is one box.
+fn faces_of(stretches: &[Stretch], layout: &str) -> Vec<Area> {
+    let mut faces: Vec<Area> = Vec::new();
+    for face in stretches.iter().filter(|stretch| stretch.layout.name() == layout).flat_map(|stretch| stretch.fit.clear.iter()) {
+        let mut joined = *face;
+        // Everything the new box touches becomes part of it.
+        while let Some(at) = faces.iter().position(|other| other.overlaps(&joined)) {
+            let other = faces.swap_remove(at);
+            let (x, y) = (joined.x.min(other.x), joined.y.min(other.y));
+            joined = Area::new(x, y, joined.right().max(other.right()) - x, joined.bottom().max(other.bottom()) - y);
+        }
+        faces.push(joined);
+    }
+    faces.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    faces
+}
+
+/// The room a sticker (the hook box, a poll, a comment) has at the top of the frame, clear of every face and the app's own marks: none when the
+/// faces leave too little room (the sticker then sits in the title zone, below the faces).
+fn sticker_zone(faces: &[Area], zones: &settings::Zones) -> Option<Area> {
+    let height = slot::canvas_height(zones);
+    let (top, least) = (height * STICKER_TOP, height * STICKER_LEAST);
+    // Hair is above the face's box.
+    let highest = faces.iter().map(|face| face.y - HAIR * face.height).fold(height, f64::min);
+    let room = highest - f64::from(zones.gap) - top;
+    (!faces.is_empty() && room >= least).then(|| {
+        let side = f64::from(zones.side);
+        Area::new(side, top, CANVAS_WIDTH - 2.0 * side, room)
+    })
+}
+
+/// How round the corners of each piece of a stretch are: those of a card for each picture when the clip's padding is rounded, a circle for a window, and
+/// a card layout's own window.
+fn corners_of(stretch: &Stretch, look: &Look, shapes: &settings::Shapes) -> BTreeMap<&'static str, u32> {
+    // A card has a page of its own with a window of its own roundness; the style's padding and rounded corners are not for it.
+    if let Some(radius) = stretch.layout.window_radius() {
+        return BTreeMap::from([("picture", radius)]);
+    }
+    stretch
+        .fit
+        .placement
+        .iter()
+        .filter_map(|(piece, area)| match *piece {
+            "window" => Some((*piece, (area.width.min(area.height) / 2.0).round() as u32)),
+            _ if look.pad == Pad::Rounded => Some((*piece, shapes.card.radius)),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1023,6 +1395,141 @@ mod tests {
         );
         assert!(plan.report.most_enlarged < 2.5 && plan.report.fallbacks.is_empty());
         assert!(plan.layout_settings["speaker_focus"].contains_key("safe_zones"));
+    }
+
+    /// The clip with a style that says `style` (a recipe's frame, size, bg and pad).
+    fn styled(style: serde_json::Value) -> ClipFile {
+        let mut clip = clip();
+        let mut recipe = json!({"name": "studio"});
+        recipe.as_object_mut().unwrap().extend(style.as_object().unwrap().clone());
+        clip.recipe = Some(serde_json::from_value(recipe).unwrap());
+        clip
+    }
+
+    #[test]
+    fn a_clip_with_no_frame_size_or_padding_is_planned_exactly_as_it_always_was() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        let usual = plan(&clip(), &inputs(&scan, &settings, "podcast"));
+        // A style that says nothing about the frame changes nothing: not a part, not a zone, not a note in the settings.
+        let plain = plan(&styled(json!({"bg": null})), &inputs(&scan, &settings, "podcast"));
+        let asked = |name: &str, entry: &str| usual.layout_settings.get(name).is_some_and(|settings| settings.contains_key(entry));
+        assert_eq!((&plain.parts, &plain.zooms, &plain.layout_settings), (&usual.parts, &usual.zooms, &usual.layout_settings));
+        assert!(!asked("speaker_focus", "look") && !asked("speaker_focus", "corners") && !asked("speaker_focus", "rings"));
+        // The usual numbers: a picture 1080 x 1456 at the top, the captions under it.
+        assert_eq!(usual.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 0, "y": 0, "width": 1080, "height": 1456}));
+        assert_eq!(usual.layout_settings["speaker_focus"]["safe_zones"]["captions"]["y"], json!(1480));
+        // And the explicit 9:16 and no padding are the usual too, apart from the note of what it was planned for.
+        let said = plan(&styled(json!({"size": "9:16", "pad": "none"})), &inputs(&scan, &settings, "podcast"));
+        assert_eq!(said.layout_settings, usual.layout_settings);
+    }
+
+    #[test]
+    fn a_square_and_a_4_5_clip_keep_the_picture_the_title_and_the_captions_inside_their_frame() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        for (size, height, layout) in [("1:1", 1080u64, "speaker_focus"), ("4:5", 1350, "speaker_focus"), ("1:1", 1080, "band_on_black"), ("4:5", 1350, "band_on_black")] {
+            let clip = styled(json!({"size": size}));
+            let mut asked = inputs(&scan, &settings, "podcast");
+            asked.layout = Some(layout);
+            let plan = plan(&clip, &asked);
+            let entry = &plan.layout_settings[layout];
+            let at = |value: &Value| (value["x"].as_u64().unwrap(), value["y"].as_u64().unwrap(), value["width"].as_u64().unwrap(), value["height"].as_u64().unwrap());
+            let (px, py, pw, ph) = at(&entry["placement"]["picture"]);
+            let (tx, ty, tw, th) = at(&entry["safe_zones"]["title"]);
+            let (cx, cy, cw, ch) = at(&entry["safe_zones"]["captions"]);
+            assert!(px + pw <= 1080 && py + ph <= height, "{size} {layout}: the picture is on the frame");
+            assert!(ty + th <= height && cy + ch <= height && tx + tw <= 1080 && cx + cw <= 1080, "{size} {layout}: the zones are on the frame");
+            // The headline is above the captions and the captions are under the picture; neither is over the other.
+            assert!(ty + th <= cy && cy >= py + ph, "{size} {layout}: title {ty}+{th}, picture {py}+{ph}, captions {cy}");
+            assert_eq!(plan.planned_for.look.shape.label(), size);
+        }
+    }
+
+    #[test]
+    fn a_clip_is_planned_again_when_it_was_not_planned_for_its_style_and_the_note_is_not_in_the_layout_settings() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        let mut clip = styled(json!({"size": "1:1"}));
+        let made = plan(&clip, &inputs(&scan, &settings, "podcast"));
+        // What it was planned for is on the clip, not in the settings of any layout (which a render's fingerprint reads).
+        assert!(made.layout_settings.values().all(|entry| !entry.contains_key("look") && !entry.contains_key("faces")));
+        assert!(!planned_for_style(&clip, clip.recipe.as_ref()), "a clip with no note is planned");
+        clip.planned_for = Some(made.planned_for);
+        assert!(planned_for_style(&clip, clip.recipe.as_ref()));
+        // Another shape, or an older version of the planning, is planned again.
+        assert!(!planned_for_style(&clip, styled(json!({"size": "4:5"})).recipe.as_ref()));
+        clip.planned_for = Some(PlannedFor { version: made.planned_for.version + 1, ..made.planned_for });
+        assert!(!planned_for_style(&clip, clip.recipe.as_ref()));
+        // A clip file with none still reads, and the note is left out of the file when there is none.
+        clip.planned_for = None;
+        assert!(!serde_json::to_string(&clip).unwrap().contains("planned_for"));
+    }
+
+    #[test]
+    fn a_card_layout_writes_the_roundness_of_its_own_window_whatever_the_padding() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        for (layout, radius) in [("post_card", 30), ("news_card", 0)] {
+            let mut asked = inputs(&scan, &settings, "podcast");
+            asked.layout = Some(layout);
+            for style in [json!({"bg": null}), json!({"pad": "rounded"})] {
+                let made = plan(&styled(style), &asked);
+                assert_eq!(made.layout_settings[layout]["corners"], json!({"picture": radius}), "{layout}");
+            }
+        }
+    }
+
+    #[test]
+    fn padding_makes_the_picture_narrower_and_rounded_padding_rounds_its_corners_and_a_window_is_a_circle() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        let mut asked = inputs(&scan, &settings, "podcast");
+        asked.layout = Some("band_on_black");
+        let padded = plan(&styled(json!({"pad": "padded"})), &asked);
+        let rounded = plan(&styled(json!({"pad": "rounded"})), &asked);
+        assert_eq!(padded.layout_settings["band_on_black"]["placement"]["picture"]["x"], json!(54));
+        assert_eq!(padded.layout_settings["band_on_black"]["placement"]["picture"]["width"], json!(972));
+        assert!(!padded.layout_settings["band_on_black"].contains_key("corners"));
+        assert_eq!(rounded.layout_settings["band_on_black"]["corners"], json!({"picture": 48}));
+        // A padded person fills the card too, with the picture in the card's shape.
+        asked.layout = Some("speaker_focus");
+        let solo = plan(&styled(json!({"pad": "rounded"})), &asked);
+        assert_eq!(solo.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 54, "y": 54, "width": 972, "height": 1402}));
+    }
+
+    /// Faces of `people` (boxes' left edges) on the 1920 x 1080 picture, all with their lips moving a little, talking in turn.
+    fn together(left: &'static [f32]) -> Scan {
+        scan(Vec::new(), move |t| left.iter().enumerate().map(|(person, x)| face(*x, 320.0, if (t as usize / 2) % left.len() == person { 0.9 } else { 0.1 })).collect())
+    }
+
+    #[test]
+    fn two_people_at_once_are_shown_by_split_and_picture_in_picture_and_one_person_is_shown_the_usual_way() {
+        let settings = settings();
+        let asked_with = |style: serde_json::Value, scan: &Scan| {
+            let mut asked = inputs(scan, &settings, "podcast");
+            asked.layout = Some("band_on_black");
+            plan(&styled(style), &asked)
+        };
+        let two = together(&[300.0, 1300.0]);
+        let split = asked_with(json!({"frame": "split"}), &two);
+        assert_eq!(split.parts.iter().map(|part| part.layout.as_str()).collect::<Vec<_>>(), ["two_up"]);
+        assert_eq!(split.parts[0].speaker.as_deref(), Some("left, right"));
+        // The person on the left is on top, as they are in the picture.
+        assert!(split.parts[0].crop["top"].x < split.parts[0].crop["bottom"].x);
+        let pip = asked_with(json!({"frame": "pip"}), &two);
+        assert!(pip.parts.iter().all(|part| part.layout == "picture_in_picture"), "{:?}", pip.parts.iter().map(|part| &part.layout).collect::<Vec<_>>());
+        let entry = &pip.layout_settings["picture_in_picture"];
+        assert_eq!(entry["corners"]["window"], json!(170));
+        assert_eq!(entry["rings"]["window"], json!(8));
+        // The window shows the one who is not the talker: the crop of the window and of the picture are over different people.
+        let part = &pip.parts[0];
+        assert_ne!(part.crop["window"].x / 960, part.crop["focus"].x / 960);
+        // With one person on screen there is nobody for a window: the usual frame is used, and nobody is made up.
+        let one = together(&[1000.0]);
+        for frame in ["split", "pip", "trio"] {
+            let plan = asked_with(json!({"frame": frame}), &one);
+            assert_eq!(plan.parts.iter().map(|part| part.layout.as_str()).collect::<Vec<_>>(), ["band_on_black"], "{frame}");
+        }
+        // Three go to the trio, which two do not make.
+        let three = together(&[200.0, 900.0, 1500.0]);
+        assert_eq!(asked_with(json!({"frame": "trio"}), &three).parts[0].layout, "three_up");
+        assert_eq!(asked_with(json!({"frame": "trio"}), &two).parts[0].layout, "band_on_black");
     }
 
     #[test]
@@ -1406,5 +1913,81 @@ mod tests {
         // Every layout that shows the picture has them, whatever the blow-up.
         wanted.layout = Some("full_frame_on_dark");
         assert!(!plan(&clip(), &wanted).parts[0].faces.is_empty());
+    }
+
+    #[test]
+    fn a_lean_plan_is_the_plan_without_the_backdrop_and_the_burned_in_text_and_nothing_else() {
+        let settings = settings();
+        let mut scan = scan(Vec::new(), |_| vec![face(300.0, 200.0, 0.5)]);
+        for sample in &mut scan.samples {
+            sample.tone = "c8e63c".repeat(144);
+        }
+        let mut wanted = inputs(&scan, &settings, "podcast");
+        wanted.layout = Some("band_on_black");
+        let whole = plan(&clip(), &wanted);
+        let shared = Shared::of(&clip(), &scan, &settings, &[]);
+        let lean = plan_with(&clip(), &wanted, &shared, true);
+        assert!(whole.parts[0].backdrop.is_some() && lean.parts[0].backdrop.is_none());
+        let stripped: Vec<Part> = whole.parts.iter().map(|part| Part { backdrop: None, burned: Vec::new(), ..part.clone() }).collect();
+        assert_eq!(lean.parts, stripped);
+        assert_eq!((&lean.zooms, &lean.layout_settings), (&whole.zooms, &whole.layout_settings));
+        // The inputs worked out once give the same whole plan.
+        assert_eq!(plan_with(&clip(), &wanted, &shared, false).parts, whole.parts);
+    }
+
+    #[test]
+    fn a_picture_that_fills_the_frame_needs_more_blow_up_and_a_low_resolution_clip_keeps_the_usual_solo_picture_with_its_room_below() {
+        let settings = settings();
+        // 1280 x 720: the usual crop (534 wide) is shown at 2.0 times; the crop for the whole frame (405 wide) at 2.67, over the 2.5 allowed.
+        let mut small = scan(Vec::new(), |_| vec![Face { x: 733.0, y: 133.0, width: 173.0, height: 227.0, ..face(0.0, 0.0, 0.5) }]);
+        (small.width, small.height) = (1280, 720);
+        let mut wanted = inputs(&small, &settings, "podcast");
+        wanted.layout = Some("speaker_focus");
+        let mut off = clip();
+        off.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"off": true}})).unwrap());
+        let made = plan(&off, &wanted);
+        assert!(made.report.fallbacks.is_empty(), "{:?}", made.report.fallbacks);
+        assert!(made.parts.iter().all(|part| part.layout == "speaker_focus"));
+        let picture = &made.layout_settings["speaker_focus"]["placement"]["picture"];
+        assert_eq!(picture["height"], json!(1456), "the room under the picture is kept");
+        // The look still says what the style says, so that the clip is not planned again for it.
+        assert!(made.planned_for.look.whole);
+        // From a picture that takes it, the whole frame is used.
+        let big = scan(Vec::new(), |_| vec![face(1100.0, 300.0, 0.5)]);
+        let mut wanted = inputs(&big, &settings, "podcast");
+        wanted.layout = Some("speaker_focus");
+        assert_eq!(plan(&off, &wanted).layout_settings["speaker_focus"]["placement"]["picture"]["height"], json!(1920));
+    }
+
+    /// A face that moves across the picture is never left cut by the edge of a picture that fills the frame (the crop is aimed where the face is just after a
+    /// stretch starts, and moves on as soon as the face is not whole inside it with a little room), where a crop made for the middle of the whole shot cut it.
+    #[test]
+    fn a_picture_over_the_whole_frame_keeps_a_face_that_moves_whole_inside_the_crop() {
+        let settings = settings();
+        // Looking left and leaning away while the clip's second stretch (10.88 to 12.62) is on: still at 990, then to 760 within a second, and still.
+        let moving = |t: f64| {
+            let x = 990.0 - 230.0 * ((t - 11.0) / 1.0).clamp(0.0, 1.0);
+            vec![face(x as f32, 250.0, 0.5)]
+        };
+        let scan = scan(Vec::new(), moving);
+        let mut wanted = inputs(&scan, &settings, "podcast");
+        wanted.layout = Some("speaker_focus");
+        let mut off = clip();
+        off.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"off": true}})).unwrap());
+        let made = plan(&off, &wanted);
+        let outside: Vec<f64> = scan
+            .samples
+            .iter()
+            .filter(|sample| (10.88..12.62).contains(&sample.t))
+            .filter(|sample| {
+                let part = made.parts.iter().rev().find(|part| part.start <= sample.t + 1e-6).expect("a part");
+                let crop = part.crop["picture"];
+                let face = &sample.faces[0];
+                f64::from(face.x) < f64::from(crop.x) || f64::from(face.x + face.width) > f64::from(crop.x + crop.width)
+            })
+            .map(|sample| sample.t)
+            .collect();
+        assert!(outside.is_empty(), "the face is cut by the crop at {outside:?}: {:?}", made.parts.iter().map(|part| (part.start, part.crop["picture"], part.crop["focus"])).collect::<Vec<_>>());
+        
     }
 }

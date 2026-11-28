@@ -1,6 +1,7 @@
 // The part of a clip file (crates/engine/src/clips) that captions are drawn from.
 // All times in the file are seconds of the source video.
 
+import type { Animation, Place } from './animations.ts';
 import { Problem } from './problem.ts';
 
 export interface Rect {
@@ -25,6 +26,8 @@ export interface Part {
   crop?: Record<string, Rect>;
   /** The colours of the picture on the frame through the part: for each slice of `step` seconds from `from` (source), `rrggbb` for each band of 120 px of the frame, top to bottom, `------` where there is no picture. */
   backdrop?: { from: number; step: number; slices: string[] };
+  /** Where the faces of the people in the part land on the frame (hair to chin, over the whole part); empty when the layouts were planned before they were kept. */
+  faces?: Rect[];
 }
 
 /** Something that makes the clip look edited (`crates/engine/src/clips/effects.rs`). Times are seconds of the source video. */
@@ -39,6 +42,8 @@ export interface Effect {
 export interface Zones {
   title: Rect;
   captions: Rect;
+  /** The room at the top of the frame for a sticker (the hook box, a poll, a comment), clear of every face; absent when the faces leave none. */
+  sticker?: Rect;
 }
 
 /** How a style preset changes the captions of a clip (`crates/engine/src/clips/recipe.rs`). */
@@ -47,6 +52,10 @@ export interface RecipeCaptions {
   mode?: 'phrase' | 'word';
   /** The most words on screen at once. */
   words?: number;
+  /** How the words come (see `animations.ts`); it sets `mode` and `words` itself. */
+  anim?: Animation;
+  /** Where the captions sit: `below` (the default) is where the layout planned them. */
+  place?: Place;
   /**
    * Read for old clip files and ignored: captions always sit where the layout planned them, on empty canvas under the picture
    * (`side` and `offset` likewise).
@@ -58,8 +67,19 @@ export interface RecipeCaptions {
   off?: boolean;
 }
 
-/** The title of the clip: left as the caption style has it, off, or a bar on screen for the whole clip. */
-export type RecipeTitle = { mode: 'off' } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[] };
+/**
+ * A card or sticker the title goes on, in place of the headline (`template.ts`). A card needs the clip to be planned with its layout
+ * (`post_card`, `news_card`); a sticker goes over the full-frame picture, in the title zone.
+ */
+export type RecipeTemplate =
+  | { kind: 'post'; dark: boolean; name: string; handle: string }
+  | { kind: 'news' }
+  | { kind: 'hook' }
+  | { kind: 'poll'; question: string; a: string; b: string }
+  | { kind: 'comment'; text: string };
+
+/** The title of the clip: left as the caption style has it, off, that with a smaller second line (`text`) under it, or a bar on screen for the whole clip. */
+export type RecipeTitle = { mode: 'off' } | { mode: 'sub'; text: string } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[] };
 
 export interface EndCard {
   seconds: number;
@@ -69,11 +89,29 @@ export interface EndCard {
   fade_in?: number;
 }
 
+/** The "Follow for more" badge that slides up near the bottom over the last seconds of the clip. */
+export interface FollowBadge {
+  /** What it says ("Follow for more" when not given). */
+  text?: string;
+  /** How long it is on screen at the end of the clip (2 when not given). */
+  seconds?: number;
+}
+
+/** The person's own logo, a picture file (full path), drawn small in the top right corner for the whole clip. */
+export interface Watermark {
+  image: string;
+}
+
 export interface Recipe {
   name: string;
   captions?: RecipeCaptions;
   title?: RecipeTitle;
-  ending?: { card?: EndCard };
+  ending?: { card?: EndCard; follow?: FollowBadge; logo?: Watermark };
+  template?: RecipeTemplate;
+  /** The shape of the video: `9:16` (the usual), `1:1` or `4:5`. */
+  size?: Shape;
+  /** What the picture does at a cut: `leak`, a warm flare over it (`leak.ts`). Hard cuts when not given. */
+  cuts?: 'leak';
 }
 
 export interface ClipFile {
@@ -82,7 +120,9 @@ export interface ClipFile {
   words: ClipWord[];
   hook: { lines: string[]; highlight: number[] };
   parts: Part[];
-  layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect> } | undefined>;
+  /** The close-up the picture is cut in to from a moment of the video on (1 is the whole crop): `[{at, zoom}]`, `at` in seconds of the video. */
+  zooms?: { at: number; zoom: number }[];
+  layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect>; corners?: Record<string, number> } | undefined>;
   captions: { style: string; keywords: string[] };
   /** Only the emphasis, sticker and pop effects are drawn here; the rest is the video's. */
   effects?: Effect[];
@@ -90,8 +130,22 @@ export interface ClipFile {
   recipe?: Recipe;
 }
 
-/** The frame every layout is planned on. */
+/** The frame every layout is planned on: 1080 wide, and 1920 tall for 9:16 (see {@link canvasOf} for the other shapes). */
 export const CANVAS = { width: 1080, height: 1920 } as const;
+
+/** The shape of a video: `9:16` (the usual), `1:1` or `4:5`. */
+export type Shape = '9:16' | '1:1' | '4:5';
+
+/** How tall the frame is, by the shape a clip's style gives it (`recipe.size`). */
+export const HEIGHTS: Record<Shape, number> = { '9:16': 1920, '1:1': 1080, '4:5': 1350 };
+
+/** How tall the frame of a shape is (the 9:16 one when there is none, or it is not one of them). */
+export const heightOf = (shape: Shape = '9:16'): number => HEIGHTS[shape] ?? CANVAS.height;
+
+/** The frame of a clip: 1080 wide, and as tall as its shape says (9:16 when its style says nothing). */
+export function canvasOf(clip: ClipFile): { width: number; height: number } {
+  return { width: CANVAS.width, height: heightOf(clip.recipe?.size) };
+}
 
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 

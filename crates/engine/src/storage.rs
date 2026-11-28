@@ -241,6 +241,8 @@ fn freeable(folder: &Path) -> Vec<PathBuf> {
     let mut found = vec![
         folder.join("sections"),
         folder.join(crate::preview::DRAFTS_FOLDER),
+        // The small copies the studio screen plays: made again when a clip is opened in it.
+        folder.join(crate::studio::copy::FOLDER),
     ];
     // What the chat editor made to show its edits: a look is made again when it is asked for.
     if let Ok(chats) = std::fs::read_dir(folder.join(crate::chat::session::CHATS_FOLDER)) {

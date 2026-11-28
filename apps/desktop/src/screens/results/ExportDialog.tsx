@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ExportSongs, SizeOption } from "../../bridge/types";
-import { SIZE_NOTES, plural } from "../../lib/results";
+import { plural, sizeNote } from "../../lib/results";
 import { Button } from "../../ui";
 import { Dialog } from "../../ui/Dialog";
 
@@ -13,14 +13,15 @@ const SONGS: { id: ExportSongs; label: string; note: string }[] = [
 export function ExportDialog({ sizes, count, folder, songs: first, hasMusicFolder, onChooseMusicFolder, onExport, onClose }: { sizes: SizeOption[]; count: number; folder: string; songs: ExportSongs; hasMusicFolder: boolean; onChooseMusicFolder: () => void; onExport: (size: SizeOption["id"], songs: ExportSongs) => void; onClose: () => void }) {
   const [songs, setSongs] = useState<ExportSongs>(first);
   const [size, setSize] = useState<SizeOption["id"]>((sizes.find((s) => s.is_default) ?? sizes[sizes.length - 1]).id);
+  const softFourK = sizes.some((s) => s.id === "2160" && !s.picture_fills);
   return (
     <Dialog title={`Export ${plural(count, "clip")}`} onClose={onClose}>
-      <p className="muted small">Pick a size. {sizes.length === 1 ? "This video is small, so only the smallest size is possible." : "Only sizes this video can fill without looking blurry are listed."}</p>
+      <p className="muted small">Pick a size. {sizes.length === 1 ? "This video is small, so only the smallest size is possible." : `Only sizes this video can fill without looking blurry are listed.${softFourK ? " 4K is listed too, for sharper text." : ""}`}</p>
       <div className="sizes" role="radiogroup" aria-label="Export size">
         {sizes.map((option) => (
           <button key={option.id} type="button" role="radio" aria-checked={size === option.id} className="size" onClick={() => setSize(option.id)}>
             <strong>{option.label}</strong>
-            <span className="muted small">{SIZE_NOTES[option.id]}</span>
+            <span className="muted small">{sizeNote(option)}</span>
           </button>
         ))}
       </div>

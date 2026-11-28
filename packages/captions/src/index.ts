@@ -2,8 +2,12 @@
 // or a browser, so the editor's live preview and the export run exactly the same code.
 
 export type { Canvas2D } from './canvas.ts';
-export { CANVAS, readClipFile } from './clipfile.ts';
-export type { ClipFile, ClipWord, EndCard, Effect, Part, Recipe, RecipeCaptions, RecipeTitle, Rect, Zones } from './clipfile.ts';
+export { ANIMATIONS, PLACES } from './animations.ts';
+export type { Animation, Place, Plan } from './animations.ts';
+export { CANVAS, canvasOf, heightOf, readClipFile } from './clipfile.ts';
+export type { ClipFile, ClipWord, EndCard, Effect, FollowBadge, Part, Recipe, RecipeCaptions, RecipeTemplate, RecipeTitle, Rect, Shape, Watermark, Zones } from './clipfile.ts';
+export { FOLLOW_SECONDS, FOLLOW_TEXT } from './moves.ts';
+export type { Frame } from './moves.ts';
 export { stickerNames } from './effects.ts';
 export type { StickerArt, StickerIndex, Stickers } from './effects.ts';
 export { Problem } from './problem.ts';
@@ -11,4 +15,4 @@ export type { Code } from './problem.ts';
 export { createScene } from './scene.ts';
 export type { Scene, SceneOptions, Shown } from './scene.ts';
 export { parseStyle, StyleSet } from './styles.ts';
-export type { CaptionStyle, Style, TitleStyle } from './styles.ts';
+export type { CaptionStyle, Highlight, Style, SubLine, TitleStyle } from './styles.ts';

@@ -15,6 +15,8 @@ export interface Run {
   image?: unknown;
   /** The most times its size the word is drawn at (an emphasised one grows to this and eases back): the room it needs is kept round it, from the first picture, so that it does not run into its neighbours. */
   peak?: number;
+  /** Room kept at each side of the word, for the box it may be put on (see `Emphasis.box`). */
+  pad?: number;
 }
 
 /** How the whole block is dressed. */
@@ -67,8 +69,8 @@ function widthOf(ctx: Canvas2D, run: Run): number {
   return run.image ? run.size * IMAGE_WIDTH : ctx.measureText(run.text).width;
 }
 
-/** The room a word that grows to its `peak` needs beyond its own width: it grows about its middle, outline and all, so each side needs half of this. */
-const growth = (run: Run, width: number, look: Look): number => ((run.peak ?? 1) - 1) * (width + 2 * (look.outline?.width ?? 0));
+/** The room a word needs beyond its own width, half at each side: for growing to its `peak` (about its middle, outline and all) and for the box it may be put on. */
+const growth = (run: Run, width: number, look: Look): number => ((run.peak ?? 1) - 1) * (width + 2 * (look.outline?.width ?? 0)) + 2 * (run.pad ?? 0);
 
 const spaces = new WeakMap<Canvas2D, Map<string, number>>();
 
@@ -147,10 +149,14 @@ export const inkSize = (laid: Laid): { width: number; height: number } => ({
   height: laid.height + 2 * laid.reach,
 });
 
-/** How one word stands out: it is drawn `scale` times its size about its own middle, and in `colour` when there is one. */
+/**
+ * How one word stands out: it is drawn `scale` times its size about its own middle, and in `colour` when there is one.
+ * With a `box` it is drawn on a box of its own (the box's colour, its text in `colour`), without the outline, shadow and glow of the others.
+ */
 export interface Emphasis {
   scale: number;
   colour: string | null;
+  box?: Box | null;
 }
 
 /**
@@ -188,7 +194,7 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
     top += line.ascent + line.descent + (unified ? 0 : 2 * padY) + look.lineGap;
   }
 
-  const eachWord = (paint: (placed: Placed, x: number, y: number, alpha: number) => void) => {
+  const eachWord = (paint: (placed: Placed, x: number, y: number, alpha: number, line: Line) => void) => {
     for (const [row, line] of laid.lines.entries()) {
       const left = (laid.width - line.width) / 2;
       for (const placed of line.placed) {
@@ -205,10 +211,10 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
           ctx.translate(mx, my);
           ctx.scale(stand.scale, stand.scale);
           ctx.translate(-mx, -my);
-          paint(placed, x, baselines[row]!, alpha);
+          paint(placed, x, baselines[row]!, alpha, line);
           ctx.restore();
         } else {
-          paint(placed, x, baselines[row]!, alpha);
+          paint(placed, x, baselines[row]!, alpha, line);
         }
       }
     }
@@ -224,7 +230,7 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
   if (look.shadow && !look.box) {
     const { dx, dy, blur, colour } = look.shadow;
     eachWord((placed, x, y, alpha) => {
-      if (placed.run.image) return;
+      if (placed.run.image || emphasis?.(placed.index)?.box) return;
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.shadowColor = colour;
@@ -241,7 +247,7 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
   if (look.glow) {
     const glow = look.glow;
     eachWord((placed, x, y, alpha) => {
-      if (!placed.run.glows) return;
+      if (!placed.run.glows || emphasis?.(placed.index)?.box) return;
       ctx.save();
       ctx.globalAlpha = alpha;
       const colour = emphasis?.(placed.index)?.colour ?? placed.run.colour;
@@ -253,14 +259,23 @@ export function draw(ctx: Canvas2D, laid: Laid, look: Look, cx: number, cy: numb
       ctx.restore();
     });
   }
-  eachWord((placed, x, y, alpha) => {
+  eachWord((placed, x, y, alpha, line) => {
     ctx.globalAlpha = alpha;
     if (placed.run.image) {
       ctx.drawImage(placed.run.image, x, y - placed.run.size * 0.82, placed.run.size * IMAGE_WIDTH, placed.run.size * 0.98);
       return;
     }
-    stroked(placed, x, y);
-    ctx.fillStyle = emphasis?.(placed.index)?.colour ?? placed.run.colour;
+    const stand = emphasis?.(placed.index);
+    if (stand?.box) {
+      const { padX, padY, radius } = stand.box;
+      ctx.fillStyle = stand.box.colour;
+      ctx.beginPath();
+      ctx.roundRect(x - padX, y - line.ascent - padY, widthOf(ctx, placed.run) + 2 * padX, line.ascent + line.descent + 2 * padY, radius);
+      ctx.fill();
+    } else {
+      stroked(placed, x, y);
+    }
+    ctx.fillStyle = stand?.colour ?? placed.run.colour;
     ctx.fillText(placed.run.text, x, y);
   });
   ctx.restore();

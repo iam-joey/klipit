@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+import catalogFile from "../../../../crates/engine/src/studio/catalog.json";
+import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
+import settings from "../../../../crates/engine/src/export/settings.json";
+import { studioCatalog } from "../bridge/mockStudio";
+import { mockStudioLook } from "../bridge/mockStudioLook";
+import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
+import { BLUR_LAYOUT, blurSource, fadeUp, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
+
+const catalog = studioCatalog();
+const openings = openingsFile as Record<string, Opening>;
+const look = mockStudioLook("c", "Title");
+const clipFor = (patch: Parameters<typeof defaultChoice>[0] extends never ? never : Record<string, string>): PreviewClip => previewClip(look, catalog, { ...defaultChoice(catalog), ...patch } as never, openings).clip;
+
+describe("where the picture goes on the frame", () => {
+  it("puts the whole picture in the band the planner placed for the centred frame", () => {
+    const plan = framePlan(clipFor({}), 12);
+    expect(plan.pieces).toEqual([{ key: "picture", from: { x: 0, y: 0, width: 1920, height: 1080 }, to: { x: 0, y: 576, width: 1080, height: 608 }, radius: 0, ring: 0 }]);
+    expect(plan.blurredTo).toBeNull();
+  });
+
+  it("blurs a copy behind it down to the bottom of the picture on the blurred layout", () => {
+    const plan = framePlan(clipFor({ bg: "blur" }), 12);
+    expect(plan.layout).toBe(BLUR_LAYOUT);
+    expect(plan.blurredTo).toBe(576 + 608);
+  });
+
+  it("follows the part of the clip that holds, and zooms in on the face after a jump cut", () => {
+    const clip = clipFor({ frame: "solo" });
+    expect(framePlan(clip, 12).pieces[0]!.from).toEqual({ x: 669, y: 0, width: 800, height: 1080 });
+    expect(framePlan(clip, 21).pieces[0]!.from.x).not.toBe(400);
+    expect(framePlan(clip, 21).pieces[0]!.from.width).toBeCloseTo(800 / 1.12);
+    expect(zoomAt(clip.zooms, 19)).toBe(1);
+    expect(zoomAt(clip.zooms, 21)).toBe(1.12);
+    expect(framePlan(clip, 21).focus).not.toBeNull();
+  });
+
+  it("zooms a crop with the face keeping its place and the crop inside the video", () => {
+    const crop = { x: 100, y: 0, width: 800, height: 1080 };
+    const closer = zoomed(crop, { x: 400, y: 200, width: 200, height: 300 }, 2, { width: 1920, height: 1080 });
+    expect(closer.width).toBe(400);
+    expect(closer.height).toBe(540);
+    expect(closer.x).toBeGreaterThanOrEqual(0);
+    expect(closer.y + closer.height).toBeLessThanOrEqual(1080);
+    expect(zoomed({ x: 1100, y: 0, width: 800, height: 1080 }, { x: 1850, y: 200, width: 50, height: 50 }, 2, { width: 1920, height: 1080 }).x + 400).toBeLessThanOrEqual(1920);
+  });
+
+  it("makes the blurred copy from the middle of the picture, small", () => {
+    const blurred = blurSource({ width: 1920, height: 1080 });
+    expect(blurred.crop).toEqual({ x: 657, y: 0, width: 606, height: 1080 });
+    expect(blurred.smallWidth).toBeLessThan(200);
+  });
+});
+
+describe("how the opening reveals the picture", () => {
+  const novxy = openings.novxy!;
+  const area = { x: 0, y: 576, width: 1080, height: 608 };
+
+  it("is black in the lead, a thin band, then the whole height", () => {
+    expect(openingShare(novxy, 0)).toEqual({ height: 0, width: 0 });
+    expect(openingShare(novxy, 0.034).height).toBeCloseTo(0.033, 2);
+    expect(openingShare(novxy, 0.033 + novxy.seconds / 2).height).toBeCloseTo(0.5165, 2);
+    expect(openingShare(novxy, 5).height).toBe(1);
+  });
+
+  it("covers the whole frame above and below the band (the export slides whole black frames off it), and nothing once it is open", () => {
+    const boxes = openingBoxes(novxy, area, 0.5);
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0]).toMatchObject({ x: 0, y: 0, width: 1080 });
+    expect(boxes[0]!.height + boxes[1]!.height + 608 * openingShare(novxy, 0.5).height).toBeCloseTo(1920);
+    expect(openingBoxes(novxy, area, 0.5, 1350)[1]!.y + openingBoxes(novxy, area, 0.5, 1350)[1]!.height).toBe(1350);
+    expect(openingBoxes(novxy, area, 3)).toEqual([]);
+  });
+
+  it("has four boxes for a band narrower than the picture, and none for the other openings", () => {
+    expect(openingBoxes(openings.glazemind!, area, 0.5)).toHaveLength(4);
+    expect(openingBoxes(openings.fade_up!, area, 0.1)).toEqual([]);
+  });
+
+  it("fades up from black over its seconds", () => {
+    expect(fadeUp(openings.fade_up, 0)).toBe(0);
+    expect(fadeUp(openings.fade_up, 0.4)).toBeCloseTo(0.5);
+    expect(fadeUp(openings.fade_up, 2)).toBe(1);
+    expect(fadeUp(undefined, 0)).toBe(1);
+    expect(fadeUp(novxy, 0)).toBe(1);
+  });
+});
+
+describe("what the effects do", () => {
+  const clip = { ...look.clip, effects: [{ kind: "flash", start: 10, end: 10.3, strength: 0.5 }, { kind: "zoom", start: 12, end: 13, strength: 1 }, { kind: "shake", start: 14, end: 14.4, strength: 1 }, { kind: "look", start: 10, end: 30, params: { name: "warm" } }] } as unknown as PreviewClip;
+
+  it("is still where nothing is on", () => {
+    expect(moves(motionAt(clip, 11, null))).toBe(false);
+    expect(motionAt(clip, 11, null).flash).toBe(0);
+  });
+
+  it("pulls toward white at the start of a flash and dies away", () => {
+    expect(motionAt(clip, 10, null).flash).toBeCloseTo(0.97 > 0.95 ? 0.95 : 0.97);
+    expect(motionAt(clip, 10.2, null).flash).toBeLessThan(motionAt(clip, 10.05, null).flash);
+  });
+
+  it("grows the picture about the face in a zoom and shakes it in a shake", () => {
+    const zoom = motionAt(clip, 12.3, { x: 500, y: 600 });
+    expect(zoom.scale).toBeGreaterThan(1.2);
+    expect(zoom.about).toEqual({ x: 500, y: 600 });
+    expect(motionTransform(zoom)).toContain("scale(");
+    expect(moves(motionAt(clip, 14.05, null))).toBe(true);
+    expect(moves(STILL)).toBe(false);
+  });
+
+  it("says which colour look is on", () => {
+    expect(lookOf(clip)).toBe("warm");
+    expect(lookOf({ ...clip, effects: [] } as PreviewClip)).toBeNull();
+  });
+});
+
+/** Every colour look the catalog can put on a clip (`"look": "warm"` in a mapping), without the "natural" one, which puts none. */
+function catalogLooks(node: unknown, found = new Set<string>()): Set<string> {
+  if (Array.isArray(node)) node.forEach((one) => catalogLooks(one, found));
+  else if (node && typeof node === "object") {
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "look" && typeof value === "string" && value !== "natural") found.add(value);
+      else catalogLooks(value, found);
+    }
+  }
+  return found;
+}
+
+describe("the colour looks of the preview", () => {
+  it("has one for every look the export makes and every look the catalog offers", () => {
+    const exported = Object.keys(settings.effects.looks);
+    const offered = [...catalogLooks(catalogFile)];
+    expect(offered.length).toBeGreaterThan(0);
+    for (const name of [...exported, ...offered]) expect(LOOKS[name], `no entry for the look "${name}" in LOOKS (lib/studioFrame.ts)`).toBeDefined();
+  });
+
+  it("keeps Teal and orange as the export has it: the colour balance, the colour and the contrast", () => {
+    const chain = settings.effects.looks.teal;
+    expect(chain).toContain("colorbalance=rs=-0.14:bs=0.14:rm=-0.04:bm=0.04:rh=0.16:gh=0.03:bh=-0.14");
+    expect(chain).toContain("eq=saturation=1.18:contrast=1.05");
+    const teal = LOOKS.teal!;
+    expect([teal.saturate, teal.contrast]).toEqual([1.18, 1.05]);
+    const [red, green, blue] = teal.balance!;
+    // Shadows go blue and the highlights orange, with nothing done to the middle grey of green.
+    expect([red![0]! < 0, blue![0]! > 0, red![32]! > 0, blue![32]! < 0]).toEqual([true, true, true, true]);
+    expect(green![0]).toBeCloseTo(0);
+    expect(red![0]).toBeCloseTo(-0.14 * 0.7);
+    expect(red![32]).toBeCloseTo(0.16 * 0.7);
+  });
+
+  it("darkens the corners of the film look as the export's vignette does, and no other look", () => {
+    expect(settings.effects.looks.film).toContain("vignette=angle=0.4");
+    expect(LOOKS.film!.vignette).toBe(0.4);
+    for (const [name, chain] of Object.entries(settings.effects.looks)) expect(chain.includes("vignette"), name).toBe(LOOKS[name]!.vignette !== undefined);
+    // Clear in the middle, and at the corner what the fourth power of the cosine leaves out: about 28 in a hundred.
+    const css = vignetteOf(0.4);
+    expect(css).toMatch(/^radial-gradient\(circle at 50% 50%, rgba\(0,0,0,0\.0000\) 0\.0%/);
+    expect(css).toContain(`rgba(0,0,0,${(1 - Math.cos(0.4) ** 4).toFixed(4)}) 100.0%`);
+    expect(1 - Math.cos(0.4) ** 4).toBeCloseTo(0.28, 2);
+  });
+
+  it("names a look on a clip only when the table has it", () => {
+    const clip = (name: string) => ({ ...look.clip, effects: [{ kind: "look", start: 0, end: 5, params: { name } }] }) as unknown as PreviewClip;
+    expect(lookOf(clip("teal"))).toBe("teal");
+    expect(lookOf(clip("sepia"))).toBeNull();
+  });
+});

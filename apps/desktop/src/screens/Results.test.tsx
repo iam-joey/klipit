@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockBridge, type Scenario } from "../bridge/mock";
 import type { ResultsTarget } from "./Home";
 import { BridgeProvider } from "../context";
@@ -23,6 +23,83 @@ async function open(scenario: Scenario, target: ResultsTarget = { key: "youtube-
 
 const titles = () => screen.getAllByRole("article").map((card) => card.getAttribute("aria-label"));
 const exportButton = () => screen.getByRole("button", { name: /^Export selected/ });
+
+describe("Results keyboard shortcuts", () => {
+  beforeEach(() => vi.restoreAllMocks());
+  it("lists the keys on ? and from the Shortcuts link, and shows no studio keys on this screen", async () => {
+    const user = userEvent.setup();
+    await open("cards");
+    await screen.findAllByRole("article");
+    await user.keyboard("?");
+    const dialog = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(within(dialog).getByText("Play or pause")).toBeTruthy();
+    expect(within(dialog).getByText("Next clip")).toBeTruthy();
+    expect(within(dialog).queryByText("Apply to this clip")).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+  });
+
+  it("plays the clip the keys are on, moves to the next clip with J or Down and hands a playing clip over, steps with the arrows and mutes with M", async () => {
+    const user = userEvent.setup();
+    const state = new Map<HTMLMediaElement, boolean>();
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(function (this: HTMLMediaElement) {
+      return state.get(this) ?? true;
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
+      state.set(this, false);
+      return Promise.resolve();
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) {
+      state.set(this, true);
+    });
+    Element.prototype.scrollIntoView = vi.fn();
+    await open("cards");
+    const cards = await screen.findAllByRole("article");
+    const videos = cards.map((card) => card.querySelector("video")!);
+    expect(videos[0] && videos[1]).toBeTruthy();
+    // Nothing is marked until the keyboard is used; Space plays the first clip.
+    expect(cards.some((card) => card.classList.contains("current"))).toBe(false);
+    await user.keyboard(" ");
+    expect(state.get(videos[0]!)).toBe(false);
+    // J goes to the next clip; the one that was playing hands over to it.
+    await user.keyboard("j");
+    expect(cards[1]!.classList.contains("current")).toBe(true);
+    expect(state.get(videos[0]!)).toBe(true);
+    expect(state.get(videos[1]!)).toBe(false);
+    // Arrows step (2 seconds, 10 with Shift), clamped at the start; M mutes and unmutes.
+    Object.defineProperty(videos[1]!, "duration", { value: 40, configurable: true });
+    videos[1]!.currentTime = 20;
+    await user.keyboard("{ArrowRight}");
+    expect(videos[1]!.currentTime).toBe(22);
+    await user.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+    expect(videos[1]!.currentTime).toBe(12);
+    await user.keyboard("{Shift>}{ArrowLeft}{/Shift}{Shift>}{ArrowLeft}{/Shift}");
+    expect(videos[1]!.currentTime).toBe(0);
+    await user.keyboard("m");
+    expect(videos[1]!.muted).toBe(true);
+    await user.keyboard("m");
+    expect(videos[1]!.muted).toBe(false);
+    // K and Up go back; a pause on Space.
+    await user.keyboard("{ArrowUp}");
+    expect(cards[0]!.classList.contains("current")).toBe(true);
+    expect(state.get(videos[0]!)).toBe(false);
+    await user.keyboard(" ");
+    expect(state.get(videos[0]!)).toBe(true);
+  });
+
+  it("does nothing with the keys while a filter or a text field has the focus", async () => {
+    const user = userEvent.setup();
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    await open("cards");
+    await screen.findAllByRole("article");
+    screen.getByRole("combobox", { name: "Filter by kind of clip" }).focus();
+    await user.keyboard(" j?");
+    expect(play).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
 
 describe("Results with clips", () => {
   it("shows the cards best first, ticks those at 7 or above and keeps the video's title", async () => {

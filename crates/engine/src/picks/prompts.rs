@@ -7,6 +7,7 @@
 
 use serde_json::{json, Value};
 
+use super::chapters::Chapters;
 use super::checks::Draft;
 use super::settings;
 use super::windows::Window;
@@ -151,6 +152,7 @@ pub fn language_note(language: &str) -> &'static str {
      Choose clips by what is said and what it means, not by English cues, and apply the same rules to Hindi:\n\
      - A hook is a question (kya, kyun, kaise, kaun, kitna: but \"samjhe?\" and \"hai na?\" ask nothing), a saying (\"log kehte hain ki...\", \"ek kahawat hai...\"), or a short command (\"mat...\", \"kabhi ... mat\", \"suno...\", \"socho...\", \"yaad rakho...\").\n\
      - A clip never starts on a word that only continues the thought (\"aur\", \"lekin\", \"toh\", \"phir\", \"isliye\", \"kyunki\", \"matlab\") or on a greeting, and never ends on a reply or a reaction (\"haan\", \"achha\", \"bilkul\", \"sahi\", \"hmm\", \"ji\", \"arre waah\") or a laugh. A Hindi sentence ends on its verb (\"hai\", \"tha\", \"karo\"): one that stops on \"ki\", \"ke\", \"ka\", \"ko\", \"mein\", \"se\" or \"aur\" is cut short.\n\
+     - Hindi speakers tell a point in long run-on sentences with few full stops, and give the answer or the conclusion in the sentence after (\"toh...\", \"isliye...\", \"matlab...\", \"yaani...\"). Read on past the build-up: \"last\" is the sentence that gives it, and a clip that stops before it is unfinished. A rhetorical question the speaker asks and leaves hanging is a good place to end.\n\
      - Write every title, reason, share_reason and mood in English or in Roman Hinglish (\"Paisa kamana easy hai, bachana mushkil\"), never in Devanagari. A title is at most 70 characters and says the surprising thing in the words the speaker would use. Copy keywords and punchline words exactly as the transcript spells them.\n\n"
 }
 
@@ -162,6 +164,7 @@ pub fn window_prompt(
     settled: &Settled,
     window: &Window,
     wanted: &[(Option<LengthKind>, usize)],
+    chapters: &Chapters,
 ) -> String {
     let who = info
         .channel
@@ -185,7 +188,11 @@ pub fn window_prompt(
     } else {
         String::new()
     };
-    let lines = moments::lines_for_model(transcript, marked, window.numbers.clone());
+    let (lines, chapter_note) = if chapters.is_empty() {
+        (moments::lines_for_model(transcript, marked, window.numbers.clone()), String::new())
+    } else {
+        (lines_with_chapters(transcript, marked, window, chapters), chapter_note(chapters, window))
+    };
     let (choose, length) = match wanted {
         [(None, count)] => (
             format!("Choose up to {count} clips from this part, best first."),
@@ -216,7 +223,7 @@ pub fn window_prompt(
     format!(
         "Video: \"{title}\"{who}.\n\
          You are reading the part of it from {from} to {until}.\n\n\
-         {choose} {wish} \
+         {chapter_note}{choose} {wish} \
          A later step ranks the clips of the whole video against each other, so include every stretch that could be a clip, not only the sure things. Choose fewer, or none, only when this part really has nothing worth watching.\n\
          {only}\
          Each clip runs from the start of its first sentence to the end of its last sentence and {length}. \
@@ -232,11 +239,38 @@ pub fn window_prompt(
     )
 }
 
+/// The lines of a window with a heading where each chapter begins (and where the window itself opens in the middle of one).
+fn lines_with_chapters(transcript: &Transcript, marked: &[Moment], window: &Window, chapters: &Chapters) -> String {
+    let mut text = String::new();
+    let mut in_chapter = None;
+    for number in window.numbers.clone() {
+        let now = chapters.of_sentence(&transcript.sentences[number - 1]);
+        if now != in_chapter {
+            text.extend(chapters.heading(now));
+            in_chapter = now;
+        }
+        text.push_str(&moments::line_for_model(transcript, marked, number));
+    }
+    text
+}
+
+/// What the model is told about the chapters of the video: where they are, what they are for, and that a change of chapter is a change of topic.
+fn chapter_note(chapters: &Chapters, window: &Window) -> String {
+    format!(
+        "The video's page lists these chapters (a start time and a topic name) for this part:\n{}\
+         A line \"== Chapter N: ... ==\" in the transcript marks where one begins. Use the chapter names only as a hint of what a stretch is about: to find its strong moments and to write the hook title in your own words. \
+         Never copy a chapter name as a clip's title. A new chapter is a change of topic, so a clip starts and ends inside one chapter, unless one thought clearly runs across the change. \
+         When two clips are about equally good, take them from different chapters, so that the clips cover the video's topics instead of bunching up in one.\n\n",
+        chapters.listing(window.from, window.until)
+    )
+}
+
 /// The request that scores every candidate again, together, on one scale.
 pub fn ranking_prompt(
     transcript: &Transcript,
     drafts: &[Draft],
     instruction: Option<&str>,
+    chapters: &Chapters,
 ) -> String {
     let mut text = format!(
         "Below are {} candidate clips from different parts of one long video. Each was scored by someone who read only its own part, so their scores cannot be compared with each other. \
@@ -258,8 +292,12 @@ pub fn ranking_prompt(
         let spoken: Vec<&str> = (draft.first..=draft.last)
             .map(|number| transcript.sentences[number - 1].text.as_str())
             .collect();
+        let chapter = draft
+            .chapter
+            .and_then(|number| chapters.title(number))
+            .map_or(String::new(), |title| format!(" [chapter: {title}]"));
         text.push_str(&format!(
-            "\nid {}: {}{} \"{}\" (opening: {}; why: {})\n",
+            "\nid {}: {}{} \"{}\"{chapter} (opening: {}; why: {})\n",
             index + 1,
             draft
                 .length_kind
@@ -413,6 +451,7 @@ mod tests {
             &settled(),
             &window,
             &[(None, 4)],
+            &Chapters::default(),
         );
         assert!(
             prompt.contains("Transcript:\n2 [1:02:05] >> No way!\n3 [1:02:20]    Okay.\n"),
@@ -441,13 +480,13 @@ mod tests {
         let window = Window { numbers: 2..=3, from: 3725.0, until: 3741.0 };
         let mut hindi = transcript();
         hindi.language = "hi".into();
-        let prompt = window_prompt(&info(), &hindi, &[], &settled(), &window, &[(None, 4)]);
+        let prompt = window_prompt(&info(), &hindi, &[], &settled(), &window, &[(None, 4)], &Chapters::default());
         assert!(prompt.contains(note) && prompt.contains(&format!("{note}Transcript:\n2 [")), "{prompt}");
-        let english = window_prompt(&info(), &transcript(), &[], &settled(), &window, &[(None, 4)]);
+        let english = window_prompt(&info(), &transcript(), &[], &settled(), &window, &[(None, 4)], &Chapters::default());
         assert!(!english.contains("Hinglish"));
         // The ranking that follows is told the same.
-        assert!(ranking_prompt(&hindi, &[], None).contains("Hinglish"));
-        assert!(!ranking_prompt(&transcript(), &[], None).contains("Hinglish"));
+        assert!(ranking_prompt(&hindi, &[], None, &Chapters::default()).contains("Hinglish"));
+        assert!(!ranking_prompt(&transcript(), &[], None, &Chapters::default()).contains("Hinglish"));
     }
 
     #[test]
@@ -466,6 +505,7 @@ mod tests {
                 until: 10.0,
             },
             &[(None, 3)],
+            &Chapters::default(),
         );
         assert!(prompt.contains("\"only the funny parts\""));
         assert!(prompt.contains("Use only these categories: funny, first_reaction."));
@@ -511,10 +551,10 @@ mod tests {
         assert!(crate::model::schema::check(&gaming, &json!({"clips": [clip]})).unwrap_err().contains("joke"));
         // The ranking says nothing of jokes unless a draft has one.
         let words = crate::speech::Transcript { language: "en".into(), model: "x".into(), words: Vec::new(), sentences: vec![crate::speech::Sentence { text: "Hello.".into(), start: 0.0, end: 1.0, first_word: 0, word_count: 1 }] };
-        let draft = |joke: Option<crate::picks::Joke>| Draft { first: 1, last: 1, category: Category::Funny, scores: crate::picks::Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 }, title: "T".into(), reason: "R".into(), hook_type: None, length_kind: None, share_reason: String::new(), mood: None, punchlines: Vec::new(), joke, keywords: Vec::new(), risky: false, dangling_end: false, opens_on_filler: false, ends_on_reply: false, on_topic: None, nudge: 0.0, adjustments: Vec::new(), early_energy: None, peak_at: None, penalty: 0, note: None };
-        assert!(!ranking_prompt(&words, &[draft(None)], None).contains("gaming clips"));
+        let draft = |joke: Option<crate::picks::Joke>| Draft { first: 1, last: 1, category: Category::Funny, scores: crate::picks::Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 }, title: "T".into(), reason: "R".into(), hook_type: None, length_kind: None, share_reason: String::new(), mood: None, punchlines: Vec::new(), joke, keywords: Vec::new(), risky: false, chapter: None, dangling_end: false, opens_on_filler: false, ends_on_reply: false, on_topic: None, nudge: 0.0, adjustments: Vec::new(), early_energy: None, peak_at: None, penalty: 0, note: None };
+        assert!(!ranking_prompt(&words, &[draft(None)], None, &Chapters::default()).contains("gaming clips"));
         let joke = crate::picks::Joke { kind: crate::picks::JokeKind::Roast, line: "Hello.".into(), why: "roast".into(), laugh: 8, pop: String::new(), on_screen: String::new(), start: 0.0, end: 1.0 };
-        let text = ranking_prompt(&words, &[draft(Some(joke))], None);
+        let text = ranking_prompt(&words, &[draft(Some(joke))], None, &Chapters::default());
         assert!(text.contains("picked to be funny") && text.contains("joke (roast, the picker's laugh score 8)"));
     }
 
@@ -567,21 +607,21 @@ mod tests {
             content_type: "podcast".into(),
             ..settled()
         };
-        // Five clips are three shorts and two longs; a window of the whole part asks three times as many of each.
+        // Five clips are two shorts and three longs; a window of the whole part asks three times as many of each.
         let wanted = asked_for(&settled, 360.0, 360.0);
         assert_eq!(
             wanted,
-            [(Some(LengthKind::Short), 9), (Some(LengthKind::Long), 6)]
+            [(Some(LengthKind::Short), 6), (Some(LengthKind::Long), 9)]
         );
         let window = Window {
             numbers: 1..=3,
             from: 0.0,
             until: 10.0,
         };
-        let prompt = window_prompt(&info(), &transcript(), &[], &settled, &window, &wanted);
+        let prompt = window_prompt(&info(), &transcript(), &[], &settled, &window, &wanted, &Chapters::default());
         assert!(
-            prompt.contains("up to 9 short clips of 15 to 25 seconds (never over 30)")
-                && prompt.contains("up to 6 long clips of 35 to 60 seconds (never over 60)")
+            prompt.contains("up to 6 short clips of 15 to 25 seconds (never over 30)")
+                && prompt.contains("up to 9 long clips of 30 to 60 seconds (never over 60)")
                 && prompt.contains("length_kind")
                 && !prompt.contains("between 10 and 60 seconds"),
             "{prompt}"
@@ -629,7 +669,7 @@ mod tests {
             from: 0.0,
             until: 10.0,
         };
-        let prompt = window_prompt(&info(), &transcript(), &[], &settled, &window, &[(None, 3)]);
+        let prompt = window_prompt(&info(), &transcript(), &[], &settled, &window, &[(None, 3)], &Chapters::default());
         assert!(
             prompt.contains("\"money\"")
                 && prompt.contains("\"on_topic\"")
@@ -648,7 +688,23 @@ mod tests {
                 .unwrap()
                 .contains(&json!("on_topic"))
         );
-        assert!(ranking_prompt(&transcript(), &[], Some("money")).contains("\"on_topic\""));
-        assert!(!ranking_prompt(&transcript(), &[], None).contains("on_topic"));
+        assert!(ranking_prompt(&transcript(), &[], Some("money"), &Chapters::default()).contains("\"on_topic\""));
+        assert!(!ranking_prompt(&transcript(), &[], None, &Chapters::default()).contains("on_topic"));
+    }
+
+    #[test]
+    fn the_chapters_of_a_video_are_listed_and_marked_in_the_transcript_and_a_video_without_any_is_asked_as_before() {
+        let at = |start: f64, end: f64, title: &str| crate::intake::Chapter { start, end, title: title.into() };
+        let chapters = Chapters::new(&[at(0.0, 3700.0, "Hello Tigers"), at(3700.0, 7000.0, "Why Lions Win")]);
+        let window = Window { numbers: 1..=3, from: 3.0, until: 3741.0 };
+        let with = window_prompt(&info(), &transcript(), &[], &settled(), &window, &[(None, 4)], &chapters);
+        assert!(with.contains("Chapter 2 [1:01:40-1:56:40] Why Lions Win"), "{with}");
+        assert!(with.contains("Transcript:\n== Chapter 1: Hello Tigers ==\n1 [0:00:03]    Hello everyone.\n== Chapter 2: Why Lions Win ==\n2 [1:02:05]    No way!\n3 [1:02:20]    Okay.\n"), "{with}");
+        assert!(with.contains("Never copy a chapter name as a clip's title"));
+        assert!(with.contains("a clip starts and ends inside one chapter"));
+        // No chapters: nothing about them, and the request is the one that was always made.
+        let without = window_prompt(&info(), &transcript(), &[], &settled(), &window, &[(None, 4)], &Chapters::default());
+        assert!(!without.to_lowercase().contains("chapter"), "{without}");
+        assert!(without.contains("Transcript:\n1 [0:00:03]    Hello everyone.\n2 [1:02:05]    No way!\n"));
     }
 }

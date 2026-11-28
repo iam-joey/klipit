@@ -257,6 +257,9 @@ enum Commands {
         /// The spoken language as a two-letter code; detected when not given.
         #[arg(long)]
         language: Option<String>,
+        /// Your own subtitles (a .srt or .vtt file) to use as the words of the video, instead of listening to it: no speech model is asked.
+        #[arg(long)]
+        subtitles: Option<PathBuf>,
         /// The kind of video: podcast or gaming; worked out from the video when not given.
         #[arg(long = "type")]
         content_type: Option<String>,
@@ -506,7 +509,7 @@ enum EffectsAction {
     Remove { number: usize },
     /// Take away every effect.
     Clear,
-    /// Give the whole clip a colour look: warm, cool, punchy, bw or film (`none` takes it away).
+    /// Give the whole clip a colour look: warm, cool, punchy, bw, film, dark or teal (teal and orange); `none` takes it away.
     Look { name: String },
     /// Cut a stretch out of the clip, the dead air for instance: everything after it moves up, with its captions, sounds and effects.
     Cut { from: String, to: String },
@@ -860,6 +863,7 @@ fn run(command: Commands) -> Result<()> {
             swears,
             model,
             language,
+            subtitles,
             content_type,
             layout,
             style,
@@ -892,6 +896,7 @@ fn run(command: Commands) -> Result<()> {
             let options = make::Options {
                 speech_model: model.as_deref(),
                 language: language.as_deref(),
+                subtitles: subtitles.as_deref(),
                 pick,
                 content_type: content_type.as_deref(),
                 layout: layout.as_deref(),
@@ -1359,14 +1364,15 @@ fn pick(input: &str, options: &picks::Options) -> Result<()> {
     }
     let dropped = &found.dropped;
     println!(
-        "\nChecks threw out {} clips from the model: {} naming sentences that are not there, {} sponsor or intro, {} the wrong length, {} the wrong category, {} overlapping a better clip, {} from the show's own cold open.",
+        "\nChecks threw out {} clips from the model: {} naming sentences that are not there, {} sponsor or intro, {} the wrong length, {} the wrong category, {} overlapping a better clip, {} from the show's own cold open, {} ending before the thought is finished.",
         dropped.total(),
         dropped.invalid,
         dropped.sponsor,
         dropped.length,
         dropped.category,
         dropped.overlap,
-        dropped.cold_open
+        dropped.cold_open,
+        dropped.ending + dropped.unfinished_short + dropped.unfinished_end
     );
     if !found.opening_tested() {
         println!(
@@ -2065,6 +2071,7 @@ fn apply_style(input: &str, clip: &str, lazy_captions: bool, action: StyleAction
                     .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone())),
                 title: title.clone(),
                 emoji: emoji.clone(),
+                watermark: None,
             };
             recipes::Action::Apply { preset, custom: &custom }
         }

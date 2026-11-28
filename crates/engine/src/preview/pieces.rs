@@ -162,11 +162,16 @@ impl PictureHashes {
                 );
             }
         }
+        // The news ticker's strip is a picture of the clip too.
+        if let Some(strip) = &list.ticker {
+            hashes.insert(strip.file.clone(), fnv1a(&std::fs::read(folder.join(&strip.file))?));
+        }
         Ok(Self(hashes))
     }
 
     /// The pictures of a window's list and how many frames each is on screen: all a piece takes from them.
     pub fn runs(&self, list: &CaptionList, fps: f64) -> String {
+        let ticker = list.ticker.as_ref().map_or_else(String::new, |strip| format!(";ticker{:016x}", self.0.get(&strip.file).copied().unwrap_or_default()));
         list.frames
             .iter()
             .map(|frame| {
@@ -178,6 +183,7 @@ impl PictureHashes {
             })
             .collect::<Vec<_>>()
             .join(",")
+            + &ticker
     }
 }
 
@@ -332,7 +338,9 @@ mod tests {
                 .collect(),
             width: None,
             endcard: None,
-        };
+            ticker: None,
+        ..Default::default()
+    };
         let (a, b, c) = (
             list(&["0000.png"]),
             list(&["0007.png"]),

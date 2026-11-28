@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use clipkit_engine::adjust::Restyle;
-use clipkit_engine::clips::Rect;
+use clipkit_engine::clips::{self, Rect};
 use clipkit_engine::guess;
 use clipkit_engine::library::{Library, VideoSummary};
 use clipkit_engine::paths;
@@ -17,6 +17,7 @@ use clipkit_engine::results::{self, Results};
 use clipkit_engine::runner::{FindOptions, JobView, Request, Runner};
 use clipkit_engine::settings::{self, Settings};
 use clipkit_engine::storage::{self, Freed, Usage};
+use clipkit_engine::studio::{self, StyleChoice};
 use clipkit_engine::setup::{self, ApiPreset, LocalModel, Thinking};
 use clipkit_engine::speech::models;
 use clipkit_engine::speech::sources::{self, Source};
@@ -292,6 +293,66 @@ pub(crate) fn open_with_mac(args: &[&OsStr]) -> Reply<()> {
 #[tauri::command]
 pub fn choices() -> results::Choices {
     results::choices()
+}
+
+/// The Style Studio list: sections, groups and options with their status, reference reels and ready-made styles. The same file the engine reads.
+#[tauri::command]
+pub fn style_catalog() -> studio::Served<'static> {
+    studio::served("podcast")
+}
+
+/// The options that cannot be picked with what is chosen now (a card with another frame...), each with why in plain words: the window switches them off.
+#[tauri::command]
+pub fn style_blocked(choice: StyleChoice, kind: String) -> Vec<studio::Blocked> {
+    choice.blocked(&kind)
+}
+
+/// A clip of a video as the Style Studio screen draws it: the clip file, where its picture is, and how each layout of the list would place it.
+/// Writes nothing; made from the clip's saved scan, so it takes a moment and no picture is cut.
+#[tauri::command]
+pub async fn studio_look(key: String, clip: String) -> Reply<studio::Look> {
+    blocking(move || studio::look_for_video(&key, &clip, "podcast").map_err(problem)).await
+}
+
+/// Where a clip's picture is and whether the window can play it: what `studio_look` says of the picture, but at once, so that the copy of a picture the window
+/// cannot play is started at the same time as the look is made.
+#[tauri::command]
+pub async fn studio_picture(key: String, clip: String) -> Reply<studio::PictureFound> {
+    blocking(move || studio::picture_for_video(&key, &clip).map_err(problem)).await
+}
+
+/// A small copy of a clip's picture that the window can play, made now when it is not there (a few seconds): for a clip whose `studio_look` picture is not
+/// `playable` (AV1, a video file outside Clipkit's folder). Returns the same kind of picture, with the copy's file.
+#[tauri::command]
+pub async fn studio_preview_copy(key: String, clip: String) -> Reply<studio::Picture> {
+    blocking(move || studio::preview_copy_for_video(&key, &clip).map_err(problem)).await
+}
+
+/// Lets the window show a picture the person chose (a logo or a background for the Style Studio preview): only a picture file, only that file.
+#[tauri::command]
+pub fn allow_picture(app: AppHandle, path: PathBuf) -> Reply<()> {
+    if !path.to_str().is_some_and(clips::is_picture_path) || !path.is_file() {
+        return Err(Problem::new(Code::BadInput, "That is not a picture Clipkit can show.").fix("Pick a PNG, JPEG or WebP file."));
+    }
+    app.asset_protocol_scope().allow_file(&path).map_err(|error| Problem::new(Code::Unexpected, "The picture could not be opened.").detail(error.to_string()))
+}
+
+/// The style the person saved as their own for new videos, if any.
+#[tauri::command]
+pub fn my_style() -> Option<StyleChoice> {
+    studio::my_style(&paths::home())
+}
+
+/// Saves a style choice as the person's own for new videos. Refused when it cannot be made; the earlier one stays.
+#[tauri::command]
+pub fn save_my_style(choice: StyleChoice) -> Reply<StyleChoice> {
+    studio::save_my_style(&paths::home(), &choice).map_err(problem)
+}
+
+/// Forgets the saved style: new videos get the usual one again.
+#[tauri::command]
+pub fn clear_my_style() -> Reply<()> {
+    studio::clear_my_style(&paths::home()).map_err(problem)
 }
 
 /// The app's guess for the Podcast / Gaming switch. Asks the site about a link, so not on the window's thread.

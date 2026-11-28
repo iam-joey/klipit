@@ -330,6 +330,13 @@ export interface FindOptions {
   swears: SwearMode;
   /** The language spoken: "en" (English) or "hi" (Hindi and Hinglish; captions are written in Roman letters). null or left out: found from the sound. */
   language?: SpokenLanguage | null;
+  /** The full path of the person's own subtitle file (.srt or .vtt), used as the words of the video instead of listening to it. Left out: the video is listened to. */
+  subtitles?: string | null;
+  /**
+   * A look from Style Studio for the new clips. Podcasts only; not used when `layout` or `style` is chosen. null or left out: the
+   * person's own saved style (`myStyle()`) when they have one and `edit_style` is "mix", else the edit style.
+   */
+  studio?: StyleChoice | null;
 }
 
 /** The languages the Home screen offers; any other two-letter code the engine knows can be sent too. */
@@ -557,6 +564,8 @@ export interface SizeOption {
   id: "720" | "1080" | "2160";
   label: "720p" | "1080p" | "4K";
   is_default: boolean;
+  /** Whether the video's own picture is big enough to fill this size. False for the 4K of a video that is not 4K: its text and graphics are drawn at 4K, but the video is only as sharp as the original. */
+  picture_fills: boolean;
 }
 
 export interface Rect {
@@ -610,6 +619,221 @@ export interface RestyleOptions {
   sounds_volume?: number;
   /** The clip files keep the words as said, so this can be changed back. */
   swears?: SwearMode;
+  /** A look from Style Studio (see `applyStyle`). Not together with `layout` or `style`. */
+  studio?: StyleChoice;
+  /** Only this clip, by its id; every clip of the video when left out. */
+  clip?: string;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Style Studio: the list of options and the one style choice (crates/engine/src/studio; the list is studio/catalog.json).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The kinds of video the studio knows. Only podcasts are open (`StyleKindInfo.enabled`); nothing should offer gaming yet. */
+export type StyleKind = "podcast" | "gaming";
+/** `ready`: the engine draws it today. `to_build`: in the list to see what is coming; choosing it is refused. */
+export type StyleStatus = "ready" | "to_build";
+
+/** One choice per group of the list, by the group's id, plus the music's numbers. The window and the saved file use these names. */
+export interface StyleChoice {
+  frame: string;
+  size: string;
+  capLook: string;
+  capAnim: string;
+  capPos: string;
+  headline: string;
+  template: string;
+  bg: string;
+  pad: string;
+  look: string;
+  music: string;
+  opening: string;
+  emph: string;
+  cuts: string;
+  ending: string;
+  /** How loud the music sits under the voice at most (dB, -30 to -6; the clip's mood and language can make it quieter), how loud it is against the
+   * voice where a rise ends (dB, -12 to 0) and how long the rise takes (seconds, 2 to 10). The peak and the length are for `music: "rise"`. */
+  musicVolume: number;
+  musicPeak: number;
+  musicRise: number;
+  /** The person's handle, for the "handle" ending (`ending: "handle"`); null otherwise. */
+  handle: string | null;
+  /** The line under the headline, for `headline: "sub"` (the same on every clip it is put on); null otherwise. */
+  subLine: string | null;
+  /**
+   * What the options that need the person's own words, colours or files take. Each is only there once the list has an option that needs it
+   * (the studio reads which from the option's mapping), and is left out of what is sent while it is empty: the logo of the logo ending, the name
+   * of a post card (its handle is `handle`), a poll's question and answers, a comment, the colour, the two colours or the picture of a background.
+   */
+  logo?: string | null;
+  name?: string | null;
+  pollQuestion?: string | null;
+  pollA?: string | null;
+  pollB?: string | null;
+  commentText?: string | null;
+  bgColour?: string | null;
+  bgFrom?: string | null;
+  bgTo?: string | null;
+  bgImage?: string | null;
+}
+
+/** The ids of the groups: the fields of a StyleChoice that hold an option id. */
+export type StyleGroupId = Exclude<keyof StyleChoice, "musicVolume" | "musicPeak" | "musicRise" | "handle" | "subLine" | "logo" | "name" | "pollQuestion" | "pollA" | "pollB" | "commentText" | "bgColour" | "bgFrom" | "bgTo" | "bgImage">;
+
+export interface StyleOption {
+  /** Stable: a choice names an option by it. */
+  id: string;
+  label: string;
+  status: StyleStatus;
+  applies: StyleKind[];
+  /** For whoever builds on the engine: how a ready option becomes an engine setting. Not for showing. */
+  maps_to?: Record<string, unknown>;
+}
+
+export interface StyleGroup {
+  id: StyleGroupId;
+  label: string;
+  hint?: string;
+  /** The choice is a move that the screen can play on the preview. */
+  play?: boolean;
+  options: StyleOption[];
+}
+
+/** A number a section takes besides its choices (the music's). */
+export interface StyleNumber {
+  id: "volume" | "peak" | "rise";
+  label: string;
+  unit: string;
+  min: number;
+  max: number;
+  default: number;
+  /** The options that use it. */
+  used_by: string[];
+}
+
+export interface StyleSection {
+  id: string;
+  /** "01" to "06". */
+  number: string;
+  title: string;
+  sub: string;
+  gaming_sub?: string;
+  numbers?: StyleNumber[];
+  groups: StyleGroup[];
+}
+
+/** A ready-made style: a choice for some groups, the rest as the kind of video's defaults. */
+export interface ReadyMadeStyle {
+  id: string;
+  kind: StyleKind;
+  label: string;
+  description: string;
+  tags: string[];
+  set: Partial<Record<StyleGroupId, string>>;
+  /** Ready when every option in it is. */
+  status: StyleStatus;
+}
+
+export interface StyleKindInfo {
+  id: StyleKind;
+  label: string;
+  enabled: boolean;
+}
+
+/** The whole Style Studio list: six sections of groups of options, the defaults of each kind of video, and the ready-made styles. */
+export interface StyleCatalog {
+  version: number;
+  kinds: StyleKindInfo[];
+  /** The option of every group a new video gets when nothing else is chosen (the music's numbers are in the sections). */
+  defaults: Record<StyleKind, Record<StyleGroupId, string>>;
+  sections: StyleSection[];
+  styles: ReadyMadeStyle[];
+  /** What the engine takes of the words a person types; the window reads its limits and a poll's usual words from here. */
+  limits: StyleLimits;
+  /** What picking each ready option brings along (a card goes with the Centred frame...): the same for every choice, so it comes with the list and a pick needs no round trip. */
+  picks: StylePick[];
+}
+
+/** The longest of each typed text (letters) and what a poll says when nothing is typed (`Catalog.limits`). */
+export interface StyleLimits {
+  sub_line: number;
+  handle: number;
+  name: number;
+  question: number;
+  answer: number;
+  comment: number;
+  poll: { question: string; a: string; b: string };
+}
+
+/** One piece of the picture: a place in the video (pixels) and a place on the 1080 x 1920 frame. The names are the layout's own ("picture", "face", "game"). */
+export interface StudioRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A part of a clip as the engine plans it: from `start` (seconds of the whole video) the layout shows these pieces of the picture. */
+export interface StudioPart {
+  start: number;
+  layout: string;
+  speaker?: string | null;
+  crop?: Record<string, StudioRect>;
+  backdrop?: { from: number; step: number; slices: string[] };
+  /** Where the faces of the people in the part land on the frame (hair to chin). */
+  faces?: StudioRect[];
+}
+
+/** How one layout places a clip: what the clip file holds once the clip is made again with it. */
+export interface StudioPlan {
+  parts: StudioPart[];
+  zooms: { at: number; zoom: number }[];
+  /** For each layout the plan uses: `placement` (each piece's rectangle on the frame) and `safe_zones` (room for the headline and captions). */
+  layout_settings: Record<string, { placement?: Record<string, StudioRect>; safe_zones?: { title: StudioRect; captions: StudioRect } } | undefined>;
+}
+
+/**
+ * A clip as the Style Studio screen draws it: the clip file as saved (words, headline, what it looks like now, in the form the captions
+ * package reads: packages/captions/src/clipfile.ts), where its picture is, and how every layout of the list places it. Written by the engine
+ * (`crates/engine/src/studio/look.rs`); nothing is written to the clip.
+ */
+/** The video a clip is drawn from. `playable`: the window can play `file` as it is; when not (AV1, a file outside Clipkit's folder), `studioPreviewCopy` makes a small copy it can. */
+export interface StudioPicture {
+  file: string;
+  source_start: number;
+  playable: boolean;
+}
+
+/** An option that does not go with the rest of the choice: `group` and `option` are ids of the list; `reason` says what to do. */
+export interface StyleBlocked {
+  group: string;
+  option: string;
+  /** What is wrong, in a short sentence. */
+  reason: string;
+  /** What to do about it. */
+  fix: string;
+}
+
+/** What picking an option sets besides the option itself (a card goes with the Centred frame...): group id to option id. Listed only for options that need something. */
+export interface StylePick {
+  group: string;
+  option: string;
+  set: Partial<Record<StyleGroupId, string>>;
+}
+
+export interface StudioLook {
+  clip: Record<string, unknown> & { id: string; kept: { start: number; end: number }[]; parts: StudioPart[]; video: { width: number; height: number }; studio_choice?: StyleChoice | null };
+  /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
+  picture: StudioPicture | null;
+  picture_missing: string | null;
+  /** By layout name, and `frame:split`, `frame:pip`, `frame:trio` for the frames that show several people (the usual frame where the shot has not). */
+  plans: Record<string, StudioPlan>;
+  /** Layouts that cannot be planned for this clip, with the reason in plain words. */
+  unplanned: Record<string, string>;
+  /** The same plans for each shape and padding, by `"{size}|{pad}"` (`"1:1|rounded"`: size `9:16`, `1:1` or `4:5`; pad `none`, `padded` or `rounded`), except the usual
+   * `9:16|none`, which is `plans`. A layout made for 9:16 only (the cards) is not in them. Missing in an older engine: then `plans` are used. All plan the captions under the
+   * picture; `"{size}|{pad}|whole"` holds the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when its picture fills the frame. */
+  shaped?: Record<string, Record<string, StudioPlan>>;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -768,6 +992,26 @@ export interface Bridge {
   setTicks(key: string, ids: string[]): Promise<void>;
   /** Re-renders every clip with the new look (the model is not asked again). */
   restyle(key: string, options: RestyleOptions): Promise<JobView>;
+  /** The Style Studio list: sections, groups and options with their status and reference reels, and the ready-made styles. */
+  styleCatalog(): Promise<StyleCatalog>;
+  /** The options that cannot be picked with what `choice` has (a card with another frame, a card at 1:1), with why in plain words: the window switches them off. And what picking each option brings along. */
+  styleBlocked(choice: StyleChoice, kind?: StyleKind): Promise<StyleBlocked[]>;
+  /** Makes one clip again with a style choice (a restyle job of that clip; the model is not asked). Rejects with a Problem in plain words (an option not built yet, a missing handle) before anything changes. */
+  applyStyle(key: string, clip: string, choice: StyleChoice): Promise<JobView>;
+  /** Makes every clip of a video again with a style choice. */
+  applyStyleToAll(key: string, choice: StyleChoice): Promise<JobView>;
+  /** The style the person saved as their own for new videos; null when there is none. */
+  myStyle(): Promise<StyleChoice | null>;
+  /** Saves a choice as the person's own style for new videos. Rejects as `applyStyle` does; the earlier one stays. Returns what was saved. */
+  saveMyStyle(choice: StyleChoice): Promise<StyleChoice>;
+  /** Forgets the saved style: new videos get the usual look again. */
+  clearMyStyle(): Promise<void>;
+  /** A clip as the Style Studio screen draws it (see `StudioLook`). Takes a moment: it reads the clip's saved scan and cuts no picture. */
+  studioLook(key: string, clip: string): Promise<StudioLook>;
+  /** Where the clip's picture is and whether the window can play it: what `studioLook` says of its picture, without waiting for the planning, so that the copy for a picture that is not `playable` can be started at once. */
+  studioPicture(key: string, clip: string): Promise<Pick<StudioLook, "picture" | "picture_missing">>;
+  /** A small copy of the clip's picture that the window can play, for a picture that is not `playable` (a few seconds the first time; kept after). */
+  studioPreviewCopy(key: string, clip: string): Promise<StudioPicture>;
   /** Makes the next batch of lower-scored clips. */
   showMore(key: string): Promise<JobView>;
   /** Confirms or moves the facecam box (pixels of the video), or null for "use the full frame on blur". Re-renders. */
@@ -786,8 +1030,14 @@ export interface Bridge {
   assetUrl(path: string): string;
   /** The Mac's file picker for a video file. null when the person cancels. */
   chooseFile(): Promise<string | null>;
+  /** The Mac's file picker for a subtitle file (.srt or .vtt). null when the person cancels. */
+  chooseSubtitles(): Promise<string | null>;
   /** A video file was dropped on the window: its full path. */
   onFileDrop(listener: (path: string) => void): Promise<() => void>;
+  /** The Mac's file picker for a picture (PNG, JPEG or WebP): a logo, a background. null when the person cancels. */
+  chooseImage(): Promise<string | null>;
+  /** An address the window can show a picture file the person chose with `chooseImage` at (the file is made showable first). */
+  showPicture(path: string): Promise<string>;
   /** The Mac's folder picker. null when the person cancels. */
   chooseFolder(start: string | null): Promise<string | null>;
   /** The music folder in use and how many songs it holds, in all and for each mood. */

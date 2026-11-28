@@ -48,11 +48,7 @@ impl Chip {
     }
 }
 
-/// Seconds as a clock: `0:12`, `1:05`.
-pub fn clock(seconds: f64) -> String {
-    let whole = seconds.max(0.0).round() as u64;
-    format!("{}:{:02}", whole / 60, whole % 60)
-}
+pub use crate::clock::clock;
 
 /// `text` cut to `most` characters, with dots when it was cut.
 pub fn short(text: &str, most: usize) -> String {

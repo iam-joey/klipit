@@ -13,8 +13,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::chapters::Chapters;
 use super::checks::{self, Draft, Dropped};
 use super::cold_open;
+use super::finish::{self, Check};
 use super::usage::Meter;
 use super::windows::{self, Window};
 use super::{prompts, Basis, Candidate, LengthKind, ModelBasis, Picks, Scores, Settled};
@@ -37,6 +39,7 @@ pub struct Job<'a> {
     pub folder: &'a Path,
     pub home: &'a Path,
     pub info: &'a VideoInfo,
+    pub chapters: &'a Chapters,
     pub transcript: &'a Transcript,
     pub moments: &'a [Moment],
     /// The moment map's score of every second of the video.
@@ -77,6 +80,9 @@ struct Answers {
     made_from: ModelBasis,
     windows: Vec<Answered>,
     ranking: Option<Ranking>,
+    /// What the model said about whether the clips end where the thought is finished.
+    #[serde(default)]
+    finish: Option<finish::Saved>,
 }
 
 impl Answers {
@@ -88,6 +94,7 @@ impl Answers {
                 made_from: made_from.clone(),
                 windows: Vec::new(),
                 ranking: None,
+                finish: None,
             },
         }
     }
@@ -128,6 +135,7 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
             &talkers,
             &job.settled,
             basis.opening.as_ref(),
+            job.chapters,
             &mut dropped,
         ));
     }
@@ -137,6 +145,11 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(usize, usize))
         drafts.retain(|draft| draft.first > teaser);
         dropped.cold_open = before - drafts.len();
     }
+    // A clip of under 25 seconds is kept only when it is a complete thought on its punch; the others are grown to finish it, or go.
+    let drafts = checks::shorts_that_land(drafts, sentences, &talkers, &job.settled, basis.opening.as_ref(), job.chapters, &mut dropped);
+    let drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
+    // Words cannot tell whether a thought is finished: the model reads each end, and the ones that are not are mended or thrown out.
+    let drafts = finish_endings(job, &basis, &mut answers, &talkers, drafts, &mut dropped);
     let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Scores from different windows cannot be compared, so one more request scores them together.
     if plan.len() > 1 && !drafts.is_empty() {
@@ -491,6 +504,7 @@ fn ask_window(
         &job.settled,
         window,
         wanted,
+        job.chapters,
     );
     // A gaming stream's prompt is shown what the sound, the chat and the picture found, beside the words.
     let prompt = match crate::gaming::context(job.folder, &job.settled.content_type) {
@@ -519,6 +533,59 @@ fn reply_clips<T: DeserializeOwned>(
     serde_json::from_value(clips).map_err(|error| {
         Problem::bad_reply(provider.label(), provider.id()).detail(error.to_string())
     })
+}
+
+/// Has the model say, in one request, whether each clip ends where its thought is finished, and applies what it says (see [`finish`]).
+/// Only for a podcast. A request that fails or an answer that makes no sense leaves the clips as the checks left them.
+fn finish_endings(
+    job: &Job,
+    basis: &Basis,
+    answers: &mut Answers,
+    talkers: &[Option<u32>],
+    drafts: Vec<Draft>,
+    dropped: &mut Dropped,
+) -> Vec<Draft> {
+    let Some(rules) = basis.opening.as_ref().filter(|_| job.settled.content_type == "podcast") else {
+        return drafts;
+    };
+    let check = Check {
+        sentences: &job.transcript.sentences,
+        talkers,
+        rules,
+        chapters: job.chapters,
+        settled: &job.settled,
+        language: &job.transcript.language,
+    };
+    let asked = check.asked(&drafts, |draft| draft.total(&basis.weights));
+    if asked.is_empty() {
+        return drafts;
+    }
+    let clips: Vec<(usize, usize)> = asked.iter().map(|at| (drafts[*at].first, drafts[*at].last)).collect();
+    let verdicts = match &answers.finish {
+        Some(saved) if saved.method == finish::METHOD && saved.clips == clips => saved.verdicts.clone(),
+        _ => {
+            let chosen: Vec<&Draft> = asked.iter().map(|at| &drafts[*at]).collect();
+            let reply = model::ask_json(
+                &job.meter.step(job.provider, "endings"),
+                &check.prompt(&chosen),
+                &finish::schema(chosen.len()),
+                &AskOptions::default(),
+            );
+            let verdicts = match reply {
+                Ok(reply) => finish::verdicts(&reply, chosen.len()),
+                Err(error) => {
+                    tracing::warn!(error = %error, "the model could not check the ends of the clips; they stay as the checks left them");
+                    return drafts;
+                }
+            };
+            answers.finish = Some(finish::Saved { method: finish::METHOD, clips, verdicts: verdicts.clone() });
+            if let Err(error) = answers.save(job.folder) {
+                tracing::warn!(error = %error, "the checked ends of the clips could not be saved");
+            }
+            verdicts
+        }
+    };
+    check.apply(drafts, &asked, &verdicts, dropped)
 }
 
 /// Replaces the scores of every draft with scores given to all of them in one request.
@@ -567,7 +634,7 @@ fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<R
         system: Some(system.to_string()),
         ..AskOptions::default()
     };
-    let mut prompt = prompts::ranking_prompt(job.transcript, drafts, job.settled.instruction.as_deref());
+    let mut prompt = prompts::ranking_prompt(job.transcript, drafts, job.settled.instruction.as_deref(), job.chapters);
     if let Some((signals, _)) = crate::gaming::context(job.folder, &job.settled.content_type) {
         let spans: Vec<(usize, usize)> = drafts.iter().map(|draft| (draft.first, draft.last)).collect();
         prompt.push_str(&crate::gaming::prompt::ranking_note(&signals, job.transcript, &spans));
@@ -594,4 +661,120 @@ fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<R
         }
     }
     Ok(scores)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::finish::tests::{draft, lines, rules, settled, talk};
+    use super::super::settings::{Lean, Weights};
+    use super::super::Identity;
+    use super::*;
+    use crate::intake::Kind;
+    use crate::model::ProviderStatus;
+    use serde_json::json;
+
+    /// A model that answers every request about endings with the same verdict for clip 1, or fails, and counts how often it is asked.
+    struct Judge {
+        asked: AtomicUsize,
+        verdict: Option<Value>,
+    }
+
+    impl ModelProvider for Judge {
+        fn id(&self) -> &str {
+            "judge"
+        }
+        fn label(&self) -> &str {
+            "The judge"
+        }
+        fn status(&self) -> ProviderStatus {
+            ProviderStatus { installed: true, signed_in: true, ..ProviderStatus::missing(self) }
+        }
+        fn ask_json(&self, prompt: &str, _schema: &Value, _options: &model::AskOptions) -> Result<Value> {
+            assert!(prompt.contains("THOUGHT IS FINISHED"), "only the ends are asked about");
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            self.verdict.clone().ok_or_else(|| Problem::busy("The judge", "judge").detail("usage limit reached").into())
+        }
+    }
+
+    fn info() -> VideoInfo {
+        VideoInfo {
+            key: "test".into(),
+            kind: Kind::Link,
+            origin: "https://example.com/watch".into(),
+            title: "A talk".into(),
+            channel: None,
+            duration: 120.0,
+            width: 1920,
+            height: 1080,
+            fps: 30.0,
+            chapters: Vec::new(),
+            has_captions: false,
+            description: None,
+            language: Some("en".into()),
+        }
+    }
+
+    /// Runs the ending check on one clip, sentences 1 to 8 of a talk, in `folder`, with the given kind of video.
+    fn checked(folder: &Path, judge: &Judge, content_type: &str) -> (Vec<Draft>, Answers, Dropped) {
+        let transcript = Transcript { language: "en".into(), model: "test".into(), words: Vec::new(), sentences: talk(&lines(20)) };
+        let info = info();
+        let settled = Settled { content_type: content_type.into(), ..settled() };
+        let basis = Basis {
+            model: ModelBasis { method: 1, video: Identity::new(&info, &transcript), moments: Vec::new(), settled: settled.clone(), prompt: String::new(), chapters: Vec::new() },
+            weights: Weights { hook: 1.0, moment: 1.0, stands_alone: 1.0, energy: 1.0, share: 1.0 },
+            lean: Lean::default(),
+            opening: Some(rules()),
+        };
+        let meter = Meter::default();
+        let job = Job { folder, home: folder, info: &info, chapters: &Chapters::default(), transcript: &transcript, moments: &[], scores: &[], settled, provider: judge, meter: &meter };
+        let mut answers = Answers::load(folder, &basis.model);
+        let mut dropped = Dropped::default();
+        let kept = finish_endings(&job, &basis, &mut answers, &[], vec![draft(1, 8)], &mut dropped);
+        (kept, answers, dropped)
+    }
+
+    fn says_later() -> Option<Value> {
+        Some(json!({"clips": [{"id": 1, "reason": "the answer follows", "finished": false, "end": 9, "end_finishes": true}]}))
+    }
+
+    #[test]
+    fn the_ends_are_asked_about_in_one_request_and_a_second_run_uses_what_was_said() {
+        let folder = crate::process::scratch("picks-finish-cache");
+        let judge = Judge { asked: AtomicUsize::new(0), verdict: says_later() };
+        let (kept, answers, _) = checked(&folder, &judge, "podcast");
+        assert_eq!((kept[0].last, judge.asked.load(Ordering::SeqCst)), (9, 1));
+        answers.save(&folder).unwrap();
+        // Run again, with a model that would say something else: it is not asked, and the saved answer is applied.
+        let other = Judge { asked: AtomicUsize::new(0), verdict: Some(json!({"clips": [{"id": 1, "reason": "done", "finished": true, "end": 0, "end_finishes": false}]})) };
+        let (kept, _, _) = checked(&folder, &other, "podcast");
+        assert_eq!((kept[0].last, other.asked.load(Ordering::SeqCst)), (9, 0));
+    }
+
+    #[test]
+    fn a_request_that_fails_leaves_the_ends_as_they_were_and_saves_nothing() {
+        let folder = crate::process::scratch("picks-finish-fails");
+        let judge = Judge { asked: AtomicUsize::new(0), verdict: None };
+        let (kept, answers, dropped) = checked(&folder, &judge, "podcast");
+        assert_eq!((kept[0].last, kept.len(), dropped.total()), (8, 1, 0));
+        assert!(answers.finish.is_none());
+    }
+
+    #[test]
+    fn only_a_podcast_has_its_ends_checked() {
+        let folder = crate::process::scratch("picks-finish-gaming");
+        let judge = Judge { asked: AtomicUsize::new(0), verdict: says_later() };
+        let (kept, _, _) = checked(&folder, &judge, "gaming");
+        assert_eq!((kept[0].last, judge.asked.load(Ordering::SeqCst)), (8, 0));
+    }
+
+    #[test]
+    fn answers_saved_before_the_ends_were_asked_about_are_still_read() {
+        let folder = crate::process::scratch("picks-finish-old");
+        let judge = Judge { asked: AtomicUsize::new(0), verdict: says_later() };
+        let (_, answers, _) = checked(&folder, &judge, "podcast");
+        let mut saved: Value = serde_json::to_value(&answers).unwrap();
+        saved.as_object_mut().unwrap().remove("finish");
+        let old: Answers = serde_json::from_value(saved).unwrap();
+        assert!(old.finish.is_none());
+    }
 }

@@ -8,10 +8,17 @@ import { loadStyles, STYLES_DIR } from '../src/node.ts';
 import { root, styles } from './helpers.ts';
 
 test('the styles ship, and the old prototype names are aliases', () => {
-  assert.deepEqual(styles.names().sort(), ['bold', 'gaming', 'glow', 'minimal', 'neon_phrase', 'one_word', 'plain', 'speaker_colour', 'thin_word']);
+  assert.deepEqual(styles.names().sort(), ['bold', 'box', 'gaming', 'glow', 'glow_phrase', 'minimal', 'neon_phrase', 'neon_word', 'one_word', 'plain', 'serif', 'speaker_colour', 'story', 'thin_word']);
   assert.equal(styles.get('band_plain').name, 'plain');
   assert.equal(styles.get('bold_keyword').name, 'bold');
   assert.equal(styles.get('gaming_bold').name, 'bold');
+});
+
+test('the glow word look is capitals with one glowing word, and an outline so that it reads on a pale shirt', () => {
+  const { caption } = styles.get('neon_word');
+  assert.equal(caption.case, 'upper');
+  assert.deepEqual(caption.glow?.words, 'keyword');
+  assert.ok(caption.outline !== null && caption.keyword !== null);
 });
 
 test('an unknown style is a plain problem that names the ones there are', () => {
@@ -40,7 +47,7 @@ test('a style file with a mistake says where, and a new file is a new style', ()
   writeFileSync(join(dir, 'quiet.json'), JSON.stringify({ ...style, name: 'quiet' }));
   const set = loadStyles(STYLES_DIR, dir, join(dir, 'there-is-no-such-folder'));
   assert.equal(set.get('quiet').caption.font, 'Inter Medium');
-  assert.equal(set.names().length, 10);
+  assert.equal(set.names().length, 15);
 
   writeFileSync(join(dir, 'minimal.json'), JSON.stringify({ ...style, caption: { ...style.caption, size: 30 } }));
   assert.equal(loadStyles(STYLES_DIR, dir).get('minimal').caption.size, 30, 'a file of the same name replaces the built-in one');

@@ -8,10 +8,12 @@
 //! clips that repeat each other. The moment map from phase 3 only marks lines
 //! as a hint: it never decides what the model gets to see.
 
+mod chapters;
 mod checks;
 mod cold_open;
 mod curve;
 mod endings;
+mod finish;
 mod prompts;
 mod replay;
 mod run;
@@ -36,6 +38,7 @@ use crate::speech::Transcript;
 pub use checks::Dropped;
 pub use curve::{label as score_label, look as score_look};
 pub use settings::{lead_in, lead_in_to_cut, skip_lead_in};
+use chapters::Chapters;
 use settings::{Lean, Opening, Weights};
 pub use tags::{norm, Joke, JokeKind, LineKeywords, Punchline, Tag, TagKind};
 
@@ -219,7 +222,7 @@ impl LengthKind {
     pub fn target(self) -> (f64, f64) {
         match self {
             LengthKind::Short => (15.0, 25.0),
-            LengthKind::Long => (35.0, 60.0),
+            LengthKind::Long => (30.0, 60.0),
         }
     }
 
@@ -342,6 +345,9 @@ pub struct Pick {
     pub keywords: Vec<String>,
     /// Kept, but a person should look: a slur or something a platform could take down.
     pub risky: bool,
+    /// The chapter (counted from 1) of the video's page that the clip starts in. `None` for a video without chapters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chapter: Option<usize>,
     /// What was wrong with the start or the end and what was done about it.
     pub opening_note: Option<String>,
 }
@@ -400,11 +406,13 @@ impl Settled {
         }
     }
 
-    /// How many clips of `kind` are the best: when both kinds are looked for the count is split between them, the shorts first.
+    /// How many clips of `kind` are the best: when both kinds are looked for the count is split between them, and leans to the long
+    /// clips, which are the ones people finish and share: about a third of the best are shorts.
     pub fn quota(&self, kind: LengthKind) -> usize {
+        let shorts = (self.count + 1) / 3;
         match (self.lengths.len(), kind) {
-            (2, LengthKind::Short) => self.count.div_ceil(2),
-            (2, LengthKind::Long) => self.count / 2,
+            (2, LengthKind::Short) => shorts,
+            (2, LengthKind::Long) => self.count - shorts,
             _ => self.count,
         }
     }
@@ -541,6 +549,9 @@ struct ModelBasis {
     moments: Vec<(f64, f64)>,
     settled: Settled,
     prompt: String,
+    /// The chapters the model was shown (start second and name). Left out of the saved file when there are none, as before chapters were read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    chapters: Vec<(u64, String)>,
 }
 
 /// Everything the picks were made from: the model's answers, and the data
@@ -711,8 +722,10 @@ fn pick_with(
     };
     let settled = options.settle(info.duration, content_type)?;
     let (_, found) = moments::find(folder, transcript, Some(content_type))?;
+    let chapters = Chapters::new(&info.chapters);
     let job = run::Job {
         folder,
+        chapters: &chapters,
         home: &home,
         info,
         transcript,
@@ -789,6 +802,7 @@ fn make(job: &run::Job, on_progress: &mut dyn FnMut(usize, usize)) -> Result<(Pa
                 + &crate::gaming::context(job.folder, &job.settled.content_type)
                     .map(|(signals, _)| crate::gaming::prompt::fingerprint(&signals))
                     .unwrap_or_default(),
+            chapters: job.chapters.basis(),
         },
         weights: settings::weights(job.home, &job.settled.content_type)?,
         lean: settings::lean(job.home, &job.settled.content_type)?,
@@ -956,6 +970,7 @@ mod tests {
         let (info, transcript) = (info(minutes), talk(minutes));
         let settled = old_range(options).settle(info.duration, "gaming")?;
         let job = run::Job {
+            chapters: &Chapters::default(),
             folder,
             home,
             info: &info,
@@ -981,6 +996,7 @@ mod tests {
         let settled = old_range(&options).settle(info.duration, "gaming").unwrap();
         let model = Fake::default();
         let job = run::Job {
+            chapters: &Chapters::default(),
             folder: &folder,
             home: &home,
             info: &info,
@@ -1273,6 +1289,7 @@ mod tests {
         let (info, transcript) = (info(40), talk(40));
         let settled = old_range(&Options::default()).settle(info.duration, "gaming").unwrap();
         let job = run::Job {
+            chapters: &Chapters::default(),
             folder: &folder,
             home: &home,
             info: &info,
@@ -1357,14 +1374,14 @@ mod tests {
         let both = Options::default().settle(3600.0, "podcast").unwrap();
         assert_eq!(both.lengths, LengthKind::ALL);
         assert_eq!((both.shortest, both.longest), (10.0, 60.0));
-        // Twelve clips: six shorts and six longs.
+        // Twelve clips: four shorts and eight longs.
         assert_eq!(
             (
                 both.count,
                 both.quota(LengthKind::Short),
                 both.quota(LengthKind::Long)
             ),
-            (12, 6, 6)
+            (12, 4, 8)
         );
         let odd = Settled {
             count: 5,
@@ -1372,8 +1389,14 @@ mod tests {
         };
         assert_eq!(
             (odd.quota(LengthKind::Short), odd.quota(LengthKind::Long)),
-            (3, 2)
+            (2, 3)
         );
+        // One clip is a long one; two are one of each; the shorts are about a third.
+        let quotas = |count: usize| {
+            let settled = Settled { count, ..both.clone() };
+            (settled.quota(LengthKind::Short), settled.quota(LengthKind::Long))
+        };
+        assert_eq!((quotas(1), quotas(2), quotas(3), quotas(9)), ((0, 1), (1, 1), (1, 2), (3, 6)));
 
         let short = Options {
             lengths: vec![LengthKind::Short],
@@ -1432,5 +1455,23 @@ mod tests {
         let old: Picks = serde_json::from_value(old).unwrap();
         assert!(!old.lengths_known());
         assert_eq!(old.best().len(), picks.best().len());
+    }
+
+    #[test]
+    fn what_a_video_without_chapters_saves_is_what_it_saved_before_chapters_were_read() {
+        let basis = ModelBasis {
+            method: 1,
+            video: Identity::new(&info(10), &talk(10)),
+            moments: Vec::new(),
+            settled: Options::default().settle(600.0, "podcast").unwrap(),
+            prompt: String::new(),
+            chapters: Vec::new(),
+        };
+        assert!(!serde_json::to_string(&basis).unwrap().contains("chapters"));
+        let older: ModelBasis = serde_json::from_str(&serde_json::to_string(&basis).unwrap()).unwrap();
+        assert_eq!(older, basis);
+        // With chapters the model was asked something else, so what it said before is not reused.
+        let chaptered = ModelBasis { chapters: vec![(0, "Intro".into())], ..basis.clone() };
+        assert_ne!(chaptered, basis);
     }
 }

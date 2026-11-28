@@ -103,6 +103,15 @@ pub fn select_clips(files: Vec<PathBuf>, prefix: Option<&str>) -> Result<Vec<Pat
     Ok(chosen)
 }
 
+/// The one clip file of a video's work folder whose name starts with `prefix`; more than one is said in words for the person.
+pub fn one_clip(folder: &Path, prefix: &str) -> Result<PathBuf> {
+    let mut files = select_clips(clip_files(folder)?, Some(prefix))?;
+    match (files.pop(), files.is_empty()) {
+        (Some(file), true) => Ok(file),
+        _ => Err(Problem::new(Code::BadInput, "That is more than one clip: say which with more of its name.").into()),
+    }
+}
+
 /// What `run` tells while it works.
 pub enum Event<'a> {
     /// The parts of the video the clips use are coming down.
@@ -168,12 +177,14 @@ pub fn run_files(
     let (jobs, queue) = mpsc::channel::<(usize, intake::Manifest)>();
     let (results, finished) = mpsc::channel::<(usize, Result<Done>)>();
     let span = tracing::Span::current();
+    let offline = crate::model::Offline::current();
     let mut done: Vec<Option<Done>> = (0..files.len()).map(|_| None).collect();
     thread::scope(|scope| -> Result<()> {
         // The worker owns the sender, so that the results end when it does.
         let (files, clips, settings, span) = (&files, &clips, &settings, &span);
         let worker = scope.spawn(move || {
             let _in_job = span.enter();
+            let _offline = offline.enter();
             let mut faces = Faces::new(settings.scan.face_finder);
             for (index, manifest) in queue {
                 if cancel.load(Ordering::Relaxed) {
@@ -336,6 +347,7 @@ fn plan_clip(
     clip.parts = made.parts;
     clip.zooms = made.zooms;
     clip.layout_settings = made.layout_settings;
+    clip.planned_for = Some(made.planned_for);
     // The show's own logos and pop-ups are left as they are: covering them left a visible smudge, and the founder prefers the source
     // picture untouched. The overlay scan still runs (scan.overlays) so a later choice can use it.
     clip.patches = Vec::new();
@@ -356,41 +368,116 @@ fn plan_clip(
 
 /// The plan of the clip with `layout` for all of it, as a person's pick: made from the clip's saved scan (and scanned now when it has none),
 /// and not written anywhere, so that the caller can record it as one edit that can be undone.
-pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &ClipFile, layout: &str) -> Result<plan::Plan> {
-    check_layout(&Options {
-        content_type: "podcast",
-        layout: Some(layout),
-        quality: 1080,
-    })?;
-    let settings = Settings::load(home)?;
-    let mut picked = clip.clone();
-    picked.parts = vec![clips::Part {
-        start: clip.kept[0].start,
-        layout: layout.to_string(),
-        crop: std::collections::BTreeMap::new(),
-        speaker: None,
-        picked: true,
-        faces: Vec::new(),
-        backdrop: None,
-        burned: Vec::new(),
-    }];
-    let mut faces = Faces::new(settings.scan.face_finder);
-    let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
-    // A layout that shows the camera is given the one the clip was planned with.
-    let cutout = crate::gaming::camera::saved(folder).is_some_and(|stream| stream.cutout);
-    let camera = CAMERA_LAYOUTS.contains(&layout).then(|| camera_of(clip)).flatten().map(|camera| CameraBox { cutout, ..camera });
-    Ok(plan::plan(
-        &picked,
-        &Inputs {
-            scan: &scan,
-            settings: &settings,
+pub fn replan(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &ClipFile, recipe: &clips::Recipe, layout: &str) -> Result<plan::Plan> {
+    Replanner::new(home, folder, manifest, clip)?.plan(recipe, layout)
+}
+
+/// Plans a clip many ways from one reading of its scan: for the live preview of the studio, which asks for every layout at every shape and padding.
+/// What does not depend on the style asked for (who said each word, the people of each shot, the colour grids) is worked out once here.
+pub struct Replanner<'a> {
+    clip: &'a ClipFile,
+    settings: Settings,
+    scan: scan::Scan,
+    voices: Vec<speakers::Voice>,
+    shared: plan::Shared,
+    /// The streamer's camera the clip was planned with, for the layouts that show it (see [`CAMERA_LAYOUTS`]).
+    camera: Option<CameraBox>,
+}
+
+/// One plan the studio asks of a [`Replanner`]: `recipe` gives the shape, padding and frame, `layout` the frame the clip is otherwise shown in.
+/// `lean`: the parts hold no backdrop and no burned-in text (see [`plan::plan_with`]).
+pub struct Job {
+    pub recipe: clips::Recipe,
+    pub layout: String,
+    pub lean: bool,
+}
+
+impl<'a> Replanner<'a> {
+    pub fn new(home: &Path, folder: &Path, manifest: &intake::Manifest, clip: &'a ClipFile) -> Result<Self> {
+        let settings = Settings::load(home)?;
+        let mut faces = Faces::new(settings.scan.face_finder);
+        let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
+        let voices = speakers::read(folder);
+        let shared = plan::Shared::of(clip, &scan, &settings, &voices);
+        // A layout that shows the camera is given the one the clip was planned with.
+        let cutout = crate::gaming::camera::saved(folder).is_some_and(|stream| stream.cutout);
+        let camera = camera_of(clip).map(|camera| CameraBox { cutout, ..camera });
+        Ok(Self { clip, settings, scan, voices, shared, camera })
+    }
+
+    /// The plan of the clip as `recipe` says (its shape, padding and frame) with `layout` as the frame it is otherwise shown in.
+    pub fn plan(&self, recipe: &clips::Recipe, layout: &str) -> Result<plan::Plan> {
+        self.plan_on(&mut self.blank(), &Job { recipe: recipe.clone(), layout: layout.to_string(), lean: false })
+    }
+
+    /// Every job's plan, in the order of the jobs, made on all of the Mac's cores.
+    pub fn plan_all(&self, jobs: &[Job]) -> Vec<Result<plan::Plan>> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        // Not every core: the window and the preview copy's encoder are working at the same time.
+        let workers = thread::available_parallelism().map_or(1, |cores| usize::from(cores).saturating_sub(1).clamp(1, 4)).min(jobs.len());
+        let mut made: Vec<(usize, Result<plan::Plan>)> = thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut picked = self.blank();
+                        let mut mine = Vec::new();
+                        loop {
+                            let at = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(job) = jobs.get(at) else {
+                                break mine;
+                            };
+                            mine.push((at, self.plan_on(&mut picked, job)));
+                        }
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|handle| handle.join().expect("a plan does not panic")).collect()
+        });
+        made.sort_by_key(|(at, _)| *at);
+        made.into_iter().map(|(_, plan)| plan).collect()
+    }
+
+    /// The clip with one part that is a person's pick, for [`Self::plan_on`] to put a style on.
+    fn blank(&self) -> ClipFile {
+        let mut picked = self.clip.clone();
+        picked.parts = vec![clips::Part {
+            start: self.clip.kept[0].start,
+            layout: String::new(),
+            crop: std::collections::BTreeMap::new(),
+            speaker: None,
+            picked: true,
+            faces: Vec::new(),
+            backdrop: None,
+            burned: Vec::new(),
+        }];
+        picked
+    }
+
+    /// The plan the job asks of `picked` (a clip from [`Self::blank`], which is changed to the job's style and layout and can be used again).
+    fn plan_on(&self, picked: &mut ClipFile, job: &Job) -> Result<plan::Plan> {
+        check_layout(&Options {
             content_type: "podcast",
-            camera,
-            layout: Some(layout),
-            wants_camera: false,
-            voices: &speakers::read(folder),
-        },
-    ))
+            layout: Some(&job.layout),
+            quality: 1080,
+        })?;
+        // The plan is made for the style that is about to be put on the clip: its shape, padding and frame.
+        picked.recipe = Some(job.recipe.clone());
+        picked.parts[0].layout.clone_from(&job.layout);
+        Ok(plan::plan_with(
+            picked,
+            &Inputs {
+                scan: &self.scan,
+                settings: &self.settings,
+                content_type: "podcast",
+                camera: CAMERA_LAYOUTS.contains(&job.layout.as_str()).then_some(self.camera).flatten(),
+                layout: Some(&job.layout),
+                wants_camera: false,
+                voices: &self.voices,
+            },
+            &self.shared,
+            job.lean,
+        ))
+    }
 }
 
 /// The stretch of the video a clip's scan reads: the clip and a margin, kept inside the video.

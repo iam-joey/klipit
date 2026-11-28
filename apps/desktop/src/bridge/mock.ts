@@ -5,13 +5,15 @@
 //   home | waiting | waiting_gaming | waiting_no_cam | cards | cards_720 | blocked
 // the checklist (a first launch): all_good | low_disk | tools_broken | music_missing | music_ok | report_fails
 // and a find that fails: fail_limit | fail_overloaded | fail_signed_out | fail_key | fail_no_key | fail_credit | fail_offline | fail_geo | fail_rate | fail_disk | fail_tool | fail_render
-// ?freeze=1 stops everything that moves by itself; ?video=<key> opens a video's Results.
+// ?freeze=1 stops everything that moves by itself; ?video=<key> opens a video's Results; ?studiolook=<address of a JSON file> gives the Style Studio
+// the real data of a clip (what the engine's studio_look returns) instead of the invented, for pictures of real clips.
 
 import { toProblem } from "../lib/problem";
 import { createAboutMock } from "./mockAbout";
 import { createChatMock } from "./mockChat";
 import { createHealthMock } from "./mockHealth";
 import { FAILURES } from "./mockProblems";
+import { createStudioMock } from "./mockStudio";
 import { createVideoMock } from "./mockVideos";
 import type {
   AppInfo,
@@ -111,7 +113,7 @@ function thinkingFor(scenario: Scenario, claudeOk: boolean): Thinking {
   return { options, using, fix };
 }
 
-export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false, chat = "ready" }: { freeze?: boolean; fast?: boolean; chat?: ChatAvailability["state"] } = {}): Bridge {
+export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false, chat = "ready", studioLook }: { freeze?: boolean; fast?: boolean; chat?: ChatAvailability["state"]; studioLook?: string } = {}): Bridge {
   let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, music_folder: scenario === "music_ok" ? "/Users/you/Music/Clips" : scenario === "music_missing" ? "/Volumes/Songs/Clips" : null, sounds_folder: null, export_songs: "with", sounds_on: false, sounds_volume: 1, swears: "show", chat_model: null, videos_at_once: "auto" };
   let keySaved = scenario === "key_saved" || CHECKLIST.includes(scenario) || SET_UP.includes(scenario);
   let installed = false;
@@ -150,6 +152,8 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     if (first) first.is_default = true;
     return all;
   };
+
+  const videos = createVideoMock({ scenario, freeze, say });
 
   return {
     appInfo: async () => info,
@@ -224,11 +228,14 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     },
     openUrl: async () => {},
     showInFinder: async () => {},
-    ...createVideoMock({ scenario, freeze, say }),
+    ...videos,
+    ...createStudioMock({ restyle: videos.restyle, lookFile: studioLook }),
     ...createHealthMock(scenario, delay),
     ...createAboutMock({ ready: scenario === "update_ready", say, delay }),
     ...createChatMock({ fast, availability: chat }),
     chooseFolder: async () => "/Users/you/Desktop/Clips",
+    chooseImage: async () => "/Users/you/Pictures/logo.png",
+    showPicture: async (path) => path,
     async onEvent(listener) {
       listeners.add(listener);
       resumeReport();
@@ -244,5 +251,5 @@ export function mockFromLocation(search: string): Bridge {
   const params = new URLSearchParams(search);
   // ?chat=not_installed|not_signed_in|too_old shows the chat panel as it is when Claude Code cannot be used.
   const chat = (params.get("chat") as ChatAvailability["state"] | null) ?? "ready";
-  return createMockBridge((params.get("scenario") as Scenario) ?? "fresh", { freeze: params.has("freeze"), chat });
+  return createMockBridge((params.get("scenario") as Scenario) ?? "fresh", { freeze: params.has("freeze"), chat, studioLook: params.get("studiolook") ?? undefined });
 }

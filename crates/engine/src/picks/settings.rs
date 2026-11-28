@@ -165,6 +165,14 @@ pub struct Opening {
     /// A clip that ends on one of these has stopped in the middle of a sentence.
     #[serde(default)]
     pub dangling_end: Vec<String>,
+    /// Words that only show a *fragment* is cut off (a sentence of a few words): in a Hindi sentence a postposition, an
+    /// auxiliary or an adjective ("mein", "the", "bade") is a natural last word, so on a full sentence they say nothing.
+    #[serde(default)]
+    pub dangling_fragment: Vec<String>,
+    /// Whether the speaker's own rhetorical question that nobody answers is a good place to end a clip (Hindi talk makes its points
+    /// that way) and is left there instead of being moved back before it.
+    #[serde(default)]
+    pub ends_on_own_question: bool,
     /// Phrases that mark a sentence as a saying or a quote ("people say", "famously said"): a clip that opens on one opens on a quote.
     #[serde(default)]
     pub quote_markers: Vec<String>,

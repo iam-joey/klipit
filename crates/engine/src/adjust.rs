@@ -20,6 +20,7 @@ use crate::picks;
 use crate::problem::{Code, Problem};
 use crate::results;
 use crate::speech;
+use crate::studio::{self, StyleChoice};
 use crate::tools;
 
 /// What "Show more clips" adds each time.
@@ -73,7 +74,7 @@ pub fn layout_choices() -> Vec<Choice> {
         id: AUTO.into(),
         label: "Automatic".into(),
     })
-    .chain(slot::all().iter().map(|layout| choice(layout.name())))
+    .chain(slot::all().iter().filter(|layout| layout.listed()).map(|layout| choice(layout.name())))
     .collect()
 }
 
@@ -125,11 +126,17 @@ pub struct Restyle {
     pub sounds_volume: Option<f64>,
     /// What to do about swear words in every clip. The clip files keep the words as said, so this can be changed back.
     pub swears: Option<SwearMode>,
+    /// A look from Style Studio for the clips (see `studio`): the layout, captions, effects and music it chooses. Refused together with
+    /// `layout` or `style`, which it would only contradict.
+    pub studio: Option<StyleChoice>,
+    /// Only this clip, by its id, instead of every clip of the video.
+    pub clip: Option<String>,
 }
 
-/// Writes the new caption style, and for "automatic" the clearing of the layouts, into every clip file. Returns the layout
-/// to plan every clip with (none for "automatic": each is planned as it was at the start).
-pub fn restyle(folder: &Path, home: &Path, change: &Restyle) -> Result<Option<String>> {
+/// Writes the new caption style, and for "automatic" the clearing of the layouts, into every clip file (or the one clip asked for). Returns the
+/// layout to plan every clip with (none for "automatic": each is planned as it was at the start). A look from Style Studio is put on each clip
+/// here as well, for a video of `kind`, and its layout is the one returned.
+pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Result<Option<String>> {
     if let Some(style) = &change.style {
         if !style_choices(home).iter().any(|known| &known.id == style) {
             return Err(bad(
@@ -145,7 +152,33 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle) -> Result<Option<St
             "Pick one from the list.",
         ));
     }
-    for file in clip_files(folder)? {
+    let built = change
+        .studio
+        .as_ref()
+        .map(|choice| choice.build(kind))
+        .transpose()?;
+    if built.is_some() && (change.layout.is_some() || change.style.is_some()) {
+        return Err(bad(
+            "A look from Style Studio already says the layout and the caption style.",
+            "Change those in Style Studio, or leave them out.",
+        ));
+    }
+    let mut styler = built
+        .clone()
+        .zip(change.studio.as_ref())
+        .map(|(built, choice)| studio::Styler::new(home, built, choice))
+        .transpose()?;
+    let mut files = clip_files(folder)?;
+    if let Some(id) = &change.clip {
+        files.retain(|file| file.file_stem().is_some_and(|stem| stem == id.as_str()));
+        if files.is_empty() {
+            return Err(bad(
+                "That clip is not there.",
+                "Open the video again and pick a clip from it.",
+            ));
+        }
+    }
+    for file in files {
         let mut clip = clips::load(&file)?;
         let before = clip.clone();
         if let Some(style) = &change.style {
@@ -157,11 +190,16 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle) -> Result<Option<St
         if change.layout.as_deref() == Some(AUTO) {
             forget_layout(&mut clip);
         }
+        if let Some(styler) = &mut styler {
+            styler.put_on(&mut clip)?;
+        }
         if clip != before {
             clips::save(&file, &clip)?;
         }
     }
-    Ok(layout.map(str::to_string))
+    Ok(layout
+        .map(str::to_string)
+        .or_else(|| built.and_then(|built| built.layout)))
 }
 
 /// Puts a clip back to "not planned yet", so that planning chooses its layout again. A layout a person picked is not touched
@@ -288,6 +326,7 @@ pub fn drop_clips_except(folder: &Path, keep: &[String]) -> Vec<String> {
                 .join(format!("{id}.json")),
         );
         let _ = std::fs::remove_dir_all(folder.join(crate::preview::DRAFTS_FOLDER).join(id));
+        let _ = std::fs::remove_dir_all(folder.join(crate::studio::copy::FOLDER).join(id));
         let _ = std::fs::remove_file(
             folder
                 .join(results::POSTERS_FOLDER)
@@ -435,6 +474,80 @@ mod tests {
     }
 
     #[test]
+    fn a_studio_look_is_put_on_every_clip_or_the_one_asked_for_and_refused_whole_when_it_cannot_be_made(
+    ) {
+        let (folder, file) = folder_with_clip("adjust-studio");
+        let other = folder.join(clips::CLIPS_FOLDER).join("2-other.json");
+        std::fs::copy(&file, &other).unwrap();
+        let home = scratch("adjust-studio-home");
+        let mut choice = StyleChoice::default();
+        // No music, so that nothing depends on the songs of the machine the test runs on.
+        choice.set("music", "none");
+        let studio = |choice: &StyleChoice, clip: Option<&str>| Restyle {
+            studio: Some(choice.clone()),
+            clip: clip.map(str::to_string),
+            ..Default::default()
+        };
+        let before = clips::load(&file).unwrap();
+        // One clip.
+        let layout = restyle(&folder, &home, &studio(&choice, Some("2-other")), "podcast").unwrap();
+        assert_eq!(
+            layout.as_deref(),
+            Some("band_on_black"),
+            "the layout is planned by the next run"
+        );
+        assert!(clips::load(&other).unwrap().recipe.is_some());
+        assert_eq!(
+            clips::load(&file).unwrap(),
+            before,
+            "the other clip is not touched"
+        );
+        // All of them, with another look: the first clip gets it, the second changes to it.
+        choice.set("look", "bw");
+        choice.set("frame", "wide");
+        let layout = restyle(&folder, &home, &studio(&choice, None), "podcast").unwrap();
+        assert_eq!(layout.as_deref(), Some("full_frame_on_dark"));
+        for path in [&file, &other] {
+            let clip = clips::load(path).unwrap();
+            assert_eq!(clip.recipe.as_ref().unwrap().name, "studio");
+            assert!(clip
+                .effects
+                .iter()
+                .any(|effect| effect.text("name") == Some("bw")));
+        }
+        // Refused: not built yet, not for the kind of video, a layout beside it, a clip that is not there. Nothing is written.
+        let written = (clips::load(&file).unwrap(), clips::load(&other).unwrap());
+        // Whichever option of the list is still to be built (the list moves as options are switched on; with none left, there is nothing to refuse).
+        let waiting = studio::catalog()
+            .groups()
+            .flat_map(|group| group.options.iter().map(move |option| (group, option)))
+            .find(|(_, option)| !option.is_ready() && option.applies.iter().any(|kind| kind == "podcast"));
+        if let Some((group, option)) = waiting {
+            let mut waiting = choice.clone();
+            waiting.set(&group.id, &option.id);
+            let problem = Problem::of(&restyle(&folder, &home, &studio(&waiting, None), "podcast").unwrap_err());
+            assert!(problem.message.starts_with("Not ready yet: "), "{}", problem.message);
+        }
+        assert!(restyle(&folder, &home, &studio(&choice, None), "gaming").is_err());
+        let with_layout = Restyle {
+            layout: Some("speaker_focus".into()),
+            ..studio(&choice, None)
+        };
+        assert!(restyle(&folder, &home, &with_layout, "podcast").is_err());
+        assert!(restyle(
+            &folder,
+            &home,
+            &studio(&choice, Some("3-nobody")),
+            "podcast"
+        )
+        .is_err());
+        assert_eq!(
+            written,
+            (clips::load(&file).unwrap(), clips::load(&other).unwrap())
+        );
+    }
+
+    #[test]
     fn clips_that_are_replaced_go_with_everything_made_for_them_but_never_the_exported_videos() {
         let (folder, old) = folder_with_clip("adjust-drop");
         let kept = folder.join(clips::CLIPS_FOLDER).join("2-kept.json");
@@ -544,6 +657,7 @@ mod tests {
                 layout: Some("band_on_black".into()),
                 ..Default::default()
             },
+            "podcast",
         );
         // The caption library may not be installed where the tests run; the checks that do not need it still hold.
         if let Ok(layout) = named {
@@ -562,7 +676,8 @@ mod tests {
                 &Restyle {
                     layout: Some(AUTO.into()),
                     ..Default::default()
-                }
+                },
+                "podcast"
             )
             .unwrap(),
             None
@@ -576,6 +691,7 @@ mod tests {
                     layout: Some("nope".into()),
                     ..Default::default()
                 },
+                "podcast",
             )
             .unwrap_err(),
         );
@@ -588,6 +704,7 @@ mod tests {
                     style: Some("nope".into()),
                     ..Default::default()
                 },
+                "podcast",
             )
             .unwrap_err(),
         );
@@ -610,6 +727,7 @@ mod tests {
                 swears: Some(SwearMode::StarBleep),
                 ..Default::default()
             },
+            "podcast",
         )
         .unwrap();
         assert_eq!(
@@ -625,6 +743,7 @@ mod tests {
                 swears: Some(SwearMode::Show),
                 ..Default::default()
             },
+            "podcast",
         )
         .unwrap();
         assert_eq!(clips::load(&file).unwrap().words, made().words);

@@ -128,6 +128,39 @@ describe("Home", () => {
     expect(find).toHaveBeenCalledWith(expect.objectContaining({ language: "hi" }));
   });
 
+  it("uses the person's own subtitle file instead of listening when one is chosen in More options, and can take it out again", async () => {
+    const user = userEvent.setup();
+    const { bridge, onOpen } = home();
+    const find = vi.spyOn(bridge, "findClips");
+    await user.type(screen.getByLabelText("Video link"), "https://youtu.be/abc");
+    await user.click(screen.getByRole("button", { name: "More options" }));
+    expect(screen.getByText("None: Clipkit listens to the video.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Choose a subtitle file" }));
+    expect(await screen.findByText("My video.srt")).toBeTruthy();
+    expect(screen.getByText(/used instead of listening to the video/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Take the subtitle file out" }));
+    expect(screen.getByText("None: Clipkit listens to the video.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Choose a subtitle file" }));
+    await screen.findByText("My video.srt");
+    await user.click(screen.getByRole("button", { name: "Find clips" }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalled());
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ subtitles: "/Users/you/Movies/My video.srt" }));
+  });
+
+  it("sends no subtitles unless a file is chosen, and nothing happens when the picker is closed", async () => {
+    const user = userEvent.setup();
+    const { bridge, onOpen } = home();
+    const find = vi.spyOn(bridge, "findClips");
+    vi.spyOn(bridge, "chooseSubtitles").mockResolvedValue(null);
+    await user.type(screen.getByLabelText("Video link"), "https://youtu.be/abc");
+    await user.click(screen.getByRole("button", { name: "More options" }));
+    await user.click(screen.getByRole("button", { name: "Choose a subtitle file" }));
+    expect(screen.getByText("None: Clipkit listens to the video.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Find clips" }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalled());
+    expect(find.mock.calls[0]![0]).not.toHaveProperty("subtitles");
+  });
+
   it("sends no language when it is left on Auto", async () => {
     const user = userEvent.setup();
     const { bridge, onOpen } = home();

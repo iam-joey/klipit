@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::{self, Layouts};
-use super::super::slot::{Area, Fit, Layout, Reason, View, Zones, CANVAS_HEIGHT, CANVAS_WIDTH};
+use super::super::slot::{canvas_height, face_fits, not_too_big, not_too_small, Area, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
 
 pub struct SpeakerFocus;
 
@@ -25,38 +25,31 @@ impl Layout for SpeakerFocus {
         let focus = view.focus.ok_or(Reason::NoFace)?;
         // The crop is as tall as the picture shown above the captions, and as wide as the frame: the tallest crop of that shape the
         // picture has, with an even width.
-        let shown_height = picture_height(&view.settings.zones);
+        let frame = picture_area(&view.settings.zones);
+        let (frame_width, shown_height) = (frame.width, frame.height);
         let height = view
             .height
-            .min(view.width * shown_height / CANVAS_WIDTH)
+            .min(view.width * shown_height / frame_width)
             .floor();
-        let mut width = ((height * CANVAS_WIDTH / shown_height) / 2.0).floor() * 2.0;
+        let mut width = ((height * frame_width / shown_height) / 2.0).floor() * 2.0;
         let mut height = height;
         if width < 2.0 {
             return Err(Reason::TooSmall);
         }
         // A small face (a wide shot of a group) is shown closer, or not close at all when even that leaves it tiny.
-        let landing = focus.height * CANVAS_WIDTH / width;
+        let landing = focus.height * frame_width / width;
         if landing < rules.min_face {
-            let closer = (CANVAS_WIDTH / (rules.min_face / focus.height).min(rules.max_close) / 2.0)
+            let closer = (frame_width / (rules.min_face / focus.height).min(rules.max_close) / 2.0)
                 .floor()
                 * 2.0;
             if closer < width {
                 width = closer;
-                height = (width * shown_height / CANVAS_WIDTH).floor();
+                height = (width * shown_height / frame_width).floor();
             }
-            let landing = focus.height * CANVAS_WIDTH / width;
-            if landing < rules.smallest_face {
-                return Err(Reason::FaceSmall { landing });
-            }
+            not_too_small(rules, focus.height * frame_width / width)?;
         }
-        let enlargement = CANVAS_WIDTH / width;
-        if enlargement > rules.max_enlargement {
-            return Err(Reason::TooBig {
-                needed: enlargement,
-                most: rules.max_enlargement,
-            });
-        }
+        let enlargement = frame_width / width;
+        not_too_big(rules, enlargement)?;
         let (cx, cy) = focus.centre();
         let crop = Area::new(
             (cx - width / 2.0).clamp(0.0, view.width - width).floor(),
@@ -66,10 +59,7 @@ impl Layout for SpeakerFocus {
             width,
             height,
         );
-        if crop.holds(&focus) < rules.face_fit {
-            return Err(Reason::FaceCut);
-        }
-        let frame = Area::new(0.0, 0.0, CANVAS_WIDTH, shown_height);
+        face_fits(rules, &crop, &focus)?;
         let mut clear = vec![focus.mapped(&crop, &frame)];
         // With room to zoom, the face is also shown larger, still where it was in the crop.
         let mut zoom = 1.0;
@@ -78,7 +68,8 @@ impl Layout for SpeakerFocus {
                 &crop,
                 &focus,
                 rules.jump_zoom.min(rules.max_enlargement / enlargement),
-                rules.face_fit,
+                // A picture that fills the frame shows the whole face when it is closer too.
+                if view.settings.zones.whole_frame { 1.0 } else { rules.face_fit },
                 (view.width, view.height),
             );
             if zoom > 1.0 {
@@ -105,31 +96,48 @@ impl Layout for SpeakerFocus {
             f64::from(zones.gap),
         );
         let (title_height, shown_height) = (f64::from(zones.title_height), picture_height(zones));
-        let title_y = (lowest_face(fits) + gap).min(shown_height - title_height);
+        let below = (lowest_face(fits) + gap).min(shown_height - title_height);
+        let title_y = title_above(fits, zones).unwrap_or(below);
+        // The captions' strip is under the picture; over a picture that fills the frame there is none, and it is the lowest part of the picture.
+        let captions_y = if zones.whole_frame { shown_height - f64::from(zones.bottom) - f64::from(zones.captions_height) } else { shown_height + gap };
         Some(Zones {
             title: Area::new(side, title_y, wide, title_height),
-            captions: Area::new(
-                side,
-                shown_height + gap,
-                wide,
-                f64::from(zones.captions_height),
-            ),
+            captions: Area::new(side, captions_y, wide, f64::from(zones.captions_height)),
         })
     }
 
     fn title_clear(&self, fit: &Fit, settings: &Layouts) -> bool {
-        let wanted = lowest_face(&[fit]) + f64::from(settings.zones.gap);
-        self.zones(&[fit], settings)
-            .is_some_and(|zones| zones.title.y >= wanted - 1e-9)
+        let gap = f64::from(settings.zones.gap);
+        self.zones(&[fit], settings).is_some_and(|zones| {
+            zones.title.y >= lowest_face(&[fit]) + gap - 1e-9 || highest_face(&[fit]).is_some_and(|highest| zones.title.bottom() + gap <= highest + 1e-9)
+        })
     }
 }
 
-/// How tall the picture is on the frame: all of it above the strip kept for the captions and the bottom margin.
+/// How tall the picture is on the frame: all of it above the strip kept for the captions and the bottom margin (all of the frame when there is no such strip).
 fn picture_height(zones: &settings::Zones) -> f64 {
-    CANVAS_HEIGHT
-        - f64::from(zones.bottom)
-        - f64::from(zones.captions_height)
-        - f64::from(zones.gap)
+    canvas_height(zones) - if zones.whole_frame { 0.0 } else { f64::from(zones.bottom) + f64::from(zones.captions_height) + f64::from(zones.gap) }
+}
+
+/// Where the headline goes on a picture that fills the frame: above the head when there is room (it is then not over the chest, where the captions' light and the
+/// picture's bright shirt make it hard to read). `None` for the usual picture, or when there is no room above the head or no face: the headline goes below it then.
+fn title_above(fits: &[&Fit], zones: &settings::Zones) -> Option<f64> {
+    let highest = highest_face(fits).filter(|_| zones.whole_frame)?;
+    let (title_height, gap) = (f64::from(zones.title_height), f64::from(zones.gap));
+    let y = (highest - gap - title_height).max(f64::from(zones.top));
+    (y + title_height + gap <= highest).then_some(y)
+}
+
+/// Where the picture is on the frame: the whole width and the height above the captions, or, with a card's padding, that much less on the
+/// sides and at the top.
+pub fn picture_area(zones: &settings::Zones) -> Area {
+    let inset = f64::from(zones.inset);
+    Area::new(inset, inset, CANVAS_WIDTH - 2.0 * inset, picture_height(zones) - inset)
+}
+
+/// The highest edge of any face the fits show, on the frame; `None` when they show none.
+fn highest_face(fits: &[&Fit]) -> Option<f64> {
+    fits.iter().flat_map(|fit| fit.clear.iter()).map(|area| area.y).min_by(f64::total_cmp)
 }
 
 /// The lowest edge of any face the fits show, on the frame.
@@ -182,6 +190,7 @@ mod tests {
             height,
             focus,
             partner: None,
+            third: None,
             camera: None,
             allow_zoom: true,
             settings,
@@ -242,6 +251,29 @@ mod tests {
                 .unwrap_err(),
             Reason::NoFace
         );
+    }
+
+    #[test]
+    fn with_no_captions_under_it_the_picture_fills_the_whole_frame_and_the_title_goes_above_the_head() {
+        let mut settings = settings();
+        settings.zones.whole_frame = true;
+        let face = Area::new(1200.0, 300.0, 250.0, 330.0);
+        let fit = SpeakerFocus.fit(&view(&settings, 1920.0, 1080.0, Some(face))).unwrap();
+        // The tallest crop of the picture in the shape of the frame, shown over all of it; the face is whole inside it.
+        assert_eq!(fit.placement["picture"], Area::new(0.0, 0.0, 1080.0, 1920.0));
+        let crop = fit.crops["picture"];
+        assert_eq!((crop.height, crop.width), (1080.0, 606.0));
+        assert!(crop.x <= face.x && face.right() <= crop.right() && crop.y <= face.y && face.bottom() <= crop.bottom());
+        let zones = SpeakerFocus.zones(&[&fit], &settings).unwrap();
+        let highest = fit.clear.iter().map(|area| area.y).fold(f64::MAX, f64::min);
+        assert!(zones.title.bottom() + 24.0 <= highest + 1e-9 && zones.title.y >= 60.0, "{:?} over a head at {highest}", zones.title);
+        assert!(SpeakerFocus.title_clear(&fit, &settings));
+        // The captions' room is the bottom of the picture, inside the frame.
+        assert!(zones.captions.bottom() <= 1920.0 - 140.0);
+        // With no room above the head, the title is under the face as it always was.
+        let high = SpeakerFocus.fit(&view(&settings, 1920.0, 1080.0, Some(Area::new(1200.0, 20.0, 250.0, 330.0)))).unwrap();
+        let low_zones = SpeakerFocus.zones(&[&high], &settings).unwrap();
+        assert!(low_zones.title.y >= high.clear.iter().map(Area::bottom).fold(0.0, f64::max));
     }
 
     #[test]

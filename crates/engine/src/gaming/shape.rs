@@ -642,6 +642,7 @@ pub(crate) mod tests {
             joke: None,
             keywords: Vec::new(),
             risky: false,
+            chapter: None,
             opening_note: None,
         }
     }

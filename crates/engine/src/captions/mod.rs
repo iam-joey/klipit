@@ -6,6 +6,7 @@
 //! clip it leaves a folder in the video's `captions` folder with a transparent picture for each time the
 //! text on screen changes and `list.json`, which says when each is on screen.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -14,7 +15,8 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::clips::{self, Censor, ClipFile, Fix};
+use crate::clips::{self, Censor, ClipFile, Ending, Fix, Recipe};
+use crate::export::size::Size;
 use crate::intake::{fnv1a, VideoInfo};
 use crate::paths;
 use crate::problem::{Code, Problem};
@@ -38,6 +40,59 @@ const DRAWN_FROM_FILE: &str = ".drawn-from";
 /// Drawing a long clip takes seconds; this is only for a program that hangs.
 const LIMIT: Duration = Duration::from_secs(600);
 
+/// Which pictures are drawn: the folder they go in and how big they are against the usual 1080 x 1920.
+#[derive(Clone)]
+struct Look {
+    folder: Cow<'static, str>,
+    scale: f64,
+}
+
+const USUAL: Look = Look { folder: Cow::Borrowed(CAPTIONS_FOLDER), scale: 1.0 };
+const DRAFT: Look = Look { folder: Cow::Borrowed(DRAFT_FOLDER), scale: DRAFT_SCALE };
+
+impl Look {
+    /// The pictures of an export at a big size: as wide as its frame, in a folder named for the width.
+    fn of_size(size: Size) -> Self {
+        Self { folder: Cow::Owned(big_folder(size)), scale: size.scale() }
+    }
+}
+
+/// The folder (in a video's work folder) that holds the pictures drawn for an export at a big size: `captions-2160`. They are drawn at the frame's own size,
+/// not enlarged from the usual ones, one clip at a time, and taken away by [`BigPictures`] when the export of the clip is over.
+pub fn big_folder(size: Size) -> String {
+    format!("captions-{}", size.width())
+}
+
+/// Takes away what an export that was cut off (the app closed in the middle of it) left of the big pictures of the video in `video_folder`.
+pub fn sweep_big(video_folder: &Path) {
+    for size in crate::export::size::ALL.into_iter().filter(|size| size.is_big()) {
+        let _ = std::fs::remove_dir_all(video_folder.join(big_folder(size)));
+    }
+}
+
+/// The pictures drawn for one export at a big size. They are taken away when this is dropped, whether the export finished, failed or was stopped, with the
+/// file they were drawn from: nothing of them is left in the video's folder.
+pub struct BigPictures {
+    folder: PathBuf,
+}
+
+impl BigPictures {
+    pub fn new(video_folder: &Path, size: Size) -> Self {
+        Self { folder: video_folder.join(big_folder(size)) }
+    }
+
+    /// The folder of the pictures of the clip `id`, once drawn.
+    pub fn of(&self, id: &str) -> PathBuf {
+        self.folder.join(id)
+    }
+}
+
+impl Drop for BigPictures {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
 pub struct Options<'a> {
     /// The kind of video: "podcast" or "gaming".
     pub content_type: &'a str,
@@ -54,7 +109,7 @@ pub fn fps_of(info: &VideoInfo) -> u32 {
 
 /// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
 /// are planned after it and change the clip file, which must not make the captions be drawn again.
-fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: bool) -> String {
+fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Look) -> String {
     let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
     // Emphasis and stickers are drawn with the captions; a clip without them is drawn from what it always was.
     let drawn = clip.caption_effects();
@@ -63,12 +118,30 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: boo
     }
     // A style preset changes how they are drawn (words, place, title bar, the text of an end card); a clip without one is drawn from what it always was.
     if let Some(recipe) = &clip.recipe {
-        let card = recipe.ending.card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
-        whole["recipe"] = json!({"captions": recipe.captions, "title": recipe.title, "card": card});
+        // Every field of the recipe and of its ending is named here, with no `..`, so that a field added later does not compile until someone has said whether it
+        // changes the pictures: one left out by mistake would show a stale picture. The ones named `_` are the video's (how it is framed, opened, faded, scored) and
+        // not drawn here; the frame and the shape reach the pictures through the clip's layout settings, which are above.
+        let Recipe { name: _, captions, title, opening: _, ending, frame: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, edit: _, edit_ending: _ } = recipe;
+        let Ending { fade_out: _, card, follow, logo, audio_fade: _ } = ending;
+        let card_text = card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
+        whole["recipe"] = json!({"captions": captions, "title": title, "card": card_text});
+        // The follow badge and the logo are drawn with the captions too; only a clip that has them says so, so that others are not drawn again.
+        if follow.is_some() || logo.is_some() {
+            whole["moves"] = json!({"follow": follow, "logo": logo.as_ref().map(|logo| crate::export::batch::file_stamp(Path::new(&logo.image)))});
+        }
+        // A card or sticker is drawn with the captions too (its words, its colours); a clip without one is drawn from what it always was.
+        if let Some(template) = template {
+            whole["recipe"]["template"] = json!(template);
+        }
+        // So is a light leak over the cuts, and it goes where the picture jumps (the parts above, and the close-ups); a clip with hard cuts is drawn from what it always was.
+        if let Some(cuts) = cuts {
+            whole["recipe"]["cuts"] = json!(cuts);
+            whole["zooms"] = json!(clip.zooms);
+        }
     }
-    // Pictures drawn small are not the usual ones, so each has its own print.
-    if draft {
-        whole["scale"] = json!(DRAFT_SCALE);
+    // Pictures drawn at another size are not the usual ones, so each has its own print.
+    if look.scale != USUAL.scale {
+        whole["scale"] = json!(look.scale);
     }
     format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
 }
@@ -76,26 +149,19 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: boo
 /// Whether the clip's caption pictures are there and were drawn from the clip as it is now (in `style`, at `fps`). Every drawing
 /// leaves its fingerprint, so a clip that changed since, in any way and by whatever made the change, is found out here.
 pub fn current(folder: &Path, clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> bool {
-    is_current(folder, CAPTIONS_FOLDER, clip, style, fps, false)
+    is_current(folder, &USUAL, clip, style, fps)
 }
 
 /// The same for the draft's pictures (see [`run_draft`]).
 pub fn draft_current(folder: &Path, clip: &ClipFile, fps: Option<u32>) -> bool {
-    is_current(folder, DRAFT_FOLDER, clip, None, fps, true)
+    is_current(folder, &DRAFT, clip, None, fps)
 }
 
-fn is_current(
-    folder: &Path,
-    kind: &str,
-    clip: &ClipFile,
-    style: Option<&str>,
-    fps: Option<u32>,
-    draft: bool,
-) -> bool {
-    let at = folder.join(kind).join(&clip.id);
+fn is_current(folder: &Path, look: &Look, clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> bool {
+    let at = folder.join(&*look.folder).join(&clip.id);
     at.join("list.json").is_file()
         && std::fs::read_to_string(at.join(DRAWN_FROM_FILE))
-            .is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps, draft))
+            .is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps, look))
 }
 
 /// What was drawn for one clip.
@@ -121,7 +187,7 @@ pub fn run(
     options: &Options,
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
-    draw(home, folder, files, options, false, on_done)
+    draw(home, folder, files, options, USUAL, on_done)
 }
 
 /// The same, drawn small (540 x 960) into the draft folder for the quick look while editing: several times faster, since the
@@ -132,7 +198,13 @@ pub fn run_draft(
     files: &[PathBuf],
     options: &Options,
 ) -> Result<Vec<Done>> {
-    draw(home, folder, files, options, true, &mut |_| {})
+    draw(home, folder, files, options, DRAFT, &mut |_| {})
+}
+
+/// The same, drawn as wide as the frame of an export at `size` (2160 x 3840 for 4K) into its big folder: the text is drawn at that size, so it is as sharp as
+/// the frame allows. The folder of a clip is [`BigPictures::of`]; make a [`BigPictures`] first, which takes them away.
+pub fn run_big(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, size: Size) -> Result<Vec<Done>> {
+    draw(home, folder, files, options, Look::of_size(size), &mut |_| {})
 }
 
 fn draw(
@@ -140,14 +212,17 @@ fn draw(
     folder: &Path,
     files: &[PathBuf],
     options: &Options,
-    draft: bool,
+    look: Look,
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
-    let kind = if draft { DRAFT_FOLDER } else { CAPTIONS_FOLDER };
+    let kind = &*look.folder;
     let mut inputs = Vec::new();
     let mut prints = Vec::new();
+    // The logos the clips have as watermarks: the program that draws reads those pictures, and nothing else of the person's.
+    let mut logos: Vec<PathBuf> = Vec::new();
     for file in files {
         let mut clip = clips::load(file)?;
+        logos.extend(clip.recipe.iter().flat_map(|recipe| recipe.ending.logo.iter()).map(|logo| PathBuf::from(&logo.image)));
         if let Some(layout) = unplanned(&clip) {
             return Err(Problem::new(Code::NoLayouts, format!("The clip {} has no room planned for its captions: its layout \"{layout}\" has no safe zones.", clip.id)).fix("Plan the layouts first.").about(clip.id).into());
         }
@@ -155,7 +230,7 @@ fn draw(
         inputs.push(write_view(home, folder, kind, file, &clip)?);
         prints.push((
             clip.id.clone(),
-            drawn_from(&clip, options.style, options.fps, draft),
+            drawn_from(&clip, options.style, options.fps, &look),
         ));
     }
     let missing = || {
@@ -180,7 +255,8 @@ fn draw(
     // The program that draws text someone else wrote (a hook title, a transcript's words) may read its own files, the clip files
     // it is given and the person's own styles, and write only the pictures: it cannot start a program or touch anything else.
     if tools::bundled("node").as_deref() == Some(node.as_path()) {
-        command.args(sandbox(&[&dir, &out, &own_styles], &out));
+        let readable: Vec<&Path> = [dir.as_path(), out.as_path(), own_styles.as_path()].into_iter().chain(logos.iter().map(PathBuf::as_path)).collect();
+        command.args(sandbox(&readable, &out));
     }
     command.arg(script).arg("--out").arg(&out);
     if let Some(style) = options.style {
@@ -189,8 +265,8 @@ fn draw(
     if let Some(fps) = options.fps {
         command.args(["--fps", &fps.to_string()]);
     }
-    if draft {
-        command.args(["--scale", &DRAFT_SCALE.to_string()]);
+    if look.scale != USUAL.scale {
+        command.args(["--scale", &look.scale.to_string()]);
     }
     if own_styles.is_dir() {
         command.arg("--styles").arg(own_styles);
@@ -233,6 +309,7 @@ pub fn draw_cover(
     picture: &Path,
     hook: &str,
     accent: Option<&str>,
+    shape: crate::clips::Shape,
     out: &Path,
 ) -> Result<()> {
     let missing = || {
@@ -260,6 +337,7 @@ pub fn draw_cover(
     if let Some(accent) = accent {
         command.arg(format!("--accent={}", crate::speech::roman::transliterate_text(accent)));
     }
+    command.arg(format!("--size={}", shape.label()));
     command.arg(format!("--out={}", out.display()));
     let output = process::run(&mut command, None, LIMIT)?;
     if output.success {
@@ -601,18 +679,64 @@ pub(crate) mod tests {
         assert_eq!(failure(&odd).code, Code::Unexpected);
     }
 
+    /// The fingerprints of clips that use none of the options added since are what they were before them, so that updating the app does not draw the
+    /// captions of every clip again. (Numbers made with the code before the light leak.)
+    #[test]
+    fn a_clip_that_uses_no_new_option_has_the_fingerprint_it_always_had() {
+        let plain = made();
+        assert_eq!(drawn_from(&plain, None, Some(25), &USUAL), "004fe772828b1c8d");
+        let mut styled = made();
+        styled.recipe = Some(
+            serde_json::from_value(json!({
+                "name": "studio", "captions": {"anim": "popline", "place": "middle"}, "title": {"mode": "bar"},
+                "opening": {"kind": "vertical_open", "seconds": 1.7}, "frame": "solo", "size": "1:1", "pad": "rounded", "emph": "zoom",
+                "ending": {"fade_out": 0.5, "card": {"seconds": 1.85, "text": "@sam"}, "follow": {}}
+            }))
+            .unwrap(),
+        );
+        assert_eq!(drawn_from(&styled, None, Some(25), &USUAL), "e320ca91b943bb7c");
+        assert_eq!(drawn_from(&styled, Some("glow"), Some(30), &DRAFT), "ddbacf79a986da09");
+        // Pictures for a 4K export are drawn from the same clip but at twice the size: they are never taken for the usual ones.
+        assert_ne!(drawn_from(&styled, None, Some(25), &Look::of_size(Size::P2160)), drawn_from(&styled, None, Some(25), &USUAL));
+        assert_ne!(drawn_from(&styled, None, Some(25), &Look::of_size(Size::P2160)), drawn_from(&styled, None, Some(25), &DRAFT));
+    }
+
     #[test]
     fn captions_are_drawn_again_only_when_what_they_are_drawn_from_changes() {
         let mut clip = made();
-        let before = drawn_from(&clip, None, Some(25), false);
+        let before = drawn_from(&clip, None, Some(25), &USUAL);
         // Sounds are planned after the captions and rewrite the clip file; the captions do not care.
         clip.sounds.on = true;
         clip.scorecard = None;
-        assert_eq!(drawn_from(&clip, None, Some(25), false), before);
-        assert_ne!(drawn_from(&clip, Some("glow"), Some(25), false), before);
-        assert_ne!(drawn_from(&clip, None, Some(30), false), before);
+        assert_eq!(drawn_from(&clip, None, Some(25), &USUAL), before);
+        assert_ne!(drawn_from(&clip, Some("glow"), Some(25), &USUAL), before);
+        assert_ne!(drawn_from(&clip, None, Some(30), &USUAL), before);
         clip.hook.lines = vec!["Another title".into()];
-        assert_ne!(drawn_from(&clip, None, Some(25), false), before);
+        assert_ne!(drawn_from(&clip, None, Some(25), &USUAL), before);
+        // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
+        let mut carded = made();
+        let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
+        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), edit: None, edit_ending: None });
+        let light = drawn_from(&carded, None, Some(25), &USUAL);
+        assert_ne!(light, before);
+        carded.recipe.as_mut().unwrap().template = Some(post(true));
+        assert_ne!(drawn_from(&carded, None, Some(25), &USUAL), light);
+        // A light leak is drawn with the captions: asking for one draws them again, and taking it off is back to what it was.
+        let mut leaky = carded.clone();
+        let hard = drawn_from(&leaky, None, Some(25), &USUAL);
+        leaky.recipe.as_mut().unwrap().cuts = Some(clips::Cuts::Leak);
+        assert_ne!(drawn_from(&leaky, None, Some(25), &USUAL), hard);
+        // The flares go where the picture jumps, close-ups included: moving one moves them, and only for a clip that has them.
+        let flared = drawn_from(&leaky, None, Some(25), &USUAL);
+        leaky.zooms.push(clips::Zoom { at: 12.0, zoom: 1.12 });
+        assert_ne!(drawn_from(&leaky, None, Some(25), &USUAL), flared);
+        leaky.zooms.clear();
+        assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), flared);
+        leaky.recipe.as_mut().unwrap().cuts = None;
+        leaky.zooms.push(clips::Zoom { at: 12.0, zoom: 1.12 });
+        assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), hard, "a close-up is the video's, not the captions', when there is no flare");
+        leaky.zooms.clear();
+        assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), hard);
         // Emphasis and stickers are drawn with the captions, and only those: taking them off is a change too, back to what it was.
         let mut effects = made();
         effects
@@ -621,21 +745,21 @@ pub(crate) mod tests {
                     .with("emoji", json!("fire")),
             )
             .unwrap();
-        let stickered = drawn_from(&effects, None, Some(25), false);
+        let stickered = drawn_from(&effects, None, Some(25), &USUAL);
         assert_ne!(stickered, before);
         effects
             .add_effect(clips::Effect::new(clips::EffectKind::Zoom, 11.0, 12.0))
             .unwrap();
-        assert_eq!(drawn_from(&effects, None, Some(25), false), stickered);
+        assert_eq!(drawn_from(&effects, None, Some(25), &USUAL), stickered);
         effects.replace_effects(Vec::new()).unwrap();
-        assert_eq!(drawn_from(&effects, None, Some(25), false), before);
+        assert_eq!(drawn_from(&effects, None, Some(25), &USUAL), before);
         // Starring the swears changes the pictures; the sound choices among the star modes do not.
         let mut starred = made();
         starred.captions.swears = SwearMode::Star;
-        assert_ne!(drawn_from(&starred, None, Some(25), false), before);
+        assert_ne!(drawn_from(&starred, None, Some(25), &USUAL), before);
         starred.captions.swears = SwearMode::StarBleep;
         assert_eq!(
-            drawn_from(&starred, None, Some(25), false),
+            drawn_from(&starred, None, Some(25), &USUAL),
             drawn_from(
                 &{
                     let mut mute = made();
@@ -644,8 +768,34 @@ pub(crate) mod tests {
                 },
                 None,
                 Some(25),
-                false
+                &USUAL
             )
         );
     }
+
+    #[test]
+    fn the_big_pictures_of_a_clip_are_taken_away_with_their_file_when_the_guard_is_dropped() {
+        let folder = scratch("big-guard");
+        let big = folder.join(big_folder(Size::P2160));
+        assert_eq!(big_folder(Size::P2160), "captions-2160");
+        {
+            let pictures = BigPictures::new(&folder, Size::P2160);
+            let clip = pictures.of("c1");
+            assert_eq!(clip, big.join("c1"));
+            std::fs::create_dir_all(&clip).unwrap();
+            std::fs::write(clip.join("0000.png"), "x").unwrap();
+            // The file the pictures are drawn from is kept in the same folder, and goes with them.
+            std::fs::create_dir_all(big.join(DRAWN_FROM_FOLDER)).unwrap();
+            std::fs::write(big.join(DRAWN_FROM_FOLDER).join("c1.json"), "{}").unwrap();
+        }
+        assert!(!big.exists());
+        // Nothing drawn is not a problem, and a guard does not touch the usual pictures.
+        std::fs::create_dir_all(folder.join(CAPTIONS_FOLDER).join("c1")).unwrap();
+        drop(BigPictures::new(&folder, Size::P2160));
+        assert!(folder.join(CAPTIONS_FOLDER).join("c1").is_dir());
+        std::fs::create_dir_all(big.join("old")).unwrap();
+        sweep_big(&folder);
+        assert!(!big.exists() && folder.join(CAPTIONS_FOLDER).is_dir());
+    }
+
 }

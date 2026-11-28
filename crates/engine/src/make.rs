@@ -29,6 +29,7 @@ use crate::gaming;
 use crate::recipes::{self, EditStyle};
 use crate::sounds;
 use crate::speech::{self, sources};
+use crate::studio::{self, StyleChoice};
 
 /// The phases, in the order they run.
 pub const PHASES: [&str; 9] = [
@@ -48,6 +49,8 @@ pub struct Options<'a> {
     /// Which speech model or service to transcribe with; the default one when not given.
     pub speech_model: Option<&'a str>,
     pub language: Option<&'a str>,
+    /// A subtitle file (.srt or .vtt) of the person's own, read as the words of the video instead of listening to it: no speech model is asked.
+    pub subtitles: Option<&'a Path>,
     /// What to pick; anything given here picks (or finds the same picks saved).
     pub pick: picks::Options,
     /// "podcast" or "gaming"; the one the picks were made for when not given.
@@ -59,6 +62,9 @@ pub struct Options<'a> {
     /// The edit style (a style preset) each new clip gets: one for all, or by its length. Left out when `layout` or `style` is
     /// given, since the person has then chosen how the clips look.
     pub edit_style: EditStyle,
+    /// A look from Style Studio for each new clip (a clip that has a style or was edited is left as it is). Its layout is `layout`, which the
+    /// caller gives, so that the clips are planned with it.
+    pub studio: Option<&'a StyleChoice>,
     /// Write `style` into the clip files, so that it is theirs from now on, instead of only drawing in it this once.
     pub keep_style: bool,
     /// Turn the sounds on or off for the export. `None` leaves them as they were set (off to begin with).
@@ -91,6 +97,10 @@ pub struct Options<'a> {
     /// The picks saved for the video are taken as they are, without asking for new ones; the flag says whether they were made
     /// just now (by an earlier run of the same job), so that the clips are made afresh for them.
     pub picked: Option<bool>,
+    /// The key of a video whose clips are made again with another look: everything is taken from what is saved for it. Nothing is fetched, transcribed or
+    /// picked again, no model is asked (not for the Instagram captions either: the clips keep the ones they have), and a saved transcript or saved picks that
+    /// are not there, or are of an older kind, are a plain problem rather than a reason to start over.
+    pub saved_only: Option<&'a str>,
 }
 
 /// What is happening, for a screen to show.
@@ -268,6 +278,13 @@ fn log_event(event: &Event, phase_began: &mut Instant) {
     }
 }
 
+/// The plain problem for a video whose saved results (`what`) are not there, when its look is being changed: they are not made again then.
+fn saved_missing(what: &str) -> anyhow::Error {
+    Problem::new(Code::NoPicks, format!("Clipkit does not have {what} saved any more, so the look of these clips cannot be changed."))
+        .fix("Find the clips of this video again.")
+        .into()
+}
+
 fn run_phases(
     input: &str,
     options: &Options,
@@ -275,22 +292,31 @@ fn run_phases(
     on_event: &mut dyn FnMut(Event),
 ) -> Result<Made> {
     let home = paths::home();
+    // A look changed on clips already made uses only what is saved: whatever starts from here (and is handed this) cannot ask a model.
+    let _offline = options.saved_only.map(|_| crate::model::offline());
 
     // 1. fetch
     on_event(Event::Starting { number: 1 });
     let mut last_note = String::new();
-    let (folder, manifest) = intake::fetch(input, &mut |progress| {
-        if let Some(fraction) = progress.fraction() {
-            on_event(Event::Progress {
-                number: 1,
-                fraction,
-            });
+    let (folder, manifest) = match options.saved_only {
+        Some(key) => {
+            let folder = crate::results::folder_of(key);
+            let manifest = intake::open(&folder).map_err(|_| saved_missing("the video"))?;
+            (folder, manifest)
         }
-        if let Some(note) = progress.parts_note().filter(|note| *note != last_note) {
-            last_note.clone_from(&note);
-            on_event(Event::Working(note));
-        }
-    })?;
+        None => intake::fetch(input, &mut |progress| {
+            if let Some(fraction) = progress.fraction() {
+                on_event(Event::Progress {
+                    number: 1,
+                    fraction,
+                });
+            }
+            if let Some(note) = progress.parts_note().filter(|note| *note != last_note) {
+                last_note.clone_from(&note);
+                on_event(Event::Working(note));
+            }
+        })?,
+    };
     tracing::info!(
         video = manifest.info.key,
         kind = ?manifest.info.kind,
@@ -320,7 +346,7 @@ fn run_phases(
 
     // A gaming stream's moments are looked for in its sound and its chat as well as in its words (see `gaming`): measured now, so that the
     // picks have them. Not being able to is no reason to stop; the picks are then made from the words alone.
-    if options.content_type == Some("gaming") {
+    if options.saved_only.is_none() && options.content_type == Some("gaming") {
         on_event(Event::Working("Listening for the shouts, laughs and chat bursts of the stream".into()));
         let has_chat = gaming::saved(&folder).is_some_and(|saved| saved.chat.is_some());
         let chat = if manifest.info.kind == intake::Kind::Link && !has_chat { gaming::chat_for(&manifest.info.origin, &folder).unwrap_or(None) } else { None };
@@ -329,184 +355,209 @@ fn run_phases(
         }
     }
 
-    // 2. transcript
-    on_event(Event::Starting { number: 2 });
-    let mut saved = speech::saved(&folder)
-        .ok()
-        .filter(|_| options.speech_model.is_none() && options.language.is_none());
-    // A transcript of Hindi made before it was written in Roman letters is written so now.
-    if let Some(transcript) = saved.as_mut() {
-        speech::roman::ensure(&folder, transcript)?;
-    }
-    let reused = saved.is_some();
-    let transcript = match saved {
-        Some(transcript) => transcript,
-        None => {
-            let id = match options.speech_model {
-                Some(id) => id,
-                None => sources::default_source()?,
-            };
-            let model = speech::open(id)?;
-            on_event(Event::Transcribing {
-                cloud: speech::services::find(id).is_some(),
-            });
-            let mut shown = None;
-            speech::transcribe(&folder, model.as_ref(), options.language, &mut |done| {
-                on_event(Event::Progress {
-                    number: 2,
-                    fraction: done,
-                });
-                let percent = (done * 100.0) as u32 / 10 * 10;
-                if shown != Some(percent) {
-                    shown = Some(percent);
-                    on_event(Event::Working(format!(
-                        "Writing down what is said: {percent}%"
-                    )));
+    // 2 to 5. transcript, moments, pick, clips. A video whose look is being changed has all of this saved already, in its clip files (the words, the title, the
+    // Instagram caption, the layout scan): nothing of it is read again, let alone made again, and no model is asked.
+    let (content_type, reused): (String, bool) = if options.saved_only.is_some() {
+        for number in 2..=4 {
+            on_event(Event::Starting { number });
+            on_event(Event::Finished { number, reused: true, note: "saved".into() });
+        }
+        on_event(Event::Starting { number: 5 });
+        if clip_files(&folder).map_or(true, |files| files.is_empty()) {
+            return Err(saved_missing("the clips"));
+        }
+        (options.content_type.unwrap_or("podcast").to_string(), true)
+    } else {
+        // 2. transcript
+        on_event(Event::Starting { number: 2 });
+        // The person's own subtitles, when given, are the words of the video: nothing is listened to, and nothing saved before stands in their way. Without
+        // them, a transcript saved from subtitles earlier is not the video's words any more: the video is listened to.
+        let (transcript, reused, warning) = match options.subtitles {
+            Some(file) => {
+                let (transcript, warning) = speech::use_subtitles(&folder, file, options.language, &manifest.info)?;
+                (transcript, false, warning)
+            }
+            None => {
+                let mut saved = speech::saved(&folder)
+                    .ok()
+                    .filter(|saved| options.speech_model.is_none() && options.language.is_none() && !saved.from_subtitles());
+                // A transcript of Hindi made before it was written in Roman letters is written so now.
+                if let Some(transcript) = saved.as_mut() {
+                    speech::roman::ensure(&folder, transcript)?;
                 }
-            })?
-            .1
-        }
-    };
-    on_event(Event::Transcript(&transcript));
-    on_event(Event::Finished {
-        number: 2,
-        reused,
-        note: format!(
-            "{} words, language {}, by {}",
-            transcript.words.len(),
-            transcript.language,
-            transcript.model
-        ),
-    });
-    cancel.check()?;
-    if options.stop_after == Some(2) {
-        return Ok(Made {
-            folder,
-            exported: Vec::new(),
+                match saved {
+                    Some(transcript) => (transcript, true, None),
+                    None => {
+                        let id = match options.speech_model {
+                            Some(id) => id,
+                            None => sources::default_source()?,
+                        };
+                        let model = speech::open(id)?;
+                        on_event(Event::Transcribing {
+                            cloud: speech::services::find(id).is_some(),
+                        });
+                        let mut shown = None;
+                        let (_, transcript) = speech::transcribe(&folder, model.as_ref(), options.language, &mut |done| {
+                            on_event(Event::Progress {
+                                number: 2,
+                                fraction: done,
+                            });
+                            let percent = (done * 100.0) as u32 / 10 * 10;
+                            if shown != Some(percent) {
+                                shown = Some(percent);
+                                on_event(Event::Working(format!(
+                                    "Writing down what is said: {percent}%"
+                                )));
+                            }
+                        })?;
+                        (transcript, false, None)
+                    }
+                }
+            }
+        };
+        on_event(Event::Transcript(&transcript));
+        on_event(Event::Finished {
+            number: 2,
+            reused,
+            note: format!(
+                "{} words, language {}, {}{}",
+                transcript.words.len(),
+                transcript.language,
+                transcript.written(),
+                warning.map_or_else(String::new, |warning| format!(". {warning}"))
+            ),
         });
-    }
-
-    // 3 and 4. moments and pick. Picking finds the moments itself, once it knows the kind of video.
-    on_event(Event::Starting { number: 3 });
-    let asked = options.pick.instruction.is_some()
-        || !options.pick.categories.is_empty()
-        || options.pick.length.is_some()
-        || !options.pick.lengths.is_empty()
-        || options.pick.count.is_some()
-        || options.pick.all
-        || options.pick.from.is_some()
-        || options.pick.to.is_some();
-    let mut pick_options = options.pick.clone();
-    if pick_options.content_type.is_none() {
-        pick_options.content_type = options.content_type.map(str::to_string);
-    }
-    let (found, picked_now) = match picks::saved(&folder, &transcript) {
-        Ok(found)
-            if options.picked.is_some()
-                || (!asked
-                    && found.lengths_known()
-                    && options
-                        .content_type
-                        .is_none_or(|kind| kind == found.content_type())) =>
-        {
-            on_event(Event::Finished {
-                number: 3,
-                reused: true,
-                note: "found with the picks".into(),
+        cancel.check()?;
+        if options.stop_after == Some(2) {
+            return Ok(Made {
+                folder,
+                exported: Vec::new(),
             });
-            on_event(Event::Starting { number: 4 });
-            on_event(Event::Finished {
-                number: 4,
-                reused: true,
-                note: format!(
-                    "{} clips picked, {} video",
-                    found.best().len(),
-                    found.content_type()
-                ),
-            });
-            (found, options.picked.unwrap_or(false))
         }
-        // Picks that were just made and cannot be found are a failure, not a reason to pick again without the person's choices.
-        Err(error) if options.picked.is_some() => return Err(error),
-        _ => {
-            let provider = model::default_provider()?;
-            on_event(Event::Starting { number: 4 });
-            let done = picks::pick_reporting(
+
+        // 3 and 4. moments and pick. Picking finds the moments itself, once it knows the kind of video.
+        on_event(Event::Starting { number: 3 });
+        let asked = options.pick.instruction.is_some()
+            || !options.pick.categories.is_empty()
+            || options.pick.length.is_some()
+            || !options.pick.lengths.is_empty()
+            || options.pick.count.is_some()
+            || options.pick.all
+            || options.pick.from.is_some()
+            || options.pick.to.is_some();
+        let mut pick_options = options.pick.clone();
+        if pick_options.content_type.is_none() {
+            pick_options.content_type = options.content_type.map(str::to_string);
+        }
+        let (found, picked_now) = match picks::saved(&folder, &transcript) {
+            Ok(found)
+                if options.picked.is_some()
+                    || (!asked
+                        && found.lengths_known()
+                        && options
+                            .content_type
+                            .is_none_or(|kind| kind == found.content_type())) =>
+            {
+                on_event(Event::Finished {
+                    number: 3,
+                    reused: true,
+                    note: "found with the picks".into(),
+                });
+                on_event(Event::Starting { number: 4 });
+                on_event(Event::Finished {
+                    number: 4,
+                    reused: true,
+                    note: format!(
+                        "{} clips picked, {} video",
+                        found.best().len(),
+                        found.content_type()
+                    ),
+                });
+                (found, options.picked.unwrap_or(false))
+            }
+            // Picks that were just made and cannot be found are a failure, not a reason to pick again without the person's choices.
+            Err(error) if options.picked.is_some() => return Err(error),
+            _ => {
+                let provider = model::default_provider()?;
+                on_event(Event::Starting { number: 4 });
+                let done = picks::pick_reporting(
+                    &folder,
+                    &manifest.info,
+                    &transcript,
+                    provider.as_ref(),
+                    &pick_options,
+                    &mut |read, of| {
+                        // Reading the parts is most of picking; the model then ranks the clips of all of them together, which
+                        // takes a while of its own, so the bar does not say "all done" before that is.
+                        on_event(Event::Progress {
+                            number: 4,
+                            fraction: READ_SHARE * read as f64 / of.max(1) as f64,
+                        });
+                        on_event(Event::Working(if read < of {
+                            format!(
+                                "Reading the video to find the best moments: part {} of {of}",
+                                read + 1
+                            )
+                        } else {
+                            "Choosing the best clips from the moments found".into()
+                        }));
+                    },
+                )?;
+                on_event(Event::Finished {
+                    number: 3,
+                    reused: false,
+                    note: "found while picking".into(),
+                });
+                on_event(Event::Finished {
+                    number: 4,
+                    reused: done.calls == 0,
+                    note: format!(
+                        "{} clips picked, {} video, {} model calls",
+                        done.picks.best().len(),
+                        done.picks.content_type(),
+                        done.calls
+                    ),
+                });
+                (done.picks, done.calls > 0)
+            }
+        };
+        let content_type = found.content_type().to_string();
+        on_event(Event::Picked {
+            content_type: &content_type,
+        });
+        cancel.check()?;
+        if options.stop_after == Some(4) {
+            return Ok(Made {
+                folder,
+                exported: Vec::new(),
+            });
+        }
+
+        // 5. clips
+        on_event(Event::Starting { number: 5 });
+        let reused =
+            !picked_now && clip_files(&folder).is_ok_and(|files| files.len() >= found.best().len());
+        if !reused {
+            let made = clips::make_ranked(
+                &home,
                 &folder,
                 &manifest.info,
                 &transcript,
-                provider.as_ref(),
-                &pick_options,
-                &mut |read, of| {
-                    // Reading the parts is most of picking; the model then ranks the clips of all of them together, which
-                    // takes a while of its own, so the bar does not say "all done" before that is.
-                    on_event(Event::Progress {
-                        number: 4,
-                        fraction: READ_SHARE * read as f64 / of.max(1) as f64,
-                    });
-                    on_event(Event::Working(if read < of {
-                        format!(
-                            "Reading the video to find the best moments: part {} of {of}",
-                            read + 1
-                        )
-                    } else {
-                        "Choosing the best clips from the moments found".into()
-                    }));
-                },
+                found.best(),
+                1,
+                &content_type,
+                options.cleanup,
             )?;
-            on_event(Event::Finished {
-                number: 3,
-                reused: false,
-                note: "found while picking".into(),
-            });
-            on_event(Event::Finished {
-                number: 4,
-                reused: done.calls == 0,
-                note: format!(
-                    "{} clips picked, {} video, {} model calls",
-                    done.picks.best().len(),
-                    done.picks.content_type(),
-                    done.calls
-                ),
-            });
-            (done.picks, done.calls > 0)
+            // New picks (another kind of video, another instruction) are a new set of clips: the last set is not kept beside it.
+            if picked_now {
+                let keep: Vec<String> = made.clips.iter().map(|clip| clip.id.clone()).collect();
+                adjust::drop_clips_except(&folder, &keep);
+            }
         }
+        // Each clip's Instagram caption is written, in one request, for the clips that have none.
+        post::fill_quietly(&folder, &manifest.info);
+        (content_type, reused)
     };
-    let content_type = found.content_type().to_string();
-    on_event(Event::Picked {
-        content_type: &content_type,
-    });
-    cancel.check()?;
-    if options.stop_after == Some(4) {
-        return Ok(Made {
-            folder,
-            exported: Vec::new(),
-        });
-    }
-
-    // 5. clips
-    on_event(Event::Starting { number: 5 });
-    let reused =
-        !picked_now && clip_files(&folder).is_ok_and(|files| files.len() >= found.best().len());
-    if !reused {
-        let made = clips::make_ranked(
-            &home,
-            &folder,
-            &manifest.info,
-            &transcript,
-            found.best(),
-            1,
-            &content_type,
-            options.cleanup,
-        )?;
-        // New picks (another kind of video, another instruction) are a new set of clips: the last set is not kept beside it.
-        if picked_now {
-            let keep: Vec<String> = made.clips.iter().map(|clip| clip.id.clone()).collect();
-            adjust::drop_clips_except(&folder, &keep);
-        }
-    }
-    // Each clip's Instagram caption is written, in one request, for the clips that have none.
-    post::fill_quietly(&folder, &manifest.info);
     let mut files = select_clips(clip_files(&folder)?, options.clip)?;
     if !options.only.is_empty() {
         files.retain(|file| {
@@ -546,10 +597,26 @@ fn run_phases(
 
     // 6. layouts: only the clips that have none yet.
     on_event(Event::Starting { number: 6 });
+    // The look the person chose is put on the clips first, so that each is laid out once, for the shape, padding and frame it has: the
+    // clips that are not laid out for their look are the ones planned below. A clip with a style of its own, or edited, is left alone.
+    let mut styled = 0;
+    if let Some(choice) = options.studio {
+        on_event(Event::Working(
+            "Putting the chosen look on each clip".into(),
+        ));
+        let mut styler = studio::Styler::new(&home, choice.build(&content_type)?, choice)?;
+        for (file, clip) in &mut loaded {
+            if clip.recipe.is_none() && !clip.edited() && styler.put_on(clip)? {
+                clips::save(file, clip)?;
+                styled += 1;
+            }
+        }
+    }
     let unplanned: Vec<PathBuf> = loaded
         .iter()
         .filter(|(_, clip)| {
             clip.parts.iter().any(|part| part.layout == "auto")
+                || !layouts::plan::planned_for_style(clip, clip.recipe.as_ref())
                 || options
                     .layout
                     .is_some_and(|name| clip.parts.iter().any(|part| part.layout != name))
@@ -624,21 +691,14 @@ fn run_phases(
     // Planning downloads the parts of the video the clips use, which the manifest read at the start does not list.
     let manifest = intake::open(&folder)?;
     // The style that goes with each new clip's length. A layout or caption style chosen by the person is left to them.
-    let styled = if options.layout.is_none() && options.style.is_none() {
+    if options.studio.is_none() && options.layout.is_none() && options.style.is_none() {
         on_event(Event::Working(
             "Giving each clip the style that goes with its length".into(),
         ));
-        recipes::assign(
-            &home,
-            &folder,
-            &manifest,
-            &mut loaded,
-            // A gaming video has its own styles; the podcast ones are made for length.
-            if content_type == "gaming" && options.edit_style == EditStyle::Mix { EditStyle::Gaming } else { options.edit_style },
-        )?
-    } else {
-        0
-    };
+        // A gaming video has its own styles; the podcast ones are made for length.
+        let edit_style = if content_type == "gaming" && options.edit_style == EditStyle::Mix { EditStyle::Gaming } else { options.edit_style };
+        styled = recipes::assign(&home, &folder, &manifest, &mut loaded, edit_style)?;
+    }
     on_event(Event::Finished {
         number: 6,
         reused: planned_now == 0 && styled == 0,
@@ -796,6 +856,55 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_look_of_a_video_works_from_its_clip_files_alone_and_never_asks_the_model_or_fetches_or_transcribes_or_picks() {
+        crate::process::with_home("make-saved-only", || {
+            let asked = || crate::model::ASKED_OFFLINE.with(std::cell::Cell::get);
+            let before = asked();
+            let key = "youtube-savedonly";
+            let options = Options { saved_only: Some(key), ..Default::default() };
+            let run = |options: &Options| {
+                let cancel = Cancel::default();
+                let mut phases = Vec::new();
+                let result = run_phases("https://example.com/x", options, &cancel, &mut |event| match event {
+                    Event::Finished { number: 5, .. } => cancel.cancel(),
+                    Event::Finished { number, reused, .. } => phases.push((number, reused)),
+                    _ => {}
+                });
+                (result.err().map(|error| Problem::of(&error)), phases)
+            };
+            // A video that is not saved: said plainly (nothing is fetched from the link).
+            let (problem, _) = run(&options);
+            assert!(problem.unwrap().message.contains("cannot be changed"));
+            let folder = paths::videos_dir().join(key);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("video.json"), serde_json::to_string(&crate::chat::session::tests::manifest()).unwrap()).unwrap();
+            // Saved, but without clip files: what is missing is said.
+            let (problem, _) = run(&options);
+            assert!(problem.unwrap().message.contains("the clips saved"));
+            // With its clip files and nothing else (no transcript, no picks, as a video made by an earlier version may have): all of the first five phases are
+            // taken as they are, and the run goes on to the layouts (stopped here, by the cancel).
+            let file = folder.join(clips::CLIPS_FOLDER).join("1-kai.json");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            clips::save(&file, &crate::clips::tests::made()).unwrap();
+            let (problem, phases) = run(&options);
+            assert_eq!(problem.unwrap().code, Code::Cancelled);
+            assert_eq!(phases, [(1, true), (2, true), (3, true), (4, true)]);
+            assert_eq!(asked(), before, "the model was asked for");
+            // The guard is what stops it: while it is on, asking is refused, and for a thread started from the restyle that was handed it as well.
+            let _on = crate::model::offline();
+            assert!(crate::model::default_provider().is_err());
+            let offline = crate::model::Offline::current();
+            std::thread::scope(|scope| {
+                scope.spawn(move || {
+                    let _own = offline.enter();
+                    let refused = crate::model::default_provider().err().map(|error| Problem::of(&error).message);
+                    assert!(refused.unwrap().contains("only what is saved"));
+                });
+            });
+        });
+    }
+
+    #[test]
     fn the_phases_are_nine_in_the_order_of_the_spec() {
         assert_eq!(
             PHASES.join(" "),
@@ -842,4 +951,52 @@ mod tests {
         );
         assert!(!log.contains("My Secret Title"), "{log}");
     }
+
+    #[test]
+    fn a_video_with_the_persons_own_subtitles_is_never_listened_to_and_stops_with_a_plain_message_when_they_are_for_another_cut() {
+        crate::process::with_home("make-subtitles", || {
+            let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+            let folder = crate::process::scratch("make-subtitles-files");
+            let video = folder.join("talk.mp4");
+            let made = std::process::Command::new(ffmpeg)
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=24", "-f", "lavfi", "-i", "sine=frequency=300:duration=24"])
+                .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest"])
+                .arg(&video)
+                .status();
+            if !made.is_ok_and(|status| status.success()) {
+                return;
+            }
+            let (good, wrong) = (folder.join("good.srt"), folder.join("wrong.srt"));
+            std::fs::write(&good, "1\n00:00:01,000 --> 00:00:05,000\nThis is what is said first.\n\n2\n00:00:06,000 --> 00:00:22,000\nAnd this is the rest of it, all the way to the end.\n").unwrap();
+            std::fs::write(&wrong, "1\n00:00:01,000 --> 00:00:05,000\nWords.\n\n2\n00:05:00,000 --> 00:05:05,000\nFar past the end of a 24 second video.\n").unwrap();
+            // A speech model that does not exist: listening to the video would fail, so getting past the transcript step shows nothing listened.
+            let input = video.display().to_string();
+            let run = |subtitles: &Path| {
+                let options = Options { subtitles: Some(subtitles), speech_model: Some("there-is-no-such-model"), stop_after: Some(2), ..Default::default() };
+                let mut notes = Vec::new();
+                let result = run_phases(&input, &options, &Cancel::default(), &mut |event| {
+                    if let Event::Finished { number: 2, note, reused, .. } = event {
+                        notes.push((note, reused));
+                    }
+                });
+                (result.map(|_| ()).map_err(|error| Problem::of(&error)), notes)
+            };
+            let (result, notes) = run(&good);
+            result.unwrap();
+            assert_eq!(notes.len(), 1);
+            assert!(notes[0].0.contains("from your subtitles") && notes[0].0.contains("language en"), "{}", notes[0].0);
+            assert!(!notes[0].0.contains("subtitles-"), "the note says who wrote it in words: {}", notes[0].0);
+            assert!(!notes[0].1);
+            // The same video found again without the subtitles is listened to, not given the words of the file: here that means the (missing) speech model is opened.
+            let again = Options { speech_model: Some("there-is-no-such-model"), stop_after: Some(2), ..Default::default() };
+            let problem = run_phases(&input, &again, &Cancel::default(), &mut |_| {}).map(|_| ()).unwrap_err();
+            assert!(Problem::of(&problem).message.contains("there-is-no-such-model"), "{problem:#}");
+            // Subtitles for a longer cut are refused before anything else is done, saying what is wrong.
+            let (result, notes) = run(&wrong);
+            let problem = result.unwrap_err();
+            assert!(problem.message.contains("longer cut") && problem.message.contains("0:24"), "{}", problem.message);
+            assert!(notes.is_empty());
+        });
+    }
+
 }

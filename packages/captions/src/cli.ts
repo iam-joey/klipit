@@ -12,6 +12,7 @@
 
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import type { Shape } from './clipfile.ts';
 import { drawCover } from './cover.ts';
 import { loadStyles, readClipFileAt, registerFonts, renderClip, STYLES_DIR } from './node.ts';
 import { Problem } from './problem.ts';
@@ -28,11 +29,12 @@ function whereItFailed(error: unknown): string[] {
 
 /** `cover`: the Instagram cover of a clip, from the picture the engine made (see cover.ts). */
 async function cover(args: string[]): Promise<void> {
-  const { values } = parseArgs({ args, options: { picture: { type: 'string' }, hook: { type: 'string' }, accent: { type: 'string', multiple: true }, out: { type: 'string' } } });
+  const { values } = parseArgs({ args, options: { picture: { type: 'string' }, hook: { type: 'string' }, accent: { type: 'string', multiple: true }, size: { type: 'string' }, out: { type: 'string' } } });
   if (!values.picture || !values.hook || !values.out) throw new Problem('bad_input', 'Usage: cli.ts cover --picture <file> --hook <text> [--accent <word>]... --out <file.jpg>');
   registerFonts();
   drawing = 'drawing a cover';
-  const set = await drawCover({ picture: values.picture, hook: values.hook, accent: values.accent, out: values.out });
+  const size: Shape = values.size === '1:1' || values.size === '4:5' ? values.size : '9:16';
+  const set = await drawCover({ picture: values.picture, hook: values.hook, accent: values.accent, size, out: values.out });
   console.log(JSON.stringify({ cover: values.out, size: set.size, lines: set.lines.length }));
 }
 
@@ -54,7 +56,7 @@ async function main(): Promise<void> {
   const fps = values.fps === undefined ? undefined : Number(values.fps);
   if (fps !== undefined && !(fps >= 1 && fps <= 120)) throw new Problem('bad_input', `"${values.fps}" is not a number of frames per second.`);
   const scale = values.scale === undefined ? undefined : Number(values.scale);
-  if (scale !== undefined && !(scale >= 0.25 && scale <= 1)) throw new Problem('bad_input', `"${values.scale}" is not a size for the pictures: use a share of the usual from 0.25 to 1.`);
+  if (scale !== undefined && !(scale >= 0.25 && scale <= 2)) throw new Problem('bad_input', `"${values.scale}" is not a size for the pictures: use a share of the usual from 0.25 (a quick look) to 2 (4K).`);
   registerFonts();
   const styles = loadStyles(STYLES_DIR, ...(values.styles ?? []));
   for (const file of positionals) {

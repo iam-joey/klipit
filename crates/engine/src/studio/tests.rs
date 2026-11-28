@@ -1,0 +1,1399 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use super::*;
+use crate::clips::tests::made;
+use serde_json::json;
+use crate::clips::{Background as Behind, CaptionAnim, CaptionPlace, ClipFile, Cuts, EffectKind, EffectSource, Emph, FollowBadge, Framing, Music, Pad, Rise, Shape, Template, Title};
+use crate::problem::{Code, Problem};
+use crate::process::scratch;
+use crate::recipes::{self, Customise, OpeningChoice};
+
+/// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
+/// list to the other is how a later job says it built it.
+#[rustfmt::skip]
+const READY: [&str; 69] = [
+    "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "size:9:16", "size:1:1", "size:4:5",
+    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
+    "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "headline:on", "headline:sub", "headline:off",
+    "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
+    "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "look:natural", "look:dark", "look:bw", "look:warm", "look:film", "look:teal",
+    "music:none", "music:steady", "music:rise",
+    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "emph:pushin", "cuts:hard", "cuts:leak", "ending:stop", "ending:handle", "ending:follow", "ending:logo",
+];
+/// Nothing is left to build: every option of the list is ready. An option added later goes here until it is built.
+#[rustfmt::skip]
+const TO_BUILD: [&str; 0] = [
+];
+
+fn options_with(status: Status) -> BTreeSet<String> {
+    catalog()
+        .groups()
+        .flat_map(|group| {
+            group
+                .options
+                .iter()
+                .filter(move |option| option.status == status)
+                .map(move |option| format!("{}:{}", group.id, option.id))
+        })
+        .collect()
+}
+
+fn set_of(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|name| name.to_string()).collect()
+}
+
+fn choice_with(group: &str, value: &str) -> StyleChoice {
+    assert!(StyleChoice::default().get(group).is_some(), "{group} is a group");
+    // What an option needs of the rest of the choice comes with it, as in the window.
+    let mut choice = StyleChoice::default().with_pick(group, value);
+    if group == "ending" {
+        choice.handle = Some("@me".into());
+        choice.logo = Some(logo_file().display().to_string());
+    }
+    if group == "headline" {
+        choice.sub_line = Some("From the full episode".into());
+    }
+    if group == "bg" {
+        // A picture of its own each time: the tests run side by side, and a scratch folder is made again when it is asked for.
+        let picture = logo_file();
+        choice.bg_colour = Some("#1f3a5f".into());
+        choice.bg_from = Some("#2b1055".into());
+        choice.bg_to = Some("#7597de".into());
+        choice.bg_image = Some(picture.display().to_string());
+    }
+    if group == "template" {
+        choice.name = Some("Sam Rivera".into());
+        choice.handle = Some("@samrivera".into());
+        choice.comment_text = Some("Is this actually true?".into());
+    }
+    choice
+}
+
+/// A picture file standing in for the person's logo (the studio only checks that it is there).
+fn logo_file() -> std::path::PathBuf {
+    static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let file = scratch(&format!("studio-logo-{}", NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed))).join("logo.png");
+    std::fs::write(&file, b"not really a picture").unwrap();
+    file
+}
+
+fn refused(choice: &StyleChoice, kind: &str) -> Problem {
+    Problem::of(&choice.check(kind).unwrap_err())
+}
+
+fn openings() -> std::collections::BTreeMap<String, crate::clips::Opening> {
+    recipes::built_in_openings()
+}
+
+#[test]
+fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
+    let catalog = catalog();
+    let sections: Vec<&str> = catalog
+        .sections
+        .iter()
+        .map(|section| section.title.as_str())
+        .collect();
+    assert_eq!(
+        sections,
+        [
+            "Frame",
+            "Captions",
+            "Templates",
+            "Background and colour",
+            "Music",
+            "Moves"
+        ]
+    );
+    let groups: Vec<&str> = catalog.groups().map(|group| group.id.as_str()).collect();
+    assert_eq!(
+        groups,
+        [
+            "frame", "size", "capLook", "capAnim", "capPos", "headline", "template", "bg", "pad",
+            "look", "music", "opening", "emph", "cuts", "ending"
+        ]
+    );
+    assert_eq!(
+        catalog
+            .groups()
+            .map(|group| group.options.len())
+            .sum::<usize>(),
+        READY.len() + TO_BUILD.len()
+    );
+    // Every group is a field of the style choice, and the other way round.
+    let choice = StyleChoice::default();
+    assert!(groups.iter().all(|group| choice.get(group).is_some()));
+    assert_eq!(
+        serde_json::to_value(&choice)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .len(),
+        groups.len() + 5 + 5 + 1 + 4
+    );
+    // Gaming is in the data and off.
+    assert_eq!(
+        (
+            catalog.kind("podcast").unwrap().enabled,
+            catalog.kind("gaming").unwrap().enabled
+        ),
+        (true, false)
+    );
+    // The music numbers are in the units the engine mixes in: dB under the voice, dB against the voice where a rise ends, seconds.
+    let numbers: Vec<(&str, f64)> = catalog
+        .numbers()
+        .map(|number| (number.id.as_str(), number.default))
+        .collect();
+    assert_eq!(numbers, [("volume", -6.0), ("peak", -1.5), ("rise", 5.0)]);
+}
+
+#[test]
+fn the_audit_says_what_is_ready() {
+    assert_eq!(options_with(Status::Ready), set_of(&READY));
+    assert_eq!(options_with(Status::ToBuild), set_of(&TO_BUILD));
+    for option in catalog().groups().flat_map(|group| group.options.iter()) {
+        assert_eq!(
+            option.maps_to.is_some(),
+            option.is_ready(),
+            "{} has a mapping exactly when it is ready",
+            option.id
+        );
+        assert!(!option.label.is_empty() && !option.applies.is_empty());
+    }
+}
+
+#[test]
+fn the_gaming_names_and_the_kinds_an_option_is_for_come_with_the_options() {
+    let catalog = catalog();
+    assert_eq!(catalog.option("frame", "solo").unwrap().gaming_label.as_deref(), Some("Game only"));
+    // The mock-up's rules for gaming: split and picture-in-picture are only for it, and its hidden options are not offered to it.
+    let applies = |group: &str, value: &str| catalog.option(group, value).unwrap().applies.clone();
+    assert_eq!(applies("frame", "split"), ["podcast", "gaming"]);
+    assert_eq!(applies("frame", "pip"), ["podcast"]);
+    assert_eq!(applies("frame", "centered"), ["podcast", "gaming"]);
+    assert_eq!(applies("capPos", "below"), ["podcast"]);
+    assert_eq!(applies("music", "rise"), ["podcast"]);
+}
+
+#[test]
+fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
+    let catalog = catalog();
+    let ids: Vec<&str> = catalog
+        .styles
+        .iter()
+        .map(|style| style.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "punch", "dark", "over", "blur", "x", "news", "hook", "raw", "game", "gcap", "gpip",
+            "gx", "graw", "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band",
+            "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak"
+        ]
+    );
+    let ready: Vec<&str> = catalog
+        .styles
+        .iter()
+        .filter(|style| style.status == Status::Ready)
+        .map(|style| style.id.as_str())
+        .collect();
+    // The others use a card or a frame not built yet (a gaming style is ready, and refused until the studio is open for gaming).
+    assert_eq!(
+        ready,
+        [
+            "punch", "dark", "over", "blur", "x", "news", "hook", "raw", "game", "gcap", "gpip", "gx", "graw",
+            "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band", "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak"
+        ]
+    );
+    // The default style is what a new video gets, so it is ready and is the podcast default.
+    assert_eq!(
+        StyleChoice::of_style("punch").unwrap(),
+        StyleChoice::default()
+    );
+    assert!(
+        StyleChoice::of_style("dark").unwrap().look == "dark"
+            && StyleChoice::of_style("nope").is_err()
+    );
+}
+
+/// The ready-made styles taken from the study of Hindi reels: each is tagged for the Hindi filter, can be made, and keeps the podcast defaults for
+/// whatever it does not say. Every caption look the list names is a style file of the captions package, so a misspelt name fails here and not on a clip.
+#[test]
+fn the_hindi_styles_can_be_made_and_every_caption_look_is_a_style_file() {
+    let catalog = catalog();
+    let hindi: Vec<&Style> = catalog.styles.iter().filter(|style| style.id.starts_with("hi_")).collect();
+    assert_eq!(hindi.len(), 6);
+    for style in hindi {
+        assert!(style.tags.iter().any(|tag| tag == "hindi"), "{} is for the Hindi filter", style.id);
+        let choice = StyleChoice::of_style(&style.id).unwrap();
+        choice.check("podcast").unwrap_or_else(|error| panic!("{}: {error:#}", style.id));
+        choice.build("podcast").unwrap();
+        assert_eq!(choice.music, "steady", "{} keeps the quiet song", style.id);
+        assert_ne!(choice, StyleChoice::default(), "{} is not the default look", style.id);
+    }
+    let styles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/captions/styles");
+    for option in catalog.groups().filter(|group| group.id == "capLook").flat_map(|group| group.options.iter()) {
+        let Some(name) = option.maps_to.as_ref().and_then(|mapping| mapping.caption_style.as_deref()) else { continue };
+        let file = std::fs::read_to_string(styles.join(format!("{name}.json")));
+        let found = file.ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_some_and(|style| style["name"] == name || style["aliases"].as_array().is_some_and(|aliases| aliases.iter().any(|alias| alias == name)));
+        assert!(found, "{} names the caption style {name}, which is not in the captions package", option.id);
+    }
+}
+
+#[test]
+fn the_defaults_are_the_podcast_ones_and_can_be_made() {
+    let choice = StyleChoice::default();
+    let values: Vec<(&str, &str)> = [
+        "frame", "size", "capLook", "capAnim", "capPos", "headline", "template", "bg", "pad",
+        "look", "music", "opening", "emph", "ending",
+    ]
+    .into_iter()
+    .map(|group| (group, choice.get(group).unwrap()))
+    .collect();
+    assert_eq!(
+        values,
+        [
+            ("frame", "centered"),
+            ("size", "9:16"),
+            ("capLook", "bold"),
+            ("capAnim", "twoatatime"),
+            ("capPos", "below"),
+            ("headline", "on"),
+            ("template", "none"),
+            ("bg", "black"),
+            ("pad", "0"),
+            ("look", "natural"),
+            ("music", "steady"),
+            ("opening", "vopen"),
+            ("emph", "none"),
+            ("ending", "stop"),
+        ]
+    );
+    assert_eq!(
+        (
+            choice.music_volume,
+            choice.music_peak,
+            choice.music_rise,
+            choice.handle.clone()
+        ),
+        (-6.0, -1.5, 5.0, None)
+    );
+    choice.check("podcast").unwrap();
+}
+
+#[test]
+fn a_choice_is_read_from_and_written_as_the_windows_own_names_and_what_is_left_out_is_the_default()
+{
+    let read: StyleChoice =
+        serde_json::from_str(r#"{"capLook": "clean", "look": "bw", "musicVolume": 30}"#).unwrap();
+    assert_eq!(
+        (
+            read.cap_look.as_str(),
+            read.look.as_str(),
+            read.music_volume,
+            read.frame.as_str()
+        ),
+        ("clean", "bw", 30.0, "centered")
+    );
+    let written = serde_json::to_value(&read).unwrap();
+    assert_eq!(written["capLook"], "clean");
+    assert_eq!(written["musicVolume"], 30.0);
+    assert_eq!(
+        serde_json::from_value::<StyleChoice>(written).unwrap(),
+        read
+    );
+    assert!(
+        serde_json::from_str::<StyleChoice>(r#"{"colour": "red"}"#).is_err(),
+        "a field that is not there is not ignored"
+    );
+}
+
+#[test]
+fn every_option_that_is_not_built_is_refused_in_plain_words_naming_it() {
+    for name in TO_BUILD {
+        let (group, value) = name.split_once(':').unwrap();
+        let option = catalog().option(group, value).unwrap();
+        let mut choice = StyleChoice::default();
+        choice.set(group, value);
+        let kind = if option.applies.iter().any(|kind| kind == "podcast") {
+            "podcast"
+        } else {
+            continue;
+        };
+        let problem = refused(&choice, kind);
+        assert_eq!(problem.code, Code::BadInput, "{name}");
+        assert!(
+            problem.message.starts_with("Not ready yet: "),
+            "{name}: {}",
+            problem.message
+        );
+        assert!(
+            problem.message.contains(&option.label),
+            "{name}: {}",
+            problem.message
+        );
+        assert!(problem.fix.is_some());
+        assert!(choice.build(kind).is_err(), "{name} is not built either");
+    }
+    // Everything not ready is told at once.
+    let mut choice = StyleChoice::default();
+    let mut labels: Vec<(String, String)> = Vec::new();
+    for name in TO_BUILD {
+        let (group, value) = name.split_once(':').unwrap();
+        let option = catalog().option(group, value).unwrap();
+        if option.applies.iter().any(|kind| kind == "podcast") && !labels.iter().any(|(first, _)| first == group) {
+            choice.set(group, value);
+            labels.push((group.to_string(), option.label.clone()));
+        }
+    }
+    // With two or more groups that still have something to build, each is named in the one message.
+    if labels.len() >= 2 {
+        let message = refused(&choice, "podcast").message;
+        assert!(labels.iter().all(|(_, label)| message.contains(label.as_str())), "{message}");
+    }
+}
+
+#[test]
+fn a_choice_that_is_not_there_or_not_for_the_kind_of_video_is_refused() {
+    let mut choice = StyleChoice::default();
+    choice.cap_look = "comic".into();
+    assert!(refused(&choice, "podcast")
+        .message
+        .contains("\"comic\" is not one of the choices for look"));
+    // A background of the person's own needs its colour, its two colours or its picture.
+    for (value, wanted) in [("color", "its colour"), ("gradient", "the first colour"), ("image", "background picture")] {
+        let mut waiting = StyleChoice::default();
+        waiting.set("bg", value);
+        assert!(refused(&waiting, "podcast").message.contains(wanted), "{value}");
+    }
+    let mut colour = choice_with("bg", "color");
+    colour.bg_colour = Some("navy".into());
+    assert!(refused(&colour, "podcast").message.contains("such as #1f3a5f"));
+    let mut picture = choice_with("bg", "image");
+    picture.bg_image = Some("/no/such/picture.png".into());
+    assert!(refused(&picture, "podcast").message.contains("picture file"));
+    // And the studio is not open for gaming: nothing in the app offers it.
+    let problem = refused(&StyleChoice::defaults("gaming"), "gaming");
+    assert!(
+        problem.message.contains("not open for gaming videos yet"),
+        "{}",
+        problem.message
+    );
+    assert!(refused(&StyleChoice::default(), "cartoons")
+        .message
+        .contains("does not know"));
+}
+
+#[test]
+fn the_numbers_must_be_in_range_and_a_handle_ending_needs_a_handle() {
+    let mut choice = StyleChoice::default();
+    choice.music_volume = 15.0;
+    assert!(refused(&choice, "podcast")
+        .message
+        .contains("Music volume must be from -30 to -6"));
+    choice.music_volume = f64::NAN;
+    assert!(choice.check("podcast").is_err());
+    choice.music_volume = -6.0;
+    choice.music_peak = 3.0;
+    assert!(refused(&choice, "podcast").message.contains("Rises to"));
+    choice.music_peak = -1.5;
+    choice.music_rise = 11.0;
+    assert!(refused(&choice, "podcast").message.contains("Rise lasts"));
+    choice.music_rise = 1.0;
+    assert!(refused(&choice, "podcast").message.contains("from 2 to 10"));
+    choice.music_rise = 0.0;
+    assert!(refused(&choice, "podcast").message.contains("Rise lasts"));
+    choice.music_rise = 5.0;
+
+    choice.ending = "handle".into();
+    assert!(refused(&choice, "podcast")
+        .message
+        .contains("needs your handle"));
+    for handle in [
+        Some("   ".to_string()),
+        Some("x".repeat(31)),
+        Some("@me\nnow".to_string()),
+    ] {
+        choice.handle = handle;
+        assert_eq!(refused(&choice, "podcast").code, Code::BadInput);
+    }
+    choice.handle = Some("  @me ".into());
+    choice.check("podcast").unwrap();
+    assert_eq!(
+        choice.build("podcast").unwrap().handle.as_deref(),
+        Some("@me")
+    );
+    // A handle with no card to put it on is just not used.
+    choice.ending = "stop".into();
+    assert_eq!(choice.build("podcast").unwrap().handle, None);
+}
+
+#[test]
+fn every_ready_option_makes_a_preset_the_engine_accepts() {
+    let known = openings();
+    let styles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/captions/styles");
+    for name in READY {
+        let (group, value) = name.split_once(':').unwrap();
+        if !catalog()
+            .option(group, value)
+            .unwrap()
+            .applies
+            .iter()
+            .any(|kind| kind == "podcast")
+        {
+            continue;
+        }
+        let choice = choice_with(group, value);
+        let built = choice
+            .build("podcast")
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        built
+            .preset
+            .check(&known)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let custom = Customise {
+            handle: built.handle.clone(),
+            watermark: built.watermark.clone(),
+            ..Customise::default()
+        };
+        recipes::recipe_of(&built.preset, &known, &custom)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        if let Some(style) = &built.preset.captions.style {
+            assert!(
+                styles.join(format!("{style}.json")).is_file(),
+                "{name}: {style} is a caption style"
+            );
+        }
+        assert!(
+            built
+                .layout
+                .as_deref()
+                .is_some_and(|layout| crate::layouts::slot::find(layout).is_some()),
+            "{name}: a layout is chosen"
+        );
+    }
+}
+
+/// What each ready option is in the engine's own words: the existing setting it stands for.
+#[test]
+fn a_ready_option_is_what_its_existing_setting_makes() {
+    let built = |group: &str, value: &str| choice_with(group, value).build("podcast").unwrap();
+    // Frame and background: the layouts the engine has.
+    assert_eq!(
+        built("frame", "solo").layout.as_deref(),
+        Some("speaker_focus")
+    );
+    assert_eq!(
+        built("frame", "centered").layout.as_deref(),
+        Some("band_on_black")
+    );
+    assert_eq!(
+        built("frame", "wide").layout.as_deref(),
+        Some("full_frame_on_dark")
+    );
+    let mut blurred = choice_with("frame", "wide");
+    blurred.set("bg", "blur");
+    assert_eq!(
+        blurred.build("podcast").unwrap().layout.as_deref(),
+        Some("full_frame_on_blur")
+    );
+    blurred.set("frame", "centered");
+    assert_eq!(
+        blurred.build("podcast").unwrap().layout.as_deref(),
+        Some("full_frame_on_blur")
+    );
+    // Blur does nothing to a layout that fills the frame.
+    blurred.set("frame", "solo");
+    assert_eq!(
+        blurred.build("podcast").unwrap().layout.as_deref(),
+        Some("speaker_focus")
+    );
+    // Captions.
+    let captions = |group: &str, value: &str| built(group, value).preset.captions;
+    assert_eq!(captions("capLook", "clean").style.as_deref(), Some("plain"));
+    for (name, anim) in [
+        ("onebyone", CaptionAnim::Onebyone),
+        ("twoatatime", CaptionAnim::Twoatatime),
+        ("popin", CaptionAnim::Popin),
+        ("popline", CaptionAnim::Popline),
+        ("buildup", CaptionAnim::Buildup),
+        ("highlight", CaptionAnim::Highlight),
+        ("fullline", CaptionAnim::Fullline),
+    ] {
+        assert_eq!(captions("capAnim", name).anim, Some(anim));
+    }
+    assert_eq!(captions("capLook", "box").style.as_deref(), Some("box"));
+    assert_eq!(captions("capLook", "serif").style.as_deref(), Some("serif"));
+    assert_eq!(captions("capLook", "neon").style.as_deref(), Some("neon_word"));
+    assert_eq!(captions("capPos", "below").place, Some(CaptionPlace::Below));
+    assert_eq!(captions("capPos", "over").place, Some(CaptionPlace::Over));
+    assert_eq!(
+        captions("capPos", "middle").place,
+        Some(CaptionPlace::Middle)
+    );
+    assert_eq!(
+        built("headline", "sub").preset.title,
+        Some(Title::Sub {
+            text: "From the full episode".into()
+        })
+    );
+    assert_eq!(built("headline", "off").preset.title, Some(Title::Off));
+    assert!(matches!(
+        built("headline", "on").preset.title,
+        Some(Title::Bar {
+            text: None,
+            emoji: None,
+            highlight: None
+        })
+    ));
+    // Colour and moves.
+    assert_eq!(built("look", "natural").preset.look, None);
+    for look in ["dark", "bw", "warm"] {
+        assert_eq!(built("look", look).preset.look.as_deref(), Some(look));
+    }
+    assert_eq!(built("opening", "hard").preset.opening, None);
+    assert_eq!(
+        built("opening", "vopen").preset.opening,
+        Some(OpeningChoice::Named("novxy".into()))
+    );
+    assert_eq!(
+        built("opening", "fade").preset.opening,
+        Some(OpeningChoice::Named("fade_up".into()))
+    );
+    let flash = &built("opening", "flash").preset.effects;
+    assert_eq!(
+        (flash.len(), flash[0].kind.as_str(), flash[0].from, flash[0].to),
+        (1, "flash", Some(0.0), Some(0.4))
+    );
+    assert!(built("ending", "stop").preset.ending.card.is_none());
+    let card = built("ending", "handle").preset.ending.card.unwrap();
+    assert_eq!((card.seconds, card.fade_in), (1.85, 0.333));
+    // Music.
+    let steady = built("music", "steady");
+    assert_eq!(
+        (
+            steady.preset.music.as_ref().unwrap().family.as_deref(),
+            steady.preset.music.as_ref().unwrap().level
+        ),
+        (Some("slowed-phonk"), -6.0)
+    );
+    assert!(
+        !steady.clear_music
+            && built("music", "none").clear_music
+            && built("music", "none").preset.music.is_none()
+    );
+    assert!(steady.preset.steady_music && steady.preset.music.as_ref().unwrap().rise.is_none());
+    // A rise ends where the choice's numbers say (dB against the voice, seconds), and the volume is the most the bed sits under the voice.
+    let mut rising = choice_with("music", "rise");
+    rising.music_volume = -14.0;
+    rising.music_peak = -3.0;
+    rising.music_rise = 7.0;
+    let music = rising.build("podcast").unwrap().preset.music.unwrap();
+    assert_eq!((music.level, music.rise), (-14.0, Some(Rise { peak: -3.0, seconds: 7.0 })));
+    assert!(!rising.build("podcast").unwrap().preset.steady_music);
+    // The default volume leaves the clip's own mood and language level alone: it is -6, which no mood sits above.
+    assert_eq!(built("music", "rise").preset.music.unwrap().level, -6.0);
+    // Emphasis, and the follow badge and the logo.
+    assert_eq!(built("emph", "none").preset.emph, None);
+    assert_eq!(built("emph", "zoom").preset.emph, Some(Emph::Zoom));
+    assert_eq!(built("emph", "shake").preset.emph, Some(Emph::Shake));
+    assert_eq!(built("ending", "follow").preset.ending.follow, Some(FollowBadge::default()));
+    let logo = built("ending", "logo");
+    assert!(logo.preset.ending.watermark && logo.watermark.as_deref().is_some_and(|path| path.ends_with("logo.png")));
+    assert!(built("ending", "stop").watermark.is_none() && !built("ending", "stop").preset.ending.watermark);
+
+    // Frames with several people, shapes, backgrounds, padding and the teal look are recipe fields; the layout is the usual one where
+    // there are not enough people on screen.
+    for (value, frame) in [("split", Framing::Split), ("pip", Framing::Pip), ("trio", Framing::Trio)] {
+        let made = built("frame", value);
+        assert_eq!(made.layout.as_deref(), Some("band_on_black"), "{value}");
+        assert_eq!(made.preset.frame, Some(frame), "{value}");
+    }
+    assert_eq!(built("frame", "centered").preset.frame, None);
+    assert_eq!(built("size", "1:1").preset.size, Some(Shape::Square));
+    assert_eq!(built("size", "4:5").preset.size, Some(Shape::Portrait));
+    assert_eq!(built("size", "9:16").preset.size, None);
+    assert_eq!(built("pad", "p").preset.pad, Some(Pad::Padded));
+    assert_eq!(built("pad", "r").preset.pad, Some(Pad::Rounded));
+    assert_eq!(built("pad", "0").preset.pad, None);
+    assert_eq!(built("look", "teal").preset.look.as_deref(), Some("teal"));
+    let mut own = choice_with("bg", "color");
+    own.bg_colour = Some("#1f3a5f".into());
+    assert_eq!(own.build("podcast").unwrap().preset.bg, Some(Behind::Colour { colour: "#1f3a5f".into() }));
+    let mut gradient = choice_with("bg", "gradient");
+    gradient.bg_from = Some("#2b1055".into());
+    gradient.bg_to = Some("#7597de".into());
+    assert_eq!(gradient.build("podcast").unwrap().preset.bg, Some(Behind::Gradient { from: "#2b1055".into(), to: "#7597de".into() }));
+    assert_eq!(built("bg", "black").preset.bg, None);
+    // And the recipe the clip gets has them.
+    let preset = built("pad", "r").preset;
+    let recipe = recipes::recipe_of(&preset, &openings(), &Customise::default()).unwrap();
+    assert_eq!((recipe.pad, recipe.size, recipe.frame), (Some(Pad::Rounded), None, None));
+}
+
+#[test]
+fn a_rise_that_does_not_end_louder_than_the_bed_sits_and_a_logo_that_is_missing_are_refused_in_plain_words() {
+    let mut choice = choice_with("music", "rise");
+    choice.music_volume = -6.0;
+    choice.music_peak = -6.0;
+    assert!(refused(&choice, "podcast").message.contains("rise to louder"));
+    // The same numbers are fine for a steady bed, which has no peak.
+    choice.set("music", "steady");
+    choice.check("podcast").unwrap();
+
+    let mut choice = choice_with("ending", "logo");
+    choice.logo = None;
+    assert!(refused(&choice, "podcast").message.contains("needs your logo"));
+    choice.logo = Some("relative/logo.png".into());
+    assert!(refused(&choice, "podcast").message.contains("not a picture"));
+    choice.logo = Some("/Users/me/logo.gif".into());
+    assert!(refused(&choice, "podcast").message.contains("not a picture"));
+    // Checked, but the file is not there: it is said when the style is made, not when it is saved.
+    choice.logo = Some("/no/such/logo.png".into());
+    choice.check("podcast").unwrap();
+    assert!(choice.build("podcast").unwrap_err().to_string().contains("not where it was"));
+    // Another ending needs no logo.
+    let mut choice = choice_with("ending", "follow");
+    choice.logo = None;
+    choice.check("podcast").unwrap();
+}
+
+#[test]
+fn the_moves_end_up_on_the_clip_and_a_clip_whose_style_has_none_of_them_is_as_it_always_was() {
+    let home = Path::new("/no/such/home");
+    let put = |choice: &StyleChoice, clip: &mut ClipFile| {
+        Styler::new(home, choice.build("podcast").unwrap(), &choice).unwrap().put_on(clip).unwrap();
+    };
+    // The default style: nothing about the new options is written on the clip, so that its clip file and its render are what they were.
+    let mut plain = made();
+    let mut choice = StyleChoice::default();
+    choice.set("music", "none");
+    put(&choice, &mut plain);
+    let written = serde_json::to_value(plain.recipe.as_ref().unwrap()).unwrap();
+    assert!(written.get("emph").is_none() && written.get("cuts").is_none() && written["ending"].get("follow").is_none() && written["ending"].get("logo").is_none(), "{written}");
+    assert!(plain.effects.iter().all(|effect| effect.kind == EffectKind::Look) && plain.music.is_none());
+
+    // Zoom punch and shake: effects the rules made, at the clip's big moments, written with the choice on the recipe.
+    for (name, kind, emph) in [("zoom", EffectKind::Zoom, Emph::Zoom), ("shake", EffectKind::Shake, Emph::Shake)] {
+        let mut clip = made();
+        let mut choice = StyleChoice::default();
+        choice.set("music", "none");
+        choice.set("emph", name);
+        put(&choice, &mut clip);
+        assert_eq!(clip.recipe.as_ref().unwrap().emph, Some(emph));
+        let made_by_rules: Vec<_> = clip.effects.iter().filter(|effect| effect.kind == kind).collect();
+        assert_eq!(made_by_rules.len(), 1, "the clip has one big moment: its strongest line");
+        assert_eq!(made_by_rules[0].source, EffectSource::Auto);
+        // Back to none: the effects go and the choice with them.
+        choice.set("emph", "none");
+        put(&choice, &mut clip);
+        assert!(clip.effects.iter().all(|effect| effect.kind != kind) && clip.recipe.as_ref().unwrap().emph.is_none());
+    }
+
+    // Follow badge and logo: on the recipe's ending, where the captions draw them.
+    let mut clip = made();
+    let mut choice = choice_with("ending", "follow");
+    choice.set("music", "none");
+    put(&choice, &mut clip);
+    assert_eq!(clip.recipe.as_ref().unwrap().ending.follow, Some(FollowBadge::default()));
+    let mut choice = choice_with("ending", "logo");
+    choice.set("music", "none");
+    let path = choice.logo.clone().unwrap();
+    put(&choice, &mut clip);
+    let ending = &clip.recipe.as_ref().unwrap().ending;
+    assert_eq!((ending.follow.is_none(), ending.logo.as_ref().map(|logo| logo.image.clone())), (true, Some(path)));
+}
+
+/// The options taken from the first reel study: what each is in the engine, that a clip without them is as it always was, that each comes off again, and
+/// the words a person is given where one cannot work.
+#[test]
+fn the_options_from_the_reel_study_are_recipe_fields_and_an_effect_and_leave_every_other_clip_as_it_was() {
+    let home = Path::new("/no/such/home");
+    let put = |choice: &StyleChoice, clip: &mut ClipFile| {
+        Styler::new(home, choice.build("podcast").unwrap(), choice).unwrap().put_on(clip).unwrap();
+    };
+    let built = |group: &str, value: &str| choice_with(group, value).build("podcast").unwrap();
+    // What each is in the engine's words.
+    assert_eq!(built("capPos", "top").preset.captions.place, Some(CaptionPlace::Top));
+    assert_eq!(built("capLook", "story").preset.captions.style.as_deref(), Some("story"));
+    assert_eq!(built("capLook", "glowphrase").preset.captions.style.as_deref(), Some("glow_phrase"));
+    assert_eq!(built("look", "film").preset.look.as_deref(), Some("film"));
+    assert_eq!(built("cuts", "leak").preset.cuts, Some(Cuts::Leak));
+    assert_eq!(built("cuts", "hard").preset.cuts, None);
+    let push = built("emph", "pushin").preset;
+    assert_eq!((push.emph, push.effects.len(), push.effects[0].kind.as_str(), push.effects[0].from), (None, 1, "push_in", Some(0.0)));
+    // Captions near the top draw the solo picture over the whole frame, as the other places over the picture do.
+    let mut top = choice_with("capPos", "top");
+    top.set("music", "none");
+    let mut clip = made();
+    put(&top, &mut clip);
+    assert!(clip.recipe.as_ref().unwrap().captions_on_picture());
+    // The slow push-in is one effect over the whole clip, made by the rules, and it comes off with the choice; the light leak is a recipe field only.
+    let mut choice = choice_with("emph", "pushin");
+    choice.set("cuts", "leak");
+    choice.set("music", "none");
+    let mut clip = made();
+    put(&choice, &mut clip);
+    let pushes: Vec<_> = clip.effects.iter().filter(|effect| effect.kind == EffectKind::PushIn).collect();
+    assert_eq!(pushes.len(), 1);
+    assert_eq!((pushes[0].start, pushes[0].end, pushes[0].source), (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end, EffectSource::Auto));
+    assert_eq!(clip.recipe.as_ref().unwrap().cuts, Some(Cuts::Leak));
+    assert!(clip.effects.iter().all(|effect| effect.kind != EffectKind::Flash && effect.kind != EffectKind::Zoom));
+    choice.set("emph", "none");
+    choice.set("cuts", "hard");
+    put(&choice, &mut clip);
+    assert!(clip.effects.iter().all(|effect| effect.kind != EffectKind::PushIn) && clip.recipe.as_ref().unwrap().cuts.is_none());
+    // Not chosen: the clip is what the same choice made before the options were in the list.
+    let mut plain = made();
+    let mut usual = StyleChoice::default();
+    usual.set("music", "none");
+    put(&usual, &mut plain);
+    let written = serde_json::to_value(plain.recipe.as_ref().unwrap()).unwrap();
+    assert!(written.get("cuts").is_none() && written["captions"].get("place").is_none_or(|place| place == "below"), "{written}");
+    assert!(plain.effects.iter().all(|effect| effect.kind == EffectKind::Look));
+    // Podcast Punch is what it was.
+    assert_eq!(StyleChoice::of_style("punch").unwrap(), StyleChoice::default());
+    assert_eq!((StyleChoice::default().cuts.as_str(), StyleChoice::default().cap_pos.as_str(), StyleChoice::default().emph.as_str()), ("hard", "below", "none"));
+    // The three ready-made styles use the new options and are told by their tags.
+    for (id, wanted) in [("story_top", "top"), ("glow_film", "film"), ("slow_leak", "leak")] {
+        let choice = StyleChoice::of_style(id).unwrap();
+        choice.check("podcast").unwrap_or_else(|error| panic!("{id}: {error:#}"));
+        assert!([choice.cap_pos.as_str(), choice.look.as_str(), choice.cuts.as_str()].contains(&wanted), "{id} uses {wanted}");
+        assert!(!catalog().style(id).unwrap().tags.is_empty());
+    }
+    // Where it cannot work, it is refused in words a person can follow, and the window switches it off.
+    for (group, value) in [("template", "xlight"), ("template", "news")] {
+        let mut choice = choice_with(group, value);
+        choice.set("capPos", "top");
+        let problem = refused(&choice, "podcast");
+        assert!(problem.message.contains("captions under the picture") && problem.fix.as_deref().is_some_and(|fix| fix.contains("Pick Below")), "{value}: {}", problem.message);
+    }
+    for frame in ["split", "pip", "trio"] {
+        let mut choice = choice_with("frame", frame);
+        choice.set("capPos", "top");
+        assert!(refused(&choice, "podcast").message.contains("keep the captions under the pictures"), "{frame}");
+        let blocked = choice_with("frame", frame).blocked("podcast");
+        assert!(blocked.iter().any(|one| (one.group.as_str(), one.option.as_str()) == ("capPos", "top")), "{frame}: the window switches it off");
+    }
+}
+
+#[test]
+fn a_clip_with_a_bed_gets_a_rise_from_the_rise_style_and_loses_it_again_from_the_steady_one() {
+    let home = Path::new("/no/such/home");
+    let mut clip = made();
+    let mut own = Music::new("a-song");
+    own.level = -13.0;
+    own.offset = 12.5;
+    clip.set_music(own.clone()).unwrap();
+    let mut rise = StyleChoice::default();
+    rise.set("music", "rise");
+    rise.music_volume = -14.0;
+    rise.music_peak = -2.0;
+    rise.music_rise = 6.0;
+    Styler::new(home, rise.build("podcast").unwrap(), &rise).unwrap().put_on(&mut clip).unwrap();
+    // The song, where it starts (its drop on the clip's peak) and its level are the clip's own; only the rise is added.
+    let music = clip.music.clone().unwrap();
+    assert_eq!((music.track.as_str(), music.offset, music.level), ("a-song", 12.5, -13.0));
+    assert_eq!(music.rise, Some(Rise { peak: -2.0, seconds: 6.0 }));
+    assert_eq!(music.fault(), None);
+    Styler::new(home, StyleChoice::default().build("podcast").unwrap(), &StyleChoice::default()).unwrap().put_on(&mut clip).unwrap();
+    assert_eq!(clip.music, Some(own), "steady again: the bed as it was before the rise");
+    // A style that says nothing of the music leaves a rise alone.
+    let mut rising = made();
+    let mut bed = Music::new("a-song");
+    bed.level = -13.0;
+    bed.rise = Some(Rise::default());
+    rising.set_music(bed.clone()).unwrap();
+    let mut punch = recipes::preset(home, "podcast_punch").unwrap();
+    punch.music = None;
+    let recipe = recipes::recipe_of(&punch, &openings(), &Customise::default()).unwrap();
+    recipes::apply(&mut rising, &punch, recipe, None, &[]).unwrap();
+    assert_eq!(rising.music, Some(bed));
+}
+
+#[test]
+fn the_podcast_default_with_the_dark_look_is_podcast_punch() {
+    let home = Path::new("/no/such/home");
+    let mut choice = StyleChoice::default();
+    choice.set("look", "dark");
+    let built = choice.build("podcast").unwrap();
+    let punch = recipes::preset(home, "podcast_punch").unwrap();
+    assert_eq!(built.layout, punch.layout);
+    assert_eq!(
+        (
+            built.preset.look.clone(),
+            built.preset.effects.clone(),
+            built.preset.music.clone()
+        ),
+        (
+            punch.look.clone(),
+            punch.effects.clone(),
+            punch.music.clone()
+        )
+    );
+    // What the clip file keeps is the same, apart from the name of the preset it came from: the studio's default is Podcast Punch, word for word.
+    let known = openings();
+    let mut ours = recipes::recipe_of(&built.preset, &known, &Customise::default()).unwrap();
+    let theirs = recipes::recipe_of(&punch, &known, &Customise::default()).unwrap();
+    assert_eq!(ours.name, "studio");
+    ours.name = theirs.name.clone();
+    assert_eq!(ours, theirs);
+    // With a handle the card is Podcast Punch's too.
+    choice.set("ending", "handle");
+    choice.handle = Some("@me".into());
+    let with = choice.build("podcast").unwrap();
+    let custom = Customise {
+        handle: with.handle.clone(),
+        ..Customise::default()
+    };
+    let mut ours = recipes::recipe_of(&with.preset, &known, &custom).unwrap();
+    ours.name = theirs.name.clone();
+    assert_eq!(ours, recipes::recipe_of(&punch, &known, &custom).unwrap());
+    // Without the dark look the clip is the same but for the look.
+    let natural = StyleChoice::default().build("podcast").unwrap();
+    assert_eq!(natural.preset.look, None);
+}
+
+#[test]
+fn putting_a_style_on_a_clip_is_what_applying_the_same_preset_does_and_one_edit_that_undoes() {
+    let mut choice = StyleChoice::default();
+    // No music, so that nothing here depends on the songs of the machine the test runs on.
+    choice.set("music", "none");
+    choice.set("look", "dark");
+    let mut styler =
+        Styler::new(Path::new("/no/such/home"), choice.build("podcast").unwrap(), &choice).unwrap();
+    let mut clip = made();
+    let before = clip.clone();
+    assert!(styler.put_on(&mut clip).unwrap());
+    assert_eq!(clip.steps.len(), 1, "one edit, so one undo");
+
+    let mut punch = recipes::preset(Path::new("/no/such/home"), "podcast_punch").unwrap();
+    punch.music = None;
+    let mut same = before.clone();
+    let recipe = recipes::recipe_of(&punch, &openings(), &Customise::default()).unwrap();
+    recipes::apply(&mut same, &punch, recipe, None, &[]).unwrap();
+    assert_eq!(clip.captions.style, same.captions.style);
+    assert_eq!(clip.effects, same.effects);
+    assert_eq!(
+        clip.parts, same.parts,
+        "the layout is planned by the pipeline, not here"
+    );
+    assert_eq!(
+        clip.recipe.as_ref().unwrap().captions,
+        same.recipe.as_ref().unwrap().captions
+    );
+    assert_eq!(
+        clip.recipe.as_ref().unwrap().opening,
+        same.recipe.as_ref().unwrap().opening
+    );
+    let look = clip
+        .effects
+        .iter()
+        .find(|effect| effect.kind == EffectKind::Look)
+        .unwrap();
+    assert_eq!(
+        (look.source, look.text("name")),
+        (EffectSource::Auto, Some("dark"))
+    );
+
+    // The same again changes nothing.
+    let styled = clip.clone();
+    assert!(!styler.put_on(&mut clip).unwrap());
+    assert_eq!(clip, styled);
+    clip.undo().unwrap();
+    assert_eq!(clip, before);
+}
+
+#[test]
+fn no_music_takes_the_clips_music_away() {
+    let mut choice = StyleChoice::default();
+    choice.set("music", "none");
+    let mut styler =
+        Styler::new(Path::new("/no/such/home"), choice.build("podcast").unwrap(), &choice).unwrap();
+    let mut clip = made();
+    clip.set_music(Music::new("a-song")).unwrap();
+    assert!(styler.put_on(&mut clip).unwrap());
+    assert!(clip.music.is_none());
+}
+
+#[test]
+fn my_style_is_saved_read_and_forgotten_and_a_style_that_cannot_be_made_is_refused() {
+    let home = scratch("studio-my-style");
+    assert_eq!(my_style(&home), None);
+    let mut mine = StyleChoice::default();
+    mine.set("look", "warm");
+    assert_eq!(save_my_style(&home, &mine).unwrap(), mine);
+    assert_eq!(my_style(&home), Some(mine.clone()));
+    // A choice that is not built yet is refused, and what was saved stays.
+    let mut waiting = mine.clone();
+    waiting.set("bg", "color");
+    assert_eq!(
+        Problem::of(&save_my_style(&home, &waiting).unwrap_err()).code,
+        Code::BadInput
+    );
+    assert_eq!(my_style(&home), Some(mine));
+    // A file that has gone wrong is the usual style, not an error.
+    std::fs::write(home.join(MY_STYLE_FILE), "{").unwrap();
+    assert_eq!(my_style(&home), None);
+    std::fs::write(home.join(MY_STYLE_FILE), r#"{"bg": "color"}"#).unwrap();
+    assert_eq!(my_style(&home), None);
+    save_my_style(&home, &StyleChoice::default()).unwrap();
+    clear_my_style(&home).unwrap();
+    assert_eq!(my_style(&home), None);
+    clear_my_style(&home).unwrap();
+}
+
+#[test]
+fn no_captions_is_a_setting_of_the_recipe_and_the_headline_stays() {
+    let mut choice = StyleChoice::default();
+    choice.set("capLook", "none");
+    let built = choice.build("podcast").unwrap();
+    assert!(built.preset.captions.off);
+    assert!(matches!(built.preset.title, Some(Title::Bar { .. })));
+    let recipe = recipes::recipe_of(&built.preset, &openings(), &Customise::default()).unwrap();
+    assert!(recipe.captions.off);
+    assert_eq!(serde_json::to_value(&recipe).unwrap()["captions"]["off"], true);
+    // A clip that has captions says nothing of it.
+    let normal = StyleChoice::default().build("podcast").unwrap();
+    assert!(!normal.preset.captions.off);
+}
+
+#[test]
+fn a_template_decides_its_frame_and_carries_the_persons_own_words() {
+    let built = |template: &str, edit: &dyn Fn(&mut StyleChoice)| {
+        let mut choice = choice_with("template", template);
+        edit(&mut choice);
+        choice.build("podcast")
+    };
+    let nothing = |_: &mut StyleChoice| {};
+    // A card shows the whole picture in its window; another frame is refused, not quietly dropped.
+    assert!(built("xlight", &|choice| {
+        choice.set("frame", "solo");
+    })
+    .unwrap_err()
+    .to_string()
+    .contains("needs the Centred frame"));
+    // Its page covers all the rest of the frame, so padding round the picture and a background behind it are refused too, not accepted and hidden.
+    for card in ["xlight", "xdark", "news"] {
+        for pad in ["p", "r"] {
+            let said = built(card, &|choice| {
+                choice.set("pad", pad);
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(said.contains("page of its own") && said.contains("padding"), "{card} {pad}: {said}");
+        }
+        for background in ["blur", "color", "gradient", "image"] {
+            let said = built(card, &|choice| {
+                choice.set("bg", background);
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(said.contains("page of its own") && said.contains("background"), "{card} {background}: {said}");
+        }
+    }
+    // A sticker goes over the picture, which is drawn as usual: padding and a background go with it.
+    assert!(built("tiktok", &|choice| {
+        choice.set("pad", "r");
+        choice.set("bg", "blur");
+    })
+    .is_ok());
+    let post = built("xlight", &nothing).unwrap();
+    assert_eq!(post.layout.as_deref(), Some("post_card"));
+    assert_eq!(
+        post.preset.template,
+        Some(Template::Post {
+            dark: false,
+            name: "Sam Rivera".into(),
+            handle: "@samrivera".into()
+        })
+    );
+    assert!(matches!(
+        built("xdark", &nothing).unwrap().preset.template,
+        Some(Template::Post { dark: true, .. })
+    ));
+    assert_eq!(
+        built("news", &nothing).unwrap().layout.as_deref(),
+        Some("news_card")
+    );
+    // A sticker goes over the full-frame picture; another frame is refused, not quietly dropped.
+    for sticker in ["tiktok", "poll", "comment"] {
+        assert_eq!(built(sticker, &nothing).unwrap().layout.as_deref(), Some("speaker_focus"), "{sticker}");
+        assert!(built(sticker, &|choice| { choice.set("frame", "wide"); }).unwrap_err().to_string().contains("needs the Solo frame"), "{sticker}");
+    }
+    assert_eq!(
+        built("tiktok", &nothing).unwrap().preset.template,
+        Some(Template::Hook)
+    );
+    // The poll has usual words, and the person's own replace them. There are no numbers on it.
+    assert_eq!(
+        built("poll", &nothing).unwrap().preset.template,
+        Some(Template::Poll {
+            question: "Do you agree with this?".into(),
+            a: "Yes".into(),
+            b: "No way".into()
+        })
+    );
+    let own = built("poll", &|choice| {
+        choice.poll_question = Some("  Cats or dogs?  ".into());
+        choice.poll_a = Some("Cats".into());
+        choice.poll_b = Some(" ".into());
+    })
+    .unwrap();
+    assert_eq!(
+        own.preset.template,
+        Some(Template::Poll {
+            question: "Cats or dogs?".into(),
+            a: "Cats".into(),
+            b: "No way".into()
+        })
+    );
+    assert_eq!(
+        built("comment", &nothing).unwrap().preset.template,
+        Some(Template::Comment {
+            text: "Is this actually true?".into()
+        })
+    );
+    // No card: nothing of it, and the frame is the frame's.
+    let plain = StyleChoice::default().build("podcast").unwrap();
+    assert!(plain.preset.template.is_none() && plain.layout.as_deref() == Some("band_on_black"));
+    // What the clip file keeps reads back, and the recipe it makes is accepted.
+    let recipe = recipes::recipe_of(&post.preset, &openings(), &Customise::default()).unwrap();
+    let written = serde_json::to_value(&recipe).unwrap();
+    assert_eq!(
+        written["template"],
+        serde_json::json!({"kind": "post", "dark": false, "name": "Sam Rivera", "handle": "@samrivera"})
+    );
+}
+
+#[test]
+fn a_template_that_needs_the_persons_words_says_so_in_plain_words() {
+    let said = |template: &str, edit: &dyn Fn(&mut StyleChoice)| {
+        let mut choice = choice_with("template", template);
+        edit(&mut choice);
+        Problem::of(&choice.check("podcast").unwrap_err())
+    };
+    let no_name = said("xlight", &|choice| choice.name = None);
+    assert!(no_name.message.contains("name and your handle"), "{}", no_name.message);
+    assert!(said("xdark", &|choice| choice.handle = Some("  ".into())).message.contains("handle"));
+    assert!(said("xlight", &|choice| choice.name = Some("x".repeat(31))).message.contains("too long"));
+    assert!(said("comment", &|choice| choice.comment_text = None).message.contains("needs the comment"));
+    assert!(said("comment", &|choice| choice.comment_text = Some("x".repeat(121))).message.contains("too long"));
+    assert!(said("poll", &|choice| choice.poll_a = Some("x".repeat(25))).message.contains("first answer"));
+    // The cards that have no words of the person's own need none.
+    for template in ["news", "tiktok", "poll"] {
+        StyleChoice::default().with_pick("template", template).check("podcast").unwrap();
+    }
+}
+
+#[test]
+fn a_card_is_for_the_tall_frame_only_and_says_so() {
+    let mut choice = choice_with("template", "news");
+    choice.check("podcast").unwrap();
+    choice.size = "1:1".into();
+    let said = refused(&choice, "podcast");
+    assert!(said.message.contains("made for the tall 9:16 frame"), "{}", said.message);
+    // A sticker has no such limit: it is drawn over whatever picture there is.
+    let mut sticker = choice_with("template", "tiktok");
+    sticker.size = "4:5".into();
+    sticker.check("podcast").unwrap();
+}
+
+#[test]
+fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_in_the_window() {
+    let usual = StyleChoice::default();
+    assert!(usual.blocked("podcast").is_empty());
+    let plain = |choice: &StyleChoice| Problem::of(&choice.check("podcast").unwrap_err()).message;
+    // A card has the Centred frame, the tall size and captions below; a sticker the Solo frame; a frame with several pictures has captions below.
+    let card = choice_with("template", "xlight");
+    assert_eq!((card.frame.as_str(), card.size.as_str(), card.cap_pos.as_str()), ("centered", "9:16", "below"));
+    card.check("podcast").unwrap();
+    for (group, value, words) in [("frame", "pip", "needs the Centred frame"), ("frame", "solo", "needs the Centred frame"), ("size", "4:5", "tall 9:16"), ("capPos", "over", "under the picture")] {
+        let mut wrong = card.clone();
+        wrong.set(group, value);
+        assert!(plain(&wrong).contains(words), "{group} {value}: {}", plain(&wrong));
+        // The window cannot pick it now, and says why.
+        let blocked = card.blocked("podcast");
+        let found = blocked.iter().find(|entry| entry.group == group && entry.option == value).unwrap_or_else(|| panic!("{group}:{value} is not switched off"));
+        assert!(found.reason.contains(words), "{}", found.reason);
+    }
+    // The same card can be picked from the usual choice, and from one with another frame, size and captions place: it brings what it needs.
+    let mut other = usual.clone();
+    other.set("frame", "wide");
+    other.set("size", "1:1");
+    other.set("capPos", "middle");
+    assert!(other.blocked("podcast").iter().all(|entry| !(entry.group == "template" && entry.option == "xlight")));
+    (other.name, other.handle) = (Some("Sam Rivera".into()), Some("@samrivera".into()));
+    other.with_pick("template", "xlight").check("podcast").unwrap();
+    let hook = choice_with("template", "tiktok");
+    assert_eq!(hook.frame, "solo");
+    assert!(plain(&{ let mut wrong = hook.clone(); wrong.set("frame", "split"); wrong }).contains("needs the Solo frame"));
+    // A frame with several pictures puts the captions under them: over and middle are switched off for it, and it takes them back below when picked.
+    let mut split = usual.clone();
+    split.set("capPos", "over");
+    assert!(split.blocked("podcast").iter().all(|entry| entry.group != "frame"));
+    let pip = split.with_pick("frame", "pip");
+    assert_eq!(pip.cap_pos, "below");
+    assert!(pip.blocked("podcast").iter().any(|entry| entry.group == "capPos" && entry.option == "middle"));
+    assert!(plain(&{ let mut wrong = pip.clone(); wrong.set("capPos", "over"); wrong }).contains("under the pictures"));
+    // The logo is in the corner the headline takes on the square and portrait frames, and the news card has its banner there.
+    let mut logo = choice_with("ending", "logo");
+    logo.check("podcast").unwrap();
+    logo.size = "1:1".into();
+    assert!(plain(&logo).contains("headline sits where the logo goes"), "{}", plain(&logo));
+    assert!(logo.with_pick("ending", "stop").check("podcast").is_ok());
+    logo.headline = "off".into();
+    logo.check("podcast").unwrap();
+    let mut news = choice_with("template", "news");
+    (news.ending, news.logo) = ("logo".into(), choice_with("ending", "logo").logo);
+    assert!(plain(&news).contains("banner"), "{}", plain(&news));
+    let tall = choice_with("ending", "logo");
+    let mut tall_square = tall.clone();
+    tall_square.set("size", "4:5");
+    assert!(tall_square.blocked("podcast").is_empty());
+    assert!(tall.blocked("podcast").iter().any(|entry| entry.group == "template" && entry.option == "news"));
+    // A choice that has a conflict already lists nothing (it is told when it is applied), and every ready-made podcast style is free of them.
+    let mut wrong = card.clone();
+    wrong.set("size", "1:1");
+    assert!(wrong.blocked("podcast").is_empty());
+    for style in catalog().styles.iter().filter(|style| style.kind == "podcast") {
+        let mut choice = StyleChoice::of_style(&style.id).unwrap();
+        (choice.name, choice.handle) = (Some("Sam Rivera".into()), Some("@samrivera".into()));
+        choice.check("podcast").unwrap_or_else(|error| panic!("{}: {error:#}", style.id));
+    }
+    // Picking any ready option from the usual choice, with what it brings, never makes a conflict.
+    for group in catalog().groups() {
+        for option in group.options.iter().filter(|option| option.is_ready()) {
+            let picked = choice_with(&group.id, &option.id);
+            assert!(!picked.check("podcast").err().is_some_and(|error| ["9:16", "Centred", "Solo", "captions", "pictures"].iter().any(|word| Problem::of(&error).message.contains(word))), "{}:{}", group.id, option.id);
+        }
+    }
+}
+
+#[test]
+fn a_typed_thing_left_empty_is_the_same_as_one_left_out() {
+    // The window sends what it has, and an empty box is an empty string: for the engine that is nothing typed.
+    let blanked = |choice: &StyleChoice| {
+        let mut empty = choice.clone();
+        for field in [&mut empty.handle, &mut empty.logo, &mut empty.sub_line, &mut empty.bg_colour, &mut empty.bg_from, &mut empty.bg_to, &mut empty.bg_image, &mut empty.name, &mut empty.poll_question, &mut empty.poll_a, &mut empty.poll_b, &mut empty.comment_text] {
+            field.get_or_insert_with(String::new);
+        }
+        empty
+    };
+    let mut tried = 0;
+    for group in catalog().groups() {
+        for option in group.options.iter().filter(|option| option.is_ready()) {
+            for edit in [None, Some(|choice: &mut StyleChoice| (choice.handle, choice.name, choice.logo) = (None, None, None))] {
+                let mut choice = choice_with(&group.id, &option.id);
+                if let Some(edit) = edit {
+                    edit(&mut choice);
+                }
+                let empty = blanked(&choice);
+                let said = |choice: &StyleChoice| choice.check("podcast").map_err(|error| Problem::of(&error).message);
+                assert_eq!(said(&choice), said(&empty), "{}:{}", group.id, option.id);
+                if said(&choice).is_ok() {
+                    assert_eq!(choice.build("podcast").unwrap(), empty.build("podcast").unwrap(), "{}:{}", group.id, option.id);
+                    tried += 1;
+                }
+            }
+        }
+    }
+    assert!(tried > 40, "{tried}");
+}
+
+#[test]
+fn the_research_file_of_reference_reels_names_options_of_the_list() {
+    // The reels are research, not product: they are in their own file, keyed by "group:option".
+    let file: serde_json::Value = serde_json::from_str(include_str!("../../../../research/studio/reference-reels.json")).unwrap();
+    let options = file["options"].as_object().unwrap();
+    assert!(!options.is_empty());
+    for name in options.keys() {
+        let (group, option) = name.split_once(':').unwrap();
+        assert!(catalog().option(group, option).is_some(), "{name} is not an option of the list");
+    }
+}
+
+#[test]
+fn the_studios_music_numbers_agree_with_the_rules_a_clip_file_is_held_to() {
+    let number = |id: &str| catalog().numbers().find(|number| number.id == id).unwrap_or_else(|| panic!("no number called {id}"));
+    let (volume, peak, rise) = (number("volume"), number("peak"), number("rise"));
+    // What the studio offers is inside what a clip file accepts, and the usual rise is the clip file's own.
+    assert!(crate::clips::LEVELS.contains(&volume.min) && crate::clips::LEVELS.contains(&volume.max));
+    assert!(crate::clips::RISE_PEAKS.contains(&peak.min) && crate::clips::RISE_PEAKS.contains(&peak.max));
+    assert_eq!((rise.min, rise.max), (*crate::clips::RISE_LENGTHS.start(), *crate::clips::RISE_LENGTHS.end()));
+    let usual = crate::clips::Rise::default();
+    assert_eq!((peak.default, rise.default), (usual.peak, usual.seconds));
+}
+
+#[test]
+fn the_choice_is_recorded_on_the_clip_in_the_same_edit_and_goes_with_it_and_not_into_the_recipe() {
+    let mut choice = StyleChoice::default();
+    choice.set("music", "none");
+    choice.set("look", "dark");
+    choice.set("capAnim", "popin");
+    let mut clip = made();
+    let home = Path::new("/no/such/home");
+    Styler::new(home, choice.build("podcast").unwrap(), &choice).unwrap().put_on(&mut clip).unwrap();
+    // As the person chose it, in the same one edit as the style (so undoing the style takes the record with it).
+    assert_eq!(clip.steps.len(), 1);
+    assert_eq!(serde_json::from_value::<StyleChoice>(clip.studio_choice.clone().unwrap()).unwrap(), choice);
+    // Not in the recipe, which a render's fingerprint reads: the same choice recorded or not leaves the recipe the same.
+    let recipe = serde_json::to_value(clip.recipe.as_ref().unwrap()).unwrap();
+    assert!(!recipe.to_string().contains("studio_choice") && !recipe.to_string().contains("capAnim"));
+    let mut undone = clip.clone();
+    assert!(undone.undo().unwrap().is_some());
+    assert_eq!(undone.studio_choice, None);
+    assert_eq!(undone.recipe, None);
+    // The same choice again changes nothing (no new step).
+    let mut again = clip.clone();
+    assert!(!Styler::new(home, choice.build("podcast").unwrap(), &choice).unwrap().put_on(&mut again).unwrap());
+    assert_eq!(again.steps.len(), 1);
+    // A word fixed does not make it stale; another look put on by an edit of the recipe does, and undoing that brings it back.
+    let mut fixed = clip.clone();
+    fixed.edit(vec![("/words/0/fix".into(), Some(json!({"change": "text", "text": "We"})))]).unwrap();
+    assert!(fixed.studio_choice.is_some());
+    let mut restyled = clip.clone();
+    restyled.edit(vec![("/captions/style".into(), Some(json!("clean")))]).unwrap();
+    assert_eq!(restyled.studio_choice, None);
+    restyled.undo().unwrap();
+    assert!(restyled.studio_choice.is_some());
+    // A clip file written before there was a record still reads, and is written without one.
+    let old = serde_json::to_string(&made()).unwrap();
+    assert!(!old.contains("studio_choice"));
+    assert_eq!(serde_json::from_str::<ClipFile>(&old).unwrap().studio_choice, None);
+}
+
+/// The list as the engine serves it to the window (`style_catalog`): the file the mock engine in the window reads, so that the mock has no copy of what the
+/// engine works out (a ready-made style's status, the limits of typed words). `UPDATE_FIXTURES=1 cargo test --lib studio::` writes it again.
+const SERVED: &str = "../../apps/desktop/src/bridge/servedCatalog.json";
+
+#[test]
+fn the_list_the_window_is_served_is_the_file_the_mock_engine_reads() {
+    let served = serde_json::to_string_pretty(&served("podcast")).unwrap() + "\n";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SERVED);
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        std::fs::write(&path, &served).unwrap();
+    }
+    assert!(std::fs::read_to_string(&path).is_ok_and(|have| have == served), "{SERVED} is not what the engine serves: run `UPDATE_FIXTURES=1 cargo test --lib studio::` and commit it");
+}
+
+#[test]
+fn the_window_is_told_what_picking_each_option_brings_along_with_the_list() {
+    let picks = served("podcast").picks;
+    let set = |group: &str, option: &str| picks.iter().find(|pick| pick.group == group && pick.option == option).map(|pick| pick.set.clone());
+    let card = BTreeMap::from([("frame".to_string(), "centered".to_string()), ("size".to_string(), "9:16".to_string()), ("capPos".to_string(), "below".to_string())]);
+    assert_eq!(set("template", "xlight"), Some(card.clone()));
+    assert_eq!(set("template", "news"), Some(card));
+    assert_eq!(set("template", "poll"), Some(BTreeMap::from([("frame".to_string(), "solo".to_string())])));
+    for frame in ["split", "pip", "trio"] {
+        assert_eq!(set("frame", frame), Some(BTreeMap::from([("capPos".to_string(), "below".to_string())])), "{frame}");
+    }
+    // Only the options that need something are listed, and what they set is what `with_pick` does to any choice.
+    assert_eq!(set("template", "none"), None);
+    assert_eq!(set("frame", "solo"), None);
+    for pick in &picks {
+        let picked = choice_with(&pick.group, &pick.option);
+        for (group, option) in &pick.set {
+            assert_eq!(picked.get(group), Some(option.as_str()), "{}:{}", pick.group, pick.option);
+        }
+    }
+}
+
+/// What the engine writes into a clip for a choice (its recipe, caption look and effects), for about a dozen varied choices on one clip: the file the window's own
+/// rebuilding of a clip from a choice (`previewClip`, in `apps/desktop/src/lib/studio.ts`) is checked against, so that the preview cannot drift from the export.
+/// `UPDATE_FIXTURES=1 cargo test --lib studio::` writes it again.
+const GUARD: &str = "../../apps/desktop/src/lib/studioGuard.json";
+
+/// The clip the guard is made on: three kept stretches, and two punchlines apart enough for two emphasis moments.
+fn guard_clip() -> ClipFile {
+    let mut clip = made();
+    clip.scorecard.as_mut().unwrap().punchlines.push(crate::picks::Punchline { kind: crate::picks::TagKind::Punchline, words: "honestly".into(), start: 15.5, end: 15.9 });
+    clip
+}
+
+fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
+    let with = |picks: &[(&str, &str)]| {
+        let mut choice = StyleChoice::default();
+        for (group, option) in picks {
+            choice = choice.with_pick(group, option);
+        }
+        choice
+    };
+    let mut handle_end = with(&[("ending", "handle")]);
+    handle_end.handle = Some("@samrivera".into());
+    let mut sub_line = with(&[("headline", "sub"), ("ending", "follow")]);
+    sub_line.sub_line = Some("From the full episode".into());
+    let mut logo = with(&[("ending", "logo")]);
+    logo.logo = Some(GUARD_LOGO.into());
+    let mut post = with(&[("template", "xdark")]);
+    (post.name, post.handle) = (Some("Sam Rivera".into()), Some("@samrivera".into()));
+    let mut poll = with(&[("template", "poll")]);
+    (poll.poll_question, poll.poll_a, poll.poll_b) = (Some("Cats or dogs?".into()), None, Some("Dogs".into()));
+    let mut comment = with(&[("template", "comment"), ("capPos", "over")]);
+    comment.comment_text = Some("  Is this actually true?  ".into());
+    let mut gradient = with(&[("bg", "gradient"), ("size", "1:1"), ("pad", "p"), ("capAnim", "popin"), ("opening", "flash")]);
+    (gradient.bg_from, gradient.bg_to) = (Some("#2b1055".into()), Some("#7597de".into()));
+    let mut colour = with(&[("bg", "color"), ("size", "4:5"), ("pad", "r"), ("frame", "wide")]);
+    colour.bg_colour = Some("#1f3a5f".into());
+    let mut picture = with(&[("bg", "image"), ("frame", "solo")]);
+    picture.bg_image = Some(GUARD_LOGO.into());
+    let mut rise = with(&[("music", "rise"), ("look", "warm"), ("emph", "shake")]);
+    (rise.music_volume, rise.music_peak, rise.music_rise) = (-14.0, -2.0, 6.0);
+    let mut leak = with(&[("cuts", "leak"), ("emph", "pushin"), ("look", "film")]);
+    leak.music = "none".into();
+    vec![
+        ("the usual choice", StyleChoice::default()),
+        ("a split frame with the captions below", with(&[("frame", "split")])),
+        ("a picture in picture frame, no captions", with(&[("frame", "pip"), ("capLook", "none")])),
+        ("a post card", post),
+        ("the news card", with(&[("template", "news")])),
+        ("a poll with its own words", poll),
+        ("a comment, the captions over the picture", comment),
+        ("a hook box sticker", with(&[("template", "tiktok")])),
+        ("the solo frame with the captions in the middle", with(&[("frame", "solo"), ("capPos", "middle")])),
+        ("a handle end card with the zoom punch", { let mut choice = handle_end; choice.set("emph", "zoom"); choice }),
+        ("a second line and the follow badge", sub_line),
+        ("the logo watermark", logo),
+        ("a gradient background, square, padded", gradient),
+        ("a colour background, 4:5, rounded", colour),
+        ("a picture of their own behind the clip", picture),
+        ("a blurred background, a dark look, box captions, no headline", with(&[("bg", "blur"), ("look", "dark"), ("capLook", "box"), ("headline", "off")])),
+        ("music that rises, warm look, shake", rise),
+        ("a glowing spoken word over the picture", with(&[("frame", "solo"), ("capLook", "neon"), ("capAnim", "highlight"), ("capPos", "over"), ("headline", "off")])),
+        ("story lines near the top of the picture", with(&[("frame", "solo"), ("capLook", "story"), ("capAnim", "fullline"), ("capPos", "top"), ("headline", "off")])),
+        ("a glowing phrase, film look", with(&[("frame", "solo"), ("capLook", "glowphrase"), ("capAnim", "popline"), ("capPos", "middle"), ("look", "film"), ("headline", "off")])),
+        ("a slow push-in, a light leak and the film look", leak),
+    ]
+}
+
+/// A stand-in for the person's logo, at the same place on every machine: its name is swapped for this one in what is written.
+const GUARD_LOGO: &str = "/logos/logo.png";
+
+#[test]
+fn what_the_engine_writes_into_a_clip_for_a_choice_is_the_file_the_previews_own_rebuilding_is_checked_against() {
+    let home = Path::new("/no/such/home");
+    let real_logo = logo_file();
+    let base = guard_clip();
+    let mut cases = Vec::new();
+    for (name, choice) in guard_choices() {
+        let mut on_disk = choice.clone();
+        on_disk.logo = on_disk.logo.map(|_| real_logo.display().to_string());
+        on_disk.bg_image = on_disk.bg_image.map(|_| real_logo.display().to_string());
+        let mut clip = base.clone();
+        Styler::new(home, on_disk.build("podcast").unwrap(), &on_disk).unwrap().put_on(&mut clip).unwrap();
+        cases.push(json!({
+            "name": name,
+            "choice": choice,
+            "recipe": clip.recipe,
+            "effects": clip.effects,
+            "captions_style": clip.captions.style,
+            "captions_on_picture": clip.recipe.as_ref().is_some_and(|recipe| recipe.captions_on_picture()),
+        }));
+    }
+    let written = serde_json::to_string_pretty(&json!({ "clip": base, "cases": cases })).unwrap().replace(&real_logo.display().to_string(), GUARD_LOGO) + "\n";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(GUARD);
+    if std::env::var_os("UPDATE_FIXTURES").is_some() {
+        std::fs::write(&path, &written).unwrap();
+    }
+    assert!(std::fs::read_to_string(&path).is_ok_and(|have| have == written), "{GUARD} is not what the engine writes: run `UPDATE_FIXTURES=1 cargo test --lib studio::` and commit it");
+}

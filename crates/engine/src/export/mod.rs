@@ -15,14 +15,16 @@
 //! made [`Songs::With`] the clip's song under the voice (the default) or [`Songs::Clean`].
 
 pub mod batch;
+mod bound;
 pub mod check;
 mod effects;
 pub(crate) mod encode;
 pub(crate) mod plan;
 mod reveal;
-mod settings;
+pub(crate) mod settings;
 pub mod size;
 pub mod source;
+pub mod stage;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -231,6 +233,7 @@ pub fn render(
             &partial,
             Expected {
                 size: inputs.size,
+                shape: inputs.clip.shape(),
                 fps: inputs.picture.fps_value(),
                 frames: job.frames,
                 seconds: inputs.clip.seconds() + job.extra_seconds,
@@ -270,6 +273,7 @@ pub(crate) fn read_captions(folder: &Path) -> Result<CaptionList> {
             .frames
             .iter()
             .any(|frame| !plain(&frame.file) || !folder.join(&frame.file).is_file())
+        || list.ticker.as_ref().is_some_and(|strip| !plain(&strip.file) || !folder.join(&strip.file).is_file())
     {
         return Err(missing().into());
     }

@@ -42,7 +42,7 @@ use crate::export::source::{aligned, frame_spans, probe, total_frames, Picture};
 use crate::export::{encode, read_captions, Cancel, Mode, Settings, Size};
 use crate::intake::media::{guard_inputs, tool, OPEN_ONLY};
 use crate::intake::{fnv1a, Manifest};
-use crate::layouts::run::{clip_files, select_clips};
+use crate::layouts::run::one_clip;
 use crate::layouts::scan::part_for;
 use crate::paths;
 use crate::problem::{Code, Problem};
@@ -201,15 +201,7 @@ pub fn render(
     options: &Options,
     cancel: &Cancel,
 ) -> Result<Preview> {
-    let files = select_clips(clip_files(folder)?, Some(clip))?;
-    let [file] = files.as_slice() else {
-        return Err(Problem::new(
-            Code::BadInput,
-            "That is more than one clip: say which with more of its name.",
-        )
-        .into());
-    };
-    render_file(home, folder, manifest, file, options, cancel)
+    render_file(home, folder, manifest, &one_clip(folder, clip)?, options, cancel)
 }
 
 /// The same for the clip file `file` (one of the video's, as the chat editor has it open).
@@ -248,8 +240,12 @@ pub fn render_file(
     let mut timings = Timings::default();
     let (sound, captions_dir, redrawn, list) = std::thread::scope(|scope| -> Result<_> {
         // The sound does not wait for the pictures: its fingerprint does not include them.
-        let sound =
-            scope.spawn(|| sound_for(home, &source_audio(folder, manifest), clip, &picture, &work));
+        let offline = crate::model::Offline::current();
+        let (picture_ref, work_ref) = (&picture, &work);
+        let sound = scope.spawn(move || {
+            let _offline = offline.enter();
+            sound_for(home, &source_audio(folder, manifest), clip, picture_ref, work_ref)
+        });
         let began = Instant::now();
         let (captions_dir, redrawn) = ensure_captions(home, folder, file, clip, size, fps_whole)?;
         if redrawn {
@@ -287,7 +283,7 @@ pub fn render_file(
         version: made.version,
         seconds: frames as f64 / fps,
         width: size.width(),
-        height: size.height(),
+        height: size.frame_height(clip.shape()),
         pieces: made.pieces,
         made: made.made,
         bases_made: made.bases_made,

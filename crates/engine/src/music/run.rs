@@ -20,8 +20,9 @@ pub enum Action<'a> {
     /// Put this track (a library id or a sound file) under the clip.
     Set(Set<'a>),
     Clear,
-    /// Choose a song of the music folder for each clip by its mood (the given mood for all, or each clip's own), the clips of a run using different songs
-    /// while there are enough, the song started where its drop meets the clip's peak, the bed at the mood's level.
+    /// Choose a song of the music folder for each clip by its mood (the given mood for all, or each clip's own): a song of that mood, the one the
+    /// run has used least, else a song of the nearest mood the folder has; started where its drop meets the clip's peak, the bed at the mood's
+    /// level for the video's language.
     Auto(Option<Mood>),
     /// Find the tempo and beats of a track (a library id or a sound file), and where they fall on the clip when it has music.
     Beats(&'a str),
@@ -112,7 +113,7 @@ pub fn run(
             Action::Auto(wanted) => {
                 let mood = wanted.unwrap_or_else(|| select::mood_of(&clip));
                 let music =
-                    select::bed_for_run(home, &library, &clip, mood, &used).ok_or_else(|| {
+                    select::bed_for(home, &library, &clip, mood, &used).ok_or_else(|| {
                         Problem::new(Code::BadInput, "There is no song to choose from: no music folder is set, or it has no songs.")
                             .fix("Choose a music folder with songs in Settings.")
                     })?;

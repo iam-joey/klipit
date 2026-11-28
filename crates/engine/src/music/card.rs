@@ -41,11 +41,7 @@ pub struct Card {
     pub text: String,
 }
 
-/// `m:ss`, to the nearest second.
-pub fn clock(seconds: f64) -> String {
-    let whole = seconds.max(0.0).round() as u64;
-    format!("{}:{:02}", whole / 60, whole % 60)
-}
+pub use crate::clock::clock;
 
 /// Instagram's music volume (percent, in steps of 5) that sits about as far under the voice as `bed_db` does. The voice stays at 100%, and
 /// the slider is taken to be linear in amplitude; this is a rough guide, and the person's ears have the last word.

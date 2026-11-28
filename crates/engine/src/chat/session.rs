@@ -85,13 +85,7 @@ impl ClipChat {
     /// The chat of the clip whose file name starts with `clip`, in the work folder of a video.
     pub fn open(home: &Path, folder: &Path, clip: &str) -> Result<Self> {
         let manifest = intake::open(folder)?;
-        let files = layouts::run::select_clips(layouts::run::clip_files(folder)?, Some(clip))?;
-        if files.len() > 1 {
-            return Err(bad(
-                "Say which clip with more of its name: more than one starts like that.",
-            ));
-        }
-        let file = files[0].clone();
+        let file = layouts::run::one_clip(folder, clip)?;
         let clip = clips::load(&file)?;
         Ok(Self::new(home, folder, manifest, file, clip))
     }

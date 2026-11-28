@@ -101,6 +101,7 @@ mod tests {
             height: 1080.0,
             focus: None,
             partner: None,
+            third: None,
             camera,
             allow_zoom: false,
             settings,

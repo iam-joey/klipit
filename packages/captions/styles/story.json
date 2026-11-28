@@ -1,0 +1,41 @@
+{
+  "name": "story",
+  "aliases": [],
+  "caption": {
+    "font": "Inter Medium",
+    "size": 46,
+    "case": "none",
+    "colour": "#ffffff",
+    "speakerColours": null,
+    "keyword": null,
+    "outline": { "width": 3, "colour": "rgba(0,0,0,0.55)" },
+    "shadow": { "dx": 0, "dy": 3, "blur": 10, "colour": "rgba(0,0,0,0.6)" },
+    "box": null,
+    "glow": null,
+    "lineGap": 6,
+    "words": 6,
+    "chars": 34,
+    "pause": 0.5,
+    "wrap": true,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "mode": "phrase"
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffe23d",
+    "outline": null,
+    "shadow": null,
+    "box": null,
+    "glow": null,
+    "lineGap": 14,
+    "start": 0,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

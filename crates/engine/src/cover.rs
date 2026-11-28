@@ -16,7 +16,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use crate::captions;
-use crate::clips::{ClipFile, Span};
+use crate::clips::{ClipFile, Shape, Span};
 use crate::intake::{fnv1a, media, Manifest};
 use crate::layouts::faces::Faces;
 use crate::layouts::frames::Rgb;
@@ -40,7 +40,11 @@ const LOOK_WIDTH: usize = 960;
 const SAME_SHOT: f32 = 14.0;
 /// The lower picture area of the cover.
 const PICTURE_WIDTH: f64 = 1080.0;
-const PICTURE_HEIGHT: f64 = 1120.0;
+
+/// How tall the lower picture area is on a cover of `shape`: 1120 of 1920 on a 9:16 cover, the same share of the height on the others (even).
+fn picture_height(shape: Shape) -> f64 {
+    (f64::from(shape.height()) * 1120.0 / 1920.0 / 2.0).round() * 2.0
+}
 /// Where the top of the face lands in the picture, as a share of its height.
 const FACE_AT: f64 = 0.18;
 /// A frame whose picture is darker than this (of 255) is lifted, by at most [`LIFT_MOST`].
@@ -71,7 +75,7 @@ fn accent(clip: &ClipFile) -> Option<String> {
 
 /// What a clip's cover is made from: when this is as it was, the cover is too.
 fn fingerprint(clip: &ClipFile) -> String {
-    let whole = json!({"version": VERSION, "hook": clip.hook, "kept": clip.kept});
+    let whole = json!({"version": VERSION, "hook": clip.hook, "kept": clip.kept, "shape": clip.shape()});
     format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
 }
 
@@ -303,9 +307,9 @@ fn talkers_face(faces: Vec<Face>, talker: &Talker, scan: &Scan) -> Option<Face> 
 
 /// The part of a frame the cover shows, as shares of the frame: left, top, width, height. It has the cover's shape and is as tall as the
 /// frame allows, centred on the face and with the top of the face a little way down.
-fn crop_for(aspect: f64, face: Option<&Face>) -> (f64, f64, f64, f64) {
+fn crop_for(aspect: f64, face: Option<&Face>, size: Shape) -> (f64, f64, f64, f64) {
     // `aspect` is the frame's width over its height; the crop's is the picture area's.
-    let shape = PICTURE_WIDTH / PICTURE_HEIGHT;
+    let shape = PICTURE_WIDTH / picture_height(size);
     let (width, height) = if shape / aspect <= 1.0 { (shape / aspect, 1.0) } else { (1.0, aspect / shape) };
     let across = face.map_or(0.5, |face| face.across);
     let top = face.map_or(0.25, |face| face.top);
@@ -330,10 +334,11 @@ fn light_of(frame: &Frame, (left, top, width, height): (f64, f64, f64, f64)) -> 
 }
 
 /// The ffmpeg filter that crops, sizes and finishes the picture: lifted when dark, a touch less colour and more contrast, a mild sharpen.
-fn finish_filter((left, top, width, height): (f64, f64, f64, f64), light: f32) -> String {
+fn finish_filter((left, top, width, height): (f64, f64, f64, f64), light: f32, shape: Shape) -> String {
+    let picture_height = picture_height(shape);
     let lift = if light < DARK { (LIFT_TO / light.max(25.0)).min(LIFT_MOST) } else { 1.0 };
     let mut filter = format!(
-        "crop=iw*{width:.6}:ih*{height:.6}:iw*{left:.6}:ih*{top:.6},scale={PICTURE_WIDTH}:{PICTURE_HEIGHT}:flags=lanczos"
+        "crop=iw*{width:.6}:ih*{height:.6}:iw*{left:.6}:ih*{top:.6},scale={PICTURE_WIDTH}:{picture_height}:flags=lanczos"
     );
     if lift > 1.0 {
         filter.push_str(&format!(",colorchannelmixer=rr={lift:.3}:gg={lift:.3}:bb={lift:.3}"));
@@ -371,7 +376,7 @@ fn make(home: &Path, part: &Part, clip: &ClipFile, seen: &Seen, out: &Path) -> R
             }
         }
         if let Some(scan) = &seen.scan {
-            let crop = crop_for(frames[index].width as f64 / frames[index].height as f64, face.as_ref());
+            let crop = crop_for(frames[index].width as f64 / frames[index].height as f64, face.as_ref(), clip.shape());
             score *= clear_share(scan, times[index], crop);
         }
         if best.as_ref().is_none_or(|(_, _, top)| score > *top) {
@@ -380,8 +385,8 @@ fn make(home: &Path, part: &Part, clip: &ClipFile, seen: &Seen, out: &Path) -> R
     }
     let (index, face, _) = best.ok_or_else(|| Problem::new(Code::BadFile, "The video has no frame to make a cover from."))?;
     let frame = &frames[index];
-    let crop = crop_for(frame.width as f64 / frame.height as f64, face.as_ref());
-    let filter = finish_filter(crop, light_of(frame, crop));
+    let crop = crop_for(frame.width as f64 / frame.height as f64, face.as_ref(), clip.shape());
+    let filter = finish_filter(crop, light_of(frame, crop), clip.shape());
 
     let folder = out.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(folder)?;
@@ -392,7 +397,7 @@ fn make(home: &Path, part: &Part, clip: &ClipFile, seen: &Seen, out: &Path) -> R
     if !made.success {
         return Err(Problem::new(Code::BadFile, "The picture for the cover could not be made.").detail(made.last_error_line()).into());
     }
-    let drawn = captions::draw_cover(&picture, &clip.hook.lines.join(" "), accent(clip).as_deref(), out);
+    let drawn = captions::draw_cover(&picture, &clip.hook.lines.join(" "), accent(clip).as_deref(), clip.shape(), out);
     let _ = std::fs::remove_file(&picture);
     drawn
 }
@@ -441,24 +446,24 @@ mod tests {
     #[test]
     fn the_crop_is_as_tall_as_the_frame_and_centred_on_the_face_inside_it() {
         let face = Face { across: 0.7, top: 0.3, area: 0.05 };
-        let (left, top, width, height) = crop_for(16.0 / 9.0, Some(&face));
+        let (left, top, width, height) = crop_for(16.0 / 9.0, Some(&face), Shape::Tall);
         assert!((height - 1.0).abs() < 1e-9 && top == 0.0);
         assert!((left + width / 2.0 - 0.7).abs() < 1e-9);
         // A face near the edge keeps the crop inside the frame.
-        let (left, _, width, _) = crop_for(16.0 / 9.0, Some(&Face { across: 0.99, ..face }));
+        let (left, _, width, _) = crop_for(16.0 / 9.0, Some(&Face { across: 0.99, ..face }), Shape::Tall);
         assert!((left + width - 1.0).abs() < 1e-9);
         // No face: the middle, and a frame narrower than the cover is filled across and cut short.
-        let (left, _, width, height) = crop_for(0.5, None);
+        let (left, _, width, height) = crop_for(0.5, None, Shape::Tall);
         assert!(left == 0.0 && width == 1.0 && height < 1.0);
     }
 
     #[test]
     fn a_dark_picture_is_lifted_a_little_and_a_light_one_is_left_as_it_is() {
         let crop = (0.1, 0.0, 0.5, 1.0);
-        assert!(finish_filter(crop, 30.0).contains("colorchannelmixer=rr=1.500"));
-        assert!(finish_filter(crop, 50.0).contains("rr=1.400"));
-        assert!(!finish_filter(crop, 90.0).contains("colorchannelmixer"));
-        assert!(finish_filter(crop, 90.0).contains("scale=1080:1120:flags=lanczos"));
+        assert!(finish_filter(crop, 30.0, Shape::Tall).contains("colorchannelmixer=rr=1.500"));
+        assert!(finish_filter(crop, 50.0, Shape::Tall).contains("rr=1.400"));
+        assert!(!finish_filter(crop, 90.0, Shape::Tall).contains("colorchannelmixer"));
+        assert!(finish_filter(crop, 90.0, Shape::Tall).contains("scale=1080:1120:flags=lanczos"));
     }
 
     fn scanned(overlays: Vec<crate::layouts::overlays::Overlay>, texts: Option<Vec<crate::layouts::scan::TextBox>>) -> Scan {

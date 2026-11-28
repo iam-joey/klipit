@@ -1,0 +1,41 @@
+{
+  "name": "glow_phrase",
+  "aliases": [],
+  "caption": {
+    "font": "Inter Bold",
+    "size": 56,
+    "case": "upper",
+    "colour": "#ffffff",
+    "speakerColours": null,
+    "keyword": { "colour": "#ffd23f", "font": null, "size": null, "ownLine": false },
+    "outline": { "width": 4, "colour": "rgba(0,0,0,0.5)" },
+    "shadow": { "dx": 0, "dy": 3, "blur": 12, "colour": "rgba(0,0,0,0.8)" },
+    "box": null,
+    "glow": { "blur": 12, "words": "all" },
+    "lineGap": 4,
+    "words": 4,
+    "chars": 28,
+    "pause": 0.5,
+    "wrap": true,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "mode": "phrase"
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffd23f",
+    "outline": null,
+    "shadow": { "dx": 0, "dy": 3, "blur": 10, "colour": "rgba(0,0,0,0.8)" },
+    "box": null,
+    "glow": { "blur": 14, "words": "all" },
+    "lineGap": 14,
+    "start": 0,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

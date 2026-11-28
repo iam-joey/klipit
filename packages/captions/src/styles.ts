@@ -36,6 +36,22 @@ export interface Keyword {
   ownLine: boolean;
 }
 
+/**
+ * How the word being said is lit when the animation is `highlight`: its letters go `colour`, or, with a `box`, `ink` on a box of `colour`.
+ * A style that leaves it out lights words in its keyword colour (or yellow).
+ */
+export interface Highlight {
+  colour: string;
+  ink: string;
+  box: { padX: number; padY: number; radius: number } | null;
+}
+
+/** The smaller second line of a `sub` headline: its size as a share of the title's, and its colour (null: the title's own). */
+export interface SubLine {
+  size: number;
+  colour: string | null;
+}
+
 export interface CaptionStyle extends Text {
   /** Colour by who is talking (`left`, `right`), or null for the style's colour. */
   speakerColours: Record<string, string> | null;
@@ -53,6 +69,7 @@ export interface CaptionStyle extends Text {
    * spoken word, the word being said and the `words - 1` before it (so `words: 1` is one word at a time), swapped at once.
    */
   mode?: 'phrase' | 'word';
+  highlight?: Highlight;
 }
 
 export interface TitleStyle extends Text {
@@ -61,6 +78,7 @@ export interface TitleStyle extends Text {
   /** The title is on screen from `start` until `until`, in seconds of the clip. */
   start: number;
   until: number;
+  sub?: SubLine;
 }
 
 export interface Style {
@@ -151,9 +169,9 @@ const rules = shape({
       wrap: bool,
       reveal: orNull(shape({ dim: num(0, 1), seconds: num(0) })),
     },
-    { mode: oneOf('phrase', 'word') },
+    { mode: oneOf('phrase', 'word'), highlight: shape({ colour, ink: colour, box: orNull(shape({ padX: num(0), padY: num(0), radius: num(0) })) }) },
   ),
-  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }),
+  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }) }),
 });
 
 /** A style from parsed JSON, checked. `source` names the file, for the message. */

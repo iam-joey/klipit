@@ -8,7 +8,7 @@ import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAs
 
 type Methods = Pick<
   Bridge,
-  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "onFileDrop" | "storageUsage" | "deleteVideo" | "freeUpVideo" | "deleteOldVideos"
+  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "chooseSubtitles" | "onFileDrop" | "storageUsage" | "deleteVideo" | "freeUpVideo" | "deleteOldVideos"
 >;
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -40,15 +40,17 @@ const CHOICES: Choices = {
 
 const SIZES: Record<string, SizeOption[]> = {
   "2160": [
-    { id: "720", label: "720p", is_default: false },
-    { id: "1080", label: "1080p", is_default: true },
-    { id: "2160", label: "4K", is_default: false },
+    { id: "720", label: "720p", is_default: false, picture_fills: true },
+    { id: "1080", label: "1080p", is_default: true, picture_fills: true },
+    { id: "2160", label: "4K", is_default: false, picture_fills: true },
   ],
+  // A 1080p video is offered 4K too: the text and graphics are drawn at 4K, the video is as sharp as it was.
   "1080": [
-    { id: "720", label: "720p", is_default: false },
-    { id: "1080", label: "1080p", is_default: true },
+    { id: "720", label: "720p", is_default: false, picture_fills: true },
+    { id: "1080", label: "1080p", is_default: true, picture_fills: true },
+    { id: "2160", label: "4K", is_default: false, picture_fills: false },
   ],
-  "720": [{ id: "720", label: "720p", is_default: true }],
+  "720": [{ id: "720", label: "720p", is_default: true, picture_fills: true }],
 };
 
 const SENTENCES = [
@@ -561,6 +563,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     saveCover: async () => true,
     assetUrl: (path) => path,
     chooseFile: async () => "/Users/you/Movies/My video.mp4",
+    chooseSubtitles: async () => "/Users/you/Movies/My video.srt",
     onFileDrop: async () => () => {},
   };
 }

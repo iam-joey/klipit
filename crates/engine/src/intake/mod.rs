@@ -4,6 +4,7 @@
 //! clip picker need. The picture is fetched later, and only for the ranges that
 //! became clips. A local file is read where it is.
 
+pub mod chapters;
 pub mod media;
 mod pool;
 pub mod twitch;
@@ -1251,13 +1252,12 @@ mod tests {
         let (count, missing) = stretches_to_fetch(&manifest, &folder, &joined, 1080);
         assert_eq!((count, missing.len()), (3, 1));
         assert_eq!(missing[0], (130.0, 180.0));
-        // A taller picture than the parts hold is fetched whole.
-        assert_eq!(
-            stretches_to_fetch(&manifest, &folder, &ranges, 2160)
-                .1
-                .len(),
-            2
-        );
+        // A 4K frame of a video that is 1080p asks for no more than the video has, which the parts are: nothing is fetched again.
+        assert_eq!(stretches_to_fetch(&manifest, &folder, &ranges, 2160).1.len(), 0);
+        // A taller picture than the parts hold, of a video that has one, is fetched whole.
+        let mut uhd = manifest.clone();
+        (uhd.info.width, uhd.info.height) = (3840, 2160);
+        assert_eq!(stretches_to_fetch(&uhd, &folder, &ranges, 2160).1.len(), 2);
     }
 
     #[test]

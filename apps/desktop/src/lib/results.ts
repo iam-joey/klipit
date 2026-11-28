@@ -99,11 +99,17 @@ const RECIPE_LABELS: Record<string, string> = { podcast_punch: "Podcast Punch", 
 export const recipeLabel = (name: string) => RECIPE_LABELS[name] ?? name.replace(/_/g, " ");
 
 /** What each export size is, in a few plain words. */
-export const SIZE_NOTES: Record<SizeOption["id"], string> = {
+const SIZE_NOTES: Record<SizeOption["id"], string> = {
   "720": "Small and quick. Good for a first look.",
   "1080": "The usual size for Reels, TikTok and Shorts.",
   "2160": "Biggest and sharpest. Takes longest and makes large files.",
 };
+
+/** What an export size is, in a few plain words. 4K of a video that is not 4K says what is sharper and what is not: the text and graphics are, the video is only as sharp as the original. */
+export function sizeNote(size: SizeOption): string {
+  if (size.id === "2160" && !size.picture_fills) return "Text and graphics are drawn extra sharp. The video itself is only as sharp as the original. Files are about two to three times bigger than 1080p.";
+  return SIZE_NOTES[size.id];
+}
 
 /** The changes in a restyle bar, without what is as it was. Empty when nothing changed. */
 export function restyleChanges(now: { layout: string; style: string; soundsOn: boolean; volume: number; swears: SwearMode }, was: { soundsOn: boolean; volume: number; swears: SwearMode }): RestyleOptions {
@@ -114,4 +120,11 @@ export function restyleChanges(now: { layout: string; style: string; soundsOn: b
   if (now.volume !== was.volume) changes.sounds_volume = now.volume;
   if (now.swears !== was.swears) changes.swears = now.swears;
   return changes;
+}
+
+/** The id `by` places on in `ids` from `id` (negative: back), stopping at the ends; the first or last when `id` is not in the list (or none is given). null when there are none. */
+export function neighbour(ids: string[], id: string | null, by: number): string | null {
+  if (ids.length === 0) return null;
+  const at = id === null ? -1 : ids.indexOf(id);
+  return ids[Math.min(ids.length - 1, Math.max(0, (at === -1 ? (by > 0 ? -1 : ids.length) : at) + by))] ?? null;
 }

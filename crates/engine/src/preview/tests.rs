@@ -63,6 +63,8 @@ fn captions(folder: &Path, size: u32) -> CaptionList {
             .collect(),
         width: Some(size),
         endcard: None,
+        ticker: None,
+        ..Default::default()
     }
 }
 
@@ -96,7 +98,7 @@ fn names(clip: &ClipFile, folder: &Path, list: &CaptionList, size: Size) -> Vec<
         settings: &settings(),
         size,
         keyframes: &[0],
-        encoders: Encoders { x264: true },
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
     })
     .unwrap()
     .into_iter()
@@ -117,7 +119,7 @@ fn bases(clip: &ClipFile, folder: &Path, list: &CaptionList, size: Size) -> Vec<
         settings: &settings(),
         size,
         keyframes: &[0],
-        encoders: Encoders { x264: true },
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
     })
     .unwrap()
     .into_iter()
@@ -243,7 +245,7 @@ fn a_cut_leaves_the_pieces_before_it_and_the_picture_a_piece_is_cut_from_decides
             settings: &settings(),
             size: Size::P540,
             keyframes: &[0],
-            encoders: Encoders { x264: true },
+            encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
         })
         .unwrap()
         .into_iter()
@@ -272,7 +274,7 @@ fn the_effects_of_a_piece_are_on_its_own_clock_and_an_effect_elsewhere_is_not_in
         settings: &settings(),
         size: Size::P540,
         keyframes: &[0],
-        encoders: Encoders { x264: true },
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
     })
     .unwrap();
     let graph = |piece: &Piece| {
@@ -460,9 +462,7 @@ fn the_look_joined_from_pieces_matches_the_same_clip_rendered_in_one_pass_and_a_
         settings: &settings,
         size: Size::P540,
         keyframes: &[0, 30],
-        encoders: Encoders {
-            x264: encode::encoders().unwrap().x264,
-        },
+        encoders: encode::encoders().unwrap(),
     };
     let first = make_look(&material, &Cancel::default()).unwrap();
     assert!(
@@ -570,9 +570,7 @@ fn the_small_look_is_the_picture_the_final_export_makes_scaled_down() {
             settings: &settings,
             size: Size::P540,
             keyframes: &[0, 30],
-            encoders: Encoders {
-                x264: encode::encoders().unwrap().x264,
-            },
+            encoders: encode::encoders().unwrap(),
         },
         &Cancel::default(),
     )
@@ -664,7 +662,7 @@ fn without_x264_the_pieces_are_made_by_the_hardware_encoder_and_join_without_a_s
         settings: &settings,
         size: Size::P540,
         keyframes: &[0, 30],
-        encoders: Encoders { x264: false },
+        encoders: Encoders { x264: false, videotoolbox: true, hevc_videotoolbox: true },
     };
     let hardware = match make_look(&material, &Cancel::default()) {
         Ok(made) => made,
@@ -696,9 +694,7 @@ fn without_x264_the_pieces_are_made_by_the_hardware_encoder_and_join_without_a_s
     std::fs::create_dir_all(&other).unwrap();
     let software = make_look(
         &Material {
-            encoders: Encoders {
-                x264: encode::encoders().unwrap().x264,
-            },
+            encoders: encode::encoders().unwrap(),
             work: &other,
             ..material
         },
@@ -898,9 +894,7 @@ fn a_style_is_looked_at_as_the_export_makes_it(opening: &serde_json::Value) {
         settings: &settings,
         size: Size::P540,
         keyframes: &[0, 30],
-        encoders: Encoders {
-            x264: encode::encoders().unwrap().x264,
-        },
+        encoders: encode::encoders().unwrap(),
     };
     let pieces = plan_pieces(&material).unwrap();
     // The opening is whole in the first piece, and the card is a piece of its own, after the clip's 88 frames.

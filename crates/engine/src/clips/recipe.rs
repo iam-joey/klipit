@@ -5,7 +5,10 @@
 //!   in the zone the clip's layout planned; `position`, `side` and `offset` of older clips are read and ignored);
 //! * `title`: the caption style's own title, none, or a bar for the whole clip with one word in colour and perhaps an emoji;
 //! * `opening`: how the picture comes in (the vertical open, a scale-up, a fade up from black);
-//! * `ending`: a fade to black, and an end card (a handle or a logo on black, 1 to 2.4 s).
+//! * `ending`: a fade to black, an end card (a handle or a logo on black, 1 to 2.4 s), a "Follow for more" badge over the last seconds of the
+//!   picture and the person's own logo as a small watermark for the whole clip (the badge and the watermark are drawn with the captions);
+//! * `emph`: what happens at the clip's big moments (a zoom punch or a shake);
+//! * `cuts`: what the picture does at a cut (a light leak).
 //! * `music`: what the preset suggested for the music bed (kept as given); the clip's own `music` is the bed.
 //!
 //! A clip with no recipe is drawn exactly as it always was.
@@ -46,6 +49,173 @@ pub enum Side {
     Right,
 }
 
+/// How the words of the captions come (`packages/captions/src/animations.ts` has what each does).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionAnim {
+    /// One word at a time.
+    Onebyone,
+    /// Two words at a time, moving on with each spoken word, each pop-in as it is said (Podcast Punch's own).
+    Twoatatime,
+    /// A group of about three words, each word popping in as it is said.
+    Popin,
+    /// The whole group popping in together, when its first word is said.
+    Popline,
+    /// A longer line (up to about six words) that builds up word by word.
+    Buildup,
+    /// The group is there whole and the word being said is lit.
+    Highlight,
+    /// A line of up to about six words, shown whole.
+    Fullline,
+}
+
+/// Where the captions sit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionPlace {
+    /// Where the layout planned them (under the picture, or where it left room).
+    Below,
+    /// Over the lower part of the picture.
+    Over,
+    /// In the middle of the picture.
+    Middle,
+    /// Near the top of the picture (below the headline, when there is one).
+    Top,
+}
+
+/// How the people sit in the frame (the list's own ids, `studio/catalog.json`). `solo`, `centered` and `wide` show the picture in one
+/// piece; `split`, `pip` and `trio` show two or three people at once, and only in shots where that many are really on screen together:
+/// in any other shot the clip's usual frame is used, and nobody is invented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Framing {
+    /// A close crop on whoever talks, filling the width.
+    Solo,
+    /// The picture in a band in the middle, the headline above it and the captions below (the usual podcast look).
+    Centered,
+    /// The whole wide picture, the headline above it and the captions below.
+    Wide,
+    /// Two people, one above the other.
+    Split,
+    /// The talker fills the frame, the other person sits in a round window in a corner.
+    Pip,
+    /// Three people, stacked.
+    Trio,
+}
+
+impl Framing {
+    pub const ALL: [Framing; 6] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio];
+
+    /// The list's own id of the frame (how it is written in a clip file and in `catalog.json`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Framing::Solo => "solo",
+            Framing::Centered => "centered",
+            Framing::Wide => "wide",
+            Framing::Split => "split",
+            Framing::Pip => "pip",
+            Framing::Trio => "trio",
+        }
+    }
+
+    /// The frame with that id.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|frame| frame.name() == name)
+    }
+
+    /// Whether the frame shows two or three people at once (rather than the picture in one piece).
+    pub fn shows_several(self) -> bool {
+        matches!(self, Framing::Split | Framing::Pip | Framing::Trio)
+    }
+}
+
+/// The shape of the finished video: its width is always the size's (720, 1080, 2160); this is how tall it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shape {
+    /// 9:16, for Reels, Shorts and TikTok.
+    #[default]
+    #[serde(rename = "9:16")]
+    Tall,
+    /// 1:1.
+    #[serde(rename = "1:1")]
+    Square,
+    /// 4:5.
+    #[serde(rename = "4:5")]
+    Portrait,
+}
+
+impl Shape {
+    /// How tall the frame is when it is 1080 wide, which is what every layout is planned on. The one table of the frame heights: the export's
+    /// size, the layouts' canvas and their zones all derive from it.
+    pub const fn height(self) -> u32 {
+        match self {
+            Shape::Tall => 1920,
+            Shape::Square => 1080,
+            Shape::Portrait => 1350,
+        }
+    }
+
+    pub const ALL: [Shape; 3] = [Shape::Tall, Shape::Square, Shape::Portrait];
+
+    /// How it is written for people.
+    pub fn label(self) -> &'static str {
+        match self {
+            Shape::Tall => "9:16",
+            Shape::Square => "1:1",
+            Shape::Portrait => "4:5",
+        }
+    }
+
+    /// The shape written like that (`9:16`, `1:1`, `4:5`).
+    pub fn from_label(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|shape| shape.label() == label)
+    }
+
+    /// The shape whose frame is that tall when it is 1080 wide.
+    pub fn of_height(height: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|shape| shape.height() == height)
+    }
+}
+
+/// What shows behind the picture, where the picture does not cover the frame (a band, a card with padding, the room round a window).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Background {
+    Black,
+    /// A blurred copy of the video.
+    Blur,
+    /// One colour, such as `#1f3a5f`.
+    Colour { colour: String },
+    /// Two colours, from the top left to the bottom right.
+    Gradient { from: String, to: String },
+    /// A picture of the person's own (the full path of a PNG, JPEG or WebP file), scaled to cover the frame.
+    Image { file: String },
+}
+
+/// The card the picture sits on when it does not run to the edges.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pad {
+    /// Edge to edge, as it always was.
+    #[default]
+    None,
+    /// Room all round the picture.
+    Padded,
+    /// Room all round, and the corners of the picture rounded.
+    Rounded,
+}
+
+impl Pad {
+    /// How the padding is written in a clip file and in the keys the window reads.
+    pub fn name(self) -> &'static str {
+        match self {
+            Pad::None => "none",
+            Pad::Padded => "padded",
+            Pad::Rounded => "rounded",
+        }
+    }
+}
+
 /// How the captions of the clip differ from what the caption style says. What is not given is the style's own.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +225,12 @@ pub struct CaptionPlan {
     /// The most words on screen at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<u32>,
+    /// How the words come; it sets `mode` and `words` itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anim: Option<CaptionAnim>,
+    /// Where the captions sit (`below`, the layout's own room, when not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<CaptionPlace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
     /// Ignored: read from older clips.
@@ -63,9 +239,71 @@ pub struct CaptionPlan {
     /// Ignored: read from older clips.
     #[serde(default, skip_serializing_if = "plain")]
     pub offset: f64,
-    /// No captions at all (a gaming clip keeps the game's own subtitles readable).
+    /// No captions at all (the title stays, if there is one).
     #[serde(default, skip_serializing_if = "plain")]
     pub off: bool,
+}
+
+/// A card or sticker the clip's title goes on, in place of the normal headline (`packages/captions/src/template.ts` draws them). A card
+/// shows the whole picture in a window (its layouts are `post_card` and `news_card`); a sticker goes over the full-frame picture.
+/// The words on them are the person's own (the clip's title is the clip's hook). Nothing on them is a number or a mark that is not the person's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Template {
+    /// A social post: a round avatar with the initials of `name`, the name and the handle, the title as the post, the picture in a rounded
+    /// window and a quiet row of icons under it. Light, or dark.
+    Post { dark: bool, name: String, handle: String },
+    /// Breaking news: a red banner, the title as a headline block, the picture, a moving ticker with the title along the bottom.
+    News,
+    /// A big white rounded box with the title on top of the full-frame picture.
+    Hook,
+    /// A poll sticker: a question and two answers (no numbers).
+    Poll { question: String, a: String, b: String },
+    /// A "reply to a comment" bubble with the person's comment.
+    Comment { text: String },
+}
+
+impl Template {
+    /// Whether it shows the whole picture in a window, with its own background (the others go over the full-frame picture).
+    pub fn is_card(&self) -> bool {
+        matches!(self, Template::Post { .. } | Template::News)
+    }
+
+    /// The layout a card needs: the picture whole in its window. A sticker has none of its own.
+    pub fn layout(&self) -> Option<&'static str> {
+        match self {
+            Template::Post { .. } => Some("post_card"),
+            Template::News => Some("news_card"),
+            _ => None,
+        }
+    }
+
+    /// What is wrong with the words on it, as the end of "the style settings are not right: ...".
+    pub fn fault(&self) -> Option<String> {
+        let words = |text: &str, most: usize| !text.trim().is_empty() && one_line_within(text, most);
+        let (ok, what) = match self {
+            Template::Post { name, handle, .. } => (words(name, NAME_LONGEST) && words(handle, HANDLE_LONGEST), "the name or the handle of the post card"),
+            Template::News | Template::Hook => (true, ""),
+            Template::Poll { question, a, b } => (words(question, QUESTION_LONGEST) && words(a, ANSWER_LONGEST) && words(b, ANSWER_LONGEST), "the question or an answer of the poll"),
+            Template::Comment { text } => (words(text, COMMENT_LONGEST), "the comment"),
+        };
+        (!ok).then(|| format!("{what} is empty or too long"))
+    }
+}
+
+/// The most the words of a template may be (letters).
+pub const NAME_LONGEST: usize = 30;
+pub const HANDLE_LONGEST: usize = 30;
+pub const QUESTION_LONGEST: usize = 60;
+pub const ANSWER_LONGEST: usize = 24;
+pub const COMMENT_LONGEST: usize = 120;
+/// The most the second line under a headline may be (letters).
+pub const SUB_LINE_LONGEST: usize = 60;
+
+/// Whether a text is one line of at most `most` letters: no control characters, so no line break. The rule for every line of text a person types
+/// for a clip; each caller says for itself whether it may be empty.
+pub fn one_line_within(text: &str, most: usize) -> bool {
+    text.chars().count() <= most && !text.chars().any(char::is_control)
 }
 
 /// What the clip's title is.
@@ -74,6 +312,8 @@ pub struct CaptionPlan {
 pub enum Title {
     /// No title.
     Off,
+    /// The caption style's own title, with a smaller second line (`text`) under it.
+    Sub { text: String },
     /// A bar for the whole clip: the clip's hook (or `text`), one word in the highlight colour, and perhaps an emoji (a sticker's name).
     Bar {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,6 +401,46 @@ pub struct EndCard {
     pub fade_in: f64,
 }
 
+/// What is done at the clip's big moments (its punchlines, else its strongest line): `none` is nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Emph {
+    None,
+    /// A quick zoom toward the face (the `zoom` effect).
+    Zoom,
+    /// A short camera shake (the `shake` effect).
+    Shake,
+}
+
+/// What the picture does at its cuts. A clip with no choice has hard cuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cuts {
+    /// A warm orange flare over the cut (drawn with the captions, `packages/captions/src/leak.ts`), where the picture jumps: a stretch cut out, another speaker,
+    /// a push in on the face; one at the start when the clip has no cut.
+    Leak,
+}
+
+/// A "Follow for more" badge that slides up near the bottom of the picture, over the picture and above the captions, for the last seconds of the clip.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FollowBadge {
+    /// What it says: "Follow for more" when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// How long it is on screen at the end of the clip, in seconds: 2 when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+}
+
+/// The person's own logo as a watermark: a small picture in the top right corner for the whole clip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Watermark {
+    /// The full path of a picture (PNG with a see-through background is best; JPEG and WebP work).
+    pub image: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ending {
@@ -173,6 +453,10 @@ pub struct Ending {
     /// The usual is a hundredth of a second, which only keeps the cut from clicking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_fade: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<FollowBadge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<Watermark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,6 +472,18 @@ pub struct Recipe {
     pub opening: Option<Opening>,
     #[serde(default, skip_serializing_if = "plain_ending")]
     pub ending: Ending,
+    /// How the people sit in the frame; the layout the clip was planned with when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Framing>,
+    /// How tall the video is (`9:16` when not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<Shape>,
+    /// What shows behind the picture (the layout's own, black or blurred, when not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<Background>,
+    /// Padding round the picture, and rounded corners (edge to edge when not given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad: Option<Pad>,
     /// The music bed the preset suggested (a track or family and a level), kept as it was given; the bed itself is the clip's `music`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Value>,
@@ -196,14 +492,36 @@ pub struct Recipe {
     pub edit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_ending: Option<String>,
+    /// What is done at the clip's big moments; the effects that make it are the clip's own `effects` (put there by the style).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emph: Option<Emph>,
+    /// What the picture does at its cuts (a light leak), drawn with the captions; hard cuts when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuts: Option<Cuts>,
+    /// A card or sticker the title goes on, in place of the headline (`title` is then not drawn).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<Template>,
 }
 
 fn plain_ending(ending: &Ending) -> bool {
-    ending.fade_out.is_none() && ending.card.is_none() && ending.audio_fade.is_none()
+    ending.fade_out.is_none() && ending.card.is_none() && ending.audio_fade.is_none() && ending.follow.is_none() && ending.logo.is_none()
 }
 
-/// The picture files an end card may show.
+/// The picture files an end card or a logo may be.
 const PICTURE_TYPES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+
+/// Whether `path` is the full path of a picture file of a kind the render reads.
+pub fn is_picture_path(path: &str) -> bool {
+    let known = std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| PICTURE_TYPES.contains(&extension.to_lowercase().as_str()));
+    std::path::Path::new(path).is_absolute() && known
+}
+
+/// The longest a follow badge's text is, in characters, and how long it may be on screen, in seconds.
+pub const FOLLOW_LONGEST: usize = 40;
+pub const FOLLOW_SECONDS: std::ops::RangeInclusive<f64> = 0.8..=6.0;
 
 impl ClipFile {
     /// How long the end card the clip's style gives it runs, in seconds; 0 for a clip with no card.
@@ -231,6 +549,11 @@ impl Recipe {
         if !(-0.5..=0.5).contains(&self.captions.offset) {
             return Some("the caption offset is not from -0.5 to 0.5".into());
         }
+        if let Some(Title::Sub { text }) = &self.title {
+            if text.trim().is_empty() || !one_line_within(text, SUB_LINE_LONGEST) {
+                return Some(format!("the second line of the title is empty or longer than {SUB_LINE_LONGEST} characters"));
+            }
+        }
         if let Some(Title::Bar { text, emoji, .. }) = &self.title {
             if text.as_ref().is_some_and(|text| text.trim().is_empty()) {
                 return Some("the title bar has an empty text".into());
@@ -244,6 +567,9 @@ impl Recipe {
             if emoji.as_ref().is_some_and(|name| !letters(name)) {
                 return Some("the emoji of the title bar is not the name of a sticker".into());
             }
+        }
+        if let Some(fault) = self.template.as_ref().and_then(Template::fault) {
+            return Some(fault);
         }
         if let Some(opening) = &self.opening {
             let share = |value: f64| value > 0.0 && value <= 1.0;
@@ -275,17 +601,58 @@ impl Recipe {
             if card.colour.as_ref().is_some_and(|colour| !is_colour(colour)) {
                 return Some("the colour of the end card is not a colour such as #ffffff".into());
             }
-            if let Some(image) = &card.image {
-                let known = std::path::Path::new(image)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| PICTURE_TYPES.contains(&extension.to_lowercase().as_str()));
-                if !std::path::Path::new(image).is_absolute() || !known {
-                    return Some("the logo of the end card is not the full path of a PNG, JPEG or WebP file".into());
-                }
+            if card.image.as_ref().is_some_and(|image| !is_picture_path(image)) {
+                return Some("the logo of the end card is not the full path of a PNG, JPEG or WebP file".into());
             }
         }
+        if let Some(badge) = &self.ending.follow {
+            if badge.text.as_ref().is_some_and(|text| text.trim().is_empty() || !one_line_within(text, FOLLOW_LONGEST)) {
+                return Some(format!("the text of the follow badge is empty or longer than {FOLLOW_LONGEST} characters"));
+            }
+            if badge.seconds.is_some_and(|seconds| !FOLLOW_SECONDS.contains(&seconds)) {
+                return Some(format!("the follow badge is not on screen for {} to {} seconds", FOLLOW_SECONDS.start(), FOLLOW_SECONDS.end()));
+            }
+        }
+        if self.ending.logo.as_ref().is_some_and(|logo| !is_picture_path(&logo.image)) {
+            return Some("the logo watermark is not the full path of a PNG, JPEG or WebP file".into());
+        }
+        match &self.bg {
+            Some(Background::Colour { colour }) if !is_colour(colour) => {
+                return Some("the background colour is not a colour such as #1f3a5f".into());
+            }
+            Some(Background::Gradient { from, to }) if !is_colour(from) || !is_colour(to) => {
+                return Some("a colour of the background gradient is not a colour such as #1f3a5f".into());
+            }
+            Some(Background::Image { file }) if !is_picture_path(file) => {
+                return Some("the background picture is not the full path of a PNG, JPEG or WebP file".into());
+            }
+            _ => {}
+        }
         None
+    }
+
+    /// How tall the video is.
+    pub fn shape(&self) -> Shape {
+        self.size.unwrap_or_default()
+    }
+
+    /// The padding round the picture.
+    pub fn padding(&self) -> Pad {
+        self.pad.unwrap_or_default()
+    }
+
+    /// Whether the captions are not on the empty canvas under the picture: there are none, or they are drawn over the picture (any place but `Below`).
+    /// The solo picture then fills the whole frame, as there is nothing to keep room for.
+    pub fn captions_on_picture(&self) -> bool {
+        self.captions.off || self.captions.place.is_some_and(|place| place != CaptionPlace::Below)
+    }
+}
+
+
+impl ClipFile {
+    /// How tall the video is: 9:16 unless the clip's style says another shape.
+    pub fn shape(&self) -> Shape {
+        self.recipe.as_ref().map_or_else(Shape::default, Recipe::shape)
     }
 }
 
@@ -296,6 +663,18 @@ mod tests {
 
     fn recipe(value: Value) -> Recipe {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn the_names_of_a_frame_and_a_padding_are_the_ones_a_clip_file_writes() {
+        for frame in Framing::ALL {
+            assert_eq!(serde_json::to_value(frame).unwrap(), json!(frame.name()));
+            assert_eq!(Framing::from_name(frame.name()), Some(frame));
+        }
+        assert_eq!(Framing::from_name("sideways"), None);
+        for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
+            assert_eq!(serde_json::to_value(pad).unwrap(), json!(pad.name()));
+        }
     }
 
     #[test]
@@ -312,6 +691,35 @@ mod tests {
         assert_eq!(one.ending.card.as_ref().unwrap().fade_in, 0.333);
         assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&one).unwrap()).unwrap(), one);
         assert_eq!(one.fault(), None);
+        // The options of the studio: how the words come, where they sit, a title with a second line.
+        let studio = recipe(json!({
+            "name": "studio",
+            "captions": {"anim": "popline", "place": "middle"},
+            "title": {"mode": "sub", "text": "From the full episode"}
+        }));
+        assert_eq!(studio.captions.anim, Some(CaptionAnim::Popline));
+        assert_eq!(studio.captions.place, Some(CaptionPlace::Middle));
+        assert_eq!(studio.title, Some(Title::Sub { text: "From the full episode".into() }));
+        assert_eq!(studio.fault(), None);
+        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&studio).unwrap()).unwrap(), studio);
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "captions": {"anim": "wobble"}})).is_err());
+        // The frame, shape, background and padding of the studio, and a clip's own shape.
+        let framed = recipe(json!({
+            "name": "studio",
+            "frame": "pip",
+            "size": "4:5",
+            "bg": {"kind": "gradient", "from": "#2b1055", "to": "#7597de"},
+            "pad": "rounded"
+        }));
+        assert_eq!((framed.frame, framed.size, framed.pad), (Some(Framing::Pip), Some(Shape::Portrait), Some(Pad::Rounded)));
+        assert_eq!(framed.fault(), None);
+        assert_eq!((framed.shape().height(), framed.padding()), (1350, Pad::Rounded));
+        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&framed).unwrap()).unwrap(), framed);
+        assert_eq!((recipe(json!({"name": "x"})).shape(), recipe(json!({"name": "x"})).padding()), (Shape::Tall, Pad::None));
+        assert_eq!(recipe(json!({"name": "x", "size": "1:1"})).shape().label(), "1:1");
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "size": "16:9"})).is_err());
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "frame": "wobble"})).is_err());
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "bg": {"kind": "video"}})).is_err());
         // What is not given is not written.
         assert_eq!(
             serde_json::to_value(recipe(json!({"name": "x"}))).unwrap(),
@@ -322,9 +730,32 @@ mod tests {
     }
 
     #[test]
+    fn the_moves_of_the_studio_are_written_short_read_back_and_checked() {
+        let moves = recipe(json!({
+            "name": "studio",
+            "emph": "zoom",
+            "ending": {"follow": {"text": "Follow for more", "seconds": 2.0}, "logo": {"image": "/Users/me/logo.png"}}
+        }));
+        assert_eq!(moves.emph, Some(Emph::Zoom));
+        assert_eq!(moves.ending.follow.as_ref().unwrap().seconds, Some(2.0));
+        assert_eq!(moves.ending.logo.as_ref().unwrap().image, "/Users/me/logo.png");
+        assert_eq!(moves.fault(), None);
+        assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&moves).unwrap()).unwrap(), moves);
+        // The badge may be left as it is (text and length are the usual), and a recipe that has none of it writes none of it.
+        let usual = recipe(json!({"name": "x", "ending": {"follow": {}}}));
+        assert_eq!(serde_json::to_value(&usual).unwrap(), json!({"name": "x", "captions": {}, "ending": {"follow": {}}}));
+        assert_eq!(serde_json::to_value(recipe(json!({"name": "x", "emph": "none"}))).unwrap()["emph"], "none");
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "emph": "wobble"})).is_err());
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "ending": {"logo": {}}})).is_err());
+        let empty = recipe(json!({"name": "x", "ending": {}}));
+        assert_eq!(serde_json::to_value(&empty).unwrap(), json!({"name": "x", "captions": {}}));
+    }
+
+    #[test]
     fn a_recipe_that_cannot_be_drawn_is_named() {
         let fault = |value: Value| recipe(json!({"name": "x"}).as_object().unwrap().iter().chain(value.as_object().unwrap()).map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into()).fault();
         assert!(fault(json!({"captions": {"words": 20}})).unwrap().contains("caption words"));
+        assert!(fault(json!({"title": {"mode": "sub", "text": " "}})).unwrap().contains("second line"));
         assert!(fault(json!({"opening": {"kind": "scale_up", "seconds": 0.0}})).unwrap().contains("opening"));
         assert!(fault(json!({"ending": {"fade_out": 9.0}})).unwrap().contains("fade out"));
         assert!(fault(json!({"ending": {"card": {"seconds": 99.0}}})).unwrap().contains("end card"));
@@ -333,5 +764,18 @@ mod tests {
         assert!(fault(json!({"ending": {"card": {"seconds": 1.0, "colour": "red"}}})).unwrap().contains("colour"));
         assert!(fault(json!({"title": {"mode": "bar", "emoji": "../x"}})).unwrap().contains("sticker"));
         assert_eq!(fault(json!({"ending": {"card": {"seconds": 1.0, "image": "/a/b.PNG"}}})), None);
+        assert!(fault(json!({"ending": {"follow": {"text": " "}}})).unwrap().contains("follow badge"));
+        assert!(fault(json!({"ending": {"follow": {"text": "x".repeat(41)}}})).unwrap().contains("follow badge"));
+        assert!(fault(json!({"ending": {"follow": {"seconds": 0.1}}})).unwrap().contains("on screen"));
+        assert!(fault(json!({"ending": {"follow": {"seconds": 9.0}}})).unwrap().contains("on screen"));
+        assert!(fault(json!({"ending": {"logo": {"image": "logo.png"}}})).unwrap().contains("watermark"));
+        assert!(fault(json!({"ending": {"logo": {"image": "/a/b.gif"}}})).unwrap().contains("watermark"));
+        assert_eq!(fault(json!({"ending": {"follow": {"text": "Folge uns", "seconds": 3.0}, "logo": {"image": "/a/b.png"}}})), None);
+        assert!(fault(json!({"bg": {"kind": "colour", "colour": "navy"}})).unwrap().contains("background colour"));
+        assert!(fault(json!({"bg": {"kind": "gradient", "from": "#fff", "to": "blue"}})).unwrap().contains("gradient"));
+        assert!(fault(json!({"bg": {"kind": "image", "file": "pic.jpg"}})).unwrap().contains("background picture"));
+        assert!(fault(json!({"bg": {"kind": "image", "file": "/a/b.gif"}})).unwrap().contains("background picture"));
+        assert_eq!(fault(json!({"bg": {"kind": "image", "file": "/a/b.webp"}})), None);
+        assert_eq!(fault(json!({"bg": {"kind": "colour", "colour": "#1f3a5f"}, "size": "1:1", "pad": "padded", "frame": "trio"})), None);
     }
 }

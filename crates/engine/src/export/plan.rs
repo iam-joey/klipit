@@ -8,17 +8,19 @@
 //! picture, and the sound track made for the clip is its sound.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+use super::bound::looped_still;
 use super::effects;
 use super::reveal;
 use super::settings::Settings;
-use super::size::Size;
+use super::size::{draws_own_captions, Size};
 use super::source::{frame_spans, total_frames, Colour, FrameSpan, Picture};
+use super::stage::{self, Blur, Piece};
 use super::Mode;
-use crate::clips::{ClipFile, Opening, OpeningKind, Part, Rect, Zoom};
+use crate::clips::{Background, ClipFile, Opening, OpeningKind, Part, Rect, Zoom};
 use crate::intake::media::guard_inputs;
 use crate::layouts::kinds::speaker_focus::zoomed;
 use crate::layouts::slot::Area;
@@ -37,6 +39,10 @@ const FULL_FRAME_ON_BLUR: &str = "full_frame_on_blur";
 const BAND_ON_BLACK: &str = "band_on_black";
 const FULL_FRAME_ON_DARK: &str = "full_frame_on_dark";
 const TWO_UP: &str = "two_up";
+const THREE_UP: &str = "three_up";
+const PICTURE_IN_PICTURE: &str = "picture_in_picture";
+const POST_CARD: &str = "post_card";
+const NEWS_CARD: &str = "news_card";
 
 /// One stretch of the picture that is drawn one way.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,9 +69,14 @@ pub struct Plan {
 }
 
 /// What the caption program wrote for one clip: when each picture is on screen.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
 pub struct CaptionList {
     pub frames: Vec<CaptionFrame>,
+    /// The caption style the pictures were drawn in, and their frame rate: what a second drawing of them (at 4K) must be given to come out the same.
+    #[serde(default)]
+    pub style: Option<String>,
+    #[serde(default)]
+    pub fps: Option<f64>,
     /// The width the pictures were drawn at; 1080 when the list does not say. Pictures drawn at the size of the frame are laid on
     /// as they are, the others are scaled to it.
     #[serde(default)]
@@ -73,6 +84,24 @@ pub struct CaptionList {
     /// The picture of the end card's text, when the clip has one: a transparent 1080 x 1920 picture in the same folder.
     #[serde(default)]
     pub endcard: Option<String>,
+    /// The news ticker, when the clip has one: a strip that slides to the left under the pictures instead of being a picture of its own at every frame.
+    #[serde(default)]
+    pub ticker: Option<TickerStrip>,
+}
+
+/// The strip the captions program drew for a news ticker (`packages/captions/src/template.ts`, `Ticker`): the red bar with the title repeated along it, a
+/// picture in the same folder as the caption pictures, drawn at the pictures' width. The sizes are those of the 1080-wide frame.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct TickerStrip {
+    pub file: String,
+    /// Where the bar goes from the top of the frame, and how tall it is.
+    pub y: f64,
+    pub height: f64,
+    /// Pixels a second the text moves to the left, and after how many pixels it repeats.
+    pub speed: f64,
+    pub period: f64,
+    /// The frame rate the moves are whole pixels at.
+    pub fps: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
@@ -86,6 +115,10 @@ pub struct CaptionFrame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Encoders {
     pub x264: bool,
+    /// The Mac's own H.264 encoder (`h264_videotoolbox`).
+    pub videotoolbox: bool,
+    /// The Mac's own H.265 encoder (`hevc_videotoolbox`), for 4K at more frames a second than H.264 holds.
+    pub hevc_videotoolbox: bool,
 }
 
 /// A stretch of the finished clip, as frames: `from` up to, not including, `to`.
@@ -256,6 +289,9 @@ pub fn captions_in(list: &CaptionList, fps: f64, window: Window) -> CaptionList 
         frames,
         width: list.width,
         endcard: list.endcard.clone(),
+        ticker: list.ticker.clone(),
+        style: list.style.clone(),
+        fps: list.fps,
     }
 }
 
@@ -319,15 +355,14 @@ fn crop_filter((x, y, w, h): (u32, u32, u32, u32)) -> String {
 }
 
 /// Scales to the size of a placement and, when that is not the whole frame, puts it on black.
-fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str, size: Size) -> String {
+fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str, size: Size, frame_height: u32) -> String {
     let scale = format!("scale={w}:{h}:flags={resize}");
-    if (x, y, w, h) == (0, 0, size.width(), size.height()) {
+    if (x, y, w, h) == (0, 0, size.width(), frame_height) {
         scale
     } else {
         format!(
-            "{scale},pad={}:{}:{x}:{y}:color=black",
-            size.width(),
-            size.height()
+            "{scale},pad={}:{frame_height}:{x}:{y}:color=black",
+            size.width()
         )
     }
 }
@@ -397,11 +432,15 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     );
     let layout = part.layout.as_str();
     let size = wanted.size;
+    let frame_height = size.frame_height(clip.shape());
+    if staged(clip, layout) {
+        return draw_staged(n, stretch, wanted, settings);
+    }
     let mut graph = Vec::new();
     match layout {
         // The picture whole (or the close-up) in its place on black: `full_frame_on_dark` has no copy of the picture behind it, so that the
-        // canvas under the picture, where the captions are, is plain.
-        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK => {
+        // canvas under the picture, where the captions are, is plain. The cards' windows are the same (the card is drawn over the black).
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | POST_CARD | NEWS_CARD => {
             let mut crop = crop_of(part, clip, "picture")?;
             if layout == SPEAKER_FOCUS && stretch.zoom > 1.0 {
                 let size = (f64::from(clip.video.width), f64::from(clip.video.height));
@@ -421,7 +460,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             graph.push(format!(
                 "[t{n}]{},{},setsar=1[s{n}]",
                 crop_filter(pixels(crop, scale, picture)),
-                place_filter(placement(clip, layout, "picture", size)?, resize, size)
+                place_filter(placement(clip, layout, "picture", size)?, resize, size, frame_height)
             ));
         }
         FACECAM_ABOVE_GAMEPLAY | GAMEPLAY_ABOVE_FACECAM | GAME_WITH_INSET => {
@@ -436,7 +475,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
                 graph.push(format!(
                     "[b{n}]{},{}[g{n}]",
                     crop_filter(pixels(game, scale, picture)),
-                    place_filter(game_at, resize, size)
+                    place_filter(game_at, resize, size, frame_height)
                 ));
                 graph.push(format!(
                     "[a{n}]{},scale={}:{}:flags={resize}[f{n}]",
@@ -452,7 +491,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
                 graph.push(format!(
                     "[a{n}]{},{}[f{n}]",
                     crop_filter(pixels(face, scale, picture)),
-                    place_filter(face_at, resize, size)
+                    place_filter(face_at, resize, size, frame_height)
                 ));
                 graph.push(format!(
                     "[b{n}]{},scale={}:{}:flags={resize}[g{n}]",
@@ -477,7 +516,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             graph.push(format!(
                 "[a{n}]{},{}[f{n}]",
                 crop_filter(pixels(top, scale, picture)),
-                place_filter(top_at, resize, size)
+                place_filter(top_at, resize, size, frame_height)
             ));
             graph.push(format!(
                 "[b{n}]{},scale={}:{}:flags={resize}[g{n}]",
@@ -495,14 +534,12 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             let (x, y, w, h) = placement(clip, layout, "picture", size)?;
             let blur = &settings.blur;
             graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
+            // The crop is the frame's own shape: for 9:16 that is `9/32`, for 1:1 `1/2` and for 4:5 `2/5` of the picture's height, twice.
+            let shape_height = clip.shape().height();
+            let shrink = blur.shrink.max(1);
             graph.push(format!(
-                "[a{n}]crop='min(iw,trunc(ih*9/32)*2)':ih,scale={}:{}:flags=bilinear,boxblur={}:1,scale={}:{}:flags=bicubic{}[bg{n}]",
-                WIDTH / blur.shrink.max(1),
-                HEIGHT / blur.shrink.max(1),
-                blur.radius,
-                size.width(),
-                size.height(),
-                plain_below(y + h)
+                "[a{n}]{}[bg{n}]",
+                stage::blurred((WIDTH, shape_height * 2), (WIDTH / shrink, shape_height / shrink), blur.radius, (size.width(), frame_height), y + h)
             ));
             graph.push(format!(
                 "[b{n}]{},scale={w}:{h}:flags={resize}[fg{n}]",
@@ -515,9 +552,100 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     Ok(graph)
 }
 
-/// Black over the background copy from `top` down: the captions sit there, and no picture, blurred or not, is behind them.
-fn plain_below(top: u32) -> String {
-    format!(",drawbox=x=0:y={top}:w=iw:h=ih-{top}:color=black:t=fill")
+/// Whether a layout is drawn by [`stage`]: one that has a background or corners the plain filters cannot make (a background of the clip's
+/// style, a card with rounded corners, a window), or that is made of more pieces than they place.
+fn staged(clip: &ClipFile, layout: &str) -> bool {
+    // The cards place the picture in their own window, and their page is drawn over it.
+    if matches!(layout, POST_CARD | NEWS_CARD) {
+        return false;
+    }
+    matches!(layout, THREE_UP | PICTURE_IN_PICTURE)
+        || clip.recipe.as_ref().is_some_and(|recipe| recipe.bg.is_some())
+        || clip
+            .layout_settings
+            .get(layout)
+            .is_some_and(|settings| settings.contains_key("corners"))
+}
+
+/// The pieces a layout is made of, by the names its placements and its parts' crops use.
+fn pieces_of(layout: &str) -> Option<&'static [&'static str]> {
+    Some(match layout {
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | FULL_FRAME_ON_BLUR => &["picture"],
+        FACECAM_ABOVE_GAMEPLAY => &["face", "game"],
+        TWO_UP => &["top", "bottom"],
+        THREE_UP => &["top", "middle", "bottom"],
+        PICTURE_IN_PICTURE => &["picture", "window"],
+        _ => return None,
+    })
+}
+
+/// A number of the layout's settings that is about a piece (`corners` and `rings`: pixels on the 1080 frame), at the size of the export.
+fn pixels_of(clip: &ClipFile, layout: &str, key: &str, piece: &str, size: Size) -> u32 {
+    let at_1080 = clip
+        .layout_settings
+        .get(layout)
+        .and_then(|settings| settings.get(key))
+        .and_then(|values| values.get(piece))
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0);
+    if at_1080 <= 0.0 {
+        0
+    } else {
+        ((at_1080 * size.scale()).round() as u32).max(1)
+    }
+}
+
+/// The filters that draw one stretch of a layout that is staged: each piece cropped, scaled, rounded and put on the background.
+fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Result<Vec<String>> {
+    let (clip, picture) = (wanted.clip, wanted.picture);
+    let part = &clip.parts[stretch.part];
+    let (layout, size) = (part.layout.as_str(), wanted.size);
+    let scale = (
+        f64::from(picture.width) / f64::from(clip.video.width),
+        f64::from(picture.height) / f64::from(clip.video.height),
+    );
+    let names = pieces_of(layout).ok_or_else(|| bad_layout(clip, layout))?;
+    let mut pieces = Vec::new();
+    for name in names {
+        let mut crop = crop_of(part, clip, name)?;
+        if layout == SPEAKER_FOCUS && *name == "picture" && stretch.zoom > 1.0 {
+            let video = (f64::from(clip.video.width), f64::from(clip.video.height));
+            let closer = zoomed(&Area::from(crop), &Area::from(crop_of(part, clip, "focus")?), stretch.zoom, video);
+            crop = Rect {
+                x: closer.x as u32,
+                y: closer.y as u32,
+                width: closer.width as u32,
+                height: closer.height as u32,
+            };
+        }
+        pieces.push(Piece {
+            crop: crop_filter(pixels(crop, scale, picture)),
+            at: placement(clip, layout, name, size)?,
+            radius: pixels_of(clip, layout, "corners", name, size),
+            ring: pixels_of(clip, layout, "rings", name, size),
+        });
+    }
+    let lowest = pieces.iter().map(|piece| piece.at.1 + piece.at.3).max().unwrap_or(0);
+    let blur = Blur { shrink: settings.blur.shrink, radius: settings.blur.radius, plain_from: lowest };
+    let behind = clip.recipe.as_ref().and_then(|recipe| recipe.bg.clone()).unwrap_or(if layout == FULL_FRAME_ON_BLUR { Background::Blur } else { Background::Black });
+    if let Background::Image { file } = &behind {
+        if !stage::readable(file) {
+            return Err(Problem::new(Code::BadFile, "The background picture of the clip's style is not there.")
+                .detail(file.clone())
+                .fix("Pick the picture again in the background section, or pick another background.")
+                .about(clip.id.clone())
+                .into());
+        }
+    }
+    let fps = picture.fps_text();
+    let frame = stage::Frame {
+        width: size.width(),
+        height: size.frame_height(clip.shape()),
+        fps_text: &fps,
+        frames: stretch.frames,
+        resize: settings.resize(wanted.mode),
+    };
+    Ok(stage::compose(n, &format!("t{n}"), &format!("s{n}"), &pieces, &behind, &blur, &frame))
 }
 
 /// The colour matrix the caption pictures are converted with, so that their colours match the picture they are laid on.
@@ -561,12 +689,35 @@ impl Reading {
     }
 }
 
+/// Whether the final video is made as H.265 (`hvc1`): 4K at more frames a second than H.264 holds a level phones play (5.1), when the Mac can.
+fn is_hevc(wanted: &Wanted, settings: &Settings) -> bool {
+    four_k(wanted) && wanted.encoders.hevc_videotoolbox && wanted.picture.fps_value() > settings.fourk.h264_most_fps
+}
+
+/// Whether the final video is made by the 4K recipe: the Mac's hardware encoder, and a bitrate for the size.
+fn four_k(wanted: &Wanted) -> bool {
+    draws_own_captions(wanted.mode, wanted.size) && wanted.encoders.videotoolbox
+}
+
 /// The encoder's arguments.
 fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
     let fps = wanted.picture.fps_value();
+    let hevc = is_hevc(wanted, settings);
+    // How often a picture that can be jumped to is made, in frames: the same for the final video whichever encoder makes it.
+    let keyframes = (settings.finished.keyframe_seconds * fps).round().max(1.0).to_string();
     let mut args: Vec<String> = Vec::new();
     let mut add = |items: &[&str]| args.extend(items.iter().map(|item| item.to_string()));
     match wanted.mode {
+        Mode::Final if four_k(wanted) => {
+            if hevc {
+                add(&["-c:v", &settings.fourk.hevc_encoder, "-b:v", &format!("{}k", settings.fourk.hevc_video_kbps), "-profile:v", "main"]);
+            } else {
+                // Level 5.1 holds 2160 x 3840 up to 30 frames a second, 5.2 up to 60.
+                let level = if fps > 30.0 { "5.2" } else { "5.1" };
+                add(&["-c:v", &settings.fourk.encoder, "-b:v", &format!("{}k", settings.fourk.video_kbps), "-profile:v", "high", "-level", level]);
+            }
+            add(&["-g", &keyframes, "-allow_sw", "1"]);
+        }
         Mode::Draft if wanted.encoders.x264 => {
             let crf = if wanted.stage == Stage::Base {
                 settings.draft.base_crf
@@ -585,7 +736,6 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
             ]);
         }
         Mode::Final if wanted.encoders.x264 => {
-            let keyframes = (settings.finished.keyframe_seconds * fps).round().max(1.0);
             add(&[
                 "-c:v",
                 &settings.finished.encoder,
@@ -596,7 +746,7 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
                 "-profile:v",
                 "high",
                 "-g",
-                &keyframes.to_string(),
+                &keyframes,
             ]);
         }
         mode => {
@@ -645,7 +795,7 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
         "-fps_mode",
         "cfr",
         "-tag:v",
-        "avc1",
+        if hevc { "hvc1" } else { "avc1" },
     ]);
     if wanted.sound.is_some() {
         add(&[
@@ -717,8 +867,10 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let fps_text = picture.fps_text();
     let canvas = reveal::Canvas {
         size: wanted.size,
+        shape: clip.shape(),
         fps,
         fps_text: &fps_text,
+        drawn_at: wanted.captions.and_then(|(_, list)| list.width).unwrap_or(WIDTH),
     };
     let (opening, whole_tail, card_image) = finishing(wanted, canvas, clip_frames as f64 / fps)?;
     let card_frames = whole_tail.as_ref().map_or(0, reveal::Tail::card_frames);
@@ -851,6 +1003,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             &effects::Clock::new(&spans, fps),
             effects::Frame {
                 size: wanted.size,
+                shape: clip.shape(),
                 fps,
             },
             &settings.effects,
@@ -879,7 +1032,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let opens = opening
         .as_ref()
         .filter(|_| stage != Stage::Base)
-        .and_then(|(open, area)| reveal::opening(open, *area, canvas, "raw", opened));
+        .and_then(|(open, area)| reveal::opening(open, *area, canvas, frames, clip.recipe.as_ref().and_then(|recipe| recipe.bg.as_ref()), "raw", opened));
     let joined_into = if opens.is_some() { "raw" } else { opened };
     let join = if count == 1 {
         String::new()
@@ -907,17 +1060,30 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     ));
     graph.extend(opens.into_iter().flatten());
     let mut listing = None;
+    let mut ticker_file: Option<PathBuf> = None;
     if let Some((folder, list)) = captions {
         // The pictures are 1080 x 1920 unless they were drawn at the size asked for. For another size they are scaled with their colours
         // weighted by their opacity, so that the edge of a letter does not take on the black of the clear pixels around it.
-        let resize = if list.width.unwrap_or(WIDTH) == wanted.size.width() {
-            String::new()
+        let drawn_at = canvas.drawn_at;
+        let same_width = drawn_at == wanted.size.width();
+        let resize = if same_width { String::new() } else { weighted_scale(&format!("{}:{}", wanted.size.width(), wanted.size.frame_height(clip.shape()))) };
+        graph.push(format!("[{CAPTIONS_INPUT}:v]fps={},{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
+        // The news ticker slides along under the captions, which are drawn with a hole where it goes.
+        let under = if let Some(strip) = &list.ticker {
+            let factor = f64::from(wanted.size.width()) / f64::from(WIDTH);
+            let from = window.map_or(0, |window| window.from);
+            // The strip is scaled by the same share as the pictures (not to the size of the frame, as they are).
+            let share = f64::from(wanted.size.width()) / f64::from(drawn_at);
+            let shrink = if same_width { String::new() } else { weighted_scale(&format!("trunc(iw*{share:.6}/2)*2:trunc(ih*{share:.6}/2)*2")) };
+            graph.push(format!("[{STRIP_INPUT}:v]{shrink}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[strip]", matrix(&picture.colour)));
+            graph.push(format!("[base][strip]{}[ticked]", ticker_overlay(strip, fps, from, factor)));
+            ticker_file = Some(folder.join(&strip.file));
+            "ticked"
         } else {
-            format!("format=gbrap,premultiply=inplace=1,scale={}:{}:flags=lanczos,unpremultiply=inplace=1,", wanted.size.width(), wanted.size.height())
+            "base"
         };
-        graph.push(format!("[1:v]fps={},{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
         graph.push(format!(
-            "[base][cap]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[{finished}]"
+            "[{under}][cap]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[{finished}]"
         ));
         listing = Some(caption_listing(folder, list)?);
     }
@@ -926,8 +1092,9 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         graph.push(bar.source.clone());
         graph.push(format!("[track][bar]{},format=yuv420p[{last}]", bar.overlay));
     }
-    // The inputs are the picture, the captions when there are any, the sound when there is any; the end card's picture comes after them.
-    let card_input = 1 + usize::from(listing.is_some()) + usize::from(wanted.sound.is_some());
+    // The inputs are the picture, the captions when there are any, the news ticker's strip, the sound when there is any; the end card's picture comes after them.
+    let sound_input = 1 + usize::from(listing.is_some()) + usize::from(ticker_file.is_some());
+    let card_input = sound_input + usize::from(wanted.sound.is_some());
     let card_image = card_image.filter(|_| window.is_none());
     if let Some(tail) = &tail {
         graph.extend(reveal::finish(tail, canvas, "comp", "vout", card_image.as_ref().map(|_| card_input), matrix(&picture.colour)));
@@ -957,21 +1124,16 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             wanted.listing_path.display().to_string(),
         ]);
     }
+    if let Some(strip) = &ticker_file {
+        // A still, repeated for as long as the clip is.
+        args.extend(looped_still(strip, &fps_text, fps, last_frame - reading.base + 2));
+    }
     if let Some(sound) = wanted.sound {
         args.extend(["-i".into(), sound.display().to_string()]);
     }
     if let (Some(image), Some(tail)) = (&card_image, &tail) {
         // A still, repeated for as long as the card is on.
-        args.extend([
-            "-loop".into(),
-            "1".into(),
-            "-framerate".into(),
-            fps_text.clone(),
-            "-t".into(),
-            format!("{:.3}", tail.card_frames() as f64 / fps + 1.0),
-            "-i".into(),
-            image.display().to_string(),
-        ]);
+        args.extend(looped_still(image, &fps_text, fps, tail.card_frames()));
     }
     // The picture and the sound came from a download: they may open files, and nothing on the network.
     args = guard_inputs(&args);
@@ -980,7 +1142,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     if wanted.sound.is_some() {
         args.extend([
             "-map".into(),
-            format!("{}:a", if listing.is_some() { 2 } else { 1 }),
+            format!("{sound_input}:a"),
         ]);
     }
     args.extend(encoder_args(wanted, settings));
@@ -1042,16 +1204,7 @@ fn card_job(
     graph.push("[voutc]null[vout]".into());
     let mut args = job_header();
     if let Some(image) = image {
-        args.extend([
-            "-loop".into(),
-            "1".into(),
-            "-framerate".into(),
-            canvas.fps_text.to_string(),
-            "-t".into(),
-            format!("{:.3}", tail.card_frames() as f64 / fps + 1.0),
-            "-i".into(),
-            image.display().to_string(),
-        ]);
+        args.extend(looped_still(image, canvas.fps_text, fps, tail.card_frames()));
     }
     args = guard_inputs(&args);
     args.extend(["-filter_complex".into(), graph.join(";")]);
@@ -1132,7 +1285,7 @@ fn finishing(
 
 /// The rectangle of the frame an opening uncovers: the picture, when it sits on black in the middle of the frame; else the whole frame.
 fn reveal_area(clip: &ClipFile, size: Size) -> reveal::Area {
-    let whole = (0, 0, size.width(), size.height());
+    let whole = (0, 0, size.width(), size.frame_height(clip.shape()));
     let Some(part) = clip.parts.get(part_at(&clip.parts, clip.kept[0].start)) else {
         return whole;
     };
@@ -1140,6 +1293,27 @@ fn reveal_area(clip: &ClipFile, size: Size) -> reveal::Area {
         BAND_ON_BLACK => placement(clip, BAND_ON_BLACK, "picture", size).unwrap_or(whole),
         _ => whole,
     }
+}
+
+/// The overlay that slides the ticker's strip to the left: at frame `n` of the finished clip (`from` frames into the whole clip when this is a window of it) it has
+/// gone `round(n * speed / fps)` pixels, as many as the captions program counts, round to the start when the text has gone by once. `factor` is the frame's width
+/// over 1080. The strip is laid on at a position of even pixels, which is what the picture's colours allow.
+fn ticker_overlay(strip: &TickerStrip, fps: f64, from: i64, factor: f64) -> String {
+    let moved = format!("round((round(t*{fps:.6})+{from})*{:.6}/{fps:.6})", strip.speed);
+    format!(
+        "overlay=x='-mod({moved},{:.6})*{factor:.6}':y={:.0}:eval=frame:eof_action=repeat:format=yuv420",
+        strip.period,
+        (strip.y * factor).round()
+    )
+}
+
+/// The inputs after the picture (0): the caption pictures, and the news ticker's strip when there is one.
+const CAPTIONS_INPUT: usize = 1;
+const STRIP_INPUT: usize = 2;
+
+/// The filters that scale a caption picture to `to` (a ffmpeg size), with the colours weighted by their opacity.
+fn weighted_scale(to: &str) -> String {
+    format!("format=gbrap,premultiply=inplace=1,scale={to}:flags=lanczos,unpremultiply=inplace=1,")
 }
 
 /// An ffconcat list that shows each caption picture for its time.
@@ -1242,7 +1416,7 @@ mod tests {
             listing_path: Path::new("/tmp/list.txt"),
             mode,
             size: Size::default(),
-            encoders: Encoders { x264: true },
+            encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
         }
     }
 
@@ -1424,7 +1598,9 @@ mod tests {
                 },
             ],
             endcard: None,
-        };
+            ticker: None,
+        ..Default::default()
+    };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c/it's"), &list));
         let plan = build(&job, &settings()).unwrap();
@@ -1465,7 +1641,9 @@ mod tests {
                 file: "blank.png".into(),
             }],
             endcard: None,
-        };
+            ticker: None,
+        ..Default::default()
+    };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &list));
         let plan = build(&job, &settings()).unwrap();
@@ -1476,6 +1654,37 @@ mod tests {
         assert!(graph.contains("overlay=x='0':y='"), "{graph}");
         // The length is the clip's: an opening adds no frames.
         assert_eq!((plan.frames, plan.extra_seconds), (88, 0.0));
+    }
+
+    #[test]
+    fn a_news_ticker_is_one_strip_slid_along_under_the_captions_at_a_whole_pixel_step_a_frame() {
+        let picture = picture();
+        let strip = TickerStrip { file: "ticker.png".into(), y: 1524.0, height: 66.0, speed: 180.0, period: 1473.5, fps: 25.0 };
+        let list = |ticker| CaptionList {
+            width: None,
+            frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }],
+            endcard: None,
+            ticker,
+        ..Default::default()
+    };
+        let (plain, clip) = (list(None), planned());
+        let mut job = wanted(&clip, &picture, Mode::Final);
+        job.captions = Some((Path::new("/c"), &plain));
+        let without = build(&job, &settings()).unwrap();
+        let with_strip = list(Some(strip.clone()));
+        job.captions = Some((Path::new("/c"), &with_strip));
+        let plan = build(&job, &settings()).unwrap();
+        let graph = graph_of(&plan);
+        // The strip is the input after the captions, so the sound is the one after it; the captions go over the strip, which goes over the picture.
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-i" && pair[1] == "/c/ticker.png"), "{:?}", plan.args);
+        assert!(graph.contains("[2:v]format=rgba"), "{graph}");
+        assert!(graph.contains("[base][strip]overlay=x='-mod(round((round(t*25.000000)+0)*180.000000/25.000000),1473.500000)*1.000000':y=1524:eval=frame"), "{graph}");
+        assert!(graph.contains("[ticked][cap]overlay=0:0"), "{graph}");
+        assert!(plan.args.windows(2).any(|pair| pair[0] == "-map" && pair[1] == "3:a"));
+        // A clip with none is as it always was.
+        assert!(!graph_of(&without).contains("strip") && !graph_of(&without).contains("ticked"));
+        // A window of the clip starts the count where it starts, and a smaller picture scales the strip by its share and the move by the frame's.
+        assert_eq!(ticker_overlay(&strip, 25.0, 50, 0.5), "overlay=x='-mod(round((round(t*25.000000)+50)*180.000000/25.000000),1473.500000)*0.500000':y=762:eval=frame:eof_action=repeat:format=yuv420");
     }
 
     #[test]
@@ -1490,7 +1699,9 @@ mod tests {
                 file: "blank.png".into(),
             }],
             endcard: Some("endcard.png".into()),
-        };
+            ticker: None,
+        ..Default::default()
+    };
         let folder = crate::process::scratch("plan-endcard");
         std::fs::write(folder.join("endcard.png"), b"x").unwrap();
         let mut job = wanted(&clip, &picture, Mode::Final);
@@ -1515,7 +1726,9 @@ mod tests {
             width: None,
             frames: list.frames.clone(),
             endcard: None,
-        };
+            ticker: None,
+        ..Default::default()
+    };
         undrawn.captions = Some((&folder, &without));
         assert_eq!(Problem::of(&build(&undrawn, &settings()).unwrap_err()).code, Code::NoCaptions);
         let logo = with_recipe(json!({"name": "x", "ending": {"card": {"seconds": 1.0, "image": "/nowhere/logo.png"}}}));
@@ -1579,7 +1792,9 @@ mod tests {
                 file: "x.png'\nfile '/etc/passwd".into(),
             }],
             endcard: None,
-        };
+            ticker: None,
+        ..Default::default()
+    };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &list));
         assert!(build(&job, &settings()).is_err());
@@ -1591,7 +1806,9 @@ mod tests {
                 file: "x.png".into(),
             }],
             endcard: None,
-        };
+            ticker: None,
+        ..Default::default()
+    };
         job.captions = Some((Path::new("/c\nfile '/etc/passwd"), &fine));
         assert!(build(&job, &settings()).is_err());
     }
@@ -1642,6 +1859,33 @@ mod tests {
                 && graph.contains("scale=1080:608:flags=lanczos"),
             "{graph}"
         );
+    }
+
+    #[test]
+    fn a_clip_without_a_background_or_rounded_corners_is_drawn_as_it_always_was_and_with_them_by_the_stage() {
+        let mut clip = planned();
+        clip.parts[0].layout = BAND_ON_BLACK.into();
+        clip.parts[0].crop.clear();
+        clip.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
+        clip.layout_settings.entry(BAND_ON_BLACK.into()).or_default().insert("placement".into(), json!({"picture": {"x": 54, "y": 656, "width": 972, "height": 547}}));
+        clip.kept = vec![Span { start: 10.0, end: 11.0 }];
+        clip.cuts.clear();
+        let plain = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        assert!(graph_of(&plain).contains("scale=972:546:flags=lanczos+accurate_rnd+full_chroma_int,pad=1080:1920:54:656:color=black"), "{}", graph_of(&plain));
+        assert!(!graph_of(&plain).contains("alphamerge"));
+        // Rounded corners and a background of the clip's style: the stage puts the picture on it.
+        clip.layout_settings.get_mut(BAND_ON_BLACK).unwrap().insert("corners".into(), json!({"picture": 48}));
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "bg": {"kind": "colour", "colour": "#1f3a5f"}, "pad": "rounded"})).unwrap());
+        let staged = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&staged);
+        assert!(graph.contains("color=c=0x1f3a5f:s=1080x1920") && graph.contains("alphamerge") && graph.contains("overlay=54:656"), "{graph}");
+        // At 4K the corners are twice as round.
+        let big = build(&Wanted { size: Size::P2160, ..wanted(&clip, &picture(), Mode::Final) }, &settings()).unwrap();
+        assert!(graph_of(&big).contains("W/2-96"), "{}", graph_of(&big));
+        // A square clip is a square frame: the colour source and the caption pictures are as tall as it is wide.
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "bg": {"kind": "black"}, "size": "1:1"})).unwrap());
+        let square = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        assert!(graph_of(&square).contains("s=1080x1080"), "{}", graph_of(&square));
     }
 
     #[test]
@@ -1713,7 +1957,9 @@ mod tests {
                 file: "0000.png".into(),
             }],
             endcard: None,
-        };
+            ticker: None,
+        ..Default::default()
+    };
         let pic = picture();
         let mut job = wanted(&clip, &pic, Mode::Preview);
         job.captions = Some((Path::new("/c"), &list));
@@ -1723,7 +1969,7 @@ mod tests {
         // The blur is made small as it always was, then enlarged to the frame; the sharp picture is scaled to its place.
         assert!(
             graph.contains(
-                "scale=108:192:flags=bilinear,boxblur=3:1,scale=2160:3840:flags=bicubic,drawbox=x=0:y=2368:w=iw:h=ih-2368:color=black:t=fill[bg0]"
+                "[a0]crop='min(iw,trunc(ih*1080/3840)*2)':ih,scale=108:192:flags=bilinear,boxblur=3:1,scale=2160:3840:flags=bicubic,drawbox=x=0:y=2368:w=iw:h=ih-2368:color=black:t=fill[bg0]"
             ),
             "{graph}"
         );
@@ -1748,6 +1994,71 @@ mod tests {
             .args
             .windows(2)
             .any(|pair| pair[0] == "-b:v" && pair[1] == "4000k"));
+    }
+
+    fn args_of(plan: &Plan, name: &str) -> Option<String> {
+        plan.args.windows(2).find(|pair| pair[0] == name).map(|pair| pair[1].clone())
+    }
+
+    #[test]
+    fn a_4k_export_uses_the_hardware_encoder_at_a_level_phones_play_and_hevc_only_above_30_frames() {
+        let (clip, mut pic) = (planned(), picture());
+        let mut job = wanted(&clip, &pic, Mode::Final);
+        job.size = Size::P2160;
+        let plan = build(&job, &settings()).unwrap();
+        // 25 frames a second: H.264 High at level 5.1, a bitrate for the size (not 24 Mbps times four), tagged avc1 for QuickTime.
+        for (name, value) in [("-c:v", "h264_videotoolbox"), ("-b:v", "16000k"), ("-profile:v", "high"), ("-level", "5.1"), ("-tag:v", "avc1"), ("-g", "50")] {
+            assert_eq!(args_of(&plan, name).as_deref(), Some(value), "{name}: {:?}", plan.args);
+        }
+        assert!(!plan.args.iter().any(|arg| arg == "-crf"), "x264 is not used at 4K");
+        // The 4K recipe is for the final file only: a preview or a draft at that size is made as it always was.
+        for mode in [Mode::Preview, Mode::Draft] {
+            let mut other = wanted(&clip, &pic, mode);
+            other.size = Size::P2160;
+            let plan = build(&other, &settings()).unwrap();
+            assert_eq!(args_of(&plan, "-level"), None, "{mode:?}");
+            assert_ne!(args_of(&plan, "-b:v").as_deref(), Some("16000k"), "{mode:?}");
+        }
+        // The size of every other final export is as it was: x264 at a constant quality.
+        job.size = Size::P1080;
+        let usual = build(&job, &settings()).unwrap();
+        assert_eq!((args_of(&usual, "-c:v").as_deref(), args_of(&usual, "-crf").as_deref()), (Some("libx264"), Some("15")));
+        // Above 30 frames a second H.264 needs level 5.2; the Mac's H.265 holds it as hvc1, which QuickTime and Safari play.
+        pic.fps = (60, 1);
+        let mut fast = wanted(&clip, &pic, Mode::Final);
+        fast.size = Size::P2160;
+        let plan = build(&fast, &settings()).unwrap();
+        for (name, value) in [("-c:v", "hevc_videotoolbox"), ("-b:v", "11000k"), ("-tag:v", "hvc1")] {
+            assert_eq!(args_of(&plan, name).as_deref(), Some(value), "{name}: {:?}", plan.args);
+        }
+        fast.encoders.hevc_videotoolbox = false;
+        let plan = build(&fast, &settings()).unwrap();
+        assert_eq!((args_of(&plan, "-c:v").as_deref(), args_of(&plan, "-level").as_deref(), args_of(&plan, "-tag:v").as_deref()), (Some("h264_videotoolbox"), Some("5.2"), Some("avc1")));
+        // Without any hardware encoder the usual way is used, as it was.
+        fast.encoders.videotoolbox = false;
+        assert_eq!(args_of(&build(&fast, &settings()).unwrap(), "-c:v").as_deref(), Some("libx264"));
+    }
+
+    #[test]
+    fn caption_pictures_drawn_at_the_frames_width_are_laid_on_as_they_are() {
+        let (clip, pic) = (planned(), picture());
+        let list = |width| CaptionList {
+            width,
+            frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }],
+            endcard: None,
+            ticker: None,
+        ..Default::default()
+    };
+        let (usual, big) = (list(None), list(Some(2160)));
+        let mut job = wanted(&clip, &pic, Mode::Final);
+        job.size = Size::P2160;
+        job.captions = Some((Path::new("/c"), &usual));
+        let enlarged = build(&job, &settings()).unwrap();
+        assert!(graph_of(&enlarged).contains("premultiply=inplace=1,scale=2160:3840:flags=lanczos"), "{}", graph_of(&enlarged));
+        job.captions = Some((Path::new("/c"), &big));
+        let drawn = build(&job, &settings()).unwrap();
+        assert!(graph_of(&drawn).contains("[1:v]fps=25/1,format=rgba,scale=out_color_matrix"), "{}", graph_of(&drawn));
+        assert!(!graph_of(&drawn).contains("premultiply"), "{}", graph_of(&drawn));
     }
 
     #[test]
@@ -1791,6 +2102,49 @@ mod tests {
                 "{:?}",
                 plan.args
             );
+        }
+    }
+
+    #[test]
+    fn every_generated_source_and_every_repeated_still_of_a_plan_is_bounded() {
+        use super::super::bound::unbounded;
+        let pic = picture();
+        let mut staged = planned();
+        staged.parts[0].layout = BAND_ON_BLACK.into();
+        staged.parts[0].crop.clear();
+        staged.parts[0].crop.insert("picture".into(), rect(0, 0, 1920, 1080));
+        staged.layout_settings.entry(BAND_ON_BLACK.into()).or_default().insert("placement".into(), json!({"picture": {"x": 54, "y": 656, "width": 972, "height": 547}}));
+        staged.layout_settings.get_mut(BAND_ON_BLACK).unwrap().insert("corners".into(), json!({"picture": 48}));
+        staged.effects.push(crate::clips::Effect::new(crate::clips::EffectKind::ProgressBar, 9.88, 16.12));
+        let recipes = [
+            json!({"name": "x", "bg": {"kind": "colour", "colour": "#1f3a5f"}, "pad": "rounded", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}),
+            json!({"name": "x", "bg": {"kind": "gradient", "from": "#ff7a18", "to": "#af002d"}, "pad": "rounded", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1, "start_width": 0.4}}),
+            json!({"name": "x", "bg": {"kind": "colour", "colour": "#1f3a5f"}, "opening": {"kind": "scale_up", "seconds": 0.5, "start_height": 0.3, "start_width": 0.3}}),
+            json!({"name": "x", "bg": {"kind": "black"}, "ending": {"fade_out": 0.3, "card": {"seconds": 2.0, "text": "@me"}}}),
+        ];
+        let folder = crate::process::scratch("plan-bounded");
+        std::fs::write(folder.join("endcard.png"), b"x").unwrap();
+        std::fs::write(folder.join("0000.png"), b"x").unwrap();
+        std::fs::write(folder.join("ticker.png"), b"x").unwrap();
+        let strip = TickerStrip { file: "ticker.png".into(), y: 1524.0, height: 66.0, speed: 180.0, period: 1473.5, fps: 25.0 };
+        for (n, recipe) in recipes.iter().enumerate() {
+            let mut clip = staged.clone();
+            clip.recipe = Some(serde_json::from_value(recipe.clone()).unwrap());
+            for with_captions in [false, true] {
+                // The end card's words are a caption picture: it needs them drawn.
+                if n == 3 && !with_captions {
+                    continue;
+                }
+                let list = CaptionList { width: None, frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], endcard: Some("endcard.png".into()), ticker: Some(strip.clone()), ..Default::default() };
+                let mut job = wanted(&clip, &pic, Mode::Final);
+                if with_captions {
+                    job.captions = Some((&folder, &list));
+                }
+                let plan = build(&job, &settings()).unwrap();
+                assert_eq!(unbounded(&plan.args), Vec::<String>::new(), "recipe {n}, captions {with_captions}: {}", graph_of(&plan));
+                // The progress bar's source is one of those checked.
+                assert!(graph_of(&plan).contains("[bar]"), "{}", graph_of(&plan));
+            }
         }
     }
 }

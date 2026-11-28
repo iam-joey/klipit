@@ -270,9 +270,52 @@ pub fn providers_in_order() -> Vec<Box<dyn ModelProvider>> {
     all
 }
 
+thread_local! {
+    /// Whether this thread is working offline: only on what is saved, never asking a model (see [`offline`]).
+    static OFFLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many times this thread asked for a model while it was offline, for a test that says a path never does.
+    #[cfg(test)]
+    pub(crate) static ASKED_OFFLINE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// What a thread is allowed: the offline state it was in, to be handed to the threads it starts (`Offline::enter`), which are not offline unless they are told so.
+#[derive(Clone, Copy)]
+pub struct Offline(bool);
+
+/// Puts the thread back as it was when it is dropped.
+pub struct OfflineGuard(bool);
+
+impl Drop for OfflineGuard {
+    fn drop(&mut self) {
+        OFFLINE.with(|offline| offline.set(self.0));
+    }
+}
+
+impl Offline {
+    /// How this thread is now, to be taken before a thread is started and entered inside it.
+    pub fn current() -> Self {
+        Self(OFFLINE.with(std::cell::Cell::get))
+    }
+
+    pub fn enter(self) -> OfflineGuard {
+        OFFLINE.with(|offline| OfflineGuard(offline.replace(self.0)))
+    }
+}
+
+/// From now until the guard is dropped, this thread (and any thread started from it that is handed [`Offline::current`]) is offline: [`default_provider`] says no.
+/// A look changed on clips already made uses only what is saved, and never a model.
+pub fn offline() -> OfflineGuard {
+    Offline(true).enter()
+}
+
 /// The provider to use: the one chosen in the settings when it is ready, otherwise the first that is ready, or a plain
 /// problem when none is.
 pub fn default_provider() -> Result<Box<dyn ModelProvider>> {
+    if OFFLINE.with(std::cell::Cell::get) {
+        #[cfg(test)]
+        ASKED_OFFLINE.with(|asked| asked.set(asked.get() + 1));
+        return Err(Problem::new(Code::Unexpected, "A model was asked for while only what is saved should be used.").fix("Send a report from Settings.").into());
+    }
     let mut first_problem = None;
     for provider in providers_in_order() {
         let status = provider.status();

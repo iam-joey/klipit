@@ -1,0 +1,102 @@
+// The mock engine's Style Studio. The list is what the engine serves (`servedCatalog.json`, written by a test of the engine, which fails when the
+// engine serves something else), so the screen is built against the engine's own data: the options, what each becomes, the status of each ready-made
+// style, the limits of typed words. The checking and the conflicts are a small stand-in for `StyleChoice::check` and `conflict`, in the same words.
+
+import served from "./servedCatalog.json";
+import { toProblem } from "../lib/problem";
+import { mockStudioLook } from "./mockStudioLook";
+import type { Bridge, StudioLook, StyleBlocked, StyleCatalog, StyleChoice, StyleGroupId, StylePick } from "./types";
+
+type Methods = Pick<Bridge, "styleCatalog" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook" | "studioPicture" | "studioPreviewCopy" | "styleBlocked">;
+
+/** The list as the engine serves it. */
+export function studioCatalog(): StyleCatalog {
+  return served as unknown as StyleCatalog;
+}
+
+/** `lookFile`: the address of a JSON file with the real data of a clip, to hand out instead of the invented (`?studiolook=` in a browser; for pictures of real clips). */
+export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["restyle"]; lookFile?: string }): Methods {
+  const catalog = studioCatalog();
+  const groups = catalog.sections.flatMap((s) => s.groups);
+  let saved: StyleChoice | null = null;
+
+  const check = (choice: StyleChoice) => {
+    const waiting: string[] = [];
+    for (const group of groups) {
+      const option = group.options.find((o) => o.id === choice[group.id as StyleGroupId]);
+      if (!option) throw toProblem({ code: "bad_input", message: `"${choice[group.id as StyleGroupId]}" is not one of the choices for ${group.label.toLowerCase()}.`, fix: "Pick one from the list.", subject: null, detail: null });
+      if (option.status === "to_build") waiting.push(`${group.label} “${option.label}”`);
+    }
+    if (waiting.length) throw toProblem({ code: "bad_input", message: `Not ready yet: ${waiting.join(", ")}. They are in the list so that you can see what is coming.`, fix: "Pick others for now.", subject: null, detail: null });
+    if (choice.headline === "sub" && !choice.subLine?.trim()) throw toProblem({ code: "bad_input", message: "The headline with a second line needs the second line.", fix: "Type the line that goes under the headline.", subject: null, detail: null });
+    if (choice.ending === "logo" && !choice.logo?.trim()) throw toProblem({ code: "bad_input", message: "The logo watermark needs your logo.", fix: "Pick the picture of your logo (a PNG with a see-through background looks best).", subject: null, detail: null });
+    if (choice.music === "rise" && choice.musicPeak <= choice.musicVolume) throw toProblem({ code: "bad_input", message: "The music has to rise to louder than it sits under the voice.", fix: "Pick a higher peak, or a lower volume.", subject: null, detail: null });
+    if (choice.ending === "handle" && !choice.handle?.trim()) throw toProblem({ code: "bad_input", message: "The handle card needs your handle.", fix: "Type your handle, for example @yourname.", subject: null, detail: null });
+  };
+
+  /** `StyleChoice::conflict` and `with_pick`: choices that do not go together (a card or sticker decides the frame; a card is for the tall frame and has its captions under the picture). */
+  const several = ["split", "pip", "trio"];
+  const optionOf = (group: string, id: string) => groups.find((g) => g.id === group)?.options.find((o) => o.id === id);
+  const templateKind = (id: string) => (optionOf("template", id)?.maps_to?.template as { kind?: string } | undefined)?.kind;
+  const conflict = (choice: StyleChoice): { message: string; fix: string } | null => {
+    const kind = templateKind(choice.template);
+    const card = kind === "post" || kind === "news";
+    const sticker = kind !== undefined && !card;
+    if (card && choice.size !== "9:16") return { message: "The post card and the news card are made for the tall 9:16 frame.", fix: "Pick 9:16 for the size, or no card." };
+    if (card && choice.frame !== "centered") return { message: "A post card or news card needs the Centred frame.", fix: "Pick Centred for the frame, or no card." };
+    if (sticker && choice.frame !== "solo") return { message: "A hook box, poll or comment needs the Solo frame.", fix: "Pick Solo for the frame, or no sticker." };
+    if (card && choice.capPos !== "below") return { message: "A post card or news card keeps its captions under the picture.", fix: "Pick Below for the captions, or no card." };
+    if (card && choice.pad !== "0") return { message: "A post card or news card has a page of its own, so padding round the picture would not show.", fix: "Pick Edge to edge for the video card, or no card." };
+    if (card && choice.bg !== "black") return { message: "A post card or news card has a page of its own, so a background behind the picture would not show.", fix: "Pick Black for the background, or no card." };
+    if (several.includes(choice.frame) && choice.capPos !== "below") return { message: "Split, Picture in picture and Trio keep the captions under the pictures.", fix: "Pick Below for the captions, or another frame." };
+    if (choice.ending === "logo" && kind === "news") return { message: "The news card has its banner where the logo goes.", fix: "Pick another ending, or another card." };
+    if (choice.ending === "logo" && (choice.size !== "9:16" || several.includes(choice.frame)) && choice.headline !== "off") return { message: "The headline sits where the logo goes on this frame.", fix: "Turn the headline off, or pick 9:16 and another frame, or another ending." };
+    return null;
+  };
+  /** What picking an option sets besides the option: the engine's own list (`StyleChoice::picks`, served with the catalog). */
+  const needs = (group: string, option: string): StylePick["set"] => catalog.picks.find((pick) => pick.group === group && pick.option === option)?.set ?? {};
+  const picked = (choice: StyleChoice, group: string, option: string): StyleChoice => ({ ...choice, [group]: option, ...needs(group, option) }) as StyleChoice;
+  const blocked = (choice: StyleChoice): StyleBlocked[] =>
+    conflict(choice)
+      ? []
+      : groups.flatMap((group) =>
+          group.options.filter((o) => o.status === "ready" && o.id !== choice[group.id as StyleGroupId]).flatMap((option) => {
+            const found = conflict(picked(choice, group.id, option.id));
+            return found ? [{ group: group.id, option: option.id, reason: found.message, fix: found.fix }] : [];
+          }),
+        );
+
+  const lookOf = async (clip: string): Promise<StudioLook> => (lookFile ? ((await (await fetch(lookFile)).json()) as StudioLook) : mockStudioLook(clip, "Why tiny changes transform how you speak"));
+
+  return {
+    styleCatalog: async () => catalog,
+    styleBlocked: async (choice) => blocked(choice),
+    async applyStyle(key, clip, choice) {
+      check(choice);
+      return restyle(key, { studio: choice, clip });
+    },
+    async applyStyleToAll(key, choice) {
+      check(choice);
+      return restyle(key, { studio: choice });
+    },
+    studioLook: async (_key, clip) => lookOf(clip),
+    studioPicture: async (_key, clip) => {
+      const { picture, picture_missing } = await lookOf(clip);
+      return { picture, picture_missing };
+    },
+    studioPreviewCopy: async (_key, clip) => {
+      const look = await lookOf(clip);
+      if (!look.picture) throw toProblem({ code: "bad_file", message: "This video's picture is not on this Mac right now.", fix: null, subject: null, detail: null });
+      return { ...look.picture, playable: true };
+    },
+    myStyle: async () => saved,
+    async saveMyStyle(choice) {
+      check(choice);
+      saved = choice;
+      return choice;
+    },
+    clearMyStyle: async () => {
+      saved = null;
+    },
+  };
+}
