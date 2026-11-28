@@ -5,7 +5,7 @@ import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
 import * as studio from "./studio";
-import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, planKeyOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
 
 const catalog: StyleCatalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -130,6 +130,22 @@ describe("cards and stickers", () => {
     expect(look.blocked?.find((entry) => entry.group === "frame2" && entry.option === "stacked")?.reason).toBe("This clip has no shot with two people on screen.");
   });
 
+  it("asks only for the plans one press away, and puts the ones that come later with the rest", () => {
+    const two = { groups: { frame2: { shots: 3, uncut: 0 } } };
+    const needed = plansNeeded(catalog, choiceWith({ frame: "solo", frame2: "stacked" }), two);
+    // The choice, the four other one-person frames with it, and the four other choices for two people: nine, not every mix.
+    expect(needed).toHaveLength(9);
+    expect(needed).toEqual(expect.arrayContaining(["frame:solo+2stacked", "frame:tall+2stacked", "frame:centered+2stacked", "frame:solo+2side", "frame:solo+2whole"]));
+    expect(needed).not.toContain("frame:tall+2side");
+    // A ready-made look is one more.
+    expect(plansNeeded(catalog, choiceWith({}), two, [choiceWith({ frame: "tall", frame2: "pip" })])).toContain("frame:tall+2pip");
+    const have = { ...look, plans: { a: look.plans["frame:solo"]! }, unplanned: { b: "no" }, shaped: { "1:1|none": { a: look.plans["frame:solo"]! } } } as unknown as typeof look;
+    expect(["a", "b", "c"].filter((key) => notPlanned(have, key))).toEqual(["c"]);
+    const more = withPlans(have, { plans: { c: look.plans["frame:tall"]! }, unplanned: { d: "cannot" }, shaped: { "1:1|none": { c: look.plans["frame:tall"]! }, "4:5|none": { c: look.plans["frame:tall"]! } } });
+    expect([Object.keys(more.plans), Object.keys(more.unplanned), Object.keys(more.shaped!["1:1|none"]!), Object.keys(more.shaped!["4:5|none"]!)]).toEqual([["a", "c"], ["b", "d"], ["a", "c"], ["c"]]);
+    expect(more.clip).toBe(have.clip);
+  });
+
   it("says in plain words when shots could not be cut, and nothing when all could", () => {
     expect(frameNotes({ uncut: {} })).toEqual([]);
     expect(frameNotes(null)).toEqual([]);
@@ -146,7 +162,9 @@ describe("cards and stickers", () => {
     expect(pickedWith(picks, "template", "news")).toEqual(card);
     for (const sticker of ["tiktok", "poll", "comment"]) expect(pickedWith(picks, "template", sticker)).toEqual({ frame: "solo", frame2: "speaker", frame3: "speaker", frame4: "speaker" });
     expect(pickedWith(picks, "template", "none")).toEqual({});
-    for (const option of ["stacked", "side", "pip"]) expect(pickedWith(picks, "frame2", option)).toEqual({});
+    for (const option of ["stacked", "pip"]) expect(pickedWith(picks, "frame2", option)).toEqual({});
+    // Side by side has its captions under the two pictures.
+    expect(pickedWith(picks, "frame2", "side")).toEqual({ capPos: "below" });
     expect(pickedWith(picks, "frame", "solo")).toEqual({});
     expect(pickedWith(picks, "size", "1:1")).toEqual({});
   });
@@ -293,27 +311,35 @@ describe("the clip the preview draws", () => {
 describe("the shape, padding and frame of a choice", () => {
   /** A plan that has `y` for the picture, so that which plan was taken can be told. */
   const planAt = (y: number, extra: Record<string, unknown> = {}) => ({ parts: look.clip.parts, zooms: [], layout_settings: { band_on_black: { placement: { picture: { x: 0, y, width: 1080, height: 600 } }, ...extra } } });
-  const shaped = { ...look, groups: { frame2: { shots: 2, uncut: 0 } }, plans: { ...look.plans, "frame:centered+2whole": planAt(1), "frame:centered+2pip": planAt(9) }, shaped: { "1:1|rounded": { "frame:centered+2whole": planAt(2, { corners: { picture: 48 } }) }, "4:5|none": { "frame:centered+2whole": planAt(3) } } } as unknown as typeof look;
+  const shaped = { ...look, corner_radius: 40, groups: { frame2: { shots: 2, uncut: 0 } }, plans: { ...look.plans, "frame:centered+2whole": planAt(1), "frame:centered+2pip": planAt(9) }, shaped: { "1:1|padded": { "frame:centered+2whole": planAt(2) }, "4:5|none": { "frame:centered+2whole": planAt(3) } } } as unknown as typeof look;
   const placed = (clip: { layout_settings: Record<string, unknown> }) => (clip.layout_settings.band_on_black as { placement: { picture: { y: number } } }).placement.picture.y;
 
   it("takes the plan made for the shape and the padding, and says them in the clip's recipe so that the captions are drawn on that frame", () => {
     const { clip } = previewClip(shaped, catalog, choiceWith({ size: "1:1", pad: "r" }), openings);
     expect(placed(clip)).toBe(2);
     expect(clip.recipe).toMatchObject({ size: "1:1", pad: "rounded" });
+    // Rounded corners are the padded plan with the corners put on by the window, at the roundness the engine says; the same object each time.
+    expect((clip.layout_settings.band_on_black as { corners?: unknown }).corners).toEqual({ picture: 40 });
+    expect(planFor(shaped, "frame:centered+2whole", "1:1", "rounded")).toBe(planFor(shaped, "frame:centered+2whole", "1:1", "rounded"));
+    expect((planFor(shaped, "frame:centered+2whole", "9:16", "corners")!.layout_settings.band_on_black as { corners?: unknown }).corners).toEqual({ picture: 40 });
+    expect((planFor(shaped, "frame:centered+2whole", "9:16", "none")!.layout_settings.band_on_black as { corners?: unknown }).corners).toBeUndefined();
+    // A card's window keeps its own roundness, and a piece that has one (a round window) keeps it.
+    const own = roundedPlan({ parts: [], zooms: [], layout_settings: { post_card: { placement: { picture: { x: 0, y: 0, width: 1, height: 1 } } }, picture_in_picture: { placement: { picture: { x: 0, y: 0, width: 1, height: 1 }, window: { x: 0, y: 0, width: 1, height: 1 } }, corners: { window: 170 } } } } as never, 40);
+    expect([(own.layout_settings.post_card as { corners?: unknown }).corners, (own.layout_settings.picture_in_picture as { corners?: unknown }).corners]).toEqual([undefined, { picture: 40, window: 170 }]);
     expect(placed(previewClip(shaped, catalog, choiceWith({ size: "4:5" }), openings).clip)).toBe(3);
     // The usual shape and padding are the usual plan, and the recipe says nothing about them.
     const usual = previewClip(shaped, catalog, choiceWith({}), openings).clip;
     expect(placed(usual)).toBe(1);
     expect(usual.recipe).not.toHaveProperty("size");
-    // A shape the engine did not plan (an older engine) falls back to the usual plan rather than to nothing.
-    expect(placed(previewClip(shaped, catalog, choiceWith({ size: "1:1", pad: "p" }), openings).clip)).toBe(1);
+    // A shape the engine did not plan falls back to the usual plan rather than to nothing.
+    expect(placed(previewClip(shaped, catalog, choiceWith({ size: "4:5", pad: "p" }), openings).clip)).toBe(1);
   });
 
   it("takes the plan of the choice for the shots with several people, and says the choice in the clip's recipe", () => {
     const { clip, key } = previewClip(shaped, catalog, choiceWith({ frame2: "pip" }), openings);
     expect(key).toBe("frame:centered+2pip");
     expect(placed(clip)).toBe(9);
-    expect(clip.recipe).toMatchObject({ frame: "centered", several: { two: "pip", three: "whole", four: "whole" } });
+    expect(clip.recipe).toMatchObject({ frame: "centered", several: { two: "pip", three: "speaker", four: "speaker" } });
   });
 
   it("reads the shape, the padding, the frame and the background a clip has from its recipe", () => {
@@ -363,6 +389,18 @@ describe("the choice a clip has now", () => {
     const part = { ...look.clip.parts[0]!, layout: "full_frame_on_blur" };
     const old = { ...look.clip, recipe: { name: "podcast_punch" }, parts: [part] } as unknown as typeof look.clip;
     expect(choiceOfClip(catalog, old, openings)).toMatchObject({ frame: "centered", bg: "blur", frame2: "whole" });
+  });
+
+  it("reads a clip on the whole shot, made before a style said how a group is shown, as following the talker in a group of three or four", () => {
+    const old = { ...look.clip, recipe: { name: "podcast_punch" } } as unknown as typeof look.clip;
+    expect(choiceOfClip(catalog, old, openings)).toMatchObject({ frame: "centered", frame2: "whole", frame3: "speaker", frame4: "speaker" });
+  });
+
+  it("takes the stills of a group for several people at a moment with that many in the shot", () => {
+    const at = { ...look, moments: { frame2: look.clip.kept[0]!.start + 7 } };
+    expect(groupMoment(at, "frame2")).toBeCloseTo(7);
+    expect(groupMoment(at, "frame3")).toBeUndefined();
+    expect(groupMoment(look, "capLook")).toBeUndefined();
   });
 
   it("reads a clip made before a style said its frame from its layout: a close crop on the speaker is full screen, following the speaker", () => {

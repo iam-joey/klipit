@@ -185,6 +185,7 @@ const GROUPS: [&str; 3] = ["frame2", "frame3", "frame4"];
 const SPEAKER: &str = "speaker";
 const WHOLE: &str = "whole";
 const STACKED: &str = "stacked";
+const SIDE: &str = "side";
 /// The size the frames that show the speaker in a window (`Framing::window`) are made for, and the cards.
 const TALL_SIZE: &str = "9:16";
 
@@ -226,18 +227,18 @@ impl StyleChoice {
     }
 
     /// A choice from before the frame was chosen by how many people are in the shot, as the choices that look the same: Split, Picture in picture and Trio
-    /// were the whole shot with two (or three) people cut out where they were on screen together; Wide clip was the whole shot; Solo and the tall and square
-    /// windows followed whoever talked; Centred and the wide close-up showed a shot with several people whole.
+    /// were the whole shot with two (or three) people cut out where they were on screen together; Solo and the tall and square windows followed whoever
+    /// talked; Centred and Wide clip showed two people whole and followed the talker in a bigger group; the wide close-up showed every such shot whole.
     fn from_before_groups(mut self) -> Self {
-        let (frame, two, three) = match self.frame.as_str() {
-            "split" => (CENTRED, STACKED, WHOLE),
-            "pip" => (CENTRED, "pip", WHOLE),
-            "trio" => (CENTRED, WHOLE, STACKED),
-            "wide" => (CENTRED, WHOLE, WHOLE),
-            SOLO | "tall" | "square" => (self.frame.as_str(), SPEAKER, SPEAKER),
-            other => (other, WHOLE, WHOLE),
+        // In a shot of three or more a frame that showed the whole picture cropped it toward whoever talked, which is what Speaker only does there.
+        let (frame, two, three, four) = match self.frame.as_str() {
+            "split" => (CENTRED, STACKED, SPEAKER, SPEAKER),
+            "pip" => (CENTRED, "pip", SPEAKER, SPEAKER),
+            "trio" => (CENTRED, WHOLE, STACKED, SPEAKER),
+            "wide" | CENTRED => (CENTRED, WHOLE, SPEAKER, SPEAKER),
+            SOLO | "tall" | "square" => (self.frame.as_str(), SPEAKER, SPEAKER, SPEAKER),
+            other => (other, WHOLE, WHOLE, WHOLE),
         };
-        let four = if two == SPEAKER { SPEAKER } else { WHOLE };
         (self.frame, self.frame2, self.frame3, self.frame4) = (frame.to_string(), two.into(), three.into(), four.into());
         self
     }
@@ -382,7 +383,7 @@ impl StyleChoice {
             return Err(bad(message, fix));
         }
         self.check_template_words(&mappings)?;
-        self.behind(&mappings).map(drop)
+        self.behind(&mappings, kind).map(drop)
     }
 
     /// The first two choices that cannot go together, as the words for the person (what is wrong, what to do) and the group each is a choice of. Not a
@@ -448,15 +449,26 @@ impl StyleChoice {
             if templates.iter().any(|template| matches!(template, Template::News)) {
                 return conflict("ending", "The news card has its banner where the logo goes.", "Pick another ending, or another card.");
             }
-            if self.size != TALL_SIZE && self.headline != "off" {
+            if (self.size != TALL_SIZE || self.cuts_out_above()) && self.headline != "off" {
                 return conflict("ending", "The headline sits where the logo goes on this frame.", "Turn the headline off, or pick 9:16 and another frame, or another ending.");
             }
+        }
+        // Side by side is a band with the captions under it: any other place for them would be quietly dropped in those shots.
+        if self.frame2 == SIDE && self.cap_pos != BELOW && !mappings.iter().any(|mapping| mapping.captions_off) {
+            return conflict("capPos", "Side by side keeps the captions under the two pictures.", "Pick Below for the captions, or another frame for two people.");
         }
         None
     }
 
+    /// Whether some shots have people cut out between a headline above them and the captions below (stacked, side by side, the grid), or a round window
+    /// (picture in picture): the headline is then at the top of the frame, where a logo would go.
+    fn cuts_out_above(&self) -> bool {
+        GROUPS.into_iter().filter_map(|group| self.get(group)).any(|option| [STACKED, SIDE, "pip", "grid"].contains(&option))
+    }
+
     /// The choice with `option` picked for `group`, and what that option needs of the rest set with it, so that it can be picked from the usual
-    /// choice: a card goes with the Centred frame, the tall size and captions below, a sticker with the Solo frame, and a window with the tall size.
+    /// choice: a card goes with the Whole shot frame in every shot, the tall size and captions below, a sticker with the Full screen frame following the speaker,
+    /// a window with the tall size, and side by side with captions below.
     pub fn with_pick(&self, group: &str, option: &str) -> Self {
         let mut next = self.clone();
         next.set(group, option);
@@ -476,6 +488,7 @@ impl StyleChoice {
                 all(&mut next, SPEAKER);
             }
             None if group == "frame" && is_window(option) => next.size = TALL_SIZE.into(),
+            None if group == "frame2" && option == SIDE => next.cap_pos = BELOW.into(),
             None => {}
         }
         next
@@ -573,7 +586,7 @@ impl StyleChoice {
 
     /// What is behind the picture when the choice says a colour, a gradient or a picture of the person's own: `None` for black or blur (which the
     /// layout says), a colour that is not one, a file that is not there or not a picture are refused.
-    fn behind(&self, mappings: &[&Mapping]) -> Result<Option<Behind>> {
+    pub(super) fn behind(&self, mappings: &[&Mapping], kind: &str) -> Result<Option<Behind>> {
         let wrong = |what: &str| {
             bad(
                 format!("The background needs {what}."),
@@ -593,7 +606,8 @@ impl StyleChoice {
         Ok(match background {
             Background::Black => None,
             // A blurred copy of the video behind everything, whatever the frame.
-            Background::Blur => Some(Behind::Blur),
+            // (Gaming clips keep the blur their layout makes, as they always did.)
+            Background::Blur => (kind == "podcast").then_some(Behind::Blur),
             Background::Colour => Some(Behind::Colour {
                 colour: colour(&self.bg_colour, "its colour")?,
             }),
@@ -630,7 +644,7 @@ impl StyleChoice {
     }
 
     /// The mapping of each option chosen, in the order of the list. A choice that was not checked may name an option that is not there.
-    fn mappings(&self, kind: &str) -> Vec<&'static Mapping> {
+    pub(super) fn mappings(&self, kind: &str) -> Vec<&'static Mapping> {
         catalog()
             .groups()
             .filter_map(|group| group.option(self.get(&group.id)?))
@@ -707,7 +721,7 @@ impl StyleChoice {
                 four: mappings.iter().find_map(|mapping| mapping.four),
             },
             size: mappings.iter().find_map(|mapping| mapping.size),
-            bg: self.behind(&mappings)?,
+            bg: self.behind(&mappings, kind)?,
             pad: mappings.iter().find_map(|mapping| mapping.pad),
             look: first(|mapping| mapping.look.as_ref()),
             opening: first(|mapping| mapping.opening.as_ref()).map(OpeningChoice::Named),

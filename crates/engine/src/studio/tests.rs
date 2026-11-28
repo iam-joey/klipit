@@ -625,12 +625,12 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     // frame's, which every shot with one person keeps.
     use crate::clips::{Group, Several};
     for (group, value, several) in [
-        ("frame2", "stacked", Several { two: Some(Group::Stacked), three: Some(Group::Whole), four: Some(Group::Whole) }),
-        ("frame2", "side", Several { two: Some(Group::Side), three: Some(Group::Whole), four: Some(Group::Whole) }),
-        ("frame2", "pip", Several { two: Some(Group::Pip), three: Some(Group::Whole), four: Some(Group::Whole) }),
-        ("frame2", "speaker", Several { two: Some(Group::Speaker), three: Some(Group::Whole), four: Some(Group::Whole) }),
-        ("frame3", "stacked", Several { two: Some(Group::Whole), three: Some(Group::Stacked), four: Some(Group::Whole) }),
-        ("frame4", "grid", Several { two: Some(Group::Whole), three: Some(Group::Whole), four: Some(Group::Grid) }),
+        ("frame2", "stacked", Several { two: Some(Group::Stacked), three: Some(Group::Speaker), four: Some(Group::Speaker) }),
+        ("frame2", "side", Several { two: Some(Group::Side), three: Some(Group::Speaker), four: Some(Group::Speaker) }),
+        ("frame2", "pip", Several { two: Some(Group::Pip), three: Some(Group::Speaker), four: Some(Group::Speaker) }),
+        ("frame2", "speaker", Several { two: Some(Group::Speaker), three: Some(Group::Speaker), four: Some(Group::Speaker) }),
+        ("frame3", "stacked", Several { two: Some(Group::Whole), three: Some(Group::Stacked), four: Some(Group::Speaker) }),
+        ("frame4", "grid", Several { two: Some(Group::Whole), three: Some(Group::Speaker), four: Some(Group::Grid) }),
     ] {
         let made = built(group, value);
         assert_eq!(made.layout.as_deref(), Some("band_on_black"), "{group} {value}");
@@ -835,7 +835,7 @@ fn the_options_from_the_reel_study_are_recipe_fields_and_an_effect_and_leave_eve
         assert!(problem.message.contains("captions under the picture") && problem.fix.as_deref().is_some_and(|fix| fix.contains("Pick Below")), "{value}: {}", problem.message);
     }
     // People cut out of a shot go with any place for the captions: full screen with captions under the face and two people stacked is one choice.
-    for (group, value) in [("frame2", "stacked"), ("frame2", "side"), ("frame2", "pip"), ("frame3", "stacked"), ("frame4", "grid")] {
+    for (group, value) in [("frame2", "stacked"), ("frame2", "pip"), ("frame3", "stacked"), ("frame4", "grid")] {
         let mut choice = choice_with(group, value);
         choice.set("frame", "solo");
         choice.set("capPos", "chest");
@@ -1572,11 +1572,11 @@ fn a_choice_saved_before_the_frames_by_shot_reads_as_the_choices_that_look_the_s
     let frames = |choice: &StyleChoice| [choice.frame.clone(), choice.frame2.clone(), choice.frame3.clone(), choice.frame4.clone()];
     for (old, now) in [
         ("solo", ["solo", "speaker", "speaker", "speaker"]),
-        ("split", ["centered", "stacked", "whole", "whole"]),
-        ("pip", ["centered", "pip", "whole", "whole"]),
-        ("trio", ["centered", "whole", "stacked", "whole"]),
-        ("centered", ["centered", "whole", "whole", "whole"]),
-        ("wide", ["centered", "whole", "whole", "whole"]),
+        ("split", ["centered", "stacked", "speaker", "speaker"]),
+        ("pip", ["centered", "pip", "speaker", "speaker"]),
+        ("trio", ["centered", "whole", "stacked", "speaker"]),
+        ("centered", ["centered", "whole", "speaker", "speaker"]),
+        ("wide", ["centered", "whole", "speaker", "speaker"]),
         ("tall", ["tall", "speaker", "speaker", "speaker"]),
         ("square", ["square", "speaker", "speaker", "speaker"]),
         ("close", ["close", "whole", "whole", "whole"]),
@@ -1618,4 +1618,44 @@ fn the_frame_section_is_groups_by_how_many_people_are_in_the_shot_in_plain_words
             assert!(option.tip.as_ref().is_some_and(|tip| !tip.is_empty() && tip.len() <= 100), "{}:{}", group.id, option.id);
         }
     }
+}
+
+#[test]
+fn a_gaming_choice_with_a_blurred_background_is_what_it_was_and_the_guards_for_cut_out_frames_are_back() {
+    // Gaming: the blur is the layout's own, and nothing is said in the recipe (which would send the clip through another drawing path).
+    let mut gaming = StyleChoice::defaults("gaming");
+    gaming.set("bg", "blur");
+    gaming.set("frame", "centered");
+    let catalog = catalog();
+    // (Gaming is switched off in the list: the mapping is read as the build would read it.)
+    let behind = gaming.behind(&gaming.mappings("gaming"), "gaming").unwrap();
+    assert_eq!(behind, None);
+    assert_eq!(gaming.behind(&gaming.mappings("podcast"), "podcast").unwrap(), Some(crate::clips::Background::Blur));
+    assert!(catalog.kind("gaming").is_some());
+    // A logo and a headline above a band of cut-out people land in the same corner: refused, and switched off in the window.
+    let mut logo = choice_with("ending", "logo");
+    logo.logo = Some(logo_file().display().to_string());
+    logo.check("podcast").unwrap();
+    for (group, option) in [("frame2", "stacked"), ("frame2", "side"), ("frame2", "pip"), ("frame3", "stacked"), ("frame4", "grid")] {
+        let mut wrong = logo.clone();
+        wrong.set(group, option);
+        assert!(Problem::of(&wrong.check("podcast").unwrap_err()).message.contains("where the logo goes"), "{group} {option}");
+        assert!(logo.blocked("podcast").iter().any(|entry| entry.group == group && entry.option == option), "{group} {option}");
+        wrong.set("headline", "off");
+        wrong.check("podcast").unwrap();
+    }
+    // Side by side has its captions under the two pictures: another place is refused in plain words, and picking side by side brings them below.
+    let mut over = StyleChoice::default();
+    over.set("capPos", "over");
+    let mut wrong = over.clone();
+    wrong.set("frame2", "side");
+    let problem = Problem::of(&wrong.check("podcast").unwrap_err());
+    assert!(problem.message.contains("Side by side keeps the captions under") && problem.fix.is_some_and(|fix| fix.contains("Pick Below")));
+    assert_eq!(over.with_pick("frame2", "side").cap_pos, "below");
+    over.with_pick("frame2", "side").check("podcast").unwrap();
+    let side = choice_with("frame2", "side");
+    assert!(side.blocked("podcast").iter().any(|entry| entry.group == "capPos" && entry.option == "over"));
+    // The other cut-out frames go with any place.
+    wrong.set("frame2", "stacked");
+    wrong.check("podcast").unwrap();
 }

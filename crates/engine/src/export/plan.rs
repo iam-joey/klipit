@@ -356,8 +356,9 @@ fn crop_filter((x, y, w, h): (u32, u32, u32, u32)) -> String {
 }
 
 /// Scales to the size of a placement and, when that is not the whole frame, puts it on black.
-fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str, size: Size, frame_height: u32) -> String {
-    let scale = format!("scale={w}:{h}:flags={resize}");
+fn place_filter((x, y, w, h): (u32, u32, u32, u32), resize: &str, size: Size, frame_height: u32, sharpen: bool) -> String {
+    // A piece enlarged a lot is sharpened lightly, after the scale and before the black round it.
+    let scale = format!("scale={w}:{h}:flags={resize}{}", if sharpen { format!(",{}", stage::SHARPEN) } else { String::new() });
     if (x, y, w, h) == (0, 0, size.width(), frame_height) {
         scale
     } else {
@@ -459,9 +460,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
                 };
             }
             let placed = placement(clip, layout, "picture", size)?;
-            // A person cut out of a wide shot is enlarged a lot: sharpened lightly, after the scale and before the black round it.
-            let place = place_filter(placed, resize, size, frame_height);
-            let place = if sharpens(layout, crop, placed, size) { place.replacen(&format!("flags={resize}"), &format!("flags={resize},{}", stage::SHARPEN), 1) } else { place };
+            let place = place_filter(placed, resize, size, frame_height, sharpens(layout, crop, placed, size));
             graph.push(format!(
                 "[t{n}]{},{place},setsar=1[s{n}]",
                 crop_filter(pixels(crop, scale, picture)),
@@ -477,7 +476,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             graph.push(format!(
                 "[a{n}]{},{}[f{n}]",
                 crop_filter(pixels(face, scale, picture)),
-                place_filter(face_at, resize, size, frame_height)
+                place_filter(face_at, resize, size, frame_height, false)
             ));
             graph.push(format!(
                 "[b{n}]{},scale={}:{}:flags={resize}[g{n}]",
@@ -501,7 +500,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             graph.push(format!(
                 "[a{n}]{},{}[f{n}]",
                 crop_filter(pixels(top, scale, picture)),
-                place_filter(top_at, resize, size, frame_height)
+                place_filter(top_at, resize, size, frame_height, false)
             ));
             graph.push(format!(
                 "[b{n}]{},scale={}:{}:flags={resize}[g{n}]",
@@ -2268,5 +2267,9 @@ mod tests {
         assert!(sharpens(TWO_UP, crop(270), (0, 0, 1080, 954), Size::default()));
         assert!(!sharpens(SPEAKER_FOCUS, crop(608), (0, 0, 1080, 1920), Size::default()));
         assert!(!sharpens(FACECAM_ABOVE_GAMEPLAY, crop(270), (0, 0, 1080, 954), Size::default()));
+        // The filter that places a piece says so itself: scaled, sharpened, then put on black.
+        assert_eq!(place_filter((0, 100, 1080, 600), "lanczos", Size::default(), 1920, true), format!("scale=1080:600:flags=lanczos,{},pad=1080:1920:0:100:color=black", stage::SHARPEN));
+        assert_eq!(place_filter((0, 0, 1080, 1920), "lanczos", Size::default(), 1920, true), format!("scale=1080:1920:flags=lanczos,{}", stage::SHARPEN));
+        assert!(!place_filter((0, 0, 1080, 1920), "lanczos", Size::default(), 1920, false).contains("unsharp"));
     }
 }

@@ -218,6 +218,33 @@ pub fn plan_with(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool) 
     }
 }
 
+/// The shots of a clip with two, three and four people on screen together, and a moment in the longest piece of each kind of shot (see `Report::groups`
+/// and `Report::group_moments`): what a plan would say of them, without making one.
+pub fn people_in_shots(clip: &ClipFile, scan: &Scan, settings: &Settings, shared: &Shared) -> Report {
+    let mut report = Report::default();
+    let mut shots: BTreeMap<usize, usize> = BTreeMap::new();
+    for atom in atoms(clip, scan) {
+        let first_of_shot = !shots.contains_key(&atom.shot);
+        let count = *shots.entry(atom.shot).or_insert_with(|| present(shared.people.get(&atom.shot).map_or(&[][..], Vec::as_slice), scan.shot_span(atom.shot), settings.scan.face_fps).here.len());
+        report.count(count, &atom, first_of_shot);
+    }
+    report
+}
+
+impl Report {
+    /// Notes a piece of a camera shot with `people` in it (`first_of_shot`: the first piece of that shot in the clip).
+    fn count(&mut self, people: usize, atom: &Atom, first_of_shot: bool) {
+        if people >= 2 && first_of_shot {
+            self.groups.entry(people.min(4)).or_default().shots += 1;
+        }
+        // Under 1: the longest piece of a shot with one person, or nobody, in it.
+        let longest = self.group_moments.entry(people.clamp(1, 4)).or_insert((0.0, 0.0));
+        if atom.end - atom.start > longest.1 {
+            *longest = ((atom.start + atom.end) / 2.0, atom.end - atom.start);
+        }
+    }
+}
+
 fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill: bool) -> Plan {
     let scan = inputs.scan;
     let size = (f64::from(scan.width), f64::from(scan.height));
@@ -236,32 +263,32 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let mut report = Report::default();
     let (said, people) = (&shared.said, &shared.people);
     let mut stretches: Vec<Stretch> = Vec::new();
+    // Who is in each camera shot, and the shots that could not be shown as asked.
+    let mut shots: BTreeMap<usize, Present> = BTreeMap::new();
+    let mut uncut = std::collections::BTreeSet::new();
     for atom in atoms(clip, scan) {
         let people = people.get(&atom.shot).map_or(&[][..], Vec::as_slice);
         let wanted = preferred(clip, inputs, atom.start, camera.is_some());
         let ground = Ground { atom: &atom, people, said, size, camera, settings };
         // A shot with several people in it is shown the way the style says for that many; a shot with one person, and any shot of a clip with no such
-        // choice, in the clip's usual frame.
-        let here = present(&ground);
+        // choice, in the clip's usual frame. Who is in a camera shot is worked out once for the whole shot, so that the pieces a jump cut makes of it
+        // are all shown the same way.
+        let first_of_shot = !shots.contains_key(&atom.shot);
+        let Present { here, seldom } = shots.entry(atom.shot).or_insert_with(|| present(people, scan.shot_span(atom.shot), settings.scan.face_fps)).clone();
         let chosen = look.several.of(here.len()).zip(slot::find(&wanted));
-        if here.len() >= 2 {
-            report.groups.entry(here.len().min(4)).or_default().shots += 1;
-        }
-        // Under 1: the longest shot with one person, or nobody, in it.
-        let longest = report.group_moments.entry(here.len().clamp(1, 4)).or_insert((0.0, 0.0));
-        if atom.end - atom.start > longest.1 {
-            *longest = ((atom.start + atom.end) / 2.0, atom.end - atom.start);
-        }
+        report.count(here.len(), &atom, first_of_shot);
         let made = if let Some((group, layout)) = chosen {
             let noted = report.fallbacks.len();
             let made = grouped(group, &here, &ground, &Ground { settings: &cut, ..ground }, layout, &mut report.fallbacks);
-            if report.fallbacks.len() > noted {
+            // A shot counts once as not shown the way it was asked, however many pieces of it are in the clip.
+            if report.fallbacks.len() > noted && uncut.insert(atom.shot) {
                 report.groups.entry(here.len().min(4)).or_default().uncut += 1;
             }
             made
-        } else if let (false, [alone], Some(layout)) = (look.several.is_empty(), here.as_slice(), slot::find(&wanted)) {
-            // One person in the shot, in a clip whose style says how the shots with several are shown: the one-person frame on that person, whoever else was
-            // taken for a face now and then (a picture on the wall, someone far behind).
+        } else if let (false, false, [alone], Some(layout)) = (look.several.is_empty(), seldom, here.as_slice(), slot::find(&wanted)) {
+            // One person in the shot, in a clip whose style says how the shots with several are shown: the one-person frame on that person, when whatever else
+            // was taken for a face is small or over them (a picture on the wall, someone far behind). Someone of a size who is only found now and then (a
+            // face in profile) is still there: the picture follows whoever talks, as it always did.
             stretches_of(layout, &Ground { people: std::slice::from_ref(&people[*alone]), ..ground }, &mut report.fallbacks)
         } else {
             // A frame with several people (of a clip from before the choice by shot) is used only where that many are on screen together; anywhere else the usual frame is.
@@ -788,27 +815,40 @@ fn stacked(frame: Framing, ground: &Ground, here: &[usize]) -> Result<Vec<Stretc
     Ok(vec![ground.stretch(layout, span, Shown { focus: Some(faces[0]), partner: Some(faces[1]), third, fourth: None, camera }, label, false)?])
 }
 
-/// The people on screen together for the whole of a shot, most in the shot first: those whose faces are there for most of it and are of a size with the
-/// biggest (a face in a picture on the wall, or someone far behind, is not one of the people of the shot), each once.
-fn present(ground: &Ground) -> Vec<usize> {
-    let (people, span) = (ground.people, (ground.atom.start, ground.atom.end));
+/// Who is in a camera shot.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Present {
+    /// The people on screen together, most in the shot first.
+    here: Vec<usize>,
+    /// Someone else of a size with them was found, but only now and then (a face in profile, say): not counted, and not ruled out either.
+    seldom: bool,
+}
+
+/// The people on screen together in a camera shot (`span`, the whole shot), most in the shot first: those whose faces are there for most of it and are
+/// of a size with the biggest (a face in a picture on the wall, or someone far behind, is not one of the people of the shot), each once.
+fn present(people: &[Person], span: (f64, f64), fps: f64) -> Present {
     // Against whoever was found most often: a short shot has few looks, and those right at a cut are left out.
     let seen = |person: &Person| person.track.iter().filter(|point| point.t >= span.0 - 1e-6 && point.t < span.1).count() as f64;
     // ...and never against more looks than the shot has (a track that holds two heads, one behind the other, has two finds at a look).
-    let most = people.iter().map(seen).fold(0.0, f64::max).min(((span.1 - span.0) * ground.settings.scan.face_fps).max(1.0));
-    let mut here: Vec<(usize, Area)> = (0..people.len())
-        .filter(|&person| most > 0.0 && seen(&people[person]) / most >= THERE)
-        .filter_map(|person| Some((person, ground.box_at(person, span)?)))
-        .collect();
-    here.sort_by(|a, b| people[b.0].share.total_cmp(&people[a.0].share));
-    let tallest = here.iter().map(|(_, face)| face.height).fold(0.0, f64::max);
+    let most = people.iter().map(seen).fold(0.0, f64::max).min(((span.1 - span.0) * fps).max(1.0));
+    let often = |person: usize| most > 0.0 && seen(&people[person]) / most >= THERE;
+    let mut found: Vec<(usize, Area)> = (0..people.len()).filter_map(|person| Some((person, box_of(&people[person].usual(span.0, span.1)?)))).collect();
+    found.sort_by(|a, b| people[b.0].share.total_cmp(&people[a.0].share));
+    let tallest = found.iter().filter(|(person, _)| often(*person)).map(|(_, face)| face.height).fold(0.0, f64::max);
     let mut kept: Vec<(usize, Area)> = Vec::new();
-    for (person, face) in here {
-        if face.height >= tallest * OF_A_SIZE && kept.iter().all(|(_, other)| !other.overlaps(&face)) {
-            kept.push((person, face));
+    let mut seldom = false;
+    // Those found often first, so that a face found now and then is measured against them.
+    for (person, face) in found.iter().filter(|(person, _)| often(*person)).chain(found.iter().filter(|(person, _)| !often(*person))) {
+        if face.height < tallest * OF_A_SIZE || kept.iter().any(|(_, other)| other.overlaps(face)) {
+            continue;
+        }
+        if often(*person) {
+            kept.push((*person, *face));
+        } else {
+            seldom = true;
         }
     }
-    kept.into_iter().map(|(person, _)| person).collect()
+    Present { here: kept.into_iter().map(|(person, _)| person).collect(), seldom }
 }
 
 /// A person is one of the people of a shot when their face was found this often against whoever was found most in it: the small faces of a wide shot are
@@ -820,6 +860,11 @@ const OF_A_SIZE: f64 = 0.5;
 /// A shot with several people (`here`) shown the way the style says for that many. `cut` is the ground with the limits of a cut-out. When the people cannot
 /// be cut out (too small even enlarged as far as a cut-out goes), the shot is shown whole and the reason is noted: never without a word.
 fn grouped(group: Group, here: &[usize], ground: &Ground, cut: &Ground, layout: &'static dyn Layout, notes: &mut Vec<Fallback>) -> Result<Vec<Stretch>, String> {
+    // A frame that shows the whole picture has always shown who is talking in a shot of three or more (a close band, two people, the whole group when they
+    // talk over each other): Speaker only is that rule, unchanged, so that a clip styled before the choice existed looks as it did.
+    if group == Group::Speaker && here.len() >= GROUP_FROM && layout.frames_groups() {
+        return stretches_of(layout, ground, notes);
+    }
     let made = match (group, here.len()) {
         (Group::Speaker, _) => Some(speaker_only(cut, here, layout)),
         (Group::Stacked, 2 | 3) | (Group::Side, 2) | (Group::Grid, 4) => Some(cells(group, cut, here)),
@@ -2251,7 +2296,7 @@ mod tests {
         assert_eq!((placed["top"]["y"].as_u64(), placed["bottom"]["y"].as_u64().unwrap() + placed["bottom"]["height"].as_u64().unwrap()), (Some(0), 1920));
         assert!(stacked.parts[0].crop["top"].x < stacked.parts[0].crop["bottom"].x);
         assert_eq!(stacked.layout_settings["speaker_focus"]["placement"]["picture"]["height"], json!(1920));
-        assert_eq!(stacked.report.groups, BTreeMap::from([(2, Shots { shots: 2, uncut: 0 })]));
+        assert_eq!(stacked.report.groups, BTreeMap::from([(2, Shots { shots: 1, uncut: 0 })]), "one camera shot, in two pieces");
         // The longest shot with two people is the second kept stretch (10.88 to 12.62): its middle is where a picture of such a shot is taken.
         assert!((stacked.report.group_moments[&2].0 - 11.75).abs() < 1e-9, "{:?}", stacked.report.group_moments);
         assert!(stacked.report.fallbacks.is_empty());
@@ -2269,7 +2314,57 @@ mod tests {
         assert_eq!(layouts(&made("tall", "whole")), ["band_on_black", "speaker_focus"]);
         // A clip whose style says nothing for the shots with several people is planned as it always was.
         let before = plan(&styled(json!({"frame": "tall"})), &inputs(&scan, &settings, "podcast"));
-        assert!(before.planned_for.look.several.is_empty() && before.report.groups[&2].shots == 2);
+        assert!(before.planned_for.look.several.is_empty() && before.report.groups[&2].shots == 1);
+    }
+
+    #[test]
+    fn a_style_from_before_the_choice_by_shot_looks_the_same_in_a_panel_clip() {
+        let settings = settings();
+        // Three and four people at a table, one of them talking at a time: the old whole-shot frame cropped the band toward the talker.
+        let three = together(&[200.0, 900.0, 1500.0]);
+        let four = scan(Vec::new(), |t| [150.0, 600.0, 1050.0, 1500.0].iter().enumerate().map(|(person, x)| face(*x, 320.0, if (t as usize / 2) % 4 == person { 0.9 } else { 0.1 })).collect());
+        for scan in [&three, &four] {
+            let band = Inputs { layout: Some("band_on_black"), ..inputs(scan, &settings, "podcast") };
+            let before = plan(&clip(), &band);
+            // What the usual choice (and every ready-made style on the whole shot) says now: two people whole, a bigger group by its speaker.
+            let now = plan(&styled(json!({"frame": "centered", "several": {"two": "whole", "three": "speaker", "four": "speaker"}})), &band);
+            assert!(before.parts.iter().any(|part| part.speaker.is_some()), "the old frame followed the talker: {:?}", before.parts);
+            assert_eq!((&now.parts, &now.zooms, &now.layout_settings), (&before.parts, &before.zooms, &before.layout_settings));
+            // Whole shot for the group is the whole table, which is another picture.
+            let whole = plan(&styled(json!({"frame": "centered", "several": {"two": "whole", "three": "whole", "four": "whole"}})), &band);
+            assert!(whole.parts.iter().all(|part| part.speaker.is_none()) && whole.parts != before.parts);
+        }
+    }
+
+    #[test]
+    fn someone_found_only_now_and_then_is_still_followed_when_they_talk_and_a_shot_is_shown_one_way_through_its_jump_cuts() {
+        let settings = settings();
+        let style = |two: &str| styled(json!({"frame": "solo", "several": {"two": two, "three": "speaker", "four": "speaker"}}));
+        // An interview: the guest on the right is in profile and found at two looks in six; they talk for the second half.
+        let profile = scan(Vec::new(), |t| {
+            let mut faces = vec![face(300.0, 320.0, if t < 12.0 { 0.9 } else { 0.05 })];
+            if ((t * 5.0).round() as i64) % 6 < 2 {
+                faces.push(face(1300.0, 320.0, if t < 12.0 { 0.05 } else { 0.9 }));
+            }
+            faces
+        });
+        let old = plan(&clip(), &inputs(&profile, &settings, "podcast"));
+        let now = plan(&style("stacked"), &inputs(&profile, &settings, "podcast"));
+        // Not two people for a cut-out, and not narrowed to the listener either: the crop moves to the guest as it did before.
+        assert!(now.report.groups.is_empty(), "{:?}", now.report.groups);
+        let on_right = |plan: &Plan| plan.parts.iter().any(|part| part.crop.get("picture").is_some_and(|crop| crop.x > 900));
+        assert!(on_right(&old), "the old plan follows the guest: {:?}", old.parts.iter().map(|part| part.crop.get("picture")).collect::<Vec<_>>());
+        assert!(on_right(&now), "{:?}", now.parts.iter().map(|part| part.crop.get("picture")).collect::<Vec<_>>());
+        // A face in a picture on the wall (small) is ruled out, and the one person is the only one the frame is made for.
+        let poster = scan(Vec::new(), |_| vec![face(300.0, 320.0, 0.9), small(1500.0, 60.0, 0.0)]);
+        let alone = plan(&style("stacked"), &inputs(&poster, &settings, "podcast"));
+        assert!(alone.parts.iter().all(|part| part.layout == "speaker_focus" && part.speaker.is_none()), "{:?}", alone.parts);
+        // One camera shot in three kept pieces, the second person out of sight in the last piece: all three pieces are stacked, and it is one shot.
+        let leaves = scan(Vec::new(), |t| if t < 14.0 { vec![face(300.0, 320.0, 0.9), face(1300.0, 320.0, 0.1)] } else { vec![face(300.0, 320.0, 0.9)] });
+        let stacked = plan(&style("stacked"), &inputs(&leaves, &settings, "podcast"));
+        let layouts: Vec<&str> = stacked.parts.iter().map(|part| part.layout.as_str()).collect();
+        assert!(!layouts.contains(&"speaker_focus"), "no flip to full screen at a jump cut: {layouts:?}");
+        assert_eq!(stacked.report.groups[&2].shots, 1);
     }
 
     #[test]
@@ -2298,7 +2393,7 @@ mod tests {
         for two in ["stacked", "side", "pip", "speaker"] {
             let plan = plan(&style(two), &inputs(&far, &settings, "podcast"));
             assert!(plan.parts.iter().all(|part| part.layout == "band_on_black"), "{two}");
-            assert_eq!(plan.report.groups[&2], Shots { shots: 3, uncut: 3 }, "{two}");
+            assert_eq!(plan.report.groups[&2], Shots { shots: 1, uncut: 1 }, "{two}");
             assert!(plan.report.fallbacks.iter().all(|fallback| fallback.wanted == two) && !plan.report.fallbacks.is_empty());
         }
         // Four people: a grid, row by row from the left; and a face on the wall behind them is not a fifth person.
@@ -2307,7 +2402,7 @@ mod tests {
         assert!(grid.parts.iter().all(|part| part.layout == "grid_of_four"), "{:?}", grid.parts.iter().map(|part| &part.layout).collect::<Vec<_>>());
         let crops = &grid.parts[0].crop;
         assert!(crops["one"].x < crops["two"].x && crops["two"].x < crops["three"].x && crops["three"].x < crops["four"].x);
-        assert_eq!(grid.report.groups, BTreeMap::from([(4, Shots { shots: 3, uncut: 0 })]));
+        assert_eq!(grid.report.groups, BTreeMap::from([(4, Shots { shots: 1, uncut: 0 })]));
         assert_eq!(grid.parts[0].speaker.as_deref().map(|label| label.split(", ").count()), Some(4));
     }
 

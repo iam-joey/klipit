@@ -849,6 +849,9 @@ export interface StudioLook {
    * `9:16|none`, which is `plans`. A layout made for 9:16 only (the cards) is not in them. Missing in an older engine: then `plans` are used. All plan the captions under the
    * picture; `"{size}|{pad}|whole"` holds the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when its picture fills the frame. */
   shaped?: Record<string, Record<string, StudioPlan>>;
+  /** How round the corners of a picture with rounded corners are (pixels on the frame): the plan for `rounded` is the `padded` one, and for `corners` the `none`
+   * one, with this on each piece that has no roundness of its own. */
+  corner_radius?: number;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1022,7 +1025,8 @@ export interface Bridge {
   /** Forgets the saved style: new videos get the usual look again. */
   clearMyStyle(): Promise<void>;
   /** A clip as the Style Studio screen draws it (see `StudioLook`). Takes a moment: it reads the clip's saved scan and cuts no picture. */
-  studioLook(key: string, clip: string): Promise<StudioLook>;
+  /** `keys`: only the plans with those keys (`StudioLook.plans`), for a frame picked after the screen opened; without them, the plans the screen needs first. */
+  studioLook(key: string, clip: string, keys?: string[]): Promise<StudioLook>;
   /** Where the clip's picture is and whether the window can play it: what `studioLook` says of its picture, without waiting for the planning, so that the copy for a picture that is not `playable` can be started at once. */
   studioPicture(key: string, clip: string): Promise<Pick<StudioLook, "picture" | "picture_missing">>;
   /** A small copy of the clip's picture that the window can play, for a picture that is not `playable` (a few seconds the first time; kept after). */

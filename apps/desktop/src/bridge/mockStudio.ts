@@ -50,8 +50,9 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
     if (card && choice.capPos !== "below") return { message: "A post card or news card keeps its captions under the picture.", fix: "Pick Below for the captions, or no card." };
     if (card && choice.pad !== "0") return { message: "A post card or news card has a page of its own, so padding round the picture would not show.", fix: "Pick Edge to edge for the video card, or no card." };
     if (card && choice.bg !== "black") return { message: "A post card or news card has a page of its own, so a background behind the picture would not show.", fix: "Pick Black for the background, or no card." };
+    if (choice.frame2 === "side" && choice.capPos !== "below" && choice.capLook !== "none") return { message: "Side by side keeps the captions under the two pictures.", fix: "Pick Below for the captions, or another frame for two people." };
     if (choice.ending === "logo" && kind === "news") return { message: "The news card has its banner where the logo goes.", fix: "Pick another ending, or another card." };
-    if (choice.ending === "logo" && choice.size !== "9:16" && choice.headline !== "off") return { message: "The headline sits where the logo goes on this frame.", fix: "Turn the headline off, or pick 9:16 and another frame, or another ending." };
+    if (choice.ending === "logo" && (choice.size !== "9:16" || several.some((group) => ["stacked", "side", "pip", "grid"].includes(choice[group]))) && choice.headline !== "off") return { message: "The headline sits where the logo goes on this frame.", fix: "Turn the headline off, or pick 9:16 and another frame, or another ending." };
     return null;
   };
   /** What picking an option sets besides the option: the engine's own list (`StyleChoice::picks`, served with the catalog). */
@@ -80,7 +81,12 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
       check(choice);
       return restyle(key, { studio: choice });
     },
-    studioLook: async (_key, clip) => lookOf(clip),
+    // Every plan the mock has comes with the look: plans asked for later are refused in words, as the engine refuses a frame it cannot plan.
+    studioLook: async (_key, clip, keys) => {
+      const look = await lookOf(clip);
+      if (!keys) return look;
+      return { ...look, unplanned: { ...look.unplanned, ...Object.fromEntries(keys.filter((key) => !(key in look.plans)).map((key) => [key, "This frame is not planned in the mock-up."])) } };
+    },
     studioPicture: async (_key, clip) => {
       const { picture, picture_missing } = await lookOf(clip);
       return { picture, picture_missing };

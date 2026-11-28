@@ -43,8 +43,8 @@
       "ending": "stop",
       "frame": "centered",
       "frame2": "whole",
-      "frame3": "whole",
-      "frame4": "whole",
+      "frame3": "speaker",
+      "frame4": "speaker",
       "headline": "on",
       "look": "natural",
       "music": "steady",
@@ -1793,6 +1793,8 @@
       "set": {
         "capAnim": "highlight",
         "capLook": "box",
+        "frame3": "whole",
+        "frame4": "whole",
         "opening": "hard",
         "template": "xlight"
       },
@@ -1808,6 +1810,8 @@
       ],
       "set": {
         "capAnim": "popin",
+        "frame3": "whole",
+        "frame4": "whole",
         "opening": "flash",
         "template": "news"
       },
@@ -2142,6 +2146,8 @@
         "capLook": "bigword",
         "capPos": "middle",
         "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "headline": "off",
         "opening": "hard"
       },
@@ -2196,6 +2202,8 @@
         "capLook": "thinside",
         "capPos": "beside",
         "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "headline": "off",
         "opening": "hard"
       },
@@ -2234,6 +2242,8 @@
         "capPos": "beside",
         "emph": "lineskull",
         "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "headline": "off",
         "look": "dark",
         "opening": "hard"
@@ -2274,6 +2284,13 @@
       "option": "close",
       "set": {
         "size": "9:16"
+      }
+    },
+    {
+      "group": "frame2",
+      "option": "side",
+      "set": {
+        "capPos": "below"
       }
     },
     {

@@ -94,6 +94,9 @@ pub struct Look {
     /// speaker and crops, the zooms, and each layout's placements, zones, corners and rings (`layout_settings`). All of them plan the captions under the picture;
     /// `"{size}|{pad}|whole"` has the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when the picture fills the frame.
     pub shaped: BTreeMap<String, BTreeMap<String, Planned>>,
+    /// How round the corners of a picture with rounded corners are, in pixels on the frame: the plan for rounded corners is the plan without them, with this on
+    /// each piece that has no roundness of its own (a card's window and a round window keep theirs). The window makes it.
+    pub corner_radius: u32,
 }
 
 /// The key of the plan of a one-person frame (`frame`, an option of the list's first group) with a choice for each group the clip has shots for (`picks`: the
@@ -106,8 +109,6 @@ pub fn frame_key(frame: &str, picks: &[(usize, &str)]) -> String {
     key
 }
 
-/// The frame a clip that has no frame of its own is otherwise shown in.
-const USUAL: &str = "band_on_black";
 
 /// Whether the layout is not made for `shape` (`Layout::shapes`): it is planned on the shapes it is made for and nowhere else.
 fn layout_for_no_other_shape(layout: &str, shape: Shape) -> bool {
@@ -131,52 +132,76 @@ fn mapping_for<'a>(kind: &str, mapping: &'a super::catalog::Mapping) -> &'a supe
     }
 }
 
-/// The plans the list's ready options of a kind of video lead to, for a clip that has shots with `people` in them (2, 3, 4): each one-person frame with each
-/// choice for those shots, and the card layouts of the templates (which show every shot whole).
-fn plans_of(kind: &str, people: &[usize]) -> Vec<Wanted> {
-    let catalog = catalog();
-    let ready = |group: &str| {
-        catalog.group(group).into_iter().flat_map(|group| group.options.iter()).filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind)).filter_map(move |option| Some((option.id.as_str(), mapping_for(kind, option.maps_to.as_ref()?))))
-    };
-    // Every way of choosing for the groups the clip has: one list of (people, option id, what it is) for each.
-    let mut combos: Vec<(Vec<(usize, &str)>, Several)> = vec![(Vec::new(), Several::default())];
-    for &count in people {
-        let options: Vec<_> = ready(&group_of(count)).collect();
-        combos = combos
-            .iter()
-            .flat_map(|(picks, several)| {
-                options.iter().map(move |(id, mapping)| {
-                    let mut picks = picks.clone();
-                    picks.push((count, *id));
-                    let mut several = *several;
-                    match count {
-                        2 => several.two = mapping.two,
-                        3 => several.three = mapping.three,
-                        _ => several.four = mapping.four,
-                    }
-                    (picks, several)
-                })
-            })
-            .collect();
-    }
-    let mut wanted: Vec<Wanted> = Vec::new();
-    for (frame, mapping) in ready("frame") {
-        let Some(layout) = &mapping.layout else { continue };
-        for (picks, several) in &combos {
-            wanted.push(Wanted { key: frame_key(frame, picks), layout: layout.clone(), frame: mapping.frame, several: *several });
-        }
-    }
-    // A card shows the whole picture in its window, in every shot.
-    let whole = Several { two: Some(Group::Whole), three: Some(Group::Whole), four: Some(Group::Whole) };
-    for group in catalog.groups() {
+/// The ready options of a group for a kind of video, each with what it does.
+fn ready<'a>(kind: &'a str, group: &str) -> impl Iterator<Item = (&'static str, &'static super::catalog::Mapping)> + 'a {
+    catalog()
+        .group(group)
+        .into_iter()
+        .flat_map(|group| group.options.iter())
+        .filter(move |option| option.is_ready() && option.applies.iter().any(|applies| applies == kind))
+        .filter_map(move |option| Some((option.id.as_str(), mapping_for(kind, option.maps_to.as_ref()?))))
+}
+
+/// The card layouts of the templates of the list, which show every shot whole in their window.
+fn card_layouts(kind: &str) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for group in catalog().groups() {
         for option in group.options.iter().filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind)) {
             let card = option.maps_to.as_ref().and_then(|mapping| mapping_for(kind, mapping).template.as_ref()).and_then(clips::Template::layout);
-            if let Some(name) = card.filter(|name| wanted.iter().all(|other| other.key != *name)) {
-                wanted.push(Wanted { key: name.to_string(), layout: name.to_string(), frame: None, several: whole });
+            if let Some(name) = card.filter(|name| !names.contains(name)) {
+                names.push(name);
             }
         }
     }
-    wanted
+    names
+}
+
+/// What a plan key asks for (see [`frame_key`]): the one-person frame's layout and frame, and the choice for each number of people it names; a card's layout
+/// by its own name. `None` for a key that names nothing of the list.
+fn wanted_of(kind: &str, key: &str) -> Option<Wanted> {
+    if card_layouts(kind).contains(&key) {
+        let whole = Several { two: Some(Group::Whole), three: Some(Group::Whole), four: Some(Group::Whole) };
+        return Some(Wanted { key: key.to_string(), layout: key.to_string(), frame: None, several: whole });
+    }
+    let mut pieces = key.strip_prefix("frame:")?.split('+');
+    let (_, frame) = ready(kind, "frame").find(|(id, _)| Some(*id) == pieces.clone().next())?;
+    pieces.next();
+    let mut several = Several::default();
+    for piece in pieces {
+        let people: usize = piece.get(..1)?.parse().ok()?;
+        let (_, mapping) = ready(kind, &group_of(people)).find(|(id, _)| piece.get(1..) == Some(*id))?;
+        match people {
+            2 => several.two = mapping.two,
+            3 => several.three = mapping.three,
+            4 => several.four = mapping.four,
+            _ => return None,
+        }
+    }
+    Some(Wanted { key: key.to_string(), layout: frame.layout.clone()?, frame: frame.frame, several })
+}
+
+/// The plan keys the window needs first for a clip that has shots with `people` in them (2, 3, 4): the key of `choice` (the clip's own, or the usual one),
+/// that choice with each other option of the one-person frame and of each group the clip has shots for (what the option tiles show), and the cards. Any
+/// other key is asked for when it is needed (`look` with `keys`).
+fn first_keys(kind: &str, choice: &super::StyleChoice, people: &[usize]) -> Vec<String> {
+    let groups: Vec<(usize, String)> = people.iter().map(|count| (*count, group_of(*count))).collect();
+    let key_with = |changed: Option<(&str, &str)>| {
+        let pick = |group: &str| changed.filter(|(name, _)| *name == group).map(|(_, option)| option.to_string()).or_else(|| choice.get(group).map(str::to_string)).unwrap_or_default();
+        let picks: Vec<(usize, String)> = groups.iter().map(|(count, group)| (*count, pick(group))).collect();
+        frame_key(&pick("frame"), &picks.iter().map(|(count, option)| (*count, option.as_str())).collect::<Vec<_>>())
+    };
+    let mut keys = vec![key_with(None)];
+    for group in std::iter::once("frame".to_string()).chain(groups.iter().map(|(_, group)| group.clone())) {
+        for (option, _) in ready(kind, &group) {
+            let key = key_with(Some((&group, option)));
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys.extend(card_layouts(kind).into_iter().map(String::from));
+    keys.retain(|key| wanted_of(kind, key).is_some());
+    keys
 }
 
 /// The recipe a plan is made for: the clip's own, with the shape, padding and frame the plan is for.
@@ -225,8 +250,9 @@ fn picture_of(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> PictureFou
     }
 }
 
-/// Plans `clip` with each frame of the list, and finds its picture.
-pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str) -> Look {
+/// Finds the picture of `clip` and plans it for the window: with `keys` the plans asked for (see [`frame_key`]), without them the ones the window needs
+/// first (`first_keys`, round the choice the clip was styled with, or the usual one).
+pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str, keys: Option<&[String]>) -> Look {
     let home = paths::home();
     let found = picture_of(folder, manifest, &clip);
     let mut plans = BTreeMap::new();
@@ -234,51 +260,54 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str) 
     let mut unplanned = BTreeMap::new();
     let mut groups: BTreeMap<String, Shots> = BTreeMap::new();
     let mut moments: BTreeMap<String, f64> = BTreeMap::new();
+    let mut corner_radius = 0;
+    // The choice the clip has, as the list has it now.
+    let own = clip.studio_choice.as_ref().and_then(|choice| serde_json::from_value::<super::StyleChoice>(choice.clone()).ok());
     match Replanner::new(&home, folder, manifest, &clip) {
         Ok(planner) => {
-            // Which shots the clip has (with two, three, four people together) is the same whatever the frame: any plan says.
-            let counted = planner.plan_all(&[Job { recipe: recipe_for(&clip, Shape::Tall, Pad::None, None, Several::default()), layout: USUAL.to_string(), lean: true }]).pop().and_then(Result::ok);
-            let people: Vec<usize> = counted.iter().flat_map(|plan| plan.report.groups.keys().copied()).collect();
-            groups = counted.iter().flat_map(|plan| plan.report.groups.iter()).map(|(people, shots)| (group_of(*people), Shots { shots: shots.shots, uncut: 0 })).collect();
-            moments = counted.iter().flat_map(|plan| plan.report.group_moments.iter()).map(|(people, (at, _))| (if *people < 2 { "frame".to_string() } else { group_of(*people) }, *at)).collect();
-            // Every frame at every shape and padding it is made for. Only the usual frame's plan is kept whole.
+            // Which shots the clip has (with two, three, four people together) is the same whatever the frame.
+            let counted = planner.people();
+            let people: Vec<usize> = counted.groups.keys().copied().collect();
+            groups = counted.groups.iter().map(|(people, shots)| (group_of(*people), Shots { shots: shots.shots, uncut: 0 })).collect();
+            moments = counted.group_moments.iter().map(|(people, (at, _))| (if *people < 2 { "frame".to_string() } else { group_of(*people) }, *at)).collect();
+            corner_radius = planner.corner_radius();
+            let keys: Vec<String> = keys.map_or_else(|| first_keys(kind, &own.clone().unwrap_or_else(|| super::StyleChoice::defaults(kind)), &people), <[String]>::to_vec);
+            // Each key at every shape and padding it is made for. Only the usual frame's plan is kept whole.
             // For each job: the key of the plan, and where it goes: `None` for the usual frame's plan (kept whole), else its key in `shaped`.
-            // ...and the key in `shaped` of the same plan with rounded corners.
-            let wanted = plans_of(kind, &people);
-            let mut asked: Vec<(String, Option<String>, String)> = Vec::new();
+            let mut asked: Vec<(String, Option<String>)> = Vec::new();
             let mut jobs: Vec<Job> = Vec::new();
-            for Wanted { key, layout, frame, several } in &wanted {
+            for key in &keys {
+                let Some(Wanted { key, layout, frame, several }) = wanted_of(kind, key) else {
+                    unplanned.insert(key.clone(), "This is not a frame of the list.".to_string());
+                    continue;
+                };
                 // The full-screen frame always fills the frame; any other is planned with the captions under the picture, and again (as `{size}|{pad}|whole`) with
                 // them off or over it, when a window has them over itself and the pieces of several people fill the frame.
-                let ways: &[bool] = if *frame == Some(Framing::Solo) || frame.is_none() { &[false] } else { &[false, true] };
+                let ways: &[bool] = if frame == Some(Framing::Solo) || frame.is_none() { &[false] } else { &[false, true] };
                 // A window frame is for the tall frame only (`StyleChoice::conflict`).
                 let windowed = frame.is_some_and(|frame| frame.window().is_some());
                 for &whole in ways {
-                    for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(layout, shape) && (!windowed || shape == Shape::Tall)) {
-                        // Planned once edge to edge and once with padding: rounded corners change nothing of a plan but its corners (see `round_twin`).
+                    for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(&layout, shape) && (!windowed || shape == Shape::Tall)) {
+                        // Planned once edge to edge and once with padding: rounded corners change nothing of a plan but its corners, which the window puts on
+                        // itself (`corner_radius`).
                         for pad in [Pad::None, Pad::Padded] {
                             let usual = is_usual(shape, pad) && !whole;
-                            let mut recipe = recipe_for(&clip, shape, pad, *frame, *several);
+                            let mut recipe = recipe_for(&clip, shape, pad, frame, several);
                             recipe.captions.off = whole;
                             recipe.captions.place = Some(clips::CaptionPlace::Below);
                             jobs.push(Job { recipe, layout: layout.clone(), lean: !usual });
-                            let at = |pad: Pad| format!("{}|{}{}", shape.label(), pad.name(), if whole { "|whole" } else { "" });
-                            asked.push((key.clone(), (!usual).then(|| at(pad)), at(round_twin(pad))));
+                            asked.push((key.clone(), (!usual).then(|| format!("{}|{}{}", shape.label(), pad.name(), if whole { "|whole" } else { "" }))));
                         }
                     }
                 }
             }
-            let radius = planner.corner_radius();
-            for ((key, shaped_at, round_at), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
-                if let Ok(plan) = &made {
-                    shaped.entry(round_at).or_default().insert(key.clone(), rounded(plan, radius));
-                }
+            for ((key, shaped_at), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
                 match (made, shaped_at) {
                     (Ok(plan), None) => {
                         plans.insert(key, plan.into());
                     }
                     (Ok(plan), Some(at)) => {
-                        shaped.entry(at).or_default().insert(key, plan.into());
+                        shaped.entry(at).or_default().insert(key, lean(plan));
                     }
                     (Err(error), None) => {
                         unplanned.insert(key, Problem::of(&error).message);
@@ -289,14 +318,15 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str) 
         }
         Err(error) => {
             let message = Problem::of(&error).message;
-            for wanted in plans_of(kind, &[]) {
-                unplanned.insert(wanted.key, message.clone());
+            let usual = super::StyleChoice::defaults(kind);
+            for key in keys.map_or_else(|| first_keys(kind, own.as_ref().unwrap_or(&usual), &[]), <[String]>::to_vec) {
+                unplanned.insert(key, message.clone());
             }
         }
     }
-    // The choice the clip was styled with, as the list has it now (a choice from before the frames by shot reads as the one that looks the same).
-    if let Some(choice) = clip.studio_choice.take() {
-        clip.studio_choice = Some(serde_json::from_value::<super::StyleChoice>(choice.clone()).ok().and_then(|read| serde_json::to_value(read).ok()).unwrap_or(choice));
+    // The choice the clip was styled with is handed over as the list has it now (a choice from before the frames by shot reads as the one that looks the same).
+    if let Some(read) = own.and_then(|read| serde_json::to_value(read).ok()) {
+        clip.studio_choice = Some(read);
     }
     let blocked = GROUPS
         .into_iter()
@@ -320,24 +350,19 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str) 
         moments,
         blocked,
         shaped,
+        corner_radius,
     }
 }
 
 /// The groups of the list for the shots with several people.
 const GROUPS: [&str; 3] = ["frame2", "frame3", "frame4"];
 
-/// The padding that differs from `pad` only in rounded corners: its plan is the same but for the corners.
-fn round_twin(pad: Pad) -> Pad {
-    if pad.has_room() { Pad::Rounded } else { Pad::Corners }
-}
-
-/// The plan with the corners of its pictures rounded, holding only what the window draws the frame from.
-fn rounded(plan: &crate::layouts::plan::Plan, radius: u32) -> Planned {
-    let mut made = Planned { parts: plan.parts.clone(), zooms: plan.zooms.clone(), layout_settings: plan.layout_settings.clone(), uncut: uncut_of(&plan.report) };
+/// A plan holding only what the window draws the frame from (no backdrop, no burned-in text).
+fn lean(plan: crate::layouts::plan::Plan) -> Planned {
+    let mut made: Planned = plan.into();
     for part in &mut made.parts {
         (part.backdrop, part.burned) = (None, Vec::new());
     }
-    crate::layouts::plan::round_corners(&mut made.layout_settings, radius);
     made
 }
 
@@ -353,10 +378,10 @@ pub fn picture_for_video(key: &str, clip: &str) -> Result<PictureFound> {
 }
 
 /// The same for a clip of a video of the library, by the video's key and the clip's id (or the start of it).
-pub fn look_for_video(key: &str, clip: &str, kind: &str) -> Result<Look> {
+pub fn look_for_video(key: &str, clip: &str, kind: &str, keys: Option<&[String]>) -> Result<Look> {
     let folder = crate::results::folder_of(key);
     let manifest = intake::open(&folder)?;
-    Ok(look(&folder, &manifest, clips::load(&one_clip(&folder, clip)?)?, kind))
+    Ok(look(&folder, &manifest, clips::load(&one_clip(&folder, clip)?)?, kind, keys))
 }
 
 /// The small copy of a clip's picture that the window can play, made now if it is not there (a few seconds): for a clip whose picture `look` says is not
@@ -374,28 +399,41 @@ pub fn preview_copy_for_video(key: &str, clip: &str) -> Result<Picture> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::studio::StyleChoice;
 
     #[test]
-    fn the_plans_are_each_one_person_frame_with_each_choice_for_the_shots_the_clip_has() {
-        // A clip with one person in every shot: the five frames, and the cards.
-        let alone: Vec<String> = plans_of("podcast", &[]).into_iter().map(|wanted| wanted.key).collect();
-        assert_eq!(alone, ["frame:solo", "frame:tall", "frame:square", "frame:close", "frame:centered", "post_card", "news_card"]);
-        // With shots of two people: each frame with each of the five choices for them.
-        let two = plans_of("podcast", &[2]);
-        assert_eq!(two.len(), 5 * 5 + 2);
-        let stacked = two.iter().find(|wanted| wanted.key == "frame:solo+2stacked").unwrap();
+    fn a_key_names_a_one_person_frame_and_the_choice_for_each_number_of_people() {
+        let stacked = wanted_of("podcast", "frame:solo+2stacked").unwrap();
         assert_eq!((stacked.layout.as_str(), stacked.frame, stacked.several.two, stacked.several.three), ("speaker_focus", Some(Framing::Solo), Some(Group::Stacked), None));
-        // With two and four: every pair of choices, the key in the order of the people.
-        let both = plans_of("podcast", &[2, 4]);
-        assert_eq!(both.len(), 5 * 5 * 3 + 2);
-        let grid = both.iter().find(|wanted| wanted.key == "frame:centered+2side+4grid").unwrap();
+        let grid = wanted_of("podcast", "frame:centered+2side+4grid").unwrap();
         assert_eq!((grid.layout.as_str(), grid.several.two, grid.several.four), ("band_on_black", Some(Group::Side), Some(Group::Grid)));
+        assert_eq!(wanted_of("podcast", "frame:tall").unwrap().several, Several::default());
+        assert_eq!(wanted_of("podcast", "post_card").unwrap().several.two, Some(Group::Whole));
         assert_eq!(frame_key("tall", &[(2, "pip"), (3, "whole")]), "frame:tall+2pip+3whole");
-        // The facecam layout is for gaming videos only, and every key is there once.
-        assert!(both.iter().all(|wanted| wanted.layout != "facecam_above_gameplay"));
-        let mut keys: Vec<&str> = both.iter().map(|wanted| wanted.key.as_str()).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        assert_eq!(keys.len(), both.len());
+        // What is not in the list is no plan: an option of another group, a number nobody chooses for, a gaming frame, a layout by its name.
+        for wrong in ["frame:solo+2grid", "frame:solo+5speaker", "frame:split", "frame:wobble", "speaker_focus", "facecam_above_gameplay", ""] {
+            assert_eq!(wanted_of("podcast", wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_first_plans_are_the_choice_and_each_option_one_press_away_not_every_mix() {
+        let usual = StyleChoice::default();
+        // A clip with one person in every shot: the five frames, and the cards.
+        assert_eq!(first_keys("podcast", &usual, &[]), ["frame:centered", "frame:solo", "frame:tall", "frame:square", "frame:close", "post_card", "news_card"]);
+        // With shots of two people: the choice, the four other frames with its choice for two, and the four other choices for two.
+        let two = first_keys("podcast", &usual, &[2]);
+        assert_eq!(two.len(), 1 + 4 + 4 + 2);
+        assert_eq!(two[0], "frame:centered+2whole");
+        assert!(two.contains(&"frame:solo+2whole".to_string()) && two.contains(&"frame:centered+2stacked".to_string()) && !two.contains(&"frame:solo+2stacked".to_string()));
+        // Shots of two, three and four: 1 + 4 + 4 + 2 + 2 + 2 keys, where every mix would be 225.
+        let all = first_keys("podcast", &usual, &[2, 3, 4]);
+        assert_eq!(all.len(), 1 + 4 + 4 + 2 + 2 + 2);
+        assert_eq!(all[0], "frame:centered+2whole+3speaker+4speaker");
+        let mut once = all.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), all.len());
+        assert!(all.iter().all(|key| wanted_of("podcast", key).is_some()));
     }
 }

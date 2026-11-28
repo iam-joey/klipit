@@ -4,7 +4,7 @@ import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture,
 import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { toProblem } from "../lib/problem";
-import { backgroundOf, choiceOfClip, choiceWith, choiceOfStyle, frameNotes, groupIsFor, groupMoment, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
+import { backgroundOf, choiceOfClip, choiceWith, choiceOfStyle, frameNotes, groupIsFor, groupMoment, notPlanned, plansNeeded, withPlans, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
 import { neighbour } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
@@ -132,6 +132,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const preview = useRef<PreviewHandle>(null);
   const latest = useRef<StyleChoice | null>(null);
   latest.current = picks;
+  /** The plan keys asked of the engine for the clip on screen. */
+  const asked = useRef(new Set<string>());
   const onLook = useRef<StudioLook | null>(null);
   onLook.current = look;
   const settle = useRef(0);
@@ -172,6 +174,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
       () => null,
     );
     early.catch(() => {});
+    asked.current = new Set();
     bridge.studioLook(videoKey, clip).then(
       (loaded) => {
         if (!current) return;
@@ -245,8 +248,29 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   // The preview's clip and everything made from it change only with what feeds them: the groups' picks and the typed words, not the music's numbers.
   const clipKey = seen ? JSON.stringify([groupIds.map((id) => seen[id]), CLIP_FIELDS.map((field) => seen[field])]) : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const made = useMemo(() => (look && catalog && seen ? previewClip(look, catalog, seen, OPENINGS) : null), [look, catalog, clipKey]);
+  const drawn = useMemo(() => (look && catalog && seen ? previewClip(look, catalog, seen, OPENINGS) : null), [look, catalog, clipKey]);
+  // A frame picked for the first time is planned by the engine now (a moment): the picture before it stays until its plan is here, so that no wrong frame flashes.
+  const lastMade = useRef<typeof drawn>(null);
+  const planning = !!(drawn && look && !drawn.plan && notPlanned(look, drawn.key));
+  const made = planning && lastMade.current?.clip.id === drawn?.clip.id ? lastMade.current : drawn;
+  if (!planning) lastMade.current = drawn;
   const styles = useMemo(() => (catalog ? stylesOfKind(catalog) : null), [catalog]);
+  // The plans the screen shows that the engine has not made yet (a frame picked now, the option tiles round it, the ready-made looks): asked for once each,
+  // and put with the rest when they come.
+  useEffect(() => {
+    if (!look || !catalog || !seen || !styles) return;
+    const looks = styles.styles.map((style) => choiceOfStyle(catalog, style, { handle: null, subLine: null }));
+    const missing = plansNeeded(catalog, seen, look, looks).filter((key) => notPlanned(look, key) && !asked.current.has(key));
+    if (missing.length === 0) return;
+    for (const key of missing) asked.current.add(key);
+    const id = look.clip.id;
+    bridge.studioLook(videoKey, clip, missing).then(
+      (more) => setLook((now) => (now && now.clip.id === id && more.clip.id === id ? withPlans(now, more) : now)),
+      // A plan that could not be fetched leaves its frame as it is drawn now; the engine says what is wrong when the choice is applied.
+      () => {},
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [look, catalog, styles, clipKey, bridge, videoKey, clip]);
   const current = useMemo(() => (catalog && picks && styles ? styleOfChoice(catalog, picks, styles.styles) : null), [catalog, picks, styles]);
   const picture = look?.picture?.playable ? look.picture : typeof copy === "object" ? copy : null;
   const videoUrl = picture ? bridge.assetUrl(picture.file) : null;
@@ -268,7 +292,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
       video: videoUrl ? { url: videoUrl, at: Math.max(0, toSource(look.clip.kept, t) - (picture?.source_start ?? 0)) } : null,
       t,
       videoAt: (moment) => Math.max(0, toSource(look.clip.kept, moment) - (picture?.source_start ?? 0)),
-      inputOf: (choice) => ({ clip: previewClip(look, catalog, choice, OPENINGS).clip, frameHeight: frameHeightOf(choice), behind: behindOf(catalog, choice, shownRef.current), logoUrl: choice.logo ? shownRef.current[choice.logo] || null : null }),
+      inputOf: (choice) => ({ clip: plannedClip(look, catalog, choice), frameHeight: frameHeightOf(choice), behind: behindOf(catalog, choice, shownRef.current), logoUrl: choice.logo ? shownRef.current[choice.logo] || null : null }),
       keyOf: (choice) => JSON.stringify([groupIds.map((id) => choice[id]), CLIP_FIELDS.map((field) => choice[field]), choice.bgColour, choice.bgFrom, choice.bgTo, choice.bgImage && shownRef.current[choice.bgImage], choice.logo && shownRef.current[choice.logo]]),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -501,6 +525,13 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
 }
 
 /** What is behind the picture for a choice, with a picture of the person's own as the address the window can show it from (null until it can). */
+/** The clip a still is drawn from. A frame the engine has not planned yet has no still (the tile shows its name until the plan is here). */
+function plannedClip(look: StudioLook, catalog: StyleCatalog, choice: StyleChoice) {
+  const made = previewClip(look, catalog, choice, OPENINGS);
+  if (!made.plan && notPlanned(look, made.key)) throw new Error("not planned yet");
+  return made.clip;
+}
+
 function behindOf(catalog: StyleCatalog, choice: StyleChoice, shown: Record<string, string>): Behind | null {
   const wanted = backgroundOf(catalog, choice);
   if (wanted?.kind !== "image") return wanted;

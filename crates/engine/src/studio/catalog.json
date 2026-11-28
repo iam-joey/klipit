@@ -17,8 +17,8 @@
     "podcast": {
       "frame": "centered",
       "frame2": "whole",
-      "frame3": "whole",
-      "frame4": "whole",
+      "frame3": "speaker",
+      "frame4": "speaker",
       "size": "9:16",
       "capLook": "bold",
       "capAnim": "twoatatime",
@@ -1782,6 +1782,8 @@
         "cards"
       ],
       "set": {
+        "frame3": "whole",
+        "frame4": "whole",
         "template": "xlight",
         "capLook": "box",
         "capAnim": "highlight",
@@ -1797,6 +1799,8 @@
         "cards"
       ],
       "set": {
+        "frame3": "whole",
+        "frame4": "whole",
         "template": "news",
         "capAnim": "popin",
         "opening": "flash"
@@ -2110,6 +2114,8 @@
       "tags": [],
       "set": {
         "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "capLook": "bigword",
         "capAnim": "softin",
         "capPos": "middle",
@@ -2161,6 +2167,8 @@
       "tags": [],
       "set": {
         "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "capLook": "thinside",
         "capAnim": "popline",
         "capPos": "beside",
@@ -2196,6 +2204,8 @@
       ],
       "set": {
         "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "look": "dark",
         "capLook": "stackglow",
         "capAnim": "lightup",

@@ -388,12 +388,70 @@ export const onPicture = (captionsOff: boolean, place: string | undefined): bool
 /** Whether the one-person picture fills the whole frame (`Recipe::fills_frame`): the full-screen frame always does, and any frame when the captions are off or over the picture. */
 export const fillsFrame = (frame: string | undefined, captionsOff: boolean, place: string | undefined): boolean => frame === "solo" || onPicture(captionsOff, place);
 
+/** The padding whose plan a padding with rounded corners shares, and the roundness of a card when the engine does not say (`shapes.card.radius`). */
+const ROUND_OF: Record<string, string | undefined> = { rounded: "padded", corners: "none" };
+const CARD_RADIUS = 48;
+const roundedPlans = new WeakMap<StudioPlan, Map<number, StudioPlan>>();
+
+/**
+ * A plan with the corners of its pictures rounded (`layouts::plan::round_corners`): every piece that has no roundness of its own gets `radius`; a card's own
+ * window keeps its. The same object for the same plan, so that what is drawn from it is not drawn again.
+ */
+export function roundedPlan(plan: StudioPlan, radius: number): StudioPlan {
+  const kept = roundedPlans.get(plan) ?? new Map<number, StudioPlan>();
+  roundedPlans.set(plan, kept);
+  let made = kept.get(radius);
+  if (!made) {
+    const settings = Object.fromEntries(
+      Object.entries(plan.layout_settings).map(([name, entry]) => {
+        const pieces = Object.keys(entry?.placement ?? {});
+        if (!entry || pieces.length === 0 || Object.values(CARD_LAYOUTS).includes(name)) return [name, entry];
+        const own = (entry as { corners?: Record<string, number> }).corners ?? {};
+        return [name, { ...entry, corners: Object.fromEntries(pieces.map((piece) => [piece, own[piece] ?? radius])) }];
+      }),
+    );
+    made = { ...plan, layout_settings: settings };
+    kept.set(radius, made);
+  }
+  return made;
+}
+
+/**
+ * The plans a choice needs that the screen shows at once (`studio::look::first_keys`): its own, the same with each other option of the one-person frame and of
+ * each group the clip has shots for (what the option tiles show), and those of `also` (the ready-made looks of the gallery).
+ */
+export function plansNeeded(catalog: StyleCatalog, choice: StyleChoice, look: Pick<StudioLook, "groups">, also: StyleChoice[] = []): string[] {
+  const keys = new Set<string>([planKeyOf(catalog, choice, look)]);
+  for (const group of groupsOf(catalog)) {
+    if (group.id !== "frame" && !(PEOPLE_GROUPS.some(([id]) => id === group.id) && look.groups?.[group.id])) continue;
+    for (const option of optionsFor(group).filter(isPickable)) keys.add(planKeyOf(catalog, choiceWith(catalog, choice, group.id, option.id), look));
+  }
+  for (const other of also) keys.add(planKeyOf(catalog, other, look));
+  return [...keys];
+}
+
+/** Whether the engine has not planned a key yet (it is neither planned nor refused). */
+export const notPlanned = (look: Pick<StudioLook, "plans" | "unplanned">, key: string): boolean => !(key in look.plans) && !(key in look.unplanned);
+
+/** A look with the plans of another answer for the same clip put with its own (the plans asked for after the screen opened). */
+export function withPlans(look: StudioLook, more: Pick<StudioLook, "plans" | "unplanned" | "shaped">): StudioLook {
+  const shaped: NonNullable<StudioLook["shaped"]> = { ...look.shaped };
+  for (const [at, plans] of Object.entries(more.shaped ?? {})) shaped[at] = { ...shaped[at], ...plans };
+  return { ...look, plans: { ...look.plans, ...more.plans }, unplanned: { ...look.unplanned, ...more.unplanned }, shaped };
+}
+
 /**
  * The plan of a layout (or of a frame with several people, `frame:pip`) at a shape and padding: from `look.shaped`, or the usual 9:16 edge-to-edge one.
  * `whole`: the captions are off or over the picture, and the solo frame's picture then fills the frame (`Recipe::captions_on_picture`): its own plans.
  */
 export function planFor(look: StudioLook, key: string | null, size: string, pad: string, whole = false): StudioPlan | null {
   if (!key) return null;
+  // Rounded corners change nothing of a plan but its corners: the plan without them, rounded here.
+  const flat = ROUND_OF[pad];
+  if (flat) {
+    const plan = planFor(look, key, size, flat, whole);
+    return plan && roundedPlan(plan, look.corner_radius ?? CARD_RADIUS);
+  }
   const filled = whole ? look.shaped?.[`${size}|${pad}|whole`]?.[key] : undefined;
   if (filled) return filled;
   const usual = size === "9:16" && pad === "none";
@@ -537,7 +595,8 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
   // A clip all on the blur layout is the whole shot on a blurred background.
   if (blurred && !recipe?.frame) choice.frame = catalog.defaults[KIND].frame;
   // A clip whose style never said how a shot with several people is shown: a frame that follows the speaker did so in those shots too, the others showed them whole.
-  if (!recipe?.several) for (const [group] of PEOPLE_GROUPS) choice[group] = ["solo", "tall", "square"].includes(choice.frame) ? "speaker" : "whole";
+  // (`StyleChoice::from_before_groups`: the whole shot followed the talker in a group of three or more.)
+  if (!recipe?.several) for (const [group, people] of PEOPLE_GROUPS) choice[group] = ["solo", "tall", "square"].includes(choice.frame) || (choice.frame === "centered" && people > 2) ? "speaker" : "whole";
   if (recipe?.bg?.kind === "colour") choice.bgColour = recipe.bg.colour ?? null;
   if (recipe?.bg?.kind === "gradient") [choice.bgFrom, choice.bgTo] = [recipe.bg.from ?? null, recipe.bg.to ?? null];
   if (recipe?.bg?.kind === "image") choice.bgImage = recipe.bg.file ?? null;
