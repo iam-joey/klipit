@@ -149,14 +149,16 @@ describe("the colour looks of the preview", () => {
   });
 
   it("darkens the corners of the film look as the export's vignette does, and no other look", () => {
-    expect(settings.effects.looks.film).toContain("vignette=angle=0.4");
-    expect(LOOKS.film!.vignette).toBe(0.4);
+    // The angle is the export's own, read from its settings, so that changing it there fails here until the preview's look says the same.
+    const angle = Number(/vignette=angle=([0-9.]+)/.exec(settings.effects.looks.film)?.[1]);
+    expect(angle).toBeGreaterThan(0);
+    expect(LOOKS.film!.vignette).toBe(angle);
     for (const [name, chain] of Object.entries(settings.effects.looks)) expect(chain.includes("vignette"), name).toBe(LOOKS[name]!.vignette !== undefined);
-    // Clear in the middle, and at the corner what the fourth power of the cosine leaves out: about 28 in a hundred.
-    const css = vignetteOf(0.4);
+    // Clear in the middle, and at the corner what the fourth power of the cosine leaves out (about 28 in a hundred at 0.4).
+    const css = vignetteOf(angle);
     expect(css).toMatch(/^radial-gradient\(circle at 50% 50%, rgba\(0,0,0,0\.0000\) 0\.0%/);
-    expect(css).toContain(`rgba(0,0,0,${(1 - Math.cos(0.4) ** 4).toFixed(4)}) 100.0%`);
-    expect(1 - Math.cos(0.4) ** 4).toBeCloseTo(0.28, 2);
+    expect(css).toContain(`rgba(0,0,0,${(1 - Math.cos(angle) ** 4).toFixed(4)}) 100.0%`);
+    expect(1 - Math.cos(angle) ** 4).toBeGreaterThan(0);
   });
 
   it("names a look on a clip only when the table has it", () => {

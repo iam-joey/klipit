@@ -2,7 +2,7 @@
 // picked, which extra inputs a choice needs, what layout it means, what clip file it would make (for the preview), and, the other way round,
 // which choice a clip already has. Nothing here is written for one option: an option the list switches on starts working by itself.
 
-import { heightOf, type ClipFile, type Shape } from "@captions/clipfile.ts";
+import { heightOf, type ClipFile, type Recipe as CaptionsRecipe, type RecipeCaptions, type RecipeTemplate, type RecipeTitle, type Shape } from "@captions/clipfile.ts";
 import { leakStarts } from "@captions/leak.ts";
 import { timeline } from "@captions/timeline.ts";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
@@ -207,7 +207,11 @@ export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, v
 
 // ------------------------------------------------------------------------------------------------------------------- the preview's clip
 
-type Recipe = { name: string; size?: string; pad?: string; frame?: string; bg?: Record<string, string>; captions?: { anim?: string; place?: string; off?: boolean }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number }; follow?: { text?: string; seconds?: number }; logo?: { image: string } }; template?: Record<string, unknown>; emph?: string; cuts?: string };
+/**
+ * The recipe the preview's clip carries: the captions package's own type for what it draws (so that a field changed there changes here, and the two cannot differ), and the
+ * fields only the video's frame, opening and emphasis read, which the captions package leaves alone (`Recipe` in crates/engine/src/clips/recipe.rs).
+ */
+type Recipe = CaptionsRecipe & { pad?: string; frame?: string; bg?: Record<string, string>; opening?: Opening; emph?: string };
 type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
 export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] } };
 
@@ -236,7 +240,7 @@ export function toClip(kept: { start: number; end: number }[], source: number): 
 export const clipSeconds = (kept: { start: number; end: number }[]): number => kept.reduce((sum, span) => sum + span.end - span.start, 0);
 
 /** A card or sticker with the person's own words in it (the poll's usual ones, the engine's, when none are typed), as `Template` is written in a clip file. */
-function templateWith(template: NonNullable<Mapping["template"]>, choice: StyleChoice, poll: StyleLimits["poll"]): Record<string, unknown> {
+function templateWith(template: NonNullable<Mapping["template"]>, choice: StyleChoice, poll: StyleLimits["poll"]): RecipeTemplate {
   const own = (value: string | null | undefined, usual = "") => value?.trim() || usual;
   switch (template.kind) {
     case "post":
@@ -246,7 +250,8 @@ function templateWith(template: NonNullable<Mapping["template"]>, choice: StyleC
     case "comment":
       return { kind: "comment", text: own(choice.commentText) };
     default:
-      return { kind: template.kind };
+      // `news` and `hook`: the list (`catalog.json`) has no other kinds, which are the captions package's.
+      return { kind: template.kind } as RecipeTemplate;
   }
 }
 
@@ -338,16 +343,16 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const logo = mappings.some((mapping) => mapping.watermark) ? choice.logo?.trim() : undefined;
   const recipe: Recipe = {
     name: "studio",
-    ...(size ? { size } : {}),
+    ...(size ? { size: size as Shape } : {}),
     ...(pad ? { pad } : {}),
     ...(frame ? { frame } : {}),
-    captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim, place, ...(captionsOff ? { off: true } : {}) },
-    ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : { mode: title.mode } } : {}),
+    captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim as RecipeCaptions["anim"], place: place as RecipeCaptions["place"], ...(captionsOff ? { off: true } : {}) },
+    ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : { mode: title.mode } as RecipeTitle } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
     ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
     ...(template ? { template: templateWith(template, choice, catalog.limits.poll) } : {}),
     ...(emph ? { emph } : {}),
-    ...(cuts ? { cuts } : {}),
+    ...(cuts ? { cuts: cuts as CaptionsRecipe["cuts"] } : {}),
   };
   const own = (base.effects ?? []).filter((effect) => effect.source !== "auto" && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
   const clip: PreviewClip = {
@@ -400,7 +405,7 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.look) checks.push(looks.has(mapping.look));
     if (mapping.opening) checks.push(same(canonicalOpening(recipe?.opening), canonicalOpening(openings[mapping.opening])));
     if (mapping.effect) checks.push(kinds.has(mapping.effect.kind));
-    if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || recipe.template.dark === mapping.template.dark));
+    if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || (recipe.template.kind === "post" && recipe.template.dark === mapping.template.dark)));
     if (mapping.emph) checks.push(recipe?.emph === mapping.emph);
     if (mapping.cuts) checks.push(recipe?.cuts === mapping.cuts);
     if (mapping.end_card) checks.push(recipe?.ending?.card !== undefined);
@@ -435,7 +440,7 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
   if (bed?.level !== undefined) choice.musicVolume = volume ? Math.min(volume.max, Math.max(volume.min, bed.level)) : bed.level;
   if (bed?.rise) [choice.musicPeak, choice.musicRise] = [bed.rise.peak, bed.rise.seconds];
   if (recipe?.title?.mode === "sub" && recipe.title.text) choice.subLine = recipe.title.text;
-  const words = recipe?.template as Record<string, string> | undefined;
+  const words = recipe?.template as Record<string, string | undefined> | undefined;
   if (words?.kind === "post") [choice.name, choice.handle] = [words.name ?? null, words.handle ?? null];
   if (words?.kind === "poll") [choice.pollQuestion, choice.pollA, choice.pollB] = [words.question ?? null, words.a ?? null, words.b ?? null];
   if (words?.kind === "comment") choice.commentText = words.text ?? null;
