@@ -73,7 +73,7 @@ pub struct Report {
     /// The shots with several people in them, by how many (2, 3, and 4 for four or more): how many there are, and how many of them could not be shown
     /// the way the clip's style asks (the people too small to cut out) and show the whole shot.
     pub groups: BTreeMap<usize, Shots>,
-    /// For each such number of people, the longest shot with that many: the moment in its middle (seconds of the source video) and how long it is. A picture
+    /// For each number of people (1 for a shot with one person or nobody, then 2, 3 and 4 as above), the longest shot with that many: the moment in its middle (seconds of the source video) and how long it is. A picture
     /// of how such a shot would look is taken there.
     pub group_moments: BTreeMap<usize, (f64, f64)>,
 }
@@ -246,10 +246,11 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
         let chosen = look.several.of(here.len()).zip(slot::find(&wanted));
         if here.len() >= 2 {
             report.groups.entry(here.len().min(4)).or_default().shots += 1;
-            let longest = report.group_moments.entry(here.len().min(4)).or_insert((0.0, 0.0));
-            if atom.end - atom.start > longest.1 {
-                *longest = ((atom.start + atom.end) / 2.0, atom.end - atom.start);
-            }
+        }
+        // Under 1: the longest shot with one person, or nobody, in it.
+        let longest = report.group_moments.entry(here.len().clamp(1, 4)).or_insert((0.0, 0.0));
+        if atom.end - atom.start > longest.1 {
+            *longest = ((atom.start + atom.end) / 2.0, atom.end - atom.start);
         }
         let made = if let Some((group, layout)) = chosen {
             let noted = report.fallbacks.len();

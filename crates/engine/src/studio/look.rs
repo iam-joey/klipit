@@ -84,8 +84,8 @@ pub struct Look {
     /// The shots of the clip with two, three and four people on screen together, by the group of the list that says how they are shown (`frame2`, `frame3`,
     /// `frame4`): a group that is not here has no such shot in this clip, and the window does not offer it.
     pub groups: BTreeMap<String, Shots>,
-    /// For each of those groups, a moment of the video (seconds) in the middle of the clip's longest shot with that many people: where the window takes
-    /// the picture it shows that group's options with.
+    /// For each of those groups, and for `frame` (a shot with one person), a moment of the video (seconds) in the middle of the clip's longest shot with that
+    /// many people: where the window takes the picture it shows that group's options with. A clip with no such shot has none, and the usual moment is used.
     pub moments: BTreeMap<String, f64>,
     /// The options that are not for this clip, with the reason in words for the person: every option of a group the clip has no shots for.
     pub blocked: Vec<Blocked>,
@@ -240,7 +240,7 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str) 
             let counted = planner.plan_all(&[Job { recipe: recipe_for(&clip, Shape::Tall, Pad::None, None, Several::default()), layout: USUAL.to_string(), lean: true }]).pop().and_then(Result::ok);
             let people: Vec<usize> = counted.iter().flat_map(|plan| plan.report.groups.keys().copied()).collect();
             groups = counted.iter().flat_map(|plan| plan.report.groups.iter()).map(|(people, shots)| (group_of(*people), Shots { shots: shots.shots, uncut: 0 })).collect();
-            moments = counted.iter().flat_map(|plan| plan.report.group_moments.iter()).map(|(people, (at, _))| (group_of(*people), *at)).collect();
+            moments = counted.iter().flat_map(|plan| plan.report.group_moments.iter()).map(|(people, (at, _))| (if *people < 2 { "frame".to_string() } else { group_of(*people) }, *at)).collect();
             // Every frame at every shape and padding it is made for. Only the usual frame's plan is kept whole.
             // For each job: the key of the plan, and where it goes: `None` for the usual frame's plan (kept whole), else its key in `shaped`.
             // ...and the key in `shaped` of the same plan with rounded corners.
