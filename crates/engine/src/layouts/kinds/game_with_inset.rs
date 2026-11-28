@@ -225,4 +225,47 @@ mod tests {
             Reason::NoCamera
         );
     }
+
+    #[test]
+    fn the_round_window_shows_a_square_of_the_camera_round_the_face_and_sits_in_the_corner_on_the_camera_side() {
+        let settings = settings();
+        let camera = Camera {
+            border: Area::new(0.0, 700.0, 480.0, 270.0),
+            face: Some(Area::new(300.0, 760.0, 90.0, 110.0)),
+            subtitles: None,
+            cutout: false,
+        };
+        let fit = GameWithWindow.fit(&view(&settings, Some(camera))).unwrap();
+        let (crop, window) = (fit.crops["window"], fit.placement["window"]);
+        // Square, inside the camera, with the whole face in it: nothing is made up.
+        assert_eq!(crop.width, crop.height);
+        assert!(crop.x >= 0.0 && crop.right() <= 480.0 && crop.y >= 700.0 && crop.bottom() <= 970.0, "{crop:?}");
+        assert_eq!(crop.holds(&camera.face.unwrap()), 1.0);
+        assert_eq!((window.width, window.height), (340.0, 340.0));
+        assert_eq!(window.x, 24.0);
+        assert_eq!(window.bottom(), 1710.0 - 24.0);
+        assert!(!fit.crops.contains_key("face"));
+        assert!(fit.crops["game"].x >= 480.0 || fit.crops["game"].bottom() <= 700.0);
+        // The face lands inside the window, which the title and captions stay off.
+        assert!(window.holds(&fit.clear[0]) > 0.99);
+        // The camera on the right puts the window on the right; one with no face seen is cropped round its middle.
+        let right = Camera { border: Area::new(1440.0, 0.0, 480.0, 270.0), face: None, subtitles: None, cutout: false };
+        let fit = GameWithWindow.fit(&view(&settings, Some(right))).unwrap();
+        assert_eq!(fit.placement["window"].right(), 1080.0 - 24.0);
+        assert_eq!(fit.crops["window"], Area::new(1545.0, 0.0, 270.0, 270.0));
+        assert_eq!(GameWithWindow.fit(&view(&settings, None)).unwrap_err(), Reason::NoCamera);
+    }
+
+    #[test]
+    fn with_padding_the_game_and_the_window_are_inside_the_card_and_a_square_frame_is_refused() {
+        let settings = settings().for_look(Shape::Tall, crate::clips::Pad::Padded, false);
+        let camera = Camera { border: Area::new(0.0, 700.0, 480.0, 270.0), face: None, subtitles: None, cutout: false };
+        let fit = GameWithWindow.fit(&view(&settings, Some(camera))).unwrap();
+        let game = fit.placement["game"];
+        assert_eq!((game.x, game.width), (54.0, 1080.0 - 108.0));
+        assert!(fit.placement["window"].x >= game.x);
+        let square = settings.for_look(Shape::Square, crate::clips::Pad::None, false);
+        assert_eq!(GameWithWindow.fit(&view(&square, Some(camera))).unwrap_err(), Reason::OtherShape);
+        assert_eq!(GameWithInset.fit(&view(&square, Some(camera))).unwrap_err(), Reason::OtherShape);
+    }
 }

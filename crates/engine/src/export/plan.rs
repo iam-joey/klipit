@@ -1819,6 +1819,41 @@ mod tests {
     }
 
     #[test]
+    fn the_gaming_layouts_are_drawn_with_rounded_corners_and_a_background_and_the_round_window_is_a_circle_with_a_ring() {
+        let mut clip = planned();
+        clip.kept = vec![Span { start: 10.0, end: 11.0 }];
+        clip.cuts.clear();
+        // A game panel with the camera as a window over its corner, and the style's rounded pictures: staged, the window cut to a circle with its ring.
+        clip.parts[0].layout = GAME_WITH_WINDOW.into();
+        clip.parts[0].crop.clear();
+        clip.parts[0].crop.insert("window".into(), rect(100, 480, 270, 270));
+        clip.parts[0].crop.insert("game".into(), rect(480, 0, 845, 1080));
+        let settings_of = clip.layout_settings.entry(GAME_WITH_WINDOW.into()).or_default();
+        settings_of.insert("placement".into(), json!({"window": {"x": 24, "y": 1346, "width": 340, "height": 340}, "game": {"x": 0, "y": 330, "width": 1080, "height": 1380}}));
+        settings_of.insert("corners".into(), json!({"window": 170}));
+        settings_of.insert("rings".into(), json!({"window": 8}));
+        let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(graph.contains("crop=844:1080:480:0") && graph.contains("crop=270:270:100:480") && graph.contains("alphamerge") && graph.contains("overlay=24:1346"), "{graph}");
+        // The two others that put a camera beside or over the game are staged the same way once the style gives the picture a card's corners.
+        for (layout, pieces) in [(GAMEPLAY_ABOVE_FACECAM, ["face", "game"]), (GAME_WITH_INSET, ["game", "face"])] {
+            clip.parts[0].layout = layout.into();
+            clip.parts[0].crop.clear();
+            clip.parts[0].crop.insert("face".into(), rect(0, 470, 390, 220));
+            clip.parts[0].crop.insert("game".into(), rect(390, 0, 1216, 1080));
+            let settings_of = clip.layout_settings.entry(layout.into()).or_default();
+            settings_of.insert("placement".into(), json!({"face": {"x": 0, "y": 1150, "width": 1080, "height": 560}, "game": {"x": 0, "y": 330, "width": 1080, "height": 820}}));
+            settings_of.insert("corners".into(), json!({"face": 48, "game": 48}));
+            assert_eq!(pieces_of(layout), Some(&pieces[..]));
+            let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+            let graph = graph_of(&plan);
+            assert!(graph.contains("crop=390:220:0:470") && graph.contains("crop=1216:1080:390:0"), "{layout}: {graph}");
+        }
+        // The game's own picture is one piece, drawn as the solo frame is.
+        assert_eq!(pieces_of(GAME_ONLY), Some(&["picture"][..]));
+    }
+
+    #[test]
     fn facecam_and_blur_layouts_are_drawn_from_the_clip_files_own_placements() {
         let mut clip = planned();
         clip.parts[0].layout = FACECAM_ABOVE_GAMEPLAY.into();

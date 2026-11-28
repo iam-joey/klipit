@@ -457,4 +457,19 @@ mod tests {
         assert_eq!(fit.placement["game"].bottom(), 1710.0);
         assert!((fit.placement["face"].height / 1920.0 - 0.37).abs() < 0.005);
     }
+
+    #[test]
+    fn the_title_box_keeps_off_a_face_that_comes_down_into_it() {
+        let settings = settings();
+        let zones = &settings.zones;
+        let above = Area::new(0.0, 0.0, 1080.0, 710.0);
+        // A face that ends well above the box: the box is centred on the seam.
+        let high = seam_title(&above, zones, &[Area::new(400.0, 100.0, 200.0, 300.0)]);
+        assert_eq!(high.y + high.height / 2.0, 710.0);
+        // A chin at 640: the box goes down to 648, no further than the seam.
+        let low = seam_title(&above, zones, &[Area::new(400.0, 400.0, 200.0, 240.0)]);
+        assert_eq!(low.y, 648.0);
+        let lowest = seam_title(&above, zones, &[Area::new(400.0, 500.0, 200.0, 400.0)]);
+        assert_eq!(lowest.y, 710.0);
+    }
 }

@@ -1401,3 +1401,121 @@ fn what_the_engine_writes_into_a_clip_for_a_choice_is_the_file_the_previews_own_
     }
     assert!(std::fs::read_to_string(&path).is_ok_and(|have| have == written), "{GUARD} is not what the engine writes: run `UPDATE_FIXTURES=1 cargo test --lib studio::` and commit it");
 }
+
+// ---- gaming: the studio is open for it ----
+
+/// The words a gaming choice is given where the choice needs some (a post card's name and handle).
+fn gaming_choice(style: &str) -> StyleChoice {
+    let mut choice = StyleChoice::of_style(style).unwrap();
+    choice.name = Some("Speed".into());
+    choice.handle = Some("@speed".into());
+    choice
+}
+
+#[test]
+fn every_gaming_style_can_be_made_and_means_the_layout_the_mock_up_says() {
+    let layouts = [("game", "facecam_above_gameplay"), ("gcap", "facecam_above_gameplay"), ("gpip", "game_with_window"), ("gx", "post_card"), ("graw", "facecam_above_gameplay")];
+    for (style, layout) in layouts {
+        let choice = gaming_choice(style);
+        let built = choice.build("gaming").unwrap_or_else(|error| panic!("{style}: {error:#}"));
+        assert_eq!(built.layout.as_deref(), Some(layout), "{style}");
+        assert!(built.gaming);
+    }
+    // Face on top is what a gaming video starts as: a title box, no captions, no music, a hard start.
+    let start = StyleChoice::defaults("gaming").build("gaming").unwrap();
+    assert_eq!(start.preset.title, Some(Title::Bar { text: None, emoji: None, highlight: None }));
+    assert!(start.preset.captions.off && start.clear_music && start.preset.opening.is_none());
+    // The raw cut has no title, no captions and no music.
+    let raw = StyleChoice::of_style("graw").unwrap().build("gaming").unwrap();
+    assert_eq!(raw.preset.title, Some(Title::Off));
+    assert!(raw.preset.captions.off && raw.clear_music);
+}
+
+#[test]
+fn each_gaming_frame_is_a_layout_and_the_podcast_frames_are_what_they_were() {
+    let layout = |kind: &str, frame: &str| {
+        let mut choice = StyleChoice::defaults(kind);
+        choice.frame = frame.into();
+        choice.layout(kind)
+    };
+    let gaming: Vec<Option<String>> = ["solo", "split", "flip", "pip", "centered", "wide"].iter().map(|frame| layout("gaming", frame)).collect();
+    assert_eq!(gaming, ["game_only", "facecam_above_gameplay", "gameplay_above_facecam", "game_with_window", "band_on_black", "full_frame_on_dark"].map(|name| Some(name.to_string())));
+    assert_eq!(layout("podcast", "solo").as_deref(), Some("speaker_focus"));
+    assert_eq!(layout("podcast", "pip").as_deref(), Some("band_on_black"));
+    assert_eq!(layout("podcast", "split").as_deref(), Some("band_on_black"));
+    // The frame with a face in it is not for a podcast, and the caption looks keep the gaming title box.
+    assert!(refused(&StyleChoice::defaults("podcast").with_pick("podcast", "frame", "flip"), "podcast").message.contains("is not for podcast videos"));
+    let mut clean = StyleChoice::defaults("gaming");
+    clean.cap_look = "clean".into();
+    assert_eq!(clean.build("gaming").unwrap().preset.captions.style.as_deref(), Some("gaming_plain"));
+    assert_eq!(StyleChoice::defaults("gaming").build("gaming").unwrap().preset.captions.style.as_deref(), Some("gaming"));
+    let mut podcast = StyleChoice::defaults("podcast");
+    podcast.cap_look = "clean".into();
+    assert_eq!(podcast.build("podcast").unwrap().preset.captions.style.as_deref(), Some("plain"));
+}
+
+#[test]
+fn what_cannot_go_together_on_a_gaming_video_is_refused_in_plain_words() {
+    // The face frames are made for the tall frame only, and picking one brings the tall size with it.
+    let mut square = StyleChoice::defaults("gaming");
+    square.size = "1:1".into();
+    assert!(refused(&square, "gaming").message.contains("This frame is made for the tall 9:16 size only"));
+    assert_eq!(square.with_pick("gaming", "frame", "flip").size, "9:16");
+    assert_eq!(square.with_pick("gaming", "frame", "centered").size, "1:1");
+    square.frame = "wide".into();
+    square.check("gaming").unwrap();
+    // A blurred copy behind belongs to the Centred and Wide frames.
+    let mut blurred = StyleChoice::defaults("gaming");
+    blurred.bg = "blur".into();
+    assert!(refused(&blurred, "gaming").message.contains("blurred background goes with the Centred and Wide"));
+    blurred.frame = "wide".into();
+    blurred.check("gaming").unwrap();
+    // The window switches off what does not go with the choice, with the reason, for gaming as it does for a podcast.
+    let blocked = StyleChoice::defaults("gaming").blocked("gaming");
+    assert!(blocked.iter().any(|entry| entry.group == "size" && entry.option == "1:1" && entry.reason.contains("tall 9:16")), "{blocked:?}");
+    assert!(blocked.iter().any(|entry| entry.group == "bg" && entry.option == "blur"), "{blocked:?}");
+    assert!(StyleChoice::defaults("podcast").blocked("podcast").iter().all(|entry| entry.group != "bg"));
+    // Captions over the game are fine with the face frames (they are one layout, not several pictures), and a post card brings the frame it needs.
+    let mut over = StyleChoice::defaults("gaming");
+    (over.cap_look, over.cap_pos) = ("bold".into(), "over".into());
+    over.check("gaming").unwrap();
+    let card = StyleChoice::defaults("gaming").with_pick("gaming", "template", "xdark");
+    assert_eq!((card.frame.as_str(), card.cap_pos.as_str(), card.size.as_str()), ("centered", "below", "9:16"));
+}
+
+#[test]
+fn the_gaming_title_box_is_made_of_the_words_and_the_sticker_of_the_hook() {
+    let mut clip = made();
+    clip.hook.lines = vec!["Speed screams at the ending 😭".into()];
+    let choice = StyleChoice::defaults("gaming");
+    let home = scratch("studio-gaming-title");
+    let mut styler = Styler::new(&home, choice.build("gaming").unwrap(), &choice).unwrap();
+    styler.put_on(&mut clip).unwrap();
+    assert_eq!(clip.recipe.unwrap().title, Some(Title::Bar { text: Some("Speed screams at the ending".into()), emoji: Some("crying".into()), highlight: None }));
+}
+
+#[test]
+fn a_style_with_no_edit_recipe_takes_off_the_sounds_the_recipe_the_clip_had_put_on() {
+    let mut clip = made();
+    let mut recipe = recipes::recipe_of(&StyleChoice::defaults("gaming").build("gaming").unwrap().preset, &openings(), &Customise::default()).unwrap();
+    recipe.edit = Some("sting".into());
+    clip.recipe = Some(recipe);
+    clip.sounds.cues = vec![clips::SoundCue::new(1.0, "boom", clips::CueSource::Recipe), clips::SoundCue::new(2.0, "mine", clips::CueSource::Manual)];
+    let choice = StyleChoice::defaults("gaming");
+    let home = scratch("studio-gaming-cues");
+    Styler::new(&home, choice.build("gaming").unwrap(), &choice).unwrap().put_on(&mut clip).unwrap();
+    let names: Vec<&str> = clip.sounds.cues.iter().map(|cue| cue.name.as_str()).collect();
+    assert_eq!(names, ["mine"], "the recipe's sound goes, the person's own stays");
+    assert_eq!(clip.recipe.unwrap().edit, None);
+}
+
+#[test]
+fn the_layouts_to_plan_for_gaming_are_its_frames_and_the_game_only_frame_fills_the_frame_when_captions_are_off() {
+    let layouts = look::layouts_of("gaming");
+    for wanted in ["game_only", "facecam_above_gameplay", "gameplay_above_facecam", "game_with_window", "band_on_black", "full_frame_on_dark", "full_frame_on_blur", "post_card"] {
+        assert!(layouts.contains(&wanted.to_string()), "{wanted}: {layouts:?}");
+    }
+    assert!(!layouts.iter().any(|name| name.starts_with("frame:") || name == "speaker_focus"), "{layouts:?}");
+    assert_eq!(look::whole_frame_layout("gaming"), "game_only");
+    assert_eq!(look::whole_frame_layout("podcast"), "speaker_focus");
+}

@@ -101,7 +101,7 @@ const USUAL: &str = "band_on_black";
 
 /// The layout whose picture fills the frame when the captions are off or over the picture (`Recipe::captions_on_picture`): the solo frame of a podcast, the game's
 /// own picture of a gaming video.
-fn whole_frame_layout(kind: &str) -> &'static str {
+pub(super) fn whole_frame_layout(kind: &str) -> &'static str {
     if kind == "gaming" { "game_only" } else { "speaker_focus" }
 }
 
@@ -112,7 +112,7 @@ fn layout_for_no_other_shape(layout: &str, shape: Shape) -> bool {
 
 /// The plans the list's ready options of a kind of video lead to: the layouts they name (with and without a blurred background, and the card
 /// layouts of the templates), and `frame:split`, `frame:pip` and `frame:trio` for the frames that show several people.
-fn layouts_of(kind: &str) -> Vec<String> {
+pub(super) fn layouts_of(kind: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut add = |name: String| {
         if !names.contains(&name) {

@@ -484,6 +484,39 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_with_the_face_in_it_is_refused_for_a_stream_with_no_camera_in_plain_words() {
+        let (folder, file) = folder_with_clip("adjust-no-camera");
+        let home = scratch("adjust-no-camera-home");
+        let mut choice = StyleChoice::defaults("gaming");
+        choice.set("music", "none");
+        let studio = |choice: &StyleChoice| Restyle { studio: Some(choice.clone()), ..Default::default() };
+        // A stream whose camera was looked for and is not there.
+        let none = crate::gaming::camera::StreamCamera {
+            camera: crate::gaming::visual::Camera { x: 0.0, y: 0.0, width: 0.2, height: 0.2 },
+            votes: 0,
+            probes: 3,
+            none: true,
+            cutout: false,
+            refined: false,
+            round: false,
+        };
+        crate::gaming::camera::save(&folder, &none).unwrap();
+        let before = clips::load(&file).unwrap();
+        for frame in ["split", "flip", "pip"] {
+            choice.set("frame", frame);
+            let problem = Problem::of(&restyle(&folder, &home, &studio(&choice), "gaming").unwrap_err());
+            assert!(problem.message.contains("no streamer camera"), "{frame}: {}", problem.message);
+            assert!(problem.fix.unwrap().contains("Game only"));
+        }
+        assert_eq!(clips::load(&file).unwrap(), before, "a clip is not touched when the look is refused");
+        // The frames that need no camera are fine.
+        for frame in ["solo", "centered", "wide"] {
+            choice.set("frame", frame);
+            restyle(&folder, &home, &studio(&choice), "gaming").unwrap();
+        }
+    }
+
+    #[test]
     fn a_studio_look_is_put_on_every_clip_or_the_one_asked_for_and_refused_whole_when_it_cannot_be_made(
     ) {
         let (folder, file) = folder_with_clip("adjust-studio");
