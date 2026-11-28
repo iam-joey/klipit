@@ -5,13 +5,12 @@ import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { describeError } from "../lib/log";
 import { toProblem } from "../lib/problem";
-import { backgroundOf, choiceOfClip, choiceWith, choiceOfStyle, frameNotes, groupIsFor, groupMoment, notPlanned, plansNeeded, withPlans, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
+import { backgroundOf, choiceOfClip, choiceWith, choiceOfStyle, frameNotes, groupIsFor, groupMatters, groupMoment, groupsOf, notPlanned, ownOf, plansNeeded, withPlans, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
 import { neighbour } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
-import { Dialog } from "../ui/Dialog";
 import { ShortcutsDialog, ShortcutsLink } from "../ui/Shortcuts";
-import { MusicNumbers, OptionGroup, Typed } from "./studio/Options";
+import { Numbers, OptionGroup, SongSource, Typed } from "./studio/Options";
 import { StudioPreview, type PreviewHandle } from "./studio/Preview";
 import { StillsContext, Tile } from "./studio/Still";
 import { Stills, captureFrame, pictureFrame } from "./studio/stills";
@@ -27,41 +26,42 @@ const musicOf = ({ musicVolume, musicPeak, musicRise }: StyleChoice): Music => (
 const CLIP_FIELDS = ["handle", "subLine", "logo", "name", "pollQuestion", "pollA", "pollB", "commentText"] as const;
 /** How long after a step change the button that was "Next" does not apply (milliseconds): a second click or a held Return meant for "Next" lands on it. */
 const JUST_STEPPED_MS = 500;
-const FILTER_NAMES: Record<string, string> = { hindi: "Hindi", cards: "Cards", raw: "Raw" };
+const FILTER_NAMES: Record<string, string> = { hindi: "Hindi", cards: "Cards", moves: "Moves" };
+/** The two ways to choose: a whole look at once, or one thing at a time. */
+type Mode = "templates" | "manual";
 
 /** The width, in pixels, the still of a ready-made look is drawn at (a tile is about half as wide on screen). */
 const LOOK_STILL = 360;
 
 /**
- * The ready-made looks, in a box over the screen: each a picture of the person's clip in that look with its name under it, filtered by tag. Picking one sets
- * every step. A look that has an option not built yet is shown switched off.
+ * The templates, in the page: each a picture of the person's clip in that look with its name under it, filtered by tag. The first is "None", a plain clip.
+ * Picking one sets everything. A look that has an option not built yet is shown switched off. `words`: what the chosen template needs typed (a post card's
+ * name), shown above the tiles.
  */
-const Gallery = memo(function Gallery({ styles, tags, current, choiceOf, onPick, onClose }: { styles: ReadyMadeStyle[]; tags: string[]; current: ReadyMadeStyle | null; choiceOf: (style: ReadyMadeStyle) => StyleChoice; onPick: (style: ReadyMadeStyle) => void; onClose: () => void }) {
+const Gallery = memo(function Gallery({ styles, tags, current, choiceOf, onPick, words }: { styles: ReadyMadeStyle[]; tags: string[]; current: ReadyMadeStyle | null; choiceOf: (style: ReadyMadeStyle) => StyleChoice; onPick: (style: ReadyMadeStyle) => void; words?: ReactNode }) {
   const [filter, setFilter] = useState("all");
   const shown = styles.filter((style) => filter === "all" || style.tags.includes(filter));
   return (
-    <Dialog title="Ready-made looks" onClose={onClose}>
-      <div className="studio-gallery-head">
-        {tags.length > 0 ? (
-          <div className="studio-chips" role="group" aria-label="Filter ready-made looks">
-            {["all", ...tags].map((tag) => (
-              <button key={tag} type="button" className="studio-chip" aria-pressed={filter === tag} onClick={() => setFilter(tag)}>
-                {tag === "all" ? "All" : (FILTER_NAMES[tag] ?? tag.charAt(0).toUpperCase() + tag.slice(1))}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        <Button onClick={onClose}>Close</Button>
-      </div>
-      <div className="studio-gallery" role="group" aria-label="Ready-made looks">
+    <>
+      {tags.length > 0 ? (
+        <div className="studio-chips" role="group" aria-label="Filter the templates">
+          {["all", ...tags].map((tag) => (
+            <button key={tag} type="button" className="studio-chip" aria-pressed={filter === tag} onClick={() => setFilter(tag)}>
+              {tag === "all" ? "All" : (FILTER_NAMES[tag] ?? tag.charAt(0).toUpperCase() + tag.slice(1))}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {words}
+      <div className="studio-gallery" role="group" aria-label="Templates">
         <div className="studio-tiles">
           {shown.map((style) => (
             <Tile key={style.id} label={style.label} title={style.description} choice={choiceOf(style)} width={LOOK_STILL} eager pressed={current?.id === style.id} disabled={style.status !== "ready"} note={style.status === "ready" ? null : "Coming soon"} onClick={() => onPick(style)} />
           ))}
         </div>
-        {shown.length === 0 ? <p className="muted small">No ready-made looks here.</p> : null}
+        {shown.length === 0 ? <p className="muted small">No templates here.</p> : null}
       </div>
-    </Dialog>
+    </>
   );
 });
 
@@ -95,9 +95,11 @@ function useLatestCallback<A extends unknown[], R>(fn: (...args: A) => R): (...a
 }
 
 /**
- * The Style Studio for one clip: a live preview that stays in view, and the sections of options as steps, one at a time (Frame, then Captions...), with
- * Back and Next under them. The options a still can show are small pictures of the clip itself. The ready-made looks are a gallery of such pictures behind
- * one quiet button. Nothing is made until one of the apply buttons is pressed; the preview is drawn here from the clip itself, so choices show at once.
+ * The Style Studio for one clip: a live preview that stays in view, and two ways to choose beside it. Templates (where it opens): the ready-made looks as
+ * pictures of the clip itself, the first of them "None", a plain clip; picking one sets everything. Manual: the sections the list offers as steps, one at a
+ * time (Frame, Captions, Title...), with Back and Next under them, showing whatever a template set; the options a still can show are small pictures too.
+ * What the list keeps but does not offer (the cards, the moves) stays as the clip or the template has it. Nothing is made until one of the apply buttons is
+ * pressed; the preview is drawn here from the clip itself, so choices show at once.
  *
  * The choice is kept in parts so that a change touches only what it should: `picks` (everything but the music's numbers, at once), `music` (the numbers,
  * which the preview does not draw), and `seen`, which the preview and the engine's check are made from: the same as `picks`, but a word being typed
@@ -125,7 +127,9 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   /** The step on screen (a place in `sections`), and the steps the person has been on. */
   const [step, setStep] = useState(0);
   const [done, setDone] = useState<ReadonlySet<string>>(() => new Set());
-  const [gallery, setGallery] = useState(false);
+  const [mode, setMode] = useState<Mode>("templates");
+  /** The person's song folder (the settings'): undefined until it is read, null when none is set. */
+  const [songFolder, setSongFolder] = useState<string | null | undefined>(undefined);
   /** Where the window can show each picture the person chose (a background): asked for when it is chosen. */
   const [shown, setShown] = useState<Record<string, string>>({});
   const [compact, setCompact] = useState(false);
@@ -146,7 +150,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   shownRef.current = shown;
 
   const sections = useMemo(() => (catalog ? sectionsFor(catalog) : []), [catalog]);
-  const groupIds = useMemo(() => sections.flatMap((section) => section.groups.map((group) => group.id)), [sections]);
+  // Every group of the list, offered as a step or not: all of them are part of the choice.
+  const groupIds = useMemo(() => (catalog ? groupsOf(catalog).map((group) => group.id) : []), [catalog]);
   /** The whole choice, as the engine takes it. */
   const full = useMemo(() => (picks && music ? { ...picks, ...music } : null), [picks, music]);
   const fullRef = useRef(full);
@@ -160,6 +165,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     void bridge.styleCatalog().then(setCatalog, (thrown) => setLookProblem(toProblem(thrown)));
   }, [bridge]);
   useEffect(() => () => window.clearTimeout(settle.current), []);
+  useEffect(() => void bridge.getSettings().then((saved) => setSongFolder(saved.music_folder ?? null), () => setSongFolder(null)), [bridge]);
 
   // The clip's own data. The first time, the choice is the clip's own look where it can be told, else the list's defaults; after that it is the person's.
   // The last clip stays on screen until this one is here. A picture the window cannot play (AV1, a video file outside Clipkit's folder) is played from a
@@ -260,7 +266,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   // and put with the rest when they come.
   useEffect(() => {
     if (!look || !catalog || !seen || !styles) return;
-    const looks = styles.styles.map((style) => choiceOfStyle(catalog, style, { handle: null, subLine: null }));
+    const looks = styles.styles.map((style) => choiceOfStyle(catalog, style, {}));
     const missing = plansNeeded(catalog, seen, look, looks).filter((key) => notPlanned(look, key) && !asked.current.has(key));
     if (missing.length === 0) return;
     for (const key of missing) asked.current.add(key);
@@ -281,8 +287,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   // What is not for this clip (a frame for two people when no shot has two) is switched off with the rest; and what the clip could not be cut for is said.
   const allBlocked = useMemo(() => [...blocked, ...(look?.blocked ?? [])], [blocked, look]);
   const notes = useMemo(() => new Map(frameNotes(made?.plan).map((entry) => [entry.group, entry.note])), [made]);
-  const summary = useMemo(() => (catalog && picks ? summaryOf(catalog, picks, ["frame", "capLook", "capAnim", "template", "music"]) : ""), [catalog, picks]);
-  const seconds = useMemo(() => (made ? clipSeconds(made.clip.kept) : undefined), [made]);
+  const summary = useMemo(() => (catalog && picks ? summaryOf(catalog, picks, ["frame", "capLook", "headline", ...(picks.template === "none" ? [] : (["template"] as const)), "music"]) : ""), [catalog, picks]);
   // The stills of this clip: one frame of its picture, at a moment a caption is on screen, drawn again for each choice a tile shows. Made again for another
   // clip or another picture; what is typed (a handle, a colour) or chosen as a picture is part of what tells two stills apart.
   const stills = useMemo(() => {
@@ -319,7 +324,10 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   // What the option tiles are drawn from: the choice the preview shows. A new one when a picture the person chose becomes showable, so that its tiles are drawn.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const stillsFrom = useMemo(() => (catalog && seen ? { catalog, base: seen } : null), [catalog, seen, shown]);
-  const keep = useMemo(() => ({ handle: seen?.handle ?? null, subLine: seen?.subLine ?? null }), [seen?.handle, seen?.subLine]);
+  // What the person typed or chose as a picture stays theirs when a template is picked.
+  const ownKey = JSON.stringify(ownOf(seen));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const keep = useMemo(() => ownOf(seen), [ownKey]);
   const styleChoice = useCallback((style: ReadyMadeStyle) => withStarts(catalog!, choiceOfStyle(catalog!, style, keep)), [catalog, keep]);
   const inputsOfGroup = useMemo(() => new Map<string, TypedInput[]>(catalog && picks ? inputsFor(catalog, picks).map((entry) => [entry.group, entry.inputs]) : []), [catalog, picks]);
 
@@ -355,7 +363,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   });
   const resetTo = useLatestCallback((style: ReadyMadeStyle) => {
     if (!catalog || !full || !look) return;
-    const next = styleChoice(style);
+    // The person's own words and pictures stay, as they are now (a word typed a moment ago too).
+    const next = withStarts(catalog, choiceOfStyle(catalog, style, ownOf(latest.current ?? picks)));
     window.clearTimeout(settle.current);
     latest.current = next;
     setPicks(next);
@@ -364,9 +373,6 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     setProblem(null);
     setSaidSaved(false);
     preview.current?.playFrom(0);
-    // Every step is filled in now: the person goes through them from the first.
-    setGallery(false);
-    goTo(0, true);
   });
   // The typed things of each group, under it.
   const extras = useMemo(() => {
@@ -417,7 +423,21 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     if (now - stepped.current < JUST_STEPPED_MS) stepped.current = now;
     else void run("clip");
   };
-  const closeGallery = useCallback(() => setGallery(false), []);
+  /** Shows the templates or the steps. */
+  const show = (next: Mode) => {
+    setMode(next);
+    requestAnimationFrame(() => root.current?.scrollIntoView?.({ block: "start" }));
+  };
+  const chooseSongFolder = async () => {
+    try {
+      const chosen = await bridge.chooseFolder(null);
+      if (!chosen) return;
+      await bridge.saveSettings({ ...(await bridge.getSettings()), music_folder: chosen });
+      setSongFolder(chosen);
+    } catch (thrown) {
+      setProblem(toProblem(thrown));
+    }
+  };
   const apply = (which: "clip" | "mine") => full && busy === null && void run(which);
   useShortcuts("studio", {
     help: () => setHelp(true),
@@ -426,14 +446,20 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     sound: () => preview.current?.toggleSound(),
     previousClip: () => moveClip(-1),
     nextClip: () => moveClip(1),
-    ...Object.fromEntries(sections.slice(0, 6).map((_, index) => [`section${index + 1}`, () => goTo(index, true)])),
+    // A number key is a step of Manual, from either mode.
+    ...Object.fromEntries(sections.slice(0, 6).map((_, index) => [`section${index + 1}`, () => { setMode("manual"); goTo(index, true); }])),
+    mode: () => show(mode === "templates" ? "manual" : "templates"),
     applyToClip: () => apply("clip"),
     saveAsMine: () => apply("mine"),
     close: onClose,
   });
 
   const section = sections[Math.min(step, sections.length - 1)];
-  const next = sections[step + 1];
+  const manual = mode === "manual";
+  const next = manual ? sections[step + 1] : undefined;
+  // The card or sticker a template put the clip in: Manual has no step for it, and says it in one line with the button that takes it off.
+  const cardGroup = catalog ? groupsOf(catalog).find((group) => group.id === "template") : undefined;
+  const card = cardGroup && picks && picks.template !== "none" ? cardGroup.options.find((option) => option.id === picks.template) : undefined;
   const waiting = !full || busy !== null;
 
   return (
@@ -478,27 +504,57 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
               {unplanned ? <p className="small" style={{ color: "var(--warn)" }}>{unplanned}</p> : null}
             </aside>
             <div className="studio-controls">
-              <StepLine sections={sections} step={step} done={done} onStep={goTo} />
-              <section ref={panel} id={`studio-section-${section.id}`} tabIndex={-1} className="studio-panel" aria-label={section.title}>
-                <div className="studio-panel-head">
-                  <h2>
-                    <span className="studio-num">{section.number}</span>
-                    {section.title}
-                  </h2>
-                  <Button variant="plain" onClick={() => setGallery(true)}>
-                    Start from a ready-made look
-                  </Button>
-                </div>
-                {section.groups
-                  .filter((group) => groupIsFor(look, group.id))
-                  .map((group) => (
-                    <OptionGroup key={group.id} group={group} choice={groupPicks!} blocked={allBlocked} said={notes.get(group.id)} moment={look ? groupMoment(look, group.id) : undefined} onPick={pick} extra={extras.get(group.id)} stills={stillsFrom} />
-                  ))}
-                <MusicNumbers section={section} choice={full} onChange={(changed) => setMusic(musicOf(changed))} seconds={seconds} />
-              </section>
+              <div className="studio-mode" role="group" aria-label="How to choose">
+                <button type="button" aria-pressed={!manual} onClick={() => show("templates")}>
+                  Templates
+                </button>
+                <button type="button" aria-pressed={manual} onClick={() => show("manual")}>
+                  Manual
+                </button>
+              </div>
+              {manual ? (
+                <>
+                  <StepLine sections={sections} step={step} done={done} onStep={goTo} />
+                  <section ref={panel} id={`studio-section-${section.id}`} tabIndex={-1} className="studio-panel" aria-label={section.title}>
+                    <div className="studio-panel-head">
+                      <h2>
+                        <span className="studio-num">{section.number}</span>
+                        {section.title}
+                      </h2>
+                    </div>
+                    {card && cardGroup ? (
+                      <div className="studio-card-line" role="status">
+                        <span>
+                          This clip is in a card: <strong>{card.label}</strong>. It decides the frame and where the captions sit.
+                        </span>
+                        <Button onClick={() => pick(cardGroup, "none")}>Remove card</Button>
+                      </div>
+                    ) : null}
+                    {section.groups
+                      .filter((group) => groupIsFor(look, group.id) && groupMatters(group, picks))
+                      .map((group) => (
+                        <OptionGroup key={group.id} group={group} choice={groupPicks!} blocked={allBlocked} said={notes.get(group.id)} moment={look ? groupMoment(look, group.id) : undefined} onPick={pick} extra={extras.get(group.id)} stills={stillsFrom} />
+                      ))}
+                    <Numbers section={section} choice={full} onChange={(changed) => setMusic(musicOf(changed))} />
+                    {section.numbers?.length ? <SongSource folder={songFolder} onChoose={() => void chooseSongFolder()} /> : null}
+                  </section>
+                </>
+              ) : (
+                <section ref={panel} id="studio-section-templates" tabIndex={-1} className="studio-panel" aria-label="Templates">
+                  <div className="studio-panel-head">
+                    <h2>Templates</h2>
+                    <p className="muted small" style={{ margin: 0 }}>
+                      Want to change one thing?{" "}
+                      <button type="button" className="studio-link" onClick={() => show("manual")}>
+                        Switch to Manual.
+                      </button>
+                    </p>
+                  </div>
+                  <Gallery styles={styles.styles} tags={styles.tags} current={current} choiceOf={styleChoice} onPick={resetTo} words={extras.get("template")} />
+                </section>
+              )}
             </div>
           </div>
-          {gallery ? <Gallery styles={styles.styles} tags={styles.tags} current={current} choiceOf={styleChoice} onPick={resetTo} onClose={closeGallery} /> : null}
         </StillsContext.Provider>
       )}
       <div className="export-bar studio-bar">
@@ -522,10 +578,16 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
             ) : null}
           </div>
           <div className="row studio-stepnav">
-            <Button disabled={step === 0} onClick={() => goTo(step - 1)}>
-              Back
-            </Button>
-            {next ? (
+            {manual ? (
+              <Button disabled={step === 0} onClick={() => goTo(step - 1)}>
+                Back
+              </Button>
+            ) : null}
+            {!manual ? (
+              <Button variant="primary" busy={busy === "clip"} disabled={waiting} onClick={() => void run("clip")}>
+                Apply to this clip
+              </Button>
+            ) : next ? (
               <Button variant="primary" disabled={!full} onClick={() => goTo(step + 1)}>
                 Next: {next.title}
               </Button>

@@ -39,7 +39,12 @@ async function loadStickers(): Promise<void> {
 export function loadLogo(address: string): Promise<HTMLImageElement | null> {
   const image = new Image();
   image.src = address;
-  return image.decode().then(() => image, () => null);
+  // A window that cannot decode pictures at all draws the clip without the logo, like one whose logo does not load.
+  try {
+    return image.decode().then(() => image, () => null);
+  } catch {
+    return Promise.resolve(null);
+  }
 }
 
 /** Loads the caption fonts and sticker pictures once; resolves when they can be drawn with. Never rejects: one that does not load leaves the text in the fallback. */
