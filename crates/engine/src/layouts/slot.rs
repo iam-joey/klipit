@@ -304,11 +304,11 @@ pub fn made_for(layout: &dyn Layout, zones: &settings::Zones) -> Result<(), Reas
 }
 
 /// Every layout the engine has.
-pub fn all() -> [&'static dyn Layout; 12] {
+pub fn all() -> [&'static dyn Layout; 14] {
     use super::kinds::{
         band_on_black::BandOnBlack, cards::{NewsCard, PostCard}, facecam_above_gameplay::FacecamAboveGameplay,
         full_frame_on_blur::FullFrameOnBlur, full_frame_on_dark::FullFrameOnDark,
-        game_with_inset::GameWithInset, gameplay_above_facecam::GameplayAboveFacecam,
+        game_only::GameOnly, game_with_inset::{GameWithInset, GameWithWindow}, gameplay_above_facecam::GameplayAboveFacecam,
         picture_in_picture::PictureInPicture, speaker_focus::SpeakerFocus, three_up::ThreeUp,
         two_up::TwoUp,
     };
@@ -325,6 +325,8 @@ pub fn all() -> [&'static dyn Layout; 12] {
         &NewsCard,
         &GameplayAboveFacecam,
         &GameWithInset,
+        &GameWithWindow,
+        &GameOnly,
     ]
 }
 
@@ -444,7 +446,9 @@ mod tests {
                 "post_card",
                 "news_card",
                 "gameplay_above_facecam",
-                "game_with_inset"
+                "game_with_inset",
+                "game_with_window",
+                "game_only"
             ]
         );
         assert!(find(FALLBACK).is_some() && find("nothing").is_none());

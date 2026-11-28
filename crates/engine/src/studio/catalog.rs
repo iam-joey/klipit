@@ -31,7 +31,7 @@ pub struct Kind {
     /// The engine's content type: "podcast" or "gaming".
     pub id: String,
     pub label: String,
-    /// Whether the studio may be used for it. Gaming is off until its mode is in the app.
+    /// Whether the studio may be used for it.
     pub enabled: bool,
 }
 

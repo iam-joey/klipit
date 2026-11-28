@@ -33,22 +33,24 @@ pub use catalog::{
     Section, Status, Style,
 };
 pub use choice::{Blocked, Built, Pick, StyleChoice};
-pub use look::{look_for_video, picture_for_video, preview_copy_for_video, Look, Picture, PictureFound, Planned};
+pub use look::{look_for_video, picture_for_video, preview_copy_for_video, GamingTitle, Look, Picture, PictureFound, Planned};
 
 use crate::clips::{self, ClipFile, Opening};
 use crate::paths;
 use crate::recipes::{self, Customise};
 
-/// The list as the window is given it: the list itself, and what picking each ready option of `kind` brings along (a card goes with the Centred frame...).
+/// The list as the window is given it for a kind of video: the list itself, and what picking each ready option of `kind` brings along (a card goes with the Centred frame...).
 #[derive(Debug, serde::Serialize)]
 pub struct Served<'a> {
     #[serde(flatten)]
     catalog: &'a Catalog,
+    /// The kind of video the list is served for: the window shows the options that apply to it, with its names.
+    kind: String,
     picks: Vec<Pick>,
 }
 
 pub fn served(kind: &str) -> Served<'static> {
-    Served { catalog: catalog(), picks: StyleChoice::picks(kind) }
+    Served { catalog: catalog(), kind: kind.to_string(), picks: StyleChoice::picks(kind) }
 }
 
 /// The saved style, in the Clipkit home folder.
@@ -107,11 +109,16 @@ impl Styler {
 
     /// The same style on one more clip. Says whether the clip changed (a clip that has it already is left alone, with no step).
     pub fn put_on(&mut self, clip: &mut ClipFile) -> Result<bool> {
-        let custom = Customise {
+        let mut custom = Customise {
             handle: self.built.handle.clone(),
             watermark: self.built.watermark.clone(),
             ..Customise::default()
         };
+        // A gaming clip's title box is made of the words of its title and a sticker for its emoji, as the clip was made.
+        if self.built.gaming && matches!(self.built.preset.title, Some(clips::Title::Bar { .. })) {
+            let own = crate::gaming::style::for_clip("", clip).1;
+            (custom.title, custom.emoji) = (own.title, own.emoji);
+        }
         let recipe = recipes::recipe_of(&self.built.preset, &self.openings, &custom)?;
         let mut changed = recipes::apply_recorded(clip, &self.built.preset, recipe, None, &self.used, Some(self.choice.clone()))?;
         if self.built.clear_music {

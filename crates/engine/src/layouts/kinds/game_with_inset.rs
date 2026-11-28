@@ -1,17 +1,23 @@
 //! Game with an inset: the game fills the frame and the streamer's camera is a small window in a corner of it (3% of the gaming reels in
-//! the study, but the ones that did best of all the layouts: lift 3.5 on 9 reels, a small sample).
+//! the study, but the ones that did best of all the layouts: lift 3.5 on 9 reels, a small sample). [`GameWithWindow`] is the same with the
+//! streamer in a round window.
 //!
 //! The title sits above the game, on the black at the top. The game is cut from the part of the picture that leaves the camera out, as tall
 //! as the frame allows below the title; the camera is placed over its bottom corner on the side the camera is on in the source, about
-//! 40% of the frame's width. The inset covers a corner of the game picture by its nature: it is the one layout here that does.
+//! 40% of the frame's width (the round window is the width in `shapes.window`). The inset covers a corner of the game picture by its
+//! nature: it is the one layout here that does.
 
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
-use super::facecam_above_gameplay::game_outside;
+use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::facecam_above_gameplay::game_crop_for;
+use crate::clips::Shape;
 
 pub struct GameWithInset;
+
+/// The same with the streamer in a round window with a ring, as the picture in picture of a podcast has its second person.
+pub struct GameWithWindow;
 
 /// The game starts under the title, and ends where the app's own buttons begin.
 const GAME_TOP: f64 = 330.0;
@@ -20,75 +26,128 @@ const GAME_BOTTOM: f64 = 1710.0;
 const INSET_WIDTH: f64 = 440.0;
 /// The inset's edge is this far in from the game's.
 const INSET_MARGIN: f64 = 24.0;
+/// Where the middle of the face sits in the round window, from the top: a little above the middle.
+const FACE_MIDDLE: f64 = 0.46;
+
+/// How an inset sits over the game: the camera as it is (a box), or a square piece of it round the face (a window).
+enum Inset {
+    Box,
+    Window,
+}
+
+/// The game panel, and the camera's place over its corner: the layout's fit.
+fn fit_inset(view: &View, layout: &dyn Layout, inset: Inset) -> Result<Fit, Reason> {
+    made_for(layout, &view.settings.zones)?;
+    let camera: Camera = view.camera.ok_or(Reason::NoCamera)?;
+    let border = camera.border;
+    if border.width < 2.0 || border.height < 2.0 {
+        return Err(Reason::TooSmall);
+    }
+    // With the padding of a card the pictures are as much narrower, and start that far down.
+    let (left, wide) = (f64::from(view.settings.zones.inset), picture_width(&view.settings.zones));
+    let game_panel = Area::new(left, GAME_TOP, wide, GAME_BOTTOM - GAME_TOP);
+    // What of the camera is shown, and how big it is on the frame.
+    let (crop, size) = match inset {
+        Inset::Box => (border, (INSET_WIDTH, (INSET_WIDTH * border.height / border.width).round())),
+        Inset::Window => {
+            let diameter = f64::from(view.settings.shapes.window.diameter);
+            (window_crop(&camera, view.settings.shapes.window.face_share), (diameter, diameter))
+        }
+    };
+    // On the side of the frame the camera is on in the source, at the bottom of the game.
+    let at_left = border.centre().0 < view.width / 2.0;
+    let place = Area::new(
+        if at_left { game_panel.x + INSET_MARGIN } else { game_panel.right() - size.0 - INSET_MARGIN },
+        game_panel.bottom() - size.1 - INSET_MARGIN,
+        size.0,
+        size.1,
+    );
+    let game_crop = game_crop_for(&camera, view, game_panel.width / game_panel.height);
+    let enlargement = (place.width / crop.width).max(wide / game_crop.width);
+    let most = view.settings.facecam_above_gameplay.max_enlargement;
+    if enlargement > most {
+        return Err(Reason::TooBig { needed: enlargement, most });
+    }
+    // The face as it lands on the frame (the title and the captions stay off it).
+    let clear = camera.face.map(|face| face.mapped(&crop, &place)).into_iter().collect();
+    let piece = match inset {
+        Inset::Box => "face",
+        Inset::Window => "window",
+    };
+    Ok(Fit {
+        crops: BTreeMap::from([(piece, crop), ("game", game_crop)]),
+        placement: BTreeMap::from([(piece, place), ("game", game_panel)]),
+        enlargement,
+        clear,
+        zoom: 1.0,
+    })
+}
+
+/// The square piece of the camera the round window shows: the face filling `face_share` of it, top to chin, as near as the camera allows; the
+/// middle of the camera's own shorter side when no face was seen in it (nothing is made up: it is always inside the camera).
+fn window_crop(camera: &Camera, face_share: f64) -> Area {
+    let border = camera.border;
+    let most = border.width.min(border.height);
+    let (side, (cx, cy)) = match camera.face {
+        Some(face) => ((face.height / face_share).min(most).max(2.0), face.centre()),
+        None => (most, border.centre()),
+    };
+    let side = (side / 2.0).floor() * 2.0;
+    Area::new(
+        (cx - side / 2.0).clamp(border.x, border.right() - side).floor(),
+        (cy - FACE_MIDDLE * side).clamp(border.y, border.bottom() - side).floor(),
+        side,
+        side,
+    )
+}
+
+/// The title above the game, on the black at the top; the captions under it.
+fn zones_of(fits: &[&Fit], settings: &Layouts) -> Option<Zones> {
+    let fit = fits.first()?;
+    let zones = &settings.zones;
+    let side = f64::from(zones.side);
+    let wide = CANVAS_WIDTH - 2.0 * side;
+    let game = fit.placement["game"];
+    Some(Zones {
+        title: Area::new(side, f64::from(zones.top), wide, game.y - f64::from(zones.top) - f64::from(zones.gap)),
+        captions: Area::new(side, game.bottom() + f64::from(zones.gap), wide, f64::from(settings.facecam_above_gameplay.captions_height)),
+    })
+}
 
 impl Layout for GameWithInset {
     fn name(&self) -> &'static str {
         "game_with_inset"
     }
 
+    /// Its places are numbers on the 1080 x 1920 frame.
+    fn shapes(&self) -> &'static [Shape] {
+        &[Shape::Tall]
+    }
+
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
-        let camera: Camera = view.camera.ok_or(Reason::NoCamera)?;
-        let border = camera.border;
-        if border.width < 2.0 || border.height < 2.0 {
-            return Err(Reason::TooSmall);
-        }
-        let game_panel = Area::new(0.0, GAME_TOP, CANVAS_WIDTH, GAME_BOTTOM - GAME_TOP);
-        let inset_height = (INSET_WIDTH * border.height / border.width).round();
-        // On the side of the frame the camera is on in the source.
-        let left = camera.border.centre().0 < view.width / 2.0;
-        let inset = Area::new(
-            if left {
-                INSET_MARGIN
-            } else {
-                CANVAS_WIDTH - INSET_WIDTH - INSET_MARGIN
-            },
-            GAME_BOTTOM - inset_height - INSET_MARGIN,
-            INSET_WIDTH,
-            inset_height,
-        );
-        let game_crop = game_outside(
-            &border,
-            view.width,
-            view.height,
-            game_panel.width / game_panel.height,
-        );
-        let enlargement = (INSET_WIDTH / border.width).max(CANVAS_WIDTH / game_crop.width);
-        let most = view.settings.facecam_above_gameplay.max_enlargement;
-        if enlargement > most {
-            return Err(Reason::TooBig {
-                needed: enlargement,
-                most,
-            });
-        }
-        Ok(Fit {
-            crops: BTreeMap::from([("face", border), ("game", game_crop)]),
-            placement: BTreeMap::from([("face", inset), ("game", game_panel)]),
-            enlargement,
-            clear: Vec::new(),
-            zoom: 1.0,
-        })
+        fit_inset(view, self, Inset::Box)
     }
 
     fn zones(&self, fits: &[&Fit], settings: &Layouts) -> Option<Zones> {
-        let fit = fits.first()?;
-        let zones = &settings.zones;
-        let side = f64::from(zones.side);
-        let wide = CANVAS_WIDTH - 2.0 * side;
-        let game = fit.placement["game"];
-        Some(Zones {
-            title: Area::new(
-                side,
-                f64::from(zones.top),
-                wide,
-                game.y - f64::from(zones.top) - f64::from(zones.gap),
-            ),
-            captions: Area::new(
-                side,
-                game.bottom() + f64::from(zones.gap),
-                wide,
-                f64::from(settings.facecam_above_gameplay.captions_height),
-            ),
-        })
+        zones_of(fits, settings)
+    }
+}
+
+impl Layout for GameWithWindow {
+    fn name(&self) -> &'static str {
+        "game_with_window"
+    }
+
+    fn shapes(&self) -> &'static [Shape] {
+        &[Shape::Tall]
+    }
+
+    fn fit(&self, view: &View) -> Result<Fit, Reason> {
+        fit_inset(view, self, Inset::Window)
+    }
+
+    fn zones(&self, fits: &[&Fit], settings: &Layouts) -> Option<Zones> {
+        zones_of(fits, settings)
     }
 }
 

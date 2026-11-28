@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{made_for, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
 use crate::clips::Shape;
 
 pub struct FacecamAboveGameplay;
@@ -36,15 +36,17 @@ impl Layout for FacecamAboveGameplay {
         if border.width < 2.0 || border.height < 2.0 {
             return Err(Reason::TooSmall);
         }
-        let panel_height = (CANVAS_WIDTH * border.height / border.width)
+        // With the padding of a card the pictures are as much narrower, and start that far down.
+        let (left, wide) = (f64::from(view.settings.zones.inset), picture_width(&view.settings.zones));
+        let panel_height = (wide * border.height / border.width)
             .min(f64::from(rules.face_tallest))
             .round();
-        let face_crop = trimmed(&camera, panel_height * border.width / CANVAS_WIDTH);
-        let face_panel = Area::new(0.0, f64::from(rules.face_top), CANVAS_WIDTH, panel_height);
+        let face_crop = trimmed(&camera, panel_height * border.width / wide);
+        let face_panel = Area::new(left, f64::from(rules.face_top).max(left), wide, panel_height);
         let game_panel = Area::new(
-            0.0,
+            left,
             face_panel.bottom(),
-            CANVAS_WIDTH,
+            wide,
             f64::from(rules.game_bottom) - face_panel.bottom(),
         );
         if game_panel.height < LEAST_GAME_HEIGHT {
@@ -53,11 +55,7 @@ impl Layout for FacecamAboveGameplay {
         // A streamer who is cut out over the game has no camera box to keep out of the game's crop: the game is shown from where its action is
         // (the middle of the picture), with a little of the cut-out in it when that must be, not from beside the cut-out, which cuts the game's
         // character out of the panel.
-        let game_crop = if camera.cutout {
-            game_centred(&border, view.width, view.height, game_panel.width / game_panel.height)
-        } else {
-            game_outside(&border, view.width, view.height, game_panel.width / game_panel.height)
-        };
+        let game_crop = game_crop_for(&camera, view, game_panel.width / game_panel.height);
         // The game's own subtitles stay whole: the crop is moved to hold the line, or widened (and the panel made shorter) when it is wider
         // than the crop is. With a cut-out the crop may take in the cut-out, so it has no side to keep to.
         let limit = if camera.cutout { Area::new(0.0, 0.0, 0.0, 0.0) } else { border };
@@ -65,7 +63,7 @@ impl Layout for FacecamAboveGameplay {
             Some(span) => with_subtitles(game_crop, game_panel, &limit, span, view.width),
             None => (game_crop, game_panel),
         };
-        let enlargement = (CANVAS_WIDTH / face_crop.width).max(CANVAS_WIDTH / game_crop.width);
+        let enlargement = (wide / face_crop.width).max(wide / game_crop.width);
         if enlargement > rules.max_enlargement {
             return Err(Reason::TooBig {
                 needed: enlargement,
@@ -112,6 +110,16 @@ pub fn seam_title(above: &Area, zones: &super::super::settings::Zones) -> Area {
         CANVAS_WIDTH - 2.0 * f64::from(zones.side),
         height,
     )
+}
+
+/// The game's crop for a panel of `shape` (width over height): from where the game's action is for a streamer who is cut out over it, else the
+/// largest piece of the picture that leaves the camera out.
+pub(super) fn game_crop_for(camera: &Camera, view: &View, shape: f64) -> Area {
+    if camera.cutout {
+        game_centred(&camera.border, view.width, view.height, shape)
+    } else {
+        game_outside(&camera.border, view.width, view.height, shape)
+    }
 }
 
 /// The camera cut to `height` pixels tall, in the source: the whole border when it is not taller than that,

@@ -7,8 +7,9 @@
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
-use super::super::slot::{Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
-use super::facecam_above_gameplay::{game_outside, seam_title, trimmed};
+use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
+use super::facecam_above_gameplay::{game_crop_for, seam_title, trimmed};
+use crate::clips::Shape;
 
 pub struct GameplayAboveFacecam;
 
@@ -24,28 +25,31 @@ impl Layout for GameplayAboveFacecam {
         "gameplay_above_facecam"
     }
 
+    /// Its places are numbers on the 1080 x 1920 frame.
+    fn shapes(&self) -> &'static [Shape] {
+        &[Shape::Tall]
+    }
+
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
+        made_for(self, &view.settings.zones)?;
         let camera: Camera = view.camera.ok_or(Reason::NoCamera)?;
         let border = camera.border;
         if border.width < 2.0 || border.height < 2.0 {
             return Err(Reason::TooSmall);
         }
-        let face_height = (CANVAS_WIDTH * border.height / border.width)
+        // With the padding of a card the pictures are as much narrower, and start that far down.
+        let (left, wide) = (f64::from(view.settings.zones.inset), picture_width(&view.settings.zones));
+        let face_height = (wide * border.height / border.width)
             .min(FACE_TALLEST)
             .round();
-        let face_crop = trimmed(&camera, face_height * border.width / CANVAS_WIDTH);
-        let face_panel = Area::new(0.0, BOTTOM - face_height, CANVAS_WIDTH, face_height);
-        let game_panel = Area::new(0.0, 0.0, CANVAS_WIDTH, face_panel.y);
+        let face_crop = trimmed(&camera, face_height * border.width / wide);
+        let face_panel = Area::new(left, BOTTOM - face_height, wide, face_height);
+        let game_panel = Area::new(left, left, wide, face_panel.y - left);
         if game_panel.height < LEAST_GAME_HEIGHT {
             return Err(Reason::NoRoom);
         }
-        let game_crop = game_outside(
-            &border,
-            view.width,
-            view.height,
-            game_panel.width / game_panel.height,
-        );
-        let enlargement = (CANVAS_WIDTH / face_crop.width).max(CANVAS_WIDTH / game_crop.width);
+        let game_crop = game_crop_for(&camera, view, game_panel.width / game_panel.height);
+        let enlargement = (wide / face_crop.width).max(wide / game_crop.width);
         let most = view.settings.facecam_above_gameplay.max_enlargement;
         if enlargement > most {
             return Err(Reason::TooBig {

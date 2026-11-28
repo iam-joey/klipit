@@ -639,6 +639,11 @@ pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, mut recipe: Recipe, 
             recipe.ending.audio_fade = planned.audio_fade;
         }
     }
+    // A style with no edit recipes takes off what the recipe the clip had put there: its sounds (its effects are the rules' own, and `effects_with` replaces those).
+    if preset.edits.is_none() && clip.recipe.as_ref().is_some_and(|old| old.edit.is_some()) {
+        let kept: Vec<clips::SoundCue> = clip.sounds.cues.iter().filter(|cue| cue.by != clips::CueSource::Recipe).cloned().collect();
+        places.push(("/sounds/cues".into(), Some(serde_json::to_value(&kept)?)));
+    }
     places.insert(0, ("/recipe".into(), Some(serde_json::to_value(&recipe)?)));
     places.push(clip.effects_place(effects_with(clip, made))?);
     // The bed that goes with the style, unless the clip has music of its own.

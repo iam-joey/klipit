@@ -35,6 +35,8 @@ const SPEAKER_FOCUS: &str = "speaker_focus";
 const FACECAM_ABOVE_GAMEPLAY: &str = "facecam_above_gameplay";
 const GAMEPLAY_ABOVE_FACECAM: &str = "gameplay_above_facecam";
 const GAME_WITH_INSET: &str = "game_with_inset";
+const GAME_WITH_WINDOW: &str = "game_with_window";
+const GAME_ONLY: &str = "game_only";
 const FULL_FRAME_ON_BLUR: &str = "full_frame_on_blur";
 const BAND_ON_BLACK: &str = "band_on_black";
 const FULL_FRAME_ON_DARK: &str = "full_frame_on_dark";
@@ -440,7 +442,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     match layout {
         // The picture whole (or the close-up) in its place on black: `full_frame_on_dark` has no copy of the picture behind it, so that the
         // canvas under the picture, where the captions are, is plain. The cards' windows are the same (the card is drawn over the black).
-        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | POST_CARD | NEWS_CARD => {
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | GAME_ONLY | POST_CARD | NEWS_CARD => {
             let mut crop = crop_of(part, clip, "picture")?;
             if layout == SPEAKER_FOCUS && stretch.zoom > 1.0 {
                 let size = (f64::from(clip.video.width), f64::from(clip.video.height));
@@ -559,7 +561,7 @@ fn staged(clip: &ClipFile, layout: &str) -> bool {
     if matches!(layout, POST_CARD | NEWS_CARD) {
         return false;
     }
-    matches!(layout, THREE_UP | PICTURE_IN_PICTURE)
+    matches!(layout, THREE_UP | PICTURE_IN_PICTURE | GAME_WITH_WINDOW)
         || clip.recipe.as_ref().is_some_and(|recipe| recipe.bg.is_some())
         || clip
             .layout_settings
@@ -570,8 +572,11 @@ fn staged(clip: &ClipFile, layout: &str) -> bool {
 /// The pieces a layout is made of, by the names its placements and its parts' crops use.
 fn pieces_of(layout: &str) -> Option<&'static [&'static str]> {
     Some(match layout {
-        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | FULL_FRAME_ON_BLUR => &["picture"],
-        FACECAM_ABOVE_GAMEPLAY => &["face", "game"],
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | FULL_FRAME_ON_BLUR | GAME_ONLY => &["picture"],
+        FACECAM_ABOVE_GAMEPLAY | GAMEPLAY_ABOVE_FACECAM => &["face", "game"],
+        // The camera is drawn over the game, so it comes last.
+        GAME_WITH_INSET => &["game", "face"],
+        GAME_WITH_WINDOW => &["game", "window"],
         TWO_UP => &["top", "bottom"],
         THREE_UP => &["top", "middle", "bottom"],
         PICTURE_IN_PICTURE => &["picture", "window"],

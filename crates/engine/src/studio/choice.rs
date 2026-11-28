@@ -157,10 +157,37 @@ pub struct Blocked {
 /// The ids of the frames that cards and stickers go with (`catalog.json`).
 const CENTRED: &str = "centered";
 const SOLO: &str = "solo";
-/// The frames that show several pictures, and the captions' place that goes with them.
-const SEVERAL: [&str; 3] = ["split", "pip", "trio"];
+/// The frames that show several pictures, and the captions' place that goes with them. A gaming frame is one layout that draws its own pieces and
+/// puts the captions where the choice says (over the game, in the middle, under it), so none of them has to keep the captions below.
+fn several(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "podcast" => &["split", "pip", "trio"],
+        _ => &[],
+    }
+}
 const BELOW: &str = "below";
+/// The kind of video whose frames are layouts of their own (see [`StyleChoice::conflict_in`]).
+const GAMING: &str = "gaming";
 
+
+/// What an option is on a video of `kind`: its mapping, or the part of it that says what it is for podcasts.
+pub(super) fn resolve<'a>(mapping: &'a Mapping, kind: &str) -> &'a Mapping {
+    match (kind, &mapping.podcast) {
+        ("podcast", Some(own)) => own,
+        _ => mapping,
+    }
+}
+
+/// The mapping of the frame in `mappings` (the options chosen, in the order of the list: the frame is the first to name a layout).
+fn frame_mapping<'a>(mappings: &[&'a Mapping]) -> Option<&'a Mapping> {
+    mappings.iter().copied().find(|mapping| mapping.layout.is_some())
+}
+
+/// The layout the frame of the choice means: the one for a blurred background when the choice blurs it and the frame has one.
+fn frame_layout(mappings: &[&Mapping]) -> Option<String> {
+    let blur = mappings.iter().any(|mapping| mapping.background == Some(Background::Blur));
+    mappings.iter().find_map(|mapping| if blur { mapping.layout_with_blur.as_ref().or(mapping.layout.as_ref()) } else { mapping.layout.as_ref() }).cloned()
+}
 
 /// What a choice becomes in the engine.
 #[derive(Debug, Clone, PartialEq)]
@@ -175,6 +202,8 @@ pub struct Built {
     pub watermark: Option<std::path::PathBuf>,
     /// The music is taken off the clips instead of kept.
     pub clear_music: bool,
+    /// The choice is for a gaming video: its title box has the words and emoji the gaming title is made of (`gaming::title`), not the clip's hook as it is.
+    pub gaming: bool,
 }
 
 impl StyleChoice {
@@ -327,7 +356,7 @@ impl StyleChoice {
                 ));
             }
         }
-        if let Some((_, message, fix)) = self.conflict_in(&mappings) {
+        if let Some((_, message, fix)) = self.conflict_in(kind, &mappings) {
             return Err(bad(message, fix));
         }
         self.check_template_words(&mappings)?;
@@ -337,10 +366,10 @@ impl StyleChoice {
     /// The first two choices that cannot go together, as the words for the person (what is wrong, what to do) and the group each is a choice of. Not a
     /// missing word or file: these are choices that make a clip that would not look right, or that one of them would quietly overrule.
     fn conflict(&self, kind: &str) -> Option<(&'static str, String, String)> {
-        self.conflict_in(&self.mappings(kind))
+        self.conflict_in(kind, &self.mappings(kind))
     }
 
-    fn conflict_in(&self, mappings: &[&Mapping]) -> Option<(&'static str, String, String)> {
+    fn conflict_in(&self, kind: &str, mappings: &[&Mapping]) -> Option<(&'static str, String, String)> {
         let templates: Vec<&Template> = mappings.iter().filter_map(|mapping| mapping.template.as_ref()).collect();
         let card = templates.iter().any(|template| template.is_card());
         let sticker = templates.iter().any(|template| !template.is_card());
@@ -368,7 +397,17 @@ impl StyleChoice {
         if card && mappings.iter().any(|mapping| mapping.background.is_some_and(|background| background != Background::Black)) {
             return conflict("bg", "A post card or news card has a page of its own, so a background behind the picture would not show.", "Pick Black for the background, or no card.");
         }
-        if self.cap_pos != BELOW && SEVERAL.contains(&self.frame.as_str()) {
+        // A frame that is a layout of its own is made for some frames of video only: the gaming ones are numbers on the tall one.
+        let frame = frame_mapping(mappings);
+        let layout = frame.and_then(|mapping| mapping.layout.as_deref()).and_then(slot::find);
+        if Shape::from_label(&self.size).is_some_and(|shape| layout.is_some_and(|layout| !layout.shapes().contains(&shape))) {
+            return conflict("size", "This frame is made for the tall 9:16 size only.", "Pick 9:16 for the size, or another frame.");
+        }
+        // A blurred copy of the video behind the picture is a frame of its own (the Centred and Wide ones): another gaming frame has none, and the choice would be quietly dropped.
+        if kind == GAMING && mappings.iter().any(|mapping| mapping.background == Some(Background::Blur)) && frame.is_some_and(|mapping| mapping.layout_with_blur.is_none()) {
+            return conflict("bg", "A blurred background goes with the Centred and Wide clip frames only.", "Pick Black for the background, or Centred or Wide clip for the frame.");
+        }
+        if self.cap_pos != BELOW && several(kind).contains(&self.frame.as_str()) {
             return conflict("capPos", "Split, Picture in picture and Trio keep the captions under the pictures.", "Pick Below for the captions, or another frame.");
         }
         // The logo is small in the top right corner. The news card has its banner there, and on the square and portrait frames and the frames with several pictures the headline sits there.
@@ -376,7 +415,7 @@ impl StyleChoice {
             if templates.iter().any(|template| matches!(template, Template::News)) {
                 return conflict("ending", "The news card has its banner where the logo goes.", "Pick another ending, or another card.");
             }
-            if (self.size != "9:16" || SEVERAL.contains(&self.frame.as_str())) && self.headline != "off" {
+            if (self.size != "9:16" || several(kind).contains(&self.frame.as_str())) && self.headline != "off" {
                 return conflict("ending", "The headline sits where the logo goes on this frame.", "Turn the headline off, or pick 9:16 and another frame, or another ending.");
             }
         }
@@ -386,15 +425,22 @@ impl StyleChoice {
     /// The choice with `option` picked for `group`, and what that option needs of the rest set with it, so that it can be picked from the usual
     /// choice: a card goes with the Centred frame, the tall size and captions below, a sticker with the Solo frame, and a frame with several
     /// pictures with captions below.
-    pub fn with_pick(&self, group: &str, option: &str) -> Self {
+    pub fn with_pick(&self, kind: &str, group: &str, option: &str) -> Self {
         let mut next = self.clone();
         next.set(group, option);
         let template = (group == "template").then(|| catalog().group(group)).flatten().and_then(|found| found.option(option)).and_then(|found| found.maps_to.as_ref()).and_then(|mapping| mapping.template.as_ref());
         match template {
             Some(template) if template.is_card() => (next.frame, next.size, next.cap_pos) = (CENTRED.into(), "9:16".into(), BELOW.into()),
             Some(_) => next.frame = SOLO.into(),
-            None if group == "frame" && SEVERAL.contains(&option) => next.cap_pos = BELOW.into(),
+            None if group == "frame" && several(kind).contains(&option) => next.cap_pos = BELOW.into(),
             None => {}
+        }
+        // A frame that is made for the tall size only goes with it.
+        if group == "frame" {
+            let tall_only = catalog().option(group, option).and_then(|found| found.maps_to.as_ref()).and_then(|mapping| resolve(mapping, kind).layout.as_deref()).and_then(slot::find).is_some_and(|layout| layout.shapes().len() < Shape::ALL.len());
+            if tall_only {
+                next.size = Shape::Tall.label().into();
+            }
         }
         next
     }
@@ -408,7 +454,7 @@ impl StyleChoice {
             .groups()
             .flat_map(|group| group.options.iter().filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind)).map(move |option| (group, option)))
             .filter_map(|(group, option)| {
-                let picked = blank.with_pick(&group.id, &option.id);
+                let picked = blank.with_pick(kind, &group.id, &option.id);
                 let set: BTreeMap<String, String> = catalog
                     .groups()
                     .filter(|other| other.id != group.id)
@@ -435,7 +481,7 @@ impl StyleChoice {
                     .iter()
                     .filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind) && self.get(&group.id) != Some(option.id.as_str()))
                     .filter_map(|option| {
-                        let (_, message, fix) = self.with_pick(&group.id, &option.id).conflict(kind)?;
+                        let (_, message, fix) = self.with_pick(kind, &group.id, &option.id).conflict(kind)?;
                         Some(Blocked { group: group.id.clone(), option: option.id.clone(), reason: message, fix })
                     })
                     .collect::<Vec<_>>()
@@ -551,10 +597,7 @@ impl StyleChoice {
             .groups()
             .filter_map(|group| group.option(self.get(&group.id)?))
             .filter_map(|option| option.maps_to.as_ref())
-            .map(|mapping| match (kind, &mapping.podcast) {
-                ("podcast", Some(own)) => &**own,
-                _ => mapping,
-            })
+            .map(|mapping| resolve(mapping, kind))
             .collect()
     }
 
@@ -576,20 +619,11 @@ impl StyleChoice {
         let first = |pick: fn(&Mapping) -> Option<&String>| {
             mappings.iter().find_map(|mapping| pick(mapping)).cloned()
         };
-        let blur = mappings
-            .iter()
-            .any(|mapping| mapping.background == Some(Background::Blur));
         // A template decides the frame it needs (the whole picture in a card's window, the full-frame picture for a sticker), over the frame's own.
         let template = mappings.iter().find(|mapping| mapping.template.is_some());
-        let from_frame = || {
-            mappings.iter().find_map(|mapping| {
-                let layout = if blur { mapping.layout_with_blur.as_ref().or(mapping.layout.as_ref()) } else { mapping.layout.as_ref() };
-                layout.cloned()
-            })
-        };
         let layout = template
             .and_then(|mapping| mapping.template.as_ref().and_then(Template::layout).map(String::from).or_else(|| mapping.layout.clone()))
-            .or_else(from_frame);
+            .or_else(|| frame_layout(&mappings));
         let end_card = mappings
             .iter()
             .find_map(|mapping| mapping.end_card.as_ref());
@@ -659,6 +693,7 @@ impl StyleChoice {
             handle: end_card.and(self.handle.as_deref().map(|handle| handle.trim().to_string())),
             watermark: watermark.then(|| self.logo.as_deref().map(|logo| std::path::PathBuf::from(logo.trim()))).flatten(),
             clear_music: mappings.iter().any(|mapping| mapping.clear_music),
+            gaming: kind == GAMING,
         })
     }
 }

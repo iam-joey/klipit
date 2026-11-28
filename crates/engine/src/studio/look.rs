@@ -12,12 +12,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::catalog::catalog;
+use super::choice::resolve;
 use super::copy;
 use crate::clips::{self, ClipFile, Framing, Pad, Part, Recipe, Shape, Zoom};
 use crate::export::batch::reach;
 use crate::export::Size;
 use crate::intake::{self, Manifest};
-use crate::layouts::run::{one_clip, Job, Replanner};
+use crate::layouts::run::{one_clip, Job, Replanner, CAMERA_LAYOUTS};
 use crate::layouts::scan::part_for;
 use crate::paths;
 use crate::problem::Problem;
@@ -69,6 +70,16 @@ pub struct Look {
     /// speaker and crops, the zooms, and each layout's placements, zones, corners and rings (`layout_settings`). All of them plan the captions under the picture;
     /// `"{size}|{pad}|whole"` has the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when the picture fills the frame.
     pub shaped: BTreeMap<String, BTreeMap<String, Planned>>,
+    /// For a gaming clip: its title as the title box draws it, the words and the sticker of the emoji at the end (the hook the model wrote has the emoji as a character, which the box's
+    /// font cannot draw). The clip's own recipe has them when it was made as a gaming clip; a style put on it in the studio makes them the same way.
+    pub gaming_title: Option<GamingTitle>,
+}
+
+/// The words of a gaming clip's title box and the sticker at its end (`Title::Bar`'s `text` and `emoji`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GamingTitle {
+    pub text: Option<String>,
+    pub emoji: Option<String>,
 }
 
 /// The key a frame that shows several people has in `plans` and `shaped`: the plan of the clip with that frame, which is made of `two_up`,
@@ -88,8 +99,11 @@ fn plan_of_key(key: &str) -> (&str, Option<Framing>) {
 /// The frame a clip that has no frame of its own is otherwise shown in.
 const USUAL: &str = "band_on_black";
 
-/// The layout whose picture fills the frame when the captions are off or over the picture (`Recipe::captions_on_picture`).
-const WHOLE_FRAME_LAYOUT: &str = "speaker_focus";
+/// The layout whose picture fills the frame when the captions are off or over the picture (`Recipe::captions_on_picture`): the solo frame of a podcast, the game's
+/// own picture of a gaming video.
+fn whole_frame_layout(kind: &str) -> &'static str {
+    if kind == "gaming" { "game_only" } else { "speaker_focus" }
+}
 
 /// Whether the layout is not made for `shape` (`Layout::shapes`): it is planned on the shapes it is made for and nowhere else.
 fn layout_for_no_other_shape(layout: &str, shape: Shape) -> bool {
@@ -112,10 +126,7 @@ fn layouts_of(kind: &str) -> Vec<String> {
             let Some(mapping) = &option.maps_to else {
                 continue;
             };
-            let mapping = match (kind, &mapping.podcast) {
-                ("podcast", Some(own)) => &**own,
-                _ => mapping,
-            };
+            let mapping = resolve(mapping, kind);
             for name in [&mapping.layout, &mapping.layout_with_blur].into_iter().flatten() {
                 add(name.clone());
             }
@@ -137,6 +148,20 @@ fn recipe_for(clip: &ClipFile, shape: Shape, pad: Pad, frame: Option<Framing>) -
     recipe.pad = Some(pad);
     recipe.frame = frame;
     recipe
+}
+
+/// Why a frame that shows the streamer's camera cannot show this clip, in words for the person: the clip has no camera, or the picture would have to be
+/// blown up too far, or the like (what the planner said when it showed the whole picture instead). `None` for another frame, or one that was used.
+fn camera_missing(layout: &str, report: &crate::layouts::plan::Report, has_camera: bool) -> Option<String> {
+    if !CAMERA_LAYOUTS.contains(&layout) || report.seconds.contains_key(layout) {
+        return None;
+    }
+    Some(if has_camera {
+        let why = report.fallbacks.first().map(|fallback| fallback.reason.as_str()).unwrap_or("it does not fit");
+        format!("This frame cannot show this clip: {why}.")
+    } else {
+        "There is no streamer camera in this clip, so a frame with the face in it is not possible for it. Pick another frame.".to_string()
+    })
 }
 
 impl From<crate::layouts::plan::Plan> for Planned {
@@ -177,7 +202,7 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
             for key in layouts_of(kind) {
                 let (layout, frame) = plan_of_key(&key);
                 // The solo frame (`speaker_focus`) fills the frame when the captions are off or over the picture: planned that way too, as `{size}|{pad}|whole`.
-                let ways: &[bool] = if layout == WHOLE_FRAME_LAYOUT { &[false, true] } else { &[false] };
+                let ways: &[bool] = if layout == whole_frame_layout(kind) { &[false, true] } else { &[false] };
                 for &whole in ways {
                     for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(layout, shape)) {
                         for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
@@ -194,6 +219,10 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
             for ((key, shaped_at), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
                 match (made, shaped_at) {
                     (Ok(plan), None) => {
+                        // A frame that shows the streamer needs the streamer's camera: without one it is not possible for this clip, and the window switches it off.
+                        if let Some(reason) = camera_missing(&key, &plan.report, planner.has_camera()) {
+                            unplanned.insert(key.clone(), reason);
+                        }
                         plans.insert(key, plan.into());
                     }
                     (Ok(plan), Some(at)) => {
@@ -213,12 +242,17 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
             }
         }
     }
+    let gaming_title = (kind == "gaming").then(|| {
+        let own = crate::gaming::style::for_clip("", &clip).1;
+        GamingTitle { text: own.title, emoji: own.emoji }
+    });
     Look {
         clip,
         found,
         plans,
         unplanned,
         shaped,
+        gaming_title,
     }
 }
 

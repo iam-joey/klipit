@@ -14,7 +14,7 @@ use serde_json::json;
 use crate::captions;
 use crate::clips::{self, Cleanup, ClipFile, Part, Rect, SwearMode};
 use crate::layouts::plan::FACECAM_LAYOUT;
-use crate::layouts::run::{clip_files, confirmed_camera};
+use crate::layouts::run::{clip_files, confirmed_camera, CAMERA_LAYOUTS};
 use crate::layouts::slot;
 use crate::picks;
 use crate::problem::{Code, Problem};
@@ -177,6 +177,16 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Resu
                 "Open the video again and pick a clip from it.",
             ));
         }
+    }
+    // A frame with the streamer's face in it is not made up for a clip of a stream that has no camera (the clip would be shown whole instead).
+    if built.as_ref().and_then(|built| built.layout.as_deref()).is_some_and(|layout| CAMERA_LAYOUTS.contains(&layout))
+        && crate::gaming::camera::saved(folder).is_some_and(|stream| stream.none)
+        && files.iter().any(|file| clips::load(file).is_ok_and(|clip| confirmed_camera(&clip).is_none()))
+    {
+        return Err(bad(
+            "This stream has no streamer camera in it, so a frame with the face in it is not possible.",
+            "Pick another frame, for example Game only or Game centred.",
+        ));
     }
     for file in files {
         let mut clip = clips::load(&file)?;

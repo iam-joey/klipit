@@ -10,7 +10,7 @@
     {
       "id": "gaming",
       "label": "Gaming",
-      "enabled": false
+      "enabled": true
     }
   ],
   "defaults": {
@@ -71,7 +71,10 @@
                 "gaming"
               ],
               "maps_to": {
-                "layout": "speaker_focus"
+                "layout": "game_only",
+                "podcast": {
+                  "layout": "speaker_focus"
+                }
               }
             },
             {
@@ -92,16 +95,32 @@
               }
             },
             {
+              "id": "flip",
+              "label": "Game on top",
+              "gaming_label": "Game on top, face below",
+              "status": "ready",
+              "applies": [
+                "gaming"
+              ],
+              "maps_to": {
+                "layout": "gameplay_above_facecam"
+              }
+            },
+            {
               "id": "pip",
               "label": "Picture in picture",
               "gaming_label": "Game full, face in corner",
               "status": "ready",
               "applies": [
-                "podcast"
+                "podcast",
+                "gaming"
               ],
               "maps_to": {
-                "layout": "band_on_black",
-                "frame": "pip"
+                "layout": "game_with_window",
+                "podcast": {
+                  "layout": "band_on_black",
+                  "frame": "pip"
+                }
               }
             },
             {
@@ -392,7 +411,8 @@
               "label": "Below the picture",
               "status": "ready",
               "applies": [
-                "podcast"
+                "podcast",
+                "gaming"
               ],
               "maps_to": {
                 "caption_place": "below"
@@ -1252,7 +1272,9 @@
       "description": "The clip inside a post card, as many gaming pages do.",
       "tags": [],
       "set": {
-        "template": "xdark"
+        "template": "xdark",
+        "frame": "centered",
+        "capPos": "below"
       }
     },
     {

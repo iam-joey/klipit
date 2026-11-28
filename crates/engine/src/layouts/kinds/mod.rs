@@ -4,6 +4,7 @@ pub mod band_on_black;
 pub mod cards;
 pub mod facecam_above_gameplay;
 pub mod full_frame_on_blur;
+pub mod game_only;
 pub mod game_with_inset;
 pub mod gameplay_above_facecam;
 pub mod full_frame_on_dark;

@@ -12,8 +12,8 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 69] = [
-    "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "size:9:16", "size:1:1", "size:4:5",
+const READY: [&str; 70] = [
+    "frame:solo", "frame:split", "frame:flip", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "size:9:16", "size:1:1", "size:4:5",
     "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
     "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "headline:on", "headline:sub", "headline:off",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
@@ -46,7 +46,7 @@ fn set_of(names: &[&str]) -> BTreeSet<String> {
 fn choice_with(group: &str, value: &str) -> StyleChoice {
     assert!(StyleChoice::default().get(group).is_some(), "{group} is a group");
     // What an option needs of the rest of the choice comes with it, as in the window.
-    let mut choice = StyleChoice::default().with_pick(group, value);
+    let mut choice = StyleChoice::default().with_pick("podcast", group, value);
     if group == "ending" {
         choice.handle = Some("@me".into());
         choice.logo = Some(logo_file().display().to_string());
@@ -131,13 +131,13 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
             .len(),
         groups.len() + 5 + 5 + 1 + 4
     );
-    // Gaming is in the data and off.
+    // Gaming is in the data and on.
     assert_eq!(
         (
             catalog.kind("podcast").unwrap().enabled,
             catalog.kind("gaming").unwrap().enabled
         ),
-        (true, false)
+        (true, true)
     );
     // The music numbers are in the units the engine mixes in: dB under the voice, dB against the voice where a rise ends, seconds.
     let numbers: Vec<(&str, f64)> = catalog
@@ -166,12 +166,15 @@ fn the_audit_says_what_is_ready() {
 fn the_gaming_names_and_the_kinds_an_option_is_for_come_with_the_options() {
     let catalog = catalog();
     assert_eq!(catalog.option("frame", "solo").unwrap().gaming_label.as_deref(), Some("Game only"));
-    // The mock-up's rules for gaming: split and picture-in-picture are only for it, and its hidden options are not offered to it.
+    // The mock-up's rules for gaming: its hidden options are not offered to it. The frames with a camera in them are made for it (face on top, game on top,
+    // the round window), and captions under the picture are there for the post card, which keeps them there.
     let applies = |group: &str, value: &str| catalog.option(group, value).unwrap().applies.clone();
     assert_eq!(applies("frame", "split"), ["podcast", "gaming"]);
-    assert_eq!(applies("frame", "pip"), ["podcast"]);
+    assert_eq!(applies("frame", "flip"), ["gaming"]);
+    assert_eq!(applies("frame", "pip"), ["podcast", "gaming"]);
+    assert_eq!(applies("frame", "trio"), ["podcast"]);
     assert_eq!(applies("frame", "centered"), ["podcast", "gaming"]);
-    assert_eq!(applies("capPos", "below"), ["podcast"]);
+    assert_eq!(applies("capPos", "below"), ["podcast", "gaming"]);
     assert_eq!(applies("music", "rise"), ["podcast"]);
 }
 
@@ -197,7 +200,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         .filter(|style| style.status == Status::Ready)
         .map(|style| style.id.as_str())
         .collect();
-    // The others use a card or a frame not built yet (a gaming style is ready, and refused until the studio is open for gaming).
+    // The others use a card or a frame not built yet (the gaming styles are ready).
     assert_eq!(
         ready,
         [
@@ -372,13 +375,11 @@ fn a_choice_that_is_not_there_or_not_for_the_kind_of_video_is_refused() {
     let mut picture = choice_with("bg", "image");
     picture.bg_image = Some("/no/such/picture.png".into());
     assert!(refused(&picture, "podcast").message.contains("picture file"));
-    // And the studio is not open for gaming: nothing in the app offers it.
-    let problem = refused(&StyleChoice::defaults("gaming"), "gaming");
-    assert!(
-        problem.message.contains("not open for gaming videos yet"),
-        "{}",
-        problem.message
-    );
+    // The studio is open for gaming: its own defaults can be made, and a podcast-only option is refused for it.
+    StyleChoice::defaults("gaming").check("gaming").unwrap();
+    let mut trio = StyleChoice::defaults("gaming");
+    trio.frame = "trio".into();
+    assert!(refused(&trio, "gaming").message.contains("is not for gaming videos"));
     assert!(refused(&StyleChoice::default(), "cartoons")
         .message
         .contains("does not know"));
@@ -1082,7 +1083,7 @@ fn a_template_that_needs_the_persons_words_says_so_in_plain_words() {
     assert!(said("poll", &|choice| choice.poll_a = Some("x".repeat(25))).message.contains("first answer"));
     // The cards that have no words of the person's own need none.
     for template in ["news", "tiktok", "poll"] {
-        StyleChoice::default().with_pick("template", template).check("podcast").unwrap();
+        StyleChoice::default().with_pick("podcast", "template", template).check("podcast").unwrap();
     }
 }
 
@@ -1124,7 +1125,7 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     other.set("capPos", "middle");
     assert!(other.blocked("podcast").iter().all(|entry| !(entry.group == "template" && entry.option == "xlight")));
     (other.name, other.handle) = (Some("Sam Rivera".into()), Some("@samrivera".into()));
-    other.with_pick("template", "xlight").check("podcast").unwrap();
+    other.with_pick("podcast", "template", "xlight").check("podcast").unwrap();
     let hook = choice_with("template", "tiktok");
     assert_eq!(hook.frame, "solo");
     assert!(plain(&{ let mut wrong = hook.clone(); wrong.set("frame", "split"); wrong }).contains("needs the Solo frame"));
@@ -1132,7 +1133,7 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     let mut split = usual.clone();
     split.set("capPos", "over");
     assert!(split.blocked("podcast").iter().all(|entry| entry.group != "frame"));
-    let pip = split.with_pick("frame", "pip");
+    let pip = split.with_pick("podcast", "frame", "pip");
     assert_eq!(pip.cap_pos, "below");
     assert!(pip.blocked("podcast").iter().any(|entry| entry.group == "capPos" && entry.option == "middle"));
     assert!(plain(&{ let mut wrong = pip.clone(); wrong.set("capPos", "over"); wrong }).contains("under the pictures"));
@@ -1141,7 +1142,7 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     logo.check("podcast").unwrap();
     logo.size = "1:1".into();
     assert!(plain(&logo).contains("headline sits where the logo goes"), "{}", plain(&logo));
-    assert!(logo.with_pick("ending", "stop").check("podcast").is_ok());
+    assert!(logo.with_pick("podcast", "ending", "stop").check("podcast").is_ok());
     logo.headline = "off".into();
     logo.check("podcast").unwrap();
     let mut news = choice_with("template", "news");
@@ -1315,7 +1316,7 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
     let with = |picks: &[(&str, &str)]| {
         let mut choice = StyleChoice::default();
         for (group, option) in picks {
-            choice = choice.with_pick(group, option);
+            choice = choice.with_pick("podcast", group, option);
         }
         choice
     };

@@ -319,7 +319,7 @@ fn plan_clip(
         settings,
         faces,
     )?;
-    let camera = if wants_camera(options) {
+    let camera = if looks_for_camera(options) {
         camera_for(
             folder,
             manifest,
@@ -399,10 +399,14 @@ impl<'a> Replanner<'a> {
         let scan = scan::scan(folder, manifest, &clip.id, window(clip), 1080, &settings, &mut faces)?;
         let voices = speakers::read(folder);
         let shared = plan::Shared::of(clip, &scan, &settings, &voices);
-        // A layout that shows the camera is given the one the clip was planned with.
-        let cutout = crate::gaming::camera::saved(folder).is_some_and(|stream| stream.cutout);
-        let camera = camera_of(clip).map(|camera| CameraBox { cutout, ..camera });
+        // A layout that shows the camera is given the one the clip would be planned with, as far as that is known without looking at the picture again.
+        let camera = known_camera(folder, clip, &scan).unwrap_or_else(|| camera_of(clip));
         Ok(Self { clip, settings, scan, voices, shared, camera })
+    }
+
+    /// Whether the clip has a streamer's camera to show: what the layouts that show it are given.
+    pub fn has_camera(&self) -> bool {
+        self.camera.is_some()
     }
 
     /// The plan of the clip as `recipe` says (its shape, padding and frame) with `layout` as the frame it is otherwise shown in.
@@ -469,7 +473,7 @@ impl<'a> Replanner<'a> {
                 scan: &self.scan,
                 settings: &self.settings,
                 content_type: "podcast",
-                camera: CAMERA_LAYOUTS.contains(&job.layout.as_str()).then_some(self.camera).flatten(),
+                camera: uses_camera(&job.layout).then_some(self.camera).flatten(),
                 layout: Some(&job.layout),
                 wants_camera: false,
                 voices: &self.voices,
@@ -491,14 +495,59 @@ pub fn window(clip: &ClipFile) -> (f64, f64) {
 }
 
 /// The layouts that show the streamer's camera and the game together.
-pub const CAMERA_LAYOUTS: [&str; 3] = [FACECAM_LAYOUT, "gameplay_above_facecam", "game_with_inset"];
+pub const CAMERA_LAYOUTS: [&str; 4] = [FACECAM_LAYOUT, "gameplay_above_facecam", "game_with_inset", "game_with_window"];
 
+/// The layouts that are shown the camera when there is one and do as well without it: the game's own picture, which keeps the camera out of its crop.
+const CAMERA_KEPT_OUT: [&str; 1] = ["game_only"];
+
+/// Whether a layout is given the camera of the clip (see [`CAMERA_LAYOUTS`] and [`CAMERA_KEPT_OUT`]).
+pub fn uses_camera(layout: &str) -> bool {
+    CAMERA_LAYOUTS.contains(&layout) || CAMERA_KEPT_OUT.contains(&layout)
+}
+
+/// Whether the clips are planned with the streamer's camera, and one is asked for when none is found.
 fn wants_camera(options: &Options) -> bool {
     options
         .layout
         .map_or(options.content_type == "gaming", |name| {
             CAMERA_LAYOUTS.contains(&name)
         })
+}
+
+/// Whether a camera is looked for at all: the layouts that need one, and those that keep it out of the game's picture.
+fn looks_for_camera(options: &Options) -> bool {
+    options.layout.map_or(options.content_type == "gaming", uses_camera)
+}
+
+/// The camera of a clip that is known without looking at its picture again: the one a person confirmed, else the one found for the whole stream (a
+/// stream with no camera has none). `None` when neither is there.
+fn known_camera(folder: &Path, clip: &ClipFile, scan: &scan::Scan) -> Option<Option<CameraBox>> {
+    if let Some(confirmed) = confirmed_camera(clip) {
+        return Some(Some(CameraBox {
+            rect: confirmed,
+            confirmed: true,
+            cutout: crate::gaming::camera::saved(folder).is_some_and(|stream| stream.cutout),
+        }));
+    }
+    // A stream's camera stays where it is: when the whole stream was looked at, its answer is the clip's (a stream with no camera
+    // has none), and the clip's own look is not asked.
+    let stream = crate::gaming::camera::saved(folder)?;
+    let (width, height) = (f64::from(clip.video.width), f64::from(clip.video.height));
+    // A streamer who is cut out and laid over the game has the game's own lines of text (subtitles) behind them: the crop is moved and
+    // made tighter, for this clip, so that they are out of it where that can be helped.
+    let mut shares = stream.camera;
+    // (A round bubble is cropped to the bubble itself: there is no room round it to move to.)
+    if stream.cutout && !stream.round {
+        let words = text_in(scan);
+        if let Some(clear) = crate::gaming::camera::avoid_text(&shares, &words) {
+            shares = clear;
+        }
+    }
+    Some((!stream.none).then(|| CameraBox {
+        rect: Area::new(shares.x * width, shares.y * height, shares.width * width, shares.height * height).to_rect(width, height),
+        confirmed: false,
+        cutout: stream.cutout,
+    }))
 }
 
 /// The camera of a clip: the one a person confirmed, else the one that is found.
@@ -511,32 +560,8 @@ fn camera_for(
     height: u32,
     settings: &Settings,
 ) -> Result<Option<CameraBox>> {
-    if let Some(confirmed) = confirmed_camera(clip) {
-        return Ok(Some(CameraBox {
-            rect: confirmed,
-            confirmed: true,
-            cutout: crate::gaming::camera::saved(folder).is_some_and(|stream| stream.cutout),
-        }));
-    }
-    // A stream's camera stays where it is: when the whole stream was looked at, its answer is the clip's (a stream with no camera
-    // has none), and the clip's own look is not asked.
-    if let Some(stream) = crate::gaming::camera::saved(folder) {
-        let (width, height) = (f64::from(clip.video.width), f64::from(clip.video.height));
-        // A streamer who is cut out and laid over the game has the game's own lines of text (subtitles) behind them: the crop is moved and
-        // made tighter, for this clip, so that they are out of it where that can be helped.
-        let mut shares = stream.camera;
-        // (A round bubble is cropped to the bubble itself: there is no room round it to move to.)
-        if stream.cutout && !stream.round {
-            let words = text_in(scan);
-            if let Some(clear) = crate::gaming::camera::avoid_text(&shares, &words) {
-                shares = clear;
-            }
-        }
-        return Ok((!stream.none).then(|| CameraBox {
-            rect: Area::new(shares.x * width, shares.y * height, shares.width * width, shares.height * height).to_rect(width, height),
-            confirmed: false,
-            cutout: stream.cutout,
-        }));
+    if let Some(known) = known_camera(folder, clip, scan) {
+        return Ok(known);
     }
     let found = facecam::find_in_clip(
         folder,
