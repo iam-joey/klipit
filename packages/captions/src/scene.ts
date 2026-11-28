@@ -57,6 +57,8 @@ export interface Scene {
   changes(): { start: number; end: number; key: string }[];
 }
 
+/** The most lines the plain headline has: a longer title is made smaller. */
+const PLAIN_TITLE_LINES = 2;
 /** Floating point noise in times that sit on the frame grid. */
 const EPS = 1e-6;
 /** How far captions that keep off faces stay from one, in pixels of the frame. */
@@ -157,12 +159,16 @@ const lookOf = (style: CaptionStyle | TitleStyle): block.Look => ({
  * Text that is laid out the first time it is drawn: wrapped to its zone, shrunk if it is still too
  * big for the zone, and placed in it as the style says (0 at the top, 1 at the bottom).
  */
-function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run[][], look: block.Look) {
+function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run[][], look: block.Look, mostLines?: number) {
   let made: { laid: block.Laid; scale: number; cy: number } | null = null;
   return {
     paint(ctx: Canvas2D, scale: number, opacity: (index: number) => number, emphasis?: (index: number) => block.Emphasis | null) {
       if (!made) {
-        const laid = block.layout(ctx, paragraphs, look, wrap ? zone.width - 2 * block.reachOf(look) : null);
+        let laid = block.layout(ctx, paragraphs, look, wrap ? zone.width - 2 * block.reachOf(look) : null);
+        // Text that may have only so many lines is laid out wider until it has, and is then made smaller to fit the zone's width.
+        for (let wider = 1.1; wrap && mostLines !== undefined && laid.lines.length > mostLines && wider < 2.55; wider += 0.1) {
+          laid = block.layout(ctx, paragraphs, look, (zone.width - 2 * block.reachOf(look)) * wider);
+        }
         const ink = block.inkSize(laid);
         const fit = Math.min(1, zone.width / ink.width, zone.height / ink.height);
         made = { laid, scale: fit, cy: zone.y + anchor * (zone.height - ink.height * fit) + (ink.height * fit) / 2 };
@@ -292,10 +298,14 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
   // A title bar is on screen from the first frame to the last, not for the first seconds; its text is the clip's hook unless it has its own.
   const bar = setting?.mode === 'bar' ? setting : null;
   const second = setting?.mode === 'sub' ? setting.text.split(/\s+/).filter(Boolean) : [];
-  const lines = (bar?.text ? [bar.text] : clip.hook.lines).map((line) => line.split(/\s+/).filter(Boolean));
+  // The plain bar is one short line: the clip's short title when it has one, else its full title on at most two lines.
+  const plain = bar?.plain === true;
+  const short = plain && !bar?.text ? clip.hook.short?.trim() : undefined;
+  const lines = (bar?.text ? [bar.text] : short ? [short] : clip.hook.lines).map((line) => line.split(/\s+/).filter(Boolean));
   const words = lines.flat();
   if (words.length === 0) return [];
-  const marked = bar?.text ? bar.highlight : bar?.highlight ?? clip.hook.highlight;
+  // The words in colour are counted over the full title, so a short title has its longest word in colour instead.
+  const marked = bar?.text ? bar.highlight : short ? undefined : bar?.highlight ?? clip.hook.highlight;
   const highlighted = new Set(marked?.length ? marked : bar ? [longest(words)] : []);
   const emoji = bar?.emoji;
   const art = emoji ? stickers?.get(emoji) : undefined;
@@ -327,7 +337,7 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
       paragraphs.push(second.map((word): block.Run => ({ text: style.case === 'upper' ? word.toUpperCase() : word, font: style.font, size: Math.round(style.size * line.size), colour: line.colour ?? style.colour, glows: false })));
     }
     if (art !== undefined) paragraphs[paragraphs.length - 1]!.push({ text: '', font: style.font, size: style.size, colour: style.colour, glows: false, image: art });
-    const text = placed(zone, style.anchor, true, paragraphs, lookOf(style));
+    const text = placed(zone, style.anchor, true, paragraphs, lookOf(style), plain ? PLAIN_TITLE_LINES : undefined);
     const pop = bar ? null : style.pop;
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },

@@ -86,3 +86,33 @@ test('the plain headline is a small white line with one red word, whatever the c
   assert.ok(line.yellow === 0 && line.white > 1000 && line.red > 100, `white with a red word: ${JSON.stringify(line)}`);
   assert.ok(PLAIN_TITLE_UPPER.case === 'upper' && PLAIN_TITLE_UPPER.size < PLAIN_TITLE.size);
 });
+
+test('the plain headline is the short title of the clip on one line, and the full title on at most two lines when the clip has none', () => {
+  const lines = (clip: ClipFile) => {
+    const scene = createScene(withRecipe(clip, { title: { mode: 'bar', plain: true } }, 'bold'), styles);
+    const { ctx } = canvas();
+    scene.draw(ctx, 1);
+    const { data } = ctx.getImageData(0, 60, 1080, 201);
+    // Rows of the headline's room that have ink, as runs: one run for each line of text.
+    let [runs, inside] = [0, false];
+    for (let y = 0; y < 201; y++) {
+      let ink = false;
+      for (let x = 0; x < 1080 && !ink; x++) ink = data[(y * 1080 + x) * 4 + 3]! > 200;
+      if (ink && !inside) runs++;
+      inside = ink;
+    }
+    return { runs, words: scene.shown.find((one) => one.kind === 'title')!.words };
+  };
+  const long = changed(windowed(), (copy) => {
+    copy.hook = { lines: ['Aadmi ne AI se ghar par banayi dawai aur uska kutta bilkul theek ho gaya'], highlight: [6] };
+  });
+  const full = lines(long);
+  assert.equal(full.words.length, 15);
+  assert.ok(full.runs <= 2, `the full title has ${full.runs} lines`);
+  const short = lines(changed(long, (copy) => void (copy.hook.short = 'AI ne kutta bachaya')));
+  assert.deepEqual(short.words, ['AI', 'ne', 'kutta', 'bachaya']);
+  assert.equal(short.runs, 1);
+  // The style's own bar keeps the full title, whatever the clip's short one is.
+  const usual = createScene(withRecipe(changed(long, (copy) => void (copy.hook.short = 'AI ne kutta bachaya')), { title: { mode: 'bar' } }, 'bold'), styles);
+  assert.equal(usual.shown.find((one) => one.kind === 'title')!.words.length, 15);
+});

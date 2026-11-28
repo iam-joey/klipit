@@ -260,6 +260,9 @@ pub struct Candidate {
     pub category: Category,
     pub scores: Scores,
     pub title: String,
+    /// The title in two to five words, for a small one-line headline. Not in the answers of an earlier method.
+    #[serde(default)]
+    pub short_title: String,
     pub reason: String,
     /// What the first sentence is. Not in the answers of an earlier method.
     #[serde(default)]
@@ -303,6 +306,9 @@ pub struct Pick {
     pub total: f32,
     /// The hook title.
     pub title: String,
+    /// The title in two to five words, for a small one-line headline; empty when the model gave none that can be used.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub short_title: String,
     pub reason: String,
     /// What the first sentence is. `None` for picks made by an earlier method.
     #[serde(default)]
@@ -884,7 +890,7 @@ mod tests {
                 let clip = json!({
                     "first": first + 1, "last": first + 8, "category": "funny",
                     "scores": {"hook": 5 + first / 120 % 5, "moment": 7, "stands_alone": 7, "energy": 7, "share": 7},
-                    "title": format!("Clip after {first}"), "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "mood": "funny", "punchlines": [{"kind": "punchline", "words": "thing"}], "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
+                    "title": format!("Clip after {first}"), "short_title": "Clip after", "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "mood": "funny", "punchlines": [{"kind": "punchline", "words": "thing"}], "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
                 });
                 let mut clip = clip;
                 if prompt.contains("\"on_topic\"") {

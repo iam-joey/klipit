@@ -658,6 +658,8 @@ impl ClipChat {
         let hook = clips::Hook {
             lines: lines.clone(),
             highlight: highlight.unwrap_or(&[]).to_vec(),
+            // The short title was written for the title this one replaces.
+            short: None,
         };
         self.edited("hook title", |clip| {
             clip.edit(vec![("/hook".into(), Some(serde_json::to_value(&hook)?))])

@@ -144,6 +144,10 @@ pub struct Hook {
     pub lines: Vec<String>,
     /// Which words are highlighted: their numbers, counted from 0 over all the lines.
     pub highlight: Vec<usize>,
+    /// A short title of two to five words for the small plain headline of a style (one line above the picture, as the reels have it). Not in clips made
+    /// before it was written, nor after a person wrote a title of their own: the plain headline is then `lines`, on at most two lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short: Option<String>,
 }
 
 /// A rectangle of the source picture, in pixels.
@@ -582,6 +586,7 @@ pub fn from_pick(
         hook: Hook {
             lines: vec![pick.title.clone()],
             highlight: Vec::new(),
+            short: Some(pick.short_title.clone()).filter(|short| !short.is_empty()),
         },
         patches: Vec::new(),
         layout_settings: BTreeMap::new(),
@@ -864,6 +869,7 @@ pub(crate) mod tests {
             },
             total: 7.8,
             title: "That was wild, honestly!".into(),
+            short_title: String::new(),
             reason: "It is funny.".into(),
             punchlines: vec![Punchline {
                 kind: TagKind::Punchline,
@@ -1076,6 +1082,21 @@ pub(crate) mod tests {
             [CutReason::Filler]
         );
         assert_eq!(clip.kept.len(), 2);
+    }
+
+    #[test]
+    fn a_pick_with_a_short_title_gives_the_clip_one_and_a_clip_file_without_it_reads_and_is_written_as_before() {
+        let plain = from_pick(1, &pick(), &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        assert_eq!(plain.hook.short, None);
+        let written = serde_json::to_value(&plain).unwrap();
+        assert!(written["hook"].get("short").is_none(), "{}", written["hook"]);
+        assert_eq!(serde_json::from_value::<ClipFile>(written).unwrap(), plain);
+        let short = Pick { short_title: "Wild, honestly".into(), ..pick() };
+        let titled = from_pick(1, &short, &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        assert_eq!(titled.hook.short.as_deref(), Some("Wild, honestly"));
+        // The full title, and so the clip's name, is as it was.
+        assert_eq!((&titled.hook.lines, &titled.id), (&plain.hook.lines, &plain.id));
+        assert_eq!(serde_json::from_value::<ClipFile>(serde_json::to_value(&titled).unwrap()).unwrap(), titled);
     }
 
     #[test]

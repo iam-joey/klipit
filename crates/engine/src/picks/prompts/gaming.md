@@ -31,6 +31,7 @@ Scores, each a whole number from 0 to 10. Score honestly and use the whole range
 
 Other fields
 - title: a hook title for the clip, in plain words, at most 70 characters. It states the funny, shocking or surprising thing that happens, the way a good headline would. No clickbait the clip does not deliver, no hashtags, no emoji.
+- short_title: the same hook in two to five words (at most 40 characters), for one small line above the picture, like "Peak male activity" or "Day drinking > night drinking". In the language of the clip. No emoji, no hashtags, and no number that is not said in the clip.
 - reason: one short line on why this stretch is worth clipping.
 - hook_type: what the clip's first sentence is: question, quote, command, bold_claim, open_loop (names something and holds it back), story (starts telling what happened), number, or other.
 - share_reason: one short line (under 100 characters) on who would send this to whom and why.

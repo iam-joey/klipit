@@ -118,7 +118,8 @@ export interface ClipFile {
   id: string;
   kept: { start: number; end: number }[];
   words: ClipWord[];
-  hook: { lines: string[]; highlight: number[] };
+  /** `short`: the title in two to five words, for the small plain headline (not in clips made before it was written). */
+  hook: { lines: string[]; highlight: number[]; short?: string };
   parts: Part[];
   /** The close-up the picture is cut in to from a moment of the video on (1 is the whole crop): `[{at, zoom}]`, `at` in seconds of the video. */
   zooms?: { at: number; zoom: number }[];

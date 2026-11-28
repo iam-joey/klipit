@@ -297,6 +297,7 @@ pub(super) mod tests {
             category: Category::Funny,
             scores: Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 },
             title: "A clip".into(),
+            short_title: String::new(),
             reason: "It is good.".into(),
             hook_type: None,
             length_kind: None,

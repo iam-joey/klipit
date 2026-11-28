@@ -67,6 +67,7 @@ fn clip_schema(settled: &Settled) -> Value {
         "category",
         "scores",
         "title",
+        "short_title",
         "reason",
         "hook_type",
         "share_reason",
@@ -88,6 +89,7 @@ fn clip_schema(settled: &Settled) -> Value {
                 "properties": {"hook": score, "moment": score, "stands_alone": score, "energy": score, "share": score}
             },
             "title": {"type": "string", "minLength": 1, "maxLength": 90},
+            "short_title": {"type": "string", "minLength": 1, "maxLength": 40},
             "reason": {"type": "string", "minLength": 1, "maxLength": 300},
             "hook_type": {"enum": hooks},
             "share_reason": {"type": "string", "minLength": 1, "maxLength": 160},
@@ -136,7 +138,7 @@ pub fn language_note(language: &str) -> &'static str {
      - A hook is a question (kya, kyun, kaise, kaun, kitna: but \"samjhe?\" and \"hai na?\" ask nothing), a saying (\"log kehte hain ki...\", \"ek kahawat hai...\"), or a short command (\"mat...\", \"kabhi ... mat\", \"suno...\", \"socho...\", \"yaad rakho...\").\n\
      - A clip never starts on a word that only continues the thought (\"aur\", \"lekin\", \"toh\", \"phir\", \"isliye\", \"kyunki\", \"matlab\") or on a greeting, and never ends on a reply or a reaction (\"haan\", \"achha\", \"bilkul\", \"sahi\", \"hmm\", \"ji\", \"arre waah\") or a laugh. A Hindi sentence ends on its verb (\"hai\", \"tha\", \"karo\"): one that stops on \"ki\", \"ke\", \"ka\", \"ko\", \"mein\", \"se\" or \"aur\" is cut short.\n\
      - Hindi speakers tell a point in long run-on sentences with few full stops, and give the answer or the conclusion in the sentence after (\"toh...\", \"isliye...\", \"matlab...\", \"yaani...\"). Read on past the build-up: \"last\" is the sentence that gives it, and a clip that stops before it is unfinished. A rhetorical question the speaker asks and leaves hanging is a good place to end.\n\
-     - Write every title, reason, share_reason and mood in English or in Roman Hinglish (\"Paisa kamana easy hai, bachana mushkil\"), never in Devanagari. A title is at most 70 characters and says the surprising thing in the words the speaker would use. Copy keywords and punchline words exactly as the transcript spells them.\n\n"
+     - Write every title, reason, share_reason and mood in English or in Roman Hinglish (\"Paisa kamana easy hai, bachana mushkil\"), never in Devanagari. A title is at most 70 characters and says the surprising thing in the words the speaker would use; a short_title is two to five such words, in Roman letters too. Copy keywords and punchline words exactly as the transcript spells them.\n\n"
 }
 
 /// The request for one window.
@@ -516,7 +518,7 @@ mod tests {
 
     #[test]
     fn replies_are_checked_against_the_schema() {
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [{"kind": "bust", "words": "no way"}], "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "short_title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [{"kind": "bust", "words": "no way"}], "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
         let schema = window_schema(&settled());
         assert_eq!(
             crate::model::schema::check(&schema, &json!({"clips": [clip.clone()]})),
@@ -612,7 +614,7 @@ mod tests {
             .unwrap()
             .contains(&json!("on_topic")));
         // Without the topic score a reply is refused, with it the reply is read.
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "keywords": [], "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "short_title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "keywords": [], "sponsor_or_intro": false, "risky": false});
         let reply = |clip: &Value| {
             crate::model::schema::check(&window_schema(&settled), &json!({"clips": [clip]}))
         };
