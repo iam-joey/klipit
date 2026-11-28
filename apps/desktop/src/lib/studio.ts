@@ -295,8 +295,8 @@ const USUAL_STRENGTH = 0.5;
 /** How long an effect lasts when the list does not say (`EffectKind::usual_seconds`). */
 const USUAL_SECONDS: Record<string, number> = { zoom: 1, push_in: 4, shake: 0.4, flash: 0.3, whip: 0.35, emphasis: 0.5, sticker: 1.4 };
 
-/** Whether the captions are not on the empty canvas under the picture (off, or over it or in its middle): `Recipe::captions_on_picture`, which the engine plans the solo frame with. */
-export const onPicture = (captionsOff: boolean, place: string | undefined): boolean => captionsOff || place === "over" || place === "middle" || place === "top";
+/** Whether the captions are not on the empty canvas under the picture (off, or in any place over the picture): `Recipe::captions_on_picture`, which the engine plans the solo frame with. */
+export const onPicture = (captionsOff: boolean, place: string | undefined): boolean => captionsOff || (place !== undefined && place !== "below");
 
 /**
  * The plan of a layout (or of a frame with several people, `frame:pip`) at a shape and padding: from `look.shaped`, or the usual 9:16 edge-to-edge one.
