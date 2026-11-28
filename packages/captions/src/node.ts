@@ -113,8 +113,16 @@ export interface Rendered {
 const BLANK = 'blank.png';
 const END_CARD = 'endcard.png';
 const TICKER = 'ticker.png';
-/** How many images are being encoded and written at once: encoding is the slow part and runs off the main thread. */
-const IN_FLIGHT = 8;
+/** How many images are being encoded and written at once: encoding is the slow part and runs off the main thread. Each one in flight holds a snapshot of the canvas
+ * (4 bytes a pixel), so a big picture gets fewer: about this many bytes of snapshots at most, and never fewer than 3 or more than 8 pictures. */
+const IN_FLIGHT_BYTES = 128 * 1024 * 1024;
+const IN_FLIGHT_MIN = 3;
+const IN_FLIGHT_MAX = 8;
+
+/** How many pictures of `width` x `height` pixels may be in flight at once. */
+export function inFlightFor(width: number, height: number): number {
+  return Math.max(IN_FLIGHT_MIN, Math.min(IN_FLIGHT_MAX, Math.floor(IN_FLIGHT_BYTES / (width * height * 4))));
+}
 
 export interface RenderOptions extends SceneOptions {
   /** The pictures are this share of the usual 1080 x 1920: 0.5 for a quick look at 540 x 960 (drawn small, not scaled down afterwards, which makes
@@ -134,6 +142,7 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
   const height = Math.round(canvasOf(clip).height * scale);
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
+  const inFlight = inFlightFor(width, height);
   // Everything is laid out in the 1080 x 1920 frame; a smaller picture is that frame drawn smaller.
   if (scale !== 1) ctx.scale(scale, scale);
   mkdirSync(folder, { recursive: true });
@@ -153,7 +162,7 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
         .then((png) => writeFile(path, png))
         .finally(() => writing.delete(job));
       writing.add(job);
-      if (writing.size >= IN_FLIGHT) await Promise.race(writing);
+      if (writing.size >= inFlight) await Promise.race(writing);
     }
     frames.push({ start, end: Math.min(end, scene.duration), file });
   }
