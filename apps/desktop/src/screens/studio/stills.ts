@@ -8,7 +8,7 @@ import type { Behind, PreviewClip } from "../../lib/studio";
 import { toSource } from "../../lib/studio";
 import { FRAME, blurSource, framePlan, lookOf, motionAt, moves } from "../../lib/studioFrame";
 import { loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
-import { behindReady, drawPicture, type PictureSource } from "./draw";
+import { behindReady, drawPicture, scratchCanvas, type PictureSource } from "./draw";
 
 /** What a still is drawn from: the clip as the choice would make it, the height of its frame, and what is behind the picture. */
 export interface StillInput {
@@ -19,9 +19,13 @@ export interface StillInput {
   logoUrl: string | null;
 }
 
-/** A drawn still: the picture, and for a choice with a colour look the words apart (the look is put on the picture alone, as in the preview). */
+/**
+ * A drawn still: the picture, and for a choice with a colour look the news ticker and the words apart (the look is put on the picture alone and its darkened
+ * corners go over the ticker and under the words, as in the preview).
+ */
 export interface Still {
   picture: HTMLCanvasElement;
+  ticker: HTMLCanvasElement | null;
   words: HTMLCanvasElement | null;
   look: string | null;
   frameHeight: number;
@@ -38,8 +42,9 @@ const PAUSE_MS = 24;
 const CAPTURE_MS = 8000;
 /** The widest the kept frame of the video is (pixels): more than a still shows. */
 const KEPT_WIDTH = 1280;
-/** The most stills kept: beyond it, the ones asked for longest ago that are not on screen go. */
-const MOST = 240;
+/** The most memory the kept stills may take (bytes of their canvases): beyond it, the ones asked for longest ago that are not on screen go. */
+const MOST_BYTES = 64 * 1024 * 1024;
+const bytesOf = (still: StillResult): number => (still === "failed" ? 0 : [still.picture, still.ticker, still.words].reduce((sum, canvas) => sum + (canvas ? canvas.width * canvas.height * 4 : 0), 0));
 
 /** Draws one still. `frame`: the kept frame of the video, or null (the picture is then drawn plain, as the preview does without a video). */
 export function drawStill(input: StillInput, frame: PictureSource | null, t: number, width: number, logo: HTMLImageElement | null): Still {
@@ -49,7 +54,7 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
   const source = toSource(clip.kept, t);
   const plan = framePlan(clip, source);
 
-  const large = work(0, DRAWN, tall);
+  const large = scratchCanvas(DRAWN, tall, 2);
   const ctx = large.getContext("2d");
   if (!ctx) throw new Error("no canvas");
   drawPicture(ctx, scale, high, behind, frame, plan, clip, blurSource(clip.video, high), []);
@@ -57,7 +62,7 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
   const motion = motionAt(clip, source, plan.focus);
   let painted = large;
   if (moves(motion)) {
-    painted = work(1, DRAWN, tall);
+    painted = scratchCanvas(DRAWN, tall, 3);
     const moved = painted.getContext("2d")!;
     moved.setTransform(1, 0, 0, 1, 0, 0);
     moved.fillStyle = "#000";
@@ -72,16 +77,16 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
 
   // The words: the news ticker where the clip has one, then the title and captions of this moment.
   const { scene } = sceneOf(clip as never, logo);
-  const over = work(2, DRAWN, tall);
+  const over = scratchCanvas(DRAWN, tall, 4);
   const oc = over.getContext("2d")!;
   oc.setTransform(scale, 0, 0, scale, 0, 0);
   if (scene) scene.draw(oc as never, t);
   else oc.clearRect(0, 0, FRAME.width, high);
   const bar = scene?.ticker;
-  let ticker: HTMLCanvasElement | null = null;
+  let strip: HTMLCanvasElement | null = null;
   if (bar) {
-    ticker = work(3, DRAWN, Math.ceil(bar.height * scale));
-    const tc = ticker.getContext("2d")!;
+    strip = scratchCanvas(DRAWN, Math.ceil(bar.height * scale), 5);
+    const tc = strip.getContext("2d")!;
     tc.setTransform(scale, 0, 0, scale, 0, 0);
     const size = bar.measure(tc as never);
     tc.translate(-bar.offset(t, size.period), 0);
@@ -101,22 +106,12 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
   };
   const [picture, pc] = make();
   pc.drawImage(painted, 0, 0, width, height);
-  // With a colour look the words are a layer of their own, so that the look can be put on the picture alone.
+  // With a colour look the ticker and the words are layers of their own, so that the look can be put on the picture alone and its corners between them.
+  const [ticker, tc] = look && strip ? make() : [null, pc];
+  if (strip && bar) tc.drawImage(strip, 0, (bar.y * width) / FRAME.width, width, (strip.height * width) / DRAWN);
   const [words, wc] = look ? make() : [null, pc];
-  if (ticker && bar) wc.drawImage(ticker, 0, (bar.y * width) / FRAME.width, width, (ticker.height * width) / DRAWN);
   wc.drawImage(over, 0, 0, width, height);
-  return { picture, words, look, frameHeight: high };
-}
-
-const scratch: HTMLCanvasElement[] = [];
-/** A canvas to draw on, kept between stills. */
-function work(slot: number, width: number, height: number): HTMLCanvasElement {
-  const canvas = (scratch[slot] ??= document.createElement("canvas"));
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-  }
-  return canvas;
+  return { picture, ticker, words, look, frameHeight: high };
 }
 
 /**
@@ -200,6 +195,7 @@ export class Stills<Choice> {
   private readonly logos = new Map<string, Promise<HTMLImageElement | null>>();
   private running = false;
   private generation = 0;
+  private bytes = 0;
 
   constructor(private readonly setup: StillsSetup<Choice>) {}
 
@@ -242,6 +238,7 @@ export class Stills<Choice> {
   clear(): void {
     this.generation += 1;
     this.kept.clear();
+    this.bytes = 0;
     this.waiting.clear();
     this.frame = null;
     this.running = false;
@@ -295,10 +292,12 @@ export class Stills<Choice> {
 
   private keep(key: string, result: StillResult): void {
     this.kept.set(key, result);
-    if (this.kept.size <= MOST) return;
+    this.bytes += bytesOf(result);
     for (const [old, still] of this.kept) {
-      if (this.kept.size <= MOST) break;
-      if (still === "failed" || !still.picture.isConnected) this.kept.delete(old);
+      if (this.bytes <= MOST_BYTES) break;
+      if (old === key || (still !== "failed" && still.picture.isConnected)) continue;
+      this.kept.delete(old);
+      this.bytes -= bytesOf(still);
     }
   }
 

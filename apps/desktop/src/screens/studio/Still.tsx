@@ -33,6 +33,7 @@ export const StillPicture = memo(function StillPicture({ choice, width, eager = 
   const key = stills && choice ? stills.keyOf(choice, width) : null;
   const wanted = useRef(choice);
   wanted.current = choice;
+  const from = useRef(stills);
 
   useEffect(() => {
     const element = box.current;
@@ -44,6 +45,11 @@ export const StillPicture = memo(function StillPicture({ choice, width, eager = 
   }, []);
 
   useEffect(() => {
+    // Another clip: the last clip's picture goes at once (a new still of the same clip waits behind the old one instead).
+    if (from.current !== stills) {
+      from.current = stills;
+      setShown(null);
+    }
     if (!stills || !key || !wanted.current) return;
     const ready = stills.ready(key);
     if (ready) return setShown(ready);
@@ -55,10 +61,13 @@ export const StillPicture = memo(function StillPicture({ choice, width, eager = 
   useLayoutEffect(() => {
     const element = host.current;
     if (!element || !shown || shown === "failed") return;
-    const mine = (canvas: HTMLCanvasElement) => (canvas.parentElement && canvas.parentElement !== element ? copyOf(canvas) : canvas);
+    // A canvas left in a tile that is gone is free to take: only one on screen elsewhere is copied.
+    const mine = (canvas: HTMLCanvasElement) => (canvas.isConnected && canvas.parentElement !== element ? copyOf(canvas) : canvas);
     const picture = mine(shown.picture);
     picture.style.filter = shown.look ? `url(#studio-look-${shown.look})` : "";
+    // In the preview's order: the picture, the news ticker, the darkened corners, then the words.
     const layers: HTMLElement[] = [picture];
+    if (shown.ticker) layers.push(mine(shown.ticker));
     const corners = shown.look ? VIGNETTES[shown.look] : undefined;
     if (corners) {
       const shade = document.createElement("span");

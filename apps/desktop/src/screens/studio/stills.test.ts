@@ -17,7 +17,7 @@ function setup() {
     keyOf: (choice) => choice.id,
     draw: (input) => {
       drawn.push((input.clip as unknown as Choice).id);
-      return { picture: document.createElement("canvas"), words: null, look: null, frameHeight: 1920 } as Still;
+      return { picture: document.createElement("canvas"), ticker: null, words: null, look: null, frameHeight: 1920 } as Still;
     },
     pause: (then) => void pauses.push(then),
   });

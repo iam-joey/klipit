@@ -1799,15 +1799,6 @@ input[type="range"] {
   gap: 8px;
 }
 
-.studio-glabel {
-  margin-top: 4px;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-2);
-}
-
 .studio-opts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -1981,8 +1972,10 @@ input[type="range"] {
   outline-offset: 0;
 }
 
+/* The chosen tile with the keyboard on it: its ring moves inside the picture, so that the focus ring shows round it. */
 .studio-tile[aria-pressed="true"]:focus-visible .studio-still {
-  box-shadow: 0 0 0 3px var(--surface), 0 0 0 6px rgba(98, 70, 234, 0.45);
+  outline-offset: -3px;
+  box-shadow: var(--focus);
 }
 
 .studio-tile[aria-pressed="true"] .studio-tile-name {

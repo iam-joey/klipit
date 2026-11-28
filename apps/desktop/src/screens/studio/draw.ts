@@ -20,10 +20,10 @@ export function drawPicture(ctx: CanvasRenderingContext2D, scale: number, high: 
   // The clip file's pixels are the video's as the planner saw it; the file played may be a smaller copy of it.
   const by = source ? source.width / clip.video.width : 1;
   if (source && plan.blurredTo !== null) {
-    const small = shrunk(blurred.smallWidth, blurred.smallHeight);
+    const small = scratchCanvas(blurred.smallWidth, blurred.smallHeight);
     small.getContext("2d")!.drawImage(source.image, blurred.crop.x * by, blurred.crop.y * by, blurred.crop.width * by, blurred.crop.height * by, 0, 0, blurred.smallWidth, blurred.smallHeight);
     // The export blurs the small copy (a box of radius 3) before it is made large again: one more step down and up does the same here.
-    const tiny = shrunk(Math.max(2, Math.round(blurred.smallWidth / 3)), Math.max(2, Math.round(blurred.smallHeight / 3)), 1);
+    const tiny = scratchCanvas(Math.max(2, Math.round(blurred.smallWidth / 3)), Math.max(2, Math.round(blurred.smallHeight / 3)), 1);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     tiny.getContext("2d")!.drawImage(small, 0, 0, tiny.width, tiny.height);
@@ -116,8 +116,8 @@ export function behindReady(behind: Behind | null): Promise<void> {
 }
 
 const scratch: HTMLCanvasElement[] = [];
-/** A small canvas to draw on, kept between frames (`slot` tells the two apart). */
-function shrunk(width: number, height: number, slot = 0): HTMLCanvasElement {
+/** A canvas to draw on, kept between frames (`slot` tells them apart: 0 and 1 are this file's, for the blurred copy). */
+export function scratchCanvas(width: number, height: number, slot = 0): HTMLCanvasElement {
   const canvas = (scratch[slot] ??= document.createElement("canvas"));
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;

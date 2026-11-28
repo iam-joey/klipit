@@ -31,6 +31,9 @@ async function openStudio(prepare: (bridge: ReturnType<typeof createMockBridge>)
   return { bridge, user };
 }
 
+/** Lets the moment pass in which the last step's main button does not yet apply (it stands where "Next" stood). */
+const afterStep = () => new Promise((resolve) => setTimeout(resolve, 550));
+
 /** Shows a step, by its name in the step line. */
 const toStep = (title: string) => fireEvent.click(within(screen.getByRole("list", { name: "Steps" })).getByRole("button", { name: new RegExp(`^${title}`) }));
 
@@ -182,8 +185,58 @@ describe("Style Studio", () => {
     const last = screen.getAllByRole("button", { name: "Apply to this clip" });
     expect(last).toHaveLength(1);
     expect(last[0]!.className).toContain("primary");
+    await afterStep();
     await user.click(last[0]!);
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not apply on a second click or a held Return meant for Next, when Next turns into Apply to this clip", async () => {
+    const { bridge, user } = await openStudio();
+    const apply = vi.spyOn(bridge, "applyStyle");
+    const titles = (served as unknown as StyleCatalog).sections.map((section) => section.title);
+    toStep(titles.at(-2)!);
+    // The clock is the test's own, so that a slow machine does not stretch the moments between the presses.
+    let clock = 1000;
+    const time = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    // A double click on the last "Next": the second click lands on the button that took its place.
+    await user.dblClick(screen.getByRole("button", { name: `Next: ${titles.at(-1)}` }));
+    const main = screen.getByRole("button", { name: "Apply to this clip" });
+    expect(main.className).toContain("primary");
+    // A held key keeps pressing it: none of those applies, however long it is held.
+    for (let press = 0; press < 4; press++) {
+      clock += 200;
+      fireEvent.click(main);
+    }
+    expect(apply).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Style Studio" })).toBeTruthy();
+    clock += 600;
+    await user.click(main);
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    time.mockRestore();
+  });
+
+  it("puts the keyboard in the ready-made looks while they are open, and on the first step after a pick", async () => {
+    const { user } = await openStudio();
+    const opener = screen.getByRole("button", { name: "Start from a ready-made look" });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    const looks = await screen.findByRole("dialog", { name: "Ready-made looks" });
+    expect(document.activeElement).toBe(looks);
+    // Tab stays inside: back from the first control is the last one, and on from the last is the first.
+    await user.tab();
+    const first = document.activeElement!;
+    expect(looks.contains(first)).toBe(true);
+    await user.tab({ shift: true });
+    expect(looks.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(first);
+    await user.tab();
+    expect(document.activeElement).toBe(first);
+    // Closed without a pick, the keyboard is back on the button that opened them.
+    await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(opener);
+    await user.keyboard("{Enter}");
+    await user.click(within(await screen.findByRole("dialog", { name: "Ready-made looks" })).getByRole("button", { name: /Dark, one word/ }));
+    await waitFor(() => expect(document.activeElement?.id).toBe("studio-section-frame"));
   });
 
   it("shows as picture tiles the options a still can tell apart, whatever the list holds, and as words the ones that move or sound", async () => {
@@ -242,6 +295,7 @@ describe("Style Studio", () => {
   it("asks for the handle for the handle ending", async () => {
     const { bridge, user } = await openStudio();
     await user.click(option("Ending", /Handle card/));
+    await afterStep();
     await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
     expect(await screen.findByText("The handle card needs your handle.")).toBeTruthy();
     const apply = vi.spyOn(bridge, "applyStyle");

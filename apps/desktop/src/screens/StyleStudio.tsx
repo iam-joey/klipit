@@ -4,7 +4,7 @@ import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture,
 import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { toProblem } from "../lib/problem";
-import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, pickedWith, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
+import { backgroundOf, choiceOfClip, choiceWith, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
 import { neighbour } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
@@ -24,6 +24,8 @@ type Music = Pick<StyleChoice, "musicVolume" | "musicPeak" | "musicRise">;
 const musicOf = ({ musicVolume, musicPeak, musicRise }: StyleChoice): Music => ({ musicVolume, musicPeak, musicRise });
 /** What the preview's clip is made from besides the picks of the groups. */
 const CLIP_FIELDS = ["handle", "subLine", "logo", "name", "pollQuestion", "pollA", "pollB", "commentText"] as const;
+/** How long after a step change the button that was "Next" does not apply (milliseconds): a second click or a held Return meant for "Next" lands on it. */
+const JUST_STEPPED_MS = 500;
 const FILTER_NAMES: Record<string, string> = { hindi: "Hindi", cards: "Cards", raw: "Raw" };
 
 /** The width, in pixels, the still of a ready-made look is drawn at (a tile is about half as wide on screen). */
@@ -135,6 +137,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const settle = useRef(0);
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
+  /** When the step last changed (the window's clock). */
+  const stepped = useRef(-Infinity);
   const shownRef = useRef(shown);
   shownRef.current = shown;
 
@@ -254,7 +258,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   // The stills of this clip: one frame of its picture, at a moment a caption is on screen, drawn again for each choice a tile shows. Made again for another
   // clip or another picture; what is typed (a handle, a colour) or chosen as a picture is part of what tells two stills apart.
   const stills = useMemo(() => {
-    if (!look || !catalog) return null;
+    // While the copy the window can play is being made there is no picture to take a frame of: the stills wait for it, so that none is drawn twice.
+    if (!look || !catalog || copy === "making") return null;
     const t = stillMoment(look.clip);
     return new Stills<StyleChoice>({
       video: videoUrl ? { url: videoUrl, at: Math.max(0, toSource(look.clip.kept, t) - (picture?.source_start ?? 0)) } : null,
@@ -263,7 +268,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
       keyOf: (choice) => JSON.stringify([groupIds.map((id) => choice[id]), CLIP_FIELDS.map((field) => choice[field]), choice.bgColour, choice.bgFrom, choice.bgTo, choice.bgImage && shownRef.current[choice.bgImage], choice.logo && shownRef.current[choice.logo]]),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [look, catalog, videoUrl, groupIds]);
+  }, [look, catalog, videoUrl, groupIds, copy === "making"]);
   useEffect(() => () => stills?.clear(), [stills]);
   // What the option tiles are drawn from: the choice the preview shows. A new one when a picture the person chose becomes showable, so that its tiles are drawn.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -287,7 +292,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     if (played) preview.current?.playFrom(moveStart(played.group, previewClip(look, catalog, next, OPENINGS).clip));
   });
   // An option brings what it needs of the rest with it (a card, the frame and size it is made for), so that it can be picked from the usual choice.
-  const pick = useLatestCallback((group: StyleGroup, option: string) => change({ [group.id]: option, ...pickedWith(catalog?.picks ?? [], group.id, option) }, group.play ? { group: group.id } : undefined));
+  // The same formula the option's tile is drawn from (`choiceWith`), so that a press makes what the tile showed.
+  const pick = useLatestCallback((group: StyleGroup, option: string) => catalog && picks && change(choiceWith(catalog, latest.current ?? picks, group.id, option), group.play ? { group: group.id } : undefined));
   const type = useLatestCallback((patch: Partial<StyleChoice>) => change(patch, undefined, true));
   const pickImage = useLatestCallback(async (key: TypedInput["key"]) => {
     try {
@@ -303,7 +309,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   });
   const resetTo = useLatestCallback((style: ReadyMadeStyle) => {
     if (!catalog || !full || !look) return;
-    const next = withStarts(catalog, choiceOfStyle(catalog, style, full));
+    const next = styleChoice(style);
     window.clearTimeout(settle.current);
     latest.current = next;
     setPicks(next);
@@ -314,7 +320,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     preview.current?.playFrom(0);
     // Every step is filled in now: the person goes through them from the first.
     setGallery(false);
-    goTo(0);
+    goTo(0, true);
   });
   // The typed things of each group, under it.
   const extras = useMemo(() => {
@@ -347,6 +353,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     if (index < 0 || index >= sections.length) return;
     const leaving = sections[step]?.id;
     if (leaving && index !== step) setDone((now) => new Set(now).add(leaving));
+    if (index !== step) stepped.current = performance.now();
     setStep(index);
     requestAnimationFrame(() => {
       root.current?.scrollIntoView?.({ block: "start" });
@@ -357,6 +364,12 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const moveClip = (by: number) => {
     const next = neighbour(cards.map((one) => one.id), clip, by);
     if (next && !loading) setClip(next);
+  };
+  /** The last step's main button: it stands where "Next" stood, so a press that comes right after a step change was meant for "Next" and is let go (and the wait starts again, so a held key never applies). */
+  const applyAfterSteps = () => {
+    const now = performance.now();
+    if (now - stepped.current < JUST_STEPPED_MS) stepped.current = now;
+    else void run("clip");
   };
   const closeGallery = useCallback(() => setGallery(false), []);
   const apply = (which: "clip" | "mine") => full && busy === null && void run(which);
@@ -469,7 +482,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                 Next: {next.title}
               </Button>
             ) : (
-              <Button variant="primary" busy={busy === "clip"} disabled={waiting} onClick={() => void run("clip")}>
+              <Button variant="primary" busy={busy === "clip"} disabled={waiting} onClick={applyAfterSteps}>
                 Apply to this clip
               </Button>
             )}
