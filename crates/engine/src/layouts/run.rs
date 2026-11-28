@@ -401,6 +401,11 @@ impl<'a> Replanner<'a> {
         Ok(Self { clip, settings, scan, voices, shared })
     }
 
+    /// How round the corners of a picture with rounded corners are, in the settings the plans are made with.
+    pub fn corner_radius(&self) -> u32 {
+        self.settings.layouts.shapes.card.radius
+    }
+
     /// The plan of the clip as `recipe` says (its shape, padding and frame) with `layout` as the frame it is otherwise shown in.
     pub fn plan(&self, recipe: &clips::Recipe, layout: &str) -> Result<plan::Plan> {
         self.plan_on(&mut self.blank(), recipe, layout, false)

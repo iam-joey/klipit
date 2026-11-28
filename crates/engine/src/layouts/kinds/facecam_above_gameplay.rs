@@ -219,7 +219,7 @@ mod tests {
         let settings = settings();
         let camera = Some(camera(Area::new(0.0, 472.0, 388.0, 218.0)));
         for shape in [crate::clips::Shape::Square, crate::clips::Shape::Portrait] {
-            let tuned = settings.for_look(shape, crate::clips::Pad::None, false, None);
+            let tuned = settings.for_look(crate::layouts::settings::Tuning::of(shape));
             assert_eq!(FacecamAboveGameplay.fit(&view(&tuned, camera)).unwrap_err(), Reason::OtherShape);
         }
         assert!(FacecamAboveGameplay.fit(&view(&settings, camera)).is_ok());

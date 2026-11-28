@@ -34,7 +34,7 @@ impl Layout for SpeakerFocus {
         let most = rules.most_enlarged(zones);
         // The crop is as tall as the picture shown above the captions, and as wide as the frame: the tallest crop of that shape the
         // picture has, with an even width.
-        let frame = picture_area(&view.settings.zones);
+        let frame = picture_area(zones);
         let (frame_width, shown_height) = (frame.width, frame.height);
         let height = view
             .height

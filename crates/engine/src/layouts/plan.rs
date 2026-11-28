@@ -24,7 +24,7 @@ use super::{backdrop, burned};
 use super::frames::median;
 use super::kinds::full_frame_on_blur::FullFrameOnBlur;
 use super::scan::{Face, Scan};
-use super::settings::{self, Settings};
+use super::settings::{self, Settings, Tuning};
 use super::slot::{
     self, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH, FALLBACK,
 };
@@ -142,9 +142,6 @@ pub struct Shared {
     tuned: std::sync::Mutex<Vec<(Tuning, std::sync::Arc<Settings>)>>,
 }
 
-/// What the zones of a plan are made for: the shape, the padding, whether the solo picture fills the frame, and the window it is shown in.
-type Tuning = (Shape, Pad, bool, Option<u32>);
-
 impl Shared {
     pub fn of(clip: &ClipFile, scan: &Scan, settings: &Settings, voices: &[Voice]) -> Self {
         let mut people: BTreeMap<usize, Vec<Person>> = BTreeMap::new();
@@ -163,13 +160,13 @@ impl Shared {
     }
 
     /// `settings` with the zones of a clip of `shape` whose picture has `pad` round it (see [`settings::Layouts::for_look`]), made the first time it is asked for.
-    fn tuned(&self, settings: &Settings, (shape, pad, whole, window): Tuning) -> std::sync::Arc<Settings> {
+    fn tuned(&self, settings: &Settings, tuning: Tuning) -> std::sync::Arc<Settings> {
         let mut made = self.tuned.lock().expect("planning does not panic");
-        if let Some((_, found)) = made.iter().find(|(key, _)| *key == (shape, pad, whole, window)) {
+        if let Some((_, found)) = made.iter().find(|(key, _)| *key == tuning) {
             return found.clone();
         }
-        let tuned = std::sync::Arc::new(Settings { layouts: settings.layouts.for_look(shape, pad, whole, window), ..settings.clone() });
-        made.push(((shape, pad, whole, window), tuned.clone()));
+        let tuned = std::sync::Arc::new(Settings { layouts: settings.layouts.for_look(tuning), ..settings.clone() });
+        made.push((tuning, tuned.clone()));
         tuned
     }
 }
@@ -201,7 +198,7 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let size = (f64::from(scan.width), f64::from(scan.height));
     // The zones are those of the clip's shape, with the card's padding when it has one: the layouts read nothing else of either.
     let look = Look::of(clip);
-    let tuned = shared.tuned(inputs.settings, (look.shape, look.pad, fill, look.frame.and_then(Framing::window)));
+    let tuned = shared.tuned(inputs.settings, Tuning { shape: look.shape, room: look.pad.has_room(), whole: fill, window: look.frame.and_then(Framing::window) });
     let settings = &*tuned;
     // Everything is worked out in pixels of the part that was scanned; the file gets pixels of the video.
     let to_video = f64::from(clip.video.width) / size.0;
@@ -551,10 +548,7 @@ fn stretches_of(layout: &'static dyn Layout, ground: &Ground, notes: &mut Vec<Fa
             };
             // Everyone at once in a window: all of them when one crop holds them, else whoever is most in the shot, close.
             let everyone = || -> Result<Vec<Stretch>, Reason> {
-                let all = (0..people.len()).filter_map(|person| ground.box_at(person, (start, end))).reduce(|a, b| {
-                    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-                    Area::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
-                });
+                let all = (0..people.len()).filter_map(|person| ground.box_at(person, (start, end))).reduce(Area::union);
                 let most = (0..people.len()).max_by(|a, b| people[*a].share.total_cmp(&people[*b].share)).expect("there are people");
                 all.ok_or(Reason::NoFace)
                     .and_then(|all| show(&SpeakerFocus, start, end, (Some(all), None), None))
@@ -822,10 +816,7 @@ fn follow(
         // With the picture over the whole frame the crop is made for all the places the face is in over the first moments, when one crop can hold them all: over
         // the longest of a few windows that it can, and, a face that moves too much for any, for where the face is at the start.
         let held = |window: f64| {
-            person.raw.iter().filter(|point| point.t >= from && point.t < (from + window).min(end)).map(box_of).reduce(|a, b| {
-                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-                Area::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
-            })
+            person.raw.iter().filter(|point| point.t >= from && point.t < (from + window).min(end)).map(box_of).reduce(Area::union)
         };
         let first = if whole {
             AIM_WINDOWS.iter().find_map(|&window| held(window).and_then(|reach| show(from, end, Some(reach), label.clone()).ok())).map_or_else(|| show(from, end, Some(box_of(&usual)), label.clone()), Ok)?
@@ -1069,21 +1060,16 @@ fn faces_on_frame(stretch: &Stretch, people: &[Person], layouts: &settings::Layo
     people
         .iter()
         .filter_map(|person| {
-            let seen: Vec<(f64, f64, f64, f64)> = person
+            person
                 .track
                 .iter()
                 .filter(|point| point.t >= stretch.start - 1e-6 && point.t < stretch.end)
-                .map(Point::bounds)
-                .collect();
-            let left = seen.iter().map(|b| b.0).fold(f64::MAX, f64::min);
-            let top = seen.iter().map(|b| b.1).fold(f64::MAX, f64::min);
-            let right = seen.iter().map(|b| b.0 + b.2).fold(f64::MIN, f64::max);
-            let bottom = seen.iter().map(|b| b.1 + b.3).fold(f64::MIN, f64::max);
-            (!seen.is_empty()).then(|| {
-                Area::new(left, top, right - left, bottom - top)
-                    .mapped(crop, shown)
-                                .to_rect(CANVAS_WIDTH, slot::canvas_height(&layouts.zones))
-            })
+                .map(|point| {
+                    let (x, y, width, height) = point.bounds();
+                    Area::new(x, y, width, height)
+                })
+                .reduce(Area::union)
+                .map(|seen| seen.mapped(crop, shown).to_rect(CANVAS_WIDTH, slot::canvas_height(&layouts.zones)))
         })
         .filter(|face| face.y + face.height > 0 && face.height > 1)
         .collect()
@@ -1288,6 +1274,26 @@ fn sticker_zone(faces: &[Area], zones: &settings::Zones) -> Option<Area> {
 
 /// How round the corners of each piece of a stretch are: those of a card for each picture when the clip's padding is rounded, a circle for a window, and
 /// a card layout's own window.
+/// Makes the layout settings of a plan for a picture with square corners those of the same plan with rounded ones (`Pad::is_round`): the two plans differ in
+/// nothing else, so the studio plans once for both. A card's window and a round window keep the corners they have.
+pub fn round_corners(layout_settings: &mut BTreeMap<String, BTreeMap<String, Value>>, radius: u32) {
+    for (name, entry) in layout_settings.iter_mut() {
+        if slot::find(name).is_some_and(|layout| layout.window_radius().is_some()) {
+            continue;
+        }
+        let pieces: Vec<String> = entry.get("placement").and_then(Value::as_object).map(|placed| placed.keys().cloned().collect()).unwrap_or_default();
+        if pieces.is_empty() {
+            continue;
+        }
+        let corners = entry.entry("corners".to_string()).or_insert_with(|| json!({}));
+        for piece in pieces {
+            if corners.get(&piece).is_none() {
+                corners[piece] = json!(radius);
+            }
+        }
+    }
+}
+
 fn corners_of(stretch: &Stretch, look: &Look, shapes: &settings::Shapes) -> BTreeMap<&'static str, u32> {
     // A card has a page of its own with a window of its own roundness; the style's padding and rounded corners are not for it.
     if let Some(radius) = stretch.layout.window_radius() {
@@ -1467,11 +1473,13 @@ mod tests {
     fn the_settings_tuned_for_a_shape_and_padding_are_made_once_and_are_what_for_look_makes() {
         let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
         let shared = Shared::of(&clip(), &scan, &settings, &[]);
-        let first = shared.tuned(&settings, (Shape::Square, Pad::Rounded, false, None));
-        assert!(std::sync::Arc::ptr_eq(&first, &shared.tuned(&settings, (Shape::Square, Pad::Rounded, false, None))));
-        assert!(!std::sync::Arc::ptr_eq(&first, &shared.tuned(&settings, (Shape::Square, Pad::Rounded, true, None))));
-        assert!(!std::sync::Arc::ptr_eq(&first, &shared.tuned(&settings, (Shape::Tall, Pad::Rounded, false, None))));
-        assert_eq!(*first, Settings { layouts: settings.layouts.for_look(Shape::Square, Pad::Rounded, false, None), ..settings.clone() });
+        let square = Tuning { room: true, ..Tuning::of(Shape::Square) };
+        let first = shared.tuned(&settings, square);
+        assert!(std::sync::Arc::ptr_eq(&first, &shared.tuned(&settings, square)));
+        assert!(!std::sync::Arc::ptr_eq(&first, &shared.tuned(&settings, Tuning { whole: true, ..square })));
+        assert!(!std::sync::Arc::ptr_eq(&first, &shared.tuned(&settings, Tuning { shape: Shape::Tall, ..square })));
+        assert!(!std::sync::Arc::ptr_eq(&first, &shared.tuned(&settings, Tuning { window: Some(1350), ..square })));
+        assert_eq!(*first, Settings { layouts: settings.layouts.for_look(square), ..settings.clone() });
     }
 
     #[test]
@@ -2009,6 +2017,30 @@ mod tests {
         // A frame that is not a window says nothing of one: the solo picture is where it always was.
         let solo = plan(&styled(json!({"frame": "solo"})), &wanted);
         assert_eq!(solo.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 0, "y": 0, "width": 1080, "height": 1456}));
+    }
+
+    #[test]
+    fn the_settings_of_a_plan_with_square_corners_made_round_are_those_of_the_plan_with_rounded_corners() {
+        let (settings, scan) = (settings(), together(&[300.0, 1300.0]));
+        let radius = settings.layouts.shapes.card.radius;
+        // Each frame the studio plans, edge to edge and with padding: the plain plan made round is the round plan, in everything the window draws from.
+        for style in [json!({}), json!({"frame": "solo"}), json!({"frame": "tall", "captions": {"place": "over"}}), json!({"frame": "pip"}), json!({"frame": "split"}), json!({"size": "1:1"})] {
+            for layout in [None, Some("band_on_black"), Some("post_card")] {
+                for (plain, round) in [("none", "corners"), ("padded", "rounded")] {
+                    let of = |pad: &str| {
+                        let mut wanted = style.clone();
+                        wanted["pad"] = json!(pad);
+                        let mut asked = inputs(&scan, &settings, "podcast");
+                        asked.layout = layout;
+                        plan(&styled(wanted), &asked)
+                    };
+                    let (mut made, wanted) = (of(plain), of(round));
+                    round_corners(&mut made.layout_settings, radius);
+                    assert_eq!(made.layout_settings, wanted.layout_settings, "{style} {layout:?} {plain}");
+                    assert_eq!((made.parts, made.zooms), (wanted.parts, wanted.zooms), "{style} {layout:?} {plain}");
+                }
+            }
+        }
     }
 
     #[test]

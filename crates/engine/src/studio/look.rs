@@ -179,28 +179,35 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
         Ok(planner) => {
             // Every layout at every shape and padding it is made for. Only the usual frame's plan is kept whole.
             // For each job: the key of the plan, and where it goes: `None` for the usual frame's plan (kept whole), else its key in `shaped`.
-            let mut asked: Vec<(String, Option<String>)> = Vec::new();
+            // ...and the key in `shaped` of the same plan with rounded corners.
+            let mut asked: Vec<(String, Option<String>, String)> = Vec::new();
             let mut jobs: Vec<Job> = Vec::new();
             for key in layouts_of(kind) {
                 let (layout, frame) = plan_of_key(&key);
                 // The solo frame (`speaker_focus`) fills the frame when the captions are off or over the picture: planned that way too, as `{size}|{pad}|whole`.
                 let ways: &[bool] = if layout == WHOLE_FRAME_LAYOUT { &[false, true] } else { &[false] };
+                // A window frame is for the tall frame only (`StyleChoice::conflict`).
+                let windowed = frame.is_some_and(|frame| frame.window().is_some());
                 for &whole in ways {
-                    // A window frame is for the tall frame only (`StyleChoice::conflict`).
-                    let windowed = frame.is_some_and(|frame| frame.window().is_some());
                     for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(layout, shape) && (!windowed || shape == Shape::Tall)) {
-                        for pad in Pad::ALL {
+                        // Planned once edge to edge and once with padding: rounded corners change nothing of a plan but its corners (see `round_twin`).
+                        for pad in [Pad::None, Pad::Padded] {
                             let usual = is_usual(shape, pad) && !whole;
                             let mut recipe = recipe_for(&clip, shape, pad, frame);
                             recipe.captions.off = whole;
                             recipe.captions.place = Some(clips::CaptionPlace::Below);
                             jobs.push(Job { recipe, layout: layout.to_string(), lean: !usual });
-                            asked.push((key.clone(), (!usual).then(|| format!("{}|{}{}", shape.label(), pad.name(), if whole { "|whole" } else { "" }))));
+                            let at = |pad: Pad| format!("{}|{}{}", shape.label(), pad.name(), if whole { "|whole" } else { "" });
+                            asked.push((key.clone(), (!usual).then(|| at(pad)), at(round_twin(pad))));
                         }
                     }
                 }
             }
-            for ((key, shaped_at), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
+            let radius = planner.corner_radius();
+            for ((key, shaped_at, round_at), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
+                if let Ok(plan) = &made {
+                    shaped.entry(round_at).or_default().insert(key.clone(), rounded(plan, radius));
+                }
                 match (made, shaped_at) {
                     (Ok(plan), None) => {
                         plans.insert(key, plan.into());
@@ -229,6 +236,21 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
         unplanned,
         shaped,
     }
+}
+
+/// The padding that differs from `pad` only in rounded corners: its plan is the same but for the corners.
+fn round_twin(pad: Pad) -> Pad {
+    if pad.has_room() { Pad::Rounded } else { Pad::Corners }
+}
+
+/// The plan with the corners of its pictures rounded, holding only what the window draws the frame from.
+fn rounded(plan: &crate::layouts::plan::Plan, radius: u32) -> Planned {
+    let mut made = Planned { parts: plan.parts.clone(), zooms: plan.zooms.clone(), layout_settings: plan.layout_settings.clone() };
+    for part in &mut made.parts {
+        (part.backdrop, part.burned) = (None, Vec::new());
+    }
+    crate::layouts::plan::round_corners(&mut made.layout_settings, radius);
+    made
 }
 
 /// The frame the plans are kept whole for: the tall one with no padding.

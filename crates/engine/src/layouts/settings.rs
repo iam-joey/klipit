@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::clips::{Pad, Shape};
+use crate::clips::Shape;
 use crate::paths;
 use crate::problem::{Code, Problem};
 
@@ -173,8 +173,7 @@ pub struct Layouts {
 impl Layouts {
     /// The settings for a clip of `shape` whose picture has `pad` round it: the same, with the zones of that shape (the usual ones for
     /// 9:16) and the room the card leaves. The layouts read only `zones`, so they plan for the shape without knowing it.
-    /// `window`: the solo picture is a window this tall (when it is as wide as the frame) in the middle of the frame, never taller than the frame.
-    pub fn for_look(&self, shape: Shape, pad: Pad, whole: bool, window: Option<u32>) -> Layouts {
+    pub fn for_look(&self, Tuning { shape, room, whole, window }: Tuning) -> Layouts {
         let mut made = self.clone();
         made.zones = match shape {
             Shape::Tall => self.zones.clone(),
@@ -182,12 +181,31 @@ impl Layouts {
             Shape::Portrait => self.shapes.portrait.clone(),
         };
         made.zones.canvas_height = shape.height();
-        if pad.has_room() {
+        if room {
             made.zones.inset = self.shapes.card.inset;
         }
         made.zones.whole_frame = whole;
         made.zones.window_height = window.map_or(0, |height| height.min(shape.height()));
         made
+    }
+}
+
+/// What the zones of a plan are made for (`Layouts::for_look`): two plans with the same one have the same zones.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tuning {
+    pub shape: Shape,
+    /// The picture is kept from the edges of the frame (`Pad::has_room`).
+    pub room: bool,
+    /// The solo picture fills the frame: the captions are off or over the picture.
+    pub whole: bool,
+    /// The solo picture is a window this tall when it is as wide as the frame (`Framing::window`), in the middle of the frame; never taller than the frame.
+    pub window: Option<u32>,
+}
+
+impl Tuning {
+    /// The usual zones of a shape: the picture edge to edge, room under it for the captions, no window.
+    pub fn of(shape: Shape) -> Self {
+        Self { shape, room: false, whole: false, window: None }
     }
 }
 
@@ -400,8 +418,8 @@ mod tests {
     #[test]
     fn the_zones_of_every_shape_are_as_tall_as_the_shape() {
         let settings = Settings::load(&scratch("layout-settings-heights")).unwrap();
-        for shape in [Shape::Tall, Shape::Square, Shape::Portrait] {
-            assert_eq!(settings.layouts.for_look(shape, Pad::None, false, None).zones.canvas_height, shape.height(), "{shape:?}");
+        for shape in Shape::ALL {
+            assert_eq!(settings.layouts.for_look(Tuning::of(shape)).zones.canvas_height, shape.height(), "{shape:?}");
         }
         assert_eq!(settings.layouts.zones.canvas_height, Shape::Tall.height());
     }
