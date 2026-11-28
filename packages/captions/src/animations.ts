@@ -41,13 +41,17 @@ export const ANIMATIONS: Record<Animation, Plan> = {
 export interface Placing {
   /** Where the middle of the caption zone goes, as a share of the picture's height from its top. */
   at: number;
+  /** The zone is no taller than this (pixels of the frame), when the place wants less than the one the layout planned. */
+  room?: number;
+  /** The zone keeps off the faces: above the highest of them when there is room, else under the lowest. */
+  clearOfFaces?: boolean;
 }
 
 /** `below` is the zone the layout planned and has no row. */
 export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
   over: { at: 0.8 },
   middle: { at: 0.5 },
-  top: { at: 0.2 },
+  top: { at: 0.2, room: 220, clearOfFaces: true },
 };
 
 /** The lit word of a style that does not say how: in its keyword colour (or yellow), on dark ink when boxed. */
@@ -71,7 +75,7 @@ export function animation(name: string): Plan {
 export function place(name: string | undefined): Place {
   if (name === undefined) return 'below';
   if (name !== 'below' && !Object.hasOwn(PLACES, name)) {
-    throw new Problem('bad_input', `"${name}" is not a place for the captions.`, { fix: 'Use one of: below, over, middle, top.' });
+    throw new Problem('bad_input', `"${name}" is not a place for the captions.`, { fix: `Use one of: below, ${Object.keys(PLACES).join(', ')}.` });
   }
   return name as Place;
 }

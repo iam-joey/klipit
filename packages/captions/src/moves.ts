@@ -68,6 +68,9 @@ const MOCK_BOTTOM = 1540 / 1920;
 
 const crosses = (a: Rect, b: Rect): boolean => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
+/** Whether `box` is on a face or closer to one than `gap` (the face boxes on the frame run from the hair to the chin). */
+export const touchesFace = (box: Rect, faces: Rect[], gap: number): boolean => faces.some((face) => crosses(box, { x: face.x - gap, y: face.y - gap, width: face.width + 2 * gap, height: face.height + 2 * gap }));
+
 /**
  * The bottom edge of the badge. It goes low in the frame (as the studio's mock-up has it: its bottom 80% of the way down) when that is clear of
  * the captions, the title and every face; if not, just above the captions, or between the picture and the captions, or just under the captions; if not,
@@ -83,7 +86,7 @@ export function badgeSpot(frame: Frame, text: string, around: Around): number {
       box.y >= 0 &&
       bottom <= frame.height - room &&
       ![around.captions, ...(around.title ? [around.title] : [])].some((other) => crosses(box, other)) &&
-      !around.faces.some((face) => crosses(box, { x: face.x - room, y: face.y - room, width: face.width + 2 * room, height: face.height + 2 * room }))
+      !touchesFace(box, around.faces, room)
     );
   };
   const above = around.captions.y - room;
