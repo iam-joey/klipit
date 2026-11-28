@@ -12,8 +12,9 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 102] = [
-    "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "frame:tall", "frame:square", "frame:close", "size:9:16", "size:1:1", "size:4:5",
+const READY: [&str; 112] = [
+    "frame:solo", "frame:split", "frame:pip", "frame:centered", "frame:wide", "frame:tall", "frame:square", "frame:close",
+    "frame2:speaker", "frame2:stacked", "frame2:side", "frame2:pip", "frame2:whole", "frame3:speaker", "frame3:stacked", "frame3:whole", "frame4:speaker", "frame4:grid", "frame4:whole", "size:9:16", "size:1:1", "size:4:5",
     "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:scriptaccent", "capLook:redwall", "capLook:bigword", "capLook:giantcaps", "capLook:thinside", "capLook:scatter", "capLook:floating", "capLook:stackglow", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline", "capAnim:softin", "capAnim:lightup",
     "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "capPos:beside", "capPos:banner", "headline:on", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:seriftwo", "headline:off",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
@@ -109,7 +110,7 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
     assert_eq!(
         groups,
         [
-            "frame", "size", "capLook", "capAnim", "capPos", "headline", "template", "bg", "pad",
+            "frame", "frame2", "frame3", "frame4", "size", "capLook", "capAnim", "capPos", "headline", "template", "bg", "pad",
             "look", "music", "opening", "emph", "cuts", "ending"
         ]
     );
@@ -166,10 +167,13 @@ fn the_audit_says_what_is_ready() {
 fn the_gaming_names_and_the_kinds_an_option_is_for_come_with_the_options() {
     let catalog = catalog();
     assert_eq!(catalog.option("frame", "solo").unwrap().gaming_label.as_deref(), Some("Game only"));
-    // The mock-up's rules for gaming: split and picture-in-picture are only for it, and its hidden options are not offered to it.
+    // The mock-up's rules for gaming: its own frames stay one list for it (a podcast chooses by how many people are in the shot instead), and its hidden
+    // options are not offered to it.
     let applies = |group: &str, value: &str| catalog.option(group, value).unwrap().applies.clone();
-    assert_eq!(applies("frame", "split"), ["podcast", "gaming"]);
-    assert_eq!(applies("frame", "pip"), ["podcast"]);
+    assert_eq!(applies("frame", "split"), ["gaming"]);
+    assert_eq!(applies("frame", "pip"), ["gaming"]);
+    assert_eq!(applies("frame2", "stacked"), ["podcast"]);
+    assert_eq!(applies("frame2", "whole"), ["podcast", "gaming"]);
     assert_eq!(applies("frame", "centered"), ["podcast", "gaming"]);
     assert_eq!(applies("capPos", "below"), ["podcast"]);
     assert_eq!(applies("music", "rise"), ["podcast"]);
@@ -489,27 +493,16 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
         built("frame", "centered").layout.as_deref(),
         Some("band_on_black")
     );
-    assert_eq!(
-        built("frame", "wide").layout.as_deref(),
-        Some("full_frame_on_dark")
-    );
-    let mut blurred = choice_with("frame", "wide");
+    let mut blurred = choice_with("frame", "centered");
     blurred.set("bg", "blur");
-    assert_eq!(
-        blurred.build("podcast").unwrap().layout.as_deref(),
-        Some("full_frame_on_blur")
-    );
-    blurred.set("frame", "centered");
-    assert_eq!(
-        blurred.build("podcast").unwrap().layout.as_deref(),
-        Some("full_frame_on_blur")
-    );
-    // Blur does nothing to a layout that fills the frame.
-    blurred.set("frame", "solo");
-    assert_eq!(
-        blurred.build("podcast").unwrap().layout.as_deref(),
-        Some("speaker_focus")
-    );
+    let made = blurred.build("podcast").unwrap();
+    assert_eq!(made.layout.as_deref(), Some("full_frame_on_blur"));
+    // A blurred background is said in the recipe, so that it is behind the picture whatever the frame: a window, people side by side, a shot shown whole.
+    assert_eq!(made.preset.bg, Some(crate::clips::Background::Blur));
+    blurred.set("frame", "square");
+    let made = blurred.build("podcast").unwrap();
+    assert_eq!((made.layout.as_deref(), made.preset.bg.clone()), (Some("speaker_focus"), Some(crate::clips::Background::Blur)));
+    assert_eq!(built("bg", "black").preset.bg, None);
     // Captions.
     let captions = |group: &str, value: &str| built(group, value).preset.captions;
     assert_eq!(captions("capLook", "clean").style.as_deref(), Some("plain"));
@@ -605,14 +598,22 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     assert!(logo.preset.ending.watermark && logo.watermark.as_deref().is_some_and(|path| path.ends_with("logo.png")));
     assert!(built("ending", "stop").watermark.is_none() && !built("ending", "stop").preset.ending.watermark);
 
-    // Frames with several people, shapes, backgrounds, padding and the teal look are recipe fields; the layout is the usual one where
-    // there are not enough people on screen.
-    for (value, frame) in [("split", Framing::Split), ("pip", Framing::Pip), ("trio", Framing::Trio)] {
-        let made = built("frame", value);
-        assert_eq!(made.layout.as_deref(), Some("band_on_black"), "{value}");
-        assert_eq!(made.preset.frame, Some(frame), "{value}");
+    // How the shots with two, three and four people are shown, shapes, backgrounds, padding and the teal look are recipe fields; the layout is the one-person
+    // frame's, which every shot with one person keeps.
+    use crate::clips::{Group, Several};
+    for (group, value, several) in [
+        ("frame2", "stacked", Several { two: Some(Group::Stacked), three: Some(Group::Whole), four: Some(Group::Whole) }),
+        ("frame2", "side", Several { two: Some(Group::Side), three: Some(Group::Whole), four: Some(Group::Whole) }),
+        ("frame2", "pip", Several { two: Some(Group::Pip), three: Some(Group::Whole), four: Some(Group::Whole) }),
+        ("frame2", "speaker", Several { two: Some(Group::Speaker), three: Some(Group::Whole), four: Some(Group::Whole) }),
+        ("frame3", "stacked", Several { two: Some(Group::Whole), three: Some(Group::Stacked), four: Some(Group::Whole) }),
+        ("frame4", "grid", Several { two: Some(Group::Whole), three: Some(Group::Whole), four: Some(Group::Grid) }),
+    ] {
+        let made = built(group, value);
+        assert_eq!(made.layout.as_deref(), Some("band_on_black"), "{group} {value}");
+        assert_eq!((made.preset.frame, made.preset.several), (Some(Framing::Centered), several), "{group} {value}");
     }
-    assert_eq!(built("frame", "centered").preset.frame, None);
+    assert_eq!(built("frame", "solo").preset.frame, Some(Framing::Solo));
     assert_eq!(built("size", "1:1").preset.size, Some(Shape::Square));
     assert_eq!(built("size", "4:5").preset.size, Some(Shape::Portrait));
     assert_eq!(built("size", "9:16").preset.size, None);
@@ -660,7 +661,7 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     // And the recipe the clip gets has them.
     let preset = built("pad", "r").preset;
     let recipe = recipes::recipe_of(&preset, &openings(), &Customise::default()).unwrap();
-    assert_eq!((recipe.pad, recipe.size, recipe.frame), (Some(Pad::Rounded), None, None));
+    assert_eq!((recipe.pad, recipe.size, recipe.frame), (Some(Pad::Rounded), None, Some(Framing::Centered)));
 }
 
 #[test]
@@ -800,12 +801,12 @@ fn the_options_from_the_reel_study_are_recipe_fields_and_an_effect_and_leave_eve
         let problem = refused(&choice, "podcast");
         assert!(problem.message.contains("captions under the picture") && problem.fix.as_deref().is_some_and(|fix| fix.contains("Pick Below")), "{value}: {}", problem.message);
     }
-    for frame in ["split", "pip", "trio"] {
-        let mut choice = choice_with("frame", frame);
-        choice.set("capPos", "top");
-        assert!(refused(&choice, "podcast").message.contains("keep the captions under the pictures"), "{frame}");
-        let blocked = choice_with("frame", frame).blocked("podcast");
-        assert!(blocked.iter().any(|one| (one.group.as_str(), one.option.as_str()) == ("capPos", "top")), "{frame}: the window switches it off");
+    // People cut out of a shot go with any place for the captions: full screen with captions under the face and two people stacked is one choice.
+    for (group, value) in [("frame2", "stacked"), ("frame2", "side"), ("frame2", "pip"), ("frame3", "stacked"), ("frame4", "grid")] {
+        let mut choice = choice_with(group, value);
+        choice.set("frame", "solo");
+        choice.set("capPos", "chest");
+        choice.check("podcast").unwrap_or_else(|error| panic!("{group} {value}: {error:#}"));
     }
 }
 
@@ -869,6 +870,8 @@ fn the_podcast_default_with_the_dark_look_is_podcast_punch() {
     let theirs = recipes::recipe_of(&punch, &known, &Customise::default()).unwrap();
     assert_eq!(ours.name, "studio");
     ours.name = theirs.name.clone();
+    // The studio says the frame out loud (the whole shot, in every shot), which Podcast Punch leaves to the layout.
+    assert_eq!((ours.frame.take(), std::mem::take(&mut ours.several).two), (Some(Framing::Centered), Some(crate::clips::Group::Whole)));
     assert_eq!(ours, theirs);
     // With a handle the card is Podcast Punch's too.
     choice.set("ending", "handle");
@@ -880,6 +883,7 @@ fn the_podcast_default_with_the_dark_look_is_podcast_punch() {
     };
     let mut ours = recipes::recipe_of(&with.preset, &known, &custom).unwrap();
     ours.name = theirs.name.clone();
+    (ours.frame, ours.several) = (None, Default::default());
     assert_eq!(ours, recipes::recipe_of(&punch, &known, &custom).unwrap());
     // Without the dark look the clip is the same but for the look.
     let natural = StyleChoice::default().build("podcast").unwrap();
@@ -1004,7 +1008,7 @@ fn a_template_decides_its_frame_and_carries_the_persons_own_words() {
     })
     .unwrap_err()
     .to_string()
-    .contains("needs the Centred frame"));
+    .contains("needs the Whole shot frame"));
     // Its page covers all the rest of the frame, so padding round the picture and a background behind it are refused too, not accepted and hidden.
     for card in ["xlight", "xdark", "news"] {
         for pad in ["p", "r"] {
@@ -1051,7 +1055,7 @@ fn a_template_decides_its_frame_and_carries_the_persons_own_words() {
     // A sticker goes over the full-frame picture; another frame is refused, not quietly dropped.
     for sticker in ["tiktok", "poll", "comment"] {
         assert_eq!(built(sticker, &nothing).unwrap().layout.as_deref(), Some("speaker_focus"), "{sticker}");
-        assert!(built(sticker, &|choice| { choice.set("frame", "wide"); }).unwrap_err().to_string().contains("needs the Solo frame"), "{sticker}");
+        assert!(built(sticker, &|choice| { choice.set("frame", "centered"); }).unwrap_err().to_string().contains("needs the Full screen frame"), "{sticker}");
     }
     assert_eq!(
         built("tiktok", &nothing).unwrap().preset.template,
@@ -1136,11 +1140,12 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     let usual = StyleChoice::default();
     assert!(usual.blocked("podcast").is_empty());
     let plain = |choice: &StyleChoice| Problem::of(&choice.check("podcast").unwrap_err()).message;
-    // A card has the Centred frame, the tall size and captions below; a sticker the Solo frame; a frame with several pictures has captions below.
+    // A card has the Whole shot frame in every shot, the tall size and captions below; a sticker the Full screen frame, following the speaker.
     let card = choice_with("template", "xlight");
     assert_eq!((card.frame.as_str(), card.size.as_str(), card.cap_pos.as_str()), ("centered", "9:16", "below"));
+    assert_eq!((card.frame2.as_str(), card.frame3.as_str(), card.frame4.as_str()), ("whole", "whole", "whole"));
     card.check("podcast").unwrap();
-    for (group, value, words) in [("frame", "pip", "needs the Centred frame"), ("frame", "solo", "needs the Centred frame"), ("size", "4:5", "tall 9:16"), ("capPos", "over", "under the picture")] {
+    for (group, value, words) in [("frame2", "pip", "whole shot in its window"), ("frame", "solo", "needs the Whole shot frame"), ("size", "4:5", "tall 9:16"), ("capPos", "over", "under the picture")] {
         let mut wrong = card.clone();
         wrong.set(group, value);
         assert!(plain(&wrong).contains(words), "{group} {value}: {}", plain(&wrong));
@@ -1151,7 +1156,8 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     }
     // The same card can be picked from the usual choice, and from one with another frame, size and captions place: it brings what it needs.
     let mut other = usual.clone();
-    other.set("frame", "wide");
+    other.set("frame", "tall");
+    other.set("frame2", "stacked");
     other.set("size", "1:1");
     other.set("capPos", "middle");
     assert!(other.blocked("podcast").iter().all(|entry| !(entry.group == "template" && entry.option == "xlight")));
@@ -1170,16 +1176,14 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     }
     choice_with("emph", "lineskull").check("podcast").unwrap();
     let hook = choice_with("template", "tiktok");
-    assert_eq!(hook.frame, "solo");
-    assert!(plain(&{ let mut wrong = hook.clone(); wrong.set("frame", "split"); wrong }).contains("needs the Solo frame"));
-    // A frame with several pictures puts the captions under them: over and middle are switched off for it, and it takes them back below when picked.
-    let mut split = usual.clone();
-    split.set("capPos", "over");
-    assert!(split.blocked("podcast").iter().all(|entry| entry.group != "frame"));
-    let pip = split.with_pick("frame", "pip");
-    assert_eq!(pip.cap_pos, "below");
-    assert!(pip.blocked("podcast").iter().any(|entry| entry.group == "capPos" && entry.option == "middle"));
-    assert!(plain(&{ let mut wrong = pip.clone(); wrong.set("capPos", "over"); wrong }).contains("under the pictures"));
+    assert_eq!((hook.frame.as_str(), hook.frame2.as_str(), hook.frame4.as_str()), ("solo", "speaker", "speaker"));
+    assert!(plain(&{ let mut wrong = hook.clone(); wrong.set("frame", "centered"); wrong }).contains("needs the Full screen frame"));
+    assert!(plain(&{ let mut wrong = hook.clone(); wrong.set("frame2", "stacked"); wrong }).contains("one full-screen picture"));
+    assert!(hook.blocked("podcast").iter().any(|entry| entry.group == "frame2" && entry.option == "stacked"));
+    // Without a card or a sticker every way of showing several people can be picked, wherever the captions are.
+    let mut over = usual.clone();
+    over.set("capPos", "over");
+    assert!(over.blocked("podcast").iter().all(|entry| !entry.group.starts_with("frame")));
     // The logo is in the corner the headline takes on the square and portrait frames, and the news card has its banner there.
     let mut logo = choice_with("ending", "logo");
     logo.check("podcast").unwrap();
@@ -1209,7 +1213,7 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     for group in catalog().groups() {
         for option in group.options.iter().filter(|option| option.is_ready()) {
             let picked = choice_with(&group.id, &option.id);
-            assert!(!picked.check("podcast").err().is_some_and(|error| ["9:16", "Centred", "Solo", "captions", "pictures"].iter().any(|word| Problem::of(&error).message.contains(word))), "{}:{}", group.id, option.id);
+            assert!(!picked.check("podcast").err().is_some_and(|error| ["9:16", "Whole shot", "Full screen", "captions", "pictures"].iter().any(|word| Problem::of(&error).message.contains(word))), "{}:{}", group.id, option.id);
         }
     }
 }
@@ -1325,13 +1329,13 @@ fn the_list_the_window_is_served_is_the_file_the_mock_engine_reads() {
 fn the_window_is_told_what_picking_each_option_brings_along_with_the_list() {
     let picks = served("podcast").picks;
     let set = |group: &str, option: &str| picks.iter().find(|pick| pick.group == group && pick.option == option).map(|pick| pick.set.clone());
-    let card = BTreeMap::from([("frame".to_string(), "centered".to_string()), ("size".to_string(), "9:16".to_string()), ("capPos".to_string(), "below".to_string())]);
+    let all = |pairs: &[(&str, &str)]| pairs.iter().map(|(group, option)| (group.to_string(), option.to_string())).collect::<BTreeMap<_, _>>();
+    let card = all(&[("frame", "centered"), ("frame2", "whole"), ("frame3", "whole"), ("frame4", "whole"), ("size", "9:16"), ("capPos", "below")]);
     assert_eq!(set("template", "xlight"), Some(card.clone()));
     assert_eq!(set("template", "news"), Some(card));
-    assert_eq!(set("template", "poll"), Some(BTreeMap::from([("frame".to_string(), "solo".to_string())])));
-    for frame in ["split", "pip", "trio"] {
-        assert_eq!(set("frame", frame), Some(BTreeMap::from([("capPos".to_string(), "below".to_string())])), "{frame}");
-    }
+    assert_eq!(set("template", "poll"), Some(all(&[("frame", "solo"), ("frame2", "speaker"), ("frame3", "speaker"), ("frame4", "speaker")])));
+    // How a shot with several people is shown needs nothing else.
+    assert_eq!(set("frame2", "stacked"), None);
     // Only the options that need something are listed, and what they set is what `with_pick` does to any choice.
     assert_eq!(set("template", "none"), None);
     assert_eq!(set("frame", "solo"), None);
@@ -1377,7 +1381,7 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
     comment.comment_text = Some("  Is this actually true?  ".into());
     let mut gradient = with(&[("bg", "gradient"), ("size", "1:1"), ("pad", "p"), ("capAnim", "popin"), ("opening", "flash")]);
     (gradient.bg_from, gradient.bg_to) = (Some("#2b1055".into()), Some("#7597de".into()));
-    let mut colour = with(&[("bg", "color"), ("size", "4:5"), ("pad", "r"), ("frame", "wide")]);
+    let mut colour = with(&[("bg", "color"), ("size", "4:5"), ("pad", "r"), ("frame", "centered")]);
     colour.bg_colour = Some("#1f3a5f".into());
     let mut picture = with(&[("bg", "image"), ("frame", "solo")]);
     picture.bg_image = Some(GUARD_LOGO.into());
@@ -1387,8 +1391,10 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
     leak.music = "none".into();
     vec![
         ("the usual choice", StyleChoice::default()),
-        ("a split frame with the captions below", with(&[("frame", "split")])),
-        ("a picture in picture frame, no captions", with(&[("frame", "pip"), ("capLook", "none")])),
+        ("two people stacked, the captions below", with(&[("frame2", "stacked")])),
+        ("full screen with the captions below, two people side by side, three stacked, four in a grid", with(&[("frame", "solo"), ("frame2", "side"), ("frame3", "stacked"), ("frame4", "grid")])),
+        ("full screen following the speaker, picture in picture for two, no captions", with(&[("frame", "solo"), ("frame2", "pip"), ("frame3", "speaker"), ("frame4", "speaker"), ("capLook", "none")])),
+        ("a square window on a blurred background", with(&[("frame", "square"), ("bg", "blur")])),
         ("a post card", post),
         ("the news card", with(&[("template", "news")])),
         ("a poll with its own words", poll),
@@ -1437,7 +1443,10 @@ fn what_the_engine_writes_into_a_clip_for_a_choice_is_the_file_the_previews_own_
             "recipe": clip.recipe,
             "effects": clip.effects,
             "captions_style": clip.captions.style,
-            "captions_on_picture": clip.recipe.as_ref().is_some_and(|recipe| recipe.captions_on_picture()),
+            // The two things the preview and the export must never differ in: whether the one-person picture fills the frame, and whether a blurred copy of the
+            // video fills the frame behind everything.
+            "fills_frame": clip.recipe.as_ref().is_some_and(|recipe| recipe.fills_frame()),
+            "blur_fills": crate::export::blur_fills(&clip),
         }));
     }
     let written = serde_json::to_string_pretty(&json!({ "clip": base, "cases": cases })).unwrap().replace(&real_logo.display().to_string(), GUARD_LOGO) + "\n";
@@ -1485,4 +1494,58 @@ fn a_clip_file_written_before_the_plain_headline_reads_as_the_styles_own_bar() {
     // A look is one name.
     let plain = Title::Bar { text: None, emoji: None, highlight: None, look: Some(TitleLook::PlainCaps) };
     assert_eq!(serde_json::to_value(&plain).unwrap(), serde_json::json!({"mode": "bar", "look": "plain_caps"}));
+}
+
+#[test]
+fn a_choice_saved_before_the_frames_by_shot_reads_as_the_choices_that_look_the_same() {
+    let read = |frame: &str| serde_json::from_value::<StyleChoice>(json!({"frame": frame, "capLook": "clean"})).unwrap();
+    let frames = |choice: &StyleChoice| [choice.frame.clone(), choice.frame2.clone(), choice.frame3.clone(), choice.frame4.clone()];
+    for (old, now) in [
+        ("solo", ["solo", "speaker", "speaker", "speaker"]),
+        ("split", ["centered", "stacked", "whole", "whole"]),
+        ("pip", ["centered", "pip", "whole", "whole"]),
+        ("trio", ["centered", "whole", "stacked", "whole"]),
+        ("centered", ["centered", "whole", "whole", "whole"]),
+        ("wide", ["centered", "whole", "whole", "whole"]),
+        ("tall", ["tall", "speaker", "speaker", "speaker"]),
+        ("square", ["square", "speaker", "speaker", "speaker"]),
+        ("close", ["close", "whole", "whole", "whole"]),
+    ] {
+        let choice = read(old);
+        assert_eq!(frames(&choice), now, "{old}");
+        assert_eq!(choice.cap_look, "clean");
+        choice.check("podcast").unwrap_or_else(|error| panic!("{old}: {error:#}"));
+        // Written again it is a choice of now, and reads back as itself.
+        assert_eq!(serde_json::from_value::<StyleChoice>(serde_json::to_value(&choice).unwrap()).unwrap(), choice, "{old}");
+    }
+    // A choice of now is read as written, and a field that is not one is still refused.
+    let now = json!({"frame": "solo", "frame2": "stacked", "frame3": "whole", "frame4": "grid"});
+    assert_eq!(frames(&serde_json::from_value::<StyleChoice>(now).unwrap()), ["solo", "stacked", "whole", "grid"]);
+    assert!(serde_json::from_value::<StyleChoice>(json!({"frame": "solo", "wobble": 1})).is_err());
+    // Every ready-made style for podcasts names frames of now.
+    for style in catalog().styles.iter().filter(|style| style.kind == "podcast") {
+        let choice = StyleChoice::of_style(&style.id).unwrap();
+        for group in ["frame", "frame2", "frame3", "frame4"] {
+            let option = catalog().option(group, choice.get(group).unwrap()).unwrap_or_else(|| panic!("{}: {group}", style.id));
+            assert!(option.applies.iter().any(|kind| kind == "podcast"), "{}: {group}", style.id);
+        }
+    }
+}
+
+#[test]
+fn the_frame_section_is_groups_by_how_many_people_are_in_the_shot_in_plain_words_with_no_paragraph() {
+    let section = &catalog().sections[0];
+    let shown = |group: &str| catalog().group(group).unwrap().options.iter().filter(|option| option.applies.iter().any(|kind| kind == "podcast")).map(|option| option.label.as_str()).collect::<Vec<_>>();
+    assert_eq!(section.groups.iter().map(|group| group.label.as_str()).collect::<Vec<_>>(), ["One person on screen", "Two people on screen", "Three people on screen", "Four people on screen", "Size"]);
+    assert_eq!(shown("frame"), ["Full screen", "Tall window", "Square window", "Wide close-up", "Whole shot"]);
+    assert_eq!(shown("frame2"), ["Speaker only", "Stacked", "Side by side", "Picture in picture", "Whole shot"]);
+    assert_eq!(shown("frame3"), ["Speaker only", "Three stacked", "Whole shot"]);
+    assert_eq!(shown("frame4"), ["Speaker only", "Grid of four", "Whole shot"]);
+    // No explanation under the buttons: a short tip on each option instead.
+    for group in &section.groups[..4] {
+        assert_eq!(group.hint, None, "{}", group.id);
+        for option in group.options.iter().filter(|option| option.applies.iter().any(|kind| kind == "podcast")) {
+            assert!(option.tip.as_ref().is_some_and(|tip| !tip.is_empty() && tip.len() <= 100), "{}:{}", group.id, option.id);
+        }
+    }
 }

@@ -2204,9 +2204,93 @@ mod tests {
         // From a 720p video the window needs 1.875 times, and a little more for the close-up: never more than the closest a small face is shown.
         let small = plan(&styled(json!({"frame": "tall", "captions": {"off": true}})), &inputs(&hd, &settings, "podcast"));
         assert!(small.report.fallbacks.is_empty() && small.report.most_enlarged <= 2.2, "{:?}", small.report);
-        // A frame that is not a window says nothing of one: the solo picture is where it always was.
+        // The full-screen frame is no window: its picture fills the whole frame, wherever the captions are (they are on the picture, under the face).
         let solo = plan(&styled(json!({"frame": "solo"})), &wanted);
-        assert_eq!(solo.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 0, "y": 0, "width": 1080, "height": 1456}));
+        assert_eq!(solo.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 0, "y": 0, "width": 1080, "height": 1920}));
+        let captions = &solo.layout_settings["speaker_focus"]["safe_zones"]["captions"];
+        assert!(captions["y"].as_u64().unwrap() > 1000 && captions["y"].as_u64().unwrap() + captions["height"].as_u64().unwrap() <= 1920 - 140);
+        assert!(solo.planned_for.look.whole);
+    }
+
+    /// A face of a wide shot: `height` pixels tall, its left edge at `x`.
+    fn small(x: f32, height: f32, mouth: f32) -> Face {
+        Face { x, y: 400.0, width: height * 0.76, height, score: 0.9, mouth: Some(mouth), look: None, blend: None }
+    }
+
+    #[test]
+    fn each_shot_is_shown_the_way_the_style_says_for_how_many_people_are_in_it() {
+        let settings = settings();
+        // Two people until the camera cuts at 13, then one of them alone.
+        let scan = scan(vec![13.0], |t| if t < 13.0 { vec![face(300.0, 320.0, 0.9), face(1300.0, 320.0, 0.1)] } else { vec![face(1000.0, 200.0, 0.5)] });
+        let made = |frame: &str, two: &str| plan(&styled(json!({"frame": frame, "several": {"two": two, "three": "whole", "four": "whole"}})), &inputs(&scan, &settings, "podcast"));
+        let layouts = |plan: &Plan| {
+            let mut names: Vec<String> = plan.parts.iter().map(|part| part.layout.clone()).collect();
+            names.dedup();
+            names
+        };
+        // Stacked: the two fill the frame one above the other, left on top; the shot with one person is the full-screen frame, with nothing said.
+        let stacked = made("solo", "stacked");
+        assert_eq!(layouts(&stacked), ["two_up", "speaker_focus"]);
+        let placed = &stacked.layout_settings["two_up"]["placement"];
+        assert_eq!((placed["top"]["y"].as_u64(), placed["bottom"]["y"].as_u64().unwrap() + placed["bottom"]["height"].as_u64().unwrap()), (Some(0), 1920));
+        assert!(stacked.parts[0].crop["top"].x < stacked.parts[0].crop["bottom"].x);
+        assert_eq!(stacked.layout_settings["speaker_focus"]["placement"]["picture"]["height"], json!(1920));
+        assert_eq!(stacked.report.groups, BTreeMap::from([(2, Shots { shots: 2, uncut: 0 })]));
+        assert!(stacked.report.fallbacks.is_empty());
+        // Side by side, picture in picture and the whole shot, each for the two-person shots only.
+        assert_eq!(layouts(&made("solo", "side")), ["side_by_side", "speaker_focus"]);
+        assert_eq!(layouts(&made("solo", "pip")), ["picture_in_picture", "speaker_focus"]);
+        assert_eq!(layouts(&made("solo", "whole")), ["band_on_black", "speaker_focus"]);
+        assert_eq!(layouts(&made("centered", "side")), ["side_by_side", "band_on_black"]);
+        // Speaker only: the one-person frame all through, on one of the two people at a time.
+        let speaker = made("solo", "speaker");
+        assert_eq!(layouts(&speaker), ["speaker_focus"]);
+        assert!(speaker.parts.iter().any(|part| matches!(part.speaker.as_deref(), Some("left" | "right"))), "{:?}", speaker.parts.iter().map(|part| &part.speaker).collect::<Vec<_>>());
+        // In a window the speaker is in the window, and the whole shot is a band.
+        assert_eq!(layouts(&made("tall", "speaker")), ["speaker_focus"]);
+        assert_eq!(layouts(&made("tall", "whole")), ["band_on_black", "speaker_focus"]);
+        // A clip whose style says nothing for the shots with several people is planned as it always was.
+        let before = plan(&styled(json!({"frame": "tall"})), &inputs(&scan, &settings, "podcast"));
+        assert!(before.planned_for.look.several.is_empty() && before.report.groups[&2].shots == 2);
+    }
+
+    #[test]
+    fn small_people_of_a_wide_shot_are_cut_out_enlarged_up_to_four_times_and_a_shot_that_cannot_be_cut_shows_whole_and_says_so() {
+        let settings = settings();
+        let style = |two: &str| styled(json!({"frame": "solo", "several": {"two": two, "three": "whole", "four": "grid"}}));
+        // Faces 60 pixels tall in a 1080p wide shot: too small for the old frames, cut out now.
+        let wide = scan(Vec::new(), |_| vec![small(600.0, 60.0, 0.9), small(1250.0, 60.0, 0.1)]);
+        let old = plan(&styled(json!({"frame": "split"})), &Inputs { layout: Some("band_on_black"), ..inputs(&wide, &settings, "podcast") });
+        assert_eq!(old.parts[0].layout, "band_on_black", "the old split frame kept such a shot whole");
+        for (two, layout) in [("stacked", "two_up"), ("side", "side_by_side"), ("pip", "picture_in_picture"), ("speaker", "speaker_focus")] {
+            let plan = plan(&style(two), &inputs(&wide, &settings, "podcast"));
+            assert!(plan.parts.iter().all(|part| part.layout == layout), "{two}: {:?}", plan.parts.iter().map(|part| &part.layout).collect::<Vec<_>>());
+            assert!(plan.report.fallbacks.is_empty() && plan.report.groups[&2].uncut == 0, "{two}: {:?}", plan.report.fallbacks);
+            assert!(plan.report.most_enlarged > 2.7 && plan.report.most_enlarged <= 4.05, "{two}: {}", plan.report.most_enlarged);
+            // Every face is whole inside its piece of the picture.
+            for part in &plan.parts {
+                for (piece, crop) in part.crop.iter().filter(|(piece, _)| piece.as_str() != "focus") {
+                    let inside = [600.0, 1250.0].iter().any(|x| f64::from(crop.x) <= *x && f64::from(crop.x + crop.width) >= x + 46.0 && crop.y <= 400 && crop.y + crop.height >= 460);
+                    assert!(inside, "{two} {piece}: {crop:?}");
+                }
+            }
+        }
+        // Faces 14 pixels tall would land tiny even four times as big: the shot is shown whole, and the plan says how many such shots there are.
+        let far = scan(Vec::new(), |_| vec![small(600.0, 14.0, 0.9), small(1250.0, 14.0, 0.1)]);
+        for two in ["stacked", "side", "pip", "speaker"] {
+            let plan = plan(&style(two), &inputs(&far, &settings, "podcast"));
+            assert!(plan.parts.iter().all(|part| part.layout == "band_on_black"), "{two}");
+            assert_eq!(plan.report.groups[&2], Shots { shots: 3, uncut: 3 }, "{two}");
+            assert!(plan.report.fallbacks.iter().all(|fallback| fallback.wanted == two) && !plan.report.fallbacks.is_empty());
+        }
+        // Four people: a grid, row by row from the left; and a face on the wall behind them is not a fifth person.
+        let four = scan(Vec::new(), |_| vec![small(200.0, 140.0, 0.9), small(650.0, 140.0, 0.1), small(1100.0, 140.0, 0.1), small(1550.0, 140.0, 0.1), small(900.0, 40.0, 0.0)]);
+        let grid = plan(&style("whole"), &inputs(&four, &settings, "podcast"));
+        assert!(grid.parts.iter().all(|part| part.layout == "grid_of_four"), "{:?}", grid.parts.iter().map(|part| &part.layout).collect::<Vec<_>>());
+        let crops = &grid.parts[0].crop;
+        assert!(crops["one"].x < crops["two"].x && crops["two"].x < crops["three"].x && crops["three"].x < crops["four"].x);
+        assert_eq!(grid.report.groups, BTreeMap::from([(4, Shots { shots: 3, uncut: 0 })]));
+        assert_eq!(grid.parts[0].speaker.as_deref().map(|label| label.split(", ").count()), Some(4));
     }
 
     #[test]

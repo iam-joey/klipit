@@ -2152,4 +2152,26 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_blurred_background_fills_the_frame_for_a_clip_whose_style_says_how_it_is_framed_and_cut_outs_are_sharpened() {
+        // The engine's own fallback (no style): black under the picture, as it always was. A gaming clip is this.
+        let mut clip = made();
+        assert!(!blur_fills(&clip));
+        let recipe = |value: serde_json::Value| Some(serde_json::from_value::<crate::clips::Recipe>(value).unwrap());
+        clip.recipe = recipe(serde_json::json!({"name": "x"}));
+        assert!(!blur_fills(&clip));
+        // A style that says the background is blurred, or how the clip is framed: the blur is behind everything.
+        for style in [serde_json::json!({"name": "x", "bg": {"kind": "blur"}}), serde_json::json!({"name": "x", "frame": "solo"}), serde_json::json!({"name": "x", "several": {"two": "stacked"}})] {
+            clip.recipe = recipe(style);
+            assert!(blur_fills(&clip));
+        }
+        assert!(stage::blurred((1080, 3840), (108, 192), 3, (1080, 1920), Some(1340)).contains("drawbox=x=0:y=1340"));
+        assert!(!stage::blurred((1080, 3840), (108, 192), 3, (1080, 1920), None).contains("drawbox"));
+        // A piece shown at more than 2.75 times its size is sharpened; the usual close crop (a 608 wide crop to 1080) and the gaming layout never are.
+        let crop = |width: u32| Rect { x: 0, y: 0, width, height: 400 };
+        assert!(sharpens(TWO_UP, crop(270), (0, 0, 1080, 954), Size::default()));
+        assert!(!sharpens(SPEAKER_FOCUS, crop(608), (0, 0, 1080, 1920), Size::default()));
+        assert!(!sharpens(FACECAM_ABOVE_GAMEPLAY, crop(270), (0, 0, 1080, 954), Size::default()));
+    }
 }

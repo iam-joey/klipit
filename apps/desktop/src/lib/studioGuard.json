@@ -1,7 +1,7 @@
 {
   "cases": [
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -17,6 +17,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -36,12 +39,14 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": false,
       "name": "the usual choice",
       "recipe": {
         "captions": {
           "anim": "twoatatime",
           "place": "below"
         },
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -54,13 +59,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "bar"
         }
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -75,7 +85,10 @@
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
-        "frame": "split",
+        "frame": "centered",
+        "frame2": "stacked",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -95,13 +108,14 @@
         "template": "none"
       },
       "effects": [],
-      "name": "a split frame with the captions below",
+      "fills_frame": false,
+      "name": "two people stacked, the captions below",
       "recipe": {
         "captions": {
           "anim": "twoatatime",
           "place": "below"
         },
-        "frame": "split",
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -114,13 +128,87 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "stacked"
+        },
         "title": {
           "mode": "bar"
         }
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "solo",
+        "frame2": "side",
+        "frame3": "stacked",
+        "frame4": "grid",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "fills_frame": true,
+      "name": "full screen with the captions below, two people side by side, three stacked, four in a grid",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "frame": "solo",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "several": {
+          "four": "grid",
+          "three": "stacked",
+          "two": "side"
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "blur_fills": true,
       "captions_style": "speaker_colour",
       "choice": {
         "bg": "black",
@@ -135,7 +223,10 @@
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
-        "frame": "pip",
+        "frame": "solo",
+        "frame2": "pip",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -155,14 +246,15 @@
         "template": "none"
       },
       "effects": [],
-      "name": "a picture in picture frame, no captions",
+      "fills_frame": true,
+      "name": "full screen following the speaker, picture in picture for two, no captions",
       "recipe": {
         "captions": {
           "anim": "twoatatime",
           "off": true,
           "place": "below"
         },
-        "frame": "pip",
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -175,13 +267,90 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "pip"
+        },
         "title": {
           "mode": "bar"
         }
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "blur",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "square",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "fills_frame": false,
+      "name": "a square window on a blurred background",
+      "recipe": {
+        "bg": {
+          "kind": "blur"
+        },
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "frame": "square",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -197,6 +366,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": "@samrivera",
         "headline": "on",
         "logo": null,
@@ -216,12 +388,14 @@
         "template": "xdark"
       },
       "effects": [],
+      "fills_frame": false,
       "name": "a post card",
       "recipe": {
         "captions": {
           "anim": "twoatatime",
           "place": "below"
         },
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -233,6 +407,11 @@
           "lead": 0.033,
           "seconds": 1.766,
           "start_height": 0.033
+        },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
         },
         "template": {
           "dark": true,
@@ -246,7 +425,7 @@
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -262,6 +441,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -281,12 +463,14 @@
         "template": "news"
       },
       "effects": [],
+      "fills_frame": false,
       "name": "the news card",
       "recipe": {
         "captions": {
           "anim": "twoatatime",
           "place": "below"
         },
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -299,6 +483,11 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "template": {
           "kind": "news"
         },
@@ -308,7 +497,7 @@
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -324,6 +513,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -343,12 +535,14 @@
         "template": "poll"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "a poll with its own words",
       "recipe": {
         "captions": {
           "anim": "twoatatime",
           "place": "below"
         },
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -360,6 +554,11 @@
           "lead": 0.033,
           "seconds": 1.766,
           "start_height": 0.033
+        },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "speaker"
         },
         "template": {
           "a": "Yes",
@@ -373,7 +572,7 @@
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -389,6 +588,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -408,12 +610,14 @@
         "template": "comment"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "a comment, the captions over the picture",
       "recipe": {
         "captions": {
           "anim": "twoatatime",
           "place": "over"
         },
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -426,6 +630,11 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "speaker"
+        },
         "template": {
           "kind": "comment",
           "text": "Is this actually true?"
@@ -436,7 +645,7 @@
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -452,6 +661,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -471,12 +683,14 @@
         "template": "tiktok"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "a hook box sticker",
       "recipe": {
         "captions": {
           "anim": "twoatatime",
           "place": "below"
         },
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -489,6 +703,11 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "speaker"
+        },
         "template": {
           "kind": "hook"
         },
@@ -498,7 +717,7 @@
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -514,6 +733,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -533,12 +755,14 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "the solo frame with the captions in the middle",
       "recipe": {
         "captions": {
           "anim": "twoatatime",
           "place": "middle"
         },
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -551,13 +775,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "bar"
         }
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -573,6 +802,9 @@
         "emph": "zoom",
         "ending": "handle",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": "@samrivera",
         "headline": "on",
         "logo": null,
@@ -607,6 +839,7 @@
           "strength": 0.5
         }
       ],
+      "fills_frame": false,
       "name": "a handle end card with the zoom punch",
       "recipe": {
         "captions": {
@@ -621,6 +854,7 @@
             "text": "@samrivera"
           }
         },
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -633,13 +867,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "bar"
         }
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -655,6 +894,9 @@
         "emph": "none",
         "ending": "follow",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "sub",
         "logo": null,
@@ -674,6 +916,7 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": false,
       "name": "a second line and the follow badge",
       "recipe": {
         "captions": {
@@ -683,6 +926,7 @@
         "ending": {
           "follow": {}
         },
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -695,6 +939,11 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "sub",
           "text": "From the full episode"
@@ -702,7 +951,7 @@
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -718,6 +967,9 @@
         "emph": "none",
         "ending": "logo",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "on",
         "logo": "/logos/logo.png",
@@ -737,6 +989,7 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": false,
       "name": "the logo watermark",
       "recipe": {
         "captions": {
@@ -748,6 +1001,7 @@
             "image": "/logos/logo.png"
           }
         },
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -760,13 +1014,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "bar"
         }
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "gradient",
@@ -782,6 +1041,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -809,6 +1071,7 @@
           "strength": 0.5
         }
       ],
+      "fills_frame": false,
       "name": "a gradient background, square, padded",
       "recipe": {
         "bg": {
@@ -820,6 +1083,7 @@
           "anim": "popin",
           "place": "below"
         },
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -827,6 +1091,11 @@
         },
         "name": "studio",
         "pad": "padded",
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "size": "1:1",
         "title": {
           "mode": "bar"
@@ -834,7 +1103,7 @@
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "color",
@@ -849,7 +1118,10 @@
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
-        "frame": "wide",
+        "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -869,6 +1141,7 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": false,
       "name": "a colour background, 4:5, rounded",
       "recipe": {
         "bg": {
@@ -879,6 +1152,7 @@
           "anim": "twoatatime",
           "place": "below"
         },
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -892,6 +1166,11 @@
           "start_height": 0.033
         },
         "pad": "rounded",
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "size": "4:5",
         "title": {
           "mode": "bar"
@@ -899,7 +1178,7 @@
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "image",
@@ -915,6 +1194,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -934,6 +1216,7 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "a picture of their own behind the clip",
       "recipe": {
         "bg": {
@@ -944,6 +1227,7 @@
           "anim": "twoatatime",
           "place": "below"
         },
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -956,13 +1240,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "bar"
         }
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "box",
       "choice": {
         "bg": "blur",
@@ -978,6 +1267,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "off",
         "logo": null,
@@ -1008,12 +1300,17 @@
           "strength": 0.5
         }
       ],
+      "fills_frame": false,
       "name": "a blurred background, a dark look, box captions, no headline",
       "recipe": {
+        "bg": {
+          "kind": "blur"
+        },
         "captions": {
           "anim": "twoatatime",
           "place": "below"
         },
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -1026,13 +1323,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "off"
         }
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -1048,6 +1350,9 @@
         "emph": "shake",
         "ending": "stop",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -1092,6 +1397,7 @@
           "strength": 0.5
         }
       ],
+      "fills_frame": false,
       "name": "music that rises, warm look, shake",
       "recipe": {
         "captions": {
@@ -1099,6 +1405,7 @@
           "place": "below"
         },
         "emph": "shake",
+        "frame": "centered",
         "music": {
           "family": "slowed-phonk",
           "level": -14.0,
@@ -1115,13 +1422,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "bar"
         }
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "neon_word",
       "choice": {
         "bg": "black",
@@ -1137,6 +1449,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "off",
         "logo": null,
@@ -1156,12 +1471,14 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "a glowing spoken word over the picture",
       "recipe": {
         "captions": {
           "anim": "highlight",
           "place": "over"
         },
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -1174,13 +1491,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "off"
         }
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "story",
       "choice": {
         "bg": "black",
@@ -1196,6 +1518,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "off",
         "logo": null,
@@ -1215,12 +1540,14 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "story lines near the top of the picture",
       "recipe": {
         "captions": {
           "anim": "fullline",
           "place": "top"
         },
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -1233,13 +1560,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "off"
         }
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "glow_phrase",
       "choice": {
         "bg": "black",
@@ -1255,6 +1587,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "off",
         "logo": null,
@@ -1285,12 +1620,14 @@
           "strength": 0.5
         }
       ],
+      "fills_frame": true,
       "name": "a glowing phrase, film look",
       "recipe": {
         "captions": {
           "anim": "popline",
           "place": "middle"
         },
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -1303,13 +1640,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "off"
         }
       }
     },
     {
-      "captions_on_picture": false,
+      "blur_fills": true,
       "captions_style": "bold",
       "choice": {
         "bg": "black",
@@ -1325,6 +1667,9 @@
         "emph": "pushin",
         "ending": "stop",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "on",
         "logo": null,
@@ -1362,6 +1707,7 @@
           "strength": 0.5
         }
       ],
+      "fills_frame": false,
       "name": "a slow push-in, a light leak and the film look",
       "recipe": {
         "captions": {
@@ -1369,6 +1715,7 @@
           "place": "below"
         },
         "cuts": "leak",
+        "frame": "centered",
         "name": "studio",
         "opening": {
           "kind": "vertical_open",
@@ -1376,13 +1723,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "bar"
         }
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "soft_yellow",
       "choice": {
         "bg": "black",
@@ -1398,6 +1750,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "tall",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "plainemoji",
         "logo": null,
@@ -1417,6 +1772,7 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "a tall window with rounded corners, a small yellow word at its bottom, a plain headline with an emoji",
       "recipe": {
         "captions": {
@@ -1437,6 +1793,11 @@
           "start_height": 0.033
         },
         "pad": "corners",
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "emoji": "skull",
           "look": "plain",
@@ -1445,7 +1806,7 @@
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "glow_slant",
       "choice": {
         "bg": "black",
@@ -1461,6 +1822,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "square",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "plaincaps",
         "logo": null,
@@ -1480,6 +1844,7 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "a square window, slanted glowing captions, small capitals above it",
       "recipe": {
         "captions": {
@@ -1499,6 +1864,11 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "emoji": "skull",
           "look": "plain_caps",
@@ -1507,7 +1877,7 @@
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "serif_glow",
       "choice": {
         "bg": "black",
@@ -1523,6 +1893,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "off",
         "logo": null,
@@ -1542,12 +1915,14 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "a serif glow line under the face of a full frame",
       "recipe": {
         "captions": {
           "anim": "fullline",
           "place": "chest"
         },
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -1560,13 +1935,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "off"
         }
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "stack_glow",
       "choice": {
         "bg": "black",
@@ -1582,6 +1962,9 @@
         "emph": "lineskull",
         "ending": "stop",
         "frame": "close",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "off",
         "logo": null,
@@ -1649,6 +2032,7 @@
           "strength": 0.5
         }
       ],
+      "fills_frame": true,
       "name": "a glowing stack in the free space by the faces, the big moments as glowing lines and a skull",
       "recipe": {
         "captions": {
@@ -1663,13 +2047,18 @@
           "track": null
         },
         "name": "studio",
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "off"
         }
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "big_word",
       "choice": {
         "bg": "black",
@@ -1685,6 +2074,9 @@
         "emph": "laugh",
         "ending": "stop",
         "frame": "solo",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "handle": null,
         "headline": "off",
         "logo": null,
@@ -1731,6 +2123,7 @@
           "strength": 0.5
         }
       ],
+      "fills_frame": true,
       "name": "a big light word that fades in, an emoji at the big moments",
       "recipe": {
         "captions": {
@@ -1738,6 +2131,7 @@
           "place": "middle"
         },
         "emph": "laugh",
+        "frame": "solo",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -1750,13 +2144,18 @@
           "seconds": 1.766,
           "start_height": 0.033
         },
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
         "title": {
           "mode": "off"
         }
       }
     },
     {
-      "captions_on_picture": true,
+      "blur_fills": true,
       "captions_style": "speaker_colour",
       "choice": {
         "bg": "black",
@@ -1772,6 +2171,9 @@
         "emph": "none",
         "ending": "stop",
         "frame": "tall",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "handle": null,
         "headline": "seriftwo",
         "logo": null,
@@ -1791,6 +2193,7 @@
         "template": "none"
       },
       "effects": [],
+      "fills_frame": true,
       "name": "a two-line serif title and no captions",
       "recipe": {
         "captions": {
@@ -1805,6 +2208,11 @@
           "track": null
         },
         "name": "studio",
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "speaker"
+        },
         "title": {
           "look": "serif_two",
           "mode": "bar"
