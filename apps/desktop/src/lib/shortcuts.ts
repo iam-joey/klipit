@@ -10,7 +10,7 @@ import { useEffect, useRef } from "react";
 
 export type Screen = "clips" | "studio";
 
-/** The numbers of the Style Studio's sections: the keys 1 to 6. */
+/** The numbers of the Style Studio's steps (its Manual mode): the keys 1 to 6. */
 type SectionNumber = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type ShortcutId =
@@ -23,6 +23,7 @@ export type ShortcutId =
   | "nextClip"
   | "sound"
   | `section${SectionNumber}`
+  | "mode"
   | "applyToClip"
   | "saveAsMine"
   | "close"
@@ -68,10 +69,11 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "sound", keys: [{ key: "m" }], label: "Sound on or off", screens: both, group: "Watching" },
   section(1, "Frame"),
   section(2, "Captions"),
-  section(3, "Templates"),
+  section(3, "Title"),
   section(4, "Background and colour"),
   section(5, "Music"),
-  section(6, "Moves"),
+  section(6, "Ending and logo"),
+  { id: "mode", keys: [{ key: "t" }], label: "Templates or Manual", screens: ["studio"], group: "Style Studio" },
   { id: "applyToClip", keys: [{ key: "Enter", mod: true }], label: "Apply to this clip", screens: ["studio"], group: "Style Studio" },
   { id: "saveAsMine", keys: [{ key: "s", mod: true }], label: "Save as my style", screens: ["studio"], group: "Style Studio" },
   { id: "close", keys: [{ key: "Escape" }], label: "Back to the clips", screens: ["studio"], group: "Style Studio" },

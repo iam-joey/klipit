@@ -69,7 +69,11 @@ describe("what a choice means", () => {
 
   it("reads further inputs from what an option says it does: a logo, card words, background colours and picture", () => {
     const keys = (mapping: Mapping) => inputsOf(mapping, catalog.limits).map((input) => input.key);
-    expect(keys({ watermark: true })).toEqual(["logo"]);
+    expect(keys({ watermark: "logo" })).toEqual(["logo"]);
+    expect(keys({ watermark: "handle" })).toEqual(["handle"]);
+    expect(keys({ card: "logo" })).toEqual(["logo"]);
+    // How a card comes in asks for nothing: what is on it is the ending's.
+    expect(keys({ end_card: { seconds: 2, fade_in: 0.3 } })).toEqual([]);
     expect(keys({ template: { kind: "post" } })).toEqual(["name", "handle"]);
     expect(keys({ template: { kind: "poll" } })).toEqual(["pollQuestion", "pollA", "pollB"]);
     expect(keys({ template: { kind: "comment" } })).toEqual(["commentText"]);
@@ -173,7 +177,7 @@ describe("cards and stickers", () => {
     const limits = { ...catalog.limits, sub_line: 11, handle: 12, poll: { question: "Q?", a: "Aye", b: "Nay" } };
     const asked = (mapping: Mapping) => inputsOf(mapping, limits);
     expect(asked({ title: { mode: "sub" } })[0]?.max).toBe(11);
-    expect(asked({ end_card: { seconds: 2, fade_in: 0.3 } })[0]?.max).toBe(12);
+    expect(asked({ card: "handle" })[0]?.max).toBe(12);
     expect(asked({ template: { kind: "poll" } }).map((input) => input.initial)).toEqual(["Q?", "Aye", "Nay"]);
     const poll = previewClip(look, { ...catalog, limits }, choiceWith({ template: "poll", frame: "solo" }), openings).clip.recipe?.template;
     expect(poll).toEqual({ kind: "poll", question: "Q?", a: "Aye", b: "Nay" });
@@ -245,8 +249,16 @@ describe("the clip the preview draws", () => {
     expect(previewClip(withCard, catalog, choiceWith({ emph: "none" }), openings).clip.effects?.some((effect) => effect.kind === "zoom" || effect.kind === "shake")).toBe(false);
     // Follow badge and logo: on the recipe's ending, the logo only once there is one.
     expect(previewClip(look, catalog, choiceWith({ ending: "follow" }), openings).clip.recipe?.ending).toEqual({ follow: {} });
-    expect(previewClip(look, catalog, choiceWith({ ending: "logo" }), openings).clip.recipe?.ending).toBeUndefined();
-    expect(previewClip(look, catalog, choiceWith({ ending: "logo", logo: " /me/logo.png " }), openings).clip.recipe?.ending).toEqual({ logo: { image: "/me/logo.png" } });
+    expect(previewClip(look, catalog, choiceWith({ watermark: "logo" }), openings).clip.recipe?.ending).toBeUndefined();
+    expect(previewClip(look, catalog, choiceWith({ watermark: "logo", logo: " /me/logo.png " }), openings).clip.recipe?.ending).toEqual({ logo: { image: "/me/logo.png" } });
+    // A place of its own is written; the top right corner, where it always was, is not. A handle is a line of text in place of the picture.
+    expect(previewClip(look, catalog, choiceWith({ watermark: "logo", markPos: "bl", logo: "/me/logo.png" }), openings).clip.recipe?.ending).toEqual({ logo: { image: "/me/logo.png", place: "bottom_left" } });
+    expect(previewClip(look, catalog, choiceWith({ watermark: "handle", markPos: "bc", handle: " @sam " }), openings).clip.recipe?.ending).toEqual({ logo: { text: "@sam", place: "bottom_centre" } });
+    expect(previewClip(look, catalog, choiceWith({ watermark: "none", markPos: "bc", handle: "@sam" }), openings).clip.recipe?.ending).toBeUndefined();
+    // The watermark is apart from the ending: a logo on the card the picture fades to, and the handle on the picture.
+    expect(previewClip(look, catalog, choiceWith({ ending: "logocard", cardIn: "fade", watermark: "handle", handle: "@sam", logo: "/me/logo.png" }), openings).clip.recipe?.ending).toEqual({ fade_out: 0.2, card: { seconds: 2.5, fade_in: 0.27, fade_out: 0.2, image: "/me/logo.png" }, logo: { text: "@sam" } });
+    // How the card comes in means nothing with no card.
+    expect(previewClip(look, catalog, choiceWith({ ending: "stop", cardIn: "glow", handle: "@sam" }), openings).clip.recipe?.ending).toBeUndefined();
     expect(previewClip(look, catalog, choiceWith({}), openings).clip.recipe).not.toHaveProperty("emph");
     // The ending's move starts early enough to see the badge slide up.
     expect(moveStart("ending", { kept: [{ start: 0, end: 30 }], effects: [], recipe: { name: "x", ending: { follow: {} } } })).toBe(27.5);
@@ -291,11 +303,29 @@ describe("the clip the preview draws", () => {
     // Two kept stretches: the cut is 20 s into the clip.
     const cut = { kept: [{ start: 10, end: 30 }, { start: 40, end: 60 }], parts: [{ start: 0, layout: "speaker_focus" }], effects: [] };
     for (const cuts of ["dissolve", "slide", "dip"] as const) expect(moveStart("cuts", { ...cut, recipe: { name: "x", cuts } })).toBeCloseTo(19.4);
-    for (const ending of ["handle", "glow", "fadecard"]) {
-      const made = previewClip(look, catalog, choiceWith({ ending, handle: "@samrivera" }), openings).clip;
-      expect(choiceOfClip(catalog, made, openings).ending).toBe(ending);
+    for (const ending of ["handle", "logocard"]) {
+      for (const cardIn of ["cut", "fade", "glow"]) {
+        const made = previewClip(look, catalog, choiceWith({ ending, cardIn, handle: "@samrivera", logo: "/me/logo.png" }), openings).clip;
+        const found = choiceOfClip(catalog, made, openings);
+        expect([found.ending, found.cardIn], `${ending} ${cardIn}`).toEqual([ending, cardIn]);
+      }
     }
-    const glow = previewClip(look, catalog, choiceWith({ ending: "glow", handle: "@samrivera" }), openings).clip.recipe!.ending!;
+    // A watermark and its place are read back from a clip too, and a title's place.
+    for (const [watermark, markPos] of [["logo", "tr"], ["logo", "bl"], ["handle", "bc"], ["none", "tr"]]) {
+      const found = choiceOfClip(catalog, previewClip(look, catalog, choiceWith({ watermark, markPos, handle: "@samrivera", logo: "/me/logo.png" }), openings).clip, openings);
+      expect([found.watermark, found.markPos]).toEqual([watermark, markPos]);
+    }
+    for (const titlePos of ["auto", "top", "middle", "bottom"]) expect(choiceOfClip(catalog, previewClip(look, catalog, choiceWith({ titlePos }), openings).clip, openings).titlePos).toBe(titlePos);
+    // A clip the studio styled before the ending and the watermark were apart has the old names recorded: they are read as what they are now.
+    const before = (ending: string) => {
+      const { cardIn: _cardIn, watermark: _watermark, markPos: _markPos, titlePos: _titlePos, ...written } = { ...choiceWith({}), ending };
+      return choiceOfClip(catalog, { ...look.clip, studio_choice: written as never }, openings);
+    };
+    expect([before("logo").ending, before("logo").watermark, before("logo").markPos]).toEqual(["stop", "logo", "tr"]);
+    expect([before("glow").ending, before("glow").cardIn, before("glow").watermark]).toEqual(["handle", "glow", "none"]);
+    expect([before("fadecard").ending, before("fadecard").cardIn]).toEqual(["handle", "fade"]);
+    expect([before("follow").ending, before("follow").cardIn, before("follow").titlePos]).toEqual(["follow", "cut", "auto"]);
+    const glow = previewClip(look, catalog, choiceWith({ ending: "handle", cardIn: "glow", handle: "@samrivera" }), openings).clip.recipe!.ending!;
     expect(glow).toEqual({ fade_out: 0.166, card: { seconds: 2.55, fade_in: 0.47, fade_out: 0.5, look: "mark", text: "@samrivera" } });
     for (const cuts of ["dissolve", "slide", "dip"]) expect(choiceOfClip(catalog, previewClip(look, catalog, choiceWith({ cuts }), openings).clip, openings).cuts).toBe(cuts);
     // A card is known by its kind, not its numbers: the short black card of the "dark, one word" preset (0.4 s, nothing on it) is still the handle card, as it
@@ -448,19 +478,33 @@ describe("the options taken from the study of reels", () => {
 
   it("lists them in the groups they belong in, and nothing else of the list changed order", () => {
     expect(optionsFor(group("capPos")).map((option) => option.id)).toEqual(["below", "over", "middle", "top", "low", "chest", "beside", "banner"]);
-    expect(optionsFor(group("capLook")).map((option) => option.id)).toEqual(["bold", "clean", "box", "serif", "story", "neon", "glowphrase", "glowslant", "glowone", "glowcaps", "smallcaps", "soft", "softyellow", "serifglow", "scriptaccent", "redwall", "bigword", "giantcaps", "thinside", "scatter", "floating", "stackglow", "none"]);
+    expect(optionsFor(group("capLook")).map((option) => option.id)).toEqual(["none", "bold", "clean", "box", "serif", "story", "neon", "glowphrase", "glowslant", "glowone", "glowcaps", "smallcaps", "soft", "softyellow", "serifglow", "scriptaccent", "redwall", "bigword", "giantcaps", "thinside", "scatter", "floating", "stackglow"]);
     expect(optionsFor(group("look")).map((option) => option.id)).toEqual(["natural", "dark", "bw", "warm", "film", "teal"]);
     expect(optionsFor(group("emph")).map((option) => option.id)).toEqual(["none", "zoom", "shake", "pushin", "laugh", "skull", "line", "lineskull"]);
     expect(optionsFor(group("cuts")).map((option) => option.id)).toEqual(["hard", "leak", "dissolve", "slide", "dip"]);
-    expect(optionsFor(group("ending")).map((option) => option.id)).toEqual(["stop", "handle", "glow", "fadecard", "follow", "logo"]);
-    expect(sectionsFor(catalog).find((section) => section.id === "moves")!.groups.map((one) => one.id)).toEqual(["opening", "emph", "cuts", "ending"]);
+    expect(optionsFor(group("ending")).map((option) => option.id)).toEqual(["stop", "handle", "logocard", "follow"]);
+    // The moves are kept in the list and are not a step; the steps are the six sections the list offers.
+    expect(catalog.sections.find((section) => section.id === "moves")!.groups.map((one) => one.id)).toEqual(["opening", "emph", "cuts"]);
+    expect(sectionsFor(catalog).map((section) => section.id)).toEqual(["frame", "captions", "title", "background", "music", "ending"]);
+    // "None" comes first wherever a thing can be left off.
+    for (const [id, none] of [["capLook", "none"], ["headline", "off"], ["bg", "black"], ["pad", "0"], ["look", "natural"], ["music", "none"], ["ending", "stop"], ["watermark", "none"]]) {
+      const first = optionsFor(group(id!))[0]!;
+      expect([id, first.id, id === "music" ? "None" : first.label]).toEqual([id, none, "None"]);
+    }
+    // A group that depends on another matters only then.
+    expect(studio.groupMatters(group("cardIn"), choiceWith({ ending: "stop" }))).toBe(false);
+    expect(studio.groupMatters(group("cardIn"), choiceWith({ ending: "logocard" }))).toBe(true);
+    expect(studio.groupMatters(group("markPos"), choiceWith({ watermark: "handle" }))).toBe(true);
+    expect(studio.groupMatters(group("titlePos"), choiceWith({ headline: "off" }))).toBe(false);
+    expect(studio.groupMatters(group("frame"), choiceWith({}))).toBe(true);
+    expect(studio.summaryOf(catalog, choiceWith({ capLook: "none", headline: "off", music: "none" }), ["frame", "capLook", "headline", "music"])).toBe("Whole shot · No captions · No title · No music");
   });
 });
 
 describe("the small stills", () => {
   it("draws as pictures the groups a still can tell apart, and leaves as words the ones that move or sound", () => {
     const pictured = catalog.sections.flatMap((s) => s.groups).filter(studio.showsInStill).map((g) => g.id);
-    expect(pictured).toEqual(["frame", "frame2", "frame3", "frame4", "size", "capLook", "capPos", "headline", "template", "bg", "pad", "look"]);
+    expect(pictured).toEqual(["frame", "frame2", "frame3", "frame4", "size", "capLook", "capPos", "headline", "titlePos", "bg", "pad", "look", "watermark", "markPos", "template"]);
     // A group the list adds later is decided by what its options say they do, with nothing named here.
     const added = { ...group("frame"), id: "people", options: [{ ...group("frame").options[0]!, id: "grid", maps_to: { layout: "speaker_focus", frame: "grid" } }] };
     expect(studio.showsInStill(added as never)).toBe(true);

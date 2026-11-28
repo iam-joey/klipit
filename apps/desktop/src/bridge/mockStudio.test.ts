@@ -14,7 +14,8 @@ async function defaults(b = bridge()): Promise<StyleChoice> {
 describe("the Style Studio list", () => {
   it("has the six sections, a choice in every group for each kind of video and only podcasts open", async () => {
     const catalog = await bridge().styleCatalog();
-    expect(catalog.sections.map((s) => s.title)).toEqual(["Frame", "Captions", "Templates", "Background and colour", "Music", "Moves"]);
+    expect(catalog.sections.filter((s) => s.offered).map((s) => s.title)).toEqual(["Frame", "Captions", "Title", "Background and colour", "Music", "Ending and logo"]);
+    expect(catalog.sections.filter((s) => !s.offered).map((s) => s.title)).toEqual(["Templates", "Moves"]);
     const groups = catalog.sections.flatMap((s) => s.groups);
     for (const kind of ["podcast", "gaming"] as const) {
       for (const group of groups) {

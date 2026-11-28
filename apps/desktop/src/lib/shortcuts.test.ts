@@ -36,8 +36,10 @@ describe("the table of shortcuts", () => {
     expect(shortcutsFor("studio").map((s) => s.id)).toContain("close");
   });
 
-  it("names the six sections as the studio's catalog does, in the same order", () => {
-    const sections = (catalog as { sections: { number: string; title: string }[] }).sections;
+  it("names the six steps as the studio's catalog does, in the same order", () => {
+    // The steps are the sections the list offers; the cards and the moves are not steps.
+    const sections = (catalog as { sections: { number: string; title: string; offered?: boolean }[] }).sections.filter((section) => section.offered !== false);
+    expect(sections).toHaveLength(6);
     const listed = SHORTCUTS.filter((s) => s.id.startsWith("section"));
     expect(listed.map((s) => s.label)).toEqual(sections.map((section) => `Go to ${Number(section.number)}. ${section.title}`));
     expect(listed.map((s) => s.keys[0]!.key)).toEqual(sections.map((section) => String(Number(section.number))));

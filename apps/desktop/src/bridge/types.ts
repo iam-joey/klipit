@@ -651,6 +651,8 @@ export interface StyleChoice {
   capAnim: string;
   capPos: string;
   headline: string;
+  /** Where the title sits: `auto` (where it always was), `top`, `middle` or `bottom`. */
+  titlePos: string;
   template: string;
   bg: string;
   pad: string;
@@ -660,6 +662,10 @@ export interface StyleChoice {
   emph: string;
   cuts: string;
   ending: string;
+  /** How the card of the ending comes in, the person's mark on the picture (their logo or handle) and where that is. */
+  cardIn: string;
+  watermark: string;
+  markPos: string;
   /** How loud the music sits under the voice at most (dB, -30 to -6; the clip's mood and language can make it quieter), how loud it is against the
    * voice where a rise ends (dB, -12 to 0) and how long the rise takes (seconds, 2 to 10). The peak and the length are for `music: "rise"`. */
   musicVolume: number;
@@ -707,6 +713,8 @@ export interface StyleGroup {
   hint?: string;
   /** The choice is a move that the screen can play on the preview. */
   play?: boolean;
+  /** The group matters only while another group has one of these options chosen (group id to option ids): the screen shows it only then. */
+  when?: Partial<Record<StyleGroupId, string[]>>;
   options: StyleOption[];
 }
 
@@ -720,6 +728,11 @@ export interface StyleNumber {
   default: number;
   /** The options that use it. */
   used_by: string[];
+  /** Whether the screen has a slider for it; one that is not shown keeps the value the clip has. */
+  shown: boolean;
+  /** What the two ends of its slider say: the screen shows no numbers. */
+  low?: string;
+  high?: string;
 }
 
 export interface StyleSection {
@@ -730,6 +743,8 @@ export interface StyleSection {
   sub: string;
   gaming_sub?: string;
   numbers?: StyleNumber[];
+  /** Whether the screen offers it as a step. The others (the cards, the moves) are set by the templates and kept as a clip has them. */
+  offered: boolean;
   groups: StyleGroup[];
 }
 

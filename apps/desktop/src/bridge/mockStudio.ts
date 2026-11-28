@@ -29,7 +29,10 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
     }
     if (waiting.length) throw toProblem({ code: "bad_input", message: `Not ready yet: ${waiting.join(", ")}. They are in the list so that you can see what is coming.`, fix: "Pick others for now.", subject: null, detail: null });
     if (choice.headline === "sub" && !choice.subLine?.trim()) throw toProblem({ code: "bad_input", message: "The headline with a second line needs the second line.", fix: "Type the line that goes under the headline.", subject: null, detail: null });
-    if (choice.ending === "logo" && !choice.logo?.trim()) throw toProblem({ code: "bad_input", message: "The logo watermark needs your logo.", fix: "Pick the picture of your logo (a PNG with a see-through background looks best).", subject: null, detail: null });
+    for (const [what, wanted] of [["card", choice.ending === "logocard"], ["watermark", choice.watermark === "logo"]] as const) {
+      if (wanted && !choice.logo?.trim()) throw toProblem({ code: "bad_input", message: `The logo ${what} needs your logo.`, fix: "Pick the picture of your logo (a PNG with a see-through background looks best).", subject: null, detail: null });
+    }
+    if (choice.watermark === "handle" && !choice.handle?.trim()) throw toProblem({ code: "bad_input", message: "The handle watermark needs your handle.", fix: "Type your handle, for example @yourname.", subject: null, detail: null });
     if (choice.music === "rise" && choice.musicPeak <= choice.musicVolume) throw toProblem({ code: "bad_input", message: "The music has to rise to louder than it sits under the voice.", fix: "Pick a higher peak, or a lower volume.", subject: null, detail: null });
     if (choice.ending === "handle" && !choice.handle?.trim()) throw toProblem({ code: "bad_input", message: "The handle card needs your handle.", fix: "Type your handle, for example @yourname.", subject: null, detail: null });
   };
@@ -51,8 +54,9 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
     if (card && choice.pad !== "0") return { message: "A post card or news card has a page of its own, so padding round the picture would not show.", fix: "Pick Edge to edge for the video card, or no card." };
     if (card && choice.bg !== "black") return { message: "A post card or news card has a page of its own, so a background behind the picture would not show.", fix: "Pick Black for the background, or no card." };
     if (choice.frame2 === "side" && choice.capPos !== "below" && choice.capLook !== "none") return { message: "Side by side keeps the captions under the two pictures.", fix: "Pick Below for the captions, or another frame for two people." };
-    if (choice.ending === "logo" && kind === "news") return { message: "The news card has its banner where the logo goes.", fix: "Pick another ending, or another card." };
-    if (choice.ending === "logo" && (choice.size !== "9:16" || several.some((group) => ["stacked", "side", "pip", "grid"].includes(choice[group]))) && choice.headline !== "off") return { message: "The headline sits where the logo goes on this frame.", fix: "Turn the headline off, or pick 9:16 and another frame, or another ending." };
+    const markAtTop = choice.watermark !== "none" && ["tl", "tr"].includes(choice.markPos);
+    if (markAtTop && kind === "news") return { message: "The news card has its banner where the watermark would go.", fix: "Pick a place at the bottom for the watermark, or another card." };
+    if (markAtTop && kind === undefined && (choice.size !== "9:16" || several.some((group) => ["stacked", "side", "pip", "grid"].includes(choice[group]))) && choice.headline !== "off" && ["auto", "top"].includes(choice.titlePos)) return { message: "The title sits where the watermark would go on this frame.", fix: "Pick a place at the bottom for the watermark, or turn the title off." };
     return null;
   };
   /** What picking an option sets besides the option: the engine's own list (`StyleChoice::picks`, served with the catalog). */
