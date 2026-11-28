@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use super::bound::looped_still;
+use super::cuts;
 use super::effects;
 use super::reveal;
 use super::settings::Settings;
@@ -824,6 +825,15 @@ pub fn recipe_frames(clip: &ClipFile, fps: f64) -> RecipeFrames {
     }
 }
 
+/// The cuts of the clip that its style draws a move over which needs the frames on both sides in one job (a dissolve, a slide), as the first frame after
+/// each, and how many frames either side of a cut the move needs. No cuts for a clip without such a move.
+pub fn held_cuts(clip: &ClipFile, spans: &[FrameSpan], fps: f64) -> (Vec<i64>, i64) {
+    let Some(kind) = clip.recipe.as_ref().and_then(|recipe| recipe.cuts).filter(|kind| cuts::reach(*kind, fps) > 0) else {
+        return (Vec::new(), 0);
+    };
+    (cuts::frames_of(clip, &stretches(clip, spans, fps), fps), cuts::reach(kind, fps))
+}
+
 /// The ffmpeg job for one clip, or for a window of it (see [`Window`] and [`Stage`]).
 pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let (clip, picture) = (wanted.clip, wanted.picture);
@@ -844,6 +854,9 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let all = stretches(clip, &spans, fps);
     let clip_frames = total_frames(&spans);
     let fps_text = picture.fps_text();
+    // What the picture does at its cuts, when the style says (a dissolve, a slide, a dip), and where they are.
+    let cut_move = clip.recipe.as_ref().and_then(|recipe| recipe.cuts).filter(|kind| !kind.with_captions());
+    let cut_frames = cut_move.map(|_| cuts::frames_of(clip, &all, fps)).unwrap_or_default();
     let canvas = reveal::Canvas {
         size: wanted.size,
         shape: clip.shape(),
@@ -1013,6 +1026,22 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         .filter(|_| stage != Stage::Base)
         .and_then(|(open, area)| reveal::opening(open, *area, canvas, frames, clip.recipe.as_ref().and_then(|recipe| recipe.bg.as_ref()), "raw", opened));
     let joined_into = if opens.is_some() { "raw" } else { opened };
+    // The moves at the cuts are drawn on the picture after its effects, before it is opened and the captions go over it; the dip goes over the captions too.
+    let cut_frame = cuts::Frame {
+        fps,
+        size: (wanted.size.width(), wanted.size.frame_height(clip.shape())),
+        area: slide_area(clip, wanted.size),
+        from: offset,
+        frames: frames.min(clip_frames - offset),
+    };
+    let cut_move = cut_move.filter(|_| stage != Stage::Base);
+    let cut_graph = cut_move.and_then(|kind| cuts::picture(kind, &cut_frames, cut_frame, "cut", joined_into));
+    let dip = cut_move.and_then(|kind| cuts::over_all(kind, &cut_frames, cut_frame)).map(|dip| format!(",{dip}")).unwrap_or_default();
+    let (joined_into, dip_here) = match (&cut_graph, captions.is_some()) {
+        (Some(_), _) => ("cut", ""),
+        (None, false) => (joined_into, dip.as_str()),
+        (None, true) => (joined_into, ""),
+    };
     let join = if count == 1 {
         String::new()
     } else {
@@ -1029,7 +1058,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         format!("{joined}{join}{stand_ins}")
     };
     graph.push(format!(
-        "{source}fps={},format=yuv420p{effects_chain}[{}]",
+        "{source}fps={},format=yuv420p{effects_chain}{dip_here}[{}]",
         picture.fps_text(),
         if stage == Stage::Base {
             "vout"
@@ -1037,6 +1066,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             joined_into
         }
     ));
+    graph.extend(cut_graph.into_iter().flatten());
     graph.extend(opens.into_iter().flatten());
     let mut listing = None;
     let mut ticker_file: Option<PathBuf> = None;
@@ -1063,7 +1093,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             "base"
         };
         graph.push(format!(
-            "[{under}][cap]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[{finished}]"
+            "[{under}][cap]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p{dip}[{finished}]"
         ));
         listing = Some(caption_listing(folder, list)?);
     }
@@ -1261,6 +1291,16 @@ fn finishing(
     };
     let tail = reveal::tail(fade_up, recipe.ending.fade_out, card, seconds, canvas);
     Ok((opening, tail, image))
+}
+
+/// The rectangle of the frame a slide at a cut stays inside: the picture's, when every part of the clip shows one picture in the same place; else the whole frame.
+fn slide_area(clip: &ClipFile, size: Size) -> reveal::Area {
+    let whole = (0, 0, size.width(), size.frame_height(clip.shape()));
+    let mut places = clip.parts.iter().map(|part| placement(clip, &part.layout, "picture", size).ok());
+    match places.next().flatten() {
+        Some(first) if places.all(|place| place == Some(first)) && first.0 + first.2 <= whole.2 && first.1 + first.3 <= whole.3 => first,
+        _ => whole,
+    }
 }
 
 /// The rectangle of the frame an opening uncovers: the picture, when it sits on black in the middle of the frame; else the whole frame.

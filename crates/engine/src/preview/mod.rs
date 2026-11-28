@@ -392,9 +392,11 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
     let held = plan::recipe_frames(clip, fps);
     // The opening and the fade to black are drawn on the pieces at the ends of the clip, which must hold all of each; the end card is a
     // piece of its own.
+    // A dissolve or a slide at a cut is drawn from the frames on both sides of it: the pieces that meet at such a cut are made as one.
+    let (cut_frames, cut_reach) = plan::held_cuts(clip, &spans, fps);
     let mut windows = pieces::hold_end(
         pieces::hold_start(
-            pieces::split(&spans, lengths, material.keyframes),
+            pieces::hold_cuts(pieces::split(&spans, lengths, material.keyframes), &cut_frames, cut_reach),
             held.opening,
         ),
         held.closing,

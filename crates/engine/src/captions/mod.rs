@@ -152,7 +152,8 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
             whole["recipe"]["template"] = json!(template);
         }
         // So is a light leak over the cuts, and it goes where the picture jumps (the parts above, and the close-ups); a clip with hard cuts is drawn from what it always was.
-        if let Some(cuts) = cuts {
+        // The other moves at a cut (a dissolve, a slide, a dip) are the video's.
+        if let Some(cuts) = cuts.filter(|cuts| cuts.with_captions()) {
             whole["recipe"]["cuts"] = json!(cuts);
             whole["zooms"] = json!(clip.zooms);
         }

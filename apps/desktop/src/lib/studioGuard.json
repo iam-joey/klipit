@@ -1382,6 +1382,204 @@
       }
     },
     {
+      "captions_on_picture": false,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "cuts": "dissolve",
+        "emph": "none",
+        "ending": "glow",
+        "frame": "centered",
+        "handle": "@samrivera",
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a quick dissolve at the cuts and the glow card",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "cuts": "dissolve",
+        "ending": {
+          "card": {
+            "fade_in": 0.47,
+            "fade_out": 0.5,
+            "seconds": 2.55,
+            "text": "@samrivera"
+          },
+          "fade_out": 0.166
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_on_picture": false,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "cuts": "slide",
+        "emph": "none",
+        "ending": "fadecard",
+        "frame": "centered",
+        "handle": "@samrivera",
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a quick slide at the cuts and the fade to the card",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "cuts": "slide",
+        "ending": {
+          "card": {
+            "fade_in": 0.27,
+            "fade_out": 0.2,
+            "seconds": 2.5,
+            "text": "@samrivera"
+          },
+          "fade_out": 0.2
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
+      "captions_on_picture": false,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "cuts": "dip",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "centered",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "a dip to black at the cuts",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "cuts": "dip",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
+        }
+      }
+    },
+    {
       "captions_on_picture": true,
       "captions_style": "soft_yellow",
       "choice": {

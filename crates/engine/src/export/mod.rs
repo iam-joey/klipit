@@ -17,6 +17,7 @@
 pub mod batch;
 mod bound;
 pub mod check;
+pub(crate) mod cuts;
 mod effects;
 pub(crate) mod encode;
 pub(crate) mod plan;

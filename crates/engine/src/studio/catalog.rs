@@ -54,6 +54,16 @@ pub enum Background {
 pub struct EndCard {
     pub seconds: f64,
     pub fade_in: f64,
+    /// The handle fades away again over this long at the end of the card (`EndCard::fade_out` of the recipe); it stays when not given.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_out: f64,
+    /// The picture fades to black over this long before the card (`recipe.ending.fade_out`); it cuts to the card when not given.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub picture_fade: f64,
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
 }
 
 /// How a ready option becomes an engine setting: the fields of a style preset (`recipes::Preset`) and the layout, which the studio puts
@@ -126,7 +136,7 @@ pub struct Mapping {
     /// What is done at the clip's big moments (`recipe.emph`): a zoom punch or a shake there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emph: Option<Emph>,
-    /// What the picture does at its cuts (`recipe.cuts`): a light leak.
+    /// What the picture does at its cuts (`recipe.cuts`): a light leak, a quick dissolve, a quick slide, a dip to black.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cuts: Option<Cuts>,
     /// A "Follow for more" badge over the last seconds of the picture (`recipe.ending.follow`).

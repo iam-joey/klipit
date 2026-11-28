@@ -106,6 +106,22 @@ pub fn hold_end(mut pieces: Vec<Window>, frames: i64) -> Vec<Window> {
     pieces
 }
 
+/// `pieces` with those joined that meet within `reach` frames of one of `cuts` (the first frame after a cut of the clip): a move at a cut blends the frames on
+/// both sides of it, so one piece must hold them.
+pub fn hold_cuts(pieces: Vec<Window>, cuts: &[i64], reach: i64) -> Vec<Window> {
+    if reach <= 0 || cuts.is_empty() {
+        return pieces;
+    }
+    let mut held: Vec<Window> = Vec::new();
+    for piece in pieces {
+        match held.last_mut() {
+            Some(last) if cuts.iter().any(|cut| (cut - piece.from).abs() < reach) => last.to = piece.to,
+            _ => held.push(piece),
+        }
+    }
+    held
+}
+
 /// The frames of the picture file that pieces start on, within what the clip's kept parts use, in order.
 fn lines(spans: &[FrameSpan], lengths: Lengths, keyframes: &[i64]) -> Vec<i64> {
     let (Some(low), Some(high)) = (
@@ -215,6 +231,17 @@ mod tests {
 
     fn lengths(pieces: &[Window]) -> Vec<i64> {
         pieces.iter().map(|piece| piece.to - piece.from).collect()
+    }
+
+    #[test]
+    fn pieces_that_meet_at_a_cut_with_a_move_over_it_are_made_as_one_and_the_others_stay() {
+        let pieces = vec![Window { from: 0, to: 90 }, Window { from: 90, to: 180 }, Window { from: 180, to: 270 }, Window { from: 270, to: 360 }];
+        // A cut at 90 (where two pieces meet) and one at 268 (two frames before where two meet); the dissolve needs four frames either side.
+        assert_eq!(hold_cuts(pieces.clone(), &[90, 268], 4), [Window { from: 0, to: 180 }, Window { from: 180, to: 360 }]);
+        // A cut in the middle of a piece, or four frames from its edge, is held already; and with no move nothing changes.
+        assert_eq!(hold_cuts(pieces.clone(), &[45, 176, 274], 4), pieces);
+        assert_eq!(hold_cuts(pieces.clone(), &[90], 0), pieces);
+        assert_eq!(hold_cuts(pieces.clone(), &[], 4), pieces);
     }
 
     #[test]

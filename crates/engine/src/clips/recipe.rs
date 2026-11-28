@@ -8,7 +8,7 @@
 //! * `ending`: a fade to black, an end card (a handle or a logo on black, 1 to 2.4 s), a "Follow for more" badge over the last seconds of the
 //!   picture and the person's own logo as a small watermark for the whole clip (the badge and the watermark are drawn with the captions);
 //! * `emph`: what happens at the clip's big moments (a zoom punch or a shake);
-//! * `cuts`: what the picture does at a cut (a light leak).
+//! * `cuts`: what the picture does at a cut (a light leak, a quick dissolve, a quick slide, a dip to black).
 //! * `music`: what the preset suggested for the music bed (kept as given); the clip's own `music` is the bed.
 //!
 //! A clip with no recipe is drawn exactly as it always was.
@@ -461,6 +461,14 @@ pub struct EndCard {
     /// The card cuts in at once and its content fades in over this long; 0 for a static card.
     #[serde(default = "fade_in")]
     pub fade_in: f64,
+    /// Its content fades away again over this long at the end of the card (with `fade_in`, one slow breath in and out); 0, as when not given, for content
+    /// that stays to the last frame.
+    #[serde(default, skip_serializing_if = "is_none_at_all")]
+    pub fade_out: f64,
+}
+
+fn is_none_at_all(value: &f64) -> bool {
+    *value == 0.0
 }
 
 /// What is done at the clip's big moments (its punchlines, else its strongest line): `none` is nothing.
@@ -490,6 +498,19 @@ pub enum Cuts {
     /// A warm orange flare over the cut (drawn with the captions, `packages/captions/src/leak.ts`), where the picture jumps: a stretch cut out, another speaker,
     /// a push in on the face; one at the start when the clip has no cut.
     Leak,
+    /// The picture before the cut blends into the one after it over four frames (`export/cuts.rs`). The captions stay as they are.
+    Dissolve,
+    /// The picture after the cut slides up from below over the one before it, fast and slowing (`export/cuts.rs`).
+    Slide,
+    /// One black frame at the cut (`export/cuts.rs`).
+    Dip,
+}
+
+impl Cuts {
+    /// Whether it is drawn with the captions (the others are drawn on the picture by the export, and by the studio's window).
+    pub fn with_captions(self) -> bool {
+        self == Cuts::Leak
+    }
 }
 
 /// A "Follow for more" badge that slides up near the bottom of the picture, over the picture and above the captions, for the last seconds of the clip.
@@ -653,6 +674,9 @@ impl Recipe {
         if let Some(card) = &self.ending.card {
             if !(0.1..=6.0).contains(&card.seconds) || !(0.0..=1.5).contains(&card.fade_in) {
                 return Some("the end card is not from 0.1 to 6 seconds long, or fades in for too long".into());
+            }
+            if !(0.0..=1.5).contains(&card.fade_out) || card.fade_in + card.fade_out > card.seconds {
+                return Some("the end card fades away for too long".into());
             }
             if card.text.as_ref().is_some_and(|text| text.trim().is_empty() || text.chars().count() > 80) {
                 return Some("the text of the end card is empty or longer than 80 characters".into());

@@ -196,6 +196,8 @@ pub struct Tail {
 pub struct Card {
     pub frames: i64,
     pub fade_in: f64,
+    /// Its content fades away again over this long at the end of the card; 0 for content that stays.
+    pub fade_out: f64,
     /// What fades in on the black: nothing for a hard cut to black.
     pub content: Option<Content>,
 }
@@ -219,6 +221,7 @@ pub fn tail(
     let card = card.map(|(card, content)| Card {
         frames: canvas.frames(card.seconds).max(1),
         fade_in: card.fade_in,
+        fade_out: card.fade_out,
         content,
     });
     let chain = fades(fade_up, fade_out, 0.0, seconds, seconds);
@@ -319,7 +322,12 @@ pub fn card(
                 Content::Text(_) => format!("format=gbrap,premultiply=inplace=1,scale={width}:{height}:flags=lanczos,unpremultiply=inplace=1,"),
                 Content::Logo(_) => format!("scale=w='min(iw,{})':h='min(ih,{})':force_original_aspect_ratio=decrease:flags=lanczos,", f64::from(width) * 0.7, f64::from(height) * 0.4),
             };
-            let fade = if card.fade_in > 0.0 { format!(",fade=t=in:st=0:d={:.4}:alpha=1", card.fade_in) } else { String::new() };
+            let mut fade = if card.fade_in > 0.0 { format!(",fade=t=in:st=0:d={:.4}:alpha=1", card.fade_in) } else { String::new() };
+            if card.fade_out > 0.0 {
+                // It is gone on the card's last frame.
+                let gone = (card.frames - 1) as f64 / canvas.fps;
+                fade.push_str(&format!(",fade=t=out:st={:.4}:d={:.4}:alpha=1", (gone - card.fade_out).max(0.0), card.fade_out));
+            }
             graph.push(format!(
                 "[{number}:v]fps={},format=rgba,{fit}scale=out_color_matrix={matrix}:out_range=tv:flags=bicubic,format=yuva420p{fade}[{output}p]",
                 canvas.fps_text
@@ -416,6 +424,7 @@ mod tests {
             image: None,
             colour: None,
             fade_in: 0.333,
+            fade_out: 0.0,
         };
         let made = tail(Some(0.5), Some(0.3), Some((&card, Some(Content::Text("/x/endcard.png".into())))), 10.0, canvas()).unwrap();
         assert_eq!(made.chain, "fade=t=in:st=0:d=0.5000:color=black,fade=t=out:st=9.7000:d=0.3000:color=black");
@@ -431,8 +440,15 @@ mod tests {
         assert!(!on_as_it_is.contains("premultiply"), "{on_as_it_is}");
         let enlarged = finish(&made, Canvas { drawn_at: 1080, ..big }, "comp", "vout", Some(3), "bt709").join(";");
         assert!(enlarged.contains("premultiply=inplace=1,scale=2160:3840:flags=lanczos"), "{enlarged}");
+        assert!(!graph.contains("alpha=1,fade=t=out"), "{graph}");
+        // A card whose handle breathes in and out again: it fades away over the last half second and is gone on the last frame (2.55 s is 77 frames at 30).
+        let breath = EndCard { seconds: 2.55, fade_in: 0.47, fade_out: 0.5, ..card.clone() };
+        let breathing = tail(None, Some(0.166), Some((&breath, Some(Content::Text("/x/endcard.png".into())))), 10.0, canvas()).unwrap();
+        let graph = finish(&breathing, canvas(), "comp", "vout", Some(3), "bt709").join(";");
+        assert!(graph.contains("fade=t=in:st=0:d=0.4700:alpha=1,fade=t=out:st=2.0333:d=0.5000:alpha=1"), "{graph}");
+        assert!(graph.starts_with("[comp]fade=t=out:st=9.8340:d=0.1660:color=black"), "{graph}");
         // A hard cut to black has no picture on it, and a static card no fade.
-        let plain = EndCard { seconds: 0.5, text: None, image: None, colour: None, fade_in: 0.0 };
+        let plain = EndCard { seconds: 0.5, text: None, image: None, colour: None, fade_in: 0.0, fade_out: 0.0 };
         let black = tail(None, None, Some((&plain, None)), 10.0, canvas()).unwrap();
         let graph = finish(&black, canvas(), "comp", "vout", None, "bt709").join(";");
         assert_eq!(graph, "color=c=black:s=1080x1920:r=30,format=yuv420p,setsar=1,trim=end_frame=15[voutc];[comp][voutc]concat=n=2:v=1:a=0[vout]");

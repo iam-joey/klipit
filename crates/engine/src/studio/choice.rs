@@ -644,10 +644,11 @@ impl StyleChoice {
             look: first(|mapping| mapping.look.as_ref()),
             opening: first(|mapping| mapping.opening.as_ref()).map(OpeningChoice::Named),
             ending: PresetEnding {
-                fade_out: None,
+                fade_out: end_card.map(|card| card.picture_fade).filter(|seconds| *seconds > 0.0),
                 card: end_card.map(|card| Card {
                     seconds: card.seconds,
                     fade_in: card.fade_in,
+                    fade_out: card.fade_out,
                     text: None,
                     image: None,
                     colour: None,
