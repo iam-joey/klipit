@@ -7,7 +7,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, Mapping, Status};
-use crate::clips::{is_colour, one_line_within, Background as Behind, Emph, Framing, Pad, Shape, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+use crate::clips::{is_colour, one_line_within, Background as Behind, Emph, Framing, Pad, Several, Shape, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 use crate::layouts::slot;
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
@@ -23,10 +23,16 @@ fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
 
 /// How a clip looks. A field left out is the podcast default, so that a choice written before a group existed still reads.
 /// The names are the list's own group ids (`capLook`), which is how the window and the saved file name them.
+///
+/// `frame` is how a shot with one person is shown; `frame2`, `frame3` and `frame4` how the shots with two, three and four people are. A choice saved before
+/// those existed has one frame for everything: it is read as the choices that look the same (see `StyleChoice::from_before_groups`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+#[serde(remote = "Self", default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct StyleChoice {
     pub frame: String,
+    pub frame2: String,
+    pub frame3: String,
+    pub frame4: String,
     pub size: String,
     pub cap_look: String,
     pub cap_anim: String,
@@ -66,6 +72,22 @@ pub struct StyleChoice {
     pub poll_b: Option<String>,
     /// The comment a "reply to a comment" sticker answers. Needed by that sticker only.
     pub comment_text: Option<String>,
+}
+
+impl Serialize for StyleChoice {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for StyleChoice {
+    /// As written, except that a choice from before the frame was chosen by how many people are in the shot is read as the one that looks the same now.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let before = value.is_object() && value.get("frame2").is_none();
+        let choice = Self::deserialize(value).map_err(serde::de::Error::custom)?;
+        Ok(if before { choice.from_before_groups() } else { choice })
+    }
 }
 
 impl Default for StyleChoice {
@@ -127,7 +149,7 @@ macro_rules! named_fields {
 
 named_fields! {
     groups {
-        "frame" => frame, "size" => size, "capLook" => cap_look, "capAnim" => cap_anim, "capPos" => cap_pos, "headline" => headline, "template" => template,
+        "frame" => frame, "frame2" => frame2, "frame3" => frame3, "frame4" => frame4, "size" => size, "capLook" => cap_look, "capAnim" => cap_anim, "capPos" => cap_pos, "headline" => headline, "template" => template,
         "bg" => bg, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "cuts" => cuts, "ending" => ending,
     }
     numbers { "volume" => music_volume, "peak" => music_peak, "rise" => music_rise }
@@ -154,12 +176,15 @@ pub struct Blocked {
     pub fix: String,
 }
 
-/// The ids of the frames that cards and stickers go with (`catalog.json`).
+/// The ids of the frames that cards and stickers go with (`catalog.json`): the whole shot, and full screen.
 const CENTRED: &str = "centered";
 const SOLO: &str = "solo";
-/// The frames that show several pictures, and the captions' place that goes with them.
-const SEVERAL: [&str; 3] = ["split", "pip", "trio"];
 const BELOW: &str = "below";
+/// The groups for the shots with two, three and four people, and their options that the old single frames are read as.
+const GROUPS: [&str; 3] = ["frame2", "frame3", "frame4"];
+const SPEAKER: &str = "speaker";
+const WHOLE: &str = "whole";
+const STACKED: &str = "stacked";
 /// The size the frames that show the speaker in a window (`Framing::window`) are made for, and the cards.
 const TALL_SIZE: &str = "9:16";
 
@@ -198,6 +223,23 @@ impl StyleChoice {
             choice.set_number(&number.id, number.default);
         }
         choice
+    }
+
+    /// A choice from before the frame was chosen by how many people are in the shot, as the choices that look the same: Split, Picture in picture and Trio
+    /// were the whole shot with two (or three) people cut out where they were on screen together; Wide clip was the whole shot; Solo and the tall and square
+    /// windows followed whoever talked; Centred and the wide close-up showed a shot with several people whole.
+    fn from_before_groups(mut self) -> Self {
+        let (frame, two, three) = match self.frame.as_str() {
+            "split" => (CENTRED, STACKED, WHOLE),
+            "pip" => (CENTRED, "pip", WHOLE),
+            "trio" => (CENTRED, WHOLE, STACKED),
+            "wide" => (CENTRED, WHOLE, WHOLE),
+            SOLO | "tall" | "square" => (self.frame.as_str(), SPEAKER, SPEAKER),
+            other => (other, WHOLE, WHOLE),
+        };
+        let four = if two == SPEAKER { SPEAKER } else { WHOLE };
+        (self.frame, self.frame2, self.frame3, self.frame4) = (frame.to_string(), two.into(), three.into(), four.into());
+        self
     }
 
     /// A ready-made style: the kind's defaults with the style's choices over them.
@@ -363,10 +405,21 @@ impl StyleChoice {
         }
         // A card shows the whole picture in its window and a sticker goes over the full-frame picture: each decides the frame, and another frame would be quietly dropped.
         if card && self.frame != CENTRED {
-            return conflict("frame", "A post card or news card needs the Centred frame.", "Pick Centred for the frame, or no card.");
+            return conflict("frame", "A post card or news card needs the Whole shot frame.", "Pick Whole shot for the frame, or no card.");
         }
         if sticker && self.frame != SOLO {
-            return conflict("frame", "A hook box, poll or comment needs the Solo frame.", "Pick Solo for the frame, or no sticker.");
+            return conflict("frame", "A hook box, poll or comment needs the Full screen frame.", "Pick Full screen for the frame, or no sticker.");
+        }
+        // A card shows the whole picture in its window and a sticker goes over the full-frame picture, in every shot: people cut out into pieces would be dropped.
+        if card || sticker {
+            let wanted = if card { WHOLE } else { SPEAKER };
+            if let Some(group) = GROUPS.into_iter().find(|group| self.get(group).is_some_and(|value| value != wanted)) {
+                return if card {
+                    conflict(group, "A post card or news card shows the whole shot in its window.", "Pick Whole shot for the shots with several people, or no card.")
+                } else {
+                    conflict(group, "A hook box, poll or comment goes over one full-screen picture.", "Pick Speaker only for the shots with several people, or no sticker.")
+                };
+            }
         }
         // The captions of a card are on its page under the picture, and a frame with several pictures has them under the pictures: "over" and "middle" would be dropped.
         if self.cap_pos != BELOW && card {
@@ -388,15 +441,12 @@ impl StyleChoice {
                 return conflict("emph", "A post card or news card keeps its captions on its page, so the glowing line would not show.", "Pick another emphasis, or no card.");
             }
         }
-        if self.cap_pos != BELOW && SEVERAL.contains(&self.frame.as_str()) {
-            return conflict("capPos", "Split, Picture in picture and Trio keep the captions under the pictures.", "Pick Below for the captions, or another frame.");
-        }
         // The logo is small in the top right corner. The news card has its banner there, and on the square and portrait frames and the frames with several pictures the headline sits there.
         if mappings.iter().any(|mapping| mapping.watermark) {
             if templates.iter().any(|template| matches!(template, Template::News)) {
                 return conflict("ending", "The news card has its banner where the logo goes.", "Pick another ending, or another card.");
             }
-            if (self.size != TALL_SIZE || SEVERAL.contains(&self.frame.as_str())) && self.headline != "off" {
+            if self.size != TALL_SIZE && self.headline != "off" {
                 return conflict("ending", "The headline sits where the logo goes on this frame.", "Turn the headline off, or pick 9:16 and another frame, or another ending.");
             }
         }
@@ -404,16 +454,25 @@ impl StyleChoice {
     }
 
     /// The choice with `option` picked for `group`, and what that option needs of the rest set with it, so that it can be picked from the usual
-    /// choice: a card goes with the Centred frame, the tall size and captions below, a sticker with the Solo frame, and a frame with several
-    /// pictures with captions below, and a window with the tall size.
+    /// choice: a card goes with the Centred frame, the tall size and captions below, a sticker with the Solo frame, and a window with the tall size.
     pub fn with_pick(&self, group: &str, option: &str) -> Self {
         let mut next = self.clone();
         next.set(group, option);
         let template = (group == "template").then(|| catalog().group(group)).flatten().and_then(|found| found.option(option)).and_then(|found| found.maps_to.as_ref()).and_then(|mapping| mapping.template.as_ref());
+        let all = |next: &mut Self, value: &str| {
+            for group in GROUPS {
+                next.set(group, value);
+            }
+        };
         match template {
-            Some(template) if template.is_card() => (next.frame, next.size, next.cap_pos) = (CENTRED.into(), TALL_SIZE.into(), BELOW.into()),
-            Some(_) => next.frame = SOLO.into(),
-            None if group == "frame" && SEVERAL.contains(&option) => next.cap_pos = BELOW.into(),
+            Some(template) if template.is_card() => {
+                (next.frame, next.size, next.cap_pos) = (CENTRED.into(), TALL_SIZE.into(), BELOW.into());
+                all(&mut next, WHOLE);
+            }
+            Some(_) => {
+                next.frame = SOLO.into();
+                all(&mut next, SPEAKER);
+            }
             None if group == "frame" && is_window(option) => next.size = TALL_SIZE.into(),
             None => {}
         }
@@ -530,7 +589,9 @@ impl StyleChoice {
             return Ok(None);
         };
         Ok(match background {
-            Background::Black | Background::Blur => None,
+            Background::Black => None,
+            // A blurred copy of the video behind everything, whatever the frame.
+            Background::Blur => Some(Behind::Blur),
             Background::Colour => Some(Behind::Colour {
                 colour: colour(&self.bg_colour, "its colour")?,
             }),
@@ -638,6 +699,11 @@ impl StyleChoice {
                     other => other,
                 }),
             frame: mappings.iter().find_map(|mapping| mapping.frame),
+            several: Several {
+                two: mappings.iter().find_map(|mapping| mapping.two),
+                three: mappings.iter().find_map(|mapping| mapping.three),
+                four: mappings.iter().find_map(|mapping| mapping.four),
+            },
             size: mappings.iter().find_map(|mapping| mapping.size),
             bg: self.behind(&mappings)?,
             pad: mappings.iter().find_map(|mapping| mapping.pad),

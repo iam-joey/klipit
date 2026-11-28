@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 use crate::captions;
 use crate::clips::{
-    self, Background, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Cuts, Effect, EffectKind, EffectSource, Emph, EndCard, Ending, FollowBadge, Framing, Opening, Pad, Position, Recipe, Rise,
+    self, Background, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Cuts, Effect, EffectKind, EffectSource, Emph, EndCard, Ending, FollowBadge, Framing, Opening, Pad, Position, Recipe, Rise, Several,
     Shape, Side, Template, Title, Watermark,
 };
 use crate::intake::Manifest;
@@ -191,6 +191,9 @@ pub struct Preset {
     /// enough people on screen for the frame.
     #[serde(default)]
     pub frame: Option<Framing>,
+    /// How the shots with several people in them are shown (`recipe.several`).
+    #[serde(default)]
+    pub several: Several,
     /// How tall the video is (`recipe.size`), what is behind the picture (`recipe.bg`) and the padding round it (`recipe.pad`).
     #[serde(default)]
     pub size: Option<Shape>,
@@ -442,6 +445,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
             logo,
         },
         frame: preset.frame,
+        several: preset.several,
         size: preset.size,
         bg: preset.bg.clone(),
         pad: preset.pad,

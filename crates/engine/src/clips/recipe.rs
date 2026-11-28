@@ -160,6 +160,77 @@ impl Framing {
     }
 }
 
+/// How a shot with several people in it is shown (the list's own ids): one choice for the shots with two people, one for three and one for four. A shot with
+/// one person is always shown in the clip's one-person frame (`Framing`), and so is whoever `Speaker` follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    /// Only whoever is talking, in the one-person frame; the picture moves when the other talks.
+    Speaker,
+    /// Each person in a band of their own, one above the other (two or three people).
+    Stacked,
+    /// Two tall crops side by side in a band across the middle, with room above for the title and under for the captions.
+    Side,
+    /// The talker fills the frame, the other person sits in a round window in a corner (two people).
+    Pip,
+    /// Four people, two by two.
+    Grid,
+    /// The whole wide picture as a band, as the camera has it.
+    Whole,
+}
+
+impl Group {
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::Speaker => "speaker",
+            Group::Stacked => "stacked",
+            Group::Side => "side",
+            Group::Pip => "pip",
+            Group::Grid => "grid",
+            Group::Whole => "whole",
+        }
+    }
+
+    /// Whether the people are cut out of the shot (and so can be too small for it): everything but the whole shot.
+    pub fn cuts_out(self) -> bool {
+        self != Group::Whole
+    }
+}
+
+/// The choice for each number of people in a shot. Nothing chosen (a clip from before the choice existed, a gaming clip): the shot is shown as it always was.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Several {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub two: Option<Group>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub three: Option<Group>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub four: Option<Group>,
+}
+
+impl Several {
+    /// The choice for a shot with `people` in it (five or more are shown as four are, but for the grid, which is for four).
+    pub fn of(self, people: usize) -> Option<Group> {
+        match people {
+            0 | 1 => None,
+            2 => self.two,
+            3 => self.three,
+            4 => self.four,
+            _ => self.four.map(|group| if group == Group::Grid { Group::Whole } else { group }),
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    /// The same for serde, which hands a reference.
+    pub fn is_empty_ref(&self) -> bool {
+        self.is_empty()
+    }
+}
+
 /// The shape of the finished video: its width is always the size's (720, 1080, 2160); this is how tall it is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Shape {
@@ -542,6 +613,9 @@ pub struct Recipe {
     /// How the people sit in the frame; the layout the clip was planned with when not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Framing>,
+    /// How the shots with two, three and four people in them are shown; as they always were when not given.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub several: Several,
     /// How tall the video is (`9:16` when not given).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Shape>,
@@ -704,6 +778,12 @@ impl Recipe {
     /// The solo picture then fills the whole frame, as there is nothing to keep room for.
     pub fn captions_on_picture(&self) -> bool {
         self.captions.off || self.captions.place.is_some_and(|place| place != CaptionPlace::Below)
+    }
+
+    /// Whether the one-person picture fills the whole frame: the full-screen frame always does (its captions are on the picture, under the face), and a
+    /// window's captions are over it when they are not under the picture.
+    pub fn fills_frame(&self) -> bool {
+        self.frame == Some(Framing::Solo) || self.captions_on_picture()
     }
 }
 

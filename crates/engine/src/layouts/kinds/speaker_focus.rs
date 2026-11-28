@@ -248,6 +248,7 @@ mod tests {
             focus,
             partner: None,
             third: None,
+            fourth: None,
             camera: None,
             allow_zoom: true,
             settings,

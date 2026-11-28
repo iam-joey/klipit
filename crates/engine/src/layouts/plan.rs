@@ -16,6 +16,8 @@ use serde_json::{json, Value};
 use super::active::{self, Said, Who};
 use super::kinds::band_on_black::BandOnBlack;
 use super::kinds::full_frame_on_dark::FullFrameOnDark;
+use super::kinds::grid_of_four::GridOfFour;
+use super::kinds::side_by_side::SideBySide;
 use super::kinds::picture_in_picture::PictureInPicture;
 use super::kinds::speaker_focus::SpeakerFocus;
 use super::kinds::three_up::ThreeUp;
@@ -29,7 +31,7 @@ use super::slot::{
     self, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH, FALLBACK,
 };
 use super::tracks::{self, Person, Point};
-use crate::clips::{Background, ClipFile, Framing, Pad, Part, Rect, Recipe, Shape, Zoom};
+use crate::clips::{Background, ClipFile, Framing, Group, Pad, Part, Rect, Recipe, Several, Shape, Zoom};
 use crate::speech::speakers::Voice;
 use crate::problem::{Code, Problem};
 
@@ -68,6 +70,16 @@ pub struct Report {
     pub parts: usize,
     /// The most any crop is blown up by.
     pub most_enlarged: f64,
+    /// The shots with several people in them, by how many (2, 3, and 4 for four or more): how many there are, and how many of them could not be shown
+    /// the way the clip's style asks (the people too small to cut out) and show the whole shot.
+    pub groups: BTreeMap<usize, Shots>,
+}
+
+/// The shots of a clip with one number of people in them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct Shots {
+    pub shots: usize,
+    pub uncut: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -120,6 +132,8 @@ struct Stretch {
     view: Shown,
     fit: Fit,
     speaker: Option<String>,
+    /// Made at the limits of a cut-out (`Layouts::cutout`).
+    cut: bool,
 }
 
 /// What the layout was shown, kept so that it can be asked again.
@@ -128,7 +142,15 @@ struct Shown {
     focus: Option<Area>,
     partner: Option<Area>,
     third: Option<Area>,
+    fourth: Option<Area>,
     camera: Option<Camera>,
+}
+
+impl Shown {
+    /// Nobody in particular: the picture as it is.
+    fn nobody(camera: Option<Camera>) -> Self {
+        Self { focus: None, partner: None, third: None, fourth: None, camera }
+    }
 }
 
 /// What a plan reads that does not depend on the style it is made for: who said each word, the people of each camera shot, and the colour grids
@@ -198,8 +220,11 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let size = (f64::from(scan.width), f64::from(scan.height));
     // The zones are those of the clip's shape, with the card's padding when it has one: the layouts read nothing else of either.
     let look = Look::of(clip);
-    let tuned = shared.tuned(inputs.settings, Tuning { shape: look.shape, room: look.pad.has_room(), whole: fill, window: look.frame.and_then(Framing::window) });
+    let tuning = Tuning { shape: look.shape, room: look.pad.has_room(), whole: fill, window: look.frame.and_then(Framing::window), cutout: false };
+    let tuned = shared.tuned(inputs.settings, tuning);
     let settings = &*tuned;
+    // The same with the limits of people cut out of a shot with several in it.
+    let cut = shared.tuned(inputs.settings, Tuning { cutout: true, ..tuning });
     // Everything is worked out in pixels of the part that was scanned; the file gets pixels of the video.
     let to_video = f64::from(clip.video.width) / size.0;
     let camera = inputs
@@ -212,12 +237,28 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
         let people = people.get(&atom.shot).map_or(&[][..], Vec::as_slice);
         let wanted = preferred(clip, inputs, atom.start, camera.is_some());
         let ground = Ground { atom: &atom, people, said, size, camera, settings };
-        // A frame with several people is used only where that many are on screen together; anywhere else the usual frame is.
-        let several = look.frame.and_then(|frame| several(frame, &ground, &mut report.fallbacks));
-        let made = match (several, slot::find(&wanted)) {
-            (Some(made), _) => Ok(made),
-            (None, Some(layout)) => stretches_of(layout, &ground, &mut report.fallbacks),
-            (None, None) => Err(format!("there is no layout called \"{wanted}\"")),
+        // A shot with several people in it is shown the way the style says for that many; a shot with one person, and any shot of a clip with no such
+        // choice, in the clip's usual frame.
+        let here = present(&ground);
+        let chosen = look.several.of(here.len()).zip(slot::find(&wanted));
+        if here.len() >= 2 {
+            report.groups.entry(here.len().min(4)).or_default().shots += 1;
+        }
+        let made = if let Some((group, layout)) = chosen {
+            let noted = report.fallbacks.len();
+            let made = grouped(group, &here, &ground, &Ground { settings: &cut, ..ground }, layout, &mut report.fallbacks);
+            if report.fallbacks.len() > noted {
+                report.groups.entry(here.len().min(4)).or_default().uncut += 1;
+            }
+            made
+        } else {
+            // A frame with several people (of a clip from before the choice by shot) is used only where that many are on screen together; anywhere else the usual frame is.
+            let several = look.frame.and_then(|frame| several(frame, &ground, &mut report.fallbacks));
+            match (several, slot::find(&wanted)) {
+                (Some(made), _) => Ok(made),
+                (None, Some(layout)) => stretches_of(layout, &ground, &mut report.fallbacks),
+                (None, None) => Err(format!("there is no layout called \"{wanted}\"")),
+            }
         };
         match made {
             Ok(made) => stretches.extend(made),
@@ -231,7 +272,7 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
             }
         }
     }
-    settle(&mut stretches, size, settings, &mut report);
+    settle(&mut stretches, size, (settings, &cut), &mut report);
     let zones = zones_of(&stretches, settings);
     let (parts, zooms) = (
         parts_of(clip, &stretches, people, (scan, &shared.tones), to_video, &settings.layouts, lean),
@@ -311,6 +352,9 @@ pub struct Look {
     /// The captions are off, or over the picture (see `Recipe::captions_on_picture`): the solo picture fills the frame. Written on a clip only when it is so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// How the shots with two, three and four people in them are shown. Written on a clip only when its style says.
+    #[serde(default, skip_serializing_if = "Several::is_empty_ref")]
+    pub several: Several,
 }
 
 impl Look {
@@ -323,7 +367,8 @@ impl Look {
             shape: recipe.shape(),
             pad: recipe.padding(),
             frame: recipe.frame,
-            whole: recipe.captions_on_picture(),
+            whole: recipe.fills_frame(),
+            several: recipe.several,
         })
     }
 }
@@ -448,6 +493,7 @@ impl Ground<'_> {
             focus: shown.focus,
             partner: shown.partner,
             third: shown.third,
+            fourth: shown.fourth,
             camera: shown.camera,
             allow_zoom,
             settings: &settings.layouts,
@@ -464,6 +510,7 @@ impl Ground<'_> {
             view: shown,
             fit,
             speaker,
+            cut: settings.layouts.cutout,
         })
     }
 
@@ -483,13 +530,7 @@ fn stretches_of(layout: &'static dyn Layout, ground: &Ground, notes: &mut Vec<Fa
                 (focus, partner): (Option<Area>, Option<Area>),
                 speaker: Option<String>|
      -> Result<Stretch, Reason> {
-        let shown = Shown {
-            focus,
-            partner,
-            third: None,
-            camera,
-        };
-        ground.stretch(layout, (start, end), shown, speaker, true)
+        ground.stretch(layout, (start, end), Shown { focus, partner, ..Shown::nobody(camera) }, speaker, true)
     };
     // A layout that shows the whole picture still frames who is talking when the shot holds a group.
     // In a wide window: whoever is most in the shot, who is the one shown close when the shot is not shown whole.
@@ -713,7 +754,7 @@ fn picture_in_picture(ground: &Ground, here: &[usize]) -> Result<Vec<Stretch>, R
             &people[talker],
             (start, end),
             label,
-            &|from, to, face, label| ground.stretch(&PictureInPicture, (from, to), Shown { focus: face, partner: Some(window), third: None, camera }, label, false),
+            &|from, to, face, label| ground.stretch(&PictureInPicture, (from, to), Shown { focus: face, partner: Some(window), ..Shown::nobody(camera) }, label, false),
             settings.layouts.speaker_focus.face_fit,
             false,
         )?);
@@ -732,7 +773,112 @@ fn stacked(frame: Framing, ground: &Ground, here: &[usize]) -> Result<Vec<Stretc
     let faces: Vec<Area> = ids.iter().map(|&person| ground.box_at(person, span).ok_or(Reason::NoFace)).collect::<Result<_, _>>()?;
     let label = Some(ids.iter().map(|&person| position_name(person, people.len())).collect::<Vec<_>>().join(", "));
     let (layout, third): (&'static dyn Layout, Option<Area>) = if frame == Framing::Trio { (&ThreeUp, Some(faces[2])) } else { (&TwoUp, None) };
-    Ok(vec![ground.stretch(layout, span, Shown { focus: Some(faces[0]), partner: Some(faces[1]), third, camera }, label, false)?])
+    Ok(vec![ground.stretch(layout, span, Shown { focus: Some(faces[0]), partner: Some(faces[1]), third, fourth: None, camera }, label, false)?])
+}
+
+/// The people on screen together for the whole of a shot, most in the shot first: those whose faces are there for most of it and are of a size with the
+/// biggest (a face in a picture on the wall, or someone far behind, is not one of the people of the shot), each once.
+fn present(ground: &Ground) -> Vec<usize> {
+    let (people, span) = (ground.people, (ground.atom.start, ground.atom.end));
+    let mut here: Vec<(usize, Area)> = (0..people.len())
+        .filter(|&person| presence(&people[person], span, ground.settings.scan.face_fps) >= THERE)
+        .filter_map(|person| Some((person, ground.box_at(person, span)?)))
+        .collect();
+    here.sort_by(|a, b| people[b.0].share.total_cmp(&people[a.0].share));
+    let tallest = here.iter().map(|(_, face)| face.height).fold(0.0, f64::max);
+    let mut kept: Vec<(usize, Area)> = Vec::new();
+    for (person, face) in here {
+        if face.height >= tallest * OF_A_SIZE && kept.iter().all(|(_, other)| !other.overlaps(&face)) {
+            kept.push((person, face));
+        }
+    }
+    kept.into_iter().map(|(person, _)| person).collect()
+}
+
+/// A person is one of the people of a shot when their face was found in this share of the looks in it: less than for the old frames (`TOGETHER`), since the
+/// small faces of a wide shot are not found at every look.
+const THERE: f64 = 0.4;
+/// A face this share of the tallest in the shot, or more, is one of its people.
+const OF_A_SIZE: f64 = 0.5;
+
+/// A shot with several people (`here`) shown the way the style says for that many. `cut` is the ground with the limits of a cut-out. When the people cannot
+/// be cut out (too small even enlarged as far as a cut-out goes), the shot is shown whole and the reason is noted: never without a word.
+fn grouped(group: Group, here: &[usize], ground: &Ground, cut: &Ground, layout: &'static dyn Layout, notes: &mut Vec<Fallback>) -> Result<Vec<Stretch>, String> {
+    let made = match (group, here.len()) {
+        (Group::Speaker, _) => Some(speaker_only(cut, here, layout)),
+        (Group::Stacked, 2 | 3) | (Group::Side, 2) | (Group::Grid, 4) => Some(cells(group, cut, here)),
+        (Group::Pip, 2) => Some(picture_in_picture(cut, here)),
+        // The whole shot, and a choice that is not for this many people.
+        _ => None,
+    };
+    match made {
+        Some(Ok(made)) => return Ok(made),
+        Some(Err(reason)) => notes.push(Fallback { at: ground.atom.start, wanted: group.name().to_string(), reason: reason.to_string() }),
+        None => {}
+    }
+    whole_shot(ground, layout).map(|stretch| vec![stretch]).map_err(|reason| reason.to_string())
+}
+
+/// The whole shot as the camera has it: in the clip's own frame when that shows the whole picture (or is a wide window, which holds it), else as a band.
+fn whole_shot(ground: &Ground, layout: &'static dyn Layout) -> Result<Stretch, Reason> {
+    let span = (ground.atom.start, ground.atom.end);
+    let wide: &'static dyn Layout = if !layout.follows_person() {
+        layout
+    } else if ground.settings.layouts.zones.wide_window() {
+        &SpeakerFocus
+    } else {
+        &BandOnBlack
+    };
+    ground.stretch(wide, span, Shown::nobody(ground.camera), None, true)
+}
+
+/// Only whoever is talking, in the clip's one-person frame, beat by beat: the picture moves when another of the people talks. With crosstalk, or nobody to
+/// be told, it stays on whoever talked last (the person most in the shot, at its start).
+fn speaker_only(ground: &Ground, here: &[usize], layout: &'static dyn Layout) -> Result<Vec<Stretch>, Reason> {
+    let Ground { atom, people, said, size, camera, settings } = *ground;
+    let mut talker = here[0];
+    let mut made = Vec::new();
+    for beat in active::beats(people, said, (atom.start, atom.end), &settings.speaker) {
+        if let Who::One(person) | Who::Pair(person, _) = beat.who {
+            if here.contains(&person) {
+                talker = person;
+            }
+        }
+        made.extend(follow(
+            &people[talker],
+            (beat.start, beat.end),
+            Some(position_name(talker, people.len())),
+            &|from, to, face, label| {
+                // A frame that follows people crops tall; one that shows the picture in a band crops the band's shape round the talker.
+                let focus = if layout.follows_person() { face } else { face.map(|face| band_crop(&face, size, settings)) };
+                let shown: &'static dyn Layout = if layout.follows_person() { &SpeakerFocus } else { layout };
+                ground.stretch(shown, (from, to), Shown { focus, ..Shown::nobody(camera) }, label, true)
+            },
+            settings.layouts.speaker_focus.face_fit,
+            settings.layouts.zones.holds_whole_face(),
+        )?);
+    }
+    Ok(made)
+}
+
+/// Each person in a cell of their own for the whole shot, left to right in the picture as top to bottom (stacked), left and right (side by side), or row by
+/// row (the grid).
+fn cells(group: Group, ground: &Ground, here: &[usize]) -> Result<Vec<Stretch>, Reason> {
+    let (atom, people) = (ground.atom, ground.people);
+    let span = (atom.start, atom.end);
+    let left = |person: &usize| people[*person].usual(span.0, span.1).map_or(0.0, |point| point.x);
+    let mut ids: Vec<usize> = here.to_vec();
+    ids.sort_by(|a, b| left(a).total_cmp(&left(b)));
+    let faces: Vec<Area> = ids.iter().map(|&person| ground.box_at(person, span).ok_or(Reason::NoFace)).collect::<Result<_, _>>()?;
+    let label = Some(ids.iter().map(|&person| position_name(person, people.len())).collect::<Vec<_>>().join(", "));
+    let layout: &'static dyn Layout = match (group, faces.len()) {
+        (Group::Side, _) => &SideBySide,
+        (Group::Grid, _) => &GridOfFour,
+        (_, 3) => &ThreeUp,
+        _ => &TwoUp,
+    };
+    let shown = Shown { focus: faces.first().copied(), partner: faces.get(1).copied(), third: faces.get(2).copied(), fourth: faces.get(3).copied(), camera: ground.camera };
+    Ok(vec![ground.stretch(layout, span, shown, label, false)?])
 }
 
 /// From this many people a shot is a group, for a layout that shows the whole picture.
@@ -893,12 +1039,7 @@ pub fn position_name(index: usize, count: usize) -> String {
 
 /// The whole picture on blur, for an atom that nothing else could show.
 fn whole(atom: &Atom, size: (f64, f64), settings: &Settings) -> Stretch {
-    let view = Shown {
-        focus: None,
-        partner: None,
-        third: None,
-        camera: None,
-    };
+    let view = Shown::nobody(None);
     Stretch {
         start: atom.start,
         end: atom.end,
@@ -907,6 +1048,7 @@ fn whole(atom: &Atom, size: (f64, f64), settings: &Settings) -> Stretch {
         fit: blur_fit(size, settings),
         view,
         speaker: None,
+        cut: false,
     }
 }
 
@@ -918,6 +1060,7 @@ fn blur_fit(size: (f64, f64), settings: &Settings) -> Fit {
             focus: None,
             partner: None,
             third: None,
+            fourth: None,
             camera: None,
             allow_zoom: false,
             settings: &settings.layouts,
@@ -930,8 +1073,9 @@ fn blur_fit(size: (f64, f64), settings: &Settings) -> Fit {
 /// title sit over a face when there is no room (speaker focus) keeps its stretch; one that cannot place the
 /// captions at all falls back. The room a layout leaves is the room its worst stretch leaves, so each
 /// stretch that has some leaves some for all of them.
-fn settle(stretches: &mut [Stretch], size: (f64, f64), settings: &Settings, report: &mut Report) {
+fn settle(stretches: &mut [Stretch], size: (f64, f64), (usual, cut): (&Settings, &Settings), report: &mut Report) {
     for stretch in stretches.iter_mut() {
+        let settings = if stretch.cut { cut } else { usual };
         if stretch.layout.title_clear(&stretch.fit, &settings.layouts) {
             continue;
         }
@@ -941,6 +1085,7 @@ fn settle(stretches: &mut [Stretch], size: (f64, f64), settings: &Settings, repo
             focus: stretch.view.focus,
             partner: stretch.view.partner,
             third: stretch.view.third,
+            fourth: stretch.view.fourth,
             camera: stretch.view.camera,
             allow_zoom: false,
             settings: &settings.layouts,

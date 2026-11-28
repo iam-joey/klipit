@@ -57,6 +57,7 @@ mod tests {
             focus: Some(faces[0]),
             partner: Some(faces[1]),
             third: Some(faces[2]),
+            fourth: None,
             camera: None,
             allow_zoom: false,
             settings: &settings,

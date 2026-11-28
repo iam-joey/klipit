@@ -40,6 +40,7 @@ mod tests {
             focus: None,
             partner: None,
             third: None,
+            fourth: None,
             camera: None,
             allow_zoom: false,
             settings: &settings,

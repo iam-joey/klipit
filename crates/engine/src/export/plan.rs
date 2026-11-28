@@ -39,6 +39,8 @@ const FULL_FRAME_ON_DARK: &str = "full_frame_on_dark";
 const TWO_UP: &str = "two_up";
 const THREE_UP: &str = "three_up";
 const PICTURE_IN_PICTURE: &str = "picture_in_picture";
+const SIDE_BY_SIDE: &str = "side_by_side";
+const GRID_OF_FOUR: &str = "grid_of_four";
 const POST_CARD: &str = "post_card";
 const NEWS_CARD: &str = "news_card";
 
@@ -455,10 +457,13 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
                     height: closer.height as u32,
                 };
             }
+            let placed = placement(clip, layout, "picture", size)?;
+            // A person cut out of a wide shot is enlarged a lot: sharpened lightly, after the scale and before the black round it.
+            let place = place_filter(placed, resize, size, frame_height);
+            let place = if sharpens(layout, crop, placed, size) { place.replacen(&format!("flags={resize}"), &format!("flags={resize},{}", stage::SHARPEN), 1) } else { place };
             graph.push(format!(
-                "[t{n}]{},{},setsar=1[s{n}]",
+                "[t{n}]{},{place},setsar=1[s{n}]",
                 crop_filter(pixels(crop, scale, picture)),
-                place_filter(placement(clip, layout, "picture", size)?, resize, size, frame_height)
             ));
         }
         FACECAM_ABOVE_GAMEPLAY => {
@@ -518,7 +523,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
             let shrink = blur.shrink.max(1);
             graph.push(format!(
                 "[a{n}]{}[bg{n}]",
-                stage::blurred((WIDTH, shape_height * 2), (WIDTH / shrink, shape_height / shrink), blur.radius, (size.width(), frame_height), y + h)
+                stage::blurred((WIDTH, shape_height * 2), (WIDTH / shrink, shape_height / shrink), blur.radius, (size.width(), frame_height), (!blur_fills(clip)).then_some(y + h))
             ));
             graph.push(format!(
                 "[b{n}]{},scale={w}:{h}:flags={resize}[fg{n}]",
@@ -531,6 +536,18 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     Ok(graph)
 }
 
+/// Whether a piece of `layout` cut from `crop` (pixels of the video) and shown at `at` is enlarged enough to be sharpened (`stage::SHARPEN_FROM`): the people
+/// cut out of a wide shot. Never the gaming layout, whose pictures stay as they are.
+fn sharpens(layout: &str, crop: Rect, at: (u32, u32, u32, u32), size: Size) -> bool {
+    layout != FACECAM_ABOVE_GAMEPLAY && f64::from(at.2) / size.scale() / f64::from(crop.width.max(1)) > stage::SHARPEN_FROM
+}
+
+/// Whether a blurred copy of the picture fills the whole frame behind everything: when the clip's style says how it is framed or that its background is
+/// blurred. A clip with no such style (the engine's own fallback, a gaming clip) keeps the plain black under the picture that it always had.
+pub fn blur_fills(clip: &ClipFile) -> bool {
+    clip.recipe.as_ref().is_some_and(|recipe| recipe.bg == Some(Background::Blur) || recipe.frame.is_some() || !recipe.several.is_empty())
+}
+
 /// Whether a layout is drawn by [`stage`]: one that has a background or corners the plain filters cannot make (a background of the clip's
 /// style, a card with rounded corners, a window), or that is made of more pieces than they place.
 fn staged(clip: &ClipFile, layout: &str) -> bool {
@@ -538,7 +555,9 @@ fn staged(clip: &ClipFile, layout: &str) -> bool {
     if matches!(layout, POST_CARD | NEWS_CARD) {
         return false;
     }
-    matches!(layout, THREE_UP | PICTURE_IN_PICTURE)
+    matches!(layout, THREE_UP | PICTURE_IN_PICTURE | SIDE_BY_SIDE | GRID_OF_FOUR)
+        // Two people cut out of a wide shot are sharpened, which the stage does.
+        || (layout == TWO_UP && clip.layout_settings.get(layout).and_then(|settings| settings.get("enlargement")).and_then(serde_json::Value::as_f64).is_some_and(|most| most > stage::SHARPEN_FROM))
         || clip.recipe.as_ref().is_some_and(|recipe| recipe.bg.is_some())
         || clip
             .layout_settings
@@ -554,6 +573,8 @@ fn pieces_of(layout: &str) -> Option<&'static [&'static str]> {
         TWO_UP => &["top", "bottom"],
         THREE_UP => &["top", "middle", "bottom"],
         PICTURE_IN_PICTURE => &["picture", "window"],
+        SIDE_BY_SIDE => &["left", "right"],
+        GRID_OF_FOUR => &["one", "two", "three", "four"],
         _ => return None,
     })
 }
@@ -597,15 +618,17 @@ fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings
                 height: closer.height as u32,
             };
         }
+        let at = placement(clip, layout, name, size)?;
         pieces.push(Piece {
+            sharpen: sharpens(layout, crop, at, size),
             crop: crop_filter(pixels(crop, scale, picture)),
-            at: placement(clip, layout, name, size)?,
+            at,
             radius: pixels_of(clip, layout, "corners", name, size),
             ring: pixels_of(clip, layout, "rings", name, size),
         });
     }
     let lowest = pieces.iter().map(|piece| piece.at.1 + piece.at.3).max().unwrap_or(0);
-    let blur = Blur { shrink: settings.blur.shrink, radius: settings.blur.radius, plain_from: lowest };
+    let blur = Blur { shrink: settings.blur.shrink, radius: settings.blur.radius, plain_from: (!blur_fills(clip)).then_some(lowest) };
     let behind = clip.recipe.as_ref().and_then(|recipe| recipe.bg.clone()).unwrap_or(if layout == FULL_FRAME_ON_BLUR { Background::Blur } else { Background::Black });
     if let Background::Image { file } = &behind {
         if !stage::readable(file) {
