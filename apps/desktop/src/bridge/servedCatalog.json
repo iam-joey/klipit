@@ -1502,7 +1502,8 @@
                   "seconds": 2.55,
                   "fade_in": 0.47,
                   "fade_out": 0.5,
-                  "picture_fade": 0.166
+                  "picture_fade": 0.166,
+                  "text_look": "mark"
                 }
               }
             },
@@ -1519,7 +1520,8 @@
                   "seconds": 2.5,
                   "fade_in": 0.27,
                   "fade_out": 0.2,
-                  "picture_fade": 0.2
+                  "picture_fade": 0.2,
+                  "text_look": "mark"
                 }
               }
             },

@@ -5,6 +5,7 @@
 import { heightOf, type ClipFile, type Recipe as CaptionsRecipe, type RecipeCaptions, type RecipeTemplate, type RecipeTitle, type Shape } from "@captions/clipfile.ts";
 import { leakStarts } from "@captions/leak.ts";
 import { timeline } from "@captions/timeline.ts";
+import { cutTimes } from "./studioFrame";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
@@ -25,7 +26,7 @@ export interface Mapping {
   look?: string;
   opening?: string;
   effect?: { kind: string; from?: number; to?: number; strength?: number; params?: Record<string, unknown> };
-  end_card?: { seconds: number; fade_in: number };
+  end_card?: { seconds: number; fade_in: number; fade_out?: number; picture_fade?: number; text_look?: "mark" };
   music?: { family?: string; level?: number; rise?: { peak: number; seconds: number } };
   clear_music?: boolean;
   steady_music?: boolean;
@@ -33,7 +34,7 @@ export interface Mapping {
   /** A card or sticker the headline goes on; its words are the choice's own (see `inputsOf`). */
   template?: { kind: string; dark?: boolean; name?: string; handle?: string; question?: string; a?: string; b?: string; text?: string };
   emph?: string;
-  /** What the picture does at a cut: `leak`, a warm flare over it (drawn with the captions). */
+  /** What the picture does at a cut: `leak`, a warm flare over it (drawn with the captions); `dissolve`, `slide` and `dip`, drawn on the picture. */
   cuts?: string;
   follow?: Record<string, unknown>;
   /** The person's logo as a watermark (the choice's `logo`). */
@@ -388,7 +389,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim as RecipeCaptions["anim"], place: place as RecipeCaptions["place"], ...(captionsOff ? { off: true } : {}) },
     ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : ({ ...title } as RecipeTitle) } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
-    ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
+    ...(card || follow || logo ? { ending: { ...(card?.picture_fade ? { fade_out: card.picture_fade } : {}), ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(card.fade_out ? { fade_out: card.fade_out } : {}), ...(card.text_look ? { look: card.text_look } : {}), ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
     ...(template ? { template: templateWith(template, choice, catalog.limits.poll) } : {}),
     ...(emph ? { emph } : {}),
     ...(cuts ? { cuts: cuts as CaptionsRecipe["cuts"] } : {}),
@@ -452,7 +453,8 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || (recipe.template.kind === "post" && recipe.template.dark === mapping.template.dark)));
     if (mapping.emph) checks.push(recipe?.emph === mapping.emph);
     if (mapping.cuts) checks.push(recipe?.cuts === mapping.cuts);
-    if (mapping.end_card) checks.push(recipe?.ending?.card !== undefined);
+    // The cards are told apart by how long they are and how they fade.
+    if (mapping.end_card) checks.push(recipe?.ending?.card?.seconds === mapping.end_card.seconds && (recipe.ending.card.fade_out ?? 0) === (mapping.end_card.fade_out ?? 0) && (recipe.ending.fade_out ?? 0) === (mapping.end_card.picture_fade ?? 0));
     if (mapping.follow) checks.push(recipe?.ending?.follow !== undefined);
     if (mapping.watermark) checks.push(recipe?.ending?.logo !== undefined);
     if (mapping.music?.rise) checks.push(!!(file.music as { rise?: unknown } | undefined)?.rise);
@@ -501,7 +503,12 @@ export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | 
   const seconds = clipSeconds(clip.kept);
   if (group === "opening") return 0;
   // A cut is seen from a little before the first flare.
-  if (group === "cuts") return clip.parts ? Math.max(0, (leakStarts(clip as unknown as ClipFile, timeline(clip.kept))[0] ?? 0) - 0.6) : 0;
+  if (group === "cuts") {
+    if (!clip.parts) return 0;
+    // A dissolve, a slide and a dip are at the clip's own cuts; the flare has places of its own (and one at the start of a clip with no cut).
+    const first = clip.recipe?.cuts && clip.recipe.cuts !== "leak" ? cutTimes({ kept: clip.kept, parts: clip.parts, zooms: clip.zooms ?? [] })[0] : leakStarts(clip as unknown as ClipFile, timeline(clip.kept))[0];
+    return Math.max(0, (first ?? 0) - 0.6);
+  }
   // An ending is seen from a little before it starts: the follow badge is on for its own last seconds (and slides up first).
   if (group === "ending") return Math.max(0, seconds - (clip.recipe?.ending?.follow ? (clip.recipe.ending.follow.seconds ?? 2) + 0.5 : 1.5));
   const first = (clip.effects ?? []).filter((effect) => effect.source === "auto" && effect.kind !== "look").sort((a, b) => a.start - b.start)[0];

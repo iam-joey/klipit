@@ -1428,6 +1428,7 @@
           "card": {
             "fade_in": 0.47,
             "fade_out": 0.5,
+            "look": "mark",
             "seconds": 2.55,
             "text": "@samrivera"
           },
@@ -1497,6 +1498,7 @@
           "card": {
             "fade_in": 0.27,
             "fade_out": 0.2,
+            "look": "mark",
             "seconds": 2.5,
             "text": "@samrivera"
           },

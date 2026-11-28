@@ -5,7 +5,7 @@ import settings from "../../../../crates/engine/src/export/settings.json";
 import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
-import { BLUR_LAYOUT, blurSource, fadeUp, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
+import { BLUR_LAYOUT, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
 
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -165,5 +165,52 @@ describe("the colour looks of the preview", () => {
     const clip = (name: string) => ({ ...look.clip, effects: [{ kind: "look", start: 0, end: 5, params: { name } }] }) as unknown as PreviewClip;
     expect(lookOf(clip("teal"))).toBe("teal");
     expect(lookOf(clip("sepia"))).toBeNull();
+  });
+});
+
+describe("the moves at a cut and the cards the picture fades into", () => {
+  const parts = (list: [number, string, number][]) => list.map(([start, layout, x]) => ({ start, layout, crop: { picture: { x, y: 0, width: 600, height: 1080 } } }));
+
+  it("finds a cut where a stretch was cut out, the layout changes, the crop moves far or the zoom changes, and nowhere else", () => {
+    const clip = { kept: [{ start: 10, end: 30 }, { start: 40, end: 50 }], parts: parts([[0, "speaker_focus", 100], [14, "speaker_focus", 130], [18, "speaker_focus", 700], [22, "full_frame_on_blur", 700]]), zooms: [{ at: 25, zoom: 1.12 }] };
+    // 14 s is the same person a little moved: no cut. The crop jumps at 18, the layout changes at 22, the zoom at 25, and 20 s into the clip a stretch was cut out.
+    expect(cutTimes(clip)).toEqual([8, 12, 15, 20]);
+    // A cut right at the start or the end, or right after another, stays hard.
+    expect(cutTimes({ kept: [{ start: 0, end: 0.2 }, { start: 5, end: 9 }, { start: 20, end: 20.2 }, { start: 30, end: 34 }, { start: 50, end: 50.1 }], parts: parts([[0, "speaker_focus", 100]]), zooms: [] })).toEqual([4.2]);
+    expect(cutTimes({ kept: [{ start: 0, end: 30 }], parts: parts([[0, "speaker_focus", 100]]), zooms: [] })).toEqual([]);
+  });
+
+  it("draws the dissolve as three blended frames, the slide as two moving ones that slow, and the dip as one black frame, as the export does", () => {
+    const at = (kind: Parameters<typeof cutMoveAt>[0], frame: number) => cutMoveAt(kind, [8], 8 + frame / 30);
+    expect([0, 1, 2].map((frame) => at("dissolve", frame)?.old)).toEqual([0.75, 0.5, 0.25]);
+    expect(at("dissolve", 3)).toBeNull();
+    expect(at("dissolve", -1)).toBeNull();
+    // `cuts::slide_left`: (1 - (frame + 1) / 3) cubed.
+    expect(at("slide", 0)?.left).toBeCloseTo(0.2963, 4);
+    expect(at("slide", 1)?.left).toBeCloseTo(0.037, 4);
+    expect(at("slide", 2)).toBeNull();
+    expect([at("dip", 0)?.black, at("dip", 1)]).toEqual([true, null]);
+    // The second cut is drawn too, and a moment between two cuts is not.
+    expect(cutMoveAt("dissolve", [8, 12], 12.03)?.cut).toBe(12);
+    expect(cutMoveAt("dissolve", [8, 12], 10)).toBeNull();
+  });
+
+  it("names the move of a style only when it is one drawn on the picture", () => {
+    const clip = (cuts?: string) => ({ ...look.clip, recipe: { name: "studio", cuts } }) as unknown as PreviewClip;
+    expect([cutMoveOf(clip("dissolve")), cutMoveOf(clip("slide")), cutMoveOf(clip("dip")), cutMoveOf(clip("leak")), cutMoveOf(clip())]).toEqual(["dissolve", "slide", "dip", null, null]);
+  });
+
+  it("fades the picture to black before a card that says so, and lets the handle breathe in and out", () => {
+    const clip = (fade_out?: number) => ({ ...look.clip, recipe: { name: "studio", ending: { fade_out } } }) as unknown as PreviewClip;
+    expect([fadeOutAt(clip(0.2), 9.7, 10), fadeOutAt(clip(0.2), 9.9, 10), fadeOutAt(clip(0.2), 10, 10)].map((value) => Math.round(value * 100) / 100)).toEqual([0, 0.5, 1]);
+    expect(fadeOutAt(clip(), 10, 10)).toBe(0);
+    // The glow card: 0.47 s in, 0.5 s out, gone on the last frame of 2.55 s.
+    const glow = { fade_in: 0.47, fade_out: 0.5 };
+    expect(cardShows(glow, 0.235, 2.55)).toBeCloseTo(0.5, 2);
+    expect(cardShows(glow, 1.2, 2.55)).toBe(1);
+    expect(cardShows(glow, 2.55 - 1 / 30 - 0.25, 2.55)).toBeCloseTo(0.5, 2);
+    expect(cardShows(glow, 2.55 - 1 / 30, 2.55)).toBe(0);
+    // The handle card stays to the end.
+    expect(cardShows({ fade_in: 0.333 }, 1.84, 1.85)).toBe(1);
   });
 });

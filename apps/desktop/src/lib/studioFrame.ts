@@ -270,3 +270,74 @@ export const lookOf = (clip: PreviewClip): string | null => {
   const name = effect?.params?.name;
   return typeof name === "string" && LOOKS[name] ? name : null;
 };
+
+/** The moves at a cut that are drawn on the picture (`export/cuts.rs`, which this is the window's copy of): how long each takes, in seconds. */
+export const CUT_SECONDS = { dissolve: 0.133, slide: 0.1, dip: 1 / 30 } as const;
+export type CutMove = keyof typeof CUT_SECONDS;
+/** The move the clip's style draws on the picture at its cuts, if it has one (the light leak is drawn with the captions, and is not one of these). */
+export const cutMoveOf = (clip: PreviewClip): CutMove | null => (clip.recipe?.cuts && clip.recipe.cuts in CUT_SECONDS ? (clip.recipe.cuts as CutMove) : null);
+/** A cut this close to either end of the clip, or to the cut before it, is left hard; how far the crop must move to be a cut, and how much the zoom must change. */
+const CUT_EDGE = 0.4;
+const CUT_JUMP = 0.2;
+const CUT_ZOOM = 0.05;
+
+/**
+ * Where the clip's cuts are, as seconds of the clip, in order (`cuts::frames_of`): where a stretch of the video was cut out, where the layout changes, where
+ * the crop moves to someone else, where the zoom changes.
+ */
+export function cutTimes(clip: Pick<PreviewClip, "kept" | "parts" | "zooms">): number[] {
+  const found: number[] = [];
+  let before = 0;
+  clip.kept.forEach((span, index) => {
+    if (index > 0) found.push(before);
+    const inside = (at: number) => at > span.start + 1e-6 && at < span.end - 1e-6;
+    for (const at of [...clip.parts.map((part) => part.start), ...clip.zooms.map((zoom) => zoom.at)].filter(inside)) {
+      const [from, to] = [clip.parts[partAt(clip.parts, at - 0.02)], clip.parts[partAt(clip.parts, at + 1e-6)]];
+      const [a, b] = [from?.crop?.picture, to?.crop?.picture];
+      const moved = from !== to && (from?.layout !== to?.layout || (!!a && !!b && Math.abs(a.x - b.x) >= CUT_JUMP * b.width));
+      const zoomedIn = Math.abs(zoomAt(clip.zooms, at) - zoomAt(clip.zooms, at - 0.02)) >= CUT_ZOOM;
+      if (moved || zoomedIn) found.push(before + at - span.start);
+    }
+    before += span.end - span.start;
+  });
+  const kept: number[] = [];
+  for (const at of [...new Set(found)].sort((x, y) => x - y)) {
+    if (at >= CUT_EDGE && at <= before - CUT_EDGE && (kept.length === 0 || at - kept[kept.length - 1]! >= CUT_EDGE)) kept.push(at);
+  }
+  return kept;
+}
+
+/**
+ * What a move draws at the moment `t` of the clip, or null when no cut is being drawn: `old`, how much of the picture before the cut shows through the new
+ * one (the dissolve: three quarters, a half, a quarter); `left`, how far the new picture still has to slide up, as a share of the height (the slide: fast
+ * and slowing); `black`, the frame is black (the dip). `fps` is the video's frame rate: a move is drawn in whole frames, as the export draws it.
+ */
+export function cutMoveAt(kind: CutMove, cuts: number[], t: number, fps = 30): { cut: number; old: number; left: number; black: boolean } | null {
+  for (const cut of cuts) {
+    // The frame the moment is in, counted from the first frame after the cut.
+    const frame = Math.floor((t - cut) * fps + 0.5);
+    if (frame < 0) break;
+    if (kind === "dip") {
+      if (frame < Math.max(1, Math.round(CUT_SECONDS.dip * fps))) return { cut, old: 0, left: 0, black: true };
+      continue;
+    }
+    const steps = Math.max(2, Math.round(CUT_SECONDS[kind] * fps));
+    if (frame >= steps - 1) continue;
+    const done = (frame + 1) / steps;
+    return kind === "dissolve" ? { cut, old: 1 - done, left: 0, black: false } : { cut, old: 0, left: (1 - done) ** 3, black: false };
+  }
+  return null;
+}
+
+/** How dark the fade to black at the end of the clip is at the moment `t` (0 none, 1 black): the picture fades out over the last `fade_out` seconds. */
+export function fadeOutAt(clip: PreviewClip, t: number, seconds: number): number {
+  const fade = clip.recipe?.ending?.fade_out;
+  return fade && fade > 0 ? clamp((t - (seconds - fade)) / fade, 0, 1) : 0;
+}
+
+/** How much of the end card's handle shows `after` seconds into a card of `seconds`: it fades in, stays, and (for a card that says so) fades away again by the last frame. */
+export function cardShows(card: { fade_in?: number; fade_out?: number } | undefined, after: number, seconds: number): number {
+  const up = clamp(after / Math.max(0.05, card?.fade_in ?? 0.333), 0, 1);
+  const out = card?.fade_out ?? 0;
+  return out > 0 ? Math.min(up, clamp((seconds - 1 / 30 - after) / out, 0, 1)) : up;
+}

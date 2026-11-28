@@ -235,6 +235,19 @@ describe("the clip the preview draws", () => {
     expect(moveStart("ending", clip)).toBe(28.5);
     expect(moveStart("emph", clip)).toBeCloseTo(9.6);
   });
+
+  it("plays a dissolve, a slide or a dip from a moment before the clip's first cut, and tells the three cards with a handle apart", () => {
+    // Two kept stretches: the cut is 20 s into the clip.
+    const cut = { kept: [{ start: 10, end: 30 }, { start: 40, end: 60 }], parts: [{ start: 0, layout: "speaker_focus" }], zooms: [], effects: [] };
+    for (const cuts of ["dissolve", "slide", "dip"] as const) expect(moveStart("cuts", { ...cut, recipe: { name: "x", cuts } })).toBeCloseTo(19.4);
+    for (const ending of ["handle", "glow", "fadecard"]) {
+      const made = previewClip(look, catalog, choiceWith({ ending, handle: "@samrivera" }), openings).clip;
+      expect(choiceOfClip(catalog, made, openings).ending).toBe(ending);
+    }
+    const glow = previewClip(look, catalog, choiceWith({ ending: "glow", handle: "@samrivera" }), openings).clip.recipe!.ending!;
+    expect(glow).toEqual({ fade_out: 0.166, card: { seconds: 2.55, fade_in: 0.47, fade_out: 0.5, look: "mark", text: "@samrivera" } });
+    for (const cuts of ["dissolve", "slide", "dip"]) expect(choiceOfClip(catalog, previewClip(look, catalog, choiceWith({ cuts }), openings).clip, openings).cuts).toBe(cuts);
+  });
 });
 
 describe("the shape, padding and frame of a choice", () => {
@@ -348,7 +361,8 @@ describe("the options taken from the study of reels", () => {
     expect(optionsFor(group("capLook")).map((option) => option.id)).toEqual(["bold", "clean", "box", "serif", "story", "neon", "glowphrase", "glowslant", "glowone", "glowcaps", "smallcaps", "soft", "softyellow", "serifglow", "scriptaccent", "redwall", "bigword", "giantcaps", "thinside", "scatter", "floating", "stackglow", "none"]);
     expect(optionsFor(group("look")).map((option) => option.id)).toEqual(["natural", "dark", "bw", "warm", "film", "teal"]);
     expect(optionsFor(group("emph")).map((option) => option.id)).toEqual(["none", "zoom", "shake", "pushin", "laugh", "skull", "line", "lineskull"]);
-    expect(optionsFor(group("cuts")).map((option) => option.id)).toEqual(["hard", "leak"]);
+    expect(optionsFor(group("cuts")).map((option) => option.id)).toEqual(["hard", "leak", "dissolve", "slide", "dip"]);
+    expect(optionsFor(group("ending")).map((option) => option.id)).toEqual(["stop", "handle", "glow", "fadecard", "follow", "logo"]);
     expect(sectionsFor(catalog).find((section) => section.id === "moves")!.groups.map((one) => one.id)).toEqual(["opening", "emph", "cuts", "ending"]);
   });
 });
