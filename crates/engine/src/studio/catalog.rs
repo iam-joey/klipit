@@ -129,7 +129,7 @@ pub struct Mapping {
     /// The title. A `sub` title has no text here: it is the choice's own `subLine`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<Title>,
-    /// Where the title sits (`recipe.title.place`): written on the clip only where it is not the place the title's look has anyway.
+    /// A place of its own for the title (`recipe.title.place`); an option with none leaves the title where it always was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_place: Option<TitlePlace>,
     /// A colour look (`clips::LOOKS`).

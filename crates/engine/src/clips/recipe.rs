@@ -436,18 +436,9 @@ pub enum TitleLook {
     SerifTwo,
 }
 
-impl TitleLook {
-    /// Where a title in this look sits when nothing says: the two serif lines over the lower part of the picture, the others at the top.
-    pub fn home(self) -> TitlePlace {
-        match self {
-            TitleLook::SerifTwo => TitlePlace::Bottom,
-            TitleLook::Plain | TitleLook::PlainCaps => TitlePlace::Top,
-        }
-    }
-}
-
-/// Where the title sits (`packages/captions/src/animations.ts`, `TITLE_PLACES`, has what each is): in the room the layout planned for it at the top, or over
-/// the picture, round its middle or over its lower part. Over the picture it keeps off the faces and off captions that are planned there.
+/// A place of its own for the title (`packages/captions/src/animations.ts`, `TITLE_PLACES`, has what each is): at the top of the frame, or over the picture
+/// round its middle or over its lower part. Over the picture it keeps off the faces and off captions that are planned there. A title with no place is where
+/// its look and the layout put it, as it always was (on a full-screen picture that is under the face, above the captions).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TitlePlace {
@@ -465,7 +456,7 @@ pub enum Title {
     /// The caption style's own title, with a smaller second line (`text`) under it.
     Sub {
         text: String,
-        /// Where it sits: at the top when not given.
+        /// A place of its own; where the layout planned its room when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         place: Option<TitlePlace>,
     },
@@ -481,26 +472,17 @@ pub enum Title {
         /// A look of its own for the bar, in place of the caption style's title look (its box and its font); the style's when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         look: Option<TitleLook>,
-        /// Where it sits: where its look puts it (`TitleLook::home`, the top for the style's own bar) when not given.
+        /// A place of its own; where its look puts it (the room the layout planned, or over the picture for a look that is drawn there) when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         place: Option<TitlePlace>,
     },
 }
 
 impl Title {
-    /// Where a title sits when nothing says: the home of its look, the top for the others.
-    pub fn home(&self) -> TitlePlace {
-        match self {
-            Title::Bar { look: Some(look), .. } => look.home(),
-            _ => TitlePlace::Top,
-        }
-    }
-
-    /// The same title at `place`: written only when it is not where the title sits anyway, so that a title left where it was is the clip file it always was.
-    pub fn at(mut self, wanted: TitlePlace) -> Self {
-        let home = self.home();
+    /// The same title with a place of its own, or with none.
+    pub fn at(mut self, wanted: Option<TitlePlace>) -> Self {
         match &mut self {
-            Title::Bar { place, .. } | Title::Sub { place, .. } => *place = (wanted != home).then_some(wanted),
+            Title::Bar { place, .. } | Title::Sub { place, .. } => *place = wanted,
             Title::Off => {}
         }
         self

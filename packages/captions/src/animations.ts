@@ -148,6 +148,20 @@ export interface TitleLook {
   short: boolean;
 }
 
+/** A place of its own for a title: at the top of the frame, or over the picture round its middle or over its lower part (`clips::TitlePlace`). */
+export type TitlePlace = 'top' | 'middle' | 'bottom';
+
+/**
+ * A place over the picture: the title's middle at `at` of the picture's height, and the band of the picture (`from` to `to` of its height) it stays in when
+ * a face or the captions are where it would be. `top` is this only where the layout planned the title's room lower down (a full-screen picture, where it is
+ * under the face): where that room is at the top of the frame already, the top is that room.
+ */
+export const TITLE_PLACES: Record<TitlePlace, { at: number; from: number; to: number }> = {
+  top: { at: 0.12, from: 0, to: 1 / 3 },
+  middle: { at: 0.5, from: 1 / 3, to: 2 / 3 },
+  bottom: { at: 0.75, from: 0.5, to: 1 },
+};
+
 /** The looks by name (`clips::TitleLook` in the engine has the same names). In capitals the plain line is a little smaller, as the reels have it. */
 export const TITLE_LOOKS = {
   plain: { style: PLAIN_TITLE, lines: 2, short: true },
@@ -162,6 +176,14 @@ export function titleLook(name: string): TitleLook {
     throw new Problem('bad_input', `"${name}" is not a look for the title.`, { fix: `Use one of: ${Object.keys(TITLE_LOOKS).join(', ')}.` });
   }
   return TITLE_LOOKS[name as TitleLookName];
+}
+
+/** The place of a title by name; a name that is not one is a plain problem. */
+export function titlePlace(name: string): TitlePlace {
+  if (!Object.hasOwn(TITLE_PLACES, name)) {
+    throw new Problem('bad_input', `"${name}" is not a place for the title.`, { fix: `Use one of: ${Object.keys(TITLE_PLACES).join(', ')}.` });
+  }
+  return name as TitlePlace;
 }
 
 /** The second line of a headline, unless the style says how. */

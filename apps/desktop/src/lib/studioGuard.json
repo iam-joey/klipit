@@ -39,7 +39,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -411,6 +411,80 @@
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
+        "frame": "solo",
+        "frame2": "whole",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "markPos": "tr",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
+      },
+      "effects": [],
+      "fills_frame": true,
+      "name": "the title box at the top of a full-screen picture",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "frame": "solo",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "whole"
+        },
+        "title": {
+          "mode": "bar",
+          "place": "top"
+        }
+      }
+    },
+    {
+      "blur_fills": true,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "cardIn": "cut",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
         "frame": "centered",
         "frame2": "stacked",
         "frame3": "speaker",
@@ -433,7 +507,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -506,7 +580,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -579,7 +653,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -653,7 +727,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -729,7 +803,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "xdark",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -808,7 +882,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "news",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -884,7 +958,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "poll",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -963,7 +1037,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "comment",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -1040,7 +1114,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "tiktok",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -1116,7 +1190,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -1189,7 +1263,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [
@@ -1285,7 +1359,7 @@
         "size": "9:16",
         "subLine": "From the full episode",
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -1362,7 +1436,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "logo"
       },
       "effects": [],
@@ -1440,7 +1514,7 @@
         "size": "1:1",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [
@@ -1522,7 +1596,7 @@
         "size": "4:5",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -1601,7 +1675,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -1678,7 +1752,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [
@@ -1765,7 +1839,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [
@@ -1868,7 +1942,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -1941,7 +2015,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -2014,7 +2088,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [
@@ -2098,7 +2172,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [
@@ -2185,7 +2259,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -2269,7 +2343,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -2353,7 +2427,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -2427,7 +2501,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -2503,7 +2577,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -2578,7 +2652,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],
@@ -2651,7 +2725,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [
@@ -2767,7 +2841,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "top",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [
@@ -2868,7 +2942,7 @@
         "size": "9:16",
         "subLine": null,
         "template": "none",
-        "titlePos": "bottom",
+        "titlePos": "auto",
         "watermark": "none"
       },
       "effects": [],

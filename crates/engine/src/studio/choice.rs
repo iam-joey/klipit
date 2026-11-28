@@ -7,7 +7,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, CardShows, Mapping, Status};
-use crate::clips::{is_colour, one_line_within, Background as Behind, CaptionPlace, Emph, Framing, Pad, Several, Shape, Template, Title, TitlePlace, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+use crate::clips::{is_colour, one_line_within, Background as Behind, Emph, Framing, Pad, Several, Shape, Template, Title, TitlePlace, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 use crate::layouts::slot;
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
@@ -24,8 +24,9 @@ fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
 /// How a clip looks. A field left out is the podcast default, so that a choice written before a group existed still reads.
 /// The names are the list's own group ids (`capLook`), which is how the window and the saved file name them.
 ///
-/// `ending` is what the clip ends on, `cardIn` how its card comes in, `watermark` the person's mark on the picture and `markPos` where it is, `titlePos`
-/// where the title sits. A choice saved before those existed is read as the one that looks the same (see `StyleChoice::from_before_marks`).
+/// `ending` is what the clip ends on, `cardIn` how its card comes in, `watermark` the person's mark on the picture and `markPos` where it is. A choice saved
+/// before those existed is read as the one that looks the same (see `StyleChoice::from_before_marks`). `titlePos` is where the title sits: left out, it is
+/// where it always was.
 ///
 /// `frame` is how a shot with one person is shown; `frame2`, `frame3` and `frame4` how the shots with two, three and four people are. A choice saved before
 /// those existed has one frame for everything: it is read as the choices that look the same (see `StyleChoice::from_before_groups`).
@@ -262,9 +263,8 @@ impl StyleChoice {
         self
     }
 
-    /// A choice from before the ending and the watermark were chosen apart, and before the title had a place, as the choice that looks the same: the logo
-    /// watermark was one of the endings (top right, and the clip just stopped); the glow card and the fade to the card were endings of their own, each the
-    /// handle's card coming in its own way; and the two serif lines sat over the lower part of the picture, which is now called Bottom.
+    /// A choice from before the ending and the watermark were chosen apart, as the choice that looks the same: the logo watermark was one of the endings
+    /// (top right, and the clip just stopped); the glow card and the fade to the card were endings of their own, each the handle's card coming in its own way.
     fn from_before_marks(mut self) -> Self {
         let (ending, card_in, watermark) = match self.ending.as_str() {
             "logo" => ("stop", CUT, "logo"),
@@ -273,18 +273,7 @@ impl StyleChoice {
             other => (other, CUT, NONE),
         };
         (self.ending, self.card_in, self.watermark, self.mark_pos) = (ending.to_string(), card_in.into(), watermark.into(), "tr".into());
-        self.title_pos = self.home_of_title().into();
         self
-    }
-
-    /// The option of the title's place that is where the chosen title sits when nothing says (`Title::home`).
-    fn home_of_title(&self) -> &'static str {
-        let title = catalog().option("headline", &self.headline).and_then(|option| option.maps_to.as_ref()).and_then(|mapping| mapping.title.as_ref());
-        match title.map_or(TitlePlace::Top, Title::home) {
-            TitlePlace::Top => "top",
-            TitlePlace::Middle => "middle",
-            TitlePlace::Bottom => "bottom",
-        }
     }
 
     /// A ready-made style: the kind's defaults with the style's choices over them.
@@ -491,15 +480,8 @@ impl StyleChoice {
             if templates.iter().any(|template| matches!(template, Template::News)) {
                 return conflict("markPos", "The news card has its banner where the watermark would go.", "Pick a place at the bottom for the watermark, or another card.");
             }
-            if (self.size != TALL_SIZE || self.cuts_out_above()) && self.has_title(mappings) && templates.is_empty() && self.title_place(mappings) == TitlePlace::Top {
+            if (self.size != TALL_SIZE || self.cuts_out_above()) && self.has_title(mappings) && templates.is_empty() && matches!(self.title_place(mappings), None | Some(TitlePlace::Top)) {
                 return conflict("markPos", "The title sits where the watermark would go on this frame.", "Pick a place at the bottom for the watermark, or turn the title off.");
-            }
-        }
-        // A title over the lower part of the picture is where the full-screen frame has its captions (under the face): one of them would cover the other.
-        if self.has_title(mappings) && templates.is_empty() && !mappings.iter().any(|mapping| mapping.captions_off) && self.title_place(mappings) == TitlePlace::Bottom {
-            let place = mappings.iter().find_map(|mapping| mapping.caption_place).unwrap_or(CaptionPlace::Below);
-            if place == CaptionPlace::Below && self.frame == SOLO {
-                return conflict("titlePos", "On the full-screen frame the captions sit under the face, where a title at the bottom would go.", "Pick Top or Middle for the title, or another place for the captions.");
             }
         }
         // Side by side is a band with the captions under it: any other place for them would be quietly dropped in those shots.
@@ -514,9 +496,9 @@ impl StyleChoice {
         mappings.iter().find_map(|mapping| mapping.title.as_ref()).is_some_and(|title| *title != Title::Off)
     }
 
-    /// Where the title of the choice sits.
-    fn title_place(&self, mappings: &[&Mapping]) -> TitlePlace {
-        mappings.iter().find_map(|mapping| mapping.title_place).unwrap_or(TitlePlace::Top)
+    /// The place of its own the title of the choice has; none when it is left where it always was.
+    fn title_place(&self, mappings: &[&Mapping]) -> Option<TitlePlace> {
+        mappings.iter().find_map(|mapping| mapping.title_place)
     }
 
     /// Whether some shots have people cut out between a headline above them and the captions below (stacked, side by side, the grid), or a round window
@@ -549,10 +531,6 @@ impl StyleChoice {
             None if group == "frame" && is_window(option) => next.size = TALL_SIZE.into(),
             None if group == "frame2" && option == SIDE => next.cap_pos = BELOW.into(),
             None => {}
-        }
-        // A title look goes where it sits by itself (the two serif lines over the lower part of the picture, the others at the top): the person moves it after.
-        if group == "headline" {
-            next.title_pos = next.home_of_title().into();
         }
         next
     }

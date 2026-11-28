@@ -147,6 +147,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       current = false;
     };
   }, [logoUrl]);
+  /** The same picture for the drawing loop, which also puts it on a card the clip ends on. */
+  const logoArt = useRef(logo);
+  logoArt.current = logo;
   // Made once the fonts and sticker pictures are loaded: a scene lays its text out the first time it draws it, and keeps that.
   const { scene, problem } = useMemo(() => (fontsReady ? sceneOf(clip as never, logo) : { scene: null, problem: null }), [clip, logo, fontsReady]);
   const blurPieces = useMemo(() => blurSource(clip.video, frameHeight), [clip.video, frameHeight]);
@@ -276,7 +279,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         ctx.fillStyle = "#000";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         oc.setTransform(scale, 0, 0, scale, 0, 0);
-        if (current) drawEndCard(oc as never, now as never, current.style);
+        if (current) drawEndCard(oc as never, now as never, current.style, logoArt.current);
         put("over", over, "opacity", String(cardShows(ending, (nowMs - player.cardFrom) / 1000, tail)));
         put("filter", canvas, "filter", "");
         put("transform", canvas, "transform", "");

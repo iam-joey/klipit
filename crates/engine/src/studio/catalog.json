@@ -33,7 +33,7 @@
       "emph": "none",
       "cuts": "hard",
       "ending": "stop",
-      "titlePos": "top",
+      "titlePos": "auto",
       "cardIn": "cut",
       "watermark": "none",
       "markPos": "tr"
@@ -57,7 +57,7 @@
       "emph": "none",
       "cuts": "hard",
       "ending": "stop",
-      "titlePos": "top",
+      "titlePos": "auto",
       "cardIn": "cut",
       "watermark": "none",
       "markPos": "tr"
@@ -1000,7 +1000,7 @@
         {
           "id": "titlePos",
           "label": "Title place",
-          "hint": "Over the picture the title keeps off the faces, and the captions keep clear of it.",
+          "hint": "Automatic is where the title has always been: above the picture, or under the face on a full-screen picture. Over the picture the title keeps off the faces, and the captions keep clear of it.",
           "when": {
             "headline": [
               "on",
@@ -1013,9 +1013,20 @@
           },
           "options": [
             {
+              "id": "auto",
+              "label": "Automatic",
+              "tip": "Where the title’s look and the frame put it.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {}
+            },
+            {
               "id": "top",
               "label": "Top",
-              "tip": "In the room at the top of the frame.",
+              "tip": "At the top of the frame.",
               "status": "ready",
               "applies": [
                 "podcast",
@@ -2494,8 +2505,7 @@
         "frame4": "speaker",
         "capLook": "none",
         "headline": "seriftwo",
-        "opening": "hard",
-        "titlePos": "bottom"
+        "opening": "hard"
       }
     },
     {

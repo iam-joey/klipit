@@ -1,7 +1,7 @@
 // The part of a clip file (crates/engine/src/clips) that captions are drawn from.
 // All times in the file are seconds of the source video.
 
-import type { Animation, Place, TitleLookName } from './animations.ts';
+import type { Animation, Place, TitleLookName, TitlePlace } from './animations.ts';
 import { Problem } from './problem.ts';
 
 export interface Rect {
@@ -79,7 +79,10 @@ export type RecipeTemplate =
   | { kind: 'comment'; text: string };
 
 /** The title of the clip: left as the caption style has it, off, that with a smaller second line (`text`) under it, or a bar on screen for the whole clip. */
-export type RecipeTitle = { mode: 'off' } | { mode: 'sub'; text: string } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[]; /** A look of its own for the bar (`TITLE_LOOKS`), in place of the caption style's title look. */ look?: TitleLookName };
+export type RecipeTitle =
+  | { mode: 'off' }
+  | { mode: 'sub'; text: string; /** Where it sits (`TITLE_PLACES`): at the top when not given. */ place?: TitlePlace }
+  | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[]; /** A look of its own for the bar (`TITLE_LOOKS`), in place of the caption style's title look. */ look?: TitleLookName; /** Where it sits: where its look puts it when not given. */ place?: TitlePlace };
 
 export interface EndCard {
   seconds: number;
@@ -101,10 +104,18 @@ export interface FollowBadge {
   seconds?: number;
 }
 
-/** The person's own logo, a picture file (full path), drawn small in the top right corner for the whole clip. */
+/**
+ * The person's own mark on the picture for the whole clip: their logo, a picture file (full path), or a line of text (their handle); in the top right
+ * corner unless `place` says another (`MARK_PLACES` in `moves.ts`).
+ */
 export interface Watermark {
-  image: string;
+  image?: string;
+  text?: string;
+  place?: MarkPlace;
 }
+
+/** Where a watermark is. */
+export type MarkPlace = 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right' | 'bottom_centre';
 
 export interface Recipe {
   name: string;

@@ -12,11 +12,11 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 129] = [
+const READY: [&str; 130] = [
     "frame:solo", "frame:split", "frame:pip", "frame:centered", "frame:wide", "frame:tall", "frame:square", "frame:close",
     "frame2:speaker", "frame2:stacked", "frame2:side", "frame2:pip", "frame2:whole", "frame3:speaker", "frame3:stacked", "frame3:whole", "frame4:speaker", "frame4:grid", "frame4:whole", "size:9:16", "size:1:1", "size:4:5",
     "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:scriptaccent", "capLook:redwall", "capLook:bigword", "capLook:giantcaps", "capLook:thinside", "capLook:scatter", "capLook:floating", "capLook:stackglow", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline", "capAnim:softin", "capAnim:lightup",
-    "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "capPos:beside", "capPos:banner", "headline:on", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:seriftwo", "headline:off", "titlePos:top", "titlePos:middle", "titlePos:bottom",
+    "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "capPos:beside", "capPos:banner", "headline:on", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:seriftwo", "headline:off", "titlePos:auto", "titlePos:top", "titlePos:middle", "titlePos:bottom",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "pad:c", "look:natural", "look:dark", "look:bw", "look:warm", "look:film", "look:teal",
     "music:none", "music:steady", "music:rise",
@@ -1458,6 +1458,7 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
         ("the handle as a watermark at the bottom left, the title box over the lower part", handle_mark),
         ("the logo at the bottom in the middle, a title with a second line over the middle", logo_low),
         ("two serif lines moved to the top", with(&[("frame", "tall"), ("headline", "seriftwo"), ("titlePos", "top"), ("capLook", "none")])),
+        ("the title box at the top of a full-screen picture", with(&[("frame", "solo"), ("titlePos", "top")])),
         ("two people stacked, the captions below", with(&[("frame2", "stacked")])),
         ("full screen with the captions below, two people side by side, three stacked, four in a grid", with(&[("frame", "solo"), ("frame2", "side"), ("frame3", "stacked"), ("frame4", "grid")])),
         ("full screen following the speaker, picture in picture for two, no captions", with(&[("frame", "solo"), ("frame2", "pip"), ("frame3", "speaker"), ("frame4", "speaker"), ("capLook", "none")])),
@@ -1725,8 +1726,8 @@ fn a_choice_from_before_the_ending_and_the_watermark_were_apart_makes_the_clip_i
         let built = choice.build("podcast").unwrap();
         assert_eq!((built.preset.ending.card.as_ref().unwrap().seconds, built.handle.as_deref()), (seconds, Some("@me")), "{was}");
     }
-    // The two serif lines sat over the lower part of the picture: that is Bottom now, and nothing is written for it. The others are at the top.
-    assert_eq!((old("stop", "seriftwo").title_pos.as_str(), old("stop", "plain").title_pos.as_str(), old("stop", "off").title_pos.as_str()), ("bottom", "top", "top"));
+    // The title is left where it always was: nothing is written for it.
+    assert_eq!(old("stop", "seriftwo").title_pos, "auto");
     let serif = { let mut choice = old("stop", "seriftwo"); choice.set("capLook", "none"); choice }.build("podcast").unwrap().preset.title;
     assert_eq!(serif, Some(Title::Bar { text: None, emoji: None, highlight: None, look: Some(TitleLook::SerifTwo), place: None }));
     // A choice written now is read as it is written.
@@ -1747,26 +1748,20 @@ fn the_title_has_a_place_the_watermark_has_a_place_and_each_is_written_only_wher
         Title::Bar { place, .. } | Title::Sub { place, .. } => place,
         Title::Off => None,
     };
-    // Picking a title look puts it where that look sits by itself; the place is then the person's to move.
-    assert_eq!(StyleChoice::default().with_pick("titlePos", "middle").with_pick("headline", "seriftwo").title_pos, "bottom");
-    assert_eq!(StyleChoice::default().with_pick("headline", "seriftwo").with_pick("headline", "plain").title_pos, "top");
-    for (headline, home) in [("on", "top"), ("plain", "top"), ("plaincaps", "top"), ("sub", "top"), ("seriftwo", "bottom")] {
-        assert_eq!(place_of(title(headline, home)), None, "{headline} at {home} is where it always was");
+    // Left on Automatic, the title has no place of its own and the clip file is the one it always was; a place that is picked is written.
+    for headline in ["on", "plain", "plaincaps", "sub", "seriftwo"] {
+        assert_eq!(place_of(title(headline, "auto")), None, "{headline}");
+        assert_eq!(place_of(title(headline, "top")), Some(TitlePlace::Top), "{headline}");
     }
     assert_eq!(place_of(title("on", "middle")), Some(TitlePlace::Middle));
     assert_eq!(place_of(title("sub", "bottom")), Some(TitlePlace::Bottom));
-    assert_eq!(place_of(title("seriftwo", "top")), Some(TitlePlace::Top));
     assert_eq!(title("off", "bottom"), Title::Off);
-    // On the full-screen frame the captions are under the face, where a title at the bottom would be: refused in plain words, and switched off in the window.
-    let full = StyleChoice::default().with_pick("frame", "solo");
-    let wrong = full.with_pick("titlePos", "bottom");
-    assert!(refused(&wrong, "podcast").message.contains("captions sit under the face"));
-    assert!(full.blocked("podcast").iter().any(|entry| entry.group == "titlePos" && entry.option == "bottom"));
-    wrong.with_pick("capPos", "top").check("podcast").unwrap();
-    wrong.with_pick("capLook", "none").check("podcast").unwrap();
-    wrong.with_pick("headline", "off").check("podcast").unwrap();
-    full.with_pick("titlePos", "middle").check("podcast").unwrap();
-    StyleChoice::default().with_pick("frame", "tall").with_pick("titlePos", "bottom").check("podcast").unwrap();
+    // Every place goes with every frame and every place of the captions: the title moves clear of faces and captions where it is drawn.
+    for frame in ["solo", "tall", "centered"] {
+        for place in ["top", "middle", "bottom"] {
+            StyleChoice::default().with_pick("frame", frame).with_pick("titlePos", place).check("podcast").unwrap();
+        }
+    }
 
     // The watermark: the logo or the handle, in one of five places; the top right corner is where it always was, and is not written.
     let mark = |what: &str, place: &str| {

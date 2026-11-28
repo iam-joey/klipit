@@ -3,7 +3,7 @@
 // preview and the export draw them the same way. Sizes are shares of the frame's width, so they sit the same on 9:16, 1:1 and 4:5.
 
 import type { Canvas2D } from './canvas.ts';
-import type { FollowBadge, Rect } from './clipfile.ts';
+import type { FollowBadge, MarkPlace, Rect } from './clipfile.ts';
 import { clamp, easeOutCubic } from './ease.ts';
 import { RED } from './template.ts';
 
@@ -128,17 +128,82 @@ const sizeOf = (art: unknown): { width: number; height: number } => {
 
 /** Where the logo `art` goes on `frame`: as large as fits its box, in the top right corner. */
 export function logoBox(art: unknown, frame: Frame): { x: number; y: number; width: number; height: number } {
-  const own = sizeOf(art);
-  const fit = Math.min((LOGO.widest * frame.width) / own.width, (LOGO.tallest * frame.width) / own.height);
-  const width = own.width * fit;
-  const margin = LOGO.margin * frame.width;
-  return { x: frame.width - margin - width, y: margin, width, height: own.height * fit };
+  return markBox(logoSize(art, frame), frame, 'top_right');
 }
 
-export function drawLogo(ctx: Canvas2D, art: unknown, frame: Frame): void {
-  const box = logoBox(art, frame);
+/** How big the logo `art` is drawn on `frame`: as large as fits its box. */
+export function logoSize(art: unknown, frame: Frame): { width: number; height: number } {
+  const own = sizeOf(art);
+  const fit = Math.min((LOGO.widest * frame.width) / own.width, (LOGO.tallest * frame.width) / own.height);
+  return { width: own.width * fit, height: own.height * fit };
+}
+
+/** A handle as a watermark: the size of its letters and the widest it gets (shares of the frame's width); a longer one is made smaller. */
+const MARK_TEXT = { size: 0.034, widest: 0.46, letter: 0.58, line: 1.3 };
+
+/** The room a text watermark is given on `frame`, before it is drawn (its letters are measured when it is): as wide as the text is likely to be. */
+export function markTextSize(text: string, frame: Frame): { width: number; height: number } {
+  const size = MARK_TEXT.size * frame.width;
+  return { width: Math.min(MARK_TEXT.widest * frame.width, text.length * size * MARK_TEXT.letter), height: size * MARK_TEXT.line };
+}
+
+/** The places of a watermark: which side of the frame it is at (0 left, 0.5 middle, 1 right) and whether at the top (`clips::MarkPlace` in the engine has the same names). */
+export const MARK_PLACES: Record<MarkPlace, { side: number; top: boolean }> = {
+  top_left: { side: 0, top: true },
+  top_right: { side: 1, top: true },
+  bottom_left: { side: 0, top: false },
+  bottom_right: { side: 1, top: false },
+  bottom_centre: { side: 0.5, top: false },
+};
+
+/** Where a watermark of `size` is at `place` on `frame`, with nothing in its way: the logo's margin from the edges. */
+export function markBox(size: { width: number; height: number }, frame: Frame, place: MarkPlace): Rect {
+  const margin = LOGO.margin * frame.width;
+  const { side, top } = MARK_PLACES[place];
+  return { x: margin + side * (frame.width - 2 * margin - size.width), y: top ? margin : frame.height - margin - size.height, ...size };
+}
+
+/**
+ * Where a watermark goes when other things are on the frame: at its place when that is clear of all of `taken` (the rooms of the title and the captions, the
+ * faces, the follow badge), else moved along its edge toward the middle of the frame's height, to the first clear spot; at its place when there is none. It
+ * is in one spot for the whole clip, so `taken` is everything that is anywhere in it.
+ */
+export function markSpot(size: { width: number; height: number }, frame: Frame, place: MarkPlace, taken: Rect[]): Rect {
+  const home = markBox(size, frame, place);
+  const step = 0.02 * frame.height * (MARK_PLACES[place].top ? 1 : -1);
+  const middle = (frame.height - size.height) / 2;
+  for (let y = home.y; step > 0 ? y <= middle : y >= middle; y += step) {
+    const box = { ...home, y };
+    if (!taken.some((other) => crosses(box, other))) return box;
+  }
+  return home;
+}
+
+export function drawLogo(ctx: Canvas2D, art: unknown, frame: Frame, box: Rect = logoBox(art, frame)): void {
   ctx.save();
   ctx.globalAlpha = LOGO.opacity;
   ctx.drawImage(art, box.x, box.y, box.width, box.height);
+  ctx.restore();
+}
+
+/** Draws a text watermark in `box`: white letters with a soft dark shadow, at the side of the box its place is at, made smaller when wider than the box. */
+export function drawMarkText(ctx: Canvas2D, font: string, text: string, box: Rect, place: MarkPlace): void {
+  let size = box.height / MARK_TEXT.line;
+  ctx.save();
+  ctx.font = `${size}px "${font}"`;
+  const wide = ctx.measureText(text).width;
+  if (wide > box.width) {
+    size *= box.width / wide;
+    ctx.font = `${size}px "${font}"`;
+  }
+  const { side } = MARK_PLACES[place];
+  ctx.globalAlpha = LOGO.opacity;
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = 'rgba(0,0,0,0.75)';
+  ctx.shadowBlur = size * 0.25;
+  ctx.shadowOffsetY = size * 0.06;
+  ctx.textAlign = side === 0 ? 'left' : side === 1 ? 'right' : 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, box.x + side * box.width, box.y + box.height / 2);
   ctx.restore();
 }

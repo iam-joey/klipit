@@ -69,7 +69,7 @@ export interface SceneResult {
 export function sceneOf(whole: ClipFile, logo?: HTMLImageElement | null): SceneResult {
   // The logo watermark is drawn once its picture is loaded; until then (or when it cannot be) the clip is drawn without it.
   const wanted = whole.recipe?.ending?.logo;
-  const clip = wanted && !logo ? ({ ...whole, recipe: { ...whole.recipe, ending: { ...whole.recipe!.ending, logo: undefined } } } as ClipFile) : whole;
+  const clip = wanted?.image && !logo ? ({ ...whole, recipe: { ...whole.recipe, ending: { ...whole.recipe!.ending, logo: undefined } } } as ClipFile) : whole;
   const attempt = (file: ClipFile) => {
     try {
       return { scene: createScene(file, styles, { fps: 30, stickers, logo: logo ?? undefined }), problem: null };

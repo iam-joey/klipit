@@ -20,11 +20,30 @@ export function endCardText(clip: ClipFile): string | null {
   return card?.text && !card.image ? card.text : null;
 }
 
-/** Draws the text of the end card on `ctx`, clearing it first. */
-export function drawEndCard(ctx: Canvas2D, clip: ClipFile, style: Style): void {
+/** The most of the frame a logo on the end card takes (shares of its width and height): it is its own size when smaller (`export/reveal.rs` has the same). */
+const CARD_LOGO = { width: 0.7, height: 0.4 };
+
+/** Where the logo of an end card goes on a frame: in the middle, its own size, made smaller to fit its share of the frame. */
+export function cardLogoBox(art: unknown, frame: { width: number; height: number }): { x: number; y: number; width: number; height: number } {
+  const own = art as { width?: number; height?: number };
+  const [width, height] = [own.width || 1, own.height || 1];
+  const fit = Math.min(1, (frame.width * CARD_LOGO.width) / width, (frame.height * CARD_LOGO.height) / height);
+  return { x: (frame.width - width * fit) / 2, y: (frame.height - height * fit) / 2, width: width * fit, height: height * fit };
+}
+
+/**
+ * Draws the text of the end card on `ctx`, clearing it first. With `logo`, a card that has a logo is drawn too (for the live preview: in the export the
+ * render reads the picture itself).
+ */
+export function drawEndCard(ctx: Canvas2D, clip: ClipFile, style: Style, logo?: unknown): void {
   const canvas = canvasOf(clip);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const card = clip.recipe?.ending?.card;
+  if (card?.image && logo) {
+    const box = cardLogoBox(logo, canvas);
+    ctx.drawImage(logo, box.x, box.y, box.width, box.height);
+    return;
+  }
   const text = endCardText(clip);
   if (!card || !text) return;
   const colour = card.colour ?? '#ffffff';
