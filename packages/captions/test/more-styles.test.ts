@@ -118,3 +118,14 @@ test('the story lines look is small and the glow phrase look glows every word, i
     assert.ok(r! >= 240 && g! >= 200 && b! < 256 && !(g! > r! + 20), `${colour} is white or warm yellow`);
   }
 });
+
+test('the light leak adds a few dozen overlay pictures to a clip at most, so that a later change cannot multiply them', () => {
+  // The pictures the export writes are one for each stretch of the clip in which what is on screen does not change.
+  const pictures = (clip: ClipFile) => createScene(clip, styles, { fps: 30 }).changes().filter((stretch) => stretch.key !== '').length;
+  for (const name of ['podcast', 'hinglish']) {
+    const clip = fixture(name);
+    const [plain, leaky] = [pictures(clip), pictures(withRecipe(clip, { cuts: 'leak' }))];
+    // Three flares of a third of a second at 30 frames a second: about ten pictures each.
+    assert.ok(leaky - plain > 0 && leaky - plain <= 30, `${name}: ${plain} pictures, ${leaky} with the leak`);
+  }
+});
