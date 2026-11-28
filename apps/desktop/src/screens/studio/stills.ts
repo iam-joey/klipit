@@ -1,7 +1,8 @@
 // The small stills of the Style Studio: one frame of the person's own clip, drawn the way a choice would make it (frame, crop, title, captions, card,
 // background), with the code the live preview draws with (`draw.ts` and the captions package), so that a still and the preview cannot differ.
 //
-// One frame of the clip's picture is kept for all of them (the video is not asked again). The stills are drawn one after another with a pause between,
+// One frame of the clip's picture is kept for all of them (it is not asked for again). In the app it is a small picture file the engine makes
+// (`pictureFrame`): a frame taken from a video element (`captureFrame`) comes out empty in the app's web view, and is only what is tried after it. The stills are drawn one after another with a pause between,
 // those in view first, so that the preview keeps playing smoothly; each is kept until the clip changes.
 
 import type { Behind, PreviewClip } from "../../lib/studio";
@@ -114,11 +115,37 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
   return { picture, ticker, words, look, frameHeight: high };
 }
 
+/** A frame from a picture file (the one the engine makes of a moment of the clip); null when the file cannot be shown. */
+export function pictureFrame(url: string): Promise<PictureSource | null> {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(image.naturalWidth > 0 ? { image, width: image.naturalWidth } : null);
+    image.onerror = () => resolve(null);
+    image.src = url;
+  });
+}
+
+/** Whether nothing at all was drawn on a canvas (every pixel looked at is see-through). A canvas that may not be read has a video's picture on it. */
+function isBlank(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {
+  try {
+    for (const [x, y] of [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] as const) {
+      if (ctx.getImageData(Math.floor(width * x), Math.floor(height * y), 1, 1).data[3] !== 0) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Why a frame could not be taken from the video, for the log. */
+export type CaptureProblem = "error" | "timeout" | "empty";
+
 /**
- * One frame of a video file, `at` seconds into it, kept on a canvas; null when the file cannot be played or does not answer in time. The video is let go
- * of once the frame is taken.
+ * One frame of a video file, `at` seconds into it, kept on a canvas; null when the file cannot be played, does not answer in time, or gives no picture
+ * (the app's web view says a video that is not on screen and never played is ready, and then draws nothing of it): `failed` is told which. The video is
+ * let go of once the frame is taken.
  */
-export function captureFrame(url: string, at: number): Promise<PictureSource | null> {
+export function captureFrame(url: string, at: number, failed?: (why: CaptureProblem) => void): Promise<PictureSource | null> {
   return new Promise((resolve) => {
     const video = document.createElement("video");
     video.muted = true;
@@ -127,13 +154,14 @@ export function captureFrame(url: string, at: number): Promise<PictureSource | n
     video.className = "studio-source";
     video.setAttribute("aria-hidden", "true");
     let settled = false;
-    const finish = (found: PictureSource | null) => {
+    const finish = (found: PictureSource | null, why?: CaptureProblem) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
       video.removeAttribute("src");
       video.load();
       video.remove();
+      if (!found && why) failed?.(why);
       resolve(found);
     };
     const take = () => {
@@ -143,12 +171,13 @@ export function captureFrame(url: string, at: number): Promise<PictureSource | n
       canvas.width = width;
       canvas.height = Math.round((width * video.videoHeight) / video.videoWidth);
       const ctx = canvas.getContext("2d");
-      if (!ctx) return finish(null);
+      if (!ctx) return finish(null, "error");
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      if (isBlank(ctx, canvas.width, canvas.height)) return finish(null, "empty");
       finish({ image: canvas, width });
     };
-    const timer = window.setTimeout(() => finish(null), CAPTURE_MS);
-    video.addEventListener("error", () => finish(null));
+    const timer = window.setTimeout(() => finish(null, "timeout"), CAPTURE_MS);
+    video.addEventListener("error", () => finish(null, "error"));
     video.addEventListener("loadedmetadata", () => {
       video.currentTime = Math.max(0, Math.min(at, (video.duration || at + 1) - 0.05));
     });
@@ -172,19 +201,16 @@ interface Waiting<Choice> {
 
 /** What the stills of one clip are made with. */
 export interface StillsSetup<Choice> {
-  /** The clip's picture as the window plays it, and the moment of that file to take; null when there is none. */
-  video: { url: string; at: number } | null;
+  /** The clip's picture at a moment of the clip (seconds); null when it cannot be had (the stills are then drawn plain). Asked once for each moment. */
+  frame(t: number): Promise<PictureSource | null>;
   /** The moment of the clip (seconds) a still shows unless it is asked for at another. */
   t: number;
-  /** The moment of the video file that shows the clip at `t` seconds, for a still asked for at a moment of its own. */
-  videoAt?: (t: number) => number;
   /** What a choice is drawn from. */
   inputOf(choice: Choice): StillInput;
   /** What tells two choices apart, for what a still shows. */
   keyOf(choice: Choice): string;
   /** For tests: what draws (`drawStill`) and what waits between two stills. */
   draw?: typeof drawStill;
-  capture?: typeof captureFrame;
   pause?: (then: () => void) => void;
 }
 
@@ -298,13 +324,11 @@ export class Stills<Choice> {
     if (generation === this.generation) this.running = false;
   }
 
-  /** The frame of the video at a moment of the clip, taken once. */
+  /** The frame of the clip's picture at a moment of the clip, taken once. */
   private frameAt(t: number): Promise<PictureSource | null> {
-    const { setup } = this;
     let found = this.frames.get(t);
     if (!found) {
-      const at = setup.video ? (t === setup.t || !setup.videoAt ? setup.video.at : setup.videoAt(t)) : 0;
-      found = setup.video ? (setup.capture ?? captureFrame)(setup.video.url, at) : Promise.resolve(null);
+      found = this.setup.frame(t).catch(() => null);
       this.frames.set(t, found);
     }
     return found;

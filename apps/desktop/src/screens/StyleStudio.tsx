@@ -3,6 +3,7 @@ import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
 import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleBlocked, StyleCatalog, StyleChoice, StyleGroup, StyleSection } from "../bridge/types";
 import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
+import { describeError } from "../lib/log";
 import { toProblem } from "../lib/problem";
 import { backgroundOf, choiceOfClip, choiceWith, choiceOfStyle, frameNotes, groupIsFor, groupMoment, notPlanned, plansNeeded, withPlans, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
 import { neighbour } from "../lib/results";
@@ -13,7 +14,7 @@ import { ShortcutsDialog, ShortcutsLink } from "../ui/Shortcuts";
 import { MusicNumbers, OptionGroup, Typed } from "./studio/Options";
 import { StudioPreview, type PreviewHandle } from "./studio/Preview";
 import { StillsContext, Tile } from "./studio/Still";
-import { Stills } from "./studio/stills";
+import { Stills, captureFrame, pictureFrame } from "./studio/stills";
 
 const OPENINGS = openingsFile as Record<string, Opening>;
 const COMPACT_BELOW = 760;
@@ -288,10 +289,27 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     // While the copy the window can play is being made there is no picture to take a frame of: the stills wait for it, so that none is drawn twice.
     if (!look || !catalog || copy === "making") return null;
     const t = stillMoment(look.clip);
+    const { kept } = look.clip;
+    const start = picture?.source_start ?? 0;
     return new Stills<StyleChoice>({
-      video: videoUrl ? { url: videoUrl, at: Math.max(0, toSource(look.clip.kept, t) - (picture?.source_start ?? 0)) } : null,
+      // The engine's picture file of the moment first: a frame taken from a video element comes out empty in the app's window. Then the video the
+      // window plays (the mock-up in a browser has nothing else); then none, and the stills are drawn plain. Why is put in the log.
+      frame: async (moment) => {
+        const at = toSource(kept, moment);
+        const why: string[] = [];
+        const file = await bridge.studioFrame(videoKey, clip, at).catch((thrown) => {
+          why.push(`the engine made no picture (${describeError(thrown)})`);
+          return null;
+        });
+        const made = file ? await pictureFrame(bridge.assetUrl(file)) : null;
+        if (made) return made;
+        if (file) why.push("the window could not show the engine's picture");
+        const taken = videoUrl ? await captureFrame(videoUrl, Math.max(0, at - start), (problem) => why.push(`the video gave no frame (${problem})`)) : null;
+        // Said only where the engine was asked and the stills are worse for it: the mock-up has no engine picture and says nothing.
+        if (why.length > 0) void bridge.logFromWindow(taken ? "info" : "warn", "studio", `Stills: ${taken ? "frame taken from the video" : "drawn without the clip's picture"}: ${why.join("; ")}`);
+        return taken;
+      },
       t,
-      videoAt: (moment) => Math.max(0, toSource(look.clip.kept, moment) - (picture?.source_start ?? 0)),
       inputOf: (choice) => ({ clip: plannedClip(look, catalog, choice), frameHeight: frameHeightOf(choice), behind: behindOf(catalog, choice, shownRef.current), logoUrl: choice.logo ? shownRef.current[choice.logo] || null : null }),
       keyOf: (choice) => JSON.stringify([groupIds.map((id) => choice[id]), CLIP_FIELDS.map((field) => choice[field]), choice.bgColour, choice.bgFrom, choice.bgTo, choice.bgImage && shownRef.current[choice.bgImage], choice.logo && shownRef.current[choice.logo]]),
     });

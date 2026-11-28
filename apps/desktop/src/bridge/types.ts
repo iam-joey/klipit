@@ -963,7 +963,7 @@ export interface ReportSent {
 
 export type LogLevel = "error" | "warn" | "info" | "debug";
 /** What a window log line is about: an uncaught error, an unhandled promise rejection, the React error boundary, or a pressed button. */
-export type LogSource = "error" | "rejection" | "react" | "action";
+export type LogSource = "error" | "rejection" | "react" | "action" | "studio";
 
 /** Everything the window can ask of the engine. A failed request rejects with a Problem. */
 export interface Bridge {
@@ -1038,6 +1038,12 @@ export interface Bridge {
   studioPicture(key: string, clip: string): Promise<Pick<StudioLook, "picture" | "picture_missing">>;
   /** A small copy of the clip's picture that the window can play, for a picture that is not `playable` (a few seconds the first time; kept after). */
   studioPreviewCopy(key: string, clip: string): Promise<StudioPicture>;
+  /**
+   * One frame of the clip's picture as a small picture file, the one shown `at` seconds of the whole video (made in a fraction of a second the first time; kept
+   * after): what the small stills of the Style Studio are drawn from. The file's path, for `assetUrl`; null where no such file is made (the mock-up in a
+   * browser, which takes the frame from the video it plays).
+   */
+  studioFrame(key: string, clip: string, at: number): Promise<string | null>;
   /** Makes the next batch of lower-scored clips. */
   showMore(key: string): Promise<JobView>;
   /** Confirms or moves the facecam box (pixels of the video), or null for "use the full frame on blur". Re-renders. */

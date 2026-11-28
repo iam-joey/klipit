@@ -56,6 +56,7 @@ export const tauriBridge: Bridge = {
   studioLook: (key, clip, keys) => ask("studio_look", { key, clip, keys: keys ?? null }),
   studioPicture: (key, clip) => ask("studio_picture", { key, clip }),
   studioPreviewCopy: (key, clip) => ask("studio_preview_copy", { key, clip }),
+  studioFrame: (key, clip, at) => ask("studio_frame", { key, clip, at }),
   myStyle: () => ask("my_style"),
   saveMyStyle: (choice) => ask("save_my_style", { choice }),
   clearMyStyle: () => ask("clear_my_style"),

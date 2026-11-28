@@ -7,7 +7,7 @@ import { toProblem } from "../lib/problem";
 import { mockStudioLook } from "./mockStudioLook";
 import type { Bridge, StudioLook, StyleBlocked, StyleCatalog, StyleChoice, StyleGroupId, StylePick } from "./types";
 
-type Methods = Pick<Bridge, "styleCatalog" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook" | "studioPicture" | "studioPreviewCopy" | "styleBlocked">;
+type Methods = Pick<Bridge, "styleCatalog" | "applyStyle" | "applyStyleToAll" | "myStyle" | "saveMyStyle" | "clearMyStyle" | "studioLook" | "studioPicture" | "studioPreviewCopy" | "studioFrame" | "styleBlocked">;
 
 /** The list as the engine serves it. */
 export function studioCatalog(): StyleCatalog {
@@ -96,6 +96,8 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
       if (!look.picture) throw toProblem({ code: "bad_file", message: "This video's picture is not on this Mac right now.", fix: null, subject: null, detail: null });
       return { ...look.picture, playable: true };
     },
+    // No picture file is made here: the stills take their frame from the video the browser plays.
+    studioFrame: async () => null,
     myStyle: async () => saved,
     async saveMyStyle(choice) {
       check(choice);

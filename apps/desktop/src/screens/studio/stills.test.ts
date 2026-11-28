@@ -8,7 +8,7 @@ function setup() {
   const drawn: string[] = [];
   const pauses: (() => void)[] = [];
   const stills = new Stills<Choice>({
-    video: null,
+    frame: async () => null,
     t: 1,
     inputOf: (choice) => {
       if (choice.bad) throw new Error("cannot be drawn");
@@ -78,6 +78,38 @@ describe("the stills of a clip", () => {
     await step();
     expect(bad).toHaveBeenCalledWith("failed");
     expect(drawn).toEqual(["b"]);
+  });
+
+  it("asks for the clip's picture once for each moment, and draws plain when it cannot be had", async () => {
+    const asked: number[] = [];
+    const frames: unknown[] = [];
+    const pauses: (() => void)[] = [];
+    const picture = { image: document.createElement("canvas"), width: 1280 };
+    const stills = new Stills<Choice>({
+      frame: (t) => {
+        asked.push(t);
+        return t === 1 ? Promise.resolve(picture) : Promise.reject(new Error("no picture"));
+      },
+      t: 1,
+      inputOf: (choice) => ({ clip: { id: choice.id } as never, frameHeight: 1920, behind: null, logoUrl: null }),
+      keyOf: (choice) => choice.id,
+      draw: (_input, frame) => {
+        frames.push(frame);
+        return { picture: document.createElement("canvas"), ticker: null, words: null, look: null, frameHeight: 1920 } as Still;
+      },
+      pause: (then) => void pauses.push(then),
+    });
+    const step = async () => {
+      pauses.shift()?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    stills.want({ id: "a" }, 240, false, () => {});
+    stills.want({ id: "b" }, 240, false, () => {});
+    stills.want({ id: "c" }, 240, false, () => {}, 7);
+    stills.want({ id: "d" }, 240, false, () => {}, 7);
+    for (let i = 0; i < 4; i += 1) await step();
+    expect(asked).toEqual([1, 7]);
+    expect(frames).toEqual([picture, picture, null, null]);
   });
 
   it("forgets everything when cleared, and can be asked again", async () => {

@@ -329,6 +329,13 @@ pub async fn studio_preview_copy(key: String, clip: String) -> Reply<studio::Pic
     blocking(move || studio::preview_copy_for_video(&key, &clip).map_err(problem)).await
 }
 
+/// One frame of a clip's picture as a small picture file, the one shown `at` seconds of the whole video, made now when it is not there (a fraction of a
+/// second): what the small stills of the Style Studio are drawn from. The file is in the video's work folder, which the window may open.
+#[tauri::command]
+pub async fn studio_frame(key: String, clip: String, at: f64) -> Reply<PathBuf> {
+    blocking(move || studio::frame_for_video(&key, &clip, at).map_err(problem)).await
+}
+
 /// Lets the window show a picture the person chose (a logo or a background for the Style Studio preview): only a picture file, only that file.
 #[tauri::command]
 pub fn allow_picture(app: AppHandle, path: PathBuf) -> Reply<()> {
