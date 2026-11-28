@@ -1193,6 +1193,9 @@ fn layout_settings_of(
         if !corners.is_empty() {
             entry.entry("corners".to_string()).or_insert_with(|| json!(corners));
         }
+        if let Some(measures) = stretch.layout.measures() {
+            entry.entry("measures".to_string()).or_insert_with(|| json!(measures));
+        }
         if stretch.fit.placement.contains_key("window") {
             entry.entry("rings".to_string()).or_insert_with(|| json!({"window": layouts.shapes.window.ring}));
         }
@@ -1416,6 +1419,21 @@ mod tests {
         // A clip file with none still reads, and the note is left out of the file when there is none.
         clip.planned_for = None;
         assert!(!serde_json::to_string(&clip).unwrap().contains("planned_for"));
+    }
+
+    #[test]
+    fn a_card_layout_writes_its_measures_for_the_captions_program_and_no_other_layout_does() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        for (layout, measures) in [
+            ("post_card", json!({"pad": 44.0, "gap": 28.0, "avatar": 104.0, "icons": 40.0})),
+            ("news_card", json!({"banner": 84.0, "news_gap": 22.0, "ticker": 66.0, "safe_bottom": 330.0})),
+        ] {
+            let mut asked = inputs(&scan, &settings, "podcast");
+            asked.layout = Some(layout);
+            assert_eq!(plan(&styled(json!({"bg": null})), &asked).layout_settings[layout]["measures"], measures, "{layout}");
+        }
+        let made = plan(&styled(json!({"bg": null})), &inputs(&scan, &settings, "podcast"));
+        assert!(made.layout_settings.values().all(|entry| !entry.contains_key("measures")));
     }
 
     #[test]

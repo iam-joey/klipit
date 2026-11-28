@@ -122,7 +122,7 @@ export interface ClipFile {
   parts: Part[];
   /** The close-up the picture is cut in to from a moment of the video on (1 is the whole crop): `[{at, zoom}]`, `at` in seconds of the video. */
   zooms?: { at: number; zoom: number }[];
-  layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect>; corners?: Record<string, number> } | undefined>;
+  layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect>; corners?: Record<string, number>; measures?: Record<string, number> } | undefined>;
   captions: { style: string; keywords: string[] };
   /** Only the emphasis and sticker effects are drawn here; the rest is the video's. */
   effects?: Effect[];

@@ -205,3 +205,26 @@ test('a card sets its headline once: a later picture of the same card measures n
   // The headline's fit (a call for each word at each size tried) is not repeated.
   assert.ok(later < first, `${later} measurements for the second picture, ${first} for the first`);
 });
+
+test('a card is drawn with the measures its layout wrote into the clip file, and with the old numbers when the file has none', () => {
+  const drawnBytes = (clip: ClipFile): Buffer => {
+    const scene = createScene(clip, styles);
+    const { ctx } = canvas();
+    scene.draw(ctx, scene.shown.find((one) => one.kind === 'caption')!.start + 0.05);
+    return Buffer.from(ctx.getImageData(0, 0, 1080, 1920).data.buffer);
+  };
+  const withMeasures = (clip: ClipFile, layout: 'post_card' | 'news_card', measures: Record<string, number>): ClipFile => changed(clip, (copy) => (copy.layout_settings[layout]!.measures = measures));
+  const [post, news] = [carded(POST), carded({ kind: 'news' })];
+  // What the layouts wrote when they were first written is what a file with none is drawn with: the same picture.
+  const first = { pad: 44, gap: 28, avatar: 104, icons: 40, banner: 84, news_gap: 22, ticker: 66, safe_bottom: 330 };
+  assert.ok(drawnBytes(post).equals(drawnBytes(withMeasures(post, 'post_card', first))));
+  assert.ok(drawnBytes(news).equals(drawnBytes(withMeasures(news, 'news_card', first))));
+  // Another number is drawn: a bigger avatar, a taller ticker (and the strip says so, sitting higher).
+  assert.ok(!drawnBytes(post).equals(drawnBytes(withMeasures(post, 'post_card', { avatar: 120 }))));
+  assert.ok(!drawnBytes(news).equals(drawnBytes(withMeasures(news, 'news_card', { ticker: 80 }))));
+  const strip = (clip: ClipFile) => createScene(clip, styles).ticker!;
+  assert.deepEqual([strip(news).y, strip(news).height], [1920 - 330 - 66, 66]);
+  assert.deepEqual([strip(withMeasures(news, 'news_card', { ticker: 80, safe_bottom: 300 })).y, strip(withMeasures(news, 'news_card', { ticker: 80, safe_bottom: 300 })).height], [1920 - 300 - 80, 80]);
+  // A number that is not one is ignored.
+  assert.ok(drawnBytes(post).equals(drawnBytes(withMeasures(post, 'post_card', { avatar: Number.NaN }))));
+});

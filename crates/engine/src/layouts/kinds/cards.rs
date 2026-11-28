@@ -6,7 +6,7 @@
 //! The captions program draws the card itself (`packages/captions/src/template.ts`): the page, the card, its texts and a hole where the
 //! window is, so that the picture shows through. It finds everything it needs in the clip file: the window is the placement of the
 //! picture, the headline and avatar row are the title zone, the captions go in the captions zone. Where the card, the banner and the ticker
-//! sit is worked out from those, with the measures below (kept in `template.ts`, which says so). The window is as large as fits, in the
+//! sit is worked out from those, with the measures below, which each layout writes into the clip file (`measures`) for the program to read. The window is as large as fits, in the
 //! picture's own proportions, so that nothing is stretched, and the card is as high as its window makes it.
 
 use std::collections::BTreeMap;
@@ -86,6 +86,10 @@ impl Layout for PostCard {
         Some(POST_WINDOW_RADIUS)
     }
 
+    fn measures(&self) -> Option<BTreeMap<&'static str, f64>> {
+        Some(BTreeMap::from([("pad", PAD), ("gap", GAP), ("avatar", AVATAR), ("icons", ICONS)]))
+    }
+
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
         made_for(self, &view.settings.zones)?;
         let (picture, w, h) = window(view, WIDE - 2.0 * PAD);
@@ -126,6 +130,10 @@ impl Layout for NewsCard {
 
     fn window_radius(&self) -> Option<u32> {
         Some(0)
+    }
+
+    fn measures(&self) -> Option<BTreeMap<&'static str, f64>> {
+        Some(BTreeMap::from([("banner", BANNER), ("news_gap", NEWS_GAP), ("ticker", TICKER), ("safe_bottom", SAFE_BOTTOM)]))
     }
 
     fn fit(&self, view: &View) -> Result<Fit, Reason> {

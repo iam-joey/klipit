@@ -269,6 +269,12 @@ pub trait Layout: Sync {
         None
     }
 
+    /// The measures of a layout whose card the captions program draws, by name: the clip file carries them (`measures`) so that the program draws the card where
+    /// the layout put it, with no copy of the numbers of its own for a clip planned now.
+    fn measures(&self) -> Option<BTreeMap<&'static str, f64>> {
+        None
+    }
+
     /// Whether a person may pick it as a layout: a card layout (`kinds::cards`) comes with its template instead.
     fn listed(&self) -> bool {
         true
