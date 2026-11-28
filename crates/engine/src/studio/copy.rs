@@ -29,6 +29,9 @@ const TALLEST: u32 = 1080;
 /// The room kept before and after the clip's stretch, for the moves that start before the first word.
 const ROOM: f64 = 0.5;
 
+/// The widest a still frame is (pixels): more than the small stills of the screen show.
+const FRAME_WIDEST: u32 = 1280;
+
 /// What the window can play, as ffprobe says it: H.264 with 8-bit 4:2:0 colour, in an mp4, mov or m4v.
 fn plays_in_the_window(probe: &Value) -> bool {
     let containers = probe["format"]["format_name"].as_str().unwrap_or_default();
@@ -113,6 +116,38 @@ pub fn preview_copy(folder: &Path, clip: &str, picture: &Picture, (from, to): (f
     Ok(made)
 }
 
+/// One frame of `picture` as a JPEG, the one shown `at` seconds of the whole video, made if it is not there yet (a fraction of a second), in the `clip`
+/// folder of `folder` beside the copy. The small stills of the studio screen are drawn from it: a picture file is something the window always shows,
+/// whereas a frame taken from a video element comes out empty in the app's web view. Made from the video as it is, whatever the window can play.
+pub fn frame(folder: &Path, clip: &str, picture: &Picture, at: f64) -> Result<PathBuf> {
+    let at = at.max(picture.source_start);
+    let file: PathBuf = folder.join(FOLDER).join(clip).join(format!("frame-{:.0}.jpg", at * 1000.0));
+    if file.metadata().is_ok_and(|have| have.len() > 0) {
+        return Ok(file);
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // Written under another name and renamed, so that a frame that was stopped half-way is never shown.
+    let partial = file.with_extension("part.jpg");
+    let mut command = Command::new(tool("ffmpeg")?);
+    command
+        .args(["-y", "-v", "error", "-nostdin", "-ss", &format!("{:.3}", at - picture.source_start)])
+        .args(OPEN_ONLY)
+        .arg("-i")
+        .arg(&picture.file)
+        .args(["-map", "0:v:0", "-frames:v", "1", "-vf", &format!("scale='min({FRAME_WIDEST},iw)':-2,format=yuvj420p"), "-q:v", "4", "-f", "mjpeg"])
+        .arg(&partial);
+    let out = run(&mut command, None, Duration::from_secs(60))?;
+    // A moment past the end of the file gives no frame and no error.
+    if !out.success || !partial.metadata().is_ok_and(|have| have.len() > 0) {
+        let _ = std::fs::remove_file(&partial);
+        bail!("ffmpeg could not take a frame for the stills: {}", out.last_error_line());
+    }
+    std::fs::rename(&partial, &file)?;
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +177,32 @@ mod tests {
             assert_eq!(args[..2], ["-c:v", "libx264"]);
             assert!(args.contains(&settings.draft.crf.to_string()) && args.contains(&settings.draft.preset));
         }
+    }
+
+    #[test]
+    fn a_frame_for_the_stills_is_a_small_picture_made_once_and_none_is_made_past_the_end() {
+        let Ok(ffmpeg) = tool("ffmpeg") else { return };
+        let folder = crate::process::scratch("studio-copy-frame");
+        let video = folder.join("talk.mp4");
+        let made = Command::new(ffmpeg).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p"]).arg(&video).status();
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        // The file starts 10 seconds into the whole video.
+        let picture = Picture { file: video, source_start: 10.0, playable: true };
+        let file = frame(&folder, "one", &picture, 11.5).unwrap();
+        assert_eq!(file, folder.join(FOLDER).join("one").join("frame-11500.jpg"));
+        let bytes = std::fs::read(&file).unwrap();
+        assert_eq!(bytes[..2], [0xff, 0xd8], "a JPEG");
+        let size = crate::intake::media::probe(&file).unwrap();
+        assert_eq!((size.width, size.height), (1280, 720));
+        // Asked for again, it is the same file, not made again.
+        let first = file.metadata().unwrap().modified().unwrap();
+        assert_eq!(frame(&folder, "one", &picture, 11.5).unwrap(), file);
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), first);
+        // A moment the file does not hold gives an error and leaves nothing behind.
+        assert!(frame(&folder, "one", &picture, 60.0).is_err());
+        assert_eq!(std::fs::read_dir(folder.join(FOLDER).join("one")).unwrap().count(), 1);
     }
 
     #[test]

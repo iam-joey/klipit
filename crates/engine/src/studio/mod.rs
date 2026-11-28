@@ -33,7 +33,7 @@ pub use catalog::{
     Section, Status, Style,
 };
 pub use choice::{Blocked, Built, Pick, StyleChoice};
-pub use look::{look_for_video, picture_for_video, preview_copy_for_video, Look, Picture, PictureFound, Planned};
+pub use look::{frame_for_video, look_for_video, picture_for_video, preview_copy_for_video, Look, Picture, PictureFound, Planned};
 
 use crate::clips::{self, ClipFile, Opening};
 use crate::paths;

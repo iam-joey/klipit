@@ -396,6 +396,18 @@ pub fn preview_copy_for_video(key: &str, clip: &str) -> Result<Picture> {
     copy::preview_copy(&folder, &clip.id, &original, span)
 }
 
+/// One frame of a clip's picture as a small JPEG file, the one shown `at` seconds of the whole video, made now if it is not there: what the small stills
+/// of the studio screen are drawn from. Kept beside the preview copy, and removed with it.
+pub fn frame_for_video(key: &str, clip: &str, at: f64) -> Result<PathBuf> {
+    let folder = crate::results::folder_of(key);
+    let manifest = intake::open(&folder)?;
+    let clip = clips::load(&one_clip(&folder, clip)?)?;
+    let span = reach(&clip, manifest.info.duration);
+    let found = part_for(&folder, &manifest, span.0, span.1, Size::default().width())?;
+    let original = Picture { file: found.file, source_start: found.source_start, playable: false };
+    copy::frame(&folder, &clip.id, &original, at.clamp(span.0, span.1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
