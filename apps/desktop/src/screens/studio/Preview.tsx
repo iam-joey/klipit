@@ -9,6 +9,10 @@ import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit"
 export interface PreviewHandle {
   /** Plays from this many seconds into the clip (what clicking a move does). */
   playFrom(seconds: number): void;
+  /** What the keyboard does: play or pause, move by some seconds (negative for back), sound on or off. Each is a button on the preview too. */
+  togglePlay(): void;
+  step(seconds: number): void;
+  toggleSound(): void;
 }
 
 /** A row of the matrix that turns a pixel into twice its luma (Rec. 709) in each colour. */
@@ -184,6 +188,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       setPlaying(true);
       if (video.current && latest.current.hasVideo) void video.current.play().catch(() => {});
     },
+    togglePlay: () => setPlaying((on) => !on),
+    step: (seconds) => seekTo(live.current.t + seconds),
+    toggleSound: () => latest.current.hasVideo && setSound((on) => !on),
   }));
 
   // Play and pause.

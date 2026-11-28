@@ -9,6 +9,8 @@ import { Results } from "./Results";
 beforeEach(() => {
   // jsdom cannot draw; the preview then draws nothing and everything else still runs.
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  // The app runs on a Mac: Cmd is the shortcuts' modifier key.
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
 });
 
 async function openStudio(prepare: (bridge: ReturnType<typeof createMockBridge>) => void = () => {}, waitForScreen = true) {
@@ -221,6 +223,45 @@ describe("Style Studio", () => {
     await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
     await waitFor(() => expect(apply).toHaveBeenCalled());
     expect(apply.mock.calls[0]![2]).toMatchObject({ frame: "solo", musicVolume: -20 });
+  });
+
+  it("answers the keyboard: sections by number, Cmd+Return applies to the clip, Cmd+S saves, Esc goes back, ? lists the keys; nothing while typing", async () => {
+    const { bridge, user } = await openStudio();
+    const apply = vi.spyOn(bridge, "applyStyle");
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    // 1 to 6 go to the six sections (the one that has the focus is the section named in the shortcut's list).
+    await user.keyboard("3");
+    await waitFor(() => expect(document.activeElement?.id).toBe("studio-section-templates"));
+    expect(scroll).toHaveBeenCalled();
+    await user.keyboard("5");
+    await waitFor(() => expect(document.activeElement?.id).toBe("studio-section-music"));
+    // The list of keys opens on "?" and from the Shortcuts link, and closes on Esc without leaving the studio.
+    await user.keyboard("?");
+    const dialog = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(within(dialog).getByText("Apply to this clip")).toBeTruthy();
+    expect(within(dialog).getByText("Go to 3. Templates")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Style Studio" })).toBeTruthy();
+    // Nothing is made by a key while a box is open, or while a field has the focus.
+    const field = screen.getByRole("combobox", { name: "Choose a clip" });
+    field.focus();
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(apply).not.toHaveBeenCalled();
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+  });
+
+  it("saves as my style on Cmd+S and goes back on Esc", async () => {
+    const { bridge, user } = await openStudio();
+    const save = vi.spyOn(bridge, "saveMyStyle");
+    await user.keyboard("{Meta>}s{/Meta}");
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await screen.findByText(/Saved\./);
+    await user.keyboard("{Escape}");
+    expect((await screen.findAllByRole("article")).length).toBeGreaterThan(0);
   });
 
   it("goes back to the clips without making anything", async () => {

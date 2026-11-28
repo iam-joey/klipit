@@ -123,7 +123,7 @@ type Tab = "caption" | "cover" | "song";
 const TAB_LABELS: Record<Tab, string> = { caption: "Caption", cover: "Cover", song: "Song" };
 
 /** One clip: a preview to play, its hook title, the score and what it is, and one of its Instagram caption, cover and song at a time. */
-export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chatting, edited, look }: { card: Card; videoKey?: string; ticked: boolean; onTick: (on: boolean) => void; onChat?: () => void; onStyle?: () => void; chatting?: boolean; edited?: boolean; look?: QuickLook }) {
+export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chatting, edited, look, current, onCurrent }: { card: Card; videoKey?: string; ticked: boolean; onTick: (on: boolean) => void; onChat?: () => void; onStyle?: () => void; chatting?: boolean; edited?: boolean; look?: QuickLook; /** The keyboard shortcuts act on this clip. */ current?: boolean; /** Played, clicked or focused: the keyboard goes to this clip. */ onCurrent?: () => void }) {
   const bridge = useBridge();
   const base = useId();
   const poster = card.poster ? bridge.assetUrl(card.poster) : undefined;
@@ -138,9 +138,9 @@ export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chat
     document.getElementById(`${base}-tab-${next}`)?.focus();
   };
   return (
-    <article className={`clip ${ticked ? "" : "unticked"}`} aria-label={card.title}>
+    <article className={`clip ${ticked ? "" : "unticked"} ${current ? "current" : ""}`} aria-label={card.title} data-clip-id={card.id} onPointerDown={onCurrent} onFocus={onCurrent}>
       <div className="clip-media">
-        {look ? <video controls preload="metadata" src={lookSource(bridge, look)} aria-label={`Quick look at ${card.title} with your changes`} /> : card.preview ? <video controls preload="none" poster={poster} src={`${bridge.assetUrl(card.preview)}?v=${card.preview_version}`} aria-label={`Preview of ${card.title}`} /> : poster ? <img src={poster} alt="" /> : <span>Making the preview…</span>}
+        {look ? <video controls preload="metadata" onPlay={onCurrent} src={lookSource(bridge, look)} aria-label={`Quick look at ${card.title} with your changes`} /> : card.preview ? <video controls preload="none" onPlay={onCurrent} poster={poster} src={`${bridge.assetUrl(card.preview)}?v=${card.preview_version}`} aria-label={`Preview of ${card.title}`} /> : poster ? <img src={poster} alt="" /> : <span>Making the preview…</span>}
       </div>
       <div className="clip-body">
         <div className="clip-title">

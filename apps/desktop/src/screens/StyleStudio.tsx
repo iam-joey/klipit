@@ -5,7 +5,9 @@ import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { toProblem } from "../lib/problem";
 import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, pickedWith, withStarts, type Opening, type TypedInput } from "../lib/studio";
+import { stepSeconds, useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
+import { ShortcutsDialog, ShortcutsLink } from "../ui/Shortcuts";
 import { MusicNumbers, OptionGroup, Typed } from "./studio/Options";
 import { StudioPreview, type PreviewHandle } from "./studio/Preview";
 
@@ -89,6 +91,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   /** Where the window can show each picture the person chose (a background): asked for when it is chosen. */
   const [shown, setShown] = useState<Record<string, string>>({});
   const [compact, setCompact] = useState(false);
+  const [help, setHelp] = useState(false);
   const preview = useRef<PreviewHandle>(null);
   const latest = useRef<StyleChoice | null>(null);
   latest.current = picks;
@@ -280,6 +283,37 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     }
   }
 
+  /** Shows a section: the tab in a narrow window, else the section scrolled to the top. */
+  function jumpTo(id: string) {
+    setTab(id);
+    requestAnimationFrame(() => {
+      const element = document.getElementById(`studio-section-${id}`);
+      element?.scrollIntoView({ block: "start", behavior: "smooth" });
+      element?.focus({ preventScroll: true });
+    });
+  }
+  /** The clip `by` places on in the list, when there is one. */
+  const moveClip = (by: number) => {
+    const next = cards[cards.findIndex((one) => one.id === clip) + by];
+    if (next && !loading) setClip(next.id);
+  };
+  const apply = (which: "clip" | "mine") => full && busy === null && void run(which);
+  useShortcuts("studio", {
+    help: () => setHelp(true),
+    play: () => preview.current?.togglePlay(),
+    back: () => preview.current?.step(stepSeconds(false, false)),
+    forward: () => preview.current?.step(stepSeconds(false, true)),
+    backMore: () => preview.current?.step(stepSeconds(true, false)),
+    forwardMore: () => preview.current?.step(stepSeconds(true, true)),
+    sound: () => preview.current?.toggleSound(),
+    previousClip: () => moveClip(-1),
+    nextClip: () => moveClip(1),
+    ...Object.fromEntries(sections.slice(0, 6).map((one, index) => [`section${index + 1}`, () => jumpTo(one.id)])),
+    applyToClip: () => apply("clip"),
+    saveAsMine: () => apply("mine"),
+    close: onClose,
+  });
+
   const tabs: [string, string][] = [["styles", "Styles"], ...sections.map((section): [string, string] => [section.id, section.title])];
   const showing = (id: string) => !compact || tab === id;
 
@@ -290,6 +324,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
           ← Back to clips
         </Button>
         <h1>Style Studio</h1>
+        <ShortcutsLink onClick={() => setHelp(true)} />
         {mine ? (
           <p className="small">
             You are using your own style for new videos. <StopUsingIt onClick={stopMine} />
@@ -335,7 +370,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
             {showing("styles") ? <ReadyMade styles={styles.styles} tags={styles.tags} current={current} onPick={resetTo} /> : null}
             {sections.map((section) =>
               showing(section.id) ? (
-                <section key={section.id} className="studio-panel" aria-label={section.title}>
+                <section key={section.id} id={`studio-section-${section.id}`} tabIndex={-1} className="studio-panel" aria-label={section.title}>
                   <h2>
                     <span className="studio-num">{section.number}</span>
                     {section.title}
@@ -367,6 +402,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
           </Button>
         </div>
       </div>
+      {help ? <ShortcutsDialog screen="studio" onClose={() => setHelp(false)} /> : null}
     </div>
   );
 }
