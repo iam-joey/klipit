@@ -37,6 +37,13 @@ use crate::problem::{Code, Problem};
 pub const FACECAM_LAYOUT: &str = "facecam_above_gameplay";
 /// A stretch that follows a person is never cut shorter than this when the person drifts out of the crop.
 const LEAST_STRETCH: f64 = 1.0;
+/// With the picture over the whole frame, a stretch is aimed at where the face is over its first moments (not at the middle of the whole shot, which a person
+/// who moves is far from at the start), and the face keeps this share of its own size as room round it inside the crop.
+const AIM_AHEAD: f64 = 1.5 * LEAST_STRETCH;
+const AIM_WINDOWS: [f64; 4] = [AIM_AHEAD, LEAST_STRETCH, 0.5 * LEAST_STRETCH, 0.2];
+const FACE_MARGIN: f64 = 0.05;
+/// ...and it is looked at from this long after a stretch starts, so that a face too big for its room cannot move the crop on again and again.
+const LOOK_AFTER: f64 = 0.5;
 /// A zoom smaller than this is not worth making.
 const LEAST_ZOOM: f64 = 1.04;
 
@@ -520,6 +527,7 @@ fn stretches_of(layout: &'static dyn Layout, ground: &Ground, notes: &mut Vec<Fa
                         }
                     },
                     face_fit,
+                    settings.layouts.zones.whole_frame,
                 )
             };
             let wide = || {
@@ -652,6 +660,7 @@ fn picture_in_picture(ground: &Ground, here: &[usize]) -> Result<Vec<Stretch>, R
             label,
             &|from, to, face, label| ground.stretch(&PictureInPicture, (from, to), Shown { focus: face, partner: Some(window), third: None, camera }, label, false),
             settings.layouts.speaker_focus.face_fit,
+            false,
         )?);
     }
     Ok(made)
@@ -748,28 +757,61 @@ const CLUSTER_SHAPE: f64 = 16.0 / 9.0;
 const CLUSTER_NARROWEST: f64 = 0.4;
 const CLUSTER_WIDEST: f64 = 0.85;
 
-/// The stretches that show one person from `start` to `end`: one crop, moved on only if the face drifts out of it.
+/// The stretches that show one person from `start` to `end`: one crop, moved on only if the face drifts out of it. With `whole` (the picture fills the frame,
+/// so a face cut by its edge is plain to see) the crop is aimed at the face's place just after the stretch starts, and the face must stay whole inside it with
+/// a little room round it: a face that leaves it moves the crop on at once, and not only after the least stretch.
 fn follow(
     person: &Person,
     (start, end): (f64, f64),
     label: Option<String>,
     show: &dyn Fn(f64, f64, Option<Area>, Option<String>) -> Result<Stretch, Reason>,
     face_fit: f64,
+    whole: bool,
 ) -> Result<Vec<Stretch>, Reason> {
-    let mut made = Vec::new();
+    let mut made: Vec<Stretch> = Vec::new();
     let mut from = start;
     while from < end - 1e-6 {
+        let aimed = if whole { (from + AIM_AHEAD).min(end) } else { end };
         let usual = person
-            .usual(from, end)
+            .usual(from, aimed)
+            .or_else(|| person.usual(from, end))
             .or_else(|| person.usual(f64::MIN, f64::MAX))
             .ok_or(Reason::NoFace)?;
-        let first = show(from, end, Some(box_of(&usual)), label.clone())?;
+        // With the picture over the whole frame the crop is made for all the places the face is in over the first moments, when one crop can hold them all: over
+        // the longest of a few windows that it can, and, a face that moves too much for any, for where the face is at the start.
+        let held = |window: f64| {
+            person.raw.iter().filter(|point| point.t >= from && point.t < (from + window).min(end)).map(box_of).reduce(|a, b| {
+                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                Area::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+            })
+        };
+        let first = if whole {
+            AIM_WINDOWS.iter().find_map(|&window| held(window).and_then(|reach| show(from, end, Some(reach), label.clone()).ok())).map_or_else(|| show(from, end, Some(box_of(&usual)), label.clone()), Ok)?
+        } else {
+            show(from, end, Some(box_of(&usual)), label.clone())?
+        };
         let crop = first.fit.crops["picture"];
-        let left = person
-            .track
-            .iter()
-            .filter(|point| point.t >= from + LEAST_STRETCH && point.t < end)
-            .find(|point| crop.holds(&box_of(point)) < face_fit);
+        // Aimed again at the same crop, the face is no better held: it stays.
+        if whole && made.last().is_some_and(|last| last.fit.crops["picture"] == crop) {
+            let last = made.last_mut().expect("there is one");
+            last.end = end;
+            break;
+        }
+        let kept = |point: &Point| {
+            if whole {
+                let face = box_of(point);
+                let (room_x, room_y) = (face.width * FACE_MARGIN, face.height * FACE_MARGIN);
+                crop.holds(&Area::new(face.x - room_x, face.y - room_y, face.width + 2.0 * room_x, face.height + 2.0 * room_y)) >= 1.0 - 1e-9
+            } else {
+                crop.holds(&box_of(point)) >= face_fit
+            }
+        };
+        // The first moments of a stretch are looked at too when the picture fills the frame; otherwise a crop may be wrong for the least stretch.
+        let looking_from = from + if whole { LOOK_AFTER } else { LEAST_STRETCH };
+        let seen = if whole { &person.raw } else { &person.track };
+        let mut out = seen.iter().filter(|point| point.t >= looking_from && point.t < end).filter(|point| !kept(point));
+        // The points are not in the order of the time, so with the picture over the whole frame it is the earliest of those that left that moves the crop on.
+        let left = if whole { out.min_by(|a, b| a.t.total_cmp(&b.t)) } else { out.next() };
         match left {
             Some(point) => {
                 made.push(Stretch {
@@ -1843,5 +1885,37 @@ mod tests {
         let mut wanted = inputs(&big, &settings, "podcast");
         wanted.layout = Some("speaker_focus");
         assert_eq!(plan(&off, &wanted).layout_settings["speaker_focus"]["placement"]["picture"]["height"], json!(1920));
+    }
+
+    /// A face that moves across the picture is never left cut by the edge of a picture that fills the frame (the crop is aimed where the face is just after a
+    /// stretch starts, and moves on as soon as the face is not whole inside it with a little room), where a crop made for the middle of the whole shot cut it.
+    #[test]
+    fn a_picture_over_the_whole_frame_keeps_a_face_that_moves_whole_inside_the_crop() {
+        let settings = settings();
+        // Looking left and leaning away while the clip's second stretch (10.88 to 12.62) is on: still at 990, then to 760 within a second, and still.
+        let moving = |t: f64| {
+            let x = 990.0 - 230.0 * ((t - 11.0) / 1.0).clamp(0.0, 1.0);
+            vec![face(x as f32, 250.0, 0.5)]
+        };
+        let scan = scan(Vec::new(), moving);
+        let mut wanted = inputs(&scan, &settings, "podcast");
+        wanted.layout = Some("speaker_focus");
+        let mut off = clip();
+        off.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"off": true}})).unwrap());
+        let made = plan(&off, &wanted);
+        let outside: Vec<f64> = scan
+            .samples
+            .iter()
+            .filter(|sample| (10.88..12.62).contains(&sample.t))
+            .filter(|sample| {
+                let part = made.parts.iter().rev().find(|part| part.start <= sample.t + 1e-6).expect("a part");
+                let crop = part.crop["picture"];
+                let face = &sample.faces[0];
+                f64::from(face.x) < f64::from(crop.x) || f64::from(face.x + face.width) > f64::from(crop.x + crop.width)
+            })
+            .map(|sample| sample.t)
+            .collect();
+        assert!(outside.is_empty(), "the face is cut by the crop at {outside:?}: {:?}", made.parts.iter().map(|part| (part.start, part.crop["picture"], part.crop["focus"])).collect::<Vec<_>>());
+        
     }
 }

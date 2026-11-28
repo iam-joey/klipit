@@ -68,7 +68,8 @@ impl Layout for SpeakerFocus {
                 &crop,
                 &focus,
                 rules.jump_zoom.min(rules.max_enlargement / enlargement),
-                rules.face_fit,
+                // A picture that fills the frame shows the whole face when it is closer too.
+                if view.settings.zones.whole_frame { 1.0 } else { rules.face_fit },
                 (view.width, view.height),
             );
             if zoom > 1.0 {

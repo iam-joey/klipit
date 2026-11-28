@@ -167,6 +167,7 @@ mod tests {
                     height: 250.0,
                 })
                 .collect(),
+            raw: Vec::new(),
             mouth: times.iter().map(|&t| (t, moved(t))).collect(),
             looks: Vec::new(),
             share: 1.0,

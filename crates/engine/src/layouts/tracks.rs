@@ -19,6 +19,8 @@ const MOUTH_WEIGHT: f64 = 0.25;
 pub struct Person {
     /// Where the face was at each look, smoothed: time, centre x, centre y, width, height, in source pixels.
     pub track: Vec<Point>,
+    /// Where the face was at each look, as found, not smoothed (smoothing lags a head that turns quickly).
+    pub raw: Vec<Point>,
     /// How much the mouth moved at each look it was seen at.
     pub mouth: Vec<(f64, f32)>,
     /// Where the face was at each look (as found, not smoothed), what its outline said about its expression, and how the
@@ -177,6 +179,7 @@ pub fn people(scan: &Scan, from: f64, to: f64, rules: &settings::People) -> Vec<
                 expressions.sort_by(|a, b| a.0.t.total_cmp(&b.0.t));
                 Person {
                     track: smooth(&raw, rules.smooth),
+                    raw,
                     mouth,
                     looks: expressions,
                     share,
