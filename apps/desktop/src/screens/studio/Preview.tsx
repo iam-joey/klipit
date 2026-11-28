@@ -14,6 +14,9 @@ export interface PreviewHandle {
 /** A row of the matrix that turns a pixel into twice its luma (Rec. 709) in each colour. */
 const LIGHTNESS = "0.4252 1.4304 0.1444";
 
+/** The darkened corners of each look that has them, as the gradient that is laid over the picture: made once, not on every frame. */
+const VIGNETTES: Record<string, string> = Object.fromEntries(Object.entries(LOOKS).flatMap(([name, look]) => (look.vignette ? [[name, vignetteOf(look.vignette)]] : [])));
+
 /** The SVG that makes each colour look (hidden; the picture refers to it). */
 const LookFilters = memo(function LookFilters() {
   return (
@@ -287,7 +290,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? element : null, plan, now, blurred, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
         const name = lookOf(now);
         put("filter", canvas, "filter", name ? `url(#studio-look-${name})` : "");
-        put("vignette", vignette.current, "backgroundImage", name && LOOKS[name]?.vignette ? vignetteOf(LOOKS[name]!.vignette!) : "none");
+        put("vignette", vignette.current, "backgroundImage", (name && VIGNETTES[name]) || "none");
         put("transform", canvas, "transform", moves(motion) ? motionTransform(motion) : "");
         put("flash", flash.current, "opacity", String(motion.flash));
         put("frame", frame.current, "opacity", String(fadeUp(opening, t)));
