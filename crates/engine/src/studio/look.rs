@@ -3,6 +3,10 @@
 //! only the part it cannot know, the rectangles. They come from the planner that makes the finished clip (`layouts::run::replan`, which
 //! reads the clip's saved scan, and makes it first when there is none or it is out of date: the same scan the clip's own planning keeps), so that
 //! there is no second layout rule in the window. The clip file is not written.
+//!
+//! A plan is made for each one-person frame of the list, with each choice for the shots with two, three and four people that the clip really has
+//! ([`frame_key`]); the groups it has no shots for are said to be not for it ([`Look::groups`], [`Look::blocked`]), so that the window offers a frame for two
+//! people only where two people are on screen.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

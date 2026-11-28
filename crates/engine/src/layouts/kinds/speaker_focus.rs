@@ -119,10 +119,12 @@ impl Layout for SpeakerFocus {
             return Some(window_zones(zones, side, wide, gap));
         }
         let (title_height, shown_height) = (f64::from(zones.title_height), picture_height(zones));
-        let below = (lowest_face(fits) + gap).min(shown_height - title_height);
-        let title_y = title_above(fits, zones).unwrap_or(below);
         // The captions' strip is under the picture; over a picture that fills the frame there is none, and it is the lowest part of the picture.
         let captions_y = if zones.whole_frame { shown_height - f64::from(zones.bottom) - f64::from(zones.captions_height) } else { shown_height + gap };
+        // Under the face, and on a picture that fills the frame never down in the captions' room.
+        let lowest_title = if zones.whole_frame { captions_y - gap - title_height } else { shown_height - title_height };
+        let below = (lowest_face(fits) + gap).min(lowest_title);
+        let title_y = title_above(fits, zones).unwrap_or(below);
         Some(Zones {
             title: Area::new(side, title_y, wide, title_height),
             captions: Area::new(side, captions_y, wide, f64::from(zones.captions_height)),
