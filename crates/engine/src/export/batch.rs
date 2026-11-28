@@ -678,6 +678,8 @@ fn export_one(
     });
     if let Some(dir) = &big {
         let _ = std::fs::remove_dir_all(dir);
+        // The folder of all the clips' big pictures goes too once the last of them is taken away.
+        let _ = dir.parent().map(std::fs::remove_dir);
     }
     let (rendered, mix_took) = made?;
     paths::write_atomic(

@@ -1970,7 +1970,7 @@ mod tests {
         job.size = Size::P2160;
         let plan = build(&job, &settings()).unwrap();
         // 25 frames a second: H.264 High at level 5.1, a bitrate for the size (not 24 Mbps times four), tagged avc1 for QuickTime.
-        for (name, value) in [("-c:v", "h264_videotoolbox"), ("-b:v", "25000k"), ("-profile:v", "high"), ("-level", "5.1"), ("-tag:v", "avc1"), ("-g", "50")] {
+        for (name, value) in [("-c:v", "h264_videotoolbox"), ("-b:v", "16000k"), ("-profile:v", "high"), ("-level", "5.1"), ("-tag:v", "avc1"), ("-g", "50")] {
             assert_eq!(args_of(&plan, name).as_deref(), Some(value), "{name}: {:?}", plan.args);
         }
         assert!(!plan.args.iter().any(|arg| arg == "-crf"), "x264 is not used at 4K");
@@ -1983,7 +1983,7 @@ mod tests {
         let mut fast = wanted(&clip, &pic, Mode::Final);
         fast.size = Size::P2160;
         let plan = build(&fast, &settings()).unwrap();
-        for (name, value) in [("-c:v", "hevc_videotoolbox"), ("-b:v", "18000k"), ("-tag:v", "hvc1")] {
+        for (name, value) in [("-c:v", "hevc_videotoolbox"), ("-b:v", "11000k"), ("-tag:v", "hvc1")] {
             assert_eq!(args_of(&plan, name).as_deref(), Some(value), "{name}: {:?}", plan.args);
         }
         fast.encoders.hevc_videotoolbox = false;

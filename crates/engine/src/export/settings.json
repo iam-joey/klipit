@@ -9,8 +9,8 @@
     "resize": "lanczos+accurate_rnd+full_chroma_int"
   },
   "fourk": {
-    "video_kbps": 25000,
-    "hevc_video_kbps": 18000,
+    "video_kbps": 16000,
+    "hevc_video_kbps": 11000,
     "h264_most_fps": 30
   },
   "preview": {
