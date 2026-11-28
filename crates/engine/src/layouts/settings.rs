@@ -199,6 +199,7 @@ impl Layouts {
             let focus = &mut made.speaker_focus;
             (focus.max_enlargement, focus.max_close, focus.max_fill) = (most, most, most.max(focus.max_fill));
             focus.smallest_face = focus.smallest_face.min(self.several.smallest_face);
+            focus.min_face = focus.min_face.max(self.several.min_face);
             made.cutout = true;
         }
         made
@@ -276,11 +277,21 @@ pub struct Cutout {
     pub max_enlargement: f64,
     /// A face that would land shorter than this on the frame even so is not cut out: the shot is shown whole.
     pub smallest_face: f64,
+    /// The speaker followed in a shot with several people is shown close enough for the face to be this tall on the frame, as far as the picture can be
+    /// enlarged for it: the person fills the screen, and is not a small figure in a tall strip of the wide shot.
+    #[serde(default = "Cutout::default_min_face")]
+    pub min_face: f64,
 }
 
 impl Default for Cutout {
     fn default() -> Self {
-        Self { max_enlargement: 4.0, smallest_face: 70.0 }
+        Self { max_enlargement: 4.0, smallest_face: 70.0, min_face: Self::default_min_face() }
+    }
+}
+
+impl Cutout {
+    fn default_min_face() -> f64 {
+        320.0
     }
 }
 

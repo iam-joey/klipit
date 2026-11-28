@@ -49,7 +49,7 @@
   "layouts": {
     "speaker_focus": { "max_enlargement": 2.5, "jump_zoom": 1.12, "face_fit": 0.9, "min_face": 170, "max_close": 2.2, "smallest_face": 90, "max_fill": 2.7 },
     "band_on_black": { "max_enlargement": 2.5 },
-    "several": { "max_enlargement": 4.0, "smallest_face": 70 },
+    "several": { "max_enlargement": 4.0, "smallest_face": 70, "min_face": 320 },
     "facecam_above_gameplay": { "max_enlargement": 3.0, "face_top": 290, "face_tallest": 608, "game_bottom": 1857, "captions_height": 160 },
     "zones": { "side": 60, "title_height": 220, "captions_height": 300, "gap": 24, "bottom": 140, "top": 60 },
     "shapes": {
