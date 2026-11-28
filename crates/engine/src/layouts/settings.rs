@@ -173,7 +173,8 @@ pub struct Layouts {
 impl Layouts {
     /// The settings for a clip of `shape` whose picture has `pad` round it: the same, with the zones of that shape (the usual ones for
     /// 9:16) and the room the card leaves. The layouts read only `zones`, so they plan for the shape without knowing it.
-    pub fn for_look(&self, shape: Shape, pad: Pad, whole: bool) -> Layouts {
+    /// `window`: the solo picture is a window this tall (when it is as wide as the frame) in the middle of the frame, never taller than the frame.
+    pub fn for_look(&self, shape: Shape, pad: Pad, whole: bool, window: Option<u32>) -> Layouts {
         let mut made = self.clone();
         made.zones = match shape {
             Shape::Tall => self.zones.clone(),
@@ -181,10 +182,11 @@ impl Layouts {
             Shape::Portrait => self.shapes.portrait.clone(),
         };
         made.zones.canvas_height = shape.height();
-        if pad != Pad::None {
+        if pad.has_room() {
             made.zones.inset = self.shapes.card.inset;
         }
         made.zones.whole_frame = whole;
+        made.zones.window_height = window.map_or(0, |height| height.min(shape.height()));
         made
     }
 }
@@ -256,6 +258,9 @@ pub struct SpeakerFocus {
     /// A face that would still land shorter than this on the frame is not shown close at all.
     #[serde(default = "SpeakerFocus::default_smallest_face")]
     pub smallest_face: f64,
+    /// The most a crop is enlarged when the picture fills the whole frame: a 720p video needs 2.67 times to fill a 9:16 frame, and the reels do that.
+    #[serde(default = "SpeakerFocus::default_max_fill")]
+    pub max_fill: f64,
 }
 
 impl SpeakerFocus {
@@ -267,6 +272,14 @@ impl SpeakerFocus {
     }
     fn default_smallest_face() -> f64 {
         90.0
+    }
+    fn default_max_fill() -> f64 {
+        2.7
+    }
+
+    /// The most a crop may be enlarged for the frame `zones` are for.
+    pub fn most_enlarged(&self, zones: &Zones) -> f64 {
+        if zones.whole_frame && !zones.windowed() { self.max_enlargement.max(self.max_fill) } else { self.max_enlargement }
     }
 }
 
@@ -303,6 +316,22 @@ pub struct Zones {
     /// The solo picture fills the frame, with no strip kept under it for captions (set by `Layouts::for_look` when the clip's captions are off or over the picture).
     #[serde(default)]
     pub whole_frame: bool,
+    /// The solo picture is a window this tall when it is as wide as the frame (1350 for 4:5, 1080 for a square), in the middle of the frame, with the headline
+    /// above it; 0 for the usual picture from the top of the frame (set by `Layouts::for_look` for the window frames).
+    #[serde(default)]
+    pub window_height: u32,
+}
+
+impl Zones {
+    /// Whether the solo picture is a window in the middle of the frame.
+    pub fn windowed(&self) -> bool {
+        self.window_height > 0
+    }
+
+    /// Whether the captions are over the solo picture, which then has to hold the whole face wherever it goes: the picture fills the frame, or is a window.
+    pub fn holds_whole_face(&self) -> bool {
+        self.whole_frame || self.windowed()
+    }
 }
 
 fn tall() -> u32 {
@@ -372,7 +401,7 @@ mod tests {
     fn the_zones_of_every_shape_are_as_tall_as_the_shape() {
         let settings = Settings::load(&scratch("layout-settings-heights")).unwrap();
         for shape in [Shape::Tall, Shape::Square, Shape::Portrait] {
-            assert_eq!(settings.layouts.for_look(shape, Pad::None, false).zones.canvas_height, shape.height(), "{shape:?}");
+            assert_eq!(settings.layouts.for_look(shape, Pad::None, false, None).zones.canvas_height, shape.height(), "{shape:?}");
         }
         assert_eq!(settings.layouts.zones.canvas_height, Shape::Tall.height());
     }

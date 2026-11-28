@@ -174,9 +174,9 @@ pub fn face_fits(rules: &settings::SpeakerFocus, crop: &Area, face: &Area) -> Re
     Ok(())
 }
 
-pub fn not_too_big(rules: &settings::SpeakerFocus, scale: f64) -> Result<(), Reason> {
-    if scale > rules.max_enlargement {
-        return Err(Reason::TooBig { needed: scale, most: rules.max_enlargement });
+pub fn not_too_big(most: f64, scale: f64) -> Result<(), Reason> {
+    if scale > most {
+        return Err(Reason::TooBig { needed: scale, most });
     }
     Ok(())
 }
@@ -191,7 +191,7 @@ pub fn not_too_small(rules: &settings::SpeakerFocus, landing: f64) -> Result<(),
 /// All three, in that order, for a face shown in `crop` at `scale` times its size in the picture.
 pub fn face_crop_is_fine(rules: &settings::SpeakerFocus, crop: &Area, face: &Area, scale: f64) -> Result<(), Reason> {
     face_fits(rules, crop, face)?;
-    not_too_big(rules, scale)?;
+    not_too_big(rules.max_enlargement, scale)?;
     not_too_small(rules, face.height * scale)
 }
 

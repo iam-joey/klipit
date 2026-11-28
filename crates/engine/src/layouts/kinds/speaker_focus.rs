@@ -1,5 +1,6 @@
 //! Speaker focus: a close crop on whoever is talking, filling the frame's width and as much of its height as leaves a bottom strip of
-//! empty canvas for the captions (captions are never over the picture).
+//! empty canvas for the captions (captions are never over the picture). With captions over the picture (or none) it fills the whole frame. For the window
+//! frames (`zones.window_height`) the same crop is shown in a window as wide as the frame in the middle of it, the headline above the window.
 
 use std::collections::BTreeMap;
 
@@ -22,7 +23,12 @@ impl Layout for SpeakerFocus {
 
     fn fit(&self, view: &View) -> Result<Fit, Reason> {
         let rules = &view.settings.speaker_focus;
-        let focus = view.focus.ok_or(Reason::NoFace)?;
+        let zones = &view.settings.zones;
+        // A window shows the middle of a picture with nobody in it (a slide, a cutaway), so that the window stays where it is through the clip.
+        if view.focus.is_none() && !zones.windowed() {
+            return Err(Reason::NoFace);
+        }
+        let most = rules.most_enlarged(zones);
         // The crop is as tall as the picture shown above the captions, and as wide as the frame: the tallest crop of that shape the
         // picture has, with an even width.
         let frame = picture_area(&view.settings.zones);
@@ -36,6 +42,12 @@ impl Layout for SpeakerFocus {
         if width < 2.0 {
             return Err(Reason::TooSmall);
         }
+        let Some(focus) = view.focus else {
+            let enlargement = frame_width / width;
+            not_too_big(most, enlargement)?;
+            let crop = Area::new(((view.width - width) / 2.0).floor(), ((view.height - height) / 2.0).floor(), width, height);
+            return Ok(Fit { crops: BTreeMap::from([("picture", crop)]), placement: BTreeMap::from([("picture", frame)]), enlargement, clear: Vec::new(), zoom: 1.0 });
+        };
         // A small face (a wide shot of a group) is shown closer, or not close at all when even that leaves it tiny.
         let landing = focus.height * frame_width / width;
         if landing < rules.min_face {
@@ -49,7 +61,7 @@ impl Layout for SpeakerFocus {
             not_too_small(rules, focus.height * frame_width / width)?;
         }
         let enlargement = frame_width / width;
-        not_too_big(rules, enlargement)?;
+        not_too_big(most, enlargement)?;
         let (cx, cy) = focus.centre();
         let crop = Area::new(
             (cx - width / 2.0).clamp(0.0, view.width - width).floor(),
@@ -67,9 +79,9 @@ impl Layout for SpeakerFocus {
             zoom = largest_zoom(
                 &crop,
                 &focus,
-                rules.jump_zoom.min(rules.max_enlargement / enlargement),
-                // A picture that fills the frame shows the whole face when it is closer too.
-                if view.settings.zones.whole_frame { 1.0 } else { rules.face_fit },
+                rules.jump_zoom.min(most / enlargement),
+                // A picture that fills the frame, or a window, shows the whole face when it is closer too.
+                if zones.holds_whole_face() { 1.0 } else { rules.face_fit },
                 (view.width, view.height),
             );
             if zoom > 1.0 {
@@ -95,6 +107,9 @@ impl Layout for SpeakerFocus {
             CANVAS_WIDTH - 2.0 * f64::from(zones.side),
             f64::from(zones.gap),
         );
+        if zones.windowed() {
+            return Some(window_zones(zones, side, wide, gap));
+        }
         let (title_height, shown_height) = (f64::from(zones.title_height), picture_height(zones));
         let below = (lowest_face(fits) + gap).min(shown_height - title_height);
         let title_y = title_above(fits, zones).unwrap_or(below);
@@ -107,6 +122,10 @@ impl Layout for SpeakerFocus {
     }
 
     fn title_clear(&self, fit: &Fit, settings: &Layouts) -> bool {
+        // The headline of a window is above the window, on the frame's own background.
+        if settings.zones.windowed() {
+            return true;
+        }
         let gap = f64::from(settings.zones.gap);
         self.zones(&[fit], settings).is_some_and(|zones| {
             zones.title.y >= lowest_face(&[fit]) + gap - 1e-9 || highest_face(&[fit]).is_some_and(|highest| zones.title.bottom() + gap <= highest + 1e-9)
@@ -128,10 +147,40 @@ fn title_above(fits: &[&Fit], zones: &settings::Zones) -> Option<f64> {
     (y + title_height + gap <= highest).then_some(y)
 }
 
+/// How far the captions of a window stay from its bottom edge when they are over it, and the least room worth having for a headline above a window or captions under it.
+const WINDOW_EDGE: f64 = 24.0;
+const WINDOW_LEAST_ROOM: f64 = 80.0;
+
+/// The room for the headline and the captions of a window: the headline above it and the captions under it, on the frame's own background; with the captions over
+/// the picture (`whole_frame`), their room is the low part of the window. A window that leaves no room above or under it (it is the whole frame) has them over itself.
+fn window_zones(zones: &settings::Zones, side: f64, wide: f64, gap: f64) -> Zones {
+    let area = picture_area(zones);
+    let (title_height, captions_height) = (f64::from(zones.title_height), f64::from(zones.captions_height));
+    let title_y = (area.y - gap - title_height).max(f64::from(zones.top));
+    let title = if area.y - gap - title_y >= WINDOW_LEAST_ROOM {
+        Area::new(side, title_y, wide, area.y - gap - title_y)
+    } else {
+        Area::new(side, area.y + f64::from(zones.top), wide, title_height)
+    };
+    let under = canvas_height(zones) - WINDOW_EDGE - (area.bottom() + gap);
+    let captions = if zones.whole_frame || under < WINDOW_LEAST_ROOM {
+        let height = captions_height.min(area.height / 2.0);
+        Area::new(side, area.bottom() - WINDOW_EDGE - height, wide, height)
+    } else {
+        Area::new(side, area.bottom() + gap, wide, under.min(captions_height))
+    };
+    Zones { title, captions }
+}
+
 /// Where the picture is on the frame: the whole width and the height above the captions, or, with a card's padding, that much less on the
-/// sides and at the top.
+/// sides and at the top. A window is as wide as the frame (less a card's padding) and in the middle of its height.
 pub fn picture_area(zones: &settings::Zones) -> Area {
     let inset = f64::from(zones.inset);
+    if zones.windowed() {
+        let width = CANVAS_WIDTH - 2.0 * inset;
+        let height = (f64::from(zones.window_height) * width / CANVAS_WIDTH).round();
+        return Area::new(inset, ((canvas_height(zones) - height) / 2.0).round(), width, height);
+    }
     Area::new(inset, inset, CANVAS_WIDTH - 2.0 * inset, picture_height(zones) - inset)
 }
 

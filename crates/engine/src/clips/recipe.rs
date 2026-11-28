@@ -81,6 +81,10 @@ pub enum CaptionPlace {
     Middle,
     /// Near the top of the picture (below the headline, when there is one).
     Top,
+    /// At the bottom edge of the picture.
+    Low,
+    /// Just under the face (the chest of a close-up), a little below the middle.
+    Chest,
 }
 
 /// How the people sit in the frame (the list's own ids, `studio/catalog.json`). `solo`, `centered` and `wide` show the picture in one
@@ -101,10 +105,14 @@ pub enum Framing {
     Pip,
     /// Three people, stacked.
     Trio,
+    /// A close crop on whoever talks in a tall window (4:5) as wide as the frame, in the middle of it, with the headline above the window.
+    Tall,
+    /// The same in a square window.
+    Square,
 }
 
 impl Framing {
-    pub const ALL: [Framing; 6] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio];
+    pub const ALL: [Framing; 8] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio, Framing::Tall, Framing::Square];
 
     /// The list's own id of the frame (how it is written in a clip file and in `catalog.json`).
     pub fn name(self) -> &'static str {
@@ -115,6 +123,8 @@ impl Framing {
             Framing::Split => "split",
             Framing::Pip => "pip",
             Framing::Trio => "trio",
+            Framing::Tall => "tall",
+            Framing::Square => "square",
         }
     }
 
@@ -126,6 +136,15 @@ impl Framing {
     /// Whether the frame shows two or three people at once (rather than the picture in one piece).
     pub fn shows_several(self) -> bool {
         matches!(self, Framing::Split | Framing::Pip | Framing::Trio)
+    }
+
+    /// For a frame that shows the speaker in a window in the middle of the frame: how tall the window is when it is as wide as the frame (1080).
+    pub fn window(self) -> Option<u32> {
+        match self {
+            Framing::Tall => Some(1350),
+            Framing::Square => Some(1080),
+            _ => None,
+        }
     }
 }
 
@@ -203,6 +222,8 @@ pub enum Pad {
     Padded,
     /// Room all round, and the corners of the picture rounded.
     Rounded,
+    /// Edge to edge, with the corners of the picture rounded.
+    Corners,
 }
 
 impl Pad {
@@ -212,7 +233,20 @@ impl Pad {
             Pad::None => "none",
             Pad::Padded => "padded",
             Pad::Rounded => "rounded",
+            Pad::Corners => "corners",
         }
+    }
+
+    pub const ALL: [Pad; 4] = [Pad::None, Pad::Padded, Pad::Rounded, Pad::Corners];
+
+    /// Whether the picture is kept from the edges of the frame.
+    pub fn has_room(self) -> bool {
+        matches!(self, Pad::Padded | Pad::Rounded)
+    }
+
+    /// Whether the corners of the picture are rounded.
+    pub fn is_round(self) -> bool {
+        matches!(self, Pad::Rounded | Pad::Corners)
     }
 }
 
@@ -323,6 +357,12 @@ pub enum Title {
         /// Which words are in colour, counted from 0: the hook's own when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         highlight: Option<Vec<usize>>,
+        /// A small plain white line with the coloured word in red, in place of the caption style's own title look (its box and its font).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        plain: bool,
+        /// The plain line in capitals.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        upper: bool,
     },
 }
 
@@ -660,7 +700,7 @@ mod tests {
             assert_eq!(Framing::from_name(frame.name()), Some(frame));
         }
         assert_eq!(Framing::from_name("sideways"), None);
-        for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
+        for pad in Pad::ALL {
             assert_eq!(serde_json::to_value(pad).unwrap(), json!(pad.name()));
         }
     }
