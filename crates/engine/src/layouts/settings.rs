@@ -193,6 +193,11 @@ impl Layouts {
         }
         made.zones.whole_frame = whole;
         made.zones.window_height = window.map_or(0, |height| height.min(shape.height()));
+        // A picture that fills the whole frame is there to show the speaker: in a wide shot the crop goes closer, as far as the usual close crop may, so that
+        // the person is not a small figure in a tall strip.
+        if whole && window.is_none() {
+            made.speaker_focus.min_face = made.speaker_focus.min_face.max(self.several.min_face);
+        }
         if cutout {
             // A person cut out of a wide shot is small in it: the close crop may go as far as the cut-outs do.
             let most = self.several.max_enlargement.max(self.speaker_focus.max_enlargement);

@@ -786,7 +786,8 @@ fn present(ground: &Ground) -> Vec<usize> {
     let (people, span) = (ground.people, (ground.atom.start, ground.atom.end));
     // Against whoever was found most often: a short shot has few looks, and those right at a cut are left out.
     let seen = |person: &Person| person.track.iter().filter(|point| point.t >= span.0 - 1e-6 && point.t < span.1).count() as f64;
-    let most = people.iter().map(seen).fold(0.0, f64::max);
+    // ...and never against more looks than the shot has (a track that holds two heads, one behind the other, has two finds at a look).
+    let most = people.iter().map(seen).fold(0.0, f64::max).min(((span.1 - span.0) * ground.settings.scan.face_fps).max(1.0));
     let mut here: Vec<(usize, Area)> = (0..people.len())
         .filter(|&person| most > 0.0 && seen(&people[person]) / most >= THERE)
         .filter_map(|person| Some((person, ground.box_at(person, span)?)))
