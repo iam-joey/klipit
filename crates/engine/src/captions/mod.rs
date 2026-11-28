@@ -767,6 +767,19 @@ pub(crate) mod tests {
         );
         assert_eq!(drawn_from(&styled, None, Some(25), &USUAL), "e320ca91b943bb7c");
         assert_eq!(drawn_from(&styled, Some("glow"), Some(30), &DRAFT), "ddbacf79a986da09");
+        // A place of its own for the title, and a handle or a place for the watermark, are drawn with the captions: each draws them again, and taking it
+        // off is back to what it was.
+        let with = |change: &dyn Fn(&mut Recipe)| {
+            let mut clip = styled.clone();
+            change(clip.recipe.as_mut().unwrap());
+            drawn_from(&clip, None, Some(25), &USUAL)
+        };
+        let placed = with(&|recipe| recipe.title = Some(clips::Title::Bar { text: None, emoji: None, highlight: None, look: None, place: Some(clips::TitlePlace::Middle) }));
+        assert_ne!(placed, "e320ca91b943bb7c");
+        assert_eq!(with(&|recipe| recipe.title = Some(clips::Title::Bar { text: None, emoji: None, highlight: None, look: None, place: None })), "e320ca91b943bb7c");
+        let handle = with(&|recipe| recipe.ending.logo = Some(clips::Watermark { image: None, text: Some("@sam".into()), place: None }));
+        let low = with(&|recipe| recipe.ending.logo = Some(clips::Watermark { image: None, text: Some("@sam".into()), place: Some(clips::MarkPlace::BottomLeft) }));
+        assert!(handle != "e320ca91b943bb7c" && low != handle);
         // Pictures for a 4K export are drawn from the same clip but at twice the size: they are never taken for the usual ones.
         assert_ne!(drawn_from(&styled, None, Some(25), &Look::for_size(Size::P2160)), drawn_from(&styled, None, Some(25), &USUAL));
         assert_ne!(drawn_from(&styled, None, Some(25), &Look::for_size(Size::P2160)), drawn_from(&styled, None, Some(25), &DRAFT));

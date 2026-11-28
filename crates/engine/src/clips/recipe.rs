@@ -994,7 +994,13 @@ mod tests {
         assert_eq!(serde_json::to_value(&usual).unwrap(), json!({"name": "x", "captions": {}, "ending": {"follow": {}}}));
         assert_eq!(serde_json::to_value(recipe(json!({"name": "x", "emph": "none"}))).unwrap()["emph"], "none");
         assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "emph": "wobble"})).is_err());
-        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "ending": {"logo": {}}})).is_err());
+        // A watermark is a picture or a line of text, one of them: with neither, or both, the recipe is refused when it is checked.
+        assert!(recipe(json!({"name": "x", "ending": {"logo": {}}})).fault().is_some_and(|fault| fault.contains("watermark")));
+        assert!(recipe(json!({"name": "x", "ending": {"logo": {"image": "/Users/me/logo.png", "text": "@me"}}})).fault().is_some());
+        assert_eq!(recipe(json!({"name": "x", "ending": {"logo": {"text": "@me", "place": "bottom_centre"}}})).fault(), None);
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "ending": {"logo": {"text": "@me", "place": "middle"}}})).is_err());
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "title": {"mode": "bar", "place": "left"}})).is_err());
+        assert_eq!(serde_json::to_value(recipe(json!({"name": "x", "title": {"mode": "bar", "place": "middle"}}))).unwrap()["title"], json!({"mode": "bar", "place": "middle"}));
         let empty = recipe(json!({"name": "x", "ending": {}}));
         assert_eq!(serde_json::to_value(&empty).unwrap(), json!({"name": "x", "captions": {}}));
     }

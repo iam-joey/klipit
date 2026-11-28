@@ -162,6 +162,21 @@ impl Styler {
 //   `text_look` for the handle's letters, a name in `clips::CardLook` and a row in `packages/captions/src/endcard.ts`), which become `recipe.ending`; the
 //   window's copy is `cardShows` and `fadeOutAt`. The window tells the cards apart by kind (the look, whether the fades are set), then by the nearest length
 //   (`choiceOfClip`): a new card needs a kind of its own or a length far from the others'.
+//   A card says what is on it (`card`: the handle or the logo) in the ending's option and how it comes in (`end_card`) in the option of another group
+//   (`cardIn`), which counts only when the ending has a card.
+// * A place for the title: a name in `clips::TitlePlace` and a row in `TITLE_PLACES` (`packages/captions/src/animations.ts`), with the same name; the option
+//   says it in `title_place`, and the option with none ("Automatic") leaves the title where it always was, so that no clip is drawn again for it. Where the
+//   title is drawn, off the faces and off captions planned on the picture, is `titleAt` in `packages/captions/src/scene.ts`; the captions move clear of it in
+//   `captionZone`. The place is part of `recipe.title`, which the captions' fingerprint holds whole (`captions::drawn_from`).
+// * A watermark and its place: what it is (`watermark`: the logo or the handle) and where (`watermark_place`) are options of two groups; a name in
+//   `clips::MarkPlace` and a row in `MARK_PLACES` (`packages/captions/src/moves.ts`). The top right corner is where it always was and is not written. A
+//   watermark with a place keeps clear of the title, the captions, the faces and the follow badge (`markSpot`); what it does not go with at all is said in
+//   `choice.rs` (`conflict_in`: the news banner and a title at the top of a frame that has it there).
+// * A group that matters only with another choice (where the title sits, how the card comes in, where the watermark is) says so in `when`: the screen shows
+//   it only then. A section the screen does not offer as a step (`offered: false`: the cards, which are picked as templates, and the moves) is still chosen
+//   by the ready-made looks and kept as a clip has it.
+// * A choice saved before a group was split is read as the one that looks the same in `StyleChoice::deserialize` (`from_before_marks`), and the same in the
+//   window (`fromBeforeMarks` in `apps/desktop/src/lib/studio.ts`) for the choice a clip file has recorded.
 //
 // To switch on a kind of video (gaming): set `enabled` to true on its entry in `kinds`, and make the pipeline hand the kind to `check`.
 
