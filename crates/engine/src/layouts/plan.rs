@@ -223,12 +223,24 @@ pub fn plan_with(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool) 
 pub fn people_in_shots(clip: &ClipFile, scan: &Scan, settings: &Settings, shared: &Shared) -> Report {
     let mut report = Report::default();
     let mut shots: BTreeMap<usize, usize> = BTreeMap::new();
+    let used = used_of_shots(clip, scan);
     for atom in atoms(clip, scan) {
         let first_of_shot = !shots.contains_key(&atom.shot);
-        let count = *shots.entry(atom.shot).or_insert_with(|| present(shared.people.get(&atom.shot).map_or(&[][..], Vec::as_slice), scan.shot_span(atom.shot), settings.scan.face_fps).here.len());
+        let count = *shots.entry(atom.shot).or_insert_with(|| present(shared.people.get(&atom.shot).map_or(&[][..], Vec::as_slice), used[&atom.shot], settings.scan.face_fps).here.len());
         report.count(count, &atom, first_of_shot);
     }
     report
+}
+
+/// The stretch of each camera shot that the clip uses: from the start of its first kept piece of the shot to the end of its last. Who is in the shot is
+/// worked out over that (the rest of a long shot may hold other people).
+fn used_of_shots(clip: &ClipFile, scan: &Scan) -> BTreeMap<usize, (f64, f64)> {
+    let mut used: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
+    for atom in atoms(clip, scan) {
+        let span = used.entry(atom.shot).or_insert((atom.start, atom.end));
+        *span = (span.0.min(atom.start), span.1.max(atom.end));
+    }
+    used
 }
 
 impl Report {
@@ -266,6 +278,7 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     // Who is in each camera shot, and the shots that could not be shown as asked.
     let mut shots: BTreeMap<usize, Present> = BTreeMap::new();
     let mut uncut = std::collections::BTreeSet::new();
+    let used = used_of_shots(clip, scan);
     for atom in atoms(clip, scan) {
         let people = people.get(&atom.shot).map_or(&[][..], Vec::as_slice);
         let wanted = preferred(clip, inputs, atom.start, camera.is_some());
@@ -274,7 +287,7 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
         // choice, in the clip's usual frame. Who is in a camera shot is worked out once for the whole shot, so that the pieces a jump cut makes of it
         // are all shown the same way.
         let first_of_shot = !shots.contains_key(&atom.shot);
-        let Present { here, seldom } = shots.entry(atom.shot).or_insert_with(|| present(people, scan.shot_span(atom.shot), settings.scan.face_fps)).clone();
+        let Present { here, seldom } = shots.entry(atom.shot).or_insert_with(|| present(people, used[&atom.shot], settings.scan.face_fps)).clone();
         let chosen = look.several.of(here.len()).zip(slot::find(&wanted));
         report.count(here.len(), &atom, first_of_shot);
         let made = if let Some((group, layout)) = chosen {
@@ -824,7 +837,7 @@ struct Present {
     seldom: bool,
 }
 
-/// The people on screen together in a camera shot (`span`, the whole shot), most in the shot first: those whose faces are there for most of it and are
+/// The people on screen together in a camera shot (`span`: the stretch of it the clip uses), most in the shot first: those whose faces are there for most of it and are
 /// of a size with the biggest (a face in a picture on the wall, or someone far behind, is not one of the people of the shot), each once.
 fn present(people: &[Person], span: (f64, f64), fps: f64) -> Present {
     // Against whoever was found most often: a short shot has few looks, and those right at a cut are left out.
