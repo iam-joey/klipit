@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockBridge } from "../bridge/mock";
+import served from "../bridge/servedCatalog.json";
+import type { StyleCatalog } from "../bridge/types";
 import { BridgeProvider } from "../context";
 import { Home } from "./Home";
 import { Results } from "./Results";
@@ -29,7 +31,15 @@ async function openStudio(prepare: (bridge: ReturnType<typeof createMockBridge>)
   return { bridge, user };
 }
 
-const option = (group: string, name: RegExp | string) => within(screen.getByRole("group", { name: group })).getByRole("button", { name });
+/** Shows a step, by its name in the step line. */
+const toStep = (title: string) => fireEvent.click(within(screen.getByRole("list", { name: "Steps" })).getByRole("button", { name: new RegExp(`^${title}`) }));
+
+/** An option's button, found in its group. One step is on screen at a time, so the step that holds the group is shown first. */
+const option = (group: string, name: RegExp | string) => {
+  const section = (served as unknown as StyleCatalog).sections.find((one) => one.groups.some((g) => g.label === group));
+  if (section && !screen.queryByRole("group", { name: group })) toStep(section.title);
+  return within(screen.getByRole("group", { name: group })).getByRole("button", { name });
+};
 
 describe("Style Studio", () => {
   it("brings a card or sticker's frame with it, and switches off what does not go with it, saying why", async () => {
@@ -43,8 +53,8 @@ describe("Style Studio", () => {
     await user.click(option("Card", /Post card, light/));
     expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("true");
     expect((option("Size", /Square/) as HTMLButtonElement).disabled).toBe(true);
-    expect((option("Position", /Over the picture/) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByText(/switched off\. The post card and the news card are made for the tall 9:16 frame/).length).toBeGreaterThan(0);
+    expect((option("Position", /Over the picture/) as HTMLButtonElement).disabled).toBe(true);
     // With no card, they can be picked again.
     await user.click(option("Card", /No card/));
     expect((option("Size", /Square/) as HTMLButtonElement).disabled).toBe(false);
@@ -121,11 +131,74 @@ describe("Style Studio", () => {
     await user.click(option("Frame", "Solo"));
     expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
     expect(option("Frame", "Centred").getAttribute("aria-pressed")).toBe("false");
-    await user.click(screen.getByRole("button", { name: /Dark, one word/ }));
+    // The ready-made looks are behind one button; picking one closes them and lands on the first step with every step filled in.
+    toStep("Moves");
+    await user.click(screen.getByRole("button", { name: "Start from a ready-made look" }));
+    const looks = await screen.findByRole("dialog", { name: "Ready-made looks" });
+    const dark = within(looks).getByRole("button", { name: /Dark, one word/ });
+    expect(dark.getAttribute("title")).toMatch(/dark look/);
+    await user.click(dark);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(screen.getByRole("list", { name: "Steps" })).getByRole("button", { name: /^Frame/ }).getAttribute("aria-current")).toBe("step");
     expect(option("Frame", "Solo").getAttribute("aria-pressed")).toBe("true");
     expect(option("Colour look", "Dark").getAttribute("aria-pressed")).toBe("true");
     expect(option("Headline", "No headline").getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Start from a ready-made look" }));
     expect(screen.getByRole("button", { name: /Dark, one word/ }).getAttribute("aria-pressed")).toBe("true");
+    // The filter chips narrow the looks; Esc closes them without leaving the studio.
+    await user.click(within(screen.getByRole("group", { name: "Filter ready-made looks" })).getByRole("button", { name: "Cards" }));
+    expect(screen.queryByRole("button", { name: /Dark, one word/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Post card/ })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Style Studio" })).toBeTruthy();
+  });
+
+  it("goes through the steps one at a time with Next and Back, ticks the ones gone through, and ends on Apply to this clip", async () => {
+    const { bridge, user } = await openStudio();
+    const apply = vi.spyOn(bridge, "applyStyle");
+    const steps = () => within(screen.getByRole("list", { name: "Steps" })).getAllByRole("button");
+    const titles = (served as unknown as StyleCatalog).sections.map((section) => section.title);
+    expect(steps().map((step) => step.textContent)).toEqual(titles.map((title, index) => `${index + 1}${title}`));
+    // It opens on the first step: only its groups are on screen, and there is no way back from it.
+    expect(steps()[0]!.getAttribute("aria-current")).toBe("step");
+    expect(screen.queryByRole("group", { name: "Look" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Back" }) as HTMLButtonElement).disabled).toBe(true);
+    // Next names the step it goes to; the keyboard stays on it, so Return goes on.
+    const next = screen.getByRole("button", { name: `Next: ${titles[1]}` });
+    next.focus();
+    await user.keyboard("{Enter}");
+    expect(steps()[1]!.getAttribute("aria-current")).toBe("step");
+    expect(steps()[0]!.textContent).toBe(`✓${titles[0]} (done)`);
+    expect(screen.getByRole("group", { name: "Look" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Frame" })).toBeNull();
+    expect(document.activeElement?.textContent).toBe(`Next: ${titles[2]}`);
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    expect(steps()[0]!.getAttribute("aria-current")).toBe("step");
+    // Applying is there at every step; on the last one it is the main button, once.
+    expect(screen.getAllByRole("button", { name: "Apply to this clip" })).toHaveLength(1);
+    toStep(titles.at(-1)!);
+    expect(screen.queryByRole("button", { name: /^Next/ })).toBeNull();
+    const last = screen.getAllByRole("button", { name: "Apply to this clip" });
+    expect(last).toHaveLength(1);
+    expect(last[0]!.className).toContain("primary");
+    await user.click(last[0]!);
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows as picture tiles the options a still can tell apart, whatever the list holds, and as words the ones that move or sound", async () => {
+    await openStudio();
+    const catalog = served as unknown as StyleCatalog;
+    // Every option the list has for the frame is a tile: none is named in the screen.
+    const frames = catalog.sections[0]!.groups[0]!.options.filter((one) => one.applies.includes("podcast"));
+    const tiles = within(screen.getByRole("group", { name: "Frame" })).getAllByRole("button");
+    expect(tiles.map((tile) => tile.textContent)).toEqual(frames.map((one) => one.label));
+    expect(tiles.every((tile) => tile.classList.contains("studio-tile"))).toBe(true);
+    expect(screen.getByRole("heading", { name: "How should the picture sit?" })).toBeTruthy();
+    expect(option("Look", "Bold Caps").classList.contains("studio-tile")).toBe(true);
+    expect(option("Animation", "One by one").classList.contains("studio-opt")).toBe(true);
+    expect(option("Music", "No music").classList.contains("studio-opt")).toBe(true);
+    expect(option("Opening", "Hard start").classList.contains("studio-opt")).toBe(true);
   });
 
   it("asks for the headline's second line only when that headline is chosen", async () => {
@@ -204,6 +277,7 @@ describe("Style Studio", () => {
     await user.click(option("Headline", /sub-line/));
     await waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
     await user.type(screen.getByLabelText(/Second line under the headline/), "From the full episode");
+    toStep("Music");
     const volume = screen.getByRole("slider", { name: /^Music volume/ }) as HTMLInputElement;
     const quieter = String(Number(volume.value) - 1);
     fireEvent.change(volume, { target: { value: quieter } });
@@ -217,6 +291,7 @@ describe("Style Studio", () => {
   it("applies the music numbers that were set, with the rest of the choice", async () => {
     const { bridge, user } = await openStudio();
     const apply = vi.spyOn(bridge, "applyStyle");
+    toStep("Music");
     const volume = screen.getByRole("slider", { name: /^Music volume/ }) as HTMLInputElement;
     fireEvent.change(volume, { target: { value: "-20" } });
     await user.click(option("Frame", "Solo"));
