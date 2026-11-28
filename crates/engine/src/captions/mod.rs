@@ -14,7 +14,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::clips::{self, Censor, ClipFile, Fix};
+use crate::clips::{self, Censor, ClipFile, Ending, Fix, Recipe};
 use crate::intake::{fnv1a, VideoInfo};
 use crate::paths;
 use crate::problem::{Code, Problem};
@@ -63,19 +63,25 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: boo
     }
     // A style preset changes how they are drawn (words, place, title bar, the text of an end card); a clip without one is drawn from what it always was.
     if let Some(recipe) = &clip.recipe {
-        let card = recipe.ending.card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
-        whole["recipe"] = json!({"captions": recipe.captions, "title": recipe.title, "card": card});
+        // Every field of the recipe and of its ending is named here, with no `..`, so that a field added later does not compile until someone has said whether it
+        // changes the pictures: one left out by mistake would show a stale picture. The ones named `_` are the video's (how it is framed, opened, faded, scored) and
+        // not drawn here; the frame and the shape reach the pictures through the clip's layout settings, which are above.
+        let Recipe { name: _, captions, title, opening: _, ending, frame: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template } = recipe;
+        let Ending { fade_out: _, card, follow, logo } = ending;
+        let card_text = card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
+        whole["recipe"] = json!({"captions": captions, "title": title, "card": card_text});
         // The follow badge and the logo are drawn with the captions too; only a clip that has them says so, so that others are not drawn again.
-        if recipe.ending.follow.is_some() || recipe.ending.logo.is_some() {
-            whole["moves"] = json!({"follow": recipe.ending.follow, "logo": recipe.ending.logo.as_ref().map(|logo| crate::export::batch::file_stamp(Path::new(&logo.image)))});
+        if follow.is_some() || logo.is_some() {
+            whole["moves"] = json!({"follow": follow, "logo": logo.as_ref().map(|logo| crate::export::batch::file_stamp(Path::new(&logo.image)))});
         }
         // A card or sticker is drawn with the captions too (its words, its colours); a clip without one is drawn from what it always was.
-        if let Some(template) = &recipe.template {
+        if let Some(template) = template {
             whole["recipe"]["template"] = json!(template);
         }
-        // So is a light leak over the cuts; a clip with hard cuts is drawn from what it always was.
-        if let Some(cuts) = recipe.cuts {
+        // So is a light leak over the cuts, and it goes where the picture jumps (the parts above, and the close-ups); a clip with hard cuts is drawn from what it always was.
+        if let Some(cuts) = cuts {
             whole["recipe"]["cuts"] = json!(cuts);
+            whole["zooms"] = json!(clip.zooms);
         }
     }
     // Pictures drawn small are not the usual ones, so each has its own print.
@@ -619,6 +625,25 @@ pub(crate) mod tests {
         assert_eq!(failure(&odd).code, Code::Unexpected);
     }
 
+    /// The fingerprints of clips that use none of the options added since are what they were before them, so that updating the app does not draw the
+    /// captions of every clip again. (Numbers made with the code before the light leak.)
+    #[test]
+    fn a_clip_that_uses_no_new_option_has_the_fingerprint_it_always_had() {
+        let plain = made();
+        assert_eq!(drawn_from(&plain, None, Some(25), false), "004fe772828b1c8d");
+        let mut styled = made();
+        styled.recipe = Some(
+            serde_json::from_value(json!({
+                "name": "studio", "captions": {"anim": "popline", "place": "middle"}, "title": {"mode": "bar"},
+                "opening": {"kind": "vertical_open", "seconds": 1.7}, "frame": "solo", "size": "1:1", "pad": "rounded", "emph": "zoom",
+                "ending": {"fade_out": 0.5, "card": {"seconds": 1.85, "text": "@sam"}, "follow": {}}
+            }))
+            .unwrap(),
+        );
+        assert_eq!(drawn_from(&styled, None, Some(25), false), "e320ca91b943bb7c");
+        assert_eq!(drawn_from(&styled, Some("glow"), Some(30), true), "ddbacf79a986da09");
+    }
+
     #[test]
     fn captions_are_drawn_again_only_when_what_they_are_drawn_from_changes() {
         let mut clip = made();
@@ -644,7 +669,16 @@ pub(crate) mod tests {
         let hard = drawn_from(&leaky, None, Some(25), false);
         leaky.recipe.as_mut().unwrap().cuts = Some(clips::Cuts::Leak);
         assert_ne!(drawn_from(&leaky, None, Some(25), false), hard);
+        // The flares go where the picture jumps, close-ups included: moving one moves them, and only for a clip that has them.
+        let flared = drawn_from(&leaky, None, Some(25), false);
+        leaky.zooms.push(clips::Zoom { at: 12.0, zoom: 1.12 });
+        assert_ne!(drawn_from(&leaky, None, Some(25), false), flared);
+        leaky.zooms.clear();
+        assert_eq!(drawn_from(&leaky, None, Some(25), false), flared);
         leaky.recipe.as_mut().unwrap().cuts = None;
+        leaky.zooms.push(clips::Zoom { at: 12.0, zoom: 1.12 });
+        assert_eq!(drawn_from(&leaky, None, Some(25), false), hard, "a close-up is the video's, not the captions', when there is no flare");
+        leaky.zooms.clear();
         assert_eq!(drawn_from(&leaky, None, Some(25), false), hard);
         // Emphasis and stickers are drawn with the captions, and only those: taking them off is a change too, back to what it was.
         let mut effects = made();
