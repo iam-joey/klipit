@@ -23,6 +23,8 @@ export interface FindForm {
   swears: SwearMode;
   /** "" is Auto: the language is found from the sound. */
   language: SpokenLanguage | "";
+  /** The full path of the person's own subtitle file; "" is none: the video is listened to. */
+  subtitles: string;
 }
 
 /** What "Spoken language" in More options offers: Auto (found from the sound), English, and Hindi / Hinglish. */
@@ -33,7 +35,7 @@ export const languageChoices: { id: SpokenLanguage | ""; label: string }[] = [
 ];
 
 export const emptyForm = (soundsOn = false, soundsVolume = 1): FindForm => ({
-  input: "", contentType: "podcast", count: "auto", lengths: "both", editStyle: "mix", minLength: "", maxLength: "", from: "", to: "", instruction: "", layout: "", style: "", cleanup: "auto", soundsOn, soundsVolume, swears: "show", language: "",
+  input: "", contentType: "podcast", count: "auto", lengths: "both", editStyle: "mix", minLength: "", maxLength: "", from: "", to: "", instruction: "", layout: "", style: "", cleanup: "auto", soundsOn, soundsVolume, swears: "show", language: "", subtitles: "",
 });
 
 const bad = (message: string, fix: string): Problem => ({ code: "bad_input", message, fix, subject: null, detail: null });
@@ -48,12 +50,14 @@ export function buildOptions(form: FindForm): { options: FindOptions } | { probl
   const [shortest, longest] = [form.minLength.trim() ? Number(form.minLength) : null, form.maxLength.trim() ? Number(form.maxLength) : null];
   if ([shortest, longest].some((n) => n !== null && !(n > 0))) return { problem: bad("The clip length must be a number of seconds.", "Type a number such as 20, or leave it empty.") };
   if (shortest !== null && longest !== null && longest < shortest) return { problem: bad("The longest clip is shorter than the shortest.", "Make the longest length bigger than the shortest.") };
+  if (form.subtitles && !/\.(srt|vtt)$/i.test(form.subtitles.trim())) return { problem: bad("That file is not a subtitle file.", "Choose a file that ends in .srt or .vtt, or take the subtitles out to let Clipkit listen to the video.") };
   const length: FindOptions["length"] = shortest === null && longest === null ? null : [shortest ?? 20, longest ?? Math.max(60, shortest ?? 0)];
   return {
     options: {
       input, content_type: form.contentType, count: form.count, length, lengths: form.lengths, edit_style: form.editStyle, from, to,
       instruction: form.instruction.trim() || null, layout: form.layout || null, style: form.style || null,
       cleanup: form.cleanup, sounds_on: form.soundsOn, sounds_volume: form.soundsVolume, swears: form.swears, language: form.language || null,
+      ...(form.subtitles ? { subtitles: form.subtitles.trim() } : {}),
     },
   };
 }

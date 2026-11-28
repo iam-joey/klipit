@@ -8,7 +8,7 @@ import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAs
 
 type Methods = Pick<
   Bridge,
-  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "onFileDrop" | "storageUsage" | "deleteVideo" | "freeUpVideo" | "deleteOldVideos"
+  "choices" | "guessType" | "findClips" | "listVideos" | "openVideo" | "currentJob" | "jobLine" | "thisMac" | "runDetails" | "getJob" | "cancelJob" | "setTicks" | "restyle" | "showMore" | "setCamera" | "exportClips" | "transcriptText" | "renderPreview" | "makeCover" | "saveCover" | "assetUrl" | "chooseFile" | "chooseSubtitles" | "onFileDrop" | "storageUsage" | "deleteVideo" | "freeUpVideo" | "deleteOldVideos"
 >;
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -563,6 +563,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     saveCover: async () => true,
     assetUrl: (path) => path,
     chooseFile: async () => "/Users/you/Movies/My video.mp4",
+    chooseSubtitles: async () => "/Users/you/Movies/My video.srt",
     onFileDrop: async () => () => {},
   };
 }

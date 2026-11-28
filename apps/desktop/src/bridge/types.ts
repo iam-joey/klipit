@@ -328,6 +328,8 @@ export interface FindOptions {
   swears: SwearMode;
   /** The language spoken: "en" (English) or "hi" (Hindi and Hinglish; captions are written in Roman letters). null or left out: found from the sound. */
   language?: SpokenLanguage | null;
+  /** The full path of the person's own subtitle file (.srt or .vtt), used as the words of the video instead of listening to it. Left out: the video is listened to. */
+  subtitles?: string | null;
   /**
    * A look from Style Studio for the new clips. Podcasts only; not used when `layout` or `style` is chosen. null or left out: the
    * person's own saved style (`myStyle()`) when they have one and `edit_style` is "mix", else the edit style.
@@ -1026,6 +1028,8 @@ export interface Bridge {
   assetUrl(path: string): string;
   /** The Mac's file picker for a video file. null when the person cancels. */
   chooseFile(): Promise<string | null>;
+  /** The Mac's file picker for a subtitle file (.srt or .vtt). null when the person cancels. */
+  chooseSubtitles(): Promise<string | null>;
   /** A video file was dropped on the window: its full path. */
   onFileDrop(listener: (path: string) => void): Promise<() => void>;
   /** The Mac's file picker for a picture (PNG, JPEG or WebP): a logo, a background. null when the person cancels. */

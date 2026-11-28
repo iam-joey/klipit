@@ -1,10 +1,13 @@
 import type { Choices } from "../../bridge/types";
 import { languageChoices, type FindForm } from "../../lib/find";
 import { SwearSelect } from "../../lib/swears";
-import { Switch } from "../../ui";
+import { useBridge } from "../../context";
+import { Button, Switch } from "../../ui";
 
 /** The options behind "More options". Everything here has a sensible default, so most people never open it. */
 export function MoreOptions({ form, set, choices }: { form: FindForm; set: (patch: Partial<FindForm>) => void; choices: Choices | null }) {
+  const bridge = useBridge();
+  const fileName = form.subtitles.split("/").pop() ?? form.subtitles;
   return (
     <div className="form-grid">
       <label>
@@ -54,6 +57,25 @@ export function MoreOptions({ form, set, choices }: { form: FindForm; set: (patc
           <option value="nothing">Keep everything</option>
         </select>
       </label>
+      <div className="labelled wide">
+        <span>Your own subtitles</span>
+        <div className="row spread">
+          <span className="small" title={form.subtitles || undefined}>
+            {form.subtitles ? fileName : <span className="muted">None: Clipkit listens to the video.</span>}
+          </span>
+          <div className="row" style={{ gap: 6 }}>
+            {form.subtitles ? (
+              <Button variant="plain" aria-label="Take the subtitle file out" onClick={() => set({ subtitles: "" })}>
+                Remove
+              </Button>
+            ) : null}
+            <Button aria-label={form.subtitles ? "Choose another subtitle file" : "Choose a subtitle file"} onClick={() => void bridge.chooseSubtitles().then((file) => file && set({ subtitles: file }), () => {})}>
+              {form.subtitles ? "Choose another…" : "Choose a subtitle file…"}
+            </Button>
+          </div>
+        </div>
+        <span className="muted small">{form.subtitles ? "These words are used instead of listening to the video. The clips are cut from them, so they should be for this exact video." : "Already have accurate subtitles (a .srt or .vtt file)? Use them instead of having Clipkit listen. They should be for this exact video."}</span>
+      </div>
       <label>
         <span>Spoken language</span>
         <select className="field" value={form.language} onChange={(e) => set({ language: e.target.value as FindForm["language"] })} aria-label="Spoken language">

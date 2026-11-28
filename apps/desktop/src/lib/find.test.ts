@@ -20,6 +20,14 @@ describe("the Find clips form", () => {
     expect(languageChoices.map((choice) => choice.label)).toEqual(["Auto", "English", "Hindi / Hinglish"]);
   });
 
+  it("sends the person's own subtitle file only when one is chosen, and refuses a file that is not .srt or .vtt", () => {
+    expect(emptyForm().subtitles).toBe("");
+    expect(buildOptions({ ...emptyForm(), input: "x" })).not.toHaveProperty("options.subtitles");
+    expect(buildOptions({ ...emptyForm(), input: "x", subtitles: " /Users/me/talk.SRT " })).toMatchObject({ options: { subtitles: "/Users/me/talk.SRT" } });
+    expect(buildOptions({ ...emptyForm(), input: "x", subtitles: "/Users/me/talk.vtt" })).toMatchObject({ options: { subtitles: "/Users/me/talk.vtt" } });
+    expect(buildOptions({ ...emptyForm(), input: "x", subtitles: "/Users/me/talk.txt" })).toMatchObject({ problem: { message: "That file is not a subtitle file." } });
+  });
+
   it("refuses a part of the video that ends before it starts, and a longest clip shorter than the shortest", () => {
     expect(buildOptions({ ...emptyForm(), input: "x", from: "5:00", to: "1:00" })).toHaveProperty("problem");
     expect(buildOptions({ ...emptyForm(), input: "x", minLength: "40", maxLength: "30" })).toHaveProperty("problem");

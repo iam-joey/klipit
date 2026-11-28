@@ -91,6 +91,10 @@ export const tauriBridge: Bridge = {
     const chosen = await open({ multiple: false, title: "Choose a video", filters: [{ name: "Video", extensions: ["mp4", "mov", "m4v", "mkv", "webm", "avi", "mp3", "m4a", "wav"] }] });
     return typeof chosen === "string" ? chosen : null;
   },
+  async chooseSubtitles() {
+    const chosen = await open({ multiple: false, title: "Choose a subtitle file", filters: [{ name: "Subtitles", extensions: ["srt", "vtt"] }] });
+    return typeof chosen === "string" ? chosen : null;
+  },
   onFileDrop: (listener) => getCurrentWebview().onDragDropEvent((event) => {
     if (event.payload.type === "drop" && event.payload.paths[0]) listener(event.payload.paths[0]);
   }),
