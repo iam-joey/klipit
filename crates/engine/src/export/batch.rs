@@ -1158,7 +1158,8 @@ mod tests {
             cancel: &cancel,
             content_type: Default::default(),
         };
-        let failed = { let usual2 = folder2.join(CAPTIONS_FOLDER).join(&clip2.id); with_captions(&run2, &clip2, (&usual2, &read_captions(&usual2).unwrap()), |_| Ok(())) };
+        let usual2 = folder2.join(CAPTIONS_FOLDER).join(&clip2.id);
+        let failed = with_captions(&run2, &clip2, (&usual2, &read_captions(&usual2).unwrap()), |_| Ok(()));
         assert!(failed.is_err());
         assert!(!folder2.join(captions::big_folder(Size::P2160)).exists(), "nothing is left after a failed draw");
         // Another size, or a preview, is given the usual pictures and draws nothing.

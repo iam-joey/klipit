@@ -71,7 +71,11 @@ mod tests {
         assert!(started.load(Ordering::SeqCst) <= 3);
         // The state is kept from one item to the next of the same thread: the first item each thread takes finds it new.
         let made = AtomicUsize::new(0);
-        let tally = map_parallel_with(&[(); 20], 2, || { made.fetch_add(1, Ordering::SeqCst); 0usize }, |taken, ()| {
+        let new_state = || {
+            made.fetch_add(1, Ordering::SeqCst);
+            0usize
+        };
+        let tally = map_parallel_with(&[(); 20], 2, new_state, |taken, ()| {
             *taken += 1;
             *taken
         });
