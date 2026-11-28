@@ -5,7 +5,7 @@ import settings from "../../../../crates/engine/src/export/settings.json";
 import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
-import { BLUR_LAYOUT, blurSource, fadeUp, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, zoomAt, zoomed } from "./studioFrame";
+import { BLUR_LAYOUT, blurSource, fadeUp, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
 
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -146,6 +146,17 @@ describe("the colour looks of the preview", () => {
     expect(green![0]).toBeCloseTo(0);
     expect(red![0]).toBeCloseTo(-0.14 * 0.7);
     expect(red![32]).toBeCloseTo(0.16 * 0.7);
+  });
+
+  it("darkens the corners of the film look as the export's vignette does, and no other look", () => {
+    expect(settings.effects.looks.film).toContain("vignette=angle=0.4");
+    expect(LOOKS.film!.vignette).toBe(0.4);
+    for (const [name, chain] of Object.entries(settings.effects.looks)) expect(chain.includes("vignette"), name).toBe(LOOKS[name]!.vignette !== undefined);
+    // Clear in the middle, and at the corner what the fourth power of the cosine leaves out: about 28 in a hundred.
+    const css = vignetteOf(0.4);
+    expect(css).toMatch(/^radial-gradient\(circle at 50% 50%, rgba\(0,0,0,0\.0000\) 0\.0%/);
+    expect(css).toContain(`rgba(0,0,0,${(1 - Math.cos(0.4) ** 4).toFixed(4)}) 100.0%`);
+    expect(1 - Math.cos(0.4) ** 4).toBeCloseTo(0.28, 2);
   });
 
   it("names a look on a clip only when the table has it", () => {

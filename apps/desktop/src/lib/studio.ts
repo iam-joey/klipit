@@ -2,7 +2,9 @@
 // picked, which extra inputs a choice needs, what layout it means, what clip file it would make (for the preview), and, the other way round,
 // which choice a clip already has. Nothing here is written for one option: an option the list switches on starts working by itself.
 
-import { heightOf, type Shape } from "@captions/clipfile.ts";
+import { heightOf, type ClipFile, type Shape } from "@captions/clipfile.ts";
+import { leakStarts } from "@captions/leak.ts";
+import { timeline } from "@captions/timeline.ts";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
@@ -30,6 +32,8 @@ export interface Mapping {
   /** A card or sticker the headline goes on; its words are the choice's own (see `inputsOf`). */
   template?: { kind: string; dark?: boolean; name?: string; handle?: string; question?: string; a?: string; b?: string; text?: string };
   emph?: string;
+  /** What the picture does at a cut: `leak`, a warm flare over it (drawn with the captions). */
+  cuts?: string;
   follow?: Record<string, unknown>;
   /** The person's logo as a watermark (the choice's `logo`). */
   watermark?: boolean;
@@ -203,7 +207,7 @@ export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, v
 
 // ------------------------------------------------------------------------------------------------------------------- the preview's clip
 
-type Recipe = { name: string; size?: string; pad?: string; frame?: string; bg?: Record<string, string>; captions?: { anim?: string; place?: string; off?: boolean }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number }; follow?: { text?: string; seconds?: number }; logo?: { image: string } }; template?: Record<string, unknown>; emph?: string };
+type Recipe = { name: string; size?: string; pad?: string; frame?: string; bg?: Record<string, string>; captions?: { anim?: string; place?: string; off?: boolean }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number }; follow?: { text?: string; seconds?: number }; logo?: { image: string } }; template?: Record<string, unknown>; emph?: string; cuts?: string };
 type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
 export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] } };
 
@@ -292,7 +296,7 @@ const USUAL_STRENGTH = 0.5;
 const USUAL_SECONDS: Record<string, number> = { zoom: 1, push_in: 4, shake: 0.4, flash: 0.3, whip: 0.35, emphasis: 0.5, sticker: 1.4 };
 
 /** Whether the captions are not on the empty canvas under the picture (off, or over it or in its middle): `Recipe::captions_on_picture`, which the engine plans the solo frame with. */
-export const onPicture = (captionsOff: boolean, place: string | undefined): boolean => captionsOff || place === "over" || place === "middle";
+export const onPicture = (captionsOff: boolean, place: string | undefined): boolean => captionsOff || place === "over" || place === "middle" || place === "top";
 
 /**
  * The plan of a layout (or of a frame with several people, `frame:pip`) at a shape and padding: from `look.shaped`, or the usual 9:16 edge-to-edge one.
@@ -329,6 +333,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const handle = choice.handle?.trim();
   const template = mappings.find((mapping) => mapping.template)?.template;
   const emph = mappings.find((mapping) => mapping.emph)?.emph;
+  const cuts = mappings.find((mapping) => mapping.cuts)?.cuts;
   const follow = mappings.find((mapping) => mapping.follow)?.follow;
   const logo = mappings.some((mapping) => mapping.watermark) ? choice.logo?.trim() : undefined;
   const recipe: Recipe = {
@@ -342,6 +347,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
     ...(template ? { template: templateWith(template, choice, catalog.limits.poll) } : {}),
     ...(emph ? { emph } : {}),
+    ...(cuts ? { cuts } : {}),
   };
   const own = (base.effects ?? []).filter((effect) => effect.source !== "auto" && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
   const clip: PreviewClip = {
@@ -396,6 +402,7 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.effect) checks.push(kinds.has(mapping.effect.kind));
     if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || recipe.template.dark === mapping.template.dark));
     if (mapping.emph) checks.push(recipe?.emph === mapping.emph);
+    if (mapping.cuts) checks.push(recipe?.cuts === mapping.cuts);
     if (mapping.end_card) checks.push(recipe?.ending?.card !== undefined);
     if (mapping.follow) checks.push(recipe?.ending?.follow !== undefined);
     if (mapping.watermark) checks.push(recipe?.ending?.logo !== undefined);
@@ -440,10 +447,12 @@ type StudioPart = StudioLook["clip"]["parts"][number];
 /** How tall the frame the choice makes is (1080 wide): the captions package's table of frame heights, which the engine's `Shape::height` is the table of. */
 export const frameHeightOf = (choice: StyleChoice): number => heightOf(choice.size as Shape);
 
-/** Where in the clip (seconds) to start playing when a move is clicked, so that the move is the first thing seen: an opening at the start, an emphasis a moment before it, an ending shortly before the end. */
-export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | "effects" | "recipe">): number {
+/** Where in the clip (seconds) to start playing when a move is clicked, so that the move is the first thing seen: an opening at the start, an emphasis or a cut a moment before it, an ending shortly before the end. */
+export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | "effects" | "recipe"> & Partial<Pick<PreviewClip, "parts" | "zooms">>): number {
   const seconds = clipSeconds(clip.kept);
   if (group === "opening") return 0;
+  // A cut is seen from a little before the first flare.
+  if (group === "cuts") return clip.parts ? Math.max(0, (leakStarts(clip as unknown as ClipFile, timeline(clip.kept))[0] ?? 0) - 0.6) : 0;
   // An ending is seen from a little before it starts: the follow badge is on for its own last seconds (and slides up first).
   if (group === "ending") return Math.max(0, seconds - (clip.recipe?.ending?.follow ? (clip.recipe.ending.follow.seconds ?? 2) + 0.5 : 1.5));
   const first = (clip.effects ?? []).filter((effect) => effect.source === "auto" && effect.kind !== "look").sort((a, b) => a.start - b.start)[0];

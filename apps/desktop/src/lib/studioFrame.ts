@@ -210,6 +210,8 @@ export interface LookTable {
    * lightness (0 to 1). It is put on first; the colour change and the contrast follow, as the export has them.
    */
   balance?: [number[], number[], number[]];
+  /** The corners are darkened, as the export's `vignette=angle=…` (radians) does: see `vignetteOf`. */
+  vignette?: number;
 }
 
 type Triple = [number, number, number];
@@ -244,10 +246,23 @@ export const LOOKS: Record<string, LookTable> = {
   punchy: { curve: curveOf((x) => wave(x, 0.3)), saturate: 1.14, cast: [0, 0, 0], contrast: 1.03 },
   bw: { curve: curveOf((x) => wave(x, 0.25)), saturate: 0, cast: [0, 0, 0], contrast: 1 },
   dark: { curve: curveOf((x) => Math.pow(clamp(x * 1.03 - 0.04, 0, 1), 1.2)), saturate: 0.8, cast: [0, 0, 0], contrast: 1 },
-  film: { curve: curveOf((x) => 0.05 + 0.9 * wave(x, 0.15)), saturate: 0.9, cast: [0.01, 0, -0.005], contrast: 1 },
+  // …,eq=saturation=0.9,vignette=angle=0.4 (a test keeps these the same as the export's)
+  film: { curve: curveOf((x) => 0.05 + 0.9 * wave(x, 0.15)), saturate: 0.9, cast: [0.01, 0, -0.005], contrast: 1, vignette: 0.4 },
   // colorbalance=rs=-0.14:bs=0.14:rm=-0.04:bm=0.04:rh=0.16:gh=0.03:bh=-0.14,eq=saturation=1.18:contrast=1.05 (a test keeps these the same as the export's)
   teal: { curve: curveOf((x) => x), saturate: 1.18, cast: [0, 0, 0], contrast: 1.05, balance: balanceOf([-0.14, 0, 0.14], [-0.04, 0, 0.04], [0.16, 0.03, -0.14]) },
 };
+
+/**
+ * The darkening of a look's corners as a CSS gradient, from the middle of the frame out to its corner: ffmpeg's `vignette` filter multiplies the picture by the
+ * fourth power of the cosine of the angle times the distance from the middle (a share of the way to the corner), so the black laid over it is what that leaves out.
+ */
+export function vignetteOf(angle: number): string {
+  const stops = Array.from({ length: 9 }, (_, step) => {
+    const d = step / 8;
+    return `rgba(0,0,0,${(1 - Math.cos(angle * d) ** 4).toFixed(4)}) ${(d * 100).toFixed(1)}%`;
+  });
+  return `radial-gradient(circle at 50% 50%, ${stops.join(", ")})`;
+}
 
 /** The look an effect list puts on the clip, if one is on. */
 export const lookOf = (clip: PreviewClip): string | null => {

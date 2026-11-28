@@ -316,3 +316,39 @@ describe("the choice a clip has now", () => {
     expect(mappingOf(group("opening").options.find((o) => o.id === found.opening))).toBeDefined();
   });
 });
+
+describe("the options taken from the study of reels", () => {
+  const made = (patch: Partial<StyleChoice>) => previewClip(look, catalog, choiceWith(patch), openings);
+
+  it("puts the light leak on the recipe, the slow push-in over the whole clip, and the captions near the top over the picture", () => {
+    expect(made({}).clip.recipe).not.toHaveProperty("cuts");
+    expect(made({ cuts: "leak" }).clip.recipe?.cuts).toBe("leak");
+    const kept = look.clip.kept;
+    const pushes = (made({ emph: "pushin" }).clip.effects ?? []).filter((effect) => effect.kind === "push_in");
+    expect(pushes).toHaveLength(1);
+    expect([pushes[0]!.start, pushes[0]!.end, pushes[0]!.source]).toEqual([kept[0]!.start, kept[kept.length - 1]!.end, "auto"]);
+    const top = made({ frame: "solo", capPos: "top" });
+    expect([top.clip.recipe?.captions?.place, top.whole]).toEqual(["top", true]);
+    expect(made({ frame: "solo", capPos: "below" }).whole).toBe(false);
+    // What is not chosen is as it was: no push-in, no flare, the captions where the layout planned them.
+    expect((made({}).clip.effects ?? []).some((effect) => effect.kind === "push_in")).toBe(false);
+  });
+
+  it("knows the options a clip made with them has, and starts the cuts move before the first flare", () => {
+    const picks = { capLook: "story", capPos: "top", look: "film", emph: "pushin", cuts: "leak", headline: "off", frame: "solo" } as const;
+    const clip = made(picks).clip;
+    const found = choiceOfClip(catalog, clip as unknown as typeof look.clip, openings);
+    expect(Object.fromEntries(Object.keys(picks).map((key) => [key, found[key as keyof typeof picks]]))).toEqual(picks);
+    expect(moveStart("cuts", clip)).toBeGreaterThanOrEqual(0);
+    expect(moveStart("cuts", { kept: [{ start: 0, end: 30 }], effects: [], recipe: undefined })).toBe(0);
+  });
+
+  it("lists them in the groups they belong in, and nothing else of the list changed order", () => {
+    expect(optionsFor(group("capPos")).map((option) => option.id)).toEqual(["below", "over", "middle", "top"]);
+    expect(optionsFor(group("capLook")).map((option) => option.id)).toEqual(["bold", "clean", "box", "serif", "story", "neon", "glowphrase", "none"]);
+    expect(optionsFor(group("look")).map((option) => option.id)).toEqual(["natural", "dark", "bw", "warm", "film", "teal"]);
+    expect(optionsFor(group("emph")).map((option) => option.id)).toEqual(["none", "zoom", "shake", "pushin"]);
+    expect(optionsFor(group("cuts")).map((option) => option.id)).toEqual(["hard", "leak"]);
+    expect(sectionsFor(catalog).find((section) => section.id === "moves")!.groups.map((one) => one.id)).toEqual(["opening", "emph", "cuts", "ending"]);
+  });
+});

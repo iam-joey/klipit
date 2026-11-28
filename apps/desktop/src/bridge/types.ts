@@ -643,6 +643,7 @@ export interface StyleChoice {
   music: string;
   opening: string;
   emph: string;
+  cuts: string;
   ending: string;
   /** How loud the music sits under the voice at most (dB, -30 to -6; the clip's mood and language can make it quieter), how loud it is against the
    * voice where a rise ends (dB, -12 to 0) and how long the rise takes (seconds, 2 to 10). The peak and the length are for `music: "rise"`. */

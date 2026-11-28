@@ -1,7 +1,7 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { StudioLook } from "../../bridge/types";
 import { clipSeconds, toClip, toSource, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
-import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, type FramePlan } from "../../lib/studioFrame";
+import { FRAME, LOOKS, fadeUp, vignetteOf, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, type FramePlan } from "../../lib/studioFrame";
 import { Button } from "../../ui";
 import type { Scene } from "@captions/scene.ts";
 import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
@@ -112,6 +112,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const tickerBox = useRef<HTMLDivElement>(null);
   const tickerStrip = useRef<HTMLCanvasElement>(null);
   const flash = useRef<HTMLDivElement>(null);
+  const vignette = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const slider = useRef<HTMLInputElement>(null);
@@ -204,7 +205,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     const written: Record<string, string> = {};
     // The strip of the news ticker is drawn once for each scene and width, and slid along after that.
     const strip = { scene: null as Scene | null, width: 0, period: 1 };
-    const put = (name: string, element: HTMLElement | null, property: "filter" | "transform" | "opacity" | "display", value: string) => {
+    const put = (name: string, element: HTMLElement | null, property: "filter" | "transform" | "opacity" | "display" | "backgroundImage", value: string) => {
       if (!element || written[name] === value) return;
       written[name] = value;
       element.style[property] = value;
@@ -286,6 +287,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? element : null, plan, now, blurred, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
         const name = lookOf(now);
         put("filter", canvas, "filter", name ? `url(#studio-look-${name})` : "");
+        put("vignette", vignette.current, "backgroundImage", name && LOOKS[name]?.vignette ? vignetteOf(LOOKS[name]!.vignette!) : "none");
         put("transform", canvas, "transform", moves(motion) ? motionTransform(motion) : "");
         put("flash", flash.current, "opacity", String(motion.flash));
         put("frame", frame.current, "opacity", String(fadeUp(opening, t)));
@@ -394,6 +396,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
           <div ref={tickerBox} className="studio-ticker" style={{ display: "none" }}>
             <canvas ref={tickerStrip} aria-hidden />
           </div>
+          <div ref={vignette} className="studio-vignette" />
           <div ref={flash} className="studio-flash" />
           <canvas ref={overlay} className="studio-captions" aria-hidden />
         </div>

@@ -1673,6 +1673,7 @@ input[type="range"] {
 }
 
 .studio-frame canvas,
+.studio-vignette,
 .studio-flash {
   position: absolute;
   left: 0;
@@ -1696,6 +1697,10 @@ input[type="range"] {
   left: 0;
   top: 0;
   will-change: transform;
+}
+
+.studio-vignette {
+  pointer-events: none;
 }
 
 .studio-flash {
