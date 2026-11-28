@@ -12,7 +12,7 @@
 
 import { HIGHLIGHT } from './animations.ts';
 import type { Canvas2D } from './canvas.ts';
-import { CANVAS, canvasOf, type ClipFile, type Rect, type RecipeTemplate, type Zones } from './clipfile.ts';
+import { CANVAS, canvasOf, pictureOf, type ClipFile, type Rect, type RecipeTemplate, type Zones } from './clipfile.ts';
 import { Problem } from './problem.ts';
 
 const SANS = 'Nunito Sans Bold';
@@ -158,7 +158,7 @@ function page(ctx: Canvas2D, colour: string, window: Rect, radius: number, heigh
 /** The hole of a card's window: it is the placement of the picture the layout planned. */
 function windowOf(clip: ClipFile, part: number): Rect {
   const layout = clip.parts[part]?.layout ?? 'auto';
-  const placed = clip.layout_settings[layout]?.placement?.picture;
+  const placed = pictureOf(clip, part);
   if (!placed || (layout !== 'post_card' && layout !== 'news_card')) {
     throw new Problem('no_layouts', `The clip ${clip.id} has a card but no room planned for it: its layout is "${layout}", not a card layout.`, {
       fix: 'Plan the layouts again after choosing the card.',

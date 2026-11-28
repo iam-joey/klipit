@@ -12,8 +12,8 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 101] = [
-    "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "frame:tall", "frame:square", "size:9:16", "size:1:1", "size:4:5",
+const READY: [&str; 102] = [
+    "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "frame:tall", "frame:square", "frame:close", "size:9:16", "size:1:1", "size:4:5",
     "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:scriptaccent", "capLook:redwall", "capLook:bigword", "capLook:giantcaps", "capLook:thinside", "capLook:scatter", "capLook:floating", "capLook:stackglow", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline", "capAnim:softin", "capAnim:lightup",
     "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "capPos:beside", "capPos:banner", "headline:on", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:seriftwo", "headline:off",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
@@ -635,7 +635,7 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     assert_eq!(built("headline", "plain").preset.title, bar(TitleLook::Plain, None));
     assert_eq!(built("headline", "plainemoji").preset.title, bar(TitleLook::Plain, Some("skull")));
     assert_eq!(built("headline", "plaincaps").preset.title, bar(TitleLook::PlainCaps, Some("skull")));
-    // The looks of the second reel study: seven caption looks, the soft fade-in, two places, the two-line serif title and the emoji that pops up.
+    // The looks of the second reel study: eight caption looks, the soft fade-in, two places, the two-line serif title and the emoji that pops up.
     for (value, style) in [("scriptaccent", "script_accent"), ("redwall", "red_wall"), ("bigword", "big_word"), ("giantcaps", "giant_caps"), ("thinside", "thin_beside"), ("scatter", "scatter"), ("floating", "floating"), ("stackglow", "stack_glow")] {
         assert_eq!(built("capLook", value).preset.captions.style.as_deref(), Some(style));
     }
@@ -1157,6 +1157,18 @@ fn choices_that_would_quietly_overrule_each_other_are_refused_and_switched_off_i
     assert!(other.blocked("podcast").iter().all(|entry| !(entry.group == "template" && entry.option == "xlight")));
     (other.name, other.handle) = (Some("Sam Rivera".into()), Some("@samrivera".into()));
     other.with_pick("template", "xlight").check("podcast").unwrap();
+    // The glowing line is made of the captions over the picture: with the captions off, or on a card's page, it is refused and switched off, with the reason.
+    for (group, value, words) in [("capLook", "none", "the captions are off"), ("template", "news", "on its page")] {
+        let base = choice_with(group, value);
+        for line in ["line", "lineskull"] {
+            let mut wrong = base.clone();
+            wrong.set("emph", line);
+            assert!(plain(&wrong).contains(words), "{value} {line}: {}", plain(&wrong));
+            let found = base.blocked("podcast").into_iter().find(|entry| entry.group == "emph" && entry.option == line).unwrap_or_else(|| panic!("emph:{line} is not switched off with {value}"));
+            assert!(found.reason.contains(words), "{}", found.reason);
+        }
+    }
+    choice_with("emph", "lineskull").check("podcast").unwrap();
     let hook = choice_with("template", "tiktok");
     assert_eq!(hook.frame, "solo");
     assert!(plain(&{ let mut wrong = hook.clone(); wrong.set("frame", "split"); wrong }).contains("needs the Solo frame"));

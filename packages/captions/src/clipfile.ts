@@ -148,6 +148,9 @@ export function canvasOf(clip: ClipFile): { width: number; height: number } {
   return { width: CANVAS.width, height: heightOf(clip.recipe?.size) };
 }
 
+/** Where the picture of a part of the clip is on the frame, as its layout planned it; undefined for a layout that shows no one picture, or a clip planned before that was kept. */
+export const pictureOf = (clip: ClipFile, part: number): Rect | undefined => clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement?.picture;
+
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** A clip file as parsed JSON, checked for what drawing needs. */

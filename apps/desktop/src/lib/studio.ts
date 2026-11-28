@@ -214,7 +214,11 @@ export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, v
  */
 type Recipe = CaptionsRecipe & { pad?: string; frame?: string; bg?: Record<string, string>; opening?: Opening; emph?: string };
 type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
-export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] } };
+/** `scorecard`: what picking marked of the clip that the emphasis reads: its punchlines, and where its strongest line is. */
+export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] }; scorecard?: { punchlines?: { start: number; end: number }[]; peak_at?: number | null } };
+
+/** Whether a moment of the whole video is in the clip. */
+const isKept = (kept: { start: number; end: number }[], at: number): boolean => kept.some((span) => span.start <= at && at < span.end);
 
 /** Seconds of the clip to seconds of the whole video, over the kept parts. */
 export function toSource(kept: { start: number; end: number }[], clipSeconds: number): number {
@@ -276,25 +280,24 @@ const EMPH_APART = 3;
 /** Where in a clip its strongest line is when picking found none (`music::select::USUAL_PEAK`). */
 const USUAL_PEAK = 0.3;
 
-/** The moments the preview puts a zoom or a shake on, as seconds of the video: the clip's punchlines that are kept, else its strongest line (`recipes::big_moments`). */
-export function bigMoments(clip: Pick<PreviewClip, "kept"> & { scorecard?: { punchlines?: { start: number }[]; peak_at?: number | null } }): number[] {
-  const kept = (at: number) => clip.kept.some((span) => span.start <= at && at < span.end);
-  const found = (clip.scorecard?.punchlines ?? []).map((punchline) => punchline.start).filter(kept);
+/** The moments the preview puts an emphasis on (a zoom, a shake, an emoji, a glowing line), as seconds of the video: the clip's punchlines that are kept, else its strongest line (`recipes::big_moments`). */
+export function bigMoments(clip: Pick<PreviewClip, "kept" | "scorecard">): number[] {
+  const found = (clip.scorecard?.punchlines ?? []).map((punchline) => punchline.start).filter((at) => isKept(clip.kept, at));
   if (found.length === 0) found.push(toSource(clip.kept, (clip.scorecard?.peak_at ?? USUAL_PEAK) * clipSeconds(clip.kept)));
   const apart: number[] = [];
   for (const at of found.sort((a, b) => a - b)) if (apart.length < EMPH_MOST && (apart.length === 0 || at - apart[apart.length - 1]! >= EMPH_APART)) apart.push(at);
   return apart;
 }
 
-/** The zoom or shake effects an emphasis choice puts on the clip's big moments (`recipes::emphasis_effects`), as the rules' own. */
+/** The effects an emphasis choice puts on the clip's big moments (`recipes::emphasis_effects`), as the rules' own: a zoom, a shake or an emoji at each, or its words as a glowing line. */
 function emphasisEffects(emph: string | undefined, clip: PreviewClip): Effect[] {
   if (emph === "line" || emph === "line_skull") return lineEffects(clip, emph === "line_skull");
   if (emph === undefined || !Object.hasOwn(EMPH_EFFECTS, emph)) return [];
-  const { kind, emoji } = EMPH_EFFECTS[emph]!;
+  const { kind, emoji, glow } = EMPH_EFFECTS[emph]!;
   const seconds = clipSeconds(clip.kept);
-  return bigMoments(clip as never).map((at) => {
+  return bigMoments(clip).map((at) => {
     const from = toClip(clip.kept, at);
-    return { kind, start: toSource(clip.kept, from), end: toSource(clip.kept, Math.min(seconds, from + USUAL_SECONDS[kind]!)), strength: USUAL_STRENGTH, ...(emoji ? { params: { emoji } } : {}), source: "auto" };
+    return { kind, start: toSource(clip.kept, from), end: toSource(clip.kept, Math.min(seconds, from + USUAL_SECONDS[kind]!)), strength: USUAL_STRENGTH, ...(emoji ? { params: { emoji, glow, on: "chest", size: EMOJI_POP } } : {}), source: "auto" };
   });
 }
 
@@ -307,14 +310,13 @@ const LINE_SKULL = 0.15;
 /** The lines of the clip's big moments, and with `skull` a skull after the last (`recipes::line_effects`). */
 function lineEffects(clip: PreviewClip, skull: boolean): Effect[] {
   const seconds = clipSeconds(clip.kept);
-  const punchlines = (clip as { scorecard?: { punchlines?: { start: number; end: number }[] } }).scorecard?.punchlines ?? [];
-  const kept = (at: number) => clip.kept.some((span) => span.start <= at && at <= span.end);
+  const punchlines = clip.scorecard?.punchlines ?? [];
   const made: Effect[] = [];
   let last: number | null = null;
-  for (const [index, at] of bigMoments(clip as never).entries()) {
+  for (const [index, at] of bigMoments(clip).entries()) {
     const from = toClip(clip.kept, at);
     const end = punchlines.find((punchline) => punchline.start === at)?.end;
-    const said = end !== undefined && kept(end - 1e-3) ? toClip(clip.kept, end - 1e-3) : null;
+    const said = end !== undefined && isKept(clip.kept, end - 1e-3) ? toClip(clip.kept, end - 1e-3) : null;
     const to = Math.min(seconds, said !== null && said > from ? said : from + LINE_SECONDS);
     if (to <= from) continue;
     made.push({ kind: "emphasis", start: toSource(clip.kept, from), end: toSource(clip.kept, to), strength: USUAL_STRENGTH, params: { colour: LINE_COLOURS[index % LINE_COLOURS.length]!, line: true, scale: 1 }, source: "auto" });
@@ -322,13 +324,15 @@ function lineEffects(clip: PreviewClip, skull: boolean): Effect[] {
   }
   if (skull && last !== null) {
     const to = Math.min(seconds, last + USUAL_SECONDS.sticker!);
-    if (to > last) made.push({ kind: "sticker", start: toSource(clip.kept, last), end: toSource(clip.kept, to), strength: USUAL_STRENGTH, params: { emoji: "skull", size: LINE_SKULL }, source: "auto" });
+    if (to > last) made.push({ kind: "sticker", start: toSource(clip.kept, last), end: toSource(clip.kept, to), strength: USUAL_STRENGTH, params: { emoji: "skull", glow: "#ffffff", on: "chest", size: LINE_SKULL }, source: "auto" });
   }
   return made;
 }
 
 /** What each emphasis is as an effect: a zoom, a shake, or an emoji that pops up over the captions (a sticker). */
-const EMPH_EFFECTS: Record<string, { kind: string; emoji?: string }> = { zoom: { kind: "zoom" }, shake: { kind: "shake" }, laugh: { kind: "sticker", emoji: "laughing" }, skull: { kind: "sticker", emoji: "skull" } };
+const EMPH_EFFECTS: Record<string, { kind: string; emoji?: string; glow?: string }> = { zoom: { kind: "zoom" }, shake: { kind: "shake" }, laugh: { kind: "sticker", emoji: "laughing", glow: "#ffc83d" }, skull: { kind: "sticker", emoji: "skull", glow: "#ffffff" } };
+/** How wide an emoji that pops up at a big moment is, as a share of the frame's width (`recipes::EMOJI_POP`). */
+const EMOJI_POP = 0.2;
 
 /** How much an effect has when nothing says (`Effect::usual_strength`). */
 const USUAL_STRENGTH = 0.5;

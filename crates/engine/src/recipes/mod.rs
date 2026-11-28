@@ -508,6 +508,8 @@ fn big_moments(clip: &ClipFile) -> Vec<f64> {
 
 /// The colours a big moment's line is written in, by turns: a warm yellow and a red.
 const LINE_COLOURS: [&str; 2] = ["#ffd21f", "#ff2a2a"];
+/// How wide an emoji that pops up at a big moment is, as a share of the frame's width.
+const EMOJI_POP: f64 = 0.2;
 /// How wide the skull after the last line is, as a share of the frame's width: small, as the reel has it.
 const LINE_SKULL: f64 = 0.15;
 /// How long the line of a big moment that picking marked no words for is (seconds).
@@ -533,7 +535,7 @@ fn line_effects(clip: &ClipFile, skull: bool) -> Vec<Effect> {
         let to = (from + EffectKind::Sticker.usual_seconds().unwrap_or(1.4)).min(clip.seconds());
         let (start, end) = crate::effects::to_source(clip, from, to);
         if end > start {
-            made.push(Effect::new(EffectKind::Sticker, start, end).with("emoji", json!("skull")).with("size", json!(LINE_SKULL)));
+            made.push(Effect::new(EffectKind::Sticker, start, end).with("emoji", json!("skull")).with("on", json!("chest")).with("size", json!(LINE_SKULL)).with("glow", json!("#ffffff")));
         }
     }
     made
@@ -546,8 +548,8 @@ fn emphasis_effects(clip: &ClipFile, emph: Option<Emph>) -> Vec<Effect> {
         Some(Emph::LineSkull) => return line_effects(clip, true),
         Some(Emph::Zoom) => (EffectKind::Zoom, None),
         Some(Emph::Shake) => (EffectKind::Shake, None),
-        Some(Emph::Laugh) => (EffectKind::Sticker, Some("laughing")),
-        Some(Emph::Skull) => (EffectKind::Sticker, Some("skull")),
+        Some(Emph::Laugh) => (EffectKind::Sticker, Some(("laughing", "#ffc83d"))),
+        Some(Emph::Skull) => (EffectKind::Sticker, Some(("skull", "#ffffff"))),
         Some(Emph::None) | None => return Vec::new(),
     };
     let timeline = crate::clips::Timeline::new(clip);
@@ -558,7 +560,8 @@ fn emphasis_effects(clip: &ClipFile, emph: Option<Emph>) -> Vec<Effect> {
             let to = (from + kind.usual_seconds().unwrap_or(1.0)).min(clip.seconds());
             let (start, end) = crate::effects::to_source(clip, from, to);
             (end > start).then(|| match emoji {
-                Some(name) => Effect::new(kind, start, end).with("emoji", json!(name)),
+                // On the chest of whoever is in the picture, a fifth of the frame wide, with a soft glow of its own colour.
+                Some((name, glow)) => Effect::new(kind, start, end).with("emoji", json!(name)).with("on", json!("chest")).with("size", json!(EMOJI_POP)).with("glow", json!(glow)),
                 None => Effect::new(kind, start, end),
             })
         })

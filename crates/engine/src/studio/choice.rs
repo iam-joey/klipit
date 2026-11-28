@@ -7,7 +7,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{catalog, Background, Mapping, Status};
-use crate::clips::{is_colour, one_line_within, Background as Behind, Framing, Pad, Shape, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+use crate::clips::{is_colour, one_line_within, Background as Behind, Emph, Framing, Pad, Shape, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 use crate::layouts::slot;
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
@@ -359,7 +359,7 @@ impl StyleChoice {
         }
         // A window sits in the middle of the tall frame with black above and under it: the square and portrait frames have no room for that.
         if is_window(&self.frame) && self.size != TALL_SIZE {
-            return conflict("size", "The tall window and the square window are made for the tall 9:16 frame.", "Pick 9:16 for the size, or another frame.");
+            return conflict("size", "The tall, square and wide close-up windows are made for the tall 9:16 frame.", "Pick 9:16 for the size, or another frame.");
         }
         // A card shows the whole picture in its window and a sticker goes over the full-frame picture: each decides the frame, and another frame would be quietly dropped.
         if card && self.frame != CENTRED {
@@ -378,6 +378,15 @@ impl StyleChoice {
         }
         if card && mappings.iter().any(|mapping| mapping.background.is_some_and(|background| background != Background::Black)) {
             return conflict("bg", "A post card or news card has a page of its own, so a background behind the picture would not show.", "Pick Black for the background, or no card.");
+        }
+        // The glowing line is the captions of the clip's big moments, written over the picture: with no captions, or with a card (whose captions are on its page), there would be none.
+        if mappings.iter().any(|mapping| matches!(mapping.emph, Some(Emph::Line | Emph::LineSkull))) {
+            if mappings.iter().any(|mapping| mapping.captions_off) {
+                return conflict("emph", "The glowing line is made of the captions, and the captions are off.", "Pick a look for the captions, or another emphasis.");
+            }
+            if card {
+                return conflict("emph", "A post card or news card keeps its captions on its page, so the glowing line would not show.", "Pick another emphasis, or no card.");
+            }
         }
         if self.cap_pos != BELOW && SEVERAL.contains(&self.frame.as_str()) {
             return conflict("capPos", "Split, Picture in picture and Trio keep the captions under the pictures.", "Pick Below for the captions, or another frame.");

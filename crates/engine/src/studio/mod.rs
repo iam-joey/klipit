@@ -140,6 +140,10 @@ impl Styler {
 //   export draw it from the plan, with no code of their own.
 // * A place for the captions: a name in `clips::CaptionPlace` and a row in `PLACES` (`packages/captions/src/animations.ts`), with the same name. A caption
 //   look is a file in `packages/captions/styles`, and a title look a name in `clips::TitleLook` and a row in `TITLE_LOOKS` (the same file as `PLACES`).
+// * A way for the caption words to arrive: a name in `clips::CaptionAnim` and a row in `ANIMATIONS` (the same file as `PLACES`), with the same name.
+// * An emphasis (what happens at the clip's big moments): a name in `clips::Emph`, the effects it makes in `recipes::emphasis_effects`, and the same effects in
+//   the window's copy (`emphasisEffects` in `apps/desktop/src/lib/studio.ts`), which the guard file checks against the engine. What it does not go with is said
+//   in `choice.rs` (`conflict_in`).
 //
 // To switch on a kind of video (gaming): set `enabled` to true on its entry in `kinds`, and make the pipeline hand the kind to `check`.
 

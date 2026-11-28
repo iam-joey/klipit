@@ -3,9 +3,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createScene, type ClipFile, type Place, type RecipeCaptions, type RecipeTitle } from '../src/index.ts';
-import { ANIMATIONS, BESIDE, fadeLook, PLACES, PUNCH_LINE, TITLE_LOOKS } from '../src/animations.ts';
+import { ANIMATIONS, BESIDE, fadeLook, LINE_PLACE, PLACES, PUNCH_LINE, TITLE_LOOKS } from '../src/animations.ts';
 import { cased } from '../src/styles.ts';
-import { canvas, changed, fixture, inkBox, styles } from './helpers.ts';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { canvas, changed, fixture, inkBox, root, styles } from './helpers.ts';
 
 const withRecipe = (clip: ClipFile, recipe: { captions?: RecipeCaptions; title?: RecipeTitle }, style?: string): ClipFile =>
   changed(clip, (copy) => {
@@ -40,7 +43,7 @@ test('captions in the free space by the faces go to the wider side of one face, 
 
 test('the tall room for giant words is as tall as it says whatever the layout planned, and clear of the face', () => {
   const zone = zoneAt(band(), 'banner');
-  assert.equal(zone.height, PLACES.banner.room);
+  assert.equal(zone.height, PLACES.banner.fixed);
   assert.ok(zone.y + zone.height <= 760 || zone.y >= 1000, JSON.stringify(zone));
 });
 
@@ -59,14 +62,13 @@ test('giant capitals are made as wide as their room and the big word is in small
   const big = drawn('big_word', 'middle');
   assert.equal(big.word.text, big.word.text.toLowerCase());
   // The left of the word is the first colour (blue more than red), the right is white.
-  const y = Math.round((big.box.y0 + big.box.y1) / 2);
   const tint = (from: number, to: number) => {
     const { data } = big.ctx.getImageData(from, big.box.y0, to - from, big.box.y1 - big.box.y0);
     let [sum, count] = [0, 0];
     for (let at = 0; at < data.length; at += 4) if (data[at + 3]! > 250) (sum += data[at + 2]! - data[at]!), count++;
     return count ? sum / count : 0;
   };
-  assert.ok(y > 0 && tint(big.box.x0, big.box.x0 + 120) > tint(big.box.x1 - 120, big.box.x1) + 40, 'the blend runs from pale blue to white');
+  assert.ok(tint(big.box.x0, big.box.x0 + 120) > tint(big.box.x1 - 120, big.box.x1) + 40, 'the blend runs from pale blue to white');
   assert.deepEqual([cased("Don't", 'lower'), cased('aaj ka', 'title'), cased('x', 'upper'), cased('Ab', 'none')], ["don't", 'Aaj ka', 'X', 'Ab']);
 });
 
@@ -147,4 +149,57 @@ test('a big moment that says so is written as one glowing line low on the pictur
   assert.ok(PUNCH_LINE.size > styles.get('stack_glow').caption.size * 0.8);
   // On a card the captions are on its page: the moment is not a line there, and nothing fails.
   createScene(changed(lined, (copy) => void (copy.recipe!.template = { kind: 'news' })), styles);
+});
+
+test('a starred swear is drawn whole in the handwritten word of the floating look', async () => {
+  // The clip's first two kept words, the second starred as the engine stars a swear (`fix`).
+  const clip = changed(withRecipe(band(), { captions: { anim: 'popline', place: 'chest' }, title: { mode: 'off' } }, 'floating'), (copy) => {
+    const kept = copy.words.filter((word) => word.start >= copy.kept[0]!.start);
+    kept[0]!.fix = { change: 'text', text: 'what the' };
+    kept[1]!.fix = { change: 'text', text: 'f***' };
+  });
+  const scene = createScene(clip, styles, { fps: 30 });
+  const group = scene.shown.find((one) => one.kind === 'caption')!;
+  assert.equal(group.words.at(-1), 'f***');
+  const { ctx, surface } = canvas();
+  scene.draw(ctx, group.end - 0.02);
+  // The three stars are there: the handwritten word is wider than its one letter would be.
+  const box = inkBox(ctx, 200)!;
+  assert.ok(box.x1 - box.x0 > 300, JSON.stringify(box));
+  const file = join(root, 'test/golden/extra-floating-starred.png');
+  if (process.env.UPDATE_GOLDEN || !existsSync(file)) return void writeFileSync(file, surface.toBuffer('image/png'));
+  const stored = createCanvas(1080, 1920);
+  const sctx = stored.getContext('2d');
+  sctx.drawImage(await loadImage(readFileSync(file)), 0, 0);
+  const [a, b] = [ctx.getImageData(0, 0, 1080, 1920).data, sctx.getImageData(0, 0, 1080, 1920).data];
+  let sum = 0;
+  for (let at = 3; at < a.length; at += 4) sum += Math.abs(a[at]! - b[at]!);
+  assert.ok(sum / (a.length / 4) < 0.05, `differs from ${file}`);
+});
+
+/** A square clip whose picture fills the frame, with a big face in the middle of it: no room of the usual height above the face or under it. */
+const squareCloseUp = (): ClipFile =>
+  changed(fixture('podcast'), (copy) => {
+    const settings = copy.layout_settings.speaker_focus!;
+    settings.placement = { picture: { x: 0, y: 0, width: 1080, height: 1080 } };
+    settings.safe_zones = { title: { x: 60, y: 40, width: 960, height: 150 }, captions: { x: 60, y: 840, width: 960, height: 190 } };
+    for (const part of copy.parts) part.faces = [{ x: 300, y: 250, width: 480, height: 450 }];
+  });
+const touches = (zone: { y: number; height: number }, face: { y: number; height: number }) => zone.y < face.y + face.height && face.y < zone.y + zone.height;
+
+test('on a square close-up nothing is put on the face: the tall room shrinks to the bigger free band, the serif title to what is left, the line goes under', () => {
+  const face = { y: 250, height: 450 };
+  const square = (recipe: { captions?: RecipeCaptions; title?: RecipeTitle }, style?: string) => changed(withRecipe(squareCloseUp(), recipe, style), (copy) => void (copy.recipe!.size = '1:1'));
+  const banner = createScene(square({ captions: { place: 'banner', anim: 'onebyone' }, title: { mode: 'off' } }, 'giant_caps'), styles).shown.find((one) => one.kind === 'caption')!.zone;
+  assert.ok(!touches(banner, face) && banner.height > 100 && banner.height < PLACES.banner.fixed!, JSON.stringify(banner));
+  const titled = createScene(square({ captions: { place: 'over' }, title: { mode: 'bar', look: 'serif_two' } }, 'soft'), styles);
+  const title = titled.shown.find((one) => one.kind === 'title')!.zone;
+  assert.ok(!touches(title, face) && title.height > 80, JSON.stringify(title));
+  // The captions keep off the title where it really is, over the picture.
+  for (const caption of titled.shown.filter((one) => one.kind === 'caption')) assert.ok(!touches(caption.zone, title), `${JSON.stringify(caption.zone)} on ${JSON.stringify(title)}`);
+  assert.ok(LINE_PLACE.underFaces && LINE_PLACE.room);
+  const plain = square({ captions: { place: 'beside', anim: 'lightup' }, title: { mode: 'off' } }, 'stack_glow');
+  const words = plain.words.filter((word) => word.start >= plain.kept[0]!.start && word.end <= plain.kept[0]!.end);
+  const lined = changed(plain, (copy) => void (copy.effects = [{ kind: 'emphasis', start: words[6]!.start, end: words[9]!.end, params: { colour: '#ffd21f', line: true } }]));
+  for (const caption of createScene(lined, styles).shown.filter((one) => one.kind === 'caption')) assert.ok(!touches(caption.zone, face) || caption.zone.width < 400, JSON.stringify(caption.zone));
 });

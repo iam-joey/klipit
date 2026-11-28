@@ -346,6 +346,11 @@ impl Zones {
         self.window_height > 0
     }
 
+    /// Whether the window is wider than it is tall (the 16:9 one): it shows the whole shot where several people are in it, and one person closer than a tall window does.
+    pub fn wide_window(&self) -> bool {
+        self.windowed() && self.window_height < 1080
+    }
+
     /// Whether the captions are over the solo picture, which then has to hold the whole face wherever it goes: the picture fills the frame, or is a window.
     pub fn holds_whole_face(&self) -> bool {
         self.whole_frame || self.windowed()

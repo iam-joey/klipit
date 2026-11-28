@@ -1581,7 +1581,7 @@
         "cuts": "hard",
         "emph": "lineskull",
         "ending": "stop",
-        "frame": "wide",
+        "frame": "close",
         "handle": null,
         "headline": "off",
         "logo": null,
@@ -1640,6 +1640,8 @@
           "kind": "sticker",
           "params": {
             "emoji": "skull",
+            "glow": "#ffffff",
+            "on": "chest",
             "size": 0.15
           },
           "source": "auto",
@@ -1654,6 +1656,7 @@
           "place": "beside"
         },
         "emph": "line_skull",
+        "frame": "close",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,
@@ -1705,7 +1708,10 @@
           "end": 15.66,
           "kind": "sticker",
           "params": {
-            "emoji": "laughing"
+            "emoji": "laughing",
+            "glow": "#ffc83d",
+            "on": "chest",
+            "size": 0.2
           },
           "source": "auto",
           "start": 12.0,
@@ -1715,7 +1721,10 @@
           "end": 16.12,
           "kind": "sticker",
           "params": {
-            "emoji": "laughing"
+            "emoji": "laughing",
+            "glow": "#ffc83d",
+            "on": "chest",
+            "size": 0.2
           },
           "source": "auto",
           "start": 15.5,
@@ -1762,7 +1771,7 @@
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
-        "frame": "solo",
+        "frame": "tall",
         "handle": null,
         "headline": "seriftwo",
         "logo": null,
@@ -1789,6 +1798,7 @@
           "off": true,
           "place": "below"
         },
+        "frame": "tall",
         "music": {
           "family": "slowed-phonk",
           "level": -6.0,

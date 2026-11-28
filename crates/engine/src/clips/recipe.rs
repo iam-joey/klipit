@@ -117,10 +117,12 @@ pub enum Framing {
     Tall,
     /// The same in a square window.
     Square,
+    /// The same in a wide window (16:9): a close-up of whoever is in the shot, head and shoulders, and the whole wide shot where two or more people are in it.
+    Close,
 }
 
 impl Framing {
-    pub const ALL: [Framing; 8] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio, Framing::Tall, Framing::Square];
+    pub const ALL: [Framing; 9] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio, Framing::Tall, Framing::Square, Framing::Close];
 
     /// The list's own id of the frame (how it is written in a clip file and in `catalog.json`).
     pub fn name(self) -> &'static str {
@@ -133,6 +135,7 @@ impl Framing {
             Framing::Trio => "trio",
             Framing::Tall => "tall",
             Framing::Square => "square",
+            Framing::Close => "close",
         }
     }
 
@@ -151,6 +154,7 @@ impl Framing {
         match self {
             Framing::Tall => Some(1350),
             Framing::Square => Some(1080),
+            Framing::Close => Some(608),
             _ => None,
         }
     }

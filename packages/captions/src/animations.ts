@@ -44,17 +44,22 @@ export const ANIMATIONS: Record<Animation, Plan> = {
 
 /** How a thing that fades in looks `after` seconds since it came, of a fade of `seconds`: its opacity and its scale, in steps a frame can show. */
 export function fadeLook(after: number, seconds: number): { opacity: number; scale: number } {
-  const x = Math.min(1, Math.max(0, after / seconds));
-  return { opacity: Math.round((0.3 + 0.7 * x) * 100) / 100, scale: Math.round((1.06 - 0.06 * x) * 500) / 500 };
+  // Three looks and no more (faint, nearly there, whole), however many frames the fade lasts: each look is a picture to draw.
+  const x = Math.min(FADE_STEPS, Math.floor((Math.max(0, after) / seconds) * FADE_STEPS + 1e-6) + 1) / FADE_STEPS;
+  return { opacity: Math.round((0.05 + 0.95 * x) * 100) / 100, scale: Math.round((1.06 - 0.06 * x) * 500) / 500 };
 }
+const FADE_STEPS = 3;
 
 export interface Placing {
   /** Where the middle of the caption zone goes, as a share of the picture's height from its top. */
   at: number;
   /** The zone is no taller than this (pixels of the frame), when the place wants less than the one the layout planned. */
   room?: number;
-  /** The zone is as tall as `room` whatever the layout planned: for words bigger than a layout leaves room for. */
-  tall?: boolean;
+  /**
+   * The zone is this tall whatever the layout planned (in place of `room`): for words bigger than a layout leaves room for. Where that fits neither above the
+   * faces nor under them, it is as tall as the bigger of the two free bands.
+   */
+  fixed?: number;
   /** The zone keeps off the faces: above the highest of them when there is room, else under the lowest. */
   clearOfFaces?: boolean;
   /** The zone goes under the lowest face when it would touch one and there is room there; else it stays. */
@@ -67,10 +72,10 @@ export interface Placing {
  * The line a clip's big moment is written as, in place of its captions, when an emphasis effect says `line`: one line as wide as the frame allows, low on
  * the picture, glowing in the effect's colour and written out word by word.
  */
-export const PUNCH_LINE = { size: 84, place: 'over' as Place, words: 7, chars: 44, glow: { blur: 11, passes: 3 }, reveal: { dim: 0.3, seconds: 0.1 } };
+export const PUNCH_LINE = { size: 84, words: 7, chars: 44, glow: { blur: 11, passes: 3 }, reveal: { dim: 0.3, seconds: 0.1 } };
 
 /** The least room at the side of a face that captions go in, how far they keep from the face and from the edge of the picture (pixels of the frame). */
-export const BESIDE = { least: 240, gap: 28, edge: 44 };
+export const BESIDE = { least: 150, gap: 28, edge: 44 };
 
 /** `below` is the zone the layout planned and has no row. */
 export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
@@ -80,8 +85,11 @@ export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
   low: { at: 0.93, room: 130 },
   chest: { at: 0.62, room: 220, underFaces: true },
   beside: { at: 0.62, room: 300, underFaces: true, beside: true },
-  banner: { at: 0.22, room: 440, tall: true, clearOfFaces: true },
+  banner: { at: 0.22, fixed: 440, clearOfFaces: true },
 };
+
+/** Where the line of a big moment sits: low on the picture, and under the face when it would touch one. Not a place a person picks. */
+export const LINE_PLACE: Placing = { at: 0.8, room: 200, underFaces: true };
 
 /** The lit word of a style that does not say how: in its keyword colour (or yellow), on dark ink when boxed. */
 export const HIGHLIGHT: Highlight = { colour: '#ffe23d', ink: '#0e0e12', box: null };

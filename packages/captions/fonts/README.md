@@ -18,8 +18,10 @@ To cut another weight: `fonttools varLib.instancer <variable font> wght=700 -o o
 
 ## Fonts of the reel looks
 
-Four more families, each one file, bundled whole as their authors publish them (not trimmed, not renamed), all under the SIL Open Font
-Licence 1.1 (licence texts in `licences/`):
+Four more families, each one file, all under the SIL Open Font Licence 1.1 (licence texts in `licences/`). Great Vibes, Barlow Condensed and
+Noto Serif are trimmed to Latin like the first four (`pyftsubset` with `--layout-features='*'`, the same ranges); none of the three has a
+reserved font name, so the trimmed files keep their names. Quicksand has one ("Quicksand"), and a trimmed copy could not keep it, so its file is
+bundled whole, as its authors publish it:
 
 | Font | File | Used for |
 |---|---|---|

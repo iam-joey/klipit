@@ -292,7 +292,7 @@ fn preferred(clip: &ClipFile, inputs: &Inputs, time: f64, has_camera: bool) -> S
 fn single_layout(frame: Framing, blur: bool) -> Option<&'static str> {
     match (frame, blur) {
         // The window frames are the solo crop in a window (`settings::Zones::window_height`).
-        (Framing::Solo | Framing::Tall | Framing::Square, _) => Some(SpeakerFocus.name()),
+        (Framing::Solo | Framing::Tall | Framing::Square | Framing::Close, _) => Some(SpeakerFocus.name()),
         (Framing::Centered, false) => Some(BandOnBlack.name()),
         (Framing::Wide, false) => Some(FullFrameOnDark.name()),
         (Framing::Centered | Framing::Wide, true) => Some(FALLBACK),
@@ -492,7 +492,12 @@ fn stretches_of(layout: &'static dyn Layout, ground: &Ground, notes: &mut Vec<Fa
         ground.stretch(layout, (start, end), shown, speaker, true)
     };
     // A layout that shows the whole picture still frames who is talking when the shot holds a group.
-    let framing_people = if layout.follows_person() {
+    // In a wide window: whoever is most in the shot, who is the one shown close when the shot is not shown whole.
+    let lead = (layout.follows_person() && settings.layouts.zones.wide_window() && !people.is_empty())
+        .then(|| (0..people.len()).max_by(|a, b| people[*a].share.total_cmp(&people[*b].share)).expect("there are people"));
+    let framing_people = if lead.is_some() {
+        false
+    } else if layout.follows_person() {
         people.len() >= 2
     } else {
         layout.frames_groups() && people.len() >= GROUP_FROM
@@ -503,6 +508,20 @@ fn stretches_of(layout: &'static dyn Layout, ground: &Ground, notes: &mut Vec<Fa
     let result = (|| -> Result<Vec<Stretch>, Reason> {
         if layout.follows_person() && people.is_empty() {
             return if windowed { Ok(vec![middle(atom.start, atom.end)?]) } else { Err(Reason::NoFace) };
+        }
+        // A wide window shows a shot with several people in it whole, as the camera has it: nobody is cut out of a two-shot. One person (and whatever else was
+        // taken for a face now and then, or over that person) is shown close.
+        if lead.is_some() {
+            let span = (atom.start, atom.end);
+            let mut there: Vec<Area> = Vec::new();
+            for person in (0..people.len()).filter(|&person| presence(&people[person], span, settings.scan.face_fps) >= TOGETHER) {
+                if let Some(face) = ground.box_at(person, span).filter(|face| there.iter().all(|other| !other.overlaps(face))) {
+                    there.push(face);
+                }
+            }
+            if there.len() >= 2 {
+                return Ok(vec![middle(atom.start, atom.end)?]);
+            }
         }
         if !framing_people && !layout.follows_person() {
             return Ok(vec![show(layout, atom.start, atom.end, (None, None), None)?]);
@@ -518,7 +537,7 @@ fn stretches_of(layout: &'static dyn Layout, ground: &Ground, notes: &mut Vec<Fa
             vec![active::Beat {
                 start: atom.start,
                 end: atom.end,
-                who: Who::One(0),
+                who: Who::One(lead.unwrap_or(0)),
             }]
         };
         let face_fit = settings.layouts.speaker_focus.face_fit;
@@ -983,6 +1002,9 @@ fn parts_of(
     lean: bool,
 ) -> Vec<Part> {
     let mut parts: Vec<Part> = Vec::new();
+    // In a wide window each camera shot is a part of its own, so that the faces a part says are those of its shot (captions go in the free space by them).
+    let by_shot = layouts.zones.wide_window();
+    let mut last_shot = None;
     // Where the picture of each part is on the frame, and which part of the scanned video it is.
     let mut shown: Vec<Option<(Area, Area)>> = Vec::new();
     for stretch in stretches {
@@ -1009,9 +1031,11 @@ fn parts_of(
             backdrop: None,
             burned: Vec::new(),
         };
+        let same_shot = !by_shot || last_shot == Some(stretch.shot);
+        last_shot = Some(stretch.shot);
         match parts.last_mut() {
             Some(last)
-                if (last.layout.as_str(), &last.crop, &last.speaker)
+                if same_shot && (last.layout.as_str(), &last.crop, &last.speaker)
                     == (part.layout.as_str(), &part.crop, &part.speaker) =>
             {
                 join_faces(&mut last.faces, faces);
@@ -1977,6 +2001,27 @@ mod tests {
         assert!((crop.width, crop.height) == (607, 1080) && crop.x <= 1100 && crop.x + crop.width >= 1360, "the face is whole in {crop:?}");
         // With captions under the picture, the same video is enlarged no more than it ever was.
         assert!(plan(&clip(), &wanted).report.most_enlarged <= 2.5);
+    }
+
+    #[test]
+    fn the_wide_window_shows_one_speaker_close_and_a_shot_with_two_people_whole() {
+        let (settings, one) = (settings(), scan(Vec::new(), |_| vec![face(1100.0, 200.0, 0.5)]));
+        // One person: a 16:9 window in the middle of the frame, cropped in until the face is about half its height, the face whole in it.
+        let close = plan(&styled(json!({"frame": "close", "captions": {"place": "beside"}})), &inputs(&one, &settings, "podcast"));
+        assert!(close.report.fallbacks.is_empty() && close.parts.iter().all(|part| part.layout == "speaker_focus"));
+        assert_eq!(close.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 0, "y": 656, "width": 1080, "height": 608}));
+        let crop = close.parts[0].crop["picture"];
+        assert!(crop.width < 1920 && (crop.width as f64 / crop.height as f64 - 1080.0 / 608.0).abs() < 0.01, "{crop:?}");
+        assert!(crop.x <= 1100 && crop.x + crop.width >= 1360, "the face is whole in {crop:?}");
+        let landed = close.parts[0].faces[0].height as f64;
+        assert!(landed >= 0.4 * 608.0 && landed <= 0.75 * 608.0, "the face is {landed} tall in the window");
+        assert_eq!(close.planned_for.look.frame, Some(Framing::Close));
+        // Two people in the shot: the whole picture, both of them in it, and each one's face kept for the captions to go between.
+        let two = scan(Vec::new(), |_| vec![face(300.0, 300.0, 0.5), face(1300.0, 300.0, 0.5)]);
+        let whole = plan(&styled(json!({"frame": "close", "captions": {"place": "beside"}})), &inputs(&two, &settings, "podcast"));
+        let crop = whole.parts[0].crop["picture"];
+        assert!(crop.width >= 1900 && crop.height == 1080, "{crop:?}");
+        assert_eq!(whole.parts[0].faces.len(), 2, "{:?}", whole.parts[0].faces);
     }
 
     #[test]

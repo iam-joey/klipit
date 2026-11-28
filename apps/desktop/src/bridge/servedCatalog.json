@@ -59,7 +59,7 @@
         {
           "id": "frame",
           "label": "Frame",
-          "hint": "Tall window and Square window show the speaker close in a window as wide as the frame, in the middle of black, as most podcast reels do.",
+          "hint": "Tall window and Square window show the speaker close in a window as wide as the frame, in the middle of black, as most podcast reels do. Wide close-up is the same in a wide (16:9) window: head and shoulders of one speaker, or the whole shot when two people are in it.",
           "options": [
             {
               "id": "solo",
@@ -166,6 +166,18 @@
               "maps_to": {
                 "layout": "speaker_focus",
                 "frame": "square"
+              }
+            },
+            {
+              "id": "close",
+              "label": "Wide close-up",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "layout": "speaker_focus",
+                "frame": "close"
               }
             }
           ]
@@ -599,7 +611,7 @@
         {
           "id": "capPos",
           "label": "Position",
-          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin. In the free space by the faces puts the words beside the speaker, or between two people: it needs a frame with room there (Wide clip).",
+          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin. In the free space by the faces puts the words beside the speaker, or between two people: it needs a frame with room there (Wide close-up or Wide clip).",
           "options": [
             {
               "id": "below",
@@ -1852,13 +1864,13 @@
       "id": "big_light_word",
       "kind": "podcast",
       "label": "Big light word",
-      "description": "Full frame, one big pale blue word at a time over the middle of the picture, fading in softly.",
+      "description": "The speaker close in a wide window on black, one big pale blue word at a time across the middle of the picture, fading in softly.",
       "tags": [],
       "set": {
         "capAnim": "softin",
         "capLook": "bigword",
         "capPos": "middle",
-        "frame": "solo",
+        "frame": "close",
         "headline": "off",
         "opening": "hard"
       },
@@ -1900,13 +1912,13 @@
       "id": "thin_side",
       "kind": "podcast",
       "label": "Thin words by the face",
-      "description": "The whole wide picture on black, thin white words beside the speaker.",
+      "description": "The speaker close in a wide window on black, thin white words beside the head.",
       "tags": [],
       "set": {
         "capAnim": "popline",
         "capLook": "thinside",
         "capPos": "beside",
-        "frame": "wide",
+        "frame": "close",
         "headline": "off",
         "opening": "hard"
       },
@@ -1916,13 +1928,13 @@
       "id": "serif_title",
       "kind": "podcast",
       "label": "Serif title, no captions",
-      "description": "Full frame, a two-line serif title over the lower middle of the picture, white then blue, and no captions.",
+      "description": "The speaker close in a tall window on black, a two-line serif title over the lower middle of the picture, white then blue, and no captions.",
       "tags": [
         "hindi"
       ],
       "set": {
         "capLook": "none",
-        "frame": "solo",
+        "frame": "tall",
         "headline": "seriftwo",
         "opening": "hard"
       },
@@ -1932,7 +1944,7 @@
       "id": "stack_glow",
       "kind": "podcast",
       "label": "Glowing stack, big lines",
-      "description": "The whole wide picture on black with a dark look, glowing white capitals stacked in the free space by the faces, each word dim and then lit; the big moments as one glowing line in yellow or red, and a skull at the end.",
+      "description": "A wide window on black with a dark look: one speaker close, or the whole shot when two people are in it. Glowing white capitals stacked in the free space by the faces, each word dim and then lit; the big moments as one glowing line in yellow or red, and a skull at the end.",
       "tags": [
         "hindi"
       ],
@@ -1941,7 +1953,7 @@
         "capLook": "stackglow",
         "capPos": "beside",
         "emph": "lineskull",
-        "frame": "wide",
+        "frame": "close",
         "headline": "off",
         "look": "dark",
         "opening": "hard"
@@ -1994,6 +2006,13 @@
     {
       "group": "frame",
       "option": "square",
+      "set": {
+        "size": "9:16"
+      }
+    },
+    {
+      "group": "frame",
+      "option": "close",
       "set": {
         "size": "9:16"
       }
