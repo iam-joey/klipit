@@ -4,6 +4,7 @@ import { studioCatalog } from "../bridge/mockStudio";
 import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
+import * as studio from "./studio";
 import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
 
 const catalog: StyleCatalog = studioCatalog();
@@ -371,5 +372,35 @@ describe("the options taken from the study of reels", () => {
     expect(optionsFor(group("cuts")).map((option) => option.id)).toEqual(["hard", "leak", "dissolve", "slide", "dip"]);
     expect(optionsFor(group("ending")).map((option) => option.id)).toEqual(["stop", "handle", "glow", "fadecard", "follow", "logo"]);
     expect(sectionsFor(catalog).find((section) => section.id === "moves")!.groups.map((one) => one.id)).toEqual(["opening", "emph", "cuts", "ending"]);
+  });
+});
+
+describe("the small stills", () => {
+  it("draws as pictures the groups a still can tell apart, and leaves as words the ones that move or sound", () => {
+    const pictured = catalog.sections.flatMap((s) => s.groups).filter(studio.showsInStill).map((g) => g.id);
+    expect(pictured).toEqual(["frame", "size", "capLook", "capPos", "headline", "template", "bg", "pad", "look"]);
+    // A group the list adds later is decided by what its options say they do, with nothing named here.
+    const added = { ...group("frame"), id: "people", options: [{ ...group("frame").options[0]!, id: "grid", maps_to: { layout: "speaker_focus", frame: "grid" } }] };
+    expect(studio.showsInStill(added as never)).toBe(true);
+    expect(studio.showsInStill({ ...added, options: [{ ...added.options[0]!, maps_to: { caption_anim: "popin" } }] } as never)).toBe(false);
+  });
+
+  it("makes the choice a press on an option would make: the option, what it brings along, and the starting colours", () => {
+    const base = choiceWith({ frame: "solo", size: "1:1" });
+    expect(studio.choiceWith(catalog, base, "template", "xlight")).toMatchObject({ template: "xlight", frame: "centered", size: "9:16", capPos: "below" });
+    expect(studio.choiceWith(catalog, base, "bg", "color").bgColour).toBeTruthy();
+    expect(studio.choiceWith(catalog, base, "look", "film")).toMatchObject({ look: "film", frame: "solo", size: "1:1" });
+  });
+
+  it("takes the still at a spoken word once the opening is over, and at the middle of a clip with no words", () => {
+    const kept = [{ start: 10, end: 14 }, { start: 20, end: 30 }];
+    const words = [0, 1, 2, 3, 10, 11].map((at) => ({ start: 10 + at, end: 10.4 + at }));
+    // The word at 12 s of the video is 2 s in: too early. The one at 13 s is 3.2 s in.
+    expect(studio.stillMoment({ kept, words })).toBeCloseTo(3.2);
+    // A word that was cut out is not on screen.
+    expect(studio.stillMoment({ kept, words: [{ start: 16, end: 16.4 }, { start: 21, end: 21.4 }] })).toBeCloseTo(5.2);
+    expect(studio.stillMoment({ kept })).toBe(7);
+    // A clip shorter than the wait takes a word of its second half.
+    expect(studio.stillMoment({ kept: [{ start: 0, end: 3 }], words: [{ start: 0.2, end: 0.6 }, { start: 1.8, end: 2.2 }] })).toBeCloseTo(2);
   });
 });
