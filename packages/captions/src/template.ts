@@ -12,7 +12,7 @@
 
 import { HIGHLIGHT } from './animations.ts';
 import type { Canvas2D } from './canvas.ts';
-import { CANVAS, canvasOf, type ClipFile, type Rect, type RecipeTemplate, type Zones } from './clipfile.ts';
+import { CANVAS, canvasOf, pictureOf, type ClipFile, type Rect, type RecipeTemplate, type Zones } from './clipfile.ts';
 import { Problem } from './problem.ts';
 
 const SANS = 'Nunito Sans Bold';
@@ -124,15 +124,23 @@ const withAt = (handle: string): string => (handle.startsWith('@') ? handle : `@
 
 // ----------------------------------------------------------------- cards ---
 
-/** The measures a card has (and the layout with them): the room round what is in a post card, the gap, the rows. */
-const PAD = 44;
-const GAP = 28;
-const AVATAR = 104;
-const ICONS = 40;
-const BANNER = 84;
-const NEWS_GAP = 22;
-const TICKER = 66;
-const SAFE_BOTTOM = 330;
+/** The measures of a card: the room round what is in a post card, the gap, the rows (`pad`, `gap`, `avatar`, `icons`) and the news card's banner, gap, ticker and the room kept under it. */
+type Measures = Record<'pad' | 'gap' | 'avatar' | 'icons' | 'banner' | 'news_gap' | 'ticker' | 'safe_bottom', number>;
+
+/** What the card layouts (`crates/engine/src/layouts/kinds/cards.rs`) wrote into a clip file before they wrote their measures there (`layout_settings.<layout>.measures`): such a file is drawn with these, as it always was. */
+const FIRST_MEASURES: Measures = { pad: 44, gap: 28, avatar: 104, icons: 40, banner: 84, news_gap: 22, ticker: 66, safe_bottom: 330 };
+
+/** The measures of the card the layout of `part` planned: the layout wrote them in the clip file, so that what draws the card and what laid it out cannot disagree. */
+export function measuresOf(clip: ClipFile, part: number): Measures {
+  const written = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.measures ?? {};
+  const measures = { ...FIRST_MEASURES };
+  for (const name of Object.keys(measures) as (keyof Measures)[]) {
+    const value = written[name];
+    if (typeof value === 'number' && Number.isFinite(value)) measures[name] = value;
+  }
+  return measures;
+}
+
 /** A sticker goes no higher than this: the top of the frame is covered by the app's own marks. */
 const STICKER_TOP = 140;
 /** The ticker moves this many pixels a second. */
@@ -150,7 +158,7 @@ function page(ctx: Canvas2D, colour: string, window: Rect, radius: number, heigh
 /** The hole of a card's window: it is the placement of the picture the layout planned. */
 function windowOf(clip: ClipFile, part: number): Rect {
   const layout = clip.parts[part]?.layout ?? 'auto';
-  const placed = clip.layout_settings[layout]?.placement?.picture;
+  const placed = pictureOf(clip, part);
   if (!placed || (layout !== 'post_card' && layout !== 'news_card')) {
     throw new Problem('no_layouts', `The clip ${clip.id} has a card but no room planned for it: its layout is "${layout}", not a card layout.`, {
       fix: 'Plan the layouts again after choosing the card.',
@@ -205,48 +213,49 @@ function drawPost(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, templ
   const dark = template.dark;
   const colours = dark ? { card: '#16181c', border: '#2f3336', ink: WHITE } : { card: WHITE, border: '#d3dbe2', ink: INK };
   const radius = windowRadius(clip, part);
+  const { pad, gap, avatar, icons } = measuresOf(clip, part);
   page(ctx, pageOf(template)!.colour, window, radius, height);
   // The card: its edge, its body with the window left out.
-  const card = { x: zone.x - PAD, y: zone.y - PAD, width: zone.width + 2 * PAD, height: window.y + window.height + GAP + ICONS + PAD - (zone.y - PAD) };
+  const card = { x: zone.x - pad, y: zone.y - pad, width: zone.width + 2 * pad, height: window.y + window.height + gap + icons + pad - (zone.y - pad) };
   ctx.beginPath();
-  ctx.roundRect(card.x, card.y, card.width, card.height, PAD);
+  ctx.roundRect(card.x, card.y, card.width, card.height, pad);
   ctx.roundRect(window.x, window.y, window.width, window.height, radius);
   ctx.fillStyle = colours.card;
   ctx.fill('evenodd');
   ctx.beginPath();
-  ctx.roundRect(card.x, card.y, card.width, card.height, PAD);
+  ctx.roundRect(card.x, card.y, card.width, card.height, pad);
   ctx.strokeStyle = colours.border;
   ctx.lineWidth = dark ? 3 : 2;
   ctx.stroke();
   // The avatar: a round of the accent colour with the person's initials.
   ctx.beginPath();
-  ctx.arc(zone.x + AVATAR / 2, zone.y + AVATAR / 2, AVATAR / 2, 0, Math.PI * 2);
+  ctx.arc(zone.x + avatar / 2, zone.y + avatar / 2, avatar / 2, 0, Math.PI * 2);
   ctx.fillStyle = ACCENT;
   ctx.fill();
   ctx.fillStyle = WHITE;
   ctx.font = fontOf(SANS_BOLD, 40);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(initials(template.name), zone.x + AVATAR / 2, zone.y + AVATAR / 2 + 2);
+  ctx.fillText(initials(template.name), zone.x + avatar / 2, zone.y + avatar / 2 + 2);
   // The name and the handle, set smaller when they are long.
-  const left = zone.x + AVATAR + 26;
+  const left = zone.x + avatar + 26;
   const room = zone.x + zone.width - left;
   const name = fit(ctx, template.name, SANS_BOLD, room, 48, 1.2, 40, 26);
   ctx.fillStyle = colours.ink;
-  drawLines(ctx, { size: name.size, lines: [name.lines.join(' ')] }, SANS_BOLD, left, zone.y + AVATAR / 2 - 48, 1.2);
+  drawLines(ctx, { size: name.size, lines: [name.lines.join(' ')] }, SANS_BOLD, left, zone.y + avatar / 2 - 48, 1.2);
   const handle = fit(ctx, withAt(template.handle), SANS_LIGHT, room, 44, 1.2, 36, 24);
   ctx.fillStyle = MUTED;
-  drawLines(ctx, { size: handle.size, lines: [handle.lines.join(' ')] }, SANS_LIGHT, left, zone.y + AVATAR / 2 + 2, 1.2);
+  drawLines(ctx, { size: handle.size, lines: [handle.lines.join(' ')] }, SANS_LIGHT, left, zone.y + avatar / 2 + 2, 1.2);
   // The title is the post.
-  const text = fit(ctx, titleOf(clip), SANS_LIGHT, zone.width, zone.height - AVATAR - GAP, 1.3, 46, 28);
+  const text = fit(ctx, titleOf(clip), SANS_LIGHT, zone.width, zone.height - avatar - gap, 1.3, 46, 28);
   ctx.fillStyle = colours.ink;
-  drawLines(ctx, text, SANS_LIGHT, zone.x, zone.y + AVATAR + GAP, 1.3);
+  drawLines(ctx, text, SANS_LIGHT, zone.x, zone.y + avatar + gap, 1.3);
   // A quiet row of icons under the window: no counts, nothing that is not the person's.
   ctx.strokeStyle = MUTED;
   ctx.lineWidth = 3.5;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  const row = window.y + window.height + GAP + ICONS / 2;
+  const row = window.y + window.height + gap + icons / 2;
   (['reply', 'repost', 'like', 'share'] as const).forEach((kind, index) => icon(ctx, kind, zone.x + 24 + (index * (zone.width - 48)) / 3, row, 34));
 }
 
@@ -257,7 +266,7 @@ const tickerText = (clip: ClipFile): string => `${titleOf(clip).toUpperCase()}  
 const tickerAt = (t: number, fps: number): number => Math.round(Math.round(t * fps) * (TICKER_SPEED / fps));
 
 /** Where the news ticker's bar starts, from the top of a frame `height` tall. */
-const tickerTop = (height: number): number => height - SAFE_BOTTOM - TICKER;
+const tickerTop = (height: number, { safe_bottom, ticker }: Measures): number => height - safe_bottom - ticker;
 
 /**
  * The news ticker: a red bar along the bottom of the frame with the title running along it, to the left. It is not part of the card's picture (which is then the
@@ -281,15 +290,17 @@ export interface Ticker {
   offset(t: number, period: number): number;
 }
 
-function tickerOf(clip: ClipFile, height: number, fps: number): Ticker {
+function tickerOf(clip: ClipFile, part: number, height: number, fps: number): Ticker {
   const text = tickerText(clip);
+  const measures = measuresOf(clip, part);
+  const bar = measures.ticker;
   const measured = (ctx: Canvas2D): number => {
     ctx.font = fontOf(SANS, 34);
     return ctx.measureText(text).width;
   };
   return {
-    y: tickerTop(height),
-    height: TICKER,
+    y: tickerTop(height, measures),
+    height: bar,
     speed: TICKER_SPEED,
     fps,
     measure: (ctx) => {
@@ -300,12 +311,12 @@ function tickerOf(clip: ClipFile, height: number, fps: number): Ticker {
       ctx.font = fontOf(SANS, 34);
       ctx.fillStyle = NEWS.red;
       ctx.beginPath();
-      ctx.rect(0, 0, width, TICKER);
+      ctx.rect(0, 0, width, bar);
       ctx.fill();
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = WHITE;
-      for (let x = 0; x < width; x += period) ctx.fillText(text, x, TICKER / 2 + 2);
+      for (let x = 0; x < width; x += period) ctx.fillText(text, x, bar / 2 + 2);
     },
     offset: (t, period) => tickerAt(t, fps) % period,
   };
@@ -313,30 +324,32 @@ function tickerOf(clip: ClipFile, height: number, fps: number): Ticker {
 
 function drawNews(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, height: number, fit: Fit): void {
   const window = windowOf(clip, part);
+  const measures = measuresOf(clip, part);
+  const { banner: bannerHeight, news_gap: gap } = measures;
   page(ctx, NEWS.page, window, windowRadius(clip, part), height);
   // The banner: red, with a white dot and the words, and a LIVE tag.
-  const banner = { x: zone.x, y: zone.y - NEWS_GAP - BANNER, width: zone.width, height: BANNER };
+  const banner = { x: zone.x, y: zone.y - gap - bannerHeight, width: zone.width, height: bannerHeight };
   ctx.beginPath();
   ctx.roundRect(banner.x, banner.y, banner.width, banner.height, 10);
   ctx.fillStyle = NEWS.red;
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(banner.x + 46, banner.y + BANNER / 2, 11, 0, Math.PI * 2);
+  ctx.arc(banner.x + 46, banner.y + bannerHeight / 2, 11, 0, Math.PI * 2);
   ctx.fillStyle = WHITE;
   ctx.fill();
   ctx.font = fontOf(SANS_BOLD, 40);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('BREAKING NEWS', banner.x + 76, banner.y + BANNER / 2 + 2);
+  ctx.fillText('BREAKING NEWS', banner.x + 76, banner.y + bannerHeight / 2 + 2);
   ctx.font = fontOf(SANS_BOLD, 30);
   const live = ctx.measureText('LIVE').width + 32;
   ctx.beginPath();
-  ctx.roundRect(banner.x + banner.width - 28 - live, banner.y + BANNER / 2 - 22, live, 44, 6);
+  ctx.roundRect(banner.x + banner.width - 28 - live, banner.y + bannerHeight / 2 - 22, live, 44, 6);
   ctx.fillStyle = WHITE;
   ctx.fill();
   ctx.fillStyle = NEWS.red;
   ctx.textAlign = 'center';
-  ctx.fillText('LIVE', banner.x + banner.width - 28 - live / 2, banner.y + BANNER / 2 + 2);
+  ctx.fillText('LIVE', banner.x + banner.width - 28 - live / 2, banner.y + bannerHeight / 2 + 2);
   // The headline: a faint block with a red edge, the title in capitals, in the middle of it.
   ctx.beginPath();
   ctx.rect(zone.x, zone.y, zone.width, zone.height);
@@ -357,7 +370,7 @@ function drawNews(ctx: Canvas2D, clip: ClipFile, part: number, zone: Rect, heigh
   ctx.fillStyle = 'rgba(255,255,255,0.35)';
   ctx.fill('evenodd');
   // The ticker goes along the bottom, under the card: a hole is left for it.
-  ctx.clearRect(0, tickerTop(height), CANVAS.width, TICKER);
+  ctx.clearRect(0, tickerTop(height, measures), CANVAS.width, measures.ticker);
 }
 
 // -------------------------------------------------------------- stickers ---
@@ -482,7 +495,7 @@ export function drawn(clip: ClipFile, template: RecipeTemplate, part: number, zo
     case 'post':
       return { key: () => kind, paint: (ctx) => drawPost(ctx, clip, part, zone, template, height, fit) };
     case 'news':
-      return { key: () => kind, paint: (ctx) => drawNews(ctx, clip, part, zone, height, fit), ticker: tickerOf(clip, height, fps) };
+      return { key: () => kind, paint: (ctx) => drawNews(ctx, clip, part, zone, height, fit), ticker: tickerOf(clip, part, height, fps) };
     case 'hook':
       return { key: () => kind, paint: (ctx) => drawHook(ctx, clip, room.zone, zones.captions.y, room.clear, fit) };
     case 'poll':

@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 use crate::captions;
 use crate::clips::{
-    self, Background, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Cuts, Effect, EffectKind, EffectSource, Emph, EndCard, Ending, FollowBadge, Framing, Opening, Pad, Position, Recipe, Rise,
+    self, Background, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Cuts, Effect, EffectKind, EffectSource, Emph, EndCard, Ending, FollowBadge, Framing, Opening, Pad, Position, Recipe, Rise, Several,
     Shape, Side, Template, Title, Watermark,
 };
 use crate::intake::Manifest;
@@ -148,6 +148,12 @@ pub struct Card {
     pub seconds: f64,
     #[serde(default = "fade_in")]
     pub fade_in: f64,
+    /// The content fades away again over this long at the end of the card; 0 when not given.
+    #[serde(default)]
+    pub fade_out: f64,
+    /// A look of its own for the text (`clips::CardLook`).
+    #[serde(default)]
+    pub look: Option<clips::CardLook>,
     #[serde(default)]
     pub text: Option<String>,
     #[serde(default)]
@@ -168,9 +174,15 @@ pub struct PresetEnding {
     /// A "Follow for more" badge over the last seconds of the picture.
     #[serde(default)]
     pub follow: Option<FollowBadge>,
-    /// The person's own logo as a watermark in the top right corner for the whole clip: the logo itself is the person's (`Customise::watermark`).
+    /// The person's own logo as a watermark for the whole clip: the logo itself is the person's (`Customise::watermark`).
     #[serde(default)]
     pub watermark: bool,
+    /// The person's handle as a watermark, in place of a logo: the handle itself is the person's (`Customise::mark_text`).
+    #[serde(default)]
+    pub watermark_text: bool,
+    /// Where the watermark is: the top right corner when not given.
+    #[serde(default)]
+    pub watermark_place: Option<clips::MarkPlace>,
 }
 
 /// An effect a preset puts on the clip. Times are seconds into the clip; with none the effect has its usual length (or, for a progress bar,
@@ -207,6 +219,9 @@ pub struct Preset {
     /// enough people on screen for the frame.
     #[serde(default)]
     pub frame: Option<Framing>,
+    /// How the shots with several people in them are shown (`recipe.several`).
+    #[serde(default)]
+    pub several: Several,
     /// How tall the video is (`recipe.size`), what is behind the picture (`recipe.bg`) and the padding round it (`recipe.pad`).
     #[serde(default)]
     pub size: Option<Shape>,
@@ -314,6 +329,8 @@ pub struct Customise {
     pub edit: Option<String>,
     /// The full path of the person's logo, for a style with a logo watermark.
     pub watermark: Option<PathBuf>,
+    /// The person's handle, for a style with a handle watermark.
+    pub mark_text: Option<String>,
 }
 
 fn unreadable(file: &Path, reason: String) -> anyhow::Error {
@@ -454,16 +471,24 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
                 image: custom.logo.as_ref().map(|path| path.display().to_string()).or_else(|| card.image.clone()),
                 colour: card.colour.clone(),
                 fade_in: card.fade_in,
+                fade_out: card.fade_out,
+                look: card.look,
             };
             // A card with nothing on it is a long black tail: only a preset that wants a hard cut to black has one.
             (made.has_content() || !card.needs_content).then_some(made)
         }
     };
+    let place = preset.ending.watermark_place.filter(|place| *place != clips::MarkPlace::default());
     let logo = match (preset.ending.watermark, &custom.watermark) {
-        (true, Some(path)) => Some(Watermark { image: path.display().to_string() }),
+        (true, Some(path)) => Some(Watermark { image: Some(path.display().to_string()), text: None, place }),
         (true, None) => return Err(bad(format!("The style {} has a logo watermark, so it needs your logo.", preset.name))),
         (false, Some(_)) => return Err(bad(format!("The style {} has no logo watermark, so there is nowhere to put a logo.", preset.name))),
-        (false, None) => None,
+        (false, None) => match (preset.ending.watermark_text, &custom.mark_text) {
+            (true, Some(text)) => Some(Watermark { image: None, text: Some(text.clone()), place }),
+            (true, None) => return Err(bad(format!("The style {} has a handle watermark, so it needs your handle.", preset.name))),
+            (false, Some(_)) => return Err(bad(format!("The style {} has no handle watermark, so there is nowhere to put a handle.", preset.name))),
+            (false, None) => None,
+        },
     };
     Ok(Recipe {
         name: preset.name.clone(),
@@ -487,6 +512,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
             logo,
         },
         frame: preset.frame,
+        several: preset.several,
         size: preset.size,
         bg: preset.bg.clone(),
         pad: preset.pad,
@@ -554,11 +580,50 @@ fn big_moments(clip: &ClipFile) -> Vec<f64> {
     apart
 }
 
-/// The effects for what a style does at the clip's big moments: a zoom or a shake at each; none for `None` or no choice.
+/// The colours a big moment's line is written in, by turns: a warm yellow and a red.
+const LINE_COLOURS: [&str; 2] = ["#ffd21f", "#ff2a2a"];
+/// How wide an emoji that pops up at a big moment is, as a share of the frame's width.
+const EMOJI_POP: f64 = 0.2;
+/// How wide the skull after the last line is, as a share of the frame's width: small, as the reel has it.
+const LINE_SKULL: f64 = 0.15;
+/// How long the line of a big moment that picking marked no words for is (seconds).
+const LINE_SECONDS: f64 = 1.5;
+
+/// The lines of the clip's big moments: an emphasis effect over the words of each (the punchline that starts there, as far as it is kept), which says `line` and
+/// its colour; with `skull`, a skull that pops up when the last of them has been said.
+fn line_effects(clip: &ClipFile, skull: bool) -> Vec<Effect> {
+    let timeline = crate::clips::Timeline::new(clip);
+    let mut made = Vec::new();
+    let mut last = None;
+    for (index, at) in big_moments(clip).into_iter().enumerate() {
+        let Some(from) = timeline.clip_time(at) else { continue };
+        let said = clip.scorecard.iter().flat_map(|card| card.punchlines.iter()).find(|punchline| punchline.start == at).and_then(|punchline| timeline.clip_time(punchline.end - 1e-3));
+        let to = said.filter(|to| *to > from).unwrap_or(from + LINE_SECONDS).min(clip.seconds());
+        let (start, end) = crate::effects::to_source(clip, from, to);
+        if end > start {
+            made.push(Effect::new(EffectKind::Emphasis, start, end).with("colour", json!(LINE_COLOURS[index % LINE_COLOURS.len()])).with("scale", json!(1.0)).with("line", json!(true)));
+            last = Some(to);
+        }
+    }
+    if let (true, Some(from)) = (skull, last) {
+        let to = (from + EffectKind::Sticker.usual_seconds().unwrap_or(1.4)).min(clip.seconds());
+        let (start, end) = crate::effects::to_source(clip, from, to);
+        if end > start {
+            made.push(Effect::new(EffectKind::Sticker, start, end).with("emoji", json!("skull")).with("on", json!("chest")).with("size", json!(LINE_SKULL)).with("glow", json!("#ffffff")));
+        }
+    }
+    made
+}
+
+/// The effects for what a style does at the clip's big moments: a zoom, a shake or an emoji that pops up at each, or the moment's words as a glowing line; none for `None` or no choice.
 fn emphasis_effects(clip: &ClipFile, emph: Option<Emph>) -> Vec<Effect> {
-    let kind = match emph {
-        Some(Emph::Zoom) => EffectKind::Zoom,
-        Some(Emph::Shake) => EffectKind::Shake,
+    let (kind, emoji) = match emph {
+        Some(Emph::Line) => return line_effects(clip, false),
+        Some(Emph::LineSkull) => return line_effects(clip, true),
+        Some(Emph::Zoom) => (EffectKind::Zoom, None),
+        Some(Emph::Shake) => (EffectKind::Shake, None),
+        Some(Emph::Laugh) => (EffectKind::Sticker, Some(("laughing", "#ffc83d"))),
+        Some(Emph::Skull) => (EffectKind::Sticker, Some(("skull", "#ffffff"))),
         Some(Emph::None) | None => return Vec::new(),
     };
     let timeline = crate::clips::Timeline::new(clip);
@@ -568,19 +633,25 @@ fn emphasis_effects(clip: &ClipFile, emph: Option<Emph>) -> Vec<Effect> {
             let from = timeline.clip_time(at)?;
             let to = (from + kind.usual_seconds().unwrap_or(1.0)).min(clip.seconds());
             let (start, end) = crate::effects::to_source(clip, from, to);
-            (end > start).then(|| Effect::new(kind, start, end))
+            (end > start).then(|| match emoji {
+                // On the chest of whoever is in the picture, a fifth of the frame wide, with a soft glow of its own colour.
+                Some((name, glow)) => Effect::new(kind, start, end).with("emoji", json!(name)).with("on", json!("chest")).with("size", json!(EMOJI_POP)).with("glow", json!(glow)),
+                None => Effect::new(kind, start, end),
+            })
         })
         .collect()
 }
 
 /// The effects of the clip once the preset is on it: what the rules put there before is replaced, a person's own stay (a look of a person's
 /// is replaced when the preset has one, since a clip has one look).
-fn effects_with(clip: &ClipFile, made: Vec<Effect>) -> Vec<Effect> {
+///
+/// `kept`: the kinds of effect the rules put there that stay as they are (a style that leaves the clip's own opening or big moments alone).
+fn effects_with(clip: &ClipFile, made: Vec<Effect>, kept: &[EffectKind]) -> Vec<Effect> {
     let has_look = made.iter().any(|effect| effect.kind == EffectKind::Look);
     let mut all: Vec<Effect> = clip
         .effects
         .iter()
-        .filter(|effect| effect.source != EffectSource::Auto && !(has_look && effect.kind == EffectKind::Look))
+        .filter(|effect| (effect.source != EffectSource::Auto || kept.contains(&effect.kind)) && !(has_look && effect.kind == EffectKind::Look))
         .cloned()
         .collect();
     all.extend(made);
@@ -590,11 +661,12 @@ fn effects_with(clip: &ClipFile, made: Vec<Effect>) -> Vec<Effect> {
 /// Puts the preset on the clip as one edit: its recipe, caption style, the layout `plan` made (when it has one) and the effects. Says
 /// whether the clip changed (a preset that is on the clip already as it is leaves it alone, with no step).
 pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>, used: &[String]) -> Result<bool> {
-    apply_recorded(clip, preset, recipe, plan, used, None)
+    apply_recorded(clip, preset, recipe, plan, used, None, &[])
 }
 
-/// As [`apply`], recording `choice` (the Style Studio choice the preset was built from) on the clip in the same edit.
-pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, mut recipe: Recipe, plan: Option<Plan>, used: &[String], choice: Option<Value>) -> Result<bool> {
+/// As [`apply`], recording `choice` (the Style Studio choice the preset was built from) on the clip in the same edit. `kept`: the kinds of effect the
+/// rules put on the clip before that stay (see `effects_with`).
+pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, mut recipe: Recipe, plan: Option<Plan>, used: &[String], choice: Option<Value>, kept: &[EffectKind]) -> Result<bool> {
     let mut places: Vec<(String, Option<Value>)> = Vec::new();
     if choice.is_some() {
         places.push((clips::STUDIO_CHOICE.to_string(), choice));
@@ -645,7 +717,7 @@ pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, mut recipe: Recipe, 
         places.push(("/sounds/cues".into(), Some(serde_json::to_value(&kept)?)));
     }
     places.insert(0, ("/recipe".into(), Some(serde_json::to_value(&recipe)?)));
-    places.push(clip.effects_place(effects_with(clip, made))?);
+    places.push(clip.effects_place(effects_with(clip, made, kept))?);
     // The bed that goes with the style, unless the clip has music of its own.
     if let (Some(choice), None) = (&preset.music, &clip.music) {
         let home = crate::paths::home();
@@ -944,7 +1016,7 @@ mod tests {
         assert!(cut.ending.card.is_some_and(|card| !card.has_content() && card.fade_in == 0.0));
         // A title of one's own needs a title bar to go in (dark_one_word has none), and a handle a card.
         let bar = recipe("title_bar_podcast", &Customise { title: Some("Hello".into()), emoji: Some("fire".into()), ..Customise::default() }).unwrap();
-        assert_eq!(bar.title, Some(Title::Bar { text: Some("Hello".into()), emoji: Some("fire".into()), highlight: None }));
+        assert_eq!(bar.title, Some(Title::Bar { text: Some("Hello".into()), emoji: Some("fire".into()), highlight: None, look: None, place: None }));
         assert!(recipe("dark_one_word", &Customise { title: Some("Hello".into()), ..Customise::default() }).is_err());
         // Podcast Punch carries the hook as a title bar now, so a title of one's own goes in it.
         assert!(recipe("podcast_punch", &Customise { title: Some("Hello".into()), ..Customise::default() }).is_ok());
@@ -1197,6 +1269,19 @@ mod tests {
         let shakes = emphasis_effects(&clip, Some(Emph::Shake));
         assert!(shakes.iter().all(|effect| effect.kind == EffectKind::Shake && (effect.end - effect.start) < 0.5));
         assert!(emphasis_effects(&clip, Some(Emph::None)).is_empty() && emphasis_effects(&clip, None).is_empty());
+        // A line is an emphasis over the words of each moment, yellow and then red; with the skull, one sticker after the last.
+        let lines = emphasis_effects(&clip, Some(Emph::Line));
+        assert_eq!(lines.iter().map(|effect| (effect.kind, effect.text("colour"), effect.params.get("line").and_then(Value::as_bool))).collect::<Vec<_>>(), vec![(EffectKind::Emphasis, Some("#ffd21f"), Some(true)), (EffectKind::Emphasis, Some("#ff2a2a"), Some(true))]);
+        assert!(lines.iter().all(|effect| effect.end > effect.start));
+        let with_skull = emphasis_effects(&clip, Some(Emph::LineSkull));
+        assert_eq!(with_skull.len(), 3);
+        assert!(with_skull[2].kind == EffectKind::Sticker && with_skull[2].text("emoji") == Some("skull") && with_skull[2].start >= lines[1].end - 1e-6);
+        // An emoji pops up at each moment for the sticker's usual time, and is one the captions have a picture of.
+        for (emph, name) in [(Emph::Laugh, "laughing"), (Emph::Skull, "skull")] {
+            let pops = emphasis_effects(&clip, Some(emph));
+            assert_eq!(pops.len(), 2);
+            assert!(pops.iter().all(|effect| effect.kind == EffectKind::Sticker && effect.text("emoji") == Some(name) && effect.end > effect.start), "{pops:?}");
+        }
     }
 
     #[test]
@@ -1210,7 +1295,7 @@ mod tests {
         assert!(recipe_of(&preset, &known, &Customise::default()).unwrap_err().to_string().contains("needs your logo"));
         let custom = Customise { watermark: Some("/Users/me/logo.png".into()), ..Customise::default() };
         let made = recipe_of(&preset, &known, &custom).unwrap();
-        assert_eq!(made.ending.logo, Some(Watermark { image: "/Users/me/logo.png".into() }));
+        assert_eq!(made.ending.logo, Some(Watermark::logo("/Users/me/logo.png")));
         assert_eq!((made.ending.follow.as_ref().unwrap().seconds, made.emph), (Some(3.0), Some(Emph::Shake)));
         // A logo for a style that has nowhere for it is refused.
         preset.ending.watermark = false;

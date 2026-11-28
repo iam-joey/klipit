@@ -8,7 +8,7 @@ describe("the Find clips form", () => {
 
   it("sends plain defaults for an untouched form", () => {
     const built = buildOptions({ ...emptyForm(true, 0.5), input: "  https://youtu.be/a " });
-    expect(built).toEqual({ options: { input: "https://youtu.be/a", content_type: "podcast", count: "auto", length: null, lengths: "both", edit_style: "mix", from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: true, sounds_volume: 0.5, swears: "show", language: null } });
+    expect(built).toEqual({ options: { input: "https://youtu.be/a", content_type: "podcast", count: "auto", length: null, lengths: "both", edit_style: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: true, sounds_volume: 0.5, swears: "show", language: null } });
     expect(buildOptions({ ...emptyForm(), swears: "star_bleep", input: "x" })).toMatchObject({ options: { swears: "star_bleep" } });
   });
 

@@ -250,7 +250,7 @@ describe("Home", () => {
   it("lists a second video as waiting in line, by its link", async () => {
     const user = userEvent.setup();
     const bridge = createMockBridge("home", { fast: true, freeze: true });
-    const options = { input: "https://youtu.be/second", content_type: "podcast" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: "mix" as const, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const, language: null };
+    const options = { input: "https://youtu.be/second", content_type: "podcast" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const, language: null };
     await bridge.findClips({ ...options, input: "https://youtu.be/first" });
     const queued = await bridge.findClips(options);
     expect(queued.state).toBe("queued");

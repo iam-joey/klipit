@@ -47,7 +47,7 @@ Caption drawing program (captions/)
   https://github.com/Brooooooklyn/canvas
 
 Caption fonts (captions/fonts)
-  Licence: SIL Open Font Licence 1.1. Inter, Nunito Sans, League Gothic and Gelasio.
+  Licence: SIL Open Font Licence 1.1. Inter, Nunito Sans, League Gothic, Gelasio, Great Vibes, Barlow Condensed, Quicksand and Noto Serif.
   The licence of each is in captions/fonts/licences.
 
 Sticker artwork (captions/stickers)

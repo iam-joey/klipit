@@ -299,8 +299,8 @@ export type Cleanup = "auto" | "pauses_and_fillers" | "fillers_only" | "nothing"
 export type ClipCount = "auto" | "3" | "5" | "10" | "all";
 /** Which clips to look for in a podcast: short ones (15-25 s, Podcast Punch), long ones (35-60 s, Title-Bar) or both. */
 export type ClipLength = "short" | "long" | "both";
-/** The edit style the new clips get: "mix" gives each the style that goes with its length. */
-export type EditStyle = "mix" | "punch" | "title_bar" | "dark_one_word";
+/** The edit style the new clips get, when one is chosen. Not chosen (null) gives each clip the style that goes with its length, or the person's own saved style. */
+export type EditStyle = "punch" | "title_bar" | "dark_one_word";
 
 /** Everything the Home screen sends with "Find clips". */
 export interface FindOptions {
@@ -312,8 +312,8 @@ export interface FindOptions {
   length: [number, number] | null;
   /** Short clips, long clips or both. Podcasts only; a length range in `length` takes its place. */
   lengths: ClipLength;
-  /** Podcasts only; not used when `layout` or `style` is chosen. */
-  edit_style: EditStyle;
+  /** Podcasts only; not used when `layout` or `style` is chosen. null: not chosen. */
+  edit_style: EditStyle | null;
   /** The part of the video to look at, in seconds. null: from the start / to the end. */
   from: number | null;
   to: number | null;
@@ -334,7 +334,7 @@ export interface FindOptions {
   subtitles?: string | null;
   /**
    * A look from Style Studio for the new clips. Podcasts only; not used when `layout` or `style` is chosen. null or left out: the
-   * person's own saved style (`myStyle()`) when they have one and `edit_style` is "mix", else the edit style.
+   * person's own saved style (`myStyle()`) when they have one and no `edit_style` is chosen, else the edit style.
    */
   studio?: StyleChoice | null;
 }
@@ -587,6 +587,13 @@ export interface FacecamAsk {
   confirmed: boolean;
 }
 
+/** Where finished clips go: the export folder of the settings, the video's own folder inside it, and in plain words why nothing can be saved there (null when it can). */
+export interface ExportPlace {
+  root: string;
+  folder: string;
+  problem: string | null;
+}
+
 /** Everything the Results screen draws for one video. */
 export interface Results {
   video: VideoSummary;
@@ -600,7 +607,7 @@ export interface Results {
   sizes: SizeOption[];
   /** For a gaming video once its layouts are planned; null otherwise. */
   facecam: FacecamAsk | null;
-  /** Where "Export selected" puts the files (the Settings folder, plus the video's own folder). */
+  /** Where "Export selected" puts the files (the Settings folder, plus the video's own folder): one folder for each clip inside it. */
   export_folder: string;
   /** The thinking model that picked the clips, by name ("Sonnet"), when it is known. */
   picked_with: string | null;
@@ -636,12 +643,18 @@ export type StyleStatus = "ready" | "to_build";
 
 /** One choice per group of the list, by the group's id, plus the music's numbers. The window and the saved file use these names. */
 export interface StyleChoice {
+  /** How a shot with one person is shown; `frame2`, `frame3` and `frame4` are how the shots with two, three and four people are. */
   frame: string;
+  frame2: string;
+  frame3: string;
+  frame4: string;
   size: string;
   capLook: string;
   capAnim: string;
   capPos: string;
   headline: string;
+  /** Where the title sits: `auto` (where it always was), `top`, `middle` or `bottom`. */
+  titlePos: string;
   template: string;
   bg: string;
   pad: string;
@@ -651,6 +664,10 @@ export interface StyleChoice {
   emph: string;
   cuts: string;
   ending: string;
+  /** How the card of the ending comes in, the person's mark on the picture (their logo or handle) and where that is. */
+  cardIn: string;
+  watermark: string;
+  markPos: string;
   /** How loud the music sits under the voice at most (dB, -30 to -6; the clip's mood and language can make it quieter), how loud it is against the
    * voice where a rise ends (dB, -12 to 0) and how long the rise takes (seconds, 2 to 10). The peak and the length are for `music: "rise"`. */
   musicVolume: number;
@@ -686,6 +703,8 @@ export interface StyleOption {
   label: string;
   /** Another name for it on a gaming video. */
   gaming_label?: string;
+  /** A few words for a tooltip: what the option shows. */
+  tip?: string;
   status: StyleStatus;
   applies: StyleKind[];
   /** For whoever builds on the engine: how a ready option becomes an engine setting. Not for showing. */
@@ -698,6 +717,8 @@ export interface StyleGroup {
   hint?: string;
   /** The choice is a move that the screen can play on the preview. */
   play?: boolean;
+  /** The group matters only while another group has one of these options chosen (group id to option ids): the screen shows it only then. */
+  when?: Partial<Record<StyleGroupId, string[]>>;
   options: StyleOption[];
 }
 
@@ -711,6 +732,11 @@ export interface StyleNumber {
   default: number;
   /** The options that use it. */
   used_by: string[];
+  /** Whether the screen has a slider for it; one that is not shown keeps the value the clip has. */
+  shown: boolean;
+  /** What the two ends of its slider say: the screen shows no numbers. */
+  low?: string;
+  high?: string;
 }
 
 export interface StyleSection {
@@ -721,6 +747,8 @@ export interface StyleSection {
   sub: string;
   gaming_sub?: string;
   numbers?: StyleNumber[];
+  /** Whether the screen offers it as a step. The others (the cards, the moves) are set by the templates and kept as a clip has them. */
+  offered: boolean;
   groups: StyleGroup[];
 }
 
@@ -794,6 +822,8 @@ export interface StudioPlan {
   zooms: { at: number; zoom: number }[];
   /** For each layout the plan uses: `placement` (each piece's rectangle on the frame) and `safe_zones` (room for the headline and captions). */
   layout_settings: Record<string, { placement?: Record<string, StudioRect>; safe_zones?: { title: StudioRect; captions: StudioRect } } | undefined>;
+  /** The shots this plan shows whole because the people in them are too small to cut out, by group of the list (`frame2`...): how many, of how many such shots. */
+  uncut?: Record<string, { shots: number; uncut: number }>;
 }
 
 /**
@@ -830,16 +860,28 @@ export interface StudioLook {
   /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
   picture: StudioPicture | null;
   picture_missing: string | null;
-  /** By layout name, and `frame:split`, `frame:pip`, `frame:trio` for the frames that show several people (the usual frame where the shot has not). */
+  /** The video's frames a second, to the nearest whole (30 when an older engine does not say): a move at a cut is drawn in whole frames. */
+  fps?: number;
+  /** By plan key: `frame:{one-person frame}` followed by `+{people}{option}` for each group the clip has shots for (`frame:solo+2stacked`), and a card's layout name. */
   plans: Record<string, StudioPlan>;
   /** Layouts that cannot be planned for this clip, with the reason in plain words. */
   unplanned: Record<string, string>;
   /** For a gaming clip: its title as the title box draws it (the hook has its emoji as a character, which the box cannot draw). */
   gaming_title?: { text: string | null; emoji: string | null } | null;
+  /** The shots of the clip with two, three and four people on screen together, by the group of the list that says how they are shown (`frame2`, `frame3`, `frame4`).
+   * A group that is not here has no such shot in this clip, and is not offered. */
+  groups?: Record<string, { shots: number; uncut: number }>;
+  /** For each of those groups, a moment of the whole video (seconds) in the clip's longest shot with that many people: where the stills of that group's options are taken. */
+  moments?: Record<string, number>;
+  /** The options that are not for this clip (every option of a group it has no shots for), with the reason in plain words. */
+  blocked?: StyleBlocked[];
   /** The same plans for each shape and padding, by `"{size}|{pad}"` (`"1:1|rounded"`: size `9:16`, `1:1` or `4:5`; pad `none`, `padded` or `rounded`), except the usual
    * `9:16|none`, which is `plans`. A layout made for 9:16 only (the cards) is not in them. Missing in an older engine: then `plans` are used. All plan the captions under the
    * picture; `"{size}|{pad}|whole"` holds the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when its picture fills the frame. */
   shaped?: Record<string, Record<string, StudioPlan>>;
+  /** How round the corners of a picture with rounded corners are (pixels on the frame): the plan for `rounded` is the `padded` one, and for `corners` the `none`
+   * one, with this on each piece that has no roundness of its own. */
+  corner_radius?: number;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -944,7 +986,7 @@ export interface ReportSent {
 
 export type LogLevel = "error" | "warn" | "info" | "debug";
 /** What a window log line is about: an uncaught error, an unhandled promise rejection, the React error boundary, or a pressed button. */
-export type LogSource = "error" | "rejection" | "react" | "action";
+export type LogSource = "error" | "rejection" | "react" | "action" | "studio";
 
 /** Everything the window can ask of the engine. A failed request rejects with a Problem. */
 export interface Bridge {
@@ -1013,17 +1055,26 @@ export interface Bridge {
   /** Forgets the saved style: new videos get the usual look again. */
   clearMyStyle(): Promise<void>;
   /** A clip as the Style Studio screen draws it (see `StudioLook`). Takes a moment: it reads the clip's saved scan and cuts no picture. */
-  studioLook(key: string, clip: string): Promise<StudioLook>;
+  /** `keys`: only the plans with those keys (`StudioLook.plans`), for a frame picked after the screen opened; without them, the plans the screen needs first. */
+  studioLook(key: string, clip: string, keys?: string[]): Promise<StudioLook>;
   /** Where the clip's picture is and whether the window can play it: what `studioLook` says of its picture, without waiting for the planning, so that the copy for a picture that is not `playable` can be started at once. */
   studioPicture(key: string, clip: string): Promise<Pick<StudioLook, "picture" | "picture_missing">>;
   /** A small copy of the clip's picture that the window can play, for a picture that is not `playable` (a few seconds the first time; kept after). */
   studioPreviewCopy(key: string, clip: string): Promise<StudioPicture>;
+  /**
+   * One frame of the clip's picture as a small picture file, the one shown `at` seconds of the whole video (made in a fraction of a second the first time; kept
+   * after): what the small stills of the Style Studio are drawn from. The file's path, for `assetUrl`; null where no such file is made (the mock-up in a
+   * browser, which takes the frame from the video it plays).
+   */
+  studioFrame(key: string, clip: string, at: number): Promise<string | null>;
   /** Makes the next batch of lower-scored clips. */
   showMore(key: string): Promise<JobView>;
   /** Confirms or moves the facecam box (pixels of the video), or null for "use the full frame on blur". Re-renders. */
   setCamera(key: string, box: Rect | null): Promise<JobView>;
   /** Makes the finished files of the ticked clips at one size (`SizeOption.id`) in the export folder. */
   exportClips(key: string, ids: string[], size: string): Promise<JobView>;
+  /** Where an export of this video's clips would go now, and whether files can be saved there. No folder is made; where the Mac's permissions allow it, an empty file is made there and removed at once to be sure. */
+  exportPlace(key: string): Promise<ExportPlace>;
   /** The transcript written so far, for a screen opened part-way. */
   transcriptText(key: string): Promise<string>;
   /** A quick look at one clip as it is now: a small video made in a second or two, for the editing loop. Ask again after every edit; only what the edit touched is made again. `size` is 540 (the default), 720 or 1080. */

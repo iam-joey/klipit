@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clips::{CaptionAnim, CaptionPlace, Cuts, Emph, FollowBadge, Framing, Pad, Shape, Template, Title};
+use crate::clips::{CaptionAnim, CaptionPlace, Cuts, Emph, FollowBadge, Framing, Group as Several, MarkPlace, Pad, Shape, Template, Title, TitlePlace};
 use crate::recipes::{EffectTemplate, PresetMusic};
 
 const BUILT_IN: &str = include_str!("catalog.json");
@@ -48,13 +48,31 @@ pub enum Background {
     Image,
 }
 
-/// The end card of a "handle" ending: the person's handle on black.
+/// What is on the card a clip ends on: the person's handle (`StyleChoice::handle`) or their logo (`StyleChoice::logo`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardShows {
+    Handle,
+    Logo,
+}
+
+/// How the card a clip ends on comes in: how long it is held and how it and the picture before it fade. What is on it is the ending's (`Mapping::card`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EndCard {
     pub seconds: f64,
     pub fade_in: f64,
+    /// The handle fades away again over this long at the end of the card (`EndCard::fade_out` of the recipe); it stays when not given.
+    #[serde(default, skip_serializing_if = "crate::clips::is_zero")]
+    pub fade_out: f64,
+    /// The picture fades to black over this long before the card (`recipe.ending.fade_out`); it cuts to the card when not given.
+    #[serde(default, skip_serializing_if = "crate::clips::is_zero")]
+    pub picture_fade: f64,
+    /// A look of its own for the handle (`clips::CardLook`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_look: Option<crate::clips::CardLook>,
 }
+
 
 /// How a ready option becomes an engine setting: the fields of a style preset (`recipes::Preset`) and the layout, which the studio puts
 /// together from the options chosen. What an option does not say it leaves as it is.
@@ -75,6 +93,13 @@ pub struct Mapping {
     /// where there are not enough people on screen for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Framing>,
+    /// How the shots with two, three and four people in them are shown (`recipe.several`): each is the choice of its own group of the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub two: Option<Several>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub three: Option<Several>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub four: Option<Several>,
     /// How tall the video is (`recipe.size`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Shape>,
@@ -104,6 +129,9 @@ pub struct Mapping {
     /// The title. A `sub` title has no text here: it is the choice's own `subLine`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<Title>,
+    /// A place of its own for the title (`recipe.title.place`); an option with none leaves the title where it always was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_place: Option<TitlePlace>,
     /// A colour look (`clips::LOOKS`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<String>,
@@ -113,7 +141,10 @@ pub struct Mapping {
     /// An effect put on the clip: its start is seconds into the clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<EffectTemplate>,
-    /// An end card with the person's handle on it.
+    /// The clip ends on a card with this on it; how the card comes in is the choice of another group (`end_card`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<CardShows>,
+    /// How the card of the ending comes in: used only when the ending has a card (`card`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_card: Option<EndCard>,
     /// The music bed that goes with the style (see `recipes::PresetMusic`). Where a rise ends and how long it takes are the choice's own numbers
@@ -126,15 +157,18 @@ pub struct Mapping {
     /// What is done at the clip's big moments (`recipe.emph`): a zoom punch or a shake there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emph: Option<Emph>,
-    /// What the picture does at its cuts (`recipe.cuts`): a light leak.
+    /// What the picture does at its cuts (`recipe.cuts`): a light leak, a quick dissolve, a quick slide, a dip to black.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cuts: Option<Cuts>,
     /// A "Follow for more" badge over the last seconds of the picture (`recipe.ending.follow`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowBadge>,
-    /// The person's own logo as a watermark in the top right corner (`recipe.ending.logo`): the picture is the choice's own `logo`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub watermark: bool,
+    /// The person's own mark on the picture for the whole clip (`recipe.ending.logo`): their logo (the choice's own `logo`) or their handle (`handle`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watermark: Option<CardShows>,
+    /// Where the watermark is: used only when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watermark_place: Option<MarkPlace>,
     /// Takes the clip's music away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clear_music: bool,
@@ -149,6 +183,9 @@ pub struct Opt {
     /// Another name for it on a gaming video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gaming_label: Option<String>,
+    /// A few words for a tooltip: what the option shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip: Option<String>,
     pub status: Status,
     /// The kinds of video it applies to.
     pub applies: Vec<String>,
@@ -174,6 +211,10 @@ pub struct Group {
     /// The choice is a move that the screen can play on the preview.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub play: bool,
+    /// The group matters only while another group has one of these options chosen (group id to option ids): where the title sits when there is a title,
+    /// how the card comes in when the clip ends on a card. The screen shows it only then; its choice is kept either way.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub when: BTreeMap<String, Vec<String>>,
     pub options: Vec<Opt>,
 }
 
@@ -195,6 +236,18 @@ pub struct NumberSpec {
     pub default: f64,
     /// The options that use it.
     pub used_by: Vec<String>,
+    /// Whether the screen has a slider for it. One that is not shown keeps the value the clip has (or the usual).
+    #[serde(default = "yes")]
+    pub shown: bool,
+    /// What the two ends of its slider say ("Quieter", "Louder"): the screen shows no numbers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub high: Option<String>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -208,6 +261,10 @@ pub struct Section {
     pub gaming_sub: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub numbers: Vec<NumberSpec>,
+    /// Whether the screen offers it as a step. A section that is not offered (the cards, which are picked as templates; the moves) is still part of every
+    /// choice: the ready-made looks set its groups, and a clip's own choice for them is kept when the rest is changed.
+    #[serde(default = "yes")]
+    pub offered: bool,
     pub groups: Vec<Group>,
 }
 
@@ -400,6 +457,13 @@ impl Catalog {
                 }
             }
         }
+        for group in self.groups() {
+            for (other, options) in &group.when {
+                if let Some(missing) = options.iter().find(|option| self.option(other, option).is_none()) {
+                    return Err(format!("the group {} is for {other}:{missing}, which is not an option", group.id));
+                }
+            }
+        }
         for (kind, defaults) in &self.defaults {
             if self.kind(kind).is_none() {
                 return Err(format!("defaults for {kind}, which is not a kind"));
@@ -477,6 +541,9 @@ impl Mapping {
         }
         if let Some(layout) = self.template.as_ref().and_then(Template::layout).filter(|name| crate::layouts::slot::find(name).is_none()) {
             return Err(format!("\"{layout}\" is not a layout"));
+        }
+        if self.watermark_place.is_some() && self.watermark.is_some() {
+            return Err("it says both what the watermark is and where: those are two groups".into());
         }
         if self.clear_music && self.music.is_some() {
             return Err("it both sets and takes away the music".into());

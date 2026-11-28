@@ -629,6 +629,7 @@ pub(crate) mod tests {
             },
             total: 5.0,
             title: "Speed screams".into(),
+            short_title: String::new(),
             reason: "He screams.".into(),
             hook_type: None,
             length_kind: None,

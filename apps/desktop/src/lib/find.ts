@@ -9,7 +9,8 @@ export interface FindForm {
   contentType: ContentType;
   count: ClipCount;
   lengths: ClipLength;
-  editStyle: EditStyle;
+  /** null: not chosen (the "Mix" button). */
+  editStyle: EditStyle | null;
   minLength: string;
   maxLength: string;
   from: string;
@@ -35,7 +36,7 @@ export const languageChoices: { id: SpokenLanguage | ""; label: string }[] = [
 ];
 
 export const emptyForm = (soundsOn = false, soundsVolume = 1): FindForm => ({
-  input: "", contentType: "podcast", count: "auto", lengths: "both", editStyle: "mix", minLength: "", maxLength: "", from: "", to: "", instruction: "", layout: "", style: "", cleanup: "auto", soundsOn, soundsVolume, swears: "show", language: "", subtitles: "",
+  input: "", contentType: "podcast", count: "auto", lengths: "both", editStyle: null, minLength: "", maxLength: "", from: "", to: "", instruction: "", layout: "", style: "", cleanup: "auto", soundsOn, soundsVolume, swears: "show", language: "", subtitles: "",
 });
 
 const bad = (message: string, fix: string): Problem => ({ code: "bad_input", message, fix, subject: null, detail: null });

@@ -144,7 +144,7 @@ fn main() -> anyhow::Result<()> {
         }
         // What the studio screen would be given for the clip now: for looking at its preview beside the finished clip.
         if let (Some(dir), Some(id)) = (std::env::var_os("STUDIO_LOOKS"), clip.as_deref()) {
-            let look = clipkit_engine::studio::look_for_video(&key, id, &kind)?;
+            let look = clipkit_engine::studio::look_for_video(&key, id, &kind, None)?;
             std::fs::create_dir_all(&dir)?;
             std::fs::write(PathBuf::from(dir).join(format!("{name}.json")), serde_json::to_string(&look)?)?;
         }

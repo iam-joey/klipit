@@ -1,0 +1,55 @@
+{
+  "name": "glow_caps",
+  "aliases": [],
+  "caption": {
+    "font": "Inter Bold",
+    "size": 40,
+    "case": "upper",
+    "colour": "#ffe53b",
+    "speakerColours": null,
+    "keyword": null,
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 2,
+      "blur": 8,
+      "colour": "rgba(0,0,0,0.6)"
+    },
+    "box": null,
+    "glow": {
+      "blur": 10,
+      "words": "all",
+      "colour": "#ff9d00"
+    },
+    "lineGap": 4,
+    "words": 3,
+    "chars": 24,
+    "pause": 0.5,
+    "wrap": true,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "mode": "phrase"
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffd23f",
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 3,
+      "blur": 10,
+      "colour": "rgba(0,0,0,0.8)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 14,
+    "start": 0,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

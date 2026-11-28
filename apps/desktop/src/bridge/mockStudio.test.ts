@@ -14,7 +14,8 @@ async function defaults(b = bridge()): Promise<StyleChoice> {
 describe("the Style Studio list", () => {
   it("has the six sections, a choice in every group for each kind of video and both kinds open", async () => {
     const catalog = await bridge().styleCatalog();
-    expect(catalog.sections.map((s) => s.title)).toEqual(["Frame", "Captions", "Templates", "Background and colour", "Music", "Moves"]);
+    expect(catalog.sections.filter((s) => s.offered).map((s) => s.title)).toEqual(["Frame", "Captions", "Title", "Background and colour", "Music", "Ending and logo"]);
+    expect(catalog.sections.filter((s) => !s.offered).map((s) => s.title)).toEqual(["Templates", "Moves"]);
     const groups = catalog.sections.flatMap((s) => s.groups);
     for (const kind of ["podcast", "gaming"] as const) {
       for (const group of groups) {
@@ -64,7 +65,7 @@ describe("what the mock says of a choice, as the engine does", () => {
     expect(blocked.filter((entry) => entry.group === "template").map((entry) => entry.option).sort()).toEqual(["news", "xdark", "xlight"]);
     expect(blocked.find((entry) => entry.option === "news")?.reason).toContain("page of its own");
     expect((await b.styleBlocked({ ...(await defaults(b)), bg: "blur" })).some((entry) => entry.option === "news")).toBe(true);
-    expect((await b.styleCatalog()).picks.find((pick) => pick.group === "template" && pick.option === "news")?.set).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
+    expect((await b.styleCatalog()).picks.find((pick) => pick.group === "template" && pick.option === "news")?.set).toEqual({ frame: "centered", frame2: "whole", frame3: "whole", frame4: "whole", size: "9:16", capPos: "below" });
     // Nothing is blocked on the usual choice but what the frame and the size make impossible.
     expect(await b.styleBlocked(await defaults(b))).toEqual([]);
   });

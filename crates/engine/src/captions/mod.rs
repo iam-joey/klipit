@@ -51,9 +51,14 @@ const USUAL: Look = Look { folder: Cow::Borrowed(CAPTIONS_FOLDER), scale: 1.0 };
 const DRAFT: Look = Look { folder: Cow::Borrowed(DRAFT_FOLDER), scale: DRAFT_SCALE };
 
 impl Look {
-    /// The pictures of an export at a big size: as wide as its frame, in a folder named for the width.
-    fn of_size(size: Size) -> Self {
-        Self { folder: Cow::Owned(big_folder(size)), scale: size.scale() }
+    /// The pictures of an export (or quick look) at `size`: as wide as its frame, so the scale is the frame's width against the 1080 they are usually drawn at.
+    /// The folder is the usual one at 1080, the draft's at the quick look's 540, and one named for the width above that.
+    fn for_size(size: Size) -> Self {
+        match size {
+            Size::P1080 => USUAL,
+            Size::P540 => DRAFT,
+            _ => Self { folder: Cow::Owned(big_folder(size)), scale: size.scale() },
+        }
     }
 }
 
@@ -107,10 +112,23 @@ pub fn fps_of(info: &VideoInfo) -> u32 {
     info.fps.round().max(1.0) as u32
 }
 
+/// The built-in caption styles whose look has changed since clips were first drawn in them, by each name a clip file may say, and how many times: the fingerprint
+/// holds a style's name and not what is in its file, so without this a clip already drawn would keep its old pictures. Raise the number (or add the style) when a
+/// built-in style file is changed. `bold`: its title went from 86 to 62.
+const STYLE_REVISIONS: [(&str, u32); 3] = [("bold", 1), ("bold_keyword", 1), ("gaming_bold", 1)];
+
+fn style_revision(style: &str) -> Option<u32> {
+    STYLE_REVISIONS.iter().find(|(name, _)| *name == style).map(|(_, revision)| *revision)
+}
+
 /// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
 /// are planned after it and change the clip file, which must not make the captions be drawn again.
 fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Look) -> String {
     let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
+    // A built-in style whose look was changed draws new pictures; the clips of every other style are drawn from what they always were.
+    if let Some(revision) = style_revision(style.unwrap_or(&clip.captions.style)) {
+        whole["style_revision"] = json!(revision);
+    }
     // Emphasis and stickers are drawn with the captions; a clip without them is drawn from what it always was.
     let drawn = clip.caption_effects();
     if !drawn.is_empty() {
@@ -121,20 +139,30 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
         // Every field of the recipe and of its ending is named here, with no `..`, so that a field added later does not compile until someone has said whether it
         // changes the pictures: one left out by mistake would show a stale picture. The ones named `_` are the video's (how it is framed, opened, faded, scored) and
         // not drawn here; the frame and the shape reach the pictures through the clip's layout settings, which are above.
-        let Recipe { name: _, captions, title, opening: _, ending, frame: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, edit: _, edit_ending: _ } = recipe;
+        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, edit: _, edit_ending: _ } = recipe;
         let Ending { fade_out: _, card, follow, logo, audio_fade: _ } = ending;
         let card_text = card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
         whole["recipe"] = json!({"captions": captions, "title": title, "card": card_text});
+        // A card with a look of its own for its text says so; the others are drawn from what they always were. (How it fades is the video's.)
+        if let Some(look) = card.as_ref().and_then(|card| card.look) {
+            whole["recipe"]["card_look"] = json!(look);
+        }
         // The follow badge and the logo are drawn with the captions too; only a clip that has them says so, so that others are not drawn again.
         if follow.is_some() || logo.is_some() {
-            whole["moves"] = json!({"follow": follow, "logo": logo.as_ref().map(|logo| crate::export::batch::file_stamp(Path::new(&logo.image)))});
+            // (A logo where it always was is the stamp of its file, as it always was; a handle and another place say so.)
+            let mark = logo.as_ref().map(|mark| {
+                let stamp = mark.image.as_ref().map(|image| crate::export::batch::file_stamp(Path::new(image)));
+                if mark.text.is_none() && mark.place.is_none() { json!(stamp) } else { json!({"image": stamp, "text": mark.text, "place": mark.place}) }
+            });
+            whole["moves"] = json!({"follow": follow, "logo": mark});
         }
         // A card or sticker is drawn with the captions too (its words, its colours); a clip without one is drawn from what it always was.
         if let Some(template) = template {
             whole["recipe"]["template"] = json!(template);
         }
         // So is a light leak over the cuts, and it goes where the picture jumps (the parts above, and the close-ups); a clip with hard cuts is drawn from what it always was.
-        if let Some(cuts) = cuts {
+        // The other moves at a cut (a dissolve, a slide, a dip) are the video's.
+        if let Some(cuts) = cuts.filter(|cuts| cuts.with_captions()) {
             whole["recipe"]["cuts"] = json!(cuts);
             whole["zooms"] = json!(clip.zooms);
         }
@@ -187,7 +215,7 @@ pub fn run(
     options: &Options,
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
-    draw(home, folder, files, options, USUAL, on_done)
+    draw(home, folder, files, options, Look::for_size(Size::P1080), on_done)
 }
 
 /// The same, drawn small (540 x 960) into the draft folder for the quick look while editing: several times faster, since the
@@ -198,13 +226,13 @@ pub fn run_draft(
     files: &[PathBuf],
     options: &Options,
 ) -> Result<Vec<Done>> {
-    draw(home, folder, files, options, DRAFT, &mut |_| {})
+    draw(home, folder, files, options, Look::for_size(Size::P540), &mut |_| {})
 }
 
 /// The same, drawn as wide as the frame of an export at `size` (2160 x 3840 for 4K) into its big folder: the text is drawn at that size, so it is as sharp as
 /// the frame allows. The folder of a clip is [`BigPictures::of`]; make a [`BigPictures`] first, which takes them away.
 pub fn run_big(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, size: Size) -> Result<Vec<Done>> {
-    draw(home, folder, files, options, Look::of_size(size), &mut |_| {})
+    draw(home, folder, files, options, Look::for_size(size), &mut |_| {})
 }
 
 fn draw(
@@ -222,7 +250,7 @@ fn draw(
     let mut logos: Vec<PathBuf> = Vec::new();
     for file in files {
         let mut clip = clips::load(file)?;
-        logos.extend(clip.recipe.iter().flat_map(|recipe| recipe.ending.logo.iter()).map(|logo| PathBuf::from(&logo.image)));
+        logos.extend(clip.recipe.iter().flat_map(|recipe| recipe.ending.logo.iter()).filter_map(|logo| logo.image.as_ref()).map(PathBuf::from));
         if let Some(layout) = unplanned(&clip) {
             return Err(Problem::new(Code::NoLayouts, format!("The clip {} has no room planned for its captions: its layout \"{layout}\" has no safe zones.", clip.id)).fix("Plan the layouts first.").about(clip.id).into());
         }
@@ -415,7 +443,7 @@ fn in_roman_letters(mut view: ClipFile) -> ClipFile {
             *text = roman(text);
         }
     }
-    for text in view.captions.keywords.iter_mut().chain(&mut view.hook.lines) {
+    for text in view.captions.keywords.iter_mut().chain(view.hook.texts_mut()) {
         *text = roman(text);
     }
     view
@@ -627,12 +655,14 @@ pub(crate) mod tests {
         clip.words[1].fix = Some(Fix::Text { text: "बहुत".into() });
         clip.captions.keywords = vec!["पैसा".into(), "money".into()];
         clip.hook.lines = vec!["पैसा कमाना easy है".into()];
+        clip.hook.short = Some("पैसा easy है".into());
         clips::save(&file, &clip).unwrap();
         let view = clips::load(&write_view(&home, &folder, CAPTIONS_FOLDER, &file, &clips::load(&file).unwrap()).unwrap()).unwrap();
         assert_eq!(view.words[0].text, "nahi,");
         assert_eq!(clips::caption(&view.words[1]), Some("bahut"));
         assert_eq!(view.captions.keywords, ["paisa", "money"]);
         assert_eq!(view.hook.lines, ["paisa kamaana easy hai"]);
+        assert_eq!(view.hook.short.as_deref(), Some("paisa easy hai"), "the short title is drawn too");
         assert_eq!(view.words[2].text, clip.words[2].text, "words with no Devanagari are as they were");
         assert_eq!(clips::load(&file).unwrap().words[0].text, "नहीं,", "the clip file is left alone");
     }
@@ -679,8 +709,49 @@ pub(crate) mod tests {
         assert_eq!(failure(&odd).code, Code::Unexpected);
     }
 
+    /// The folder and the scale of the pictures follow from the size's width; the usual and the draft are what they always were (their fingerprints are above).
+    #[test]
+    fn the_look_of_a_size_is_derived_from_its_width() {
+        let (usual, draft, big) = (Look::for_size(Size::P1080), Look::for_size(Size::P540), Look::for_size(Size::P2160));
+        assert_eq!((&*usual.folder, usual.scale), (CAPTIONS_FOLDER, 1.0));
+        assert_eq!((&*draft.folder, draft.scale), (DRAFT_FOLDER, DRAFT_SCALE));
+        assert_eq!((&*big.folder, big.scale), ("captions-2160", 2.0));
+        for size in [Size::P540, Size::P720, Size::P1080, Size::P2160] {
+            assert_eq!(Look::for_size(size).scale, size.scale(), "{size:?}");
+        }
+        assert_eq!(&*Look::for_size(Size::P720).folder, "captions-720");
+    }
+
     /// The fingerprints of clips that use none of the options added since are what they were before them, so that updating the app does not draw the
     /// captions of every clip again. (Numbers made with the code before the light leak.)
+    /// A built-in style whose file was changed (the title of `bold` is smaller) draws its clips again, by any name a clip file says it, and no other clip.
+    #[test]
+    fn a_clip_in_a_style_whose_look_was_changed_is_drawn_again_and_the_others_are_not() {
+        let with_style = |name: &str| {
+            let mut clip = made();
+            clip.captions.style = name.into();
+            clip
+        };
+        let print = |clip: &ClipFile, style: Option<&str>| {
+            let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": Some(25), "v": 2});
+            if let Some(effects) = Some(clip.caption_effects()).filter(|drawn| !drawn.is_empty()) {
+                whole["effects"] = json!(effects);
+            }
+            format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
+        };
+        // What the fingerprint was before styles had revisions: still that of every style that has none.
+        for name in ["speaker_colour", "plain", "glow_slant"] {
+            assert_eq!(drawn_from(&with_style(name), None, Some(25), &USUAL), print(&with_style(name), None), "{name}");
+        }
+        for name in ["bold", "bold_keyword", "gaming_bold"] {
+            assert_ne!(drawn_from(&with_style(name), None, Some(25), &USUAL), print(&with_style(name), None), "{name}");
+        }
+        // A style the export is told to draw every clip in counts the same way.
+        assert_ne!(drawn_from(&with_style("plain"), Some("bold"), Some(25), &USUAL), print(&with_style("plain"), Some("bold")));
+        assert_eq!(drawn_from(&with_style("bold"), Some("plain"), Some(25), &USUAL), print(&with_style("bold"), Some("plain")));
+        assert_eq!((style_revision("bold"), style_revision("serif")), (Some(1), None));
+    }
+
     #[test]
     fn a_clip_that_uses_no_new_option_has_the_fingerprint_it_always_had() {
         let plain = made();
@@ -696,9 +767,22 @@ pub(crate) mod tests {
         );
         assert_eq!(drawn_from(&styled, None, Some(25), &USUAL), "e320ca91b943bb7c");
         assert_eq!(drawn_from(&styled, Some("glow"), Some(30), &DRAFT), "ddbacf79a986da09");
+        // A place of its own for the title, and a handle or a place for the watermark, are drawn with the captions: each draws them again, and taking it
+        // off is back to what it was.
+        let with = |change: &dyn Fn(&mut Recipe)| {
+            let mut clip = styled.clone();
+            change(clip.recipe.as_mut().unwrap());
+            drawn_from(&clip, None, Some(25), &USUAL)
+        };
+        let placed = with(&|recipe| recipe.title = Some(clips::Title::Bar { text: None, emoji: None, highlight: None, look: None, place: Some(clips::TitlePlace::Middle) }));
+        assert_ne!(placed, "e320ca91b943bb7c");
+        assert_eq!(with(&|recipe| recipe.title = Some(clips::Title::Bar { text: None, emoji: None, highlight: None, look: None, place: None })), "e320ca91b943bb7c");
+        let handle = with(&|recipe| recipe.ending.logo = Some(clips::Watermark { image: None, text: Some("@sam".into()), place: None }));
+        let low = with(&|recipe| recipe.ending.logo = Some(clips::Watermark { image: None, text: Some("@sam".into()), place: Some(clips::MarkPlace::BottomLeft) }));
+        assert!(handle != "e320ca91b943bb7c" && low != handle);
         // Pictures for a 4K export are drawn from the same clip but at twice the size: they are never taken for the usual ones.
-        assert_ne!(drawn_from(&styled, None, Some(25), &Look::of_size(Size::P2160)), drawn_from(&styled, None, Some(25), &USUAL));
-        assert_ne!(drawn_from(&styled, None, Some(25), &Look::of_size(Size::P2160)), drawn_from(&styled, None, Some(25), &DRAFT));
+        assert_ne!(drawn_from(&styled, None, Some(25), &Look::for_size(Size::P2160)), drawn_from(&styled, None, Some(25), &USUAL));
+        assert_ne!(drawn_from(&styled, None, Some(25), &Look::for_size(Size::P2160)), drawn_from(&styled, None, Some(25), &DRAFT));
     }
 
     #[test]
@@ -716,7 +800,7 @@ pub(crate) mod tests {
         // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
         let mut carded = made();
         let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
-        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), edit: None, edit_ending: None });
+        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), edit: None, edit_ending: None });
         let light = drawn_from(&carded, None, Some(25), &USUAL);
         assert_ne!(light, before);
         carded.recipe.as_mut().unwrap().template = Some(post(true));
@@ -737,6 +821,21 @@ pub(crate) mod tests {
         assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), hard, "a close-up is the video's, not the captions', when there is no flare");
         leaky.zooms.clear();
         assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), hard);
+        // A dissolve, a slide and a dip at the cuts are the video's own: the pictures are the ones a clip with hard cuts has.
+        for cuts in [clips::Cuts::Dissolve, clips::Cuts::Slide, clips::Cuts::Dip] {
+            leaky.recipe.as_mut().unwrap().cuts = Some(cuts);
+            assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), hard, "{cuts:?}");
+        }
+        leaky.recipe.as_mut().unwrap().cuts = None;
+        // How an end card fades is the video's too; the look of its text is drawn here.
+        let mut breathing = carded.clone();
+        breathing.recipe.as_mut().unwrap().ending.card.get_or_insert(clips::EndCard { seconds: 2.55, text: Some("@me".into()), image: None, colour: None, fade_in: 0.47, fade_out: 0.0, look: None });
+        let still = drawn_from(&breathing, None, Some(25), &USUAL);
+        breathing.recipe.as_mut().unwrap().ending.card.as_mut().unwrap().fade_out = 0.5;
+        breathing.recipe.as_mut().unwrap().ending.fade_out = Some(0.166);
+        assert_eq!(drawn_from(&breathing, None, Some(25), &USUAL), still);
+        breathing.recipe.as_mut().unwrap().ending.card.as_mut().unwrap().look = Some(clips::CardLook::Mark);
+        assert_ne!(drawn_from(&breathing, None, Some(25), &USUAL), still);
         // Emphasis and stickers are drawn with the captions, and only those: taking them off is a change too, back to what it was.
         let mut effects = made();
         effects

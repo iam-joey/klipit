@@ -547,9 +547,9 @@ mod tests {
         );
         // All of them, with another look: the first clip gets it, the second changes to it.
         choice.set("look", "bw");
-        choice.set("frame", "wide");
+        choice.set("frame", "solo");
         let layout = restyle(&folder, &home, &studio(&choice, None), "podcast").unwrap();
-        assert_eq!(layout.as_deref(), Some("full_frame_on_dark"));
+        assert_eq!(layout.as_deref(), Some("speaker_focus"));
         for path in [&file, &other] {
             let clip = clips::load(path).unwrap();
             assert_eq!(clip.recipe.as_ref().unwrap().name, "studio");

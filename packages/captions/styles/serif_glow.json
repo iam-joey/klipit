@@ -1,0 +1,55 @@
+{
+  "name": "serif_glow",
+  "aliases": [],
+  "caption": {
+    "font": "Gelasio Bold",
+    "size": 82,
+    "case": "none",
+    "colour": "#ffffff",
+    "speakerColours": null,
+    "keyword": null,
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 3,
+      "blur": 10,
+      "colour": "rgba(0,0,0,0.8)"
+    },
+    "box": null,
+    "glow": {
+      "blur": 12,
+      "words": "all",
+      "colour": "rgba(255,255,255,0.8)",
+      "passes": 3
+    },
+    "lineGap": 2,
+    "words": 6,
+    "chars": 30,
+    "pause": 0.5,
+    "wrap": true,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffd23f",
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 3,
+      "blur": 10,
+      "colour": "rgba(0,0,0,0.8)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 14,
+    "start": 0,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

@@ -1,7 +1,7 @@
 // The part of a clip file (crates/engine/src/clips) that captions are drawn from.
 // All times in the file are seconds of the source video.
 
-import type { Animation, Place } from './animations.ts';
+import type { Animation, Place, TitleLookName, TitlePlace } from './animations.ts';
 import { Problem } from './problem.ts';
 
 export interface Rect {
@@ -79,7 +79,10 @@ export type RecipeTemplate =
   | { kind: 'comment'; text: string };
 
 /** The title of the clip: left as the caption style has it, off, that with a smaller second line (`text`) under it, or a bar on screen for the whole clip. */
-export type RecipeTitle = { mode: 'off' } | { mode: 'sub'; text: string } | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[] };
+export type RecipeTitle =
+  | { mode: 'off' }
+  | { mode: 'sub'; text: string; /** Where it sits (`TITLE_PLACES`): at the top when not given. */ place?: TitlePlace }
+  | { mode: 'bar'; text?: string; emoji?: string; highlight?: number[]; /** A look of its own for the bar (`TITLE_LOOKS`), in place of the caption style's title look. */ look?: TitleLookName; /** Where it sits: where its look puts it when not given. */ place?: TitlePlace };
 
 export interface EndCard {
   seconds: number;
@@ -87,6 +90,10 @@ export interface EndCard {
   image?: string;
   colour?: string;
   fade_in?: number;
+  /** The content fades away again over this long at the end of the card; it stays when not given. */
+  fade_out?: number;
+  /** A look of its own for the text: `mark`, heavy upright letters across six tenths of the frame (`endcard.ts`). */
+  look?: 'mark';
 }
 
 /** The "Follow for more" badge that slides up near the bottom over the last seconds of the clip. */
@@ -97,32 +104,45 @@ export interface FollowBadge {
   seconds?: number;
 }
 
-/** The person's own logo, a picture file (full path), drawn small in the top right corner for the whole clip. */
+/**
+ * The person's own mark on the picture for the whole clip: their logo, a picture file (full path), or a line of text (their handle); in the top right
+ * corner unless `place` says another (`MARK_PLACES` in `moves.ts`).
+ */
 export interface Watermark {
-  image: string;
+  image?: string;
+  text?: string;
+  place?: MarkPlace;
 }
+
+/** Where a watermark is. */
+export type MarkPlace = 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right' | 'bottom_centre';
 
 export interface Recipe {
   name: string;
   captions?: RecipeCaptions;
   title?: RecipeTitle;
-  ending?: { card?: EndCard; follow?: FollowBadge; logo?: Watermark };
+  /** `fade_out`: the clip fades to black over this long at its end (the video's own: the export does it). */
+  ending?: { fade_out?: number; card?: EndCard; follow?: FollowBadge; logo?: Watermark };
   template?: RecipeTemplate;
   /** The shape of the video: `9:16` (the usual), `1:1` or `4:5`. */
   size?: Shape;
-  /** What the picture does at a cut: `leak`, a warm flare over it (`leak.ts`). Hard cuts when not given. */
-  cuts?: 'leak';
+  /**
+   * What the picture does at a cut: `leak`, a warm flare over it (`leak.ts`); `dissolve`, `slide` and `dip` are the video's own (the export draws them on the
+   * picture, and the studio's window as it plays), and nothing is drawn for them here. Hard cuts when not given.
+   */
+  cuts?: 'leak' | 'dissolve' | 'slide' | 'dip';
 }
 
 export interface ClipFile {
   id: string;
   kept: { start: number; end: number }[];
   words: ClipWord[];
-  hook: { lines: string[]; highlight: number[] };
+  /** `short`: the title in two to five words, for the small plain headline (not in clips made before it was written). */
+  hook: { lines: string[]; highlight: number[]; short?: string };
   parts: Part[];
   /** The close-up the picture is cut in to from a moment of the video on (1 is the whole crop): `[{at, zoom}]`, `at` in seconds of the video. */
   zooms?: { at: number; zoom: number }[];
-  layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect>; corners?: Record<string, number> } | undefined>;
+  layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect>; corners?: Record<string, number>; measures?: Record<string, number> } | undefined>;
   captions: { style: string; keywords: string[] };
   /** Only the emphasis, sticker and pop effects are drawn here; the rest is the video's. */
   effects?: Effect[];
@@ -146,6 +166,13 @@ export const heightOf = (shape: Shape = '9:16'): number => HEIGHTS[shape] ?? CAN
 export function canvasOf(clip: ClipFile): { width: number; height: number } {
   return { width: CANVAS.width, height: heightOf(clip.recipe?.size) };
 }
+
+/** Where the picture of a part of the clip is on the frame, as its layout planned it; undefined for a layout that shows no one picture, or a clip planned before that was kept. */
+export const pictureOf = (clip: ClipFile, part: number): Rect | undefined => {
+  const placement = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement;
+  // (A layout that shows the streamer and the game has no one picture: captions and badges go over the game.)
+  return placement?.picture ?? placement?.game;
+};
 
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 

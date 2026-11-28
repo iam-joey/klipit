@@ -106,7 +106,7 @@ impl Engine for RunnerEngine {
             count: request.count.map_or_else(|| "auto".to_string(), |count| count.to_string()),
             length: None,
             lengths: request.lengths.clone(),
-            edit_style: "mix".into(),
+            edit_style: None,
             from: None,
             to: None,
             instruction: None,

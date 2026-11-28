@@ -197,6 +197,79 @@ describe("Results with clips", () => {
     expect((await bridge.getSettings()).export_songs).toBe("clean");
   });
 
+  it("shows where the clips are saved in the export dialog, and a folder chosen there is remembered and used", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards", undefined, false);
+    await screen.findAllByRole("article");
+    await user.click(exportButton());
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Save to")).toBeTruthy();
+    const title = (await bridge.openVideo("youtube-startup")).video.title;
+    await waitFor(() => expect(within(dialog).getByTitle(`/Users/you/Movies/Clipkit/${title}`)).toBeTruthy());
+    expect(dialog.textContent).toContain("Each clip gets its own folder");
+    expect(dialog.textContent).toContain("clips you exported before stay in the old one");
+    await user.click(within(dialog).getByRole("button", { name: "Change…" }));
+    await waitFor(() => expect(within(dialog).getByTitle(`/Users/you/Desktop/Clips/${title}`)).toBeTruthy());
+    expect((await bridge.getSettings()).export_folder).toBe("/Users/you/Desktop/Clips");
+    await user.click(within(dialog).getByRole("button", { name: "Export" }));
+    // The notice after the export, and its "Show in Finder", are for the new place.
+    const shown = vi.spyOn(bridge, "showInFinder");
+    await waitFor(() => expect(screen.getByText(new RegExp(`exported to /Users/you/Desktop/Clips/`))).toBeTruthy(), { timeout: 4000 });
+    await user.click(screen.getByRole("button", { name: "Show in Finder" }));
+    expect(shown).toHaveBeenCalledWith(`/Users/you/Desktop/Clips/${title}`);
+  });
+
+  it("says in the dialog that a folder cannot be saved in, and does not start the export", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const exporting = vi.spyOn(bridge, "exportClips");
+    vi.spyOn(bridge, "chooseFolder").mockResolvedValue("/System/Library");
+    await screen.findAllByRole("article");
+    await user.click(exportButton());
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Change…" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("Clips can’t be saved in this folder");
+    expect(alert.textContent).toContain("not allowed to save files in this folder");
+    const go = within(dialog).getByRole("button", { name: "Export" });
+    expect(go.hasAttribute("disabled")).toBe(true);
+    await user.click(go);
+    expect(exporting).not.toHaveBeenCalled();
+    // Cancelling the folder chooser changes nothing; another folder clears it.
+    vi.spyOn(bridge, "chooseFolder").mockResolvedValue("/Users/you/Desktop/Clips");
+    await user.click(within(dialog).getByRole("button", { name: "Change…" }));
+    await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
+    expect(within(dialog).getByRole("button", { name: "Export" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("does not export before the folder has been checked, and says so when the check itself fails", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const exporting = vi.spyOn(bridge, "exportClips");
+    let answer: (place: { root: string; folder: string; problem: null }) => void = () => {};
+    const checking = vi.spyOn(bridge, "exportPlace").mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await screen.findAllByRole("article");
+    await user.click(exportButton());
+    const dialog = screen.getByRole("dialog");
+    const go = () => within(dialog).getByRole("button", { name: "Export" });
+    await waitFor(() => expect(checking).toHaveBeenCalled());
+    expect(go().hasAttribute("disabled")).toBe(true);
+    await user.click(go());
+    expect(exporting).not.toHaveBeenCalled();
+    answer({ root: "/Users/you/Movies/Clipkit", folder: "/Users/you/Movies/Clipkit/Video", problem: null });
+    await waitFor(() => expect(go().hasAttribute("disabled")).toBe(false));
+    // A check that fails is told, and nothing can be exported until one answers.
+    checking.mockRejectedValueOnce({ code: "unexpected", message: "Something went wrong inside the app.", fix: null, subject: null, detail: null });
+    await user.click(within(dialog).getByRole("button", { name: "Change…" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("The folder could not be checked. Something went wrong inside the app.");
+    expect(go().hasAttribute("disabled")).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Change…" }));
+    await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
+    expect(go().hasAttribute("disabled")).toBe(false);
+  });
+
   it("says plainly that there is no song when no music folder is set, and can choose one from the dialog", async () => {
     const user = userEvent.setup();
     const { bridge } = await open("cards");
@@ -358,7 +431,7 @@ describe("A blocked download", () => {
   it("says so in plain words and offers the file drop, then starts again with the file", async () => {
     const user = userEvent.setup();
     const bridge = createMockBridge("blocked", { fast: true, freeze: true });
-    const job = await bridge.findClips({ input: "https://youtu.be/x", content_type: "podcast", count: "auto", length: null, lengths: "both", edit_style: "mix", from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: false, sounds_volume: 1, swears: "show" });
+    const job = await bridge.findClips({ input: "https://youtu.be/x", content_type: "podcast", count: "auto", length: null, lengths: "both", edit_style: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto", sounds_on: false, sounds_volume: 1, swears: "show" });
     const onRestart = vi.fn();
     render(
       <BridgeProvider bridge={bridge}>
@@ -379,7 +452,7 @@ describe("A download that stalled", () => {
   it("says so plainly and a Try again button starts the same find again", async () => {
     const user = userEvent.setup();
     const bridge = createMockBridge("stalled", { fast: true, freeze: true });
-    const options = { input: "https://youtu.be/x", content_type: "gaming" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: "mix" as const, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
+    const options = { input: "https://youtu.be/x", content_type: "gaming" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
     rememberFind(options);
     const job = await bridge.findClips(options);
     render(
@@ -451,7 +524,7 @@ describe("A video waiting in line", () => {
   it("shows on the Results screen under the link, and removing it cancels the job", async () => {
     const user = userEvent.setup();
     const bridge = createMockBridge("home", { fast: true, freeze: true });
-    const options = { input: "https://youtu.be/first", content_type: "podcast" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: "mix" as const, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
+    const options = { input: "https://youtu.be/first", content_type: "podcast" as const, count: "auto" as const, length: null, lengths: "both" as const, edit_style: null, from: null, to: null, instruction: null, layout: null, style: null, cleanup: "auto" as const, sounds_on: false, sounds_volume: 1, swears: "show" as const };
     await bridge.findClips(options);
     const queued = await bridge.findClips({ ...options, input: "https://youtu.be/second" });
     render(

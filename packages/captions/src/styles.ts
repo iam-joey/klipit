@@ -7,15 +7,16 @@ export interface Outline { width: number; colour: string }
 export interface Shadow { dx: number; dy: number; blur: number; colour: string }
 /** `unified`: one box round all the lines (a title card), not one box for each line. */
 export interface Box { colour: string; padX: number; padY: number; radius: number; unified?: boolean }
-/** `blur` is the spread of the halo in pixels; `words` says which words glow. */
-export interface Glow { blur: number; words: 'all' | 'keyword' }
+/** `blur` is the spread of the halo in pixels; `words` says which words glow. `colour` is the halo's (the word's own when not given), and `passes` how many times it is laid down (2 when not given: more is a stronger halo). */
+export interface Glow { blur: number; words: 'all' | 'keyword'; colour?: string; passes?: number }
 /** Scale steps of the pop: `[seconds after the text appears, scale]`. */
 export type Pop = [number, number][];
 
 interface Text {
   font: string;
   size: number;
-  case: 'none' | 'upper';
+  /** As written, in capitals, in small letters, or each word with a capital first letter. */
+  case: 'none' | 'upper' | 'lower' | 'title';
   colour: string;
   outline: Outline | null;
   shadow: Shadow | null;
@@ -25,6 +26,21 @@ interface Text {
   /** Where the block sits in its zone: 0 at the top, 1 at the bottom. */
   anchor: number;
   pop: Pop | null;
+  /** The text leans to the right by this many degrees (none when not given). */
+  slant?: number;
+}
+
+/** The last words of a group go on a line of their own, in another size and colour: a small line with the words that land under it bigger. */
+export interface Tail {
+  /** How many words, at most (a group always keeps a word on the small line when it has more than two). */
+  words: number;
+  size: number;
+  colour: string | null;
+  /** Another font for those words (a handwritten one), and how they are written (`lower`: in small letters whatever the style's case is). */
+  font?: string;
+  case?: 'lower';
+  /** They stay on the line of the words before them, and only a group of two words or more has them. */
+  sameLine?: boolean;
 }
 
 export interface Keyword {
@@ -70,6 +86,21 @@ export interface CaptionStyle extends Text {
    */
   mode?: 'phrase' | 'word';
   highlight?: Highlight;
+  tail?: Tail;
+  /** The block is made as wide as its room (wall to wall), however short the words are, as long as it is no taller than the room. */
+  fill?: boolean;
+  /** The letters are filled with a blend of these two colours, from the left of the block to its right, in place of `colour`. */
+  gradient?: [string, string];
+  /** Never more than this many words on screen, whatever the way the words come says. */
+  most?: number;
+  /** The lines are no wider than this (pixels of the frame), however wide the room is: a narrow stack of short lines. */
+  column?: number;
+  /** At most this many words on a line. */
+  perLine?: number;
+  /** The words of each line are spread to the width of the widest line, with gaps between them. */
+  justify?: boolean;
+  /** The lines start at the left of the block (centred when not given). */
+  align?: 'left';
 }
 
 export interface TitleStyle extends Text {
@@ -79,6 +110,8 @@ export interface TitleStyle extends Text {
   start: number;
   until: number;
   sub?: SubLine;
+  /** Another size for the title in a part of the clip with that layout (the seam title of a gaming clip, `facecam_above_gameplay`). */
+  sizeIn?: Record<string, number>;
 }
 
 export interface Style {
@@ -131,6 +164,14 @@ const colours: Rule = (value, path, source) => {
   if (!isObject(value)) return fail(path, 'a list of colours by name', source);
   for (const [key, one] of Object.entries(value)) colour(one, `${path}.${key}`, source);
 };
+const pair: Rule = (value, path, source) => {
+  if (!Array.isArray(value) || value.length !== 2) return fail(path, 'two colours', source);
+  value.forEach((one, index) => colour(one, `${path}[${index}]`, source));
+};
+const sizes: Rule = (value, path, source) => {
+  if (!isObject(value)) return fail(path, 'a list of sizes by layout', source);
+  for (const [key, one] of Object.entries(value)) num(1)(one, `${path}.${key}`, source);
+};
 /** `optional` are settings a file may leave out (older files do), so that adding one does not break the styles people made. */
 const shape = (fields: Record<string, Rule>, optional: Record<string, Rule> = {}): Rule => (value, path, source) => {
   if (!isObject(value)) return fail(path, 'an object', source);
@@ -145,12 +186,12 @@ const shape = (fields: Record<string, Rule>, optional: Record<string, Rule> = {}
 const text = {
   font: str,
   size: num(1),
-  case: oneOf('none', 'upper'),
+  case: oneOf('none', 'upper', 'lower', 'title'),
   colour,
   outline: orNull(shape({ width: num(0), colour })),
   shadow: orNull(shape({ dx: num(), dy: num(), blur: num(0), colour })),
   box: orNull(shape({ colour, padX: num(0), padY: num(0), radius: num(0) }, { unified: bool })),
-  glow: orNull(shape({ blur: num(0), words: oneOf('all', 'keyword') })),
+  glow: orNull(shape({ blur: num(0), words: oneOf('all', 'keyword') }, { colour, passes: num(1, 6) })),
   lineGap: num(),
   anchor: num(0, 1),
   pop: orNull(list(step)),
@@ -169,9 +210,17 @@ const rules = shape({
       wrap: bool,
       reveal: orNull(shape({ dim: num(0, 1), seconds: num(0) })),
     },
-    { mode: oneOf('phrase', 'word'), highlight: shape({ colour, ink: colour, box: orNull(shape({ padX: num(0), padY: num(0), radius: num(0) })) }) },
+    { mode: oneOf('phrase', 'word'), highlight: shape({ colour, ink: colour, box: orNull(shape({ padX: num(0), padY: num(0), radius: num(0) })) }), slant: num(-30, 30), tail: shape({ words: num(1), size: num(1), colour: orNull(colour) }, { font: str, case: oneOf('lower'), sameLine: bool }),
+      fill: bool,
+      gradient: pair,
+      most: num(1),
+      column: num(1),
+      perLine: num(1),
+      justify: bool,
+      align: oneOf('left'),
+    },
   ),
-  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }) }),
+  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }), slant: num(-30, 30), sizeIn: sizes }),
 });
 
 /** A style from parsed JSON, checked. `source` names the file, for the message. */
@@ -204,4 +253,12 @@ export class StyleSet {
     }
     return found;
   }
+}
+
+/** A word as a style writes it. */
+export function cased(word: string, how: Text['case']): string {
+  if (how === 'upper') return word.toUpperCase();
+  if (how === 'lower') return word.toLowerCase();
+  if (how === 'title') return word.replace(/\p{L}/u, (letter) => letter.toUpperCase());
+  return word;
 }

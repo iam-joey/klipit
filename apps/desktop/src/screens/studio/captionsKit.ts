@@ -39,7 +39,12 @@ async function loadStickers(): Promise<void> {
 export function loadLogo(address: string): Promise<HTMLImageElement | null> {
   const image = new Image();
   image.src = address;
-  return image.decode().then(() => image, () => null);
+  // A window that cannot decode pictures at all draws the clip without the logo, like one whose logo does not load.
+  try {
+    return image.decode().then(() => image, () => null);
+  } catch {
+    return Promise.resolve(null);
+  }
 }
 
 /** Loads the caption fonts and sticker pictures once; resolves when they can be drawn with. Never rejects: one that does not load leaves the text in the fallback. */
@@ -69,7 +74,7 @@ export interface SceneResult {
 export function sceneOf(whole: ClipFile, logo?: HTMLImageElement | null): SceneResult {
   // The logo watermark is drawn once its picture is loaded; until then (or when it cannot be) the clip is drawn without it.
   const wanted = whole.recipe?.ending?.logo;
-  const clip = wanted && !logo ? ({ ...whole, recipe: { ...whole.recipe, ending: { ...whole.recipe!.ending, logo: undefined } } } as ClipFile) : whole;
+  const clip = wanted?.image && !logo ? ({ ...whole, recipe: { ...whole.recipe, ending: { ...whole.recipe!.ending, logo: undefined } } } as ClipFile) : whole;
   const attempt = (file: ClipFile) => {
     try {
       return { scene: createScene(file, styles, { fps: 30, stickers, logo: logo ?? undefined }), problem: null };

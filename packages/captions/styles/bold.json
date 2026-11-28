@@ -23,7 +23,8 @@
   },
   "title": {
     "font": "League Gothic",
-    "size": 86,
+    "size": 62,
+    "sizeIn": { "facecam_above_gameplay": 86 },
     "case": "upper",
     "colour": "#0e0e12",
     "highlight": "#e11d2e",

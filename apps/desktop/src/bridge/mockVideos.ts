@@ -331,7 +331,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
           break;
         case "export": {
           const label = (SIZES[String(video.summary.height)] ?? SIZES["1080"]).find((s) => s.id === run.size)?.label ?? "1080p";
-          video.cards = video.cards.map((c) => (run.ids.includes(c.id) ? { ...c, exported: [...c.exported.filter((e) => e.size !== label), { size: label, path: `/Users/you/Movies/Clipkit/${c.title}.mp4` }] } : c));
+          video.cards = video.cards.map((c) => (run.ids.includes(c.id) ? { ...c, exported: [...c.exported.filter((e) => e.size !== label), { size: label, path: `/Users/you/Movies/Clipkit/${video.summary.title}/${c.title}/${c.title}.mp4` }] } : c));
           video.summary = { ...video.summary, exported: video.cards.filter((c) => c.exported.length).length };
           break;
         }

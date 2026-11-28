@@ -1,16 +1,16 @@
 // A clip's captions and hook title, ready to draw at any moment of the clip.
 
-import { animation, HIGHLIGHT, litWord, place as placeOf, PLACES, POP, SUB_LINE, type Place, type Plan } from './animations.ts';
+import { animation, BESIDE, fadeLook, LINE_PLACE, PUNCH_LINE, type Placing, HIGHLIGHT, litWord, place as placeOf, PLACES, POP, SUB_LINE, TITLE_PLACES, titleLook, titlePlace, type Place, type Plan, type TitlePlace } from './animations.ts';
 import * as block from './block.ts';
 import type { Canvas2D } from './canvas.ts';
-import { canvasOf, CANVAS, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
+import { canvasOf, CANVAS, pictureOf, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type StickerArt, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
 import { drawLeak, LEAK_SECONDS, leakStarts } from './leak.ts';
 import { backdropBehind, contrast, guard, parseColour, READABLE } from './contrast.ts';
-import { BADGE_GAP, badgeBox, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, FOLLOW_TEXT, touchesFace, type Frame } from './moves.ts';
+import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, drawMarkText, FOLLOW_TEXT, logoSize, markSpot, markTextSize, touchesFace, type Frame } from './moves.ts';
 import { Problem } from './problem.ts';
-import type { CaptionStyle, Pop, Style, StyleSet, TitleStyle } from './styles.ts';
+import { cased, type CaptionStyle, type Pop, type Style, type StyleSet, type TitleStyle } from './styles.ts';
 import { drawn, NEWS, pageOf, stickerRoom, type Page, type Ticker } from './template.ts';
 import { captionWords, partAt, timeline, type Timeline } from './timeline.ts';
 
@@ -38,6 +38,8 @@ export interface Shown {
   zone: Rect;
   /** The part of the clip (its layout) it is in. */
   part: number;
+  /** Where a sticker that was put clear of the faces is on the frame. */
+  box?: Rect;
 }
 
 export interface Scene {
@@ -85,6 +87,8 @@ interface Item {
 
 const norm = (text: string) => [...text.toLowerCase()].filter((ch) => /[\p{L}\p{N}%]/u.test(ch)).join('');
 
+const overlap = (a: Rect, b: Rect): boolean => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
 /** The scale of a pop `after` seconds since the text came on. */
 function stylePop(pop: Pop | null, after: number): number {
   let scale = 1;
@@ -107,40 +111,98 @@ function zonesOf(clip: ClipFile, part: number): Zones {
 /** The room the title of a part has; for a sticker, where the sticker goes (the top of the frame when the layout has room there). */
 function titleRoom(clip: ClipFile, part: number): Rect {
   const zones = zonesOf(clip, part);
-  return clip.recipe?.template && !pageOf(clip.recipe.template) ? stickerRoom(zones).zone : zones.title;
-}
-
-/** The picture of a part that captions and badges are placed against: the layout's one picture, or the game of a layout that shows the streamer and the game (the captions go over the game). */
-function pictureOf(clip: ClipFile, part: number): Rect | undefined {
-  const placement = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement;
-  return placement?.picture ?? placement?.game;
+  if (clip.recipe?.template) return pageOf(clip.recipe.template) ? zones.title : stickerRoom(zones).zone;
+  return titleZone(clip, part);
 }
 
 /**
- * The room for the captions of a part of the clip. `below` is the one the layout planned. `over`, `middle` and `top` put it over the picture (round
+ * The room of the clip's title in a part. A title with a place of its own (`recipe.title.place`) is there: at the top of the frame (the room the layout
+ * planned, when that is in the top third of the frame), or over the picture (`titleAt`). One with none is where it always was: a look that is drawn over
+ * the picture there, every other in the room the layout planned.
+ */
+function titleZone(clip: ClipFile, part: number): Rect {
+  const zones = zonesOf(clip, part);
+  const title = clip.recipe?.title;
+  const own = title && title.mode !== 'off' && title.place !== undefined ? titlePlace(title.place) : undefined;
+  if (own === 'top' && zones.title.y + zones.title.height / 2 < canvasOf(clip).height / 3) return zones.title;
+  if (own !== undefined) {
+    const placed = titleAt(clip, part, own);
+    // The captions move clear of a title that was placed. Where that would leave them less than a line to be written in (a face above the title, the
+    // bottom of the picture under it), the title goes back to the room the layout planned, and the captions keep theirs.
+    const captions = clip.recipe?.captions;
+    if (placed !== zones.title && !captions?.off && !clip.recipe?.template) {
+      const room = captionZone(clip, part, placeOf(captions?.place), placed);
+      if (room.height < CAPTIONS_LEAST) return zones.title;
+    }
+    return placed;
+  }
+  const over = title?.mode === 'bar' && title.look ? titleLook(title.look).over : undefined;
+  return over === undefined ? zones.title : titleOver(clip, part, over);
+}
+
+/** The highest and the lowest edge of the faces. */
+const facesSpan = (faces: Rect[]): { top: number; bottom: number } => ({ top: Math.min(...faces.map((face) => face.y)), bottom: Math.max(...faces.map((face) => face.y + face.height)) });
+
+/**
+ * The room for the captions of a part of the clip. `below` is the one the layout planned. The other places put it over the picture (round
  * a share of the picture's height, no lower than planned), and clear of the room the title has when the clip has one. What else a place does (a room
  * of its own height, keeping off the faces) is in its row of `PLACES`.
  */
-function captionZone(clip: ClipFile, part: number, where: Place): Rect {
+function captionZone(clip: ClipFile, part: number, where: Place | Placing, givenTitle?: Rect): Rect {
   const { captions } = zonesOf(clip, part);
-  const title = titleRoom(clip, part);
   const picture = pictureOf(clip, part);
   if (where === 'below' || !picture) return captions;
+  // (`givenTitle`: the room the title would have, when it is being decided where the title goes.)
+  const title = givenTitle ?? titleRoom(clip, part);
   const lowest = captions.y + captions.height;
-  const placing = PLACES[where];
-  const height = Math.min(captions.height, placing.room ?? captions.height);
+  const placing = typeof where === 'string' ? PLACES[where] : where;
+  let height = placing.fixed ?? Math.min(captions.height, placing.room ?? captions.height);
   const titled = clip.recipe?.template || clip.recipe?.title?.mode !== 'off';
   let y = Math.min(Math.max(0, picture.y + placing.at * picture.height - height / 2), lowest - height);
   if (titled && y < title.y + title.height && y + height > title.y) {
     y = title.y + title.height + height <= lowest ? title.y + title.height : Math.max(0, title.y - height);
   }
-  const faces = placing.clearOfFaces ? (clip.parts[part]?.faces ?? []) : [];
+  const faces = placing.clearOfFaces || placing.underFaces ? (clip.parts[part]?.faces ?? []) : [];
+  if (placing.beside && faces.length) {
+    // The widest free room level with the faces, inside the picture: left of them, between two of them, or right of them.
+    const across = [...faces].sort((a, b) => a.x - b.x);
+    const rooms: { x: number; width: number }[] = [];
+    let from = picture.x + BESIDE.edge;
+    for (const face of across) {
+      rooms.push({ x: from, width: face.x - BESIDE.gap - from });
+      from = Math.max(from, face.x + face.width + BESIDE.gap);
+    }
+    rooms.push({ x: from, width: picture.x + picture.width - BESIDE.edge - from });
+    const room = rooms.reduce((best, one) => (one.width > best.width ? one : best));
+    if (room.width >= BESIDE.least) {
+      const span = facesSpan(faces);
+      const middle = (span.top + span.bottom) / 2;
+      const top = Math.min(Math.max(picture.y, middle - height / 2), Math.max(picture.y, picture.y + picture.height - height));
+      return { x: room.x, y: top, width: room.width, height };
+    }
+  }
   if (touchesFace({ ...captions, y, height }, faces, FACE_GAP)) {
     const floor = titled && title.y + title.height <= y + height ? title.y + title.height : 0;
-    const above = Math.min(...faces.map((face) => face.y)) - FACE_GAP - height;
-    const below = Math.max(...faces.map((face) => face.y + face.height)) + FACE_GAP;
-    if (above >= floor) y = above;
+    const span = facesSpan(faces);
+    const above = span.top - FACE_GAP - height;
+    const below = span.bottom + FACE_GAP;
+    // Above the faces when there is room (not for a place that only goes under them), else under them when there is room there.
+    if (!placing.underFaces && above >= floor) y = above;
     else if (below + height <= lowest) y = below;
+    else if (placing.fixed) {
+      // A room of a fixed height that fits neither way is made as tall as the bigger free band, so that it is never on a face.
+      const [over, under] = [span.top - FACE_GAP - floor, lowest - below];
+      height = Math.max(0, Math.max(over, under));
+      y = over >= under ? floor : below;
+    }
+  }
+  // A title that was given a place over the picture may be where the faces sent the captions: they go under it, in what room is left there.
+  const placedTitle = clip.recipe?.title && clip.recipe.title.mode !== 'off' && clip.recipe.title.place !== undefined && !clip.recipe.template;
+  if (placedTitle && y < title.y + title.height && y + height > title.y) {
+    const under = title.y + title.height;
+    if (under + height <= lowest) y = under;
+    else if (title.y - height >= 0 && !touchesFace({ ...captions, y: title.y - height, height }, faces, FACE_GAP)) y = title.y - height;
+    else [y, height] = [under, Math.max(0, lowest - under)];
   }
   return { ...captions, y, height };
 }
@@ -151,23 +213,34 @@ const lookOf = (style: CaptionStyle | TitleStyle): block.Look => ({
   box: style.box,
   glow: style.glow,
   lineGap: style.lineGap,
+  ...(style.slant ? { slant: style.slant } : {}),
+  ...('gradient' in style && style.gradient ? { gradient: style.gradient } : {}),
+  ...('justify' in style && style.justify ? { justify: true } : {}),
+  ...('align' in style && style.align ? { align: style.align } : {}),
 });
 
 /**
  * Text that is laid out the first time it is drawn: wrapped to its zone, shrunk if it is still too
  * big for the zone, and placed in it as the style says (0 at the top, 1 at the bottom).
  */
-function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run[][], look: block.Look) {
-  let made: { laid: block.Laid; scale: number; cy: number } | null = null;
+function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run[][], look: block.Look, mostLines?: number, fill = false, column = Infinity) {
+  let made: { laid: block.Laid; scale: number; cx: number; cy: number } | null = null;
   return {
     paint(ctx: Canvas2D, scale: number, opacity: (index: number) => number, emphasis?: (index: number) => block.Emphasis | null) {
       if (!made) {
-        const laid = block.layout(ctx, paragraphs, look, wrap ? zone.width - 2 * block.reachOf(look) : null);
+        let laid = block.layout(ctx, paragraphs, look, wrap ? Math.min(zone.width, column) - 2 * block.reachOf(look) : null);
+        // Text that may have only so many lines is laid out wider until it has, and is then made smaller to fit the zone's width.
+        for (let wider = 1.1; wrap && mostLines !== undefined && laid.lines.length > mostLines && wider < 2.55; wider += 0.1) {
+          laid = block.layout(ctx, paragraphs, look, (zone.width - 2 * block.reachOf(look)) * wider);
+        }
         const ink = block.inkSize(laid);
-        const fit = Math.min(1, zone.width / ink.width, zone.height / ink.height);
-        made = { laid, scale: fit, cy: zone.y + anchor * (zone.height - ink.height * fit) + (ink.height * fit) / 2 };
+        // A block that fills its room is made bigger to its width too, not only smaller.
+        const fit = Math.min(fill ? Infinity : 1, zone.width / ink.width, zone.height / ink.height);
+        // Lines that start at the left start at the left of the room.
+        const cx = look.align === 'left' ? zone.x + (ink.width * fit) / 2 : zone.x + zone.width / 2;
+        made = { laid, scale: fit, cx, cy: zone.y + anchor * (zone.height - ink.height * fit) + (ink.height * fit) / 2 };
       }
-      block.draw(ctx, made.laid, look, zone.x + zone.width / 2, made.cy, made.scale * scale, opacity, emphasis);
+      block.draw(ctx, made.laid, look, made.cx, made.cy, made.scale * scale, opacity, emphasis);
     },
   };
 }
@@ -181,6 +254,30 @@ interface Mark {
   to: number;
   peak: number;
   colour: string;
+  /** The words said in it are written as one glowing line low on the picture, in place of their captions (`PUNCH_LINE`). */
+  line: boolean;
+}
+
+/** The caption style of a big moment's line: the style's own letters, bigger, in the moment's colour with a glow, on one line that is written out word by word. */
+function lineStyle(own: CaptionStyle, colour: string): CaptionStyle {
+  const { tail: _tail, gradient: _gradient, perLine: _perLine, column: _column, justify: _justify, align: _align, fill: _fill, most: _most, highlight: _highlight, ...rest } = own;
+  return {
+    ...rest,
+    size: PUNCH_LINE.size,
+    case: 'upper',
+    colour,
+    speakerColours: null,
+    keyword: null,
+    box: null,
+    glow: { ...PUNCH_LINE.glow, words: 'all', colour },
+    wrap: false,
+    mode: 'phrase',
+    words: PUNCH_LINE.words,
+    chars: PUNCH_LINE.chars,
+    reveal: PUNCH_LINE.reveal,
+    pop: null,
+    anchor: 0.5,
+  };
 }
 
 /**
@@ -202,9 +299,14 @@ function readable(clip: ClipFile, group: Group, zone: Rect, style: CaptionStyle,
 interface Moves {
   lit: boolean;
   wordPop: Pop | null;
+  /** A group fades in over this many seconds (0: it is there at once). */
+  fade: number;
 }
 
-function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place, moves: Moves, flat: Page | null): Item[] {
+/** Captions that do nothing as they come. */
+const STILL: Moves = { lit: false, wordPop: null, fade: 0 };
+
+function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place | Placing, moves: Moves, flat: Page | null): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
   const light = litWord(style);
   const wordPeak = moves.wordPop ? Math.max(...moves.wordPop.map(([, scale]) => scale)) : 1;
@@ -217,7 +319,7 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
     // A style that lights words on a box puts its keyword on one too.
     const boxed = style.highlight?.box && !moves.lit && typeof keyword === 'number' && keyword >= 0 ? keyword : -1;
     const popping = stressed.some(Boolean) || moves.lit || moves.wordPop !== null || boxed >= 0;
-    const texts = group.words.map((word) => (style.case === 'upper' ? word.text.toUpperCase() : word.text));
+    const texts = group.words.map((word) => cased(word.text, style.case));
     const runs: block.Run[] = texts.map((text, index) => {
       const special = style.keyword !== null && index === keyword;
       return {
@@ -232,17 +334,36 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
         pad: moves.lit || index === boxed ? light.box?.padX : undefined,
       };
     });
-    // A keyword on a line of its own splits the group into lines: its own, and those of the words around it.
+    // A style with a tail puts the last words of the group on a line of their own, bigger: one word of a short group, and never all of a longer one.
     const paragraphs: block.Run[][] = [];
-    for (const [index, run] of runs.entries()) {
-      const own = style.keyword?.ownLine === true && index === keyword;
-      const last = paragraphs[paragraphs.length - 1];
-      const lastIsOwn = style.keyword?.ownLine === true && index - 1 === keyword;
-      if (last && !own && !lastIsOwn) last.push(run);
-      else paragraphs.push([run]);
+    const tail = style.tail;
+    if (tail && !(tail.sameLine && runs.length < 2)) {
+      const split = runs.length - (runs.length <= 2 ? 1 : Math.min(tail.words, runs.length - 1));
+      for (const run of runs.slice(split)) {
+        run.size = tail.size;
+        run.colour = tail.colour ?? run.colour;
+        run.font = tail.font ?? run.font;
+        run.plain = tail.colour !== null;
+        // A handwritten word's strokes swing past its own width: room for them at each side.
+        if (tail.font) run.pad = Math.round(tail.size * 0.1);
+        if (tail.case) run.text = cased(run.text, tail.case);
+      }
+      paragraphs.push(...(tail.sameLine ? [runs] : [runs.slice(0, split), runs.slice(split)].filter((line) => line.length > 0)));
+    } else if (style.perLine) {
+      // So many words to a line.
+      for (let at = 0; at < runs.length; at += style.perLine) paragraphs.push(runs.slice(at, at + style.perLine));
+    } else {
+      // A keyword on a line of its own splits the group into lines: its own, and those of the words around it.
+      for (const [index, run] of runs.entries()) {
+        const own = style.keyword?.ownLine === true && index === keyword;
+        const last = paragraphs[paragraphs.length - 1];
+        const lastIsOwn = style.keyword?.ownLine === true && index - 1 === keyword;
+        if (last && !own && !lastIsOwn) last.push(run);
+        else paragraphs.push([run]);
+      }
     }
     const reveal = group.words.map((word, index) => (index === 0 ? 0 : snap(word.start) - group.start));
-    const text = placed(zone, style.anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs, flat));
+    const text = placed(zone, style.anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs, flat), undefined, style.fill, style.column);
     const id = `c${group.at.start.toFixed(3)}`;
     return {
       shown: { kind: 'caption', start: group.start, end: group.end, text: texts.join(' '), words: texts, zone, part: group.part },
@@ -251,7 +372,8 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
         const steps = style.reveal
           ? reveal.map((at) => (after < at - EPS ? 0 : after < at + style.reveal!.seconds - EPS ? 1 : 2))
           : reveal.map(() => 2);
-        const scale = stylePop(style.pop, after);
+        const soft = moves.fade > 0 ? fadeLook(after, moves.fade) : null;
+        const scale = stylePop(style.pop, after) * (soft?.scale ?? 1);
         // Each emphasised word jumps when it is said (to the frame, like the group appears), and keeps its colour from then on.
         // A word that pops as it comes in does so with the style's pop; the word being said is lit.
         const said = group.words.map((word) => snap(word.start));
@@ -265,9 +387,9 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
             })
           : undefined;
         const emphasis = marked ? `|${marked.map((one) => (one ? `${one.scale}${one.colour}${one.box ? 'b' : ''}` : '-')).join(',')}` : '';
-        return { key: `${id}|${scale}|${steps.join('')}${emphasis}`, view: { scale, steps, marks: marked } };
+        return { key: `${id}|${scale}|${steps.join('')}${emphasis}${soft ? `|${soft.opacity}` : ''}`, view: { scale, steps, marks: marked, ...(soft ? { opacity: soft.opacity } : {}) } };
       },
-      paint: (ctx, view) => text.paint(ctx, view.scale, (index) => [0, style.reveal?.dim ?? 1, 1][view.steps[index] ?? 2]!, view.marks ? (index) => view.marks![index] ?? null : undefined),
+      paint: (ctx, view) => text.paint(ctx, view.scale, (index) => [0, style.reveal?.dim ?? 1, 1][view.steps[index] ?? 2]! * (view.opacity ?? 1), view.marks ? (index) => view.marks![index] ?? null : undefined),
     };
   });
 }
@@ -277,16 +399,110 @@ function longest(words: string[]): number {
   return words.reduce((best, word, index) => (word.length > words[best]!.length ? index : best), 0);
 }
 
-function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: number, snap: Snap, stickers: Stickers | undefined): Item[] {
+/** The words of a title as two lines, cut where the two are nearest in length. */
+function halves(words: string[]): string[][] {
+  const length = (from: number, to: number) => words.slice(from, to).join(' ').length;
+  let cut = 1;
+  for (let at = 2; at < words.length; at++) {
+    if (Math.abs(length(0, at) - length(at, words.length)) < Math.abs(length(0, cut) - length(cut, words.length))) cut = at;
+  }
+  return [words.slice(0, cut), words.slice(cut)];
+}
+
+/** The least height of the captions' room next to a title that was placed (pixels of the frame): a line of captions and a little air. */
+const CAPTIONS_LEAST = 130;
+
+/** How tall the room of a title over the picture is (pixels of the frame). */
+const TITLE_OVER = 230;
+
+/** The room of a title that sits over the picture: its middle at a share of the picture's height, under the lowest face when it would touch one, or above the faces, and never on one. */
+function titleOver(clip: ClipFile, part: number, at: number): Rect {
+  const zones = zonesOf(clip, part);
+  const picture = pictureOf(clip, part);
+  if (!picture) return zones.title;
+  const floor = picture.y + picture.height;
+  const zone = { x: zones.captions.x, width: zones.captions.width, height: TITLE_OVER, y: Math.min(picture.y + at * picture.height - TITLE_OVER / 2, floor - TITLE_OVER) };
+  const faces = clip.parts[part]?.faces ?? [];
+  if (!touchesFace(zone, faces, FACE_GAP)) return zone;
+  // Under the face, in what is left of the picture there; where that is too little for a title, above the face, in what is left there.
+  const span = facesSpan(faces);
+  const [under, over] = [floor - (span.bottom + FACE_GAP), span.top - FACE_GAP - picture.y];
+  if (under >= TITLE_OVER || under >= over) return { ...zone, y: span.bottom + FACE_GAP, height: Math.max(0, Math.min(TITLE_OVER, under)) };
+  const height = Math.max(0, Math.min(TITLE_OVER, over));
+  return { ...zone, y: span.top - FACE_GAP - height, height };
+}
+
+/** The least height of a room a title over the picture is written in (smaller than usual): with less than this free, it goes elsewhere. */
+const TITLE_LEAST = 120;
+
+/**
+ * The room of a title that was put over the picture (`TITLE_PLACES`): its middle at the place's share of the picture's height. It is never on a face, and
+ * never on captions that are planned on the picture under it (captions in any other place move clear of the title themselves, `captionZone`). When one of
+ * those is where it would be it moves to the nearest free room inside the place's band of the picture, written smaller when the band has no room for a
+ * whole title; then to the nearest free room anywhere on the picture; and with no room there at all it is in the room the layout planned.
+ */
+function titleAt(clip: ClipFile, part: number, where: TitlePlace): Rect {
+  const zones = zonesOf(clip, part);
+  const picture = pictureOf(clip, part);
+  if (!picture) return zones.title;
+  const { at, from, to } = TITLE_PLACES[where];
+  const [top, floor] = [picture.y, picture.y + picture.height];
+  // What is in the way, as bands across the frame: each face with its gap, and the captions' own room when they are on the picture under the title.
+  const taken: [number, number][] = (clip.parts[part]?.faces ?? []).map((face) => [face.y - FACE_GAP, face.y + face.height + FACE_GAP]);
+  const captions = zones.captions;
+  const below = !clip.recipe?.captions?.off && placeOf(clip.recipe?.captions?.place) === 'below';
+  if (below && captions.y < floor && captions.y + captions.height > top) taken.push([captions.y, captions.y + captions.height]);
+  taken.sort((a, b) => a[0] - b[0]);
+  /** The free stretches between `lo` and `hi`. */
+  const free = (lo: number, hi: number): [number, number][] => {
+    const found: [number, number][] = [];
+    let start = lo;
+    for (const [a, b] of taken) {
+      if (a > start) found.push([start, Math.min(a, hi)]);
+      start = Math.max(start, b);
+      if (start >= hi) break;
+    }
+    if (start < hi) found.push([start, hi]);
+    return found.filter(([a, b]) => b - a > 0);
+  };
+  const wanted = top + at * picture.height;
+  const base = { x: captions.x, width: captions.width };
+  const bands: [number, number][] = [[top + from * picture.height, top + to * picture.height], [top, floor]];
+  for (const [lo, hi] of bands) {
+    const open = free(lo, hi);
+    const height = Math.min(TITLE_OVER, hi - lo);
+    const rooms = open.filter(([a, b]) => b - a >= height);
+    if (rooms.length > 0) {
+      // The room that lets the title sit nearest to where it was wanted.
+      const spot = (room: [number, number]) => Math.min(Math.max(wanted - height / 2, room[0]), room[1] - height);
+      const best = rooms.reduce((nearest, room) => (Math.abs(spot(room) + height / 2 - wanted) < Math.abs(spot(nearest) + height / 2 - wanted) ? room : nearest));
+      return { ...base, y: spot(best), height };
+    }
+    // No room for a whole title: the tallest that is left, when a smaller title can be read in it.
+    const tallest = open.reduce<[number, number] | null>((most, room) => (!most || room[1] - room[0] > most[1] - most[0] ? room : most), null);
+    if (tallest && tallest[1] - tallest[0] >= TITLE_LEAST) return { ...base, y: tallest[0], height: tallest[1] - tallest[0] };
+  }
+  return zones.title;
+}
+
+function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: number, snap: Snap, stickers: Stickers | undefined): Item[] {
   const setting = clip.recipe?.title;
   if (setting?.mode === 'off') return [];
   // A title bar is on screen from the first frame to the last, not for the first seconds; its text is the clip's hook unless it has its own.
   const bar = setting?.mode === 'bar' ? setting : null;
+  // A bar with a look of its own is drawn in it, whatever the caption style's title is.
+  const look = bar?.look ? titleLook(bar.look) : null;
+  const style = look?.style ?? own;
   const second = setting?.mode === 'sub' ? setting.text.split(/\s+/).filter(Boolean) : [];
-  const lines = (bar?.text ? [bar.text] : clip.hook.lines).map((line) => line.split(/\s+/).filter(Boolean));
-  const words = lines.flat();
+  // A look that shows the short title is one short line: the clip's short title when it has one, else its full title on the lines the look allows.
+  const short = look?.short && !bar?.text ? clip.hook.short?.trim() : undefined;
+  const written = (bar?.text ? [bar.text] : short ? [short] : clip.hook.lines).map((line) => line.split(/\s+/).filter(Boolean));
+  const words = written.flat();
+  // A look of two lines cuts a title that is one line (or more than two) where its halves are nearest in length.
+  const lines = look?.split && words.length > 1 && written.length !== 2 ? halves(words) : written;
   if (words.length === 0) return [];
-  const marked = bar?.text ? bar.highlight : bar?.highlight ?? clip.hook.highlight;
+  // The words in colour are counted over the full title, so a short title has its longest word in colour instead.
+  const marked = bar?.text ? bar.highlight : short ? undefined : bar?.highlight ?? clip.hook.highlight;
   const highlighted = new Set(marked?.length ? marked : bar ? [longest(words)] : []);
   const emoji = bar?.emoji;
   const art = emoji ? stickers?.get(emoji) : undefined;
@@ -298,27 +514,37 @@ function titleItems(clip: ClipFile, style: TitleStyle, parts: Bounds, duration: 
     const from = Math.max(start, bounds.start);
     const to = Math.min(end, bounds.end);
     if (to - from <= EPS) continue;
-    const zone = zonesOf(clip, part).title;
+    const zone = titleZone(clip, part);
+    // The style may have another size for the title in this part's layout.
+    const size = style.sizeIn?.[clip.parts[part]?.layout ?? ''] ?? style.size;
     let counter = 0;
     const paragraphs = lines.map((line) =>
       line.map((word): block.Run => {
         const lit = highlighted.has(counter++);
         return {
-          text: style.case === 'upper' ? word.toUpperCase() : word,
+          text: cased(word, style.case),
           font: style.font,
-          size: style.size,
+          size,
           colour: (lit && style.highlight) || style.colour,
           glows: style.glow !== null && (style.glow.words === 'all' || lit),
         };
       }),
     );
+    // The last line of a look that has its own colour for it, with the mark written after it.
+    if (look?.last) {
+      const end = paragraphs[paragraphs.length - 1]!;
+      if (look.last.mark) end.push({ text: look.last.mark, font: style.font, size, colour: look.last.colour, glows: false });
+      for (const run of end) Object.assign(run, { colour: look.last.colour, glows: style.glow !== null });
+    }
     // The second line is smaller, in its own colour when the style has one for it.
     const line = style.sub ?? SUB_LINE;
     if (second.length) {
-      paragraphs.push(second.map((word): block.Run => ({ text: style.case === 'upper' ? word.toUpperCase() : word, font: style.font, size: Math.round(style.size * line.size), colour: line.colour ?? style.colour, glows: false })));
+      paragraphs.push(second.map((word): block.Run => ({ text: cased(word, style.case), font: style.font, size: Math.round(size * line.size), colour: line.colour ?? style.colour, glows: false })));
     }
-    if (art !== undefined) paragraphs[paragraphs.length - 1]!.push({ text: '', font: style.font, size: style.size, colour: style.colour, glows: false, image: art });
-    const text = placed(zone, style.anchor, true, paragraphs, lookOf(style));
+    if (art !== undefined) paragraphs[paragraphs.length - 1]!.push({ text: '', font: style.font, size, colour: style.colour, glows: false, image: art });
+    // A title that was moved over the picture is in the middle of its room; one in the room the layout planned sits in it as its style says.
+    const moved = zone !== zonesOf(clip, part).title && setting?.place !== undefined;
+    const text = placed(zone, moved ? 0.5 : style.anchor, true, paragraphs, lookOf(style), look?.lines);
     const pop = bar ? null : style.pop;
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
@@ -348,12 +574,20 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
     const canvas = canvasOf(clip);
     const size = (typeof effect.params?.size === 'number' ? effect.params.size : 0.24) * canvas.width;
     const at = Array.isArray(effect.params?.at) ? (effect.params.at as number[]) : null;
-    // By default it sits just over the captions.
-    const cx = at ? at[0]! * canvas.width : canvas.width / 2;
-    const cy = at ? at[1]! * canvas.height : Math.max(size * 0.6, zone.y - size * 0.62);
+    // By default it sits just over the captions. One that goes on the chest sits under the biggest face of its part of the clip, inside the picture, and lower
+    // still when it would touch a face there.
+    const faces = effect.params?.on === 'chest' && !at ? (clip.parts[part]?.faces ?? []) : [];
+    const face = faces.length ? faces.reduce((best, one) => (one.width * one.height > best.width * best.height ? one : best)) : null;
+    const picture = pictureOf(clip, part);
+    const floor = picture ? picture.y + picture.height : canvas.height;
+    const cx = at ? at[0]! * canvas.width : face ? face.x + face.width / 2 : canvas.width / 2;
+    let cy = at ? at[1]! * canvas.height : face ? Math.min(face.y + face.height + FACE_GAP + size * 0.55, floor - size * 0.5) : Math.max(size * 0.6, zone.y - size * 0.62);
+    const boxAt = (y: number): Rect => ({ x: cx - size / 2, y: y - size / 2, width: size, height: size });
+    if (face && touchesFace(boxAt(cy), faces, 0)) cy = Math.min(facesSpan(faces).bottom + FACE_GAP + size / 2, floor - size * 0.5);
+    const glow = typeof effect.params?.glow === 'string' ? effect.params.glow : null;
     return [
       {
-        shown: { kind: 'sticker' as const, start, end, text: name, words: [], zone, part },
+        shown: { kind: 'sticker' as const, start, end, text: name, words: [], zone, part, ...(face ? { box: boxAt(cy) } : {}) },
         state(t: number) {
           const look = stickerLook(t - start, end - start);
           return { key: `s${index}|${look.scale.toFixed(3)}|${look.turn.toFixed(3)}|${look.opacity.toFixed(2)}`, view: { scale: look.scale, steps: [], turn: look.turn, opacity: look.opacity } };
@@ -365,9 +599,16 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
           ctx.rotate(view.turn ?? 0);
           ctx.scale(view.scale, view.scale);
           ctx.globalAlpha = view.opacity ?? 1;
-          ctx.shadowColor = 'rgba(0,0,0,0.35)';
-          ctx.shadowBlur = size * 0.07;
-          ctx.shadowOffsetY = size * 0.035;
+          if (glow) {
+            // A soft glow of its own colour, laid down twice so that it shows on a bright picture too.
+            ctx.shadowColor = glow;
+            ctx.shadowBlur = size * 0.3;
+            ctx.drawImage(art, -size / 2, -size / 2, size, size);
+          } else {
+            ctx.shadowColor = 'rgba(0,0,0,0.35)';
+            ctx.shadowBlur = size * 0.07;
+            ctx.shadowOffsetY = size * 0.035;
+          }
           ctx.drawImage(art, -size / 2, -size / 2, size, size);
           ctx.restore();
         },
@@ -475,12 +716,31 @@ function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, w
       },
     });
   }
-  if (clip.recipe?.ending?.logo) {
-    if (logo === undefined) throw new Problem('bad_input', `The logo of the clip ${clip.id} has not been loaded.`, { fix: 'Pick the logo again.', subject: clip.id });
+  const mark = clip.recipe?.ending?.logo;
+  if (mark && (mark.image || mark.text)) {
+    if (mark.image && logo === undefined) throw new Problem('bad_input', `The logo of the clip ${clip.id} has not been loaded.`, { fix: 'Pick the logo again.', subject: clip.id });
+    const text = mark.image ? '' : (mark.text ?? '');
+    const size = mark.image ? logoSize(logo, frame) : markTextSize(text, frame);
+    // Just in the top right corner, where it always was, for a clip from before the watermark and the title had places (neither says one): its picture is
+    // what it was. Otherwise it keeps clear of everything that is on the frame at any moment of the clip (it does not move): the rooms of the title and the
+    // captions, the follow badge, and every face.
+    const place = mark.place ?? 'top_right';
+    const title = clip.recipe?.title;
+    const asItWas = mark.place === undefined && !(title && title.mode !== 'off' && title.place !== undefined);
+    let box: Rect;
+    if (asItWas) box = markSpot(size, frame, place, []);
+    else {
+      const gap = BADGE_GAP * frame.width;
+      const taken: Rect[] = drawn.filter((item) => item.shown.kind === 'title' || item.shown.kind === 'caption').map((item) => item.shown.zone);
+      const faces: Rect[] = clip.parts.flatMap((part) => (part.faces ?? []).map((face) => ({ x: face.x - gap, y: face.y - gap, width: face.width + 2 * gap, height: face.height + 2 * gap })));
+      const badged = items.find((item) => item.shown.kind === 'badge');
+      if (badged) taken.push({ x: 0.08 * frame.width, y: badged.shown.zone.y - gap - badgeHeight(frame), width: 0.84 * frame.width, height: badgeHeight(frame) });
+      box = markSpot(size, frame, place, taken, faces);
+    }
     items.push({
-      shown: { kind: 'logo', start: 0, end: duration, text: '', words: [], zone: { x: 0, y: 0, width: frame.width, height: 0 }, part: 0 },
+      shown: { kind: 'logo', start: 0, end: duration, text, words: text ? [text] : [], zone: { x: 0, y: 0, width: frame.width, height: 0 }, part: 0, box },
       state: () => ({ key: 'logo', view: { scale: 1, steps: [] } }),
-      paint: (ctx) => drawLogo(ctx, logo, frame),
+      paint: (ctx) => (mark.image ? drawLogo(ctx, logo, frame, box) : drawMarkText(ctx, style.title.font, text, box, place)),
     });
   }
   return items;
@@ -492,12 +752,12 @@ function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, w
  */
 function captionOf(own: CaptionStyle, wanted: RecipeCaptions | undefined): { caption: CaptionStyle; moves: Moves } {
   const plan: Plan | null = wanted?.anim === undefined ? null : animation(wanted.anim);
-  const caption: CaptionStyle = { ...own, mode: plan?.mode ?? wanted?.mode ?? own.mode, words: plan?.words ?? wanted?.words ?? own.words };
-  if (!plan) return { caption, moves: { lit: false, wordPop: null } };
+  const caption: CaptionStyle = { ...own, mode: plan?.mode ?? wanted?.mode ?? own.mode, words: Math.min(plan?.words ?? wanted?.words ?? own.words, own.most ?? Infinity) };
+  if (!plan) return { caption, moves: STILL };
   const steps = own.pop ?? POP;
   return {
-    caption: { ...caption, chars: Math.max(own.chars, plan.chars ?? 0), wrap: plan.wrap ?? own.wrap, reveal: plan.reveal, pop: plan.pop === 'group' ? steps : null },
-    moves: { lit: plan.lit, wordPop: plan.pop === 'word' ? steps : null },
+    caption: { ...caption, chars: Math.max(own.chars, plan.chars ?? 0), wrap: (plan.wrap ?? own.wrap) && !own.fill && !own.perLine, reveal: plan.reveal, pop: plan.pop === 'group' ? steps : null },
+    moves: { lit: plan.lit, wordPop: plan.pop === 'word' ? steps : null, fade: plan.fade ?? 0 },
   };
 }
 
@@ -564,17 +824,49 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
   const own = captionOf(style.caption, clip.recipe?.captions);
   const [caption, moves] = [flat ? onPage(own.caption, flat, template?.kind === 'news') : own.caption, own.moves];
   const where = flat ? 'below' : placeOf(clip.recipe?.captions?.place);
-  const groups = clip.recipe?.captions?.off ? [] : groupWords(captionWords(clip), caption, { parts, spans: time.spans }, snap).filter((group) => group.end - group.start > EPS);
-
-  const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour) }));
+  // A card's captions are on its page, where a big moment has no line of its own.
+  const marks: Mark[] = effectsOf(clip, 'emphasis').map((effect) => ({ from: time.outTime(effect.start), to: time.outTime(effect.end), peak: peakOf(effect), colour: colourOf(effect, style.caption.keyword?.colour), line: effect.params?.line === true && !flat }));
+  // The words of a big moment that is written as a line are grouped apart from the captions round them, and drawn as that line.
+  const lines = marks.filter((mark) => mark.line);
+  const lineOf = (word: { start: number; end: number }) => lines.findIndex((mark) => (word.start + word.end) / 2 >= mark.from - EPS && (word.start + word.end) / 2 <= mark.to + EPS);
+  const stretches: { line: number; words: ReturnType<typeof captionWords> }[] = [];
+  for (const word of clip.recipe?.captions?.off ? [] : captionWords(clip)) {
+    const line = lineOf(word);
+    const last = stretches[stretches.length - 1];
+    if (last && last.line === line) last.words.push(word);
+    else stretches.push({ line, words: [word] });
+  }
+  const grouped = stretches.map((stretch) => {
+    const drawnAs = stretch.line < 0 ? caption : lineStyle(caption, lines[stretch.line]!.colour);
+    return { line: stretch.line >= 0, style: drawnAs, groups: groupWords(stretch.words, drawnAs, { parts, spans: time.spans }, snap) };
+  });
+  // The last group of a stretch leaves when the next stretch comes.
+  for (const [index, stretch] of grouped.entries()) {
+    const [last, next] = [stretch.groups[stretch.groups.length - 1], grouped[index + 1]?.groups[0]];
+    // (A group that would come on the frame the next stretch comes on is not shown at all.)
+    if (last && next) last.end = Math.min(last.end, Math.max(last.start, next.start));
+  }
+  const plain = marks.filter((mark) => !mark.line);
+  const captions = grouped.flatMap((stretch) => {
+    const groups = stretch.groups.filter((group) => group.end - group.start > EPS);
+    return stretch.line ? captionItems(clip, stretch.style, groups, snap, [], LINE_PLACE, STILL, flat) : captionItems(clip, stretch.style, groups, snap, plain, where, moves, flat);
+  });
   const frame = options.frame ?? canvasOf(clip);
   const card = templateItems(clip, parts, time.duration, fps);
+  const stickers = stickerItems(clip, time, snap, options.stickers, where);
+  // A sticker that was put clear of the faces is never over a caption either: a caption whose room it is in leaves when it comes, and one that would come while it is up waits out.
+  const boxes = stickers.filter((item) => item.shown.box);
+  const under = (shown: Shown) => boxes.find((item) => item.shown.start < shown.end - EPS && shown.start < item.shown.end - EPS && overlap(item.shown.box!, shown.zone));
+  for (const item of captions) {
+    const sticker = under(item.shown);
+    if (sticker) item.shown.end = Math.min(item.shown.end, Math.max(item.shown.start, sticker.shown.start));
+  }
   const made = [
     ...card.items,
-    ...stickerItems(clip, time, snap, options.stickers, where),
+    ...stickers,
     ...popItems(clip, time, snap, style.caption),
     ...leakItems(clip, time, parts, snap),
-    ...captionItems(clip, caption, groups, snap, marks, where, moves, flat),
+    ...captions.filter((item) => item.shown.end - item.shown.start > EPS),
     ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),
   ];
   const items = [...made, ...moveItems(clip, style, time.duration, snap, where, frame, options.logo, made, flat !== null)];

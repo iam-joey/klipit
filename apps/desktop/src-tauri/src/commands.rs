@@ -307,14 +307,15 @@ pub fn style_blocked(choice: StyleChoice, kind: String) -> Vec<studio::Blocked> 
     choice.blocked(&kind)
 }
 
-/// A clip of a video as the Style Studio screen draws it: the clip file, where its picture is, and how each layout of the list would place it.
+/// A clip of a video as the Style Studio screen draws it: the clip file, where its picture is, and how the frames of the list would place it: the plans the
+/// window needs first, or, with `keys`, the plans it asks for (a frame picked later).
 /// Writes nothing; made from the clip's saved scan, so it takes a moment and no picture is cut.
 #[tauri::command]
-pub async fn studio_look(key: String, clip: String) -> Reply<studio::Look> {
+pub async fn studio_look(key: String, clip: String, keys: Option<Vec<String>>) -> Reply<studio::Look> {
     blocking(move || {
         // The look is for the kind of video the library says this one is.
         let kind = clipkit_engine::library::Library::open().ok().and_then(|library| library.video(&key).ok().flatten()).and_then(|video| video.content_type).unwrap_or_else(|| "podcast".into());
-        studio::look_for_video(&key, &clip, &kind).map_err(problem)
+        studio::look_for_video(&key, &clip, &kind, keys.as_deref()).map_err(problem)
     })
     .await
 }
@@ -331,6 +332,13 @@ pub async fn studio_picture(key: String, clip: String) -> Reply<studio::PictureF
 #[tauri::command]
 pub async fn studio_preview_copy(key: String, clip: String) -> Reply<studio::Picture> {
     blocking(move || studio::preview_copy_for_video(&key, &clip).map_err(problem)).await
+}
+
+/// One frame of a clip's picture as a small picture file, the one shown `at` seconds of the whole video, made now when it is not there (a fraction of a
+/// second): what the small stills of the Style Studio are drawn from. The file is in the video's work folder, which the window may open.
+#[tauri::command]
+pub async fn studio_frame(key: String, clip: String, at: f64) -> Reply<PathBuf> {
+    blocking(move || studio::frame_for_video(&key, &clip, at).map_err(problem)).await
 }
 
 /// Lets the window show a picture the person chose (a logo or a background for the Style Studio preview): only a picture file, only that file.
@@ -473,6 +481,13 @@ pub fn export_clips(
             size,
         })
         .map_err(problem)
+}
+
+/// Where an export of this video's clips would go, and why it cannot when the folder cannot be saved in.
+#[tauri::command]
+pub async fn export_place(key: String) -> Reply<results::ExportPlace> {
+    // Trying the folder touches the disk, which can be a slow outside one.
+    blocking(move || results::export_place(&key).map_err(problem)).await
 }
 
 #[tauri::command]

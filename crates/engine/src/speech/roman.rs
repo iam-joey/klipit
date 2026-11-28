@@ -12,8 +12,6 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -23,6 +21,7 @@ use serde_json::{json, Value};
 use super::hindi::{has_devanagari, is_devanagari};
 use super::{sentences, Transcript};
 use crate::model::{self, AskOptions, ModelProvider};
+use crate::parallel;
 use crate::paths;
 use crate::picks::usage::Meter;
 use crate::problem::Problem;
@@ -368,28 +367,21 @@ pub fn romanise_with(folder: &Path, provider: Option<&dyn ModelProvider>, transc
             size += count;
         }
     }
-    let wrote = Mutex::new(Vec::<(usize, Vec<String>)>::new());
+    let mut wrote = Vec::<(usize, Vec<String>)>::new();
     if let Some(provider) = provider.filter(|_| !batches.is_empty()) {
         let meter = Meter::default();
-        let next = AtomicUsize::new(0);
-        std::thread::scope(|scope| {
-            for _ in 0..AT_ONCE.min(batches.len()) {
-                scope.spawn(|| {
-                    while let Some(batch) = batches.get(next.fetch_add(1, Ordering::SeqCst)) {
-                        match ask(&meter.step(provider, "romanising"), batch) {
-                            Ok(answers) => wrote.lock().unwrap().extend(answers),
-                            Err(error) => tracing::warn!("some of the speech was not written in Roman letters by the model: {error:#}"),
-                        }
-                    }
-                });
+        for answered in parallel::map_parallel(&batches, AT_ONCE, |batch| ask(&meter.step(provider, "romanising"), batch)) {
+            match answered {
+                Ok(answers) => wrote.extend(answers),
+                Err(error) => tracing::warn!("some of the speech was not written in Roman letters by the model: {error:#}"),
             }
-        });
+        }
         if let Err(error) = meter.save(folder) {
             tracing::warn!("the model's use for romanising was not saved: {error:#}");
         }
     }
     // What the model wrote counts only for a sentence it was asked about, and is kept only when it has the right number of words.
-    for (id, words) in wrote.into_inner().unwrap() {
+    for (id, words) in wrote {
         if let Some(&(_, first, count)) = todo.iter().find(|(sentence, _, _)| *sentence == id) {
             if words.len() == count {
                 cache.sentences.insert(key(first, count), words);

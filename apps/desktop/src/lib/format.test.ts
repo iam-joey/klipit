@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSample, approxSize, formatBytes, minutesLeft, minutesLeftText, ordinal, percent, tookText } from "./format";
+import { addSample, approxSize, formatBytes, minutesLeft, minutesLeftText, ordinal, percent, shortPath, tookText } from "./format";
 
 describe("sizes", () => {
   it("writes bytes the way people read them", () => {
@@ -66,5 +66,17 @@ describe("how long finding the clips took", () => {
 describe("ordinal", () => {
   it("writes a place in line the way people say it", () => {
     expect([1, 2, 3, 4, 10, 11, 12, 13, 21, 22, 23, 101, 111].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "10th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st", "111th"]);
+  });
+});
+
+describe("shortPath", () => {
+  it("leaves a short path as it is and leaves out the middle of a long one, keeping where it is and its own name", () => {
+    expect(shortPath("/Users/you/Movies/Clipkit/Sleep")).toBe("/Users/you/Movies/Clipkit/Sleep");
+    const long = "/Users/you/Movies/Clipkit/How to Get a Deeper Voice, Improve Voice Quality & Speak Confidently";
+    const short = shortPath(long);
+    expect(short).toHaveLength(56);
+    expect(short.startsWith("/Users/you/Movies/")).toBe(true);
+    expect(short).toContain("…");
+    expect(short.endsWith("Speak Confidently")).toBe(true);
   });
 });

@@ -106,6 +106,24 @@ pub fn hold_end(mut pieces: Vec<Window>, frames: i64) -> Vec<Window> {
     pieces
 }
 
+/// `pieces` with the edges that are within `reach` frames of one of `cuts` (the first frame after a cut of the clip) moved to `reach` frames after that cut: a
+/// move at a cut blends the frames on both sides of it, so the piece before the cut holds it whole, and the piece after starts when the move is over. The
+/// pieces stay as many and about as long as they were; one that the move would leave with fewer than `reach` frames goes to the piece before it.
+pub fn hold_cuts(mut pieces: Vec<Window>, cuts: &[i64], reach: i64) -> Vec<Window> {
+    if reach <= 0 || cuts.is_empty() {
+        return pieces;
+    }
+    for n in 1..pieces.len() {
+        let edge = pieces[n].from;
+        let Some(cut) = cuts.iter().find(|cut| (**cut - edge).abs() < reach) else { continue };
+        let moved = cut + reach;
+        let to = if pieces[n].to - moved < reach { pieces[n].to } else { moved };
+        (pieces[n - 1].to, pieces[n].from) = (to, to);
+    }
+    pieces.retain(|piece| piece.to > piece.from);
+    pieces
+}
+
 /// The frames of the picture file that pieces start on, within what the clip's kept parts use, in order.
 fn lines(spans: &[FrameSpan], lengths: Lengths, keyframes: &[i64]) -> Vec<i64> {
     let (Some(low), Some(high)) = (
@@ -215,6 +233,25 @@ mod tests {
 
     fn lengths(pieces: &[Window]) -> Vec<i64> {
         pieces.iter().map(|piece| piece.to - piece.from).collect()
+    }
+
+    #[test]
+    fn pieces_that_meet_at_a_cut_with_a_move_over_it_meet_after_the_move_instead_and_the_others_stay() {
+        let pieces = vec![Window { from: 0, to: 90 }, Window { from: 90, to: 180 }, Window { from: 180, to: 270 }, Window { from: 270, to: 360 }];
+        // A cut at 90 (where two pieces meet) and one at 268 (two frames before where two meet); the dissolve needs four frames either side. The pieces are
+        // as many as they were, and each cut is four frames or more from both ends of the piece that holds it.
+        let held = hold_cuts(pieces.clone(), &[90, 268], 4);
+        assert_eq!(held, [Window { from: 0, to: 94 }, Window { from: 94, to: 180 }, Window { from: 180, to: 272 }, Window { from: 272, to: 360 }]);
+        for cut in [90, 268] {
+            let piece = held.iter().find(|piece| piece.from <= cut && cut < piece.to).unwrap();
+            assert!(cut - piece.from >= 4 && piece.to - cut >= 4, "{cut} in {piece:?}");
+        }
+        // A cut in the middle of a piece, or four frames from its edge, is held already; and with no move nothing changes.
+        assert_eq!(hold_cuts(pieces.clone(), &[45, 176, 274], 4), pieces);
+        assert_eq!(hold_cuts(pieces.clone(), &[90], 0), pieces);
+        assert_eq!(hold_cuts(pieces.clone(), &[], 4), pieces);
+        // A piece the move would leave almost nothing of goes to the one before it.
+        assert_eq!(hold_cuts(vec![Window { from: 0, to: 90 }, Window { from: 90, to: 96 }, Window { from: 96, to: 200 }], &[90], 4), [Window { from: 0, to: 96 }, Window { from: 96, to: 200 }]);
     }
 
     #[test]

@@ -1,10 +1,11 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { StudioLook } from "../../bridge/types";
 import { clipSeconds, toClip, toSource, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
-import { FRAME, LOOKS, fadeUp, vignetteOf, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, type FramePlan } from "../../lib/studioFrame";
+import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove } from "../../lib/studioFrame";
 import { Button } from "../../ui";
 import type { Scene } from "@captions/scene.ts";
 import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
+import { drawCutMove, drawPicture, onPictureLoaded, scaled, VIGNETTES } from "./draw";
 
 export interface PreviewHandle {
   /** Plays from this many seconds into the clip (what clicking a move does). */
@@ -17,9 +18,6 @@ export interface PreviewHandle {
 
 /** A row of the matrix that turns a pixel into twice its luma (Rec. 709) in each colour. */
 const LIGHTNESS = "0.4252 1.4304 0.1444";
-
-/** The darkened corners of each look that has them, as the gradient that is laid over the picture: made once, not on every frame. */
-const VIGNETTES: Record<string, string> = Object.fromEntries(Object.entries(LOOKS).flatMap(([name, look]) => (look.vignette ? [[name, vignetteOf(look.vignette)]] : [])));
 
 /** The SVG that makes each colour look (hidden; the picture refers to it). */
 const LookFilters = memo(function LookFilters() {
@@ -81,7 +79,11 @@ interface Latest {
   scene: Scene | null;
   seconds: number;
   cardSeconds: number;
-  card: { fade_in?: number } | undefined;
+  card: { fade_in?: number; fade_out?: number } | undefined;
+  /** The move the style draws on the picture at the clip's cuts (a dissolve, a slide, a dip), and where the cuts are (seconds into the clip). */
+  cutMove: CutMove | null;
+  cuts: number[];
+  fps: number;
   sourceStart: number;
   hasVideo: boolean;
   frameHeight: number;
@@ -145,15 +147,20 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       current = false;
     };
   }, [logoUrl]);
+  /** The same picture for the drawing loop, which also puts it on a card the clip ends on. */
+  const logoArt = useRef(logo);
+  logoArt.current = logo;
   // Made once the fonts and sticker pictures are loaded: a scene lays its text out the first time it draws it, and keeps that.
   const { scene, problem } = useMemo(() => (fontsReady ? sceneOf(clip as never, logo) : { scene: null, problem: null }), [clip, logo, fontsReady]);
   const blurPieces = useMemo(() => blurSource(clip.video, frameHeight), [clip.video, frameHeight]);
   const badges = useMemo(() => scene?.shown.filter((one) => one.kind === "badge").map((one) => one.start) ?? [], [scene]);
+  const cutMove = cutMoveOf(clip);
+  const cuts = useMemo(() => (cutMove ? cutTimes(clip) : []), [cutMove, clip]);
 
   // Where the player is, kept out of React state: it changes every frame. `dirty`: the picture must be drawn again whether or not the video has a new frame;
   // `frames` and `painted`: the video frames put up so far, and the count the picture was last drawn at.
-  const live = useRef({ playing: true, t: 0, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1 });
-  const given: Latest = { clip, scene, seconds, cardSeconds, card, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news" };
+  const live = useRef({ playing: true, t: 0, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, heldFor: null as number | null });
+  const given: Latest = { clip, scene, seconds, cardSeconds, card, cutMove, cuts, fps: look.fps ?? 30, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news" };
   const latest = useRef(given);
   latest.current = given;
   live.current.playing = playing;
@@ -221,7 +228,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       element.style[property] = value;
     };
     const draw = (nowMs: number): boolean => {
-      const { clip: now, scene: current, seconds: length, cardSeconds: tail, card: ending, sourceStart: start, hasVideo, frameHeight: high, behind: back, blurPieces: blurred, badges: slides, ticker } = latest.current;
+      const { clip: now, scene: current, seconds: length, cardSeconds: tail, card: ending, cutMove: cutKind, cuts: cutList, fps, sourceStart: start, hasVideo, frameHeight: high, behind: back, blurPieces: blurred, badges: slides, ticker } = latest.current;
       const element = video.current;
       const kept = now.kept;
 
@@ -272,8 +279,8 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         ctx.fillStyle = "#000";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         oc.setTransform(scale, 0, 0, scale, 0, 0);
-        if (current) drawEndCard(oc as never, now as never, current.style);
-        put("over", over, "opacity", String(Math.min(1, (nowMs - player.cardFrom) / 1000 / Math.max(0.05, ending?.fade_in ?? 0.333))));
+        if (current) drawEndCard(oc as never, now as never, current.style, logoArt.current);
+        put("over", over, "opacity", String(cardShows(ending, (nowMs - player.cardFrom) / 1000, tail)));
         put("filter", canvas, "filter", "");
         put("transform", canvas, "transform", "");
         put("flash", flash.current, "opacity", "0");
@@ -283,7 +290,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         player.dirty = true;
         return true;
       }
-      put("over", over, "opacity", "1");
+      // A move at a cut: the dip is black over the captions too.
+      const cutting = cutKind ? cutMoveAt(cutKind, cutList, t, fps) : null;
+      put("over", over, "opacity", cutting?.black ? "0" : "1");
 
       const plan = framePlan(now, source);
       const motion = motionAt(now, source, plan.focus);
@@ -294,13 +303,14 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       if (player.dirty || player.frames !== player.painted || opens || moving || (!hasVideo && player.playing)) {
         player.dirty = false;
         player.painted = player.frames;
-        drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? element : null, plan, now, blurred, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
+        drawPicture(ctx, scale, high, back, element && hasVideo && element.readyState >= 2 ? { image: element, width: element.videoWidth } : null, plan, now, blurred, opening ? openingBoxes(opening, plan.area ?? { x: 0, y: 0, width: FRAME.width, height: high }, t, high) : []);
+        if (cutKind) drawCutMove(ctx, canvas, cutting, player, cutList.find((cut) => cut > t), t, scaled(slideArea(now, high), scale));
         const name = lookOf(now);
         put("filter", canvas, "filter", name ? `url(#studio-look-${name})` : "");
         put("vignette", vignette.current, "backgroundImage", (name && VIGNETTES[name]) || "none");
         put("transform", canvas, "transform", moves(motion) ? motionTransform(motion) : "");
         put("flash", flash.current, "opacity", String(motion.flash));
-        put("frame", frame.current, "opacity", String(fadeUp(opening, t)));
+        put("frame", frame.current, "opacity", String(fadeUp(opening, t) * (1 - fadeOutAt(now, t, length))));
       }
 
       const bar = current?.ticker;
@@ -360,13 +370,13 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         if (!frameRequest && draw(performance.now())) schedule();
       },
     };
-    onPictureLoaded = () => driver.current.request();
+    const forget = onPictureLoaded(() => driver.current.request());
     driver.current.request();
     return () => {
       cancelAnimationFrame(frameRequest);
       window.clearTimeout(fallback);
       driver.current = IDLE;
-      onPictureLoaded = () => {};
+      forget();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -434,101 +444,3 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     </div>
   );
 });
-
-/** The picture of a moment on the frame: black, the blurred copy when the layout has one, each piece in its place, then the black of an opening. */
-function drawPicture(ctx: CanvasRenderingContext2D, scale: number, high: number, behind: Behind | null, source: HTMLVideoElement | null, plan: FramePlan, clip: PreviewClip, blurred: ReturnType<typeof blurSource>, boxes: { x: number; y: number; width: number; height: number }[]) {
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  paintBehind(ctx, high, behind);
-  // The clip file's pixels are the video's as the planner saw it; the file played may be a smaller copy of it.
-  const by = source ? source.videoWidth / clip.video.width : 1;
-  if (source && plan.blurredTo !== null) {
-    const small = shrunk(blurred.smallWidth, blurred.smallHeight);
-    small.getContext("2d")!.drawImage(source, blurred.crop.x * by, blurred.crop.y * by, blurred.crop.width * by, blurred.crop.height * by, 0, 0, blurred.smallWidth, blurred.smallHeight);
-    // The export blurs the small copy (a box of radius 3) before it is made large again: one more step down and up does the same here.
-    const tiny = shrunk(Math.max(2, Math.round(blurred.smallWidth / 3)), Math.max(2, Math.round(blurred.smallHeight / 3)), 1);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    tiny.getContext("2d")!.drawImage(small, 0, 0, tiny.width, tiny.height);
-    ctx.drawImage(tiny, 0, 0, FRAME.width, high);
-    ctx.fillStyle = "#000";
-    ctx.fillRect(0, plan.blurredTo, FRAME.width, high - plan.blurredTo);
-  }
-  for (const piece of plan.pieces) {
-    ctx.save();
-    // A ring is a white disc a little bigger than the piece, under it; corners are cut by a rounded rectangle (a window is a circle), as the export does.
-    if (piece.ring > 0) {
-      ctx.fillStyle = "#fff";
-      ctx.beginPath();
-      ctx.roundRect(piece.to.x - piece.ring, piece.to.y - piece.ring, piece.to.width + 2 * piece.ring, piece.to.height + 2 * piece.ring, piece.radius + piece.ring);
-      ctx.fill();
-    }
-    if (piece.radius > 0) {
-      ctx.beginPath();
-      ctx.roundRect(piece.to.x, piece.to.y, piece.to.width, piece.to.height, piece.radius);
-      ctx.clip();
-    }
-    if (source) ctx.drawImage(source, piece.from.x * by, piece.from.y * by, piece.from.width * by, piece.from.height * by, piece.to.x, piece.to.y, piece.to.width, piece.to.height);
-    else {
-      ctx.fillStyle = "#1c2230";
-      ctx.fillRect(piece.to.x, piece.to.y, piece.to.width, piece.to.height);
-    }
-    ctx.restore();
-  }
-  // What covers the picture while it opens: the background (a colour, a gradient or the person's own picture) where there is one, else black.
-  if (behind) {
-    ctx.save();
-    ctx.beginPath();
-    for (const box of boxes) ctx.rect(box.x, box.y, box.width, box.height);
-    ctx.clip();
-    paintBehind(ctx, high, behind);
-    ctx.restore();
-  } else {
-    ctx.fillStyle = "#000";
-    for (const box of boxes) ctx.fillRect(box.x, box.y, box.width, box.height);
-  }
-}
-
-/** The colour, gradient or picture of the person's own behind the picture; black when there is none. */
-function paintBehind(ctx: CanvasRenderingContext2D, high: number, behind: Behind | null) {
-  ctx.fillStyle = "#000";
-  ctx.fillRect(0, 0, FRAME.width, high);
-  if (!behind) return;
-  if (behind.kind === "colour") {
-    ctx.fillStyle = behind.colour;
-    ctx.fillRect(0, 0, FRAME.width, high);
-  } else if (behind.kind === "gradient") {
-    // From the top left to the bottom right of the frame, as the export draws it.
-    const fill = ctx.createLinearGradient(0, 0, FRAME.width, high);
-    fill.addColorStop(0, behind.from);
-    fill.addColorStop(1, behind.to);
-    ctx.fillStyle = fill;
-    ctx.fillRect(0, 0, FRAME.width, high);
-  } else {
-    let image = pictures.get(behind.file);
-    if (!image) {
-      image = new Image();
-      image.onload = () => onPictureLoaded();
-      image.src = behind.file;
-      pictures.set(behind.file, image);
-    }
-    if (image.complete && image.naturalWidth > 0) {
-      // Covers the frame: as large as needed, the middle of it.
-      const fit = Math.max(FRAME.width / image.naturalWidth, high / image.naturalHeight);
-      ctx.drawImage(image, (FRAME.width - image.naturalWidth * fit) / 2, (high - image.naturalHeight * fit) / 2, image.naturalWidth * fit, image.naturalHeight * fit);
-    }
-  }
-}
-const pictures = new Map<string, HTMLImageElement>();
-/** Called when a background picture has loaded, so that the preview draws it. */
-let onPictureLoaded: () => void = () => {};
-
-const scratch: HTMLCanvasElement[] = [];
-/** A small canvas to draw on, kept between frames (`slot` tells the two apart). */
-function shrunk(width: number, height: number, slot = 0): HTMLCanvasElement {
-  const canvas = (scratch[slot] ??= document.createElement("canvas"));
-  if (canvas.width !== width || canvas.height !== height) {
-    canvas.width = width;
-    canvas.height = height;
-  }
-  return canvas;
-}

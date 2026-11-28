@@ -14,10 +14,10 @@ export const LEAK_LEAD = 0.07;
 const MOST = 3;
 const APART = 4;
 /** How far the picture must move across the frame between two parts of the clip for it to count as a cut (a share of the picture's width), and how much its zoom must change. */
-const JUMP = 0.2;
+export const JUMP = 0.2;
 const ZOOM_STEP = 0.05;
 /** A cut this close to the start or the end of the clip is no cut. */
-const EDGE = 0.4;
+export const EDGE = 0.4;
 /** How bright it gets at the most (opacity of the orange). */
 const PEAK = 0.85;
 

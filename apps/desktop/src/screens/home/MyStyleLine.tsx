@@ -9,7 +9,7 @@ import { StopUsingIt, useMyStyle } from "../../lib/myStyle";
 export function MyStyleLine({ form, onProblem }: { form: FindForm; onProblem: (problem: Problem) => void }) {
   const { mine, stop } = useMyStyle(onProblem);
   if (!mine || form.contentType !== "podcast") return null;
-  const overridden = form.editStyle !== "mix" || form.layout !== "" || form.style !== "";
+  const overridden = form.editStyle !== null || form.layout !== "" || form.style !== "";
   return (
     <p className="small my-style-line">
       {overridden ? "Your own style from Style Studio is saved, but this video will not use it: you picked an edit style, layout or caption style below." : "New videos use your own style from Style Studio."}{" "}

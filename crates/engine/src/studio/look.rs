@@ -3,6 +3,10 @@
 //! only the part it cannot know, the rectangles. They come from the planner that makes the finished clip (`layouts::run::replan`, which
 //! reads the clip's saved scan, and makes it first when there is none or it is out of date: the same scan the clip's own planning keeps), so that
 //! there is no second layout rule in the window. The clip file is not written.
+//!
+//! A plan is made for each one-person frame of the list, with each choice for the shots with two, three and four people that the clip really has
+//! ([`frame_key`]); the groups it has no shots for are said to be not for it ([`Look::groups`], [`Look::blocked`]), so that the window offers a frame for two
+//! people only where two people are on screen.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,12 +16,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::catalog::catalog;
-use super::choice::resolve;
+use super::choice::Blocked;
 use super::copy;
-use crate::clips::{self, ClipFile, Framing, Pad, Part, Recipe, Shape, Zoom};
+use crate::clips::{self, ClipFile, Framing, Group, Pad, Part, Recipe, Several, Shape, Zoom};
 use crate::export::batch::reach;
 use crate::export::Size;
 use crate::intake::{self, Manifest};
+use crate::layouts::plan::Shots;
 use crate::layouts::run::{one_clip, Job, Replanner, CAMERA_LAYOUTS};
 use crate::layouts::scan::part_for;
 use crate::paths;
@@ -41,6 +46,15 @@ pub struct Planned {
     pub parts: Vec<Part>,
     pub zooms: Vec<Zoom>,
     pub layout_settings: BTreeMap<String, BTreeMap<String, Value>>,
+    /// The shots this plan could not show the way it was asked (the people too small to cut out) and shows whole, by the group of the list (`frame2`...):
+    /// how many, of how many such shots. Empty when every shot is as asked.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub uncut: BTreeMap<String, Shots>,
+}
+
+/// The group of the list that says how a shot with `people` in it is shown.
+fn group_of(people: usize) -> String {
+    format!("frame{}", people.clamp(2, 4))
 }
 
 /// Where the picture of a clip is and whether the window can play it, without the planning: what `look` says of its picture, a moment sooner, so that the window can
@@ -61,15 +75,28 @@ pub struct Look {
     /// Where the picture is (`picture` and `picture_missing` in the JSON).
     #[serde(flatten)]
     pub found: PictureFound,
+    /// The video's frames a second, to the nearest whole: the window draws a move at a cut in whole frames, as the export does.
+    pub fps: u32,
     /// Every layout the list can use for this kind of video, planned for this clip, by layout name.
     pub plans: BTreeMap<String, Planned>,
     /// The layouts that could not be planned for this clip, with the reason in words for the person.
     pub unplanned: BTreeMap<String, String>,
-    /// The same plans for each shape and padding of the frame the person can pick, by `"{size}|{pad}"` (`9:16`, `1:1` or `4:5`, and `none`, `padded` or
-    /// `rounded`), except the usual `9:16|none` that `plans` holds. They hold only what the window draws the frame from: each part's start, layout, faces,
+    /// The shots of the clip with two, three and four people on screen together, by the group of the list that says how they are shown (`frame2`, `frame3`,
+    /// `frame4`): a group that is not here has no such shot in this clip, and the window does not offer it.
+    pub groups: BTreeMap<String, Shots>,
+    /// For each of those groups, and for `frame` (a shot with one person), a moment of the video (seconds) in the middle of the clip's longest shot with that
+    /// many people: where the window takes the picture it shows that group's options with. A clip with no such shot has none, and the usual moment is used.
+    pub moments: BTreeMap<String, f64>,
+    /// The options that are not for this clip, with the reason in words for the person: every option of a group the clip has no shots for.
+    pub blocked: Vec<Blocked>,
+    /// The same plans for each shape and padding of the frame the person can pick, by `"{size}|{pad}"` (`9:16`, `1:1` or `4:5`, and `none`, `padded`,
+    /// `rounded` or `corners`), except the usual `9:16|none` that `plans` holds. They hold only what the window draws the frame from: each part's start, layout, faces,
     /// speaker and crops, the zooms, and each layout's placements, zones, corners and rings (`layout_settings`). All of them plan the captions under the picture;
     /// `"{size}|{pad}|whole"` has the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when the picture fills the frame.
     pub shaped: BTreeMap<String, BTreeMap<String, Planned>>,
+    /// How round the corners of a picture with rounded corners are, in pixels on the frame: the plan for rounded corners is the plan without them, with this on
+    /// each piece that has no roundness of its own (a card's window and a round window keep theirs). The window makes it.
+    pub corner_radius: u32,
     /// For a gaming clip: its title as the title box draws it, the words and the sticker of the emoji at the end (the hook the model wrote has the emoji as a character, which the box's
     /// font cannot draw). The clip's own recipe has them when it was made as a gaming clip; a style put on it in the studio makes them the same way.
     pub gaming_title: Option<GamingTitle>,
@@ -82,71 +109,134 @@ pub struct GamingTitle {
     pub emoji: Option<String>,
 }
 
-/// The key a frame that shows several people has in `plans` and `shaped`: the plan of the clip with that frame, which is made of `two_up`,
-/// `picture_in_picture` or `three_up` where the shot has the people and of the usual frame everywhere else.
-pub fn frame_key(frame: Framing) -> Option<String> {
-    frame.shows_several().then(|| format!("frame:{}", frame.name()))
-}
-
-/// What a plan key plans: the layout the clip is otherwise shown in, and the frame that is wanted of it.
-fn plan_of_key(key: &str) -> (&str, Option<Framing>) {
-    match key.strip_prefix("frame:").and_then(Framing::from_name).filter(|frame| frame.shows_several()) {
-        Some(frame) => (USUAL, Some(frame)),
-        None => (key, None),
+/// The key of the plan of a one-person frame (`frame`, an option of the list's first group) with a choice for each group the clip has shots for (`picks`: the
+/// number of people and the option, in order): `frame:solo`, `frame:solo+2stacked`, `frame:tall+2pip+3whole`. The window makes the same key from a choice.
+pub fn frame_key(frame: &str, picks: &[(usize, &str)]) -> String {
+    let mut key = format!("frame:{frame}");
+    for (people, option) in picks {
+        key.push_str(&format!("+{people}{option}"));
     }
+    key
 }
 
-/// The frame a clip that has no frame of its own is otherwise shown in.
-const USUAL: &str = "band_on_black";
-
-/// The layout whose picture fills the frame when the captions are off or over the picture (`Recipe::captions_on_picture`): the solo frame of a podcast, the game's
-/// own picture of a gaming video.
-pub(super) fn whole_frame_layout(kind: &str) -> &'static str {
-    if kind == "gaming" { "game_only" } else { "speaker_focus" }
-}
 
 /// Whether the layout is not made for `shape` (`Layout::shapes`): it is planned on the shapes it is made for and nowhere else.
 fn layout_for_no_other_shape(layout: &str, shape: Shape) -> bool {
     crate::layouts::slot::find(layout).is_some_and(|found| !found.shapes().contains(&shape))
 }
 
-/// The plans the list's ready options of a kind of video lead to: the layouts they name (with and without a blurred background, and the card
-/// layouts of the templates), and `frame:split`, `frame:pip` and `frame:trio` for the frames that show several people.
-pub(super) fn layouts_of(kind: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut add = |name: String| {
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    };
+/// A plan to make: its key, the layout the clip is otherwise shown in, the one-person frame, and the choice for each number of people.
+#[derive(Debug, Clone, PartialEq)]
+struct Wanted {
+    key: String,
+    layout: String,
+    frame: Option<Framing>,
+    several: Several,
+}
+
+/// What an option of a kind of video does: its mapping, or the part that says what it is for podcasts.
+fn mapping_for<'a>(kind: &str, mapping: &'a super::catalog::Mapping) -> &'a super::catalog::Mapping {
+    match (kind, &mapping.podcast) {
+        ("podcast", Some(own)) => own,
+        _ => mapping,
+    }
+}
+
+/// The ready options of a group for a kind of video, each with what it does.
+fn ready<'a>(kind: &'a str, group: &str) -> impl Iterator<Item = (&'static str, &'static super::catalog::Mapping)> + 'a {
+    catalog()
+        .group(group)
+        .into_iter()
+        .flat_map(|group| group.options.iter())
+        .filter(move |option| option.is_ready() && option.applies.iter().any(|applies| applies == kind))
+        .filter_map(move |option| Some((option.id.as_str(), mapping_for(kind, option.maps_to.as_ref()?))))
+}
+
+/// The card layouts of the templates of the list, which show every shot whole in their window.
+fn card_layouts(kind: &str) -> Vec<&'static str> {
+    let mut names = Vec::new();
     for group in catalog().groups() {
-        for option in group.options.iter().filter(|option| {
-            option.is_ready() && option.applies.iter().any(|applies| applies == kind)
-        }) {
-            let Some(mapping) = &option.maps_to else {
-                continue;
-            };
-            let mapping = resolve(mapping, kind);
-            for name in [&mapping.layout, &mapping.layout_with_blur].into_iter().flatten() {
-                add(name.clone());
-            }
-            if let Some(name) = mapping.template.as_ref().and_then(clips::Template::layout) {
-                add(name.to_string());
-            }
-            if let Some(key) = mapping.frame.and_then(frame_key) {
-                add(key);
+        for option in group.options.iter().filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind)) {
+            let card = option.maps_to.as_ref().and_then(|mapping| mapping_for(kind, mapping).template.as_ref()).and_then(clips::Template::layout);
+            if let Some(name) = card.filter(|name| !names.contains(name)) {
+                names.push(name);
             }
         }
     }
     names
 }
 
+/// What a plan key asks for (see [`frame_key`]): the one-person frame's layout and frame, and the choice for each number of people it names; a card's layout
+/// by its own name. `None` for a key that names nothing of the list.
+fn wanted_of(kind: &str, key: &str) -> Option<Wanted> {
+    if card_layouts(kind).contains(&key) {
+        let whole = Several { two: Some(Group::Whole), three: Some(Group::Whole), four: Some(Group::Whole) };
+        return Some(Wanted { key: key.to_string(), layout: key.to_string(), frame: None, several: whole });
+    }
+    let mut pieces = key.strip_prefix("frame:")?.split('+');
+    // A gaming frame that has a layout of its own for a blurred background is planned with it under the frame's name and `~blur`.
+    let named = pieces.next()?;
+    let (named, blurred) = named.strip_suffix(BLURRED).map_or((named, false), |id| (id, true));
+    let (_, frame) = ready(kind, "frame").find(|(id, _)| *id == named)?;
+    let layout = if blurred { frame.layout_with_blur.clone().filter(|_| kind != "podcast")? } else { frame.layout.clone()? };
+    let mut several = Several::default();
+    for piece in pieces {
+        let people: usize = piece.get(..1)?.parse().ok()?;
+        let (_, mapping) = ready(kind, &group_of(people)).find(|(id, _)| piece.get(1..) == Some(*id))?;
+        match people {
+            2 => several.two = mapping.two,
+            3 => several.three = mapping.three,
+            4 => several.four = mapping.four,
+            _ => return None,
+        }
+    }
+    Some(Wanted { key: key.to_string(), layout, frame: frame.frame, several })
+}
+
+/// What a gaming frame's name ends with in a plan key when the background is the blurred video and the frame has a layout for that.
+const BLURRED: &str = "~blur";
+
+/// The layout that is the game's own picture alone: it fills the frame when the captions are off or over the picture.
+const GAME_ALONE: &str = "game_only";
+
+/// The name of the one-person frame `frame` in a plan key, for a choice whose background is `bg` (see [`BLURRED`]). A podcast's blur is behind every frame
+/// and changes no plan.
+fn frame_name(kind: &str, frame: &str, bg: &str) -> String {
+    let own_blur = kind != "podcast" && bg == "blur" && ready(kind, "frame").any(|(id, mapping)| id == frame && mapping.layout_with_blur.is_some());
+    if own_blur { format!("{frame}{BLURRED}") } else { frame.to_string() }
+}
+
+/// The plan keys the window needs first for a clip that has shots with `people` in them (2, 3, 4): the key of `choice` (the clip's own, or the usual one),
+/// that choice with each other option of the one-person frame and of each group the clip has shots for (what the option tiles show), and the cards. Any
+/// other key is asked for when it is needed (`look` with `keys`).
+fn first_keys(kind: &str, choice: &super::StyleChoice, people: &[usize]) -> Vec<String> {
+    let groups: Vec<(usize, String)> = people.iter().map(|count| (*count, group_of(*count))).collect();
+    let key_with = |changed: Option<(&str, &str)>| {
+        let pick = |group: &str| changed.filter(|(name, _)| *name == group).map(|(_, option)| option.to_string()).or_else(|| choice.get(group).map(str::to_string)).unwrap_or_default();
+        let picks: Vec<(usize, String)> = groups.iter().map(|(count, group)| (*count, pick(group))).collect();
+        frame_key(&frame_name(kind, &pick("frame"), choice.get("bg").unwrap_or_default()), &picks.iter().map(|(count, option)| (*count, option.as_str())).collect::<Vec<_>>())
+    };
+    let mut keys = vec![key_with(None)];
+    for group in std::iter::once("frame".to_string()).chain(groups.iter().map(|(_, group)| group.clone())) {
+        for (option, _) in ready(kind, &group) {
+            let key = key_with(Some((&group, option)));
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys.extend(card_layouts(kind).into_iter().map(String::from));
+    keys.retain(|key| wanted_of(kind, key).is_some());
+    keys
+}
+
 /// The recipe a plan is made for: the clip's own, with the shape, padding and frame the plan is for.
-fn recipe_for(clip: &ClipFile, shape: Shape, pad: Pad, frame: Option<Framing>) -> Recipe {
+fn recipe_for(clip: &ClipFile, shape: Shape, pad: Pad, frame: Option<Framing>, several: Several) -> Recipe {
     let mut recipe = clip.recipe.clone().unwrap_or_else(|| serde_json::from_value(serde_json::json!({"name": "studio"})).expect("a bare recipe reads"));
     recipe.size = Some(shape);
     recipe.pad = Some(pad);
     recipe.frame = frame;
+    recipe.several = several;
     recipe
 }
 
@@ -166,7 +256,21 @@ fn camera_missing(layout: &str, report: &crate::layouts::plan::Report, has_camer
 
 impl From<crate::layouts::plan::Plan> for Planned {
     fn from(plan: crate::layouts::plan::Plan) -> Self {
-        Self { parts: plan.parts, zooms: plan.zooms, layout_settings: plan.layout_settings }
+        Self { uncut: uncut_of(&plan.report), parts: plan.parts, zooms: plan.zooms, layout_settings: plan.layout_settings }
+    }
+}
+
+/// The shots a plan shows whole because the people could not be cut out, by group of the list.
+fn uncut_of(report: &crate::layouts::plan::Report) -> BTreeMap<String, Shots> {
+    report.groups.iter().filter(|(_, shots)| shots.uncut > 0).map(|(people, shots)| (group_of(*people), *shots)).collect()
+}
+
+/// How many people a group of the list is for, in words.
+fn people_in_words(group: &str) -> &'static str {
+    match group {
+        "frame2" => "two",
+        "frame3" => "three",
+        _ => "four",
     }
 }
 
@@ -186,47 +290,70 @@ fn picture_of(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> PictureFou
     }
 }
 
-/// Plans `clip` with each layout of the list, and finds its picture.
-pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> Look {
+/// Finds the picture of `clip` and plans it for the window: with `keys` the plans asked for (see [`frame_key`]), without them the ones the window needs
+/// first (`first_keys`, round the choice the clip was styled with, or the usual one).
+pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str, keys: Option<&[String]>) -> Look {
     let home = paths::home();
     let found = picture_of(folder, manifest, &clip);
     let mut plans = BTreeMap::new();
     let mut shaped: BTreeMap<String, BTreeMap<String, Planned>> = BTreeMap::new();
     let mut unplanned = BTreeMap::new();
+    let mut groups: BTreeMap<String, Shots> = BTreeMap::new();
+    let mut moments: BTreeMap<String, f64> = BTreeMap::new();
+    let mut corner_radius = 0;
+    // The choice the clip has, as the list has it now.
+    let own = clip.studio_choice.as_ref().and_then(|choice| serde_json::from_value::<super::StyleChoice>(choice.clone()).ok());
     match Replanner::new(&home, folder, manifest, &clip) {
         Ok(planner) => {
-            // Every layout at every shape and padding it is made for. Only the usual frame's plan is kept whole.
+            // Which shots the clip has (with two, three, four people together) is the same whatever the frame.
+            let counted = planner.people();
+            // (A gaming video has one frame for every shot: a face in the game is no second person to cut out.)
+            let people: Vec<usize> = if kind == "podcast" { counted.groups.keys().copied().collect() } else { Vec::new() };
+            groups = counted.groups.iter().filter(|(count, _)| people.contains(count)).map(|(people, shots)| (group_of(*people), Shots { shots: shots.shots, uncut: 0 })).collect();
+            moments = counted.group_moments.iter().map(|(people, (at, _))| (if *people < 2 { "frame".to_string() } else { group_of(*people) }, *at)).collect();
+            corner_radius = planner.corner_radius();
+            let keys: Vec<String> = keys.map_or_else(|| first_keys(kind, &own.clone().unwrap_or_else(|| super::StyleChoice::defaults(kind)), &people), <[String]>::to_vec);
+            // Each key at every shape and padding it is made for. Only the usual frame's plan is kept whole.
             // For each job: the key of the plan, and where it goes: `None` for the usual frame's plan (kept whole), else its key in `shaped`.
-            let mut asked: Vec<(String, Option<String>)> = Vec::new();
+            let mut asked: Vec<(String, String, Option<String>)> = Vec::new();
             let mut jobs: Vec<Job> = Vec::new();
-            for key in layouts_of(kind) {
-                let (layout, frame) = plan_of_key(&key);
-                // The solo frame (`speaker_focus`) fills the frame when the captions are off or over the picture: planned that way too, as `{size}|{pad}|whole`.
-                let ways: &[bool] = if layout == whole_frame_layout(kind) { &[false, true] } else { &[false] };
+            for key in &keys {
+                let Some(Wanted { key, layout, frame, several }) = wanted_of(kind, key) else {
+                    unplanned.insert(key.clone(), "This is not a frame of the list.".to_string());
+                    continue;
+                };
+                // The full-screen frame always fills the frame; any other is planned with the captions under the picture, and again (as `{size}|{pad}|whole`) with
+                // them off or over it, when a window has them over itself and the pieces of several people fill the frame.
+                // (A gaming frame is a layout that puts the captions where the choice says; only the game alone fills the frame when they are off or over it.)
+                let ways: &[bool] = if frame == Some(Framing::Solo) || (frame.is_none() && layout != GAME_ALONE) { &[false] } else { &[false, true] };
+                // A window frame is for the tall frame only (`StyleChoice::conflict`).
+                let windowed = frame.is_some_and(|frame| frame.window().is_some());
                 for &whole in ways {
-                    for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(layout, shape)) {
-                        for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
+                    for shape in Shape::ALL.into_iter().filter(|&shape| !layout_for_no_other_shape(&layout, shape) && (!windowed || shape == Shape::Tall)) {
+                        // Planned once edge to edge and once with padding: rounded corners change nothing of a plan but its corners, which the window puts on
+                        // itself (`corner_radius`).
+                        for pad in [Pad::None, Pad::Padded] {
                             let usual = is_usual(shape, pad) && !whole;
-                            let mut recipe = recipe_for(&clip, shape, pad, frame);
+                            let mut recipe = recipe_for(&clip, shape, pad, frame, several);
                             recipe.captions.off = whole;
                             recipe.captions.place = Some(clips::CaptionPlace::Below);
-                            jobs.push(Job { recipe, layout: layout.to_string(), lean: !usual });
-                            asked.push((key.clone(), (!usual).then(|| format!("{}|{}{}", shape.label(), pad.name(), if whole { "|whole" } else { "" }))));
+                            jobs.push(Job { recipe, layout: layout.clone(), lean: !usual });
+                            asked.push((key.clone(), layout.clone(), (!usual).then(|| format!("{}|{}{}", shape.label(), pad.name(), if whole { "|whole" } else { "" }))));
                         }
                     }
                 }
             }
-            for ((key, shaped_at), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
+            for ((key, layout, shaped_at), made) in asked.into_iter().zip(planner.plan_all(&jobs)) {
                 match (made, shaped_at) {
                     (Ok(plan), None) => {
                         // A frame that shows the streamer needs the streamer's camera: without one it is not possible for this clip, and the window switches it off.
-                        if let Some(reason) = camera_missing(&key, &plan.report, planner.has_camera()) {
+                        if let Some(reason) = camera_missing(&layout, &plan.report, planner.has_camera()) {
                             unplanned.insert(key.clone(), reason);
                         }
                         plans.insert(key, plan.into());
                     }
                     (Ok(plan), Some(at)) => {
-                        shaped.entry(at).or_default().insert(key, plan.into());
+                        shaped.entry(at).or_default().insert(key, lean(plan));
                     }
                     (Err(error), None) => {
                         unplanned.insert(key, Problem::of(&error).message);
@@ -237,7 +364,8 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
         }
         Err(error) => {
             let message = Problem::of(&error).message;
-            for key in layouts_of(kind) {
+            let usual = super::StyleChoice::defaults(kind);
+            for key in keys.map_or_else(|| first_keys(kind, own.as_ref().unwrap_or(&usual), &[]), <[String]>::to_vec) {
                 unplanned.insert(key, message.clone());
             }
         }
@@ -246,14 +374,47 @@ pub fn look(folder: &Path, manifest: &Manifest, clip: ClipFile, kind: &str) -> L
         let own = crate::gaming::style::for_clip("", &clip).1;
         GamingTitle { text: own.title, emoji: own.emoji }
     });
+    // The choice the clip was styled with is handed over as the list has it now (a choice from before the frames by shot reads as the one that looks the same).
+    if let Some(read) = own.and_then(|read| serde_json::to_value(read).ok()) {
+        clip.studio_choice = Some(read);
+    }
+    let blocked = GROUPS
+        .into_iter()
+        .filter(|group| !groups.contains_key(*group))
+        .flat_map(|group| {
+            catalog().group(group).into_iter().flat_map(|found| found.options.iter()).map(move |option| Blocked {
+                group: group.to_string(),
+                option: option.id.clone(),
+                reason: format!("This clip has no shot with {} people on screen.", people_in_words(group)),
+                fix: String::new(),
+            })
+        })
+        .collect();
     Look {
+        fps: crate::captions::fps_of(&manifest.info),
         clip,
         found,
         plans,
         unplanned,
+        groups,
+        moments,
+        blocked,
         shaped,
         gaming_title,
+        corner_radius,
     }
+}
+
+/// The groups of the list for the shots with several people.
+const GROUPS: [&str; 3] = ["frame2", "frame3", "frame4"];
+
+/// A plan holding only what the window draws the frame from (no backdrop, no burned-in text).
+fn lean(plan: crate::layouts::plan::Plan) -> Planned {
+    let mut made: Planned = plan.into();
+    for part in &mut made.parts {
+        (part.backdrop, part.burned) = (None, Vec::new());
+    }
+    made
 }
 
 /// The frame the plans are kept whole for: the tall one with no padding.
@@ -268,10 +429,10 @@ pub fn picture_for_video(key: &str, clip: &str) -> Result<PictureFound> {
 }
 
 /// The same for a clip of a video of the library, by the video's key and the clip's id (or the start of it).
-pub fn look_for_video(key: &str, clip: &str, kind: &str) -> Result<Look> {
+pub fn look_for_video(key: &str, clip: &str, kind: &str, keys: Option<&[String]>) -> Result<Look> {
     let folder = crate::results::folder_of(key);
     let manifest = intake::open(&folder)?;
-    Ok(look(&folder, &manifest, clips::load(&one_clip(&folder, clip)?)?, kind))
+    Ok(look(&folder, &manifest, clips::load(&one_clip(&folder, clip)?)?, kind, keys))
 }
 
 /// The small copy of a clip's picture that the window can play, made now if it is not there (a few seconds): for a clip whose picture `look` says is not
@@ -286,33 +447,80 @@ pub fn preview_copy_for_video(key: &str, clip: &str) -> Result<Picture> {
     copy::preview_copy(&folder, &clip.id, &original, span)
 }
 
+/// One frame of a clip's picture as a small JPEG file, the one shown `at` seconds of the whole video, made now if it is not there: what the small stills
+/// of the studio screen are drawn from. Kept beside the preview copy, and removed with it.
+pub fn frame_for_video(key: &str, clip: &str, at: f64) -> Result<PathBuf> {
+    let folder = crate::results::folder_of(key);
+    let manifest = intake::open(&folder)?;
+    let clip = clips::load(&one_clip(&folder, clip)?)?;
+    let span = reach(&clip, manifest.info.duration);
+    let found = part_for(&folder, &manifest, span.0, span.1, Size::default().width())?;
+    let original = Picture { file: found.file, source_start: found.source_start, playable: false };
+    copy::frame(&folder, &clip.id, &original, at.clamp(span.0, span.1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::studio::StyleChoice;
 
     #[test]
-    fn the_layouts_to_plan_are_the_ones_the_ready_options_name() {
-        let layouts = layouts_of("podcast");
-        for wanted in [
-            "speaker_focus",
-            "band_on_black",
-            "full_frame_on_blur",
-            "full_frame_on_dark",
-        ] {
-            assert!(layouts.contains(&wanted.to_string()), "{layouts:?}");
+    fn a_key_names_a_one_person_frame_and_the_choice_for_each_number_of_people() {
+        let stacked = wanted_of("podcast", "frame:solo+2stacked").unwrap();
+        assert_eq!((stacked.layout.as_str(), stacked.frame, stacked.several.two, stacked.several.three), ("speaker_focus", Some(Framing::Solo), Some(Group::Stacked), None));
+        let grid = wanted_of("podcast", "frame:centered+2side+4grid").unwrap();
+        assert_eq!((grid.layout.as_str(), grid.several.two, grid.several.four), ("band_on_black", Some(Group::Side), Some(Group::Grid)));
+        assert_eq!(wanted_of("podcast", "frame:tall").unwrap().several, Several::default());
+        assert_eq!(wanted_of("podcast", "post_card").unwrap().several.two, Some(Group::Whole));
+        assert_eq!(frame_key("tall", &[(2, "pip"), (3, "whole")]), "frame:tall+2pip+3whole");
+        // What is not in the list is no plan: an option of another group, a number nobody chooses for, a gaming frame, a layout by its name.
+        for wrong in ["frame:solo+2grid", "frame:solo+5speaker", "frame:split", "frame:wobble", "speaker_focus", "facecam_above_gameplay", ""] {
+            assert_eq!(wanted_of("podcast", wrong), None, "{wrong}");
         }
-        // The frames that show several people, the card layouts of the templates and the others are all planned for the preview.
-        for wanted in ["frame:split", "frame:pip", "frame:trio", "post_card", "news_card"] {
-            assert!(layouts.contains(&wanted.to_string()), "{wanted}: {layouts:?}");
+    }
+
+    #[test]
+    fn a_gaming_frame_is_a_layout_by_its_name_and_a_blurred_one_has_a_key_of_its_own() {
+        let layout = |key: &str| wanted_of("gaming", key).map(|wanted| (wanted.layout, wanted.frame));
+        for (key, name) in [("frame:split", "facecam_above_gameplay"), ("frame:flip", "gameplay_above_facecam"), ("frame:solo", "game_only"), ("frame:pip", "game_with_window"), ("frame:centered", "band_on_black"), ("frame:centered~blur", "full_frame_on_blur"), ("frame:wide~blur", "full_frame_on_blur"), ("post_card", "post_card")] {
+            assert_eq!(layout(key), Some((name.to_string(), None)), "{key}");
         }
-        // The facecam layout is for gaming videos only.
-        assert!(!layouts.contains(&"facecam_above_gameplay".to_string()));
-        assert_eq!(plan_of_key("frame:pip"), ("band_on_black", Some(Framing::Pip)));
-        assert_eq!(plan_of_key("speaker_focus"), ("speaker_focus", None));
-        assert_eq!(frame_key(Framing::Trio).as_deref(), Some("frame:trio"));
-        assert_eq!(frame_key(Framing::Solo), None);
-        let mut once = layouts.clone();
+        // A frame with no layout for a blurred background has no such key, and a podcast's blur is behind every frame and changes no plan.
+        assert_eq!(layout("frame:split~blur"), None);
+        assert_eq!(wanted_of("podcast", "frame:centered~blur"), None);
+        // The first plans: the usual frame and each other one; with a blurred background chosen, the frames that have a layout for it under their own key.
+        let usual = StyleChoice::defaults("gaming");
+        let first = first_keys("gaming", &usual, &[]);
+        assert_eq!(first[0], "frame:split");
+        for key in ["frame:solo", "frame:flip", "frame:pip", "frame:centered", "frame:wide", "post_card"] {
+            assert!(first.contains(&key.to_string()), "{key}: {first:?}");
+        }
+        let mut blurred = usual.clone();
+        (blurred.frame, blurred.bg) = ("wide".into(), "blur".into());
+        let first = first_keys("gaming", &blurred, &[]);
+        assert_eq!(first[0], "frame:wide~blur");
+        assert!(first.contains(&"frame:centered~blur".to_string()) && first.contains(&"frame:split".to_string()), "{first:?}");
+        assert_eq!(frame_name("podcast", "centered", "blur"), "centered");
+    }
+
+    #[test]
+    fn the_first_plans_are_the_choice_and_each_option_one_press_away_not_every_mix() {
+        let usual = StyleChoice::default();
+        // A clip with one person in every shot: the five frames, and the cards.
+        assert_eq!(first_keys("podcast", &usual, &[]), ["frame:centered", "frame:solo", "frame:tall", "frame:square", "frame:close", "post_card", "news_card"]);
+        // With shots of two people: the choice, the four other frames with its choice for two, and the four other choices for two.
+        let two = first_keys("podcast", &usual, &[2]);
+        assert_eq!(two.len(), 1 + 4 + 4 + 2);
+        assert_eq!(two[0], "frame:centered+2whole");
+        assert!(two.contains(&"frame:solo+2whole".to_string()) && two.contains(&"frame:centered+2stacked".to_string()) && !two.contains(&"frame:solo+2stacked".to_string()));
+        // Shots of two, three and four: 1 + 4 + 4 + 2 + 2 + 2 keys, where every mix would be 225.
+        let all = first_keys("podcast", &usual, &[2, 3, 4]);
+        assert_eq!(all.len(), 1 + 4 + 4 + 2 + 2 + 2);
+        assert_eq!(all[0], "frame:centered+2whole+3speaker+4speaker");
+        let mut once = all.clone();
+        once.sort();
         once.dedup();
-        assert_eq!(once, layouts);
+        assert_eq!(once.len(), all.len());
+        assert!(all.iter().all(|key| wanted_of("podcast", key).is_some()));
     }
 }

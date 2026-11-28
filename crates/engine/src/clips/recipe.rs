@@ -5,10 +5,10 @@
 //!   in the zone the clip's layout planned; `position`, `side` and `offset` of older clips are read and ignored);
 //! * `title`: the caption style's own title, none, or a bar for the whole clip with one word in colour and perhaps an emoji;
 //! * `opening`: how the picture comes in (the vertical open, a scale-up, a fade up from black);
-//! * `ending`: a fade to black, an end card (a handle or a logo on black, 1 to 2.4 s), a "Follow for more" badge over the last seconds of the
+//! * `ending`: a fade to black, an end card (a handle or a logo on black, up to 6 s, which may fade in and away again), a "Follow for more" badge over the last seconds of the
 //!   picture and the person's own logo as a small watermark for the whole clip (the badge and the watermark are drawn with the captions);
 //! * `emph`: what happens at the clip's big moments (a zoom punch or a shake);
-//! * `cuts`: what the picture does at a cut (a light leak).
+//! * `cuts`: what the picture does at a cut (a light leak, a quick dissolve, a quick slide, a dip to black).
 //! * `music`: what the preset suggested for the music bed (kept as given); the clip's own `music` is the bed.
 //!
 //! A clip with no recipe is drawn exactly as it always was.
@@ -67,6 +67,10 @@ pub enum CaptionAnim {
     Highlight,
     /// A line of up to about six words, shown whole.
     Fullline,
+    /// One word at a time, each fading in softly, a little big at first.
+    Softin,
+    /// A group that builds word by word, each word dim at first and then lit.
+    Lightup,
 }
 
 /// Where the captions sit.
@@ -81,6 +85,14 @@ pub enum CaptionPlace {
     Middle,
     /// Near the top of the picture (below the headline, when there is one).
     Top,
+    /// At the bottom edge of the picture.
+    Low,
+    /// Just under the face (the chest of a close-up), a little below the middle.
+    Chest,
+    /// Beside the face, at the side with more room, level with it; under the face where neither side has room for words.
+    Beside,
+    /// A tall room for very big words, near the top of the picture and clear of the face (under it where there is no room above).
+    Banner,
 }
 
 /// How the people sit in the frame (the list's own ids, `studio/catalog.json`). `solo`, `centered` and `wide` show the picture in one
@@ -101,10 +113,16 @@ pub enum Framing {
     Pip,
     /// Three people, stacked.
     Trio,
+    /// A close crop on whoever talks in a tall window (4:5) as wide as the frame, in the middle of it, with the headline above the window.
+    Tall,
+    /// The same in a square window.
+    Square,
+    /// The same in a wide window (16:9): a close-up of whoever is in the shot, head and shoulders, and the whole wide shot where two or more people are in it.
+    Close,
 }
 
 impl Framing {
-    pub const ALL: [Framing; 6] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio];
+    pub const ALL: [Framing; 9] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio, Framing::Tall, Framing::Square, Framing::Close];
 
     /// The list's own id of the frame (how it is written in a clip file and in `catalog.json`).
     pub fn name(self) -> &'static str {
@@ -115,6 +133,9 @@ impl Framing {
             Framing::Split => "split",
             Framing::Pip => "pip",
             Framing::Trio => "trio",
+            Framing::Tall => "tall",
+            Framing::Square => "square",
+            Framing::Close => "close",
         }
     }
 
@@ -126,6 +147,87 @@ impl Framing {
     /// Whether the frame shows two or three people at once (rather than the picture in one piece).
     pub fn shows_several(self) -> bool {
         matches!(self, Framing::Split | Framing::Pip | Framing::Trio)
+    }
+
+    /// For a frame that shows the speaker in a window in the middle of the frame: how tall the window is when it is as wide as the frame (1080).
+    pub fn window(self) -> Option<u32> {
+        match self {
+            Framing::Tall => Some(1350),
+            Framing::Square => Some(1080),
+            Framing::Close => Some(608),
+            _ => None,
+        }
+    }
+}
+
+/// How a shot with several people in it is shown (the list's own ids): one choice for the shots with two people, one for three and one for four. A shot with
+/// one person is always shown in the clip's one-person frame (`Framing`), and so is whoever `Speaker` follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    /// Only whoever is talking, in the one-person frame; the picture moves when the other talks.
+    Speaker,
+    /// Each person in a band of their own, one above the other (two or three people).
+    Stacked,
+    /// Two tall crops side by side in a band across the middle, with room above for the title and under for the captions.
+    Side,
+    /// The talker fills the frame, the other person sits in a round window in a corner (two people).
+    Pip,
+    /// Four people, two by two.
+    Grid,
+    /// The whole wide picture as a band, as the camera has it.
+    Whole,
+}
+
+impl Group {
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::Speaker => "speaker",
+            Group::Stacked => "stacked",
+            Group::Side => "side",
+            Group::Pip => "pip",
+            Group::Grid => "grid",
+            Group::Whole => "whole",
+        }
+    }
+
+    /// Whether the people are cut out of the shot (and so can be too small for it): everything but the whole shot.
+    pub fn cuts_out(self) -> bool {
+        self != Group::Whole
+    }
+}
+
+/// The choice for each number of people in a shot. Nothing chosen (a clip from before the choice existed, a gaming clip): the shot is shown as it always was.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Several {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub two: Option<Group>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub three: Option<Group>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub four: Option<Group>,
+}
+
+impl Several {
+    /// The choice for a shot with `people` in it (five or more are shown as four are, but for the grid, which is for four).
+    pub fn of(self, people: usize) -> Option<Group> {
+        match people {
+            0 | 1 => None,
+            2 => self.two,
+            3 => self.three,
+            4 => self.four,
+            _ => self.four.map(|group| if group == Group::Grid { Group::Whole } else { group }),
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    /// The same for serde, which hands a reference.
+    pub fn is_empty_ref(&self) -> bool {
+        self.is_empty()
     }
 }
 
@@ -203,6 +305,8 @@ pub enum Pad {
     Padded,
     /// Room all round, and the corners of the picture rounded.
     Rounded,
+    /// Edge to edge, with the corners of the picture rounded.
+    Corners,
 }
 
 impl Pad {
@@ -212,7 +316,20 @@ impl Pad {
             Pad::None => "none",
             Pad::Padded => "padded",
             Pad::Rounded => "rounded",
+            Pad::Corners => "corners",
         }
+    }
+
+    pub const ALL: [Pad; 4] = [Pad::None, Pad::Padded, Pad::Rounded, Pad::Corners];
+
+    /// Whether the picture is kept from the edges of the frame.
+    pub fn has_room(self) -> bool {
+        matches!(self, Pad::Padded | Pad::Rounded)
+    }
+
+    /// Whether the corners of the picture are rounded.
+    pub fn is_round(self) -> bool {
+        matches!(self, Pad::Rounded | Pad::Corners)
     }
 }
 
@@ -306,6 +423,30 @@ pub fn one_line_within(text: &str, most: usize) -> bool {
     text.chars().count() <= most && !text.chars().any(char::is_control)
 }
 
+/// A look a title bar has whatever the caption style is (`packages/captions/src/animations.ts`, `TITLE_LOOKS`, has what each is). A new one is a name here and
+/// a row there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleLook {
+    /// A small white line with the coloured word in red.
+    Plain,
+    /// The same in capitals, a little smaller.
+    PlainCaps,
+    /// Two lines of narrow serif letters over the lower middle of the picture, the first white and the second blue with a mark after it.
+    SerifTwo,
+}
+
+/// A place of its own for the title (`packages/captions/src/animations.ts`, `TITLE_PLACES`, has what each is): at the top of the frame, or over the picture
+/// round its middle or over its lower part. Over the picture it keeps off the faces and off captions that are planned there. A title with no place is where
+/// its look and the layout put it, as it always was (on a full-screen picture that is under the face, above the captions).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitlePlace {
+    Top,
+    Middle,
+    Bottom,
+}
+
 /// What the clip's title is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
@@ -313,7 +454,12 @@ pub enum Title {
     /// No title.
     Off,
     /// The caption style's own title, with a smaller second line (`text`) under it.
-    Sub { text: String },
+    Sub {
+        text: String,
+        /// A place of its own; where the layout planned its room when not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<TitlePlace>,
+    },
     /// A bar for the whole clip: the clip's hook (or `text`), one word in the highlight colour, and perhaps an emoji (a sticker's name).
     Bar {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -323,7 +469,24 @@ pub enum Title {
         /// Which words are in colour, counted from 0: the hook's own when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         highlight: Option<Vec<usize>>,
+        /// A look of its own for the bar, in place of the caption style's title look (its box and its font); the style's when not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<TitleLook>,
+        /// A place of its own; where its look puts it (the room the layout planned, or over the picture for a look that is drawn there) when not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<TitlePlace>,
     },
+}
+
+impl Title {
+    /// The same title with a place of its own, or with none.
+    pub fn at(mut self, wanted: Option<TitlePlace>) -> Self {
+        match &mut self {
+            Title::Bar { place, .. } | Title::Sub { place, .. } => *place = wanted,
+            Title::Off => {}
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,6 +562,26 @@ pub struct EndCard {
     /// The card cuts in at once and its content fades in over this long; 0 for a static card.
     #[serde(default = "fade_in")]
     pub fade_in: f64,
+    /// Its content fades away again over this long at the end of the card (with `fade_in`, one slow breath in and out); 0, as when not given, for content
+    /// that stays to the last frame.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fade_out: f64,
+    /// How the text is written: the caption style's title letters with a strong glow when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<CardLook>,
+}
+
+/// A look of its own for the text of an end card (`packages/captions/src/endcard.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardLook {
+    /// A page's mark, as the reels end on: heavy upright letters across six tenths of the frame, with only a breath of glow.
+    Mark,
+}
+
+/// Whether a number of seconds is none at all: such a fade is left out of the file.
+pub(crate) fn is_zero(value: &f64) -> bool {
+    *value == 0.0
 }
 
 /// What is done at the clip's big moments (its punchlines, else its strongest line): `none` is nothing.
@@ -410,6 +593,15 @@ pub enum Emph {
     Zoom,
     /// A short camera shake (the `shake` effect).
     Shake,
+    /// A laughing emoji pops up over the captions (the `sticker` effect).
+    Laugh,
+    /// A skull emoji pops up over the captions.
+    Skull,
+    /// The words of the moment are written as one glowing line low on the picture, in yellow and in red by turns, in place of their captions (an `emphasis`
+    /// effect that says `line`).
+    Line,
+    /// The same, and a skull emoji pops up after the last of them.
+    LineSkull,
 }
 
 /// What the picture does at its cuts. A clip with no choice has hard cuts.
@@ -419,6 +611,19 @@ pub enum Cuts {
     /// A warm orange flare over the cut (drawn with the captions, `packages/captions/src/leak.ts`), where the picture jumps: a stretch cut out, another speaker,
     /// a push in on the face; one at the start when the clip has no cut.
     Leak,
+    /// The picture before the cut blends into the one after it over four frames (`export/cuts.rs`). The captions stay as they are.
+    Dissolve,
+    /// The picture after the cut slides up from below over the one before it, fast and slowing (`export/cuts.rs`).
+    Slide,
+    /// One black frame at the cut (`export/cuts.rs`).
+    Dip,
+}
+
+impl Cuts {
+    /// Whether it is drawn with the captions (the others are drawn on the picture by the export, and by the studio's window).
+    pub fn with_captions(self) -> bool {
+        self == Cuts::Leak
+    }
 }
 
 /// A "Follow for more" badge that slides up near the bottom of the picture, over the picture and above the captions, for the last seconds of the clip.
@@ -433,12 +638,47 @@ pub struct FollowBadge {
     pub seconds: Option<f64>,
 }
 
-/// The person's own logo as a watermark: a small picture in the top right corner for the whole clip.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The person's own mark on the picture for the whole clip: their logo (a small picture) or their handle (a small line of text), in a corner or at the
+/// bottom in the middle.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Watermark {
     /// The full path of a picture (PNG with a see-through background is best; JPEG and WebP work).
-    pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// A line of text in place of the picture: the person's handle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Where it is: the top right corner when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<MarkPlace>,
+}
+
+impl Watermark {
+    /// The person's logo where it always was.
+    pub fn logo(image: impl Into<String>) -> Self {
+        Self { image: Some(image.into()), text: None, place: None }
+    }
+}
+
+/// Where a watermark is (`packages/captions/src/moves.ts`, `MARK_PLACES`, has the same names). It moves along its edge of the frame toward the middle of
+/// the height when the title, the captions or a face is where it would be.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkPlace {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    BottomCentre,
+}
+
+impl MarkPlace {
+    /// Whether it is at the top of the frame, where a headline and a news banner are.
+    pub fn is_top(self) -> bool {
+        matches!(self, MarkPlace::TopLeft | MarkPlace::TopRight)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -475,6 +715,9 @@ pub struct Recipe {
     /// How the people sit in the frame; the layout the clip was planned with when not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Framing>,
+    /// How the shots with two, three and four people in them are shown; as they always were when not given.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub several: Several,
     /// How tall the video is (`9:16` when not given).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Shape>,
@@ -549,7 +792,7 @@ impl Recipe {
         if !(-0.5..=0.5).contains(&self.captions.offset) {
             return Some("the caption offset is not from -0.5 to 0.5".into());
         }
-        if let Some(Title::Sub { text }) = &self.title {
+        if let Some(Title::Sub { text, .. }) = &self.title {
             if text.trim().is_empty() || !one_line_within(text, SUB_LINE_LONGEST) {
                 return Some(format!("the second line of the title is empty or longer than {SUB_LINE_LONGEST} characters"));
             }
@@ -595,6 +838,9 @@ impl Recipe {
             if !(0.1..=6.0).contains(&card.seconds) || !(0.0..=1.5).contains(&card.fade_in) {
                 return Some("the end card is not from 0.1 to 6 seconds long, or fades in for too long".into());
             }
+            if !(0.0..=1.5).contains(&card.fade_out) || card.fade_in + card.fade_out > card.seconds {
+                return Some("the end card fades away for too long".into());
+            }
             if card.text.as_ref().is_some_and(|text| text.trim().is_empty() || text.chars().count() > 80) {
                 return Some("the text of the end card is empty or longer than 80 characters".into());
             }
@@ -613,8 +859,16 @@ impl Recipe {
                 return Some(format!("the follow badge is not on screen for {} to {} seconds", FOLLOW_SECONDS.start(), FOLLOW_SECONDS.end()));
             }
         }
-        if self.ending.logo.as_ref().is_some_and(|logo| !is_picture_path(&logo.image)) {
-            return Some("the logo watermark is not the full path of a PNG, JPEG or WebP file".into());
+        if let Some(mark) = &self.ending.logo {
+            if mark.image.as_ref().is_some_and(|image| !is_picture_path(image)) {
+                return Some("the logo watermark is not the full path of a PNG, JPEG or WebP file".into());
+            }
+            if mark.text.as_ref().is_some_and(|text| text.trim().is_empty() || !one_line_within(text, HANDLE_LONGEST)) {
+                return Some(format!("the text of the watermark is empty or longer than {HANDLE_LONGEST} characters"));
+            }
+            if mark.image.is_some() == mark.text.is_some() {
+                return Some("the watermark is not either a picture or a line of text".into());
+            }
         }
         match &self.bg {
             Some(Background::Colour { colour }) if !is_colour(colour) => {
@@ -646,6 +900,12 @@ impl Recipe {
     pub fn captions_on_picture(&self) -> bool {
         self.captions.off || self.captions.place.is_some_and(|place| place != CaptionPlace::Below)
     }
+
+    /// Whether the one-person picture fills the whole frame: the full-screen frame always does (its captions are on the picture, under the face), and a
+    /// window's captions are over it when they are not under the picture.
+    pub fn fills_frame(&self) -> bool {
+        self.frame == Some(Framing::Solo) || self.captions_on_picture()
+    }
 }
 
 
@@ -672,7 +932,7 @@ mod tests {
             assert_eq!(Framing::from_name(frame.name()), Some(frame));
         }
         assert_eq!(Framing::from_name("sideways"), None);
-        for pad in [Pad::None, Pad::Padded, Pad::Rounded] {
+        for pad in Pad::ALL {
             assert_eq!(serde_json::to_value(pad).unwrap(), json!(pad.name()));
         }
     }
@@ -699,7 +959,7 @@ mod tests {
         }));
         assert_eq!(studio.captions.anim, Some(CaptionAnim::Popline));
         assert_eq!(studio.captions.place, Some(CaptionPlace::Middle));
-        assert_eq!(studio.title, Some(Title::Sub { text: "From the full episode".into() }));
+        assert_eq!(studio.title, Some(Title::Sub { text: "From the full episode".into(), place: None }));
         assert_eq!(studio.fault(), None);
         assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&studio).unwrap()).unwrap(), studio);
         assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "captions": {"anim": "wobble"}})).is_err());
@@ -738,7 +998,7 @@ mod tests {
         }));
         assert_eq!(moves.emph, Some(Emph::Zoom));
         assert_eq!(moves.ending.follow.as_ref().unwrap().seconds, Some(2.0));
-        assert_eq!(moves.ending.logo.as_ref().unwrap().image, "/Users/me/logo.png");
+        assert_eq!(moves.ending.logo.as_ref().unwrap().image.as_deref(), Some("/Users/me/logo.png"));
         assert_eq!(moves.fault(), None);
         assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&moves).unwrap()).unwrap(), moves);
         // The badge may be left as it is (text and length are the usual), and a recipe that has none of it writes none of it.
@@ -746,7 +1006,13 @@ mod tests {
         assert_eq!(serde_json::to_value(&usual).unwrap(), json!({"name": "x", "captions": {}, "ending": {"follow": {}}}));
         assert_eq!(serde_json::to_value(recipe(json!({"name": "x", "emph": "none"}))).unwrap()["emph"], "none");
         assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "emph": "wobble"})).is_err());
-        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "ending": {"logo": {}}})).is_err());
+        // A watermark is a picture or a line of text, one of them: with neither, or both, the recipe is refused when it is checked.
+        assert!(recipe(json!({"name": "x", "ending": {"logo": {}}})).fault().is_some_and(|fault| fault.contains("watermark")));
+        assert!(recipe(json!({"name": "x", "ending": {"logo": {"image": "/Users/me/logo.png", "text": "@me"}}})).fault().is_some());
+        assert_eq!(recipe(json!({"name": "x", "ending": {"logo": {"text": "@me", "place": "bottom_centre"}}})).fault(), None);
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "ending": {"logo": {"text": "@me", "place": "middle"}}})).is_err());
+        assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "title": {"mode": "bar", "place": "left"}})).is_err());
+        assert_eq!(serde_json::to_value(recipe(json!({"name": "x", "title": {"mode": "bar", "place": "middle"}}))).unwrap()["title"], json!({"mode": "bar", "place": "middle"}));
         let empty = recipe(json!({"name": "x", "ending": {}}));
         assert_eq!(serde_json::to_value(&empty).unwrap(), json!({"name": "x", "captions": {}}));
     }

@@ -45,6 +45,7 @@ Scores, each a whole number from 0 to 10. Score honestly and use the whole range
 
 Other fields
 - title: a hook title for the clip, in plain words, at most 70 characters. It states the surprising or funny thing, in the way a good headline would. No clickbait that the clip does not deliver, no hashtags, no emoji.
+- short_title: the same hook in two to five words (at most 40 characters), for one small line above the picture, like "Peak male activity" or "Day drinking > night drinking". In the language of the clip. No emoji, no hashtags, and no number that is not said in the clip.
 - reason: one short line on why this stretch is worth clipping.
 - hook_type: what the clip's first sentence (the one you named as "first") is: question, quote (a saying or something someone said), command (an instruction or "you need to..."), bold_claim, open_loop (names something and holds it back: "Simple prediction. Look at this one."), story (starts telling what happened), number, or other (a plain statement). Name it from the sentence itself, honestly: a clip that opens on a plain statement is "other", not a quote.
 - share_reason: one short line (under 100 characters) on who would send this to whom and why, such as "for anyone who keeps comparing themselves to others".

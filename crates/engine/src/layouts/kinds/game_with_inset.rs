@@ -173,7 +173,7 @@ mod tests {
             height: 1080.0,
             focus: None,
             partner: None,
-            third: None,
+            third: None, fourth: None,
             camera,
             allow_zoom: false,
             settings,
@@ -263,13 +263,13 @@ mod tests {
 
     #[test]
     fn with_padding_the_game_and_the_window_are_inside_the_card_and_a_square_frame_is_refused() {
-        let settings = settings().for_look(Shape::Tall, crate::clips::Pad::Padded, false);
+        let settings = settings().for_look(crate::layouts::settings::Tuning { room: true, ..crate::layouts::settings::Tuning::of(Shape::Tall) });
         let camera = Camera { border: Area::new(0.0, 700.0, 480.0, 270.0), face: None, subtitles: None, cutout: false };
         let fit = GameWithWindow.fit(&view(&settings, Some(camera))).unwrap();
         let game = fit.placement["game"];
         assert_eq!((game.x, game.width), (54.0, 1080.0 - 108.0));
         assert!(fit.placement["window"].x >= game.x);
-        let square = settings.for_look(Shape::Square, crate::clips::Pad::None, false);
+        let square = settings.for_look(crate::layouts::settings::Tuning::of(Shape::Square));
         assert_eq!(GameWithWindow.fit(&view(&square, Some(camera))).unwrap_err(), Reason::OtherShape);
         assert_eq!(GameWithInset.fit(&view(&square, Some(camera))).unwrap_err(), Reason::OtherShape);
     }

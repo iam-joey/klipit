@@ -37,7 +37,7 @@
         ]
       }
     },
-    "frame:split": {
+    "frame2:stacked": {
       "note": "Podcast: two_up, two people one above the other, only in shots where two are on screen together (else the usual frame: band_on_black). Gaming: facecam_above_gameplay, which needs the camera box of a gaming video.",
       "refs": {
         "source": "reels",
@@ -74,7 +74,7 @@
         ]
       }
     },
-    "frame:pip": {
+    "frame2:pip": {
       "note": "picture_in_picture: the talker fills the frame, the other person is in a round window in a corner, only in shots where two people are on screen together (else the usual frame). For podcasts; the gaming one (game full, face in a corner) is not built.",
       "refs": {
         "source": "reels",
@@ -112,7 +112,7 @@
         ]
       }
     },
-    "frame:trio": {
+    "frame3:stacked": {
       "note": "three_up: three people stacked, only in shots where exactly three are on screen together (else the usual frame).",
       "refs": {
         "source": "yizerge",
@@ -134,42 +134,6 @@
             "page": "cortexarchive",
             "views": 4000000,
             "url": "https://www.instagram.com/reel/DdG5CPezJEm/"
-          }
-        ]
-      },
-      "gaming_refs": {
-        "source": "reels",
-        "count": 42,
-        "note": "gaming reels: clip in boxes on a black canvas",
-        "reels": [
-          {
-            "page": "aoonoww",
-            "views": 207000,
-            "url": "https://www.instagram.com/reel/Df5h-EfMkW7/"
-          },
-          {
-            "page": "speeed.center",
-            "views": 88500,
-            "url": "https://www.instagram.com/reel/Df5SKvvMA75/"
-          }
-        ]
-      }
-    },
-    "frame:wide": {
-      "note": "full_frame_on_dark: the whole wide picture on a dark canvas, never refuses; with a blurred background it is full_frame_on_blur.",
-      "refs": {
-        "source": "reels",
-        "count": 90,
-        "reels": [
-          {
-            "page": "nathanazareth",
-            "views": 8300000,
-            "url": "https://www.instagram.com/reel/DSbOqP0iNRc/"
-          },
-          {
-            "page": "cortexarchive",
-            "views": 8199999,
-            "url": "https://www.instagram.com/reel/DYZ6wRAN8pB/"
           }
         ]
       },
@@ -1040,7 +1004,7 @@
         "reels": []
       }
     },
-    "ending:logo": {
+    "watermark:logo": {
       "note": "The person's own logo (the choice's `logo`, a picture file) as a small watermark in the top right corner for the whole clip, at most a fifth of the width wide. Needs the logo picked in the choice.",
       "refs": {
         "source": "yizerge",

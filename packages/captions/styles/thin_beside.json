@@ -1,0 +1,52 @@
+{
+  "name": "thin_beside",
+  "aliases": [],
+  "caption": {
+    "speakerColours": null,
+    "keyword": null,
+    "outline": null,
+    "box": null,
+    "glow": null,
+    "pause": 0.5,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "font": "Barlow Condensed Light",
+    "size": 86,
+    "case": "none",
+    "colour": "#ffffff",
+    "shadow": {
+      "dx": 0,
+      "dy": 2,
+      "blur": 6,
+      "colour": "rgba(0,0,0,0.5)"
+    },
+    "lineGap": -16,
+    "words": 3,
+    "chars": 16,
+    "wrap": true,
+    "mode": "phrase",
+    "align": "left"
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffd23f",
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 3,
+      "blur": 14,
+      "colour": "rgba(0,0,0,0.6)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 10,
+    "start": 0.12,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

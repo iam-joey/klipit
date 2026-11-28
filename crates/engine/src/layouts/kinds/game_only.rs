@@ -87,7 +87,7 @@ mod tests {
     }
 
     fn view(settings: &Layouts, camera: Option<Camera>) -> View<'_> {
-        View { width: 1920.0, height: 1080.0, focus: None, partner: None, third: None, camera, allow_zoom: false, settings }
+        View { width: 1920.0, height: 1080.0, focus: None, partner: None, third: None, fourth: None, camera, allow_zoom: false, settings }
     }
 
     #[test]
@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(fit.placement["picture"].bottom(), 1710.0);
         let zones = GameOnly.zones(&[&fit], &settings).unwrap();
         assert!(zones.captions.y >= 1710.0);
-        let square = settings.for_look(Shape::Square, crate::clips::Pad::None, false);
+        let square = settings.for_look(crate::layouts::settings::Tuning::of(Shape::Square));
         assert_eq!(GameOnly.fit(&view(&square, None)).unwrap_err(), Reason::OtherShape);
     }
 }

@@ -1,0 +1,57 @@
+{
+  "kind": "gaming",
+  "picks": [
+    {
+      "group": "frame",
+      "option": "solo",
+      "set": {
+        "size": "9:16"
+      }
+    },
+    {
+      "group": "frame",
+      "option": "split",
+      "set": {
+        "size": "9:16"
+      }
+    },
+    {
+      "group": "frame",
+      "option": "flip",
+      "set": {
+        "size": "9:16"
+      }
+    },
+    {
+      "group": "frame",
+      "option": "pip",
+      "set": {
+        "size": "9:16"
+      }
+    },
+    {
+      "group": "template",
+      "option": "xlight",
+      "set": {
+        "capPos": "below",
+        "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
+        "size": "9:16"
+      }
+    },
+    {
+      "group": "template",
+      "option": "xdark",
+      "set": {
+        "capPos": "below",
+        "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
+        "size": "9:16"
+      }
+    }
+  ]
+}

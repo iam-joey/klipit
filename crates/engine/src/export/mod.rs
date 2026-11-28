@@ -17,6 +17,7 @@
 pub mod batch;
 mod bound;
 pub mod check;
+pub(crate) mod cuts;
 mod effects;
 pub(crate) mod encode;
 pub(crate) mod plan;
@@ -35,7 +36,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub use check::{Expected, Report};
-pub use plan::{CaptionList, HEIGHT, WIDTH};
+pub use plan::{blur_fills, CaptionList, HEIGHT, WIDTH};
 pub use settings::Settings;
 pub use size::{available as available_sizes, Size};
 pub use source::{aligned, probe, Picture};
@@ -253,6 +254,11 @@ pub fn render(
 }
 
 pub(crate) fn read_captions(folder: &Path) -> Result<CaptionList> {
+    Ok(read_captions_stamped(folder)?.0)
+}
+
+/// The list of a folder of caption pictures, read once, with a print of the file itself (for the fingerprint of an export).
+pub(crate) fn read_captions_stamped(folder: &Path) -> Result<(CaptionList, u64)> {
     let missing = || {
         Problem::new(
             Code::NoCaptions,
@@ -260,7 +266,8 @@ pub(crate) fn read_captions(folder: &Path) -> Result<CaptionList> {
         )
         .fix("Draw the captions first.")
     };
-    let list: CaptionList = paths::read_json(&folder.join("list.json")).ok_or_else(missing)?;
+    let text = std::fs::read_to_string(folder.join("list.json")).map_err(|_| missing())?;
+    let list: CaptionList = serde_json::from_str(&text).map_err(|_| missing())?;
     // The pictures are plain names inside the folder: a name with a slash would be a way out of it (the list is read with `-safe 0`).
     let plain = |name: &str| {
         !name.is_empty()
@@ -277,7 +284,7 @@ pub(crate) fn read_captions(folder: &Path) -> Result<CaptionList> {
     {
         return Err(missing().into());
     }
-    Ok(list)
+    Ok((list, crate::intake::fnv1a(text.as_bytes())))
 }
 
 #[cfg(test)]

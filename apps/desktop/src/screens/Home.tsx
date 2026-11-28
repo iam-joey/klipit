@@ -21,7 +21,7 @@ const targetOf = (job: JobView): ResultsTarget => ({ key: job.video_key, jobId: 
 
 const COUNTS: [FindForm["count"], string][] = [["auto", "Auto"], ["3", "3"], ["5", "5"], ["10", "10"], ["all", "All"]];
 const LENGTHS: [FindForm["lengths"], string][] = [["both", "Both"], ["short", "Short"], ["long", "Long"]];
-const EDIT_STYLES: [FindForm["editStyle"], string][] = [["mix", "Mix"], ["punch", "Punch"], ["title_bar", "Title bar"], ["dark_one_word", "Dark one-word"]];
+const EDIT_STYLES: [FindForm["editStyle"], string][] = [[null, "Mix"], ["punch", "Punch"], ["title_bar", "Title bar"], ["dark_one_word", "Dark one-word"]];
 const looksLikeVideo = (text: string) => /^https?:\/\/\S+/.test(text.trim()) || text.trim().startsWith("/");
 
 /** The main screen: a link or a file, one button, and the videos made before. */
@@ -121,7 +121,7 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
                   <span>Edit style</span>
                   <div className="segmented" role="group" aria-label="Edit style" title="Mix gives short clips the Punch style and long clips the Title bar style">
                     {EDIT_STYLES.map(([id, label]) => (
-                      <button key={id} type="button" aria-pressed={form.editStyle === id} onClick={() => set({ editStyle: id })}>
+                      <button key={id ?? "mix"} type="button" aria-pressed={form.editStyle === id} onClick={() => set({ editStyle: id })}>
                         {label}
                       </button>
                     ))}

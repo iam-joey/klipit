@@ -1,4 +1,5 @@
-//! Style Studio: choosing how a clip looks from a list, in six sections (frame, captions, templates, background and colour, music, moves), for a podcast or a gaming video.
+//! Style Studio: choosing how a clip looks from a list, for a podcast or a gaming video: six sections a person goes through (frame, captions, title,
+//! background and colour, music, ending and logo), and two that the ready-made looks set and a clip keeps (the cards, the moves).
 //!
 //! * [`catalog`] is the list as data (`catalog.json`): sections, groups and options with their plain labels, whether each is `ready` or
 //!   `to_build`, how a ready one becomes an engine setting (`maps_to`), which kinds of video it is for, its reference reels, and the
@@ -32,8 +33,8 @@ pub use catalog::{
     catalog, Background, Catalog, EndCard, Group, Kind, Mapping, NumberSpec, Opt,
     Section, Status, Style,
 };
-pub use choice::{Blocked, Built, Pick, StyleChoice};
-pub use look::{look_for_video, picture_for_video, preview_copy_for_video, GamingTitle, Look, Picture, PictureFound, Planned};
+pub use choice::{Blocked, Built, Keep, Pick, StyleChoice, KEEP};
+pub use look::{frame_for_video, look_for_video, picture_for_video, preview_copy_for_video, GamingTitle, Look, Picture, PictureFound, Planned};
 
 use crate::clips::{self, ClipFile, Opening};
 use crate::paths;
@@ -111,7 +112,9 @@ impl Styler {
     pub fn put_on(&mut self, clip: &mut ClipFile) -> Result<bool> {
         let mut custom = Customise {
             handle: self.built.handle.clone(),
+            logo: self.built.card_logo.clone(),
             watermark: self.built.watermark.clone(),
+            mark_text: self.built.mark_text.clone(),
             ..Customise::default()
         };
         // A gaming clip's title box is made of the words of its title and a sticker for its emoji, as the clip was made.
@@ -119,8 +122,9 @@ impl Styler {
             let own = crate::gaming::style::for_clip("", clip).1;
             (custom.title, custom.emoji) = (own.title, own.emoji);
         }
-        let recipe = recipes::recipe_of(&self.built.preset, &self.openings, &custom)?;
-        let mut changed = recipes::apply_recorded(clip, &self.built.preset, recipe, None, &self.used, Some(self.choice.clone()))?;
+        // What the choice leaves alone is each clip's own: its opening, what happens at its big moments, what its cuts do.
+        let recipe = self.built.keep.on(recipes::recipe_of(&self.built.preset, &self.openings, &custom)?, clip.recipe.as_ref());
+        let mut changed = recipes::apply_recorded(clip, &self.built.preset, recipe, None, &self.used, Some(self.choice.clone()), &self.built.keep.effects())?;
         if self.built.clear_music {
             changed |= clip.clear_music()?;
         }
@@ -138,6 +142,52 @@ impl Styler {
 // 3. Update the table in `tests::the_audit_says_what_is_ready`: the option moves from the to-build list to the ready list. That test also
 //    checks that every ready option makes a preset the engine accepts, so a wrong layout or look name fails there.
 // 4. Extend `tests::a_ready_option_is_what_its_existing_setting_makes` with the option's equivalent existing setting.
+//
+// What two kinds of option needed besides the list, when they were added:
+//
+// * A frame for a shot with one person (the tall and square windows): a name in `clips::Framing` (and what it is, `Framing::window`), its layout in
+//   `layouts::plan::single_layout`, the zones it plans with (`layouts::settings::Tuning`, read by its layout), and what it does not go with in `choice.rs`
+//   (`conflict_in`, `with_pick`). `look.rs` plans every option of the `frame` group by itself (`plans_of`), and the window's preview and the export draw it from
+//   the plan, with no code of their own.
+// * A way of showing a shot with several people (side by side, the grid of four): a name in `clips::Group`, a layout in `layouts::kinds` (the cells and the
+//   limits of a cut-out are shared: `two_up::cells_fit`), its case in `layouts::plan::grouped`, its pieces in `export::plan::pieces_of`, and an option in the
+//   group for that many people (`frame2`, `frame3`, `frame4`) with `two`, `three` or `four` in its `maps_to`. What it does not go with is said in
+//   `choice.rs` (`conflict_in`: a logo where a headline sits above cut-out people, captions anywhere but below with side by side), and mirrored in the mock
+//   engine (`apps/desktop/src/bridge/mockStudio.ts`). The window asks for the plan of a mix it has not got (`look_for_video` with `keys`). Which of those groups a clip is offered comes from
+//   the clip (`Look::groups` and `Look::blocked`), and a shot whose people are too small to cut out shows whole and is counted (`Planned::uncut`).
+// * A place for the captions: a name in `clips::CaptionPlace` and a row in `PLACES` (`packages/captions/src/animations.ts`), with the same name. A caption
+//   look is a file in `packages/captions/styles`, and a title look a name in `clips::TitleLook` and a row in `TITLE_LOOKS` (the same file as `PLACES`).
+// * A way for the caption words to arrive: a name in `clips::CaptionAnim` and a row in `ANIMATIONS` (the same file as `PLACES`), with the same name.
+// * An emphasis (what happens at the clip's big moments): a name in `clips::Emph`, the effects it makes in `recipes::emphasis_effects`, and the same effects in
+//   the window's copy (`emphasisEffects` in `apps/desktop/src/lib/studio.ts`), which the guard file checks against the engine. What it does not go with is said
+//   in `choice.rs` (`conflict_in`).
+// * A move at the cuts: a name in `clips::Cuts`. One drawn on the picture (the dissolve, the slide, the dip) is filters in `export/cuts.rs`, which also says
+//   where a clip's cuts are (`frames_of`: the source jumps or the shot changes; a zoom punch is no cut), and the same in the window's copy (`cutTimes`,
+//   `cutMoveAt`, `slideArea` in `apps/desktop/src/lib/studioFrame.ts`, drawn by `drawCutMove` in the preview), which the guard file holds to the engine's list
+//   (`tests::guard_cuts`: add a clip there for a new rule); one drawn with the captions (the light leak) is a scene item in `packages/captions`, and `Cuts::with_captions` says which it is. A move that needs
+//   the frames on both sides of a cut says how many in `cuts::reach`, so that a draft's piece before the cut runs on until the move is over.
+// * An ending card: its lengths in the option's `end_card` (`catalog::EndCard`: how long, the handle's fade in and out, the picture's fade before it,
+//   `text_look` for the handle's letters, a name in `clips::CardLook` and a row in `packages/captions/src/endcard.ts`), which become `recipe.ending`; the
+//   window's copy is `cardShows` and `fadeOutAt`. The window tells the cards apart by kind (the look, whether the fades are set), then by the nearest length
+//   (`choiceOfClip`): a new card needs a kind of its own or a length far from the others'.
+//   A card says what is on it (`card`: the handle or the logo) in the ending's option and how it comes in (`end_card`) in the option of another group
+//   (`cardIn`), which counts only when the ending has a card.
+// * A place for the title: a name in `clips::TitlePlace` and a row in `TITLE_PLACES` (`packages/captions/src/animations.ts`), with the same name; the option
+//   says it in `title_place`, and the option with none ("Automatic") leaves the title where it always was, so that no clip is drawn again for it. Where the
+//   title is drawn, off the faces and off captions planned on the picture, is `titleAt` in `packages/captions/src/scene.ts`; the captions move clear of it in
+//   `captionZone`. The place is part of `recipe.title`, which the captions' fingerprint holds whole (`captions::drawn_from`).
+// * A watermark and its place: what it is (`watermark`: the logo or the handle) and where (`watermark_place`) are options of two groups; a name in
+//   `clips::MarkPlace` and a row in `MARK_PLACES` (`packages/captions/src/moves.ts`). The top right corner is where it always was and is not written. A
+//   watermark with a place keeps clear of the title, the captions, the faces and the follow badge (`markSpot`); what it does not go with at all is said in
+//   `choice.rs` (`conflict_in`: the news banner and a title at the top of a frame that has it there).
+// * A group that matters only with another choice (where the title sits, how the card comes in, where the watermark is) says so in `when`: the screen shows
+//   it only then. A section the screen does not offer as a step (`offered: false`: the cards, which are picked as templates, and the moves) is still chosen
+//   by the ready-made looks and kept as a clip has it.
+// * A group the screen does not offer can be left as each clip has it: the choice says `KEEP` for it (the opening, the big moments, the cuts), and the
+//   recipe and the effects of that part are the clip's own (`Keep::on`, `Keep::effects`). The screen sends it for "Apply to all clips" when no template
+//   was picked, and for a clip whose own is not an option of the list (`choiceOfClip`).
+// * A choice saved before a group was split is read as the one that looks the same in `StyleChoice::deserialize` (`from_before_marks`), and the same in the
+//   window (`fromBeforeMarks` in `apps/desktop/src/lib/studio.ts`) for the choice a clip file has recorded.
 //
 // To switch a kind of video on or off: `enabled` on its entry in `kinds`. The kind of the video is handed to `StyleChoice::check`, `build`, `blocked` and `picks`,
 // to `look_for_video` and to `served` (the restyle job reads it from the library; the window asks for the list of the kind of the video it is opened for), so there is

@@ -5,17 +5,23 @@ use std::collections::BTreeMap;
 
 use super::super::settings::{self, Layouts};
 use super::super::slot::{
-    above_and_below, canvas_height, face_crop_is_fine, picture_width, stack_extras, Area, Fit, Layout, Reason, View,
-    Zones,
+    above_and_below, canvas_height, face_crop_is_fine, face_fits, not_too_big, picture_width, stack_extras, Area, Fit, Layout, Reason, View,
+    Zones, CANVAS_WIDTH,
 };
 
 pub struct TwoUp;
 
 /// The black between the bands.
-const BAND_GAP: f64 = 12.0;
+pub(super) const BAND_GAP: f64 = 12.0;
+/// A face is at most this share of its cell's width (a tall narrow cell shows the shoulders too).
+const FACE_WIDE: f64 = 0.5;
 /// How much of a band's height a face is, and where its middle sits in the band.
 const FACE_SHARE: f64 = 0.5;
 const FACE_MIDDLE: f64 = 0.48;
+/// The same when the pieces fill the frame, where the title and the captions are over them: the face a little smaller and higher, which leaves the low part
+/// of each piece for words.
+const FILL_FACE_SHARE: f64 = 0.4;
+const FILL_FACE_MIDDLE: f64 = 0.42;
 
 impl Layout for TwoUp {
     fn name(&self) -> &'static str {
@@ -38,22 +44,40 @@ impl Layout for TwoUp {
     }
 }
 
-/// People one above the other, each in a band of their own between the title and the captions: `faces` are shown top to bottom as `names`.
+/// People one above the other, each in a band of their own: `faces` are shown top to bottom as `names`.
 pub(super) fn stacked_fit(view: &View, faces: &[Area], names: &[&'static str]) -> Result<Fit, Reason> {
+    cells_fit(view, faces, names, &bands(&view.settings.zones, faces.len()))
+}
+
+/// Each of `faces` cut out of the picture and shown in its cell of the frame (`names` are the pieces). A plan for people cut out of a wide shot
+/// (`Layouts::cutout`) holds to the limits of `Layouts::several`: a face too small for its cell at the most a cut-out is enlarged is shown smaller in it, and
+/// only one that would still land tiny is refused.
+pub(super) fn cells_fit(view: &View, faces: &[Area], names: &[&'static str], cells: &[Area]) -> Result<Fit, Reason> {
     let rules = &view.settings.speaker_focus;
-    let bands = bands(&view.settings.zones, faces.len());
+    let several = view.settings.cutout.then_some(&view.settings.several);
     let mut crops = BTreeMap::new();
     let mut placement = BTreeMap::new();
     let mut clear = Vec::new();
     let mut enlargement: f64 = 0.0;
-    for ((piece, face), band) in names.iter().zip(faces).zip(bands) {
-        let crop = crop_for(face, &band, (view.width, view.height));
-        let scale = band.width / crop.width;
-        face_crop_is_fine(rules, &crop, face, scale)?;
+    for ((piece, face), cell) in names.iter().zip(faces).zip(cells) {
+        let aim = if fills(&view.settings.zones) { (FILL_FACE_SHARE, FILL_FACE_MIDDLE) } else { (FACE_SHARE, FACE_MIDDLE) };
+        let crop = crop_for(face, cell, (view.width, view.height), several.map(|limits| limits.max_enlargement), aim);
+        let scale = cell.width / crop.width;
+        match several {
+            Some(limits) => {
+                face_fits(rules, &crop, face)?;
+                // The crop is whole pixels, so it can be a hair past the most.
+                not_too_big(limits.max_enlargement * 1.01, scale)?;
+                if face.height * scale < limits.smallest_face {
+                    return Err(Reason::FaceSmall { landing: face.height * scale });
+                }
+            }
+            None => face_crop_is_fine(rules, &crop, face, scale)?,
+        }
         enlargement = enlargement.max(scale);
-        clear.push(face.mapped(&crop, &band));
+        clear.push(face.mapped(&crop, cell));
         crops.insert(*piece, crop);
-        placement.insert(*piece, band);
+        placement.insert(*piece, *cell);
     }
     Ok(Fit {
         crops,
@@ -64,43 +88,80 @@ pub(super) fn stacked_fit(view: &View, faces: &[Area], names: &[&'static str]) -
     })
 }
 
-/// The title above a stack of bands and the captions below it.
-pub(super) fn stack_zones(fit: &Fit, names: &[&str], settings: &Layouts) -> Option<Zones> {
-    let (top, bottom) = (fit.placement.get(names.first()?)?, fit.placement.get(names.last()?)?);
-    let both = Area::new(top.x, top.y, top.width, bottom.bottom() - top.y);
-    Some(above_and_below(&both, &settings.zones))
+/// Whether the pieces fill the whole frame: the captions are over the picture (or off) and the one-person picture fills the frame too.
+pub(super) fn fills(zones: &settings::Zones) -> bool {
+    zones.whole_frame && !zones.windowed()
 }
 
-/// Where the `count` bands are on the frame: one above the other, as tall as the title above and two lines of captions below leave room for.
-fn bands(zones: &settings::Zones, count: usize) -> Vec<Area> {
+/// The title and the captions of pieces `shown` from the first to the last: above and below them. When they fill the frame both are over the pieces, where
+/// no face is: the title over the first of `seams` (the lines between one row of people and the next, top to bottom), the captions over the last seam when
+/// there are two, else in the low part of the last row, under the face there.
+pub(super) fn cells_zones(shown: &Area, seams: &[f64], settings: &Layouts) -> Zones {
+    let zones = &settings.zones;
+    let (Some(first), Some(last), true) = (seams.first(), seams.last(), fills(zones)) else {
+        return above_and_below(shown, zones);
+    };
+    let (side, wide) = (f64::from(zones.side), CANVAS_WIDTH - 2.0 * f64::from(zones.side));
+    let (title_height, captions_height) = (f64::from(zones.title_height), f64::from(zones.captions_height));
+    let captions_y = if seams.len() > 1 { last - captions_height / 2.0 } else { shown.bottom() - f64::from(zones.bottom) - captions_height };
+    Zones {
+        title: Area::new(side, first - title_height / 2.0, wide, title_height),
+        captions: Area::new(side, captions_y, wide, captions_height),
+    }
+}
+
+/// The title above a stack of bands and the captions below it (over the seams of a stack that fills the frame).
+pub(super) fn stack_zones(fit: &Fit, names: &[&str], settings: &Layouts) -> Option<Zones> {
+    let placed: Vec<&Area> = names.iter().map(|name| fit.placement.get(name)).collect::<Option<_>>()?;
+    let (top, bottom) = (placed.first()?, placed.last()?);
+    let both = Area::new(top.x, top.y, top.width, bottom.bottom() - top.y);
+    let seams: Vec<f64> = placed.iter().skip(1).map(|band| band.y - BAND_GAP / 2.0).collect();
+    Some(cells_zones(&both, &seams, settings))
+}
+
+/// The room between the top and bottom margins that pieces may fill, as its top and its height: all of the frame (less a card's padding) when they fill it,
+/// else what the title above and two lines of captions below leave.
+pub(super) fn room(zones: &settings::Zones) -> (f64, f64) {
+    if fills(zones) {
+        let inset = f64::from(zones.inset);
+        return (inset, canvas_height(zones) - 2.0 * inset);
+    }
     let room = canvas_height(zones) - f64::from(zones.top) - f64::from(zones.bottom);
+    (f64::from(zones.top) + f64::from(zones.title_height) + f64::from(zones.gap), room - stack_extras(zones))
+}
+
+/// Where the `count` bands are on the frame: one above the other, as tall as the title above and two lines of captions below leave room for (the whole
+/// frame when the pieces fill it).
+fn bands(zones: &settings::Zones, count: usize) -> Vec<Area> {
     let (inset, wide) = (f64::from(zones.inset), picture_width(zones));
+    let (top, room) = room(zones);
     let gaps = BAND_GAP * (count as f64 - 1.0);
-    let height = ((room - stack_extras(zones) - gaps) / count as f64).floor();
-    let first = f64::from(zones.top)
-        + (room - (count as f64 * height + gaps + stack_extras(zones))) / 2.0
-        + f64::from(zones.title_height)
-        + f64::from(zones.gap);
+    let height = ((room - gaps) / count as f64).floor();
+    let first = top + (room - (count as f64 * height + gaps)) / 2.0;
     (0..count)
         .map(|at| Area::new(inset, first + at as f64 * (height + BAND_GAP), wide, height))
         .collect()
 }
 
-/// The part of the picture shown in a band: the band's shape, as tall as makes the face `FACE_SHARE` of it (no smaller than the most
-/// the picture may be enlarged allows is checked by the caller), centred on the face, and inside the picture.
-fn crop_for(face: &Area, band: &Area, (width, height): (f64, f64)) -> Area {
-    let shape = band.width / band.height;
-    let mut tall = face.height / FACE_SHARE;
+/// The part of the picture shown in a cell: the cell's shape, as tall as makes the face `share` of its height (its middle at `middle`) and no more than `FACE_WIDE` of its width,
+/// no closer than `most` enlarges it (when given; otherwise the caller checks), centred on the face, and inside the picture.
+fn crop_for(face: &Area, cell: &Area, (width, height): (f64, f64), most: Option<f64>, (share, middle): (f64, f64)) -> Area {
+    let shape = cell.width / cell.height;
+    let mut tall = (face.height / share).max(face.width / FACE_WIDE / shape);
+    if let Some(most) = most {
+        tall = tall.max(cell.height / most);
+    }
     if tall * shape > width {
         tall = width / shape;
     }
     tall = tall.min(height);
-    let wide = (tall * shape / 2.0).floor() * 2.0;
-    let tall = (wide / shape).floor();
+    // Whole even pixels: rounded up where the crop is at its closest, so that it is never a hair past the most it may be enlarged.
+    let wide = if most.is_some() { ((tall * shape / 2.0).ceil() * 2.0).min((width / 2.0).floor() * 2.0) } else { (tall * shape / 2.0).floor() * 2.0 };
+    let tall = (wide / shape).floor().min(height);
     let (cx, cy) = face.centre();
     Area::new(
         (cx - wide / 2.0).clamp(0.0, width - wide).floor(),
-        (cy - FACE_MIDDLE * tall).clamp(0.0, height - tall).floor(),
+        (cy - middle * tall).clamp(0.0, height - tall).floor(),
         wide,
         tall,
     )
@@ -124,6 +185,7 @@ mod tests {
             focus: top,
             partner: bottom,
             third: None,
+            fourth: None,
             camera: None,
             allow_zoom: false,
             settings,

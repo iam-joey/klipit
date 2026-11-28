@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "comment": "The Style Studio list: what a clip's look is made of, in six sections of groups of options, with the ready-made styles. The engine reads it (crates/engine/src/studio) and serves it to the desktop app. An option is `ready` when `maps_to` says how it becomes an engine setting; a `to_build` option is shown switched off.",
+  "comment": "The Style Studio list: what a clip's look is made of, in sections of groups of options, with the ready-made styles (the templates). The engine reads it (crates/engine/src/studio) and serves it to the desktop app. An option is `ready` when `maps_to` says how it becomes an engine setting; a `to_build` option is shown switched off. The six sections that are `offered` are the steps of the screen's Manual mode; the others (the cards, the moves) are set by the templates and kept as a clip has them.",
   "kinds": [
     {
       "id": "podcast",
@@ -16,6 +16,9 @@
   "defaults": {
     "podcast": {
       "frame": "centered",
+      "frame2": "whole",
+      "frame3": "speaker",
+      "frame4": "speaker",
       "size": "9:16",
       "capLook": "bold",
       "capAnim": "twoatatime",
@@ -29,10 +32,17 @@
       "opening": "vopen",
       "emph": "none",
       "cuts": "hard",
-      "ending": "stop"
+      "ending": "stop",
+      "titlePos": "auto",
+      "cardIn": "cut",
+      "watermark": "none",
+      "markPos": "tr"
     },
     "gaming": {
       "frame": "split",
+      "frame2": "whole",
+      "frame3": "whole",
+      "frame4": "whole",
       "size": "9:16",
       "capLook": "none",
       "capAnim": "onebyone",
@@ -46,7 +56,11 @@
       "opening": "hard",
       "emph": "none",
       "cuts": "hard",
-      "ending": "stop"
+      "ending": "stop",
+      "titlePos": "auto",
+      "cardIn": "cut",
+      "watermark": "none",
+      "markPos": "tr"
     }
   },
   "sections": [
@@ -59,12 +73,13 @@
       "groups": [
         {
           "id": "frame",
-          "label": "Frame",
+          "label": "One person on screen",
           "options": [
             {
               "id": "solo",
-              "label": "Solo",
+              "label": "Full screen",
               "gaming_label": "Game only",
+              "tip": "The speaker fills the whole screen, the captions on the picture under the face.",
               "status": "ready",
               "applies": [
                 "podcast",
@@ -73,7 +88,67 @@
               "maps_to": {
                 "layout": "game_only",
                 "podcast": {
-                  "layout": "speaker_focus"
+                  "layout": "speaker_focus",
+                  "frame": "solo"
+                }
+              }
+            },
+            {
+              "id": "tall",
+              "label": "Tall window",
+              "tip": "The speaker close in a tall window, the title above it.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "layout": "speaker_focus",
+                "frame": "tall"
+              }
+            },
+            {
+              "id": "square",
+              "label": "Square window",
+              "tip": "The speaker close in a square window, the title above it.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "layout": "speaker_focus",
+                "frame": "square"
+              }
+            },
+            {
+              "id": "close",
+              "label": "Wide close-up",
+              "tip": "Head and shoulders in a wide window.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "layout": "speaker_focus",
+                "frame": "close"
+              }
+            },
+            {
+              "id": "centered",
+              "label": "Whole shot",
+              "gaming_label": "Game centred",
+              "tip": "The whole wide picture as a band, the title above and the captions under it.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "layout": "band_on_black",
+                "layout_with_blur": "full_frame_on_blur",
+                "podcast": {
+                  "layout": "band_on_black",
+                  "layout_with_blur": "full_frame_on_blur",
+                  "frame": "centered"
                 }
               }
             },
@@ -83,15 +158,10 @@
               "gaming_label": "Face on top, game below",
               "status": "ready",
               "applies": [
-                "podcast",
                 "gaming"
               ],
               "maps_to": {
-                "layout": "facecam_above_gameplay",
-                "podcast": {
-                  "layout": "band_on_black",
-                  "frame": "split"
-                }
+                "layout": "facecam_above_gameplay"
               }
             },
             {
@@ -112,41 +182,10 @@
               "gaming_label": "Game full, face in corner",
               "status": "ready",
               "applies": [
-                "podcast",
                 "gaming"
               ],
               "maps_to": {
-                "layout": "game_with_window",
-                "podcast": {
-                  "layout": "band_on_black",
-                  "frame": "pip"
-                }
-              }
-            },
-            {
-              "id": "trio",
-              "label": "Trio",
-              "status": "ready",
-              "applies": [
-                "podcast"
-              ],
-              "maps_to": {
-                "layout": "band_on_black",
-                "frame": "trio"
-              }
-            },
-            {
-              "id": "centered",
-              "label": "Centred",
-              "gaming_label": "Game centred",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "layout": "band_on_black",
-                "layout_with_blur": "full_frame_on_blur"
+                "layout": "game_with_window"
               }
             },
             {
@@ -155,12 +194,170 @@
               "gaming_label": "Wide clip",
               "status": "ready",
               "applies": [
-                "podcast",
                 "gaming"
               ],
               "maps_to": {
                 "layout": "full_frame_on_dark",
                 "layout_with_blur": "full_frame_on_blur"
+              }
+            }
+          ]
+        },
+        {
+          "id": "frame2",
+          "label": "Two people on screen",
+          "options": [
+            {
+              "id": "speaker",
+              "label": "Speaker only",
+              "tip": "Only whoever is talking, in the one-person frame. It switches when another person talks.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "two": "speaker"
+              }
+            },
+            {
+              "id": "stacked",
+              "label": "Stacked",
+              "tip": "One person on top, the other below.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "two": "stacked"
+              }
+            },
+            {
+              "id": "side",
+              "label": "Side by side",
+              "tip": "Two tall pictures next to each other, the title above and the captions under them.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "two": "side"
+              }
+            },
+            {
+              "id": "pip",
+              "label": "Picture in picture",
+              "tip": "The talker fills the screen, the other person in a round window.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "two": "pip"
+              }
+            },
+            {
+              "id": "whole",
+              "label": "Whole shot",
+              "tip": "The whole wide picture, everyone in it.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "podcast": {
+                  "two": "whole"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "frame3",
+          "label": "Three people on screen",
+          "options": [
+            {
+              "id": "speaker",
+              "label": "Speaker only",
+              "tip": "Only whoever is talking, in the one-person frame. It switches when another person talks.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "three": "speaker"
+              }
+            },
+            {
+              "id": "stacked",
+              "label": "Three stacked",
+              "tip": "Three people, one above the other.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "three": "stacked"
+              }
+            },
+            {
+              "id": "whole",
+              "label": "Whole shot",
+              "tip": "The whole wide picture, everyone in it.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "podcast": {
+                  "three": "whole"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "frame4",
+          "label": "Four people on screen",
+          "options": [
+            {
+              "id": "speaker",
+              "label": "Speaker only",
+              "tip": "Only whoever is talking, in the one-person frame. It switches when another person talks.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "four": "speaker"
+              }
+            },
+            {
+              "id": "grid",
+              "label": "Grid of four",
+              "tip": "Four people, two by two.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "four": "grid"
+              }
+            },
+            {
+              "id": "whole",
+              "label": "Whole shot",
+              "tip": "The whole wide picture, everyone in it.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "podcast": {
+                  "four": "whole"
+                }
               }
             }
           ]
@@ -211,13 +408,30 @@
       "id": "captions",
       "number": "02",
       "title": "Captions",
-      "sub": "How the words look and how they arrive. These are the real words of the clip.",
+      "sub": "How the words look, where they sit and how they arrive. These are the real words of the clip.",
       "gaming_sub": "Most gaming reels have no captions; the title box does the work.",
       "groups": [
         {
           "id": "capLook",
-          "label": "Look",
+          "label": "Captions",
           "options": [
+            {
+              "id": "none",
+              "label": "None",
+              "tip": "No captions at all.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "captions_off": true,
+                "caption_style": "gaming",
+                "podcast": {
+                  "captions_off": true
+                }
+              }
+            },
             {
               "id": "bold",
               "label": "Bold Caps",
@@ -308,26 +522,325 @@
               }
             },
             {
-              "id": "none",
-              "label": "No captions",
+              "id": "glowslant",
+              "label": "Slanted glow",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "glow_slant"
+              }
+            },
+            {
+              "id": "glowone",
+              "label": "Glowing word",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "glow_word"
+              }
+            },
+            {
+              "id": "glowcaps",
+              "label": "Small glowing capitals",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "glow_caps"
+              }
+            },
+            {
+              "id": "smallcaps",
+              "label": "Small capitals",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "small_caps"
+              }
+            },
+            {
+              "id": "soft",
+              "label": "Soft small",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "soft"
+              }
+            },
+            {
+              "id": "softyellow",
+              "label": "Soft yellow",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "soft_yellow"
+              }
+            },
+            {
+              "id": "serifglow",
+              "label": "Serif glow",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "serif_glow"
+              }
+            },
+            {
+              "id": "scriptaccent",
+              "label": "Red caps, script line",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "script_accent"
+              }
+            },
+            {
+              "id": "redwall",
+              "label": "Red wall caps",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "red_wall"
+              }
+            },
+            {
+              "id": "bigword",
+              "label": "Big light word",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "big_word"
+              }
+            },
+            {
+              "id": "giantcaps",
+              "label": "Giant caps",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "giant_caps"
+              }
+            },
+            {
+              "id": "thinside",
+              "label": "Thin condensed",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "thin_beside"
+              }
+            },
+            {
+              "id": "scatter",
+              "label": "Scattered thin words",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "scatter"
+              }
+            },
+            {
+              "id": "floating",
+              "label": "Clean floating words",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "floating"
+              }
+            },
+            {
+              "id": "stackglow",
+              "label": "Glowing stack",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "stack_glow"
+              }
+            }
+          ]
+        },
+        {
+          "id": "capPos",
+          "label": "Position",
+          "when": {
+            "capLook": [
+              "bold",
+              "clean",
+              "box",
+              "serif",
+              "story",
+              "neon",
+              "glowphrase",
+              "glowslant",
+              "glowone",
+              "glowcaps",
+              "smallcaps",
+              "soft",
+              "softyellow",
+              "serifglow",
+              "scriptaccent",
+              "redwall",
+              "bigword",
+              "giantcaps",
+              "thinside",
+              "scatter",
+              "floating",
+              "stackglow"
+            ]
+          },
+          "options": [
+            {
+              "id": "below",
+              "label": "Below the picture",
               "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
               "maps_to": {
-                "captions_off": true,
-                "caption_style": "gaming",
-                "podcast": {
-                  "captions_off": true
-                }
+                "caption_place": "below"
+              }
+            },
+            {
+              "id": "over",
+              "label": "Over the picture",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "caption_place": "over"
+              }
+            },
+            {
+              "id": "middle",
+              "label": "Middle",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "caption_place": "middle"
+              }
+            },
+            {
+              "id": "top",
+              "label": "Near the top",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "top"
+              }
+            },
+            {
+              "id": "low",
+              "label": "Bottom of the picture",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "low"
+              }
+            },
+            {
+              "id": "chest",
+              "label": "Under the face",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "chest"
+              }
+            },
+            {
+              "id": "beside",
+              "label": "In the free space by the faces",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "beside"
+              }
+            },
+            {
+              "id": "banner",
+              "label": "Big, clear of the face",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "banner"
               }
             }
-          ]
+          ],
+          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin. In the free space by the faces puts the words beside the speaker, or between two people: it needs a frame with room there (Wide close-up or Whole shot)."
         },
         {
           "id": "capAnim",
           "label": "Animation",
+          "when": {
+            "capLook": [
+              "bold",
+              "clean",
+              "box",
+              "serif",
+              "story",
+              "neon",
+              "glowphrase",
+              "glowslant",
+              "glowone",
+              "glowcaps",
+              "smallcaps",
+              "soft",
+              "softyellow",
+              "serifglow",
+              "scriptaccent",
+              "redwall",
+              "bigword",
+              "giantcaps",
+              "thinside",
+              "scatter",
+              "floating",
+              "stackglow"
+            ]
+          },
           "options": [
             {
               "id": "onebyone",
@@ -412,71 +925,66 @@
               "maps_to": {
                 "caption_anim": "fullline"
               }
+            },
+            {
+              "id": "softin",
+              "label": "Soft fade-in",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "caption_anim": "softin"
+              }
+            },
+            {
+              "id": "lightup",
+              "label": "Dim, then lit",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "caption_anim": "lightup"
+              }
             }
           ]
-        },
-        {
-          "id": "capPos",
-          "label": "Position",
-          "options": [
-            {
-              "id": "below",
-              "label": "Below the picture",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "caption_place": "below"
-              }
-            },
-            {
-              "id": "over",
-              "label": "Over the picture",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "caption_place": "over"
-              }
-            },
-            {
-              "id": "middle",
-              "label": "Middle",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "caption_place": "middle"
-              }
-            },
-            {
-              "id": "top",
-              "label": "Near the top",
-              "status": "ready",
-              "applies": [
-                "podcast"
-              ],
-              "maps_to": {
-                "caption_place": "top"
-              }
-            }
-          ],
-          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin."
-        },
+        }
+      ]
+    },
+    {
+      "id": "title",
+      "number": "03",
+      "title": "Title",
+      "sub": "The line that says what the clip is about: how it looks and where it sits.",
+      "gaming_sub": "The title box on the seam.",
+      "groups": [
         {
           "id": "headline",
-          "label": "Headline",
+          "label": "Title",
           "options": [
             {
+              "id": "off",
+              "label": "None",
+              "tip": "No title.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "off"
+                }
+              }
+            },
+            {
               "id": "on",
-              "label": "Headline on top",
+              "label": "Title box",
               "gaming_label": "Title box",
+              "tip": "The big title of the caption look, with one word in colour.",
               "status": "ready",
               "applies": [
                 "podcast",
@@ -489,8 +997,70 @@
               }
             },
             {
+              "id": "plain",
+              "label": "Small plain line",
+              "tip": "A small white line with one word in red.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "look": "plain"
+                }
+              }
+            },
+            {
+              "id": "plainemoji",
+              "label": "Small line + emoji",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "look": "plain",
+                  "emoji": "skull"
+                }
+              }
+            },
+            {
+              "id": "plaincaps",
+              "label": "Small capitals, red word",
+              "tip": "Small white capitals with one red word and an emoji.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "look": "plain_caps",
+                  "emoji": "skull"
+                }
+              }
+            },
+            {
+              "id": "seriftwo",
+              "label": "Two serif lines",
+              "tip": "Two lines of serif letters, white and then blue.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "look": "serif_two"
+                }
+              }
+            },
+            {
               "id": "sub",
-              "label": "Headline + sub-line",
+              "label": "With a second line",
+              "tip": "The title box with a smaller line of your own under it.",
               "status": "ready",
               "applies": [
                 "podcast"
@@ -501,19 +1071,378 @@
                   "text": ""
                 }
               }
+            }
+          ]
+        },
+        {
+          "id": "titlePos",
+          "label": "Title place",
+          "hint": "Automatic is where the title has always been: above the picture, or under the face on a full-screen picture. Over the picture the title keeps off the faces, and the captions keep clear of it.",
+          "when": {
+            "headline": [
+              "on",
+              "plain",
+              "plainemoji",
+              "plaincaps",
+              "seriftwo",
+              "sub"
+            ]
+          },
+          "options": [
+            {
+              "id": "auto",
+              "label": "Automatic",
+              "tip": "Where the title’s look and the frame put it.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {}
             },
             {
-              "id": "off",
-              "label": "No headline",
-              "gaming_label": "No title",
+              "id": "top",
+              "label": "Top",
+              "tip": "At the top of the frame.",
               "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
               "maps_to": {
-                "title": {
-                  "mode": "off"
+                "title_place": "top"
+              }
+            },
+            {
+              "id": "middle",
+              "label": "Middle",
+              "tip": "Over the middle of the picture, clear of the faces.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "title_place": "middle"
+              }
+            },
+            {
+              "id": "bottom",
+              "label": "Bottom",
+              "tip": "Over the lower part of the picture, clear of the faces.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "title_place": "bottom"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "background",
+      "number": "04",
+      "title": "Background and colour",
+      "sub": "What shows behind the video, and the colour look of the video itself.",
+      "groups": [
+        {
+          "id": "bg",
+          "label": "Background",
+          "hint": "Shows wherever the picture does not fill the frame.",
+          "options": [
+            {
+              "id": "black",
+              "label": "None",
+              "tip": "Plain black behind the picture.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "background": "black"
+              }
+            },
+            {
+              "id": "blur",
+              "label": "Blurred video",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "background": "blur"
+              }
+            },
+            {
+              "id": "color",
+              "label": "Solid colour",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "background": "colour"
+              }
+            },
+            {
+              "id": "gradient",
+              "label": "Gradient",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "background": "gradient"
+              }
+            },
+            {
+              "id": "image",
+              "label": "Your own image",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "background": "image"
+              }
+            }
+          ]
+        },
+        {
+          "id": "pad",
+          "label": "Edges",
+          "options": [
+            {
+              "id": "0",
+              "label": "None",
+              "tip": "The picture goes edge to edge.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {}
+            },
+            {
+              "id": "p",
+              "label": "Padding",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "pad": "padded"
+              }
+            },
+            {
+              "id": "r",
+              "label": "Padding + rounded",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "pad": "rounded"
+              }
+            },
+            {
+              "id": "c",
+              "label": "Rounded corners",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "pad": "corners"
+              }
+            }
+          ]
+        },
+        {
+          "id": "look",
+          "label": "Colour look",
+          "options": [
+            {
+              "id": "natural",
+              "label": "None",
+              "tip": "The colours of the video as they are.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {}
+            },
+            {
+              "id": "dark",
+              "label": "Dark",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "look": "dark"
+              }
+            },
+            {
+              "id": "bw",
+              "label": "Black and white",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "look": "bw"
+              }
+            },
+            {
+              "id": "warm",
+              "label": "Warm",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "look": "warm"
+              }
+            },
+            {
+              "id": "film",
+              "label": "Film",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "look": "film"
+              }
+            },
+            {
+              "id": "teal",
+              "label": "Teal and orange",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "look": "teal"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "music",
+      "number": "05",
+      "title": "Music",
+      "sub": "One of your songs under the voice.",
+      "gaming_sub": "Most gaming clips keep the stream's own sound.",
+      "numbers": [
+        {
+          "id": "volume",
+          "label": "Song volume",
+          "unit": "dB under the voice",
+          "min": -30,
+          "max": -6,
+          "default": -6,
+          "used_by": [
+            "steady",
+            "rise"
+          ],
+          "low": "Quieter",
+          "high": "Louder"
+        },
+        {
+          "id": "peak",
+          "label": "Rises to",
+          "unit": "dB against the voice",
+          "min": -12,
+          "max": 0,
+          "default": -1.5,
+          "used_by": [
+            "rise"
+          ],
+          "shown": false
+        },
+        {
+          "id": "rise",
+          "label": "Rise lasts",
+          "unit": "seconds",
+          "min": 2,
+          "max": 10,
+          "default": 5,
+          "used_by": [
+            "rise"
+          ],
+          "shown": false
+        }
+      ],
+      "groups": [
+        {
+          "id": "music",
+          "label": "Music",
+          "options": [
+            {
+              "id": "none",
+              "label": "No music",
+              "tip": "The voice alone.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "clear_music": true
+              }
+            },
+            {
+              "id": "steady",
+              "label": "Quiet under the voice",
+              "tip": "Your song plays softly the whole clip.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "music": {
+                  "family": "slowed-phonk",
+                  "level": -6.0
+                },
+                "steady_music": true
+              }
+            },
+            {
+              "id": "rise",
+              "label": "Gets louder at the end",
+              "tip": "Soft, then louder in the last seconds.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "music": {
+                  "family": "slowed-phonk",
+                  "level": -6.0,
+                  "rise": {
+                    "peak": -1.5,
+                    "seconds": 5.0
+                  }
                 }
               }
             }
@@ -522,11 +1451,261 @@
       ]
     },
     {
+      "id": "ending",
+      "number": "06",
+      "title": "Ending and logo",
+      "sub": "What the clip ends on, and your own mark on the picture.",
+      "groups": [
+        {
+          "id": "ending",
+          "label": "Ending",
+          "play": true,
+          "options": [
+            {
+              "id": "stop",
+              "label": "None",
+              "tip": "The clip just stops.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {}
+            },
+            {
+              "id": "handle",
+              "label": "Your handle",
+              "tip": "Your handle on a black card after the clip.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "card": "handle"
+              }
+            },
+            {
+              "id": "logocard",
+              "label": "Your logo",
+              "tip": "Your logo on a black card after the clip.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "card": "logo"
+              }
+            },
+            {
+              "id": "follow",
+              "label": "Follow badge",
+              "tip": "A “Follow for more” badge over the last seconds.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "follow": {}
+              }
+            }
+          ]
+        },
+        {
+          "id": "cardIn",
+          "label": "How the card comes in",
+          "when": {
+            "ending": [
+              "handle",
+              "logocard"
+            ]
+          },
+          "play": true,
+          "options": [
+            {
+              "id": "cut",
+              "label": "Cut",
+              "tip": "The picture cuts to the card.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "end_card": {
+                  "seconds": 1.85,
+                  "fade_in": 0.333
+                }
+              }
+            },
+            {
+              "id": "fade",
+              "label": "Fade",
+              "tip": "The picture fades to the card.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "end_card": {
+                  "seconds": 2.5,
+                  "fade_in": 0.27,
+                  "fade_out": 0.2,
+                  "picture_fade": 0.2,
+                  "text_look": "mark"
+                }
+              }
+            },
+            {
+              "id": "glow",
+              "label": "Glow",
+              "tip": "A quick fade, and the card breathes in and out.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "end_card": {
+                  "seconds": 2.55,
+                  "fade_in": 0.47,
+                  "fade_out": 0.5,
+                  "picture_fade": 0.166,
+                  "text_look": "mark"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "watermark",
+          "label": "Watermark",
+          "hint": "On the picture through the whole clip.",
+          "options": [
+            {
+              "id": "none",
+              "label": "None",
+              "tip": "No watermark.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {}
+            },
+            {
+              "id": "logo",
+              "label": "Your logo",
+              "tip": "Your logo, small, through the whole clip.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "watermark": "logo"
+              }
+            },
+            {
+              "id": "handle",
+              "label": "Your handle",
+              "tip": "Your handle, small, through the whole clip.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "watermark": "handle"
+              }
+            }
+          ]
+        },
+        {
+          "id": "markPos",
+          "label": "Watermark place",
+          "hint": "It moves along its edge when a title, the captions or a face is in the way.",
+          "when": {
+            "watermark": [
+              "logo",
+              "handle"
+            ]
+          },
+          "options": [
+            {
+              "id": "tl",
+              "label": "Top left",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "watermark_place": "top_left"
+              }
+            },
+            {
+              "id": "tr",
+              "label": "Top right",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "watermark_place": "top_right"
+              }
+            },
+            {
+              "id": "bl",
+              "label": "Bottom left",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "watermark_place": "bottom_left"
+              }
+            },
+            {
+              "id": "br",
+              "label": "Bottom right",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "watermark_place": "bottom_right"
+              }
+            },
+            {
+              "id": "bc",
+              "label": "Bottom centre",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "watermark_place": "bottom_centre"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "templates",
-      "number": "03",
+      "number": "07",
       "title": "Templates",
       "sub": "Wrap the clip in a card. The clip title becomes the hook.",
       "gaming_sub": "Wrap the clip in a post card.",
+      "offered": false,
       "groups": [
         {
           "id": "template",
@@ -640,295 +1819,11 @@
       ]
     },
     {
-      "id": "background",
-      "number": "04",
-      "title": "Background and colour",
-      "sub": "What shows behind the video, and the colour look of the video itself.",
-      "groups": [
-        {
-          "id": "bg",
-          "label": "Background",
-          "hint": "A colour, gradient or picture only shows with the Centred frame or Wide clip, or when the video card has padding.",
-          "options": [
-            {
-              "id": "black",
-              "label": "Black",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "background": "black"
-              }
-            },
-            {
-              "id": "blur",
-              "label": "Blurred video",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "background": "blur"
-              }
-            },
-            {
-              "id": "color",
-              "label": "Solid colour",
-              "status": "ready",
-              "applies": [
-                "podcast"
-              ],
-              "maps_to": {
-                "background": "colour"
-              }
-            },
-            {
-              "id": "gradient",
-              "label": "Gradient",
-              "status": "ready",
-              "applies": [
-                "podcast"
-              ],
-              "maps_to": {
-                "background": "gradient"
-              }
-            },
-            {
-              "id": "image",
-              "label": "Your own image",
-              "status": "ready",
-              "applies": [
-                "podcast"
-              ],
-              "maps_to": {
-                "background": "image"
-              }
-            }
-          ]
-        },
-        {
-          "id": "pad",
-          "label": "Video card",
-          "options": [
-            {
-              "id": "0",
-              "label": "Edge to edge",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {}
-            },
-            {
-              "id": "p",
-              "label": "Padding",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "pad": "padded"
-              }
-            },
-            {
-              "id": "r",
-              "label": "Padding + rounded",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "pad": "rounded"
-              }
-            }
-          ]
-        },
-        {
-          "id": "look",
-          "label": "Colour look",
-          "options": [
-            {
-              "id": "natural",
-              "label": "Natural",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {}
-            },
-            {
-              "id": "dark",
-              "label": "Dark",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "look": "dark"
-              }
-            },
-            {
-              "id": "bw",
-              "label": "Black and white",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "look": "bw"
-              }
-            },
-            {
-              "id": "warm",
-              "label": "Warm",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "look": "warm"
-              }
-            },
-            {
-              "id": "film",
-              "label": "Film",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "look": "film"
-              }
-            },
-            {
-              "id": "teal",
-              "label": "Teal and orange",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "look": "teal"
-              }
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "music",
-      "number": "05",
-      "title": "Music",
-      "sub": "One song under the whole clip, picked to fit the mood.",
-      "gaming_sub": "Most gaming clips keep the stream's own sound.",
-      "numbers": [
-        {
-          "id": "volume",
-          "label": "Music volume",
-          "unit": "dB under the voice",
-          "min": -30,
-          "max": -6,
-          "default": -6,
-          "used_by": [
-            "steady",
-            "rise"
-          ]
-        },
-        {
-          "id": "peak",
-          "label": "Rises to",
-          "unit": "dB against the voice",
-          "min": -12,
-          "max": 0,
-          "default": -1.5,
-          "used_by": [
-            "rise"
-          ]
-        },
-        {
-          "id": "rise",
-          "label": "Rise lasts",
-          "unit": "seconds",
-          "min": 2,
-          "max": 10,
-          "default": 5,
-          "used_by": [
-            "rise"
-          ]
-        }
-      ],
-      "groups": [
-        {
-          "id": "music",
-          "label": "Music",
-          "options": [
-            {
-              "id": "none",
-              "label": "No music",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "clear_music": true
-              }
-            },
-            {
-              "id": "steady",
-              "label": "Quiet under the voice",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "music": {
-                  "family": "slowed-phonk",
-                  "level": -6.0
-                },
-                "steady_music": true
-              }
-            },
-            {
-              "id": "rise",
-              "label": "Rises at the end",
-              "status": "ready",
-              "applies": [
-                "podcast"
-              ],
-              "maps_to": {
-                "music": {
-                  "family": "slowed-phonk",
-                  "level": -6.0,
-                  "rise": {
-                    "peak": -1.5,
-                    "seconds": 5.0
-                  }
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "moves",
-      "number": "06",
+      "number": "08",
       "title": "Moves",
       "sub": "Click one to play it on the preview.",
+      "offered": false,
       "groups": [
         {
           "id": "opening",
@@ -1038,13 +1933,57 @@
                   "to": 3600.0
                 }
               }
+            },
+            {
+              "id": "laugh",
+              "label": "Emoji pop",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "emph": "laugh"
+              }
+            },
+            {
+              "id": "skull",
+              "label": "Skull pop",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "emph": "skull"
+              }
+            },
+            {
+              "id": "line",
+              "label": "Glowing line",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "emph": "line"
+              }
+            },
+            {
+              "id": "lineskull",
+              "label": "Glowing line + skull",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "emph": "line_skull"
+              }
             }
           ]
         },
         {
           "id": "cuts",
           "label": "Cuts",
-          "hint": "The flare shows where the picture jumps: another speaker comes in, or a stretch was cut out. A clip with no cut gets one at the start.",
+          "hint": "A cut is where the picture jumps: another speaker comes in, or a stretch was cut out. The light leak flares once at the start of a clip with no cut.",
           "play": true,
           "options": [
             {
@@ -1067,61 +2006,38 @@
               "maps_to": {
                 "cuts": "leak"
               }
-            }
-          ]
-        },
-        {
-          "id": "ending",
-          "label": "Ending",
-          "play": true,
-          "options": [
-            {
-              "id": "stop",
-              "label": "Hard stop",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {}
             },
             {
-              "id": "handle",
-              "label": "Handle card",
+              "id": "dissolve",
+              "label": "Quick dissolve",
               "status": "ready",
               "applies": [
-                "podcast",
-                "gaming"
+                "podcast"
               ],
               "maps_to": {
-                "end_card": {
-                  "seconds": 1.85,
-                  "fade_in": 0.333
-                }
+                "cuts": "dissolve"
               }
             },
             {
-              "id": "follow",
-              "label": "Follow badge",
+              "id": "slide",
+              "label": "Quick slide",
               "status": "ready",
               "applies": [
-                "podcast",
-                "gaming"
+                "podcast"
               ],
               "maps_to": {
-                "follow": {}
+                "cuts": "slide"
               }
             },
             {
-              "id": "logo",
-              "label": "Logo watermark",
+              "id": "dip",
+              "label": "Dip to black",
               "status": "ready",
               "applies": [
-                "podcast",
-                "gaming"
+                "podcast"
               ],
               "maps_to": {
-                "watermark": true
+                "cuts": "dip"
               }
             }
           ]
@@ -1130,6 +2046,23 @@
     }
   ],
   "styles": [
+    {
+      "id": "raw",
+      "kind": "podcast",
+      "label": "None",
+      "description": "A plain clip: full screen on whoever is speaking, with no captions, title, card or music.",
+      "tags": [],
+      "set": {
+        "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "none",
+        "headline": "off",
+        "music": "none",
+        "opening": "hard"
+      }
+    },
     {
       "id": "punch",
       "kind": "podcast",
@@ -1148,6 +2081,9 @@
       "tags": [],
       "set": {
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "look": "dark",
         "capPos": "over",
         "headline": "off",
@@ -1164,6 +2100,9 @@
       ],
       "set": {
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "capLook": "clean",
         "capAnim": "highlight",
         "capPos": "over",
@@ -1179,7 +2118,7 @@
         "hindi"
       ],
       "set": {
-        "frame": "wide",
+        "frame": "centered",
         "bg": "blur",
         "pad": "r",
         "capLook": "box",
@@ -1190,13 +2129,32 @@
     {
       "id": "x",
       "kind": "podcast",
-      "label": "Post card",
+      "label": "Post card, light",
       "description": "Your clip inside a post card with your name and handle.",
       "tags": [
         "cards"
       ],
       "set": {
+        "frame3": "whole",
+        "frame4": "whole",
         "template": "xlight",
+        "capLook": "box",
+        "capAnim": "highlight",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "xdark",
+      "kind": "podcast",
+      "label": "Post card, dark",
+      "description": "Your clip inside a dark post card with your name and handle.",
+      "tags": [
+        "cards"
+      ],
+      "set": {
+        "frame3": "whole",
+        "frame4": "whole",
+        "template": "xdark",
         "capLook": "box",
         "capAnim": "highlight",
         "opening": "hard"
@@ -1211,6 +2169,8 @@
         "cards"
       ],
       "set": {
+        "frame3": "whole",
+        "frame4": "whole",
         "template": "news",
         "capAnim": "popin",
         "opening": "flash"
@@ -1227,6 +2187,9 @@
       "set": {
         "template": "tiktok",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "capLook": "box",
         "capAnim": "highlight",
         "capPos": "over",
@@ -1234,18 +2197,42 @@
       }
     },
     {
-      "id": "raw",
+      "id": "poll",
       "kind": "podcast",
-      "label": "Raw cut",
-      "description": "Just the clip. No captions, headline or music.",
+      "label": "Poll sticker",
+      "description": "Full frame with a poll sticker on top.",
       "tags": [
-        "raw"
+        "cards"
       ],
       "set": {
+        "template": "poll",
         "frame": "solo",
-        "capLook": "none",
-        "headline": "off",
-        "music": "none",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "box",
+        "capAnim": "highlight",
+        "capPos": "over",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "comment",
+      "kind": "podcast",
+      "label": "Comment reply",
+      "description": "Full frame with the comment the clip answers on top.",
+      "tags": [
+        "cards"
+      ],
+      "set": {
+        "template": "comment",
+        "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "box",
+        "capAnim": "highlight",
+        "capPos": "over",
         "opening": "hard"
       }
     },
@@ -1304,13 +2291,17 @@
       "id": "hi_glow_window",
       "kind": "podcast",
       "label": "Glow word, in a window",
-      "description": "Picture in the middle, capitals with one glowing word, low on the picture.",
+      "description": "The speaker in a tall window on black, small slanted glowing capitals low on the picture with the last words bigger.",
       "tags": [
         "hindi"
       ],
       "set": {
-        "capLook": "neon",
-        "capAnim": "highlight",
+        "frame": "tall",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "glowslant",
+        "capAnim": "buildup",
         "capPos": "over",
         "headline": "off",
         "opening": "hard"
@@ -1320,15 +2311,18 @@
       "id": "hi_glow_full",
       "kind": "podcast",
       "label": "Glow word, full frame",
-      "description": "Full frame, capitals with one glowing word, low on the picture.",
+      "description": "Full frame, one glowing word in capitals at a time under the face.",
       "tags": [
         "hindi"
       ],
       "set": {
         "frame": "solo",
-        "capLook": "neon",
-        "capAnim": "highlight",
-        "capPos": "over",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "glowone",
+        "capAnim": "onebyone",
+        "capPos": "chest",
         "headline": "off",
         "opening": "hard"
       }
@@ -1337,15 +2331,18 @@
       "id": "hi_caps_full",
       "kind": "podcast",
       "label": "Capitals, one yellow word",
-      "description": "Full frame, capitals building up line by line with one word in yellow.",
+      "description": "Full frame, one small white capital word at a time under the face, the clip's key words in yellow.",
       "tags": [
         "hindi"
       ],
       "set": {
         "frame": "solo",
-        "capLook": "bold",
-        "capAnim": "buildup",
-        "capPos": "over",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "smallcaps",
+        "capAnim": "onebyone",
+        "capPos": "chest",
         "headline": "off",
         "opening": "hard"
       }
@@ -1354,14 +2351,19 @@
       "id": "hi_title_band",
       "kind": "podcast",
       "label": "Title band, soft captions",
-      "description": "A short title on top, the picture below it, plain captions low on the picture.",
+      "description": "A small white title above a square window, small plain captions at the bottom of the picture.",
       "tags": [
         "hindi"
       ],
       "set": {
-        "capLook": "clean",
+        "frame": "square",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "soft",
         "capAnim": "popline",
-        "capPos": "over",
+        "capPos": "low",
+        "headline": "plain",
         "opening": "hard"
       }
     },
@@ -1369,15 +2371,19 @@
       "id": "hi_soft_window",
       "kind": "podcast",
       "label": "Soft captions, rounded window",
-      "description": "The picture in a rounded window on black, plain captions one word at a time, no title.",
+      "description": "The speaker in a tall window with rounded corners on black, one small yellow word at a time at the bottom of the picture, no title.",
       "tags": [
         "hindi"
       ],
       "set": {
-        "pad": "r",
-        "capLook": "clean",
+        "frame": "tall",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "pad": "c",
+        "capLook": "softyellow",
         "capAnim": "onebyone",
-        "capPos": "over",
+        "capPos": "low",
         "headline": "off",
         "opening": "hard"
       }
@@ -1386,13 +2392,17 @@
       "id": "hi_title_only",
       "kind": "podcast",
       "label": "Title only, no captions",
-      "description": "The picture in a rounded window on black with a short title on top and no captions.",
+      "description": "The speaker in a tall window on black with a small white title and an emoji above it, no captions.",
       "tags": [
         "hindi"
       ],
       "set": {
-        "pad": "r",
+        "frame": "tall",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "capLook": "none",
+        "headline": "plainemoji",
         "opening": "hard"
       }
     },
@@ -1406,6 +2416,9 @@
       ],
       "set": {
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "capLook": "story",
         "capAnim": "fullline",
         "capPos": "top",
@@ -1423,6 +2436,9 @@
       ],
       "set": {
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "look": "film",
         "capLook": "glowphrase",
         "capAnim": "popline",
@@ -1443,6 +2459,153 @@
         "look": "film",
         "emph": "pushin",
         "cuts": "leak"
+      }
+    },
+    {
+      "id": "red_word_title",
+      "kind": "podcast",
+      "label": "Red word title",
+      "description": "Small white capitals with one red word and an emoji above a square window, small glowing capitals low on the picture.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "frame": "square",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "glowcaps",
+        "capAnim": "popline",
+        "capPos": "over",
+        "headline": "plaincaps",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "serif_glow_line",
+      "kind": "podcast",
+      "label": "Serif glow line",
+      "description": "Full frame, a white serif line with a soft glow under the face.",
+      "tags": [],
+      "set": {
+        "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "serifglow",
+        "capAnim": "popline",
+        "capPos": "chest",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "big_light_word",
+      "kind": "podcast",
+      "label": "Big light word",
+      "description": "The speaker close in a wide window on black, one big pale blue word at a time across the middle of the picture, fading in softly.",
+      "tags": [],
+      "set": {
+        "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
+        "capLook": "bigword",
+        "capAnim": "softin",
+        "capPos": "middle",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "giant_wall",
+      "kind": "podcast",
+      "label": "Giant caps",
+      "description": "Full frame, one giant cream word in capitals at a time, wall to wall, clear of the face.",
+      "tags": [],
+      "set": {
+        "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "giantcaps",
+        "capAnim": "onebyone",
+        "capPos": "banner",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "red_wall_caps",
+      "kind": "podcast",
+      "label": "Red wall caps",
+      "description": "Full frame, a wall of tall red capitals with a small white line under it, clear of the face.",
+      "tags": [],
+      "set": {
+        "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "redwall",
+        "capAnim": "fullline",
+        "capPos": "banner",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "thin_side",
+      "kind": "podcast",
+      "label": "Thin words by the face",
+      "description": "The speaker close in a wide window on black, thin white words beside the head.",
+      "tags": [],
+      "set": {
+        "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
+        "capLook": "thinside",
+        "capAnim": "popline",
+        "capPos": "beside",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "serif_title",
+      "kind": "podcast",
+      "label": "Serif title, no captions",
+      "description": "The speaker close in a tall window on black, a two-line serif title over the lower middle of the picture, white then blue, and no captions.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "frame": "tall",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "capLook": "none",
+        "headline": "seriftwo",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "stack_glow",
+      "kind": "podcast",
+      "label": "Glowing stack, big lines",
+      "description": "A wide window on black with a dark look: one speaker close, or the whole shot when two people are in it. Glowing white capitals stacked in the free space by the faces, each word dim and then lit; the big moments as one glowing line in yellow or red, and a skull at the end.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
+        "look": "dark",
+        "capLook": "stackglow",
+        "capAnim": "lightup",
+        "capPos": "beside",
+        "headline": "off",
+        "opening": "hard",
+        "emph": "lineskull"
       }
     }
   ]

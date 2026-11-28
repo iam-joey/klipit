@@ -1,0 +1,52 @@
+{
+  "name": "red_wall",
+  "aliases": [],
+  "caption": {
+    "speakerColours": null,
+    "keyword": null,
+    "outline": null,
+    "box": null,
+    "glow": null,
+    "pause": 0.5,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "font": "League Gothic",
+    "size": 230,
+    "case": "upper",
+    "colour": "#ee0a0a",
+    "shadow": null,
+    "lineGap": -18,
+    "words": 5,
+    "chars": 30,
+    "wrap": false,
+    "mode": "phrase",
+    "fill": true,
+    "tail": {
+      "words": 3,
+      "size": 78,
+      "colour": "#ffffff"
+    }
+  },
+  "title": {
+    "font": "Inter Bold",
+    "size": 60,
+    "case": "none",
+    "colour": "#ffffff",
+    "highlight": "#ffd23f",
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 3,
+      "blur": 14,
+      "colour": "rgba(0,0,0,0.6)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 10,
+    "start": 0.12,
+    "until": 4,
+    "anchor": 1,
+    "pop": null
+  }
+}

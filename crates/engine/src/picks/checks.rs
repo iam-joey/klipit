@@ -64,6 +64,8 @@ pub struct Draft {
     /// As the model scored it, before the hook is lowered for a poor opening.
     pub scores: Scores,
     pub title: String,
+    /// The title in a few words, or empty: one that is not a short line of words is not kept.
+    pub short_title: String,
     pub reason: String,
     pub hook_type: Option<HookType>,
     pub length_kind: Option<LengthKind>,
@@ -263,6 +265,7 @@ pub fn refine_with(
                 category: clip.category,
                 scores: clip.scores,
                 title: clip.title.trim().to_string(),
+                short_title: short_title(&clip.short_title),
                 reason: clip.reason.trim().to_string(),
                 // The model named the type of the sentence it chose; a start that was moved is named again from its words.
                 hook_type: match opening.filter(|_| moved) {
@@ -1181,6 +1184,17 @@ pub fn lean(drafts: &mut [Draft], seconds: &[f32], sentences: &[Sentence], rules
     }
 }
 
+/// The most letters and words a short title may have: it is one small line above the picture.
+pub const SHORT_TITLE_LETTERS: usize = 40;
+const SHORT_TITLE_WORDS: usize = 6;
+
+/// The short title as it is kept: trimmed, and dropped (empty) when it is not one short line of words, so that the headline falls back to the full title.
+fn short_title(given: &str) -> String {
+    let text = given.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fits = text.chars().count() <= SHORT_TITLE_LETTERS && text.split(' ').count() <= SHORT_TITLE_WORDS && !text.chars().any(char::is_control);
+    if fits { text } else { String::new() }
+}
+
 /// The clips ranked best first by their total.
 pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Vec<Pick> {
     let mut picks: Vec<Pick> = drafts
@@ -1194,6 +1208,7 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             scores: draft.counted(),
             total: draft.total(weights),
             title: draft.title,
+            short_title: draft.short_title,
             reason: draft.reason,
             hook_type: draft.hook_type,
             length_kind: draft.length_kind,
@@ -1466,6 +1481,7 @@ mod tests {
             category: Category::Funny,
             scores: scores(7),
             title: "A title".into(),
+            short_title: String::new(),
             reason: "Because.".into(),
             hook_type: None,
             length_kind: None,
@@ -1553,6 +1569,7 @@ mod tests {
                 ..scores(8)
             },
             title: String::new(),
+            short_title: String::new(),
             reason: String::new(),
             hook_type: None,
             length_kind: None,
@@ -1811,6 +1828,7 @@ mod tests {
             category: Category::Funny,
             scores: scores(5),
             title: String::new(),
+            short_title: String::new(),
             reason: String::new(),
             hook_type,
             length_kind: None,
@@ -3149,5 +3167,14 @@ mod tests {
         // 1-4 is 20 s and its chapter ends at 25 s: it cannot reach 30 s inside it.
         let (kept, dropped) = kept_shorts(vec![short_of(4, None)], &sentences, &settled, &chapters);
         assert!(kept.is_empty() && dropped.unfinished_short == 1);
+    }
+
+    #[test]
+    fn a_short_title_is_kept_when_it_is_one_short_line_of_words_and_dropped_when_it_is_not() {
+        assert_eq!(short_title("  Peak male   activity "), "Peak male activity");
+        assert_eq!(short_title("Day drinking > night drinking"), "Day drinking > night drinking");
+        assert_eq!(short_title(""), "");
+        assert_eq!(short_title("one two three four five six seven"), "", "too many words");
+        assert_eq!(short_title(&"x".repeat(41)), "", "too long for one small line");
     }
 }

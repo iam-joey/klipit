@@ -25,6 +25,7 @@ export interface Canvas2D {
   translate(x: number, y: number): void;
   scale(x: number, y: number): void;
   rotate(angle: number): void;
+  transform(a: number, b: number, c: number, d: number, e: number, f: number): void;
   /** A sticker picture: whatever the canvas takes as an image (a browser's Image, @napi-rs/canvas's Image). */
   drawImage(image: any, x: number, y: number, width: number, height: number): void; // eslint-disable-line @typescript-eslint/no-explicit-any
   clearRect(x: number, y: number, width: number, height: number): void;
@@ -44,5 +45,6 @@ export interface Canvas2D {
   fill(rule?: CanvasFillRule): void;
   stroke(): void;
   lineCap: CanvasLineCap;
+  createLinearGradient(x0: number, y0: number, x1: number, y1: number): CanvasGradient;
   createRadialGradient(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): CanvasGradient;
 }

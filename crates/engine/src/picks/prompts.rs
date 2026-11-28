@@ -88,6 +88,8 @@ fn clip_schema(settled: &Settled) -> Value {
                 "properties": {"hook": score, "moment": score, "stands_alone": score, "energy": score, "share": score}
             },
             "title": {"type": "string", "minLength": 1, "maxLength": 90},
+            // Not required, and loose: a reply without one, or with one too long, is still a reply (the check drops what cannot be a short line).
+            "short_title": {"type": "string", "maxLength": 2 * super::checks::SHORT_TITLE_LETTERS},
             "reason": {"type": "string", "minLength": 1, "maxLength": 300},
             "hook_type": {"enum": hooks},
             "share_reason": {"type": "string", "minLength": 1, "maxLength": 160},
@@ -153,7 +155,7 @@ pub fn language_note(language: &str) -> &'static str {
      - A hook is a question (kya, kyun, kaise, kaun, kitna: but \"samjhe?\" and \"hai na?\" ask nothing), a saying (\"log kehte hain ki...\", \"ek kahawat hai...\"), or a short command (\"mat...\", \"kabhi ... mat\", \"suno...\", \"socho...\", \"yaad rakho...\").\n\
      - A clip never starts on a word that only continues the thought (\"aur\", \"lekin\", \"toh\", \"phir\", \"isliye\", \"kyunki\", \"matlab\") or on a greeting, and never ends on a reply or a reaction (\"haan\", \"achha\", \"bilkul\", \"sahi\", \"hmm\", \"ji\", \"arre waah\") or a laugh. A Hindi sentence ends on its verb (\"hai\", \"tha\", \"karo\"): one that stops on \"ki\", \"ke\", \"ka\", \"ko\", \"mein\", \"se\" or \"aur\" is cut short.\n\
      - Hindi speakers tell a point in long run-on sentences with few full stops, and give the answer or the conclusion in the sentence after (\"toh...\", \"isliye...\", \"matlab...\", \"yaani...\"). Read on past the build-up: \"last\" is the sentence that gives it, and a clip that stops before it is unfinished. A rhetorical question the speaker asks and leaves hanging is a good place to end.\n\
-     - Write every title, reason, share_reason and mood in English or in Roman Hinglish (\"Paisa kamana easy hai, bachana mushkil\"), never in Devanagari. A title is at most 70 characters and says the surprising thing in the words the speaker would use. Copy keywords and punchline words exactly as the transcript spells them.\n\n"
+     - Write every title, reason, share_reason and mood in English or in Roman Hinglish (\"Paisa kamana easy hai, bachana mushkil\"), never in Devanagari. A title is at most 70 characters and says the surprising thing in the words the speaker would use; a short_title is two to five such words, in Roman letters too. Copy keywords and punchline words exactly as the transcript spells them.\n\n"
 }
 
 /// The request for one window.
@@ -551,7 +553,7 @@ mod tests {
         assert!(crate::model::schema::check(&gaming, &json!({"clips": [clip]})).unwrap_err().contains("joke"));
         // The ranking says nothing of jokes unless a draft has one.
         let words = crate::speech::Transcript { language: "en".into(), model: "x".into(), words: Vec::new(), sentences: vec![crate::speech::Sentence { text: "Hello.".into(), start: 0.0, end: 1.0, first_word: 0, word_count: 1 }] };
-        let draft = |joke: Option<crate::picks::Joke>| Draft { first: 1, last: 1, category: Category::Funny, scores: crate::picks::Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 }, title: "T".into(), reason: "R".into(), hook_type: None, length_kind: None, share_reason: String::new(), mood: None, punchlines: Vec::new(), joke, keywords: Vec::new(), risky: false, chapter: None, dangling_end: false, opens_on_filler: false, ends_on_reply: false, on_topic: None, nudge: 0.0, adjustments: Vec::new(), early_energy: None, peak_at: None, penalty: 0, note: None };
+        let draft = |joke: Option<crate::picks::Joke>| Draft { first: 1, last: 1, category: Category::Funny, scores: crate::picks::Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 }, title: "T".into(), short_title: String::new(), reason: "R".into(), hook_type: None, length_kind: None, share_reason: String::new(), mood: None, punchlines: Vec::new(), joke, keywords: Vec::new(), risky: false, chapter: None, dangling_end: false, opens_on_filler: false, ends_on_reply: false, on_topic: None, nudge: 0.0, adjustments: Vec::new(), early_energy: None, peak_at: None, penalty: 0, note: None };
         assert!(!ranking_prompt(&words, &[draft(None)], None, &Chapters::default()).contains("gaming clips"));
         let joke = crate::picks::Joke { kind: crate::picks::JokeKind::Roast, line: "Hello.".into(), why: "roast".into(), laugh: 8, pop: String::new(), on_screen: String::new(), start: 0.0, end: 1.0 };
         let text = ranking_prompt(&words, &[draft(Some(joke))], None, &Chapters::default());
@@ -560,7 +562,7 @@ mod tests {
 
     #[test]
     fn replies_are_checked_against_the_schema() {
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [{"kind": "bust", "words": "no way"}], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "short_title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [{"kind": "bust", "words": "no way"}], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
         let schema = window_schema(&settled());
         assert_eq!(
             crate::model::schema::check(&schema, &json!({"clips": [clip.clone()]})),
@@ -582,6 +584,23 @@ mod tests {
                 .unwrap_err()
                 .contains("too many")
         );
+        // A short title is not asked for by force: a reply without one, with an empty one or with one too long for the line is still a reply (the check
+        // drops what cannot be a short line), and only one made to be enormous is refused.
+        let short = |value: Option<&str>| {
+            let mut one = clip.clone();
+            match value {
+                Some(text) => one["short_title"] = json!(text),
+                None => drop(one.as_object_mut().unwrap().remove("short_title")),
+            }
+            crate::model::schema::check(&schema, &json!({"clips": [one]}))
+        };
+        let limit = super::super::checks::SHORT_TITLE_LETTERS;
+        assert_eq!((short(None), short(Some("")), short(Some(&"x".repeat(limit + 1)))), (Ok(()), Ok(()), Ok(())));
+        assert!(short(Some(&"x".repeat(2 * limit + 1))).is_err());
+        for kind in ["podcast", "gaming"] {
+            let prompt = include_str!("prompts/podcast.md").to_string() + include_str!("prompts/gaming.md");
+            assert!(prompt.matches(&format!("at most {limit} characters")).count() == 2, "{kind}: the prompts say the limit the check keeps to");
+        }
         let mut long_title = clip.clone();
         long_title["title"] = json!("x".repeat(91));
         assert!(
@@ -656,7 +675,7 @@ mod tests {
             .unwrap()
             .contains(&json!("on_topic")));
         // Without the topic score a reply is refused, with it the reply is read.
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "keywords": [], "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "short_title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "keywords": [], "sponsor_or_intro": false, "risky": false});
         let reply = |clip: &Value| {
             crate::model::schema::check(&window_schema(&settled), &json!({"clips": [clip]}))
         };
