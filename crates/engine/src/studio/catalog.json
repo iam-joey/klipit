@@ -245,6 +245,17 @@
               }
             },
             {
+              "id": "neon",
+              "label": "Glow word",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "neon_word"
+              }
+            },
+            {
               "id": "none",
               "label": "No captions",
               "status": "ready",
@@ -1160,6 +1171,102 @@
       "tags": [],
       "set": {
         "headline": "off"
+      }
+    },
+    {
+      "id": "hi_glow_window",
+      "kind": "podcast",
+      "label": "Glow word, in a window",
+      "description": "Picture in the middle, capitals with one glowing word, low on the picture.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "capLook": "neon",
+        "capAnim": "highlight",
+        "capPos": "over",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "hi_glow_full",
+      "kind": "podcast",
+      "label": "Glow word, full frame",
+      "description": "Full frame, capitals with one glowing word, low on the picture.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "frame": "solo",
+        "capLook": "neon",
+        "capAnim": "highlight",
+        "capPos": "over",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "hi_caps_full",
+      "kind": "podcast",
+      "label": "Capitals, one yellow word",
+      "description": "Full frame, capitals building up line by line with one word in yellow.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "frame": "solo",
+        "capLook": "bold",
+        "capAnim": "buildup",
+        "capPos": "over",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "hi_title_band",
+      "kind": "podcast",
+      "label": "Title band, soft captions",
+      "description": "A short title on top, the picture below it, plain captions low on the picture.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "capLook": "clean",
+        "capAnim": "popline",
+        "capPos": "over",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "hi_soft_window",
+      "kind": "podcast",
+      "label": "Soft captions, rounded window",
+      "description": "The picture in a rounded window on black, plain captions one word at a time, no title.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "pad": "r",
+        "capLook": "clean",
+        "capAnim": "onebyone",
+        "capPos": "over",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "hi_title_only",
+      "kind": "podcast",
+      "label": "Title only, no captions",
+      "description": "The picture in a rounded window on black with a short title on top and no captions.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "pad": "r",
+        "capLook": "none",
+        "opening": "hard"
       }
     }
   ]

@@ -12,9 +12,9 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 61] = [
+const READY: [&str; 62] = [
     "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "size:9:16", "size:1:1", "size:4:5",
-    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
+    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:neon", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
     "capPos:below", "capPos:over", "capPos:middle", "headline:on", "headline:sub", "headline:off",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "look:natural", "look:dark", "look:bw", "look:warm", "look:teal",
@@ -187,7 +187,8 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         ids,
         [
             "punch", "dark", "over", "blur", "x", "news", "hook", "raw", "game", "gcap", "gpip",
-            "gx", "graw"
+            "gx", "graw", "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band",
+            "hi_soft_window", "hi_title_only"
         ]
     );
     let ready: Vec<&str> = catalog
@@ -199,7 +200,10 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
     // The others use a card or a frame not built yet (a gaming style is ready, and refused until the studio is open for gaming).
     assert_eq!(
         ready,
-        ["punch", "dark", "over", "blur", "x", "news", "hook", "raw", "game", "gcap", "gpip", "gx", "graw"]
+        [
+            "punch", "dark", "over", "blur", "x", "news", "hook", "raw", "game", "gcap", "gpip", "gx", "graw",
+            "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band", "hi_soft_window", "hi_title_only"
+        ]
     );
     // The default style is what a new video gets, so it is ready and is the podcast default.
     assert_eq!(
@@ -210,6 +214,30 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         StyleChoice::of_style("dark").unwrap().look == "dark"
             && StyleChoice::of_style("nope").is_err()
     );
+}
+
+/// The ready-made styles taken from the study of Hindi reels: each is tagged for the Hindi filter, can be made, and keeps the podcast defaults for
+/// whatever it does not say. Every caption look the list names is a style file of the captions package, so a misspelt name fails here and not on a clip.
+#[test]
+fn the_hindi_styles_can_be_made_and_every_caption_look_is_a_style_file() {
+    let catalog = catalog();
+    let hindi: Vec<&Style> = catalog.styles.iter().filter(|style| style.id.starts_with("hi_")).collect();
+    assert_eq!(hindi.len(), 6);
+    for style in hindi {
+        assert!(style.tags.iter().any(|tag| tag == "hindi"), "{} is for the Hindi filter", style.id);
+        let choice = StyleChoice::of_style(&style.id).unwrap();
+        choice.check("podcast").unwrap_or_else(|error| panic!("{}: {error:#}", style.id));
+        choice.build("podcast").unwrap();
+        assert_eq!(choice.music, "steady", "{} keeps the quiet song", style.id);
+        assert_ne!(choice, StyleChoice::default(), "{} is not the default look", style.id);
+    }
+    let styles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/captions/styles");
+    for option in catalog.groups().filter(|group| group.id == "capLook").flat_map(|group| group.options.iter()) {
+        let Some(name) = option.maps_to.as_ref().and_then(|mapping| mapping.caption_style.as_deref()) else { continue };
+        let file = std::fs::read_to_string(styles.join(format!("{name}.json")).as_path());
+        let found = file.ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_some_and(|style| style["name"] == name || style["aliases"].as_array().is_some_and(|aliases| aliases.iter().any(|alias| alias == name)));
+        assert!(found, "{} names the caption style {name}, which is not in the captions package", option.id);
+    }
 }
 
 #[test]
@@ -496,6 +524,7 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     }
     assert_eq!(captions("capLook", "box").style.as_deref(), Some("box"));
     assert_eq!(captions("capLook", "serif").style.as_deref(), Some("serif"));
+    assert_eq!(captions("capLook", "neon").style.as_deref(), Some("neon_word"));
     assert_eq!(captions("capPos", "below").place, Some(CaptionPlace::Below));
     assert_eq!(captions("capPos", "over").place, Some(CaptionPlace::Over));
     assert_eq!(
@@ -1255,6 +1284,7 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
         ("a picture of their own behind the clip", picture),
         ("a blurred background, a dark look, box captions, no headline", with(&[("bg", "blur"), ("look", "dark"), ("capLook", "box"), ("headline", "off")])),
         ("music that rises, warm look, shake", rise),
+        ("a glowing spoken word over the picture", with(&[("frame", "solo"), ("capLook", "neon"), ("capAnim", "highlight"), ("capPos", "over"), ("headline", "off")])),
     ]
 }
 
