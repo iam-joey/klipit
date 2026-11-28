@@ -12,7 +12,7 @@
     "pop": null,
     "reveal": null,
     "font": "Quicksand Light",
-    "size": 60,
+    "size": 72,
     "case": "lower",
     "colour": "#ffffff",
     "shadow": {
@@ -21,7 +21,7 @@
       "blur": 6,
       "colour": "rgba(0,0,0,0.5)"
     },
-    "lineGap": -10,
+    "lineGap": -12,
     "words": 6,
     "chars": 36,
     "wrap": false,
