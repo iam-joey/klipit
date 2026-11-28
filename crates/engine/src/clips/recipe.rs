@@ -436,6 +436,26 @@ pub enum TitleLook {
     SerifTwo,
 }
 
+impl TitleLook {
+    /// Where a title in this look sits when nothing says: the two serif lines over the lower part of the picture, the others at the top.
+    pub fn home(self) -> TitlePlace {
+        match self {
+            TitleLook::SerifTwo => TitlePlace::Bottom,
+            TitleLook::Plain | TitleLook::PlainCaps => TitlePlace::Top,
+        }
+    }
+}
+
+/// Where the title sits (`packages/captions/src/animations.ts`, `TITLE_PLACES`, has what each is): in the room the layout planned for it at the top, or over
+/// the picture, round its middle or over its lower part. Over the picture it keeps off the faces and off captions that are planned there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitlePlace {
+    Top,
+    Middle,
+    Bottom,
+}
+
 /// What the clip's title is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
@@ -443,7 +463,12 @@ pub enum Title {
     /// No title.
     Off,
     /// The caption style's own title, with a smaller second line (`text`) under it.
-    Sub { text: String },
+    Sub {
+        text: String,
+        /// Where it sits: at the top when not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<TitlePlace>,
+    },
     /// A bar for the whole clip: the clip's hook (or `text`), one word in the highlight colour, and perhaps an emoji (a sticker's name).
     Bar {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -456,7 +481,30 @@ pub enum Title {
         /// A look of its own for the bar, in place of the caption style's title look (its box and its font); the style's when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         look: Option<TitleLook>,
+        /// Where it sits: where its look puts it (`TitleLook::home`, the top for the style's own bar) when not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<TitlePlace>,
     },
+}
+
+impl Title {
+    /// Where a title sits when nothing says: the home of its look, the top for the others.
+    pub fn home(&self) -> TitlePlace {
+        match self {
+            Title::Bar { look: Some(look), .. } => look.home(),
+            _ => TitlePlace::Top,
+        }
+    }
+
+    /// The same title at `place`: written only when it is not where the title sits anyway, so that a title left where it was is the clip file it always was.
+    pub fn at(mut self, wanted: TitlePlace) -> Self {
+        let home = self.home();
+        match &mut self {
+            Title::Bar { place, .. } | Title::Sub { place, .. } => *place = (wanted != home).then_some(wanted),
+            Title::Off => {}
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -608,12 +656,47 @@ pub struct FollowBadge {
     pub seconds: Option<f64>,
 }
 
-/// The person's own logo as a watermark: a small picture in the top right corner for the whole clip.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The person's own mark on the picture for the whole clip: their logo (a small picture) or their handle (a small line of text), in a corner or at the
+/// bottom in the middle.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Watermark {
     /// The full path of a picture (PNG with a see-through background is best; JPEG and WebP work).
-    pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// A line of text in place of the picture: the person's handle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Where it is: the top right corner when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<MarkPlace>,
+}
+
+impl Watermark {
+    /// The person's logo where it always was.
+    pub fn logo(image: impl Into<String>) -> Self {
+        Self { image: Some(image.into()), text: None, place: None }
+    }
+}
+
+/// Where a watermark is (`packages/captions/src/moves.ts`, `MARK_PLACES`, has the same names). It moves along its edge of the frame toward the middle of
+/// the height when the title, the captions or a face is where it would be.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkPlace {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    BottomCentre,
+}
+
+impl MarkPlace {
+    /// Whether it is at the top of the frame, where a headline and a news banner are.
+    pub fn is_top(self) -> bool {
+        matches!(self, MarkPlace::TopLeft | MarkPlace::TopRight)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -718,7 +801,7 @@ impl Recipe {
         if !(-0.5..=0.5).contains(&self.captions.offset) {
             return Some("the caption offset is not from -0.5 to 0.5".into());
         }
-        if let Some(Title::Sub { text }) = &self.title {
+        if let Some(Title::Sub { text, .. }) = &self.title {
             if text.trim().is_empty() || !one_line_within(text, SUB_LINE_LONGEST) {
                 return Some(format!("the second line of the title is empty or longer than {SUB_LINE_LONGEST} characters"));
             }
@@ -782,8 +865,16 @@ impl Recipe {
                 return Some(format!("the follow badge is not on screen for {} to {} seconds", FOLLOW_SECONDS.start(), FOLLOW_SECONDS.end()));
             }
         }
-        if self.ending.logo.as_ref().is_some_and(|logo| !is_picture_path(&logo.image)) {
-            return Some("the logo watermark is not the full path of a PNG, JPEG or WebP file".into());
+        if let Some(mark) = &self.ending.logo {
+            if mark.image.as_ref().is_some_and(|image| !is_picture_path(image)) {
+                return Some("the logo watermark is not the full path of a PNG, JPEG or WebP file".into());
+            }
+            if mark.text.as_ref().is_some_and(|text| text.trim().is_empty() || !one_line_within(text, HANDLE_LONGEST)) {
+                return Some(format!("the text of the watermark is empty or longer than {HANDLE_LONGEST} characters"));
+            }
+            if mark.image.is_some() == mark.text.is_some() {
+                return Some("the watermark is not either a picture or a line of text".into());
+            }
         }
         match &self.bg {
             Some(Background::Colour { colour }) if !is_colour(colour) => {
@@ -874,7 +965,7 @@ mod tests {
         }));
         assert_eq!(studio.captions.anim, Some(CaptionAnim::Popline));
         assert_eq!(studio.captions.place, Some(CaptionPlace::Middle));
-        assert_eq!(studio.title, Some(Title::Sub { text: "From the full episode".into() }));
+        assert_eq!(studio.title, Some(Title::Sub { text: "From the full episode".into(), place: None }));
         assert_eq!(studio.fault(), None);
         assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&studio).unwrap()).unwrap(), studio);
         assert!(serde_json::from_value::<Recipe>(json!({"name": "x", "captions": {"anim": "wobble"}})).is_err());
@@ -913,7 +1004,7 @@ mod tests {
         }));
         assert_eq!(moves.emph, Some(Emph::Zoom));
         assert_eq!(moves.ending.follow.as_ref().unwrap().seconds, Some(2.0));
-        assert_eq!(moves.ending.logo.as_ref().unwrap().image, "/Users/me/logo.png");
+        assert_eq!(moves.ending.logo.as_ref().unwrap().image.as_deref(), Some("/Users/me/logo.png"));
         assert_eq!(moves.fault(), None);
         assert_eq!(serde_json::from_str::<Recipe>(&serde_json::to_string(&moves).unwrap()).unwrap(), moves);
         // The badge may be left as it is (text and length are the usual), and a recipe that has none of it writes none of it.

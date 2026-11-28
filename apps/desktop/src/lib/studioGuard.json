@@ -12,6 +12,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -24,6 +25,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -36,7 +38,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": false,
@@ -81,18 +85,20 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "fade",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
-        "ending": "stop",
+        "ending": "logocard",
         "frame": "centered",
-        "frame2": "stacked",
+        "frame2": "whole",
         "frame3": "speaker",
         "frame4": "speaker",
         "handle": null,
-        "headline": "on",
-        "logo": null,
+        "headline": "plain",
+        "logo": "/logos/logo.png",
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -105,7 +111,330 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "middle",
+        "watermark": "none"
+      },
+      "effects": [],
+      "fills_frame": false,
+      "name": "a logo on the card the picture fades to, a plain title over the middle",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "ending": {
+          "card": {
+            "fade_in": 0.27,
+            "fade_out": 0.2,
+            "image": "/logos/logo.png",
+            "seconds": 2.5
+          },
+          "fade_out": 0.2
+        },
+        "frame": "centered",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "whole"
+        },
+        "title": {
+          "look": "plain",
+          "mode": "bar",
+          "place": "middle"
+        }
+      }
+    },
+    {
+      "blur_fills": true,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "cardIn": "cut",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "centered",
+        "frame2": "whole",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "handle": "@samrivera",
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "markPos": "bl",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none",
+        "titlePos": "bottom",
+        "watermark": "handle"
+      },
+      "effects": [],
+      "fills_frame": false,
+      "name": "the handle as a watermark at the bottom left, the title box over the lower part",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "ending": {
+          "logo": {
+            "place": "bottom_left",
+            "text": "@samrivera"
+          }
+        },
+        "frame": "centered",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "whole"
+        },
+        "title": {
+          "mode": "bar",
+          "place": "bottom"
+        }
+      }
+    },
+    {
+      "blur_fills": true,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "cardIn": "cut",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "centered",
+        "frame2": "whole",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "handle": null,
+        "headline": "sub",
+        "logo": "/logos/logo.png",
+        "look": "natural",
+        "markPos": "bc",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": "From the full episode",
+        "template": "none",
+        "titlePos": "middle",
+        "watermark": "logo"
+      },
+      "effects": [],
+      "fills_frame": false,
+      "name": "the logo at the bottom in the middle, a title with a second line over the middle",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "ending": {
+          "logo": {
+            "image": "/logos/logo.png",
+            "place": "bottom_centre"
+          }
+        },
+        "frame": "centered",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "whole"
+        },
+        "title": {
+          "mode": "sub",
+          "place": "middle",
+          "text": "From the full episode"
+        }
+      }
+    },
+    {
+      "blur_fills": true,
+      "captions_style": "speaker_colour",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "none",
+        "capPos": "below",
+        "cardIn": "cut",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "tall",
+        "frame2": "whole",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "handle": null,
+        "headline": "seriftwo",
+        "logo": null,
+        "look": "natural",
+        "markPos": "tr",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
+      },
+      "effects": [],
+      "fills_frame": true,
+      "name": "two serif lines moved to the top",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "off": true,
+          "place": "below"
+        },
+        "frame": "tall",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "whole"
+        },
+        "title": {
+          "look": "serif_two",
+          "mode": "bar",
+          "place": "top"
+        }
+      }
+    },
+    {
+      "blur_fills": true,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "cardIn": "cut",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "centered",
+        "frame2": "stacked",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "natural",
+        "markPos": "tr",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": false,
@@ -150,6 +479,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -162,6 +492,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -174,7 +505,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -219,6 +552,7 @@
         "capAnim": "twoatatime",
         "capLook": "none",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -231,6 +565,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -243,7 +578,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -289,6 +626,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -301,6 +639,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -313,7 +652,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": false,
@@ -361,6 +702,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -373,6 +715,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -385,7 +728,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "xdark"
+        "template": "xdark",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": false,
@@ -436,6 +781,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -448,6 +794,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -460,7 +807,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "news"
+        "template": "news",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": false,
@@ -508,6 +857,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -520,6 +870,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -532,7 +883,9 @@
         "pollQuestion": "Cats or dogs?",
         "size": "9:16",
         "subLine": null,
-        "template": "poll"
+        "template": "poll",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -583,6 +936,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "over",
+        "cardIn": "cut",
         "commentText": "  Is this actually true?  ",
         "cuts": "hard",
         "emph": "none",
@@ -595,6 +949,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -607,7 +962,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "comment"
+        "template": "comment",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -656,6 +1013,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -668,6 +1026,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -680,7 +1039,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "tiktok"
+        "template": "tiktok",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -728,6 +1089,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "middle",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -740,6 +1102,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -752,7 +1115,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -797,6 +1162,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "zoom",
@@ -809,6 +1175,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -821,7 +1188,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [
         {
@@ -889,6 +1258,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -901,6 +1271,7 @@
         "headline": "sub",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -913,7 +1284,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": "From the full episode",
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": false,
@@ -962,10 +1335,11 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
-        "ending": "logo",
+        "ending": "stop",
         "frame": "centered",
         "frame2": "whole",
         "frame3": "speaker",
@@ -974,6 +1348,7 @@
         "headline": "on",
         "logo": "/logos/logo.png",
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -986,7 +1361,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "logo"
       },
       "effects": [],
       "fills_frame": false,
@@ -1036,6 +1413,7 @@
         "capAnim": "popin",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -1048,6 +1426,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1060,7 +1439,9 @@
         "pollQuestion": null,
         "size": "1:1",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [
         {
@@ -1114,6 +1495,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -1126,6 +1508,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1138,7 +1521,9 @@
         "pollQuestion": null,
         "size": "4:5",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": false,
@@ -1189,6 +1574,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -1201,6 +1587,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1213,7 +1600,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -1262,6 +1651,7 @@
         "capAnim": "twoatatime",
         "capLook": "box",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -1274,6 +1664,7 @@
         "headline": "off",
         "logo": null,
         "look": "dark",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1286,7 +1677,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [
         {
@@ -1345,6 +1738,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "shake",
@@ -1357,6 +1751,7 @@
         "headline": "on",
         "logo": null,
         "look": "warm",
+        "markPos": "tr",
         "music": "rise",
         "musicPeak": -2.0,
         "musicRise": 6.0,
@@ -1369,7 +1764,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [
         {
@@ -1444,6 +1841,7 @@
         "capAnim": "highlight",
         "capLook": "neon",
         "capPos": "over",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -1456,6 +1854,7 @@
         "headline": "off",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1468,7 +1867,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -1513,6 +1914,7 @@
         "capAnim": "fullline",
         "capLook": "story",
         "capPos": "top",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -1525,6 +1927,7 @@
         "headline": "off",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1537,7 +1940,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -1582,6 +1987,7 @@
         "capAnim": "popline",
         "capLook": "glowphrase",
         "capPos": "middle",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -1594,6 +2000,7 @@
         "headline": "off",
         "logo": null,
         "look": "film",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1606,7 +2013,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [
         {
@@ -1662,6 +2071,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "leak",
         "emph": "pushin",
@@ -1674,6 +2084,7 @@
         "headline": "on",
         "logo": null,
         "look": "film",
+        "markPos": "tr",
         "music": "none",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1686,7 +2097,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [
         {
@@ -1745,10 +2158,11 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "glow",
         "commentText": null,
         "cuts": "dissolve",
         "emph": "none",
-        "ending": "glow",
+        "ending": "handle",
         "frame": "centered",
         "frame2": "whole",
         "frame3": "speaker",
@@ -1757,6 +2171,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1769,7 +2184,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": false,
@@ -1825,10 +2242,11 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "fade",
         "commentText": null,
         "cuts": "slide",
         "emph": "none",
-        "ending": "fadecard",
+        "ending": "handle",
         "frame": "centered",
         "frame2": "whole",
         "frame3": "speaker",
@@ -1837,6 +2255,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1849,7 +2268,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": false,
@@ -1905,6 +2326,7 @@
         "capAnim": "twoatatime",
         "capLook": "bold",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "dip",
         "emph": "none",
@@ -1917,6 +2339,7 @@
         "headline": "on",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1929,7 +2352,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": false,
@@ -1975,6 +2400,7 @@
         "capAnim": "onebyone",
         "capLook": "softyellow",
         "capPos": "low",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -1987,6 +2413,7 @@
         "headline": "plainemoji",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -1999,7 +2426,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -2047,6 +2476,7 @@
         "capAnim": "buildup",
         "capLook": "glowslant",
         "capPos": "over",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -2059,6 +2489,7 @@
         "headline": "plaincaps",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -2071,7 +2502,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -2118,6 +2551,7 @@
         "capAnim": "fullline",
         "capLook": "serifglow",
         "capPos": "chest",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -2130,6 +2564,7 @@
         "headline": "off",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -2142,7 +2577,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,
@@ -2187,6 +2624,7 @@
         "capAnim": "lightup",
         "capLook": "stackglow",
         "capPos": "beside",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "lineskull",
@@ -2199,6 +2637,7 @@
         "headline": "off",
         "logo": null,
         "look": "dark",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -2211,7 +2650,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [
         {
@@ -2299,6 +2740,7 @@
         "capAnim": "softin",
         "capLook": "bigword",
         "capPos": "middle",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "laugh",
@@ -2311,6 +2753,7 @@
         "headline": "off",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -2323,7 +2766,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "top",
+        "watermark": "none"
       },
       "effects": [
         {
@@ -2396,6 +2841,7 @@
         "capAnim": "twoatatime",
         "capLook": "none",
         "capPos": "below",
+        "cardIn": "cut",
         "commentText": null,
         "cuts": "hard",
         "emph": "none",
@@ -2408,6 +2854,7 @@
         "headline": "seriftwo",
         "logo": null,
         "look": "natural",
+        "markPos": "tr",
         "music": "steady",
         "musicPeak": -1.5,
         "musicRise": 5.0,
@@ -2420,7 +2867,9 @@
         "pollQuestion": null,
         "size": "9:16",
         "subLine": null,
-        "template": "none"
+        "template": "none",
+        "titlePos": "bottom",
+        "watermark": "none"
       },
       "effects": [],
       "fills_frame": true,

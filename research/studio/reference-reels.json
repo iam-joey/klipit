@@ -1004,7 +1004,7 @@
         "reels": []
       }
     },
-    "ending:logo": {
+    "watermark:logo": {
       "note": "The person's own logo (the choice's `logo`, a picture file) as a small watermark in the top right corner for the whole clip, at most a fifth of the width wide. Needs the logo picked in the choice.",
       "refs": {
         "source": "yizerge",

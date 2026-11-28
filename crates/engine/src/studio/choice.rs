@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use super::catalog::{catalog, Background, Mapping, Status};
-use crate::clips::{is_colour, one_line_within, Background as Behind, Emph, Framing, Pad, Several, Shape, Template, Title, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+use super::catalog::{catalog, Background, CardShows, Mapping, Status};
+use crate::clips::{is_colour, one_line_within, Background as Behind, CaptionPlace, Emph, Framing, Pad, Several, Shape, Template, Title, TitlePlace, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 use crate::layouts::slot;
 use crate::problem::{Code, Problem};
 use crate::recipes::{Captions, Card, OpeningChoice, Preset, PresetEnding};
@@ -24,6 +24,9 @@ fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
 /// How a clip looks. A field left out is the podcast default, so that a choice written before a group existed still reads.
 /// The names are the list's own group ids (`capLook`), which is how the window and the saved file name them.
 ///
+/// `ending` is what the clip ends on, `cardIn` how its card comes in, `watermark` the person's mark on the picture and `markPos` where it is, `titlePos`
+/// where the title sits. A choice saved before those existed is read as the one that looks the same (see `StyleChoice::from_before_marks`).
+///
 /// `frame` is how a shot with one person is shown; `frame2`, `frame3` and `frame4` how the shots with two, three and four people are. A choice saved before
 /// those existed has one frame for everything: it is read as the choices that look the same (see `StyleChoice::from_before_groups`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,6 +41,7 @@ pub struct StyleChoice {
     pub cap_anim: String,
     pub cap_pos: String,
     pub headline: String,
+    pub title_pos: String,
     pub template: String,
     pub bg: String,
     pub pad: String,
@@ -47,14 +51,18 @@ pub struct StyleChoice {
     pub emph: String,
     pub cuts: String,
     pub ending: String,
+    pub card_in: String,
+    pub watermark: String,
+    pub mark_pos: String,
     /// How loud the music is under the voice at most (dB; the clip's mood and language can make it quieter), how loud it is against the voice
     /// where a rise ends (dB) and how long the rise takes (seconds): for the options that use them (`used_by` in the list).
     pub music_volume: f64,
     pub music_peak: f64,
     pub music_rise: f64,
-    /// The person's handle for a "handle" ending. Not needed by the others.
+    /// The person's handle, for an ending card or a watermark with the handle on it (and the post card). Not needed by the others.
     pub handle: Option<String>,
-    /// The full path of the person's logo (a PNG with a see-through background is best), for a "logo" ending. Not needed by the others.
+    /// The full path of the person's logo (a PNG with a see-through background is best), for an ending card or a watermark with the logo on it. Not
+    /// needed by the others.
     pub logo: Option<String>,
     /// The second line under the headline, for a "headline + sub-line" headline (the same on every clip it is put on). Not needed by the others.
     pub sub_line: Option<String>,
@@ -85,8 +93,10 @@ impl<'de> Deserialize<'de> for StyleChoice {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(deserializer)?;
         let before = value.is_object() && value.get("frame2").is_none();
+        let before_marks = value.is_object() && value.get("watermark").is_none();
         let choice = Self::deserialize(value).map_err(serde::de::Error::custom)?;
-        Ok(if before { choice.from_before_groups() } else { choice })
+        let choice = if before { choice.from_before_groups() } else { choice };
+        Ok(if before_marks { choice.from_before_marks() } else { choice })
     }
 }
 
@@ -149,8 +159,9 @@ macro_rules! named_fields {
 
 named_fields! {
     groups {
-        "frame" => frame, "frame2" => frame2, "frame3" => frame3, "frame4" => frame4, "size" => size, "capLook" => cap_look, "capAnim" => cap_anim, "capPos" => cap_pos, "headline" => headline, "template" => template,
+        "frame" => frame, "frame2" => frame2, "frame3" => frame3, "frame4" => frame4, "size" => size, "capLook" => cap_look, "capAnim" => cap_anim, "capPos" => cap_pos, "headline" => headline, "titlePos" => title_pos, "template" => template,
         "bg" => bg, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "cuts" => cuts, "ending" => ending,
+        "cardIn" => card_in, "watermark" => watermark, "markPos" => mark_pos,
     }
     numbers { "volume" => music_volume, "peak" => music_peak, "rise" => music_rise }
     typed { handle, logo, sub_line, bg_colour, bg_from, bg_to, bg_image, name, poll_question, poll_a, poll_b, comment_text }
@@ -188,6 +199,10 @@ const STACKED: &str = "stacked";
 const SIDE: &str = "side";
 /// The size the frames that show the speaker in a window (`Framing::window`) are made for, and the cards.
 const TALL_SIZE: &str = "9:16";
+/// Options of the ending's groups that old choices are read as.
+const HANDLE: &str = "handle";
+const CUT: &str = "cut";
+const NONE: &str = "none";
 
 
 /// Whether the frame with that id shows the speaker in a window in the middle of the tall frame.
@@ -202,10 +217,14 @@ pub struct Built {
     pub layout: Option<String>,
     /// Everything else, as a style preset with no layout of its own (the layout is planned by the pipeline, which can say so as it goes).
     pub preset: Preset,
-    /// The text of the end card, for a "handle" ending.
+    /// The text of the end card, for an ending with the handle on its card.
     pub handle: Option<String>,
-    /// The person's logo, for a "logo" ending: it goes on every clip as a watermark.
+    /// The picture of the end card, for an ending with the logo on its card.
+    pub card_logo: Option<std::path::PathBuf>,
+    /// The person's logo, for a logo watermark: it goes on every clip.
     pub watermark: Option<std::path::PathBuf>,
+    /// The person's handle, for a handle watermark.
+    pub mark_text: Option<String>,
     /// The music is taken off the clips instead of kept.
     pub clear_music: bool,
 }
@@ -241,6 +260,31 @@ impl StyleChoice {
         };
         (self.frame, self.frame2, self.frame3, self.frame4) = (frame.to_string(), two.into(), three.into(), four.into());
         self
+    }
+
+    /// A choice from before the ending and the watermark were chosen apart, and before the title had a place, as the choice that looks the same: the logo
+    /// watermark was one of the endings (top right, and the clip just stopped); the glow card and the fade to the card were endings of their own, each the
+    /// handle's card coming in its own way; and the two serif lines sat over the lower part of the picture, which is now called Bottom.
+    fn from_before_marks(mut self) -> Self {
+        let (ending, card_in, watermark) = match self.ending.as_str() {
+            "logo" => ("stop", CUT, "logo"),
+            "glow" => (HANDLE, "glow", NONE),
+            "fadecard" => (HANDLE, "fade", NONE),
+            other => (other, CUT, NONE),
+        };
+        (self.ending, self.card_in, self.watermark, self.mark_pos) = (ending.to_string(), card_in.into(), watermark.into(), "tr".into());
+        self.title_pos = self.home_of_title().into();
+        self
+    }
+
+    /// The option of the title's place that is where the chosen title sits when nothing says (`Title::home`).
+    fn home_of_title(&self) -> &'static str {
+        let title = catalog().option("headline", &self.headline).and_then(|option| option.maps_to.as_ref()).and_then(|mapping| mapping.title.as_ref());
+        match title.map_or(TitlePlace::Top, Title::home) {
+            TitlePlace::Top => "top",
+            TitlePlace::Middle => "middle",
+            TitlePlace::Bottom => "bottom",
+        }
     }
 
     /// A ready-made style: the kind's defaults with the style's choices over them.
@@ -326,36 +370,32 @@ impl StyleChoice {
                 ));
             }
         }
-        if let Some(card) = mappings.iter().find_map(|mapping| mapping.end_card.as_ref()) {
-            let handle = typed(&self.handle);
-            if handle.is_empty() {
-                // The handle card is called by its name; the other cards with a handle on them (the glow card, the fade to the card) are "this card".
-                let plain = card.text_look.is_none() && card.fade_out == 0.0 && card.picture_fade == 0.0;
-                return Err(bad(
-                    if plain { "The handle card needs your handle." } else { "This card needs your handle." },
-                    "Type your handle, for example @yourname.",
-                ));
-            }
-            if !one_line_within(handle, HANDLE_LONGEST) {
-                return Err(bad(
-                    "That handle is too long for the card.",
-                    format!("Use at most {HANDLE_LONGEST} letters on one line."),
-                ));
-            }
-        }
-        if mappings.iter().any(|mapping| mapping.watermark) {
-            let logo = typed(&self.logo);
-            if logo.is_empty() {
-                return Err(bad(
-                    "The logo watermark needs your logo.",
-                    "Pick the picture of your logo (a PNG with a see-through background looks best).",
-                ));
-            }
-            if !crate::clips::is_picture_path(logo) {
-                return Err(bad(
-                    "That logo is not a picture Clipkit can put on the clip.",
-                    "Pick a PNG, JPEG or WebP file.",
-                ));
+        let card = mappings.iter().find_map(|mapping| mapping.card);
+        let mark = mappings.iter().find_map(|mapping| mapping.watermark);
+        for (what, wanted) in [("card", card), ("watermark", mark)] {
+            match wanted {
+                Some(CardShows::Handle) => {
+                    let handle = typed(&self.handle);
+                    if handle.is_empty() {
+                        return Err(bad(format!("The handle {what} needs your handle."), "Type your handle, for example @yourname."));
+                    }
+                    if !one_line_within(handle, HANDLE_LONGEST) {
+                        return Err(bad(format!("That handle is too long for the {what}."), format!("Use at most {HANDLE_LONGEST} letters on one line.")));
+                    }
+                }
+                Some(CardShows::Logo) => {
+                    let logo = typed(&self.logo);
+                    if logo.is_empty() {
+                        return Err(bad(
+                            format!("The logo {what} needs your logo."),
+                            "Pick the picture of your logo (a PNG with a see-through background looks best).",
+                        ));
+                    }
+                    if !crate::clips::is_picture_path(logo) {
+                        return Err(bad("That logo is not a picture Clipkit can put on the clip.", "Pick a PNG, JPEG or WebP file."));
+                    }
+                }
+                None => {}
             }
         }
         if mappings.iter().any(|mapping| mapping.music.as_ref().is_some_and(|music| music.rise.is_some())) && self.music_peak <= self.music_volume {
@@ -444,13 +484,22 @@ impl StyleChoice {
                 return conflict("emph", "A post card or news card keeps its captions on its page, so the glowing line would not show.", "Pick another emphasis, or no card.");
             }
         }
-        // The logo is small in the top right corner. The news card has its banner there, and on the square and portrait frames and the frames with several pictures the headline sits there.
-        if mappings.iter().any(|mapping| mapping.watermark) {
+        // A watermark at the top is where the news card has its banner, and where the headline sits on the square and portrait frames and the frames with
+        // several pictures. (Anywhere else it moves along its edge to keep clear of what is there.)
+        let place = mappings.iter().find_map(|mapping| mapping.watermark_place).unwrap_or_default();
+        if mappings.iter().any(|mapping| mapping.watermark.is_some()) && place.is_top() {
             if templates.iter().any(|template| matches!(template, Template::News)) {
-                return conflict("ending", "The news card has its banner where the logo goes.", "Pick another ending, or another card.");
+                return conflict("markPos", "The news card has its banner where the watermark would go.", "Pick a place at the bottom for the watermark, or another card.");
             }
-            if (self.size != TALL_SIZE || self.cuts_out_above()) && self.headline != "off" {
-                return conflict("ending", "The headline sits where the logo goes on this frame.", "Turn the headline off, or pick 9:16 and another frame, or another ending.");
+            if (self.size != TALL_SIZE || self.cuts_out_above()) && self.has_title(mappings) && templates.is_empty() && self.title_place(mappings) == TitlePlace::Top {
+                return conflict("markPos", "The title sits where the watermark would go on this frame.", "Pick a place at the bottom for the watermark, or turn the title off.");
+            }
+        }
+        // A title over the lower part of the picture is where the full-screen frame has its captions (under the face): one of them would cover the other.
+        if self.has_title(mappings) && templates.is_empty() && !mappings.iter().any(|mapping| mapping.captions_off) && self.title_place(mappings) == TitlePlace::Bottom {
+            let place = mappings.iter().find_map(|mapping| mapping.caption_place).unwrap_or(CaptionPlace::Below);
+            if place == CaptionPlace::Below && self.frame == SOLO {
+                return conflict("titlePos", "On the full-screen frame the captions sit under the face, where a title at the bottom would go.", "Pick Top or Middle for the title, or another place for the captions.");
             }
         }
         // Side by side is a band with the captions under it: any other place for them would be quietly dropped in those shots.
@@ -458,6 +507,16 @@ impl StyleChoice {
             return conflict("capPos", "Side by side keeps the captions under the two pictures.", "Pick Below for the captions, or another frame for two people.");
         }
         None
+    }
+
+    /// Whether the choice has a title (a card or sticker takes its place, which the caller looks at).
+    fn has_title(&self, mappings: &[&Mapping]) -> bool {
+        mappings.iter().find_map(|mapping| mapping.title.as_ref()).is_some_and(|title| *title != Title::Off)
+    }
+
+    /// Where the title of the choice sits.
+    fn title_place(&self, mappings: &[&Mapping]) -> TitlePlace {
+        mappings.iter().find_map(|mapping| mapping.title_place).unwrap_or(TitlePlace::Top)
     }
 
     /// Whether some shots have people cut out between a headline above them and the captions below (stacked, side by side, the grid), or a round window
@@ -490,6 +549,10 @@ impl StyleChoice {
             None if group == "frame" && is_window(option) => next.size = TALL_SIZE.into(),
             None if group == "frame2" && option == SIDE => next.cap_pos = BELOW.into(),
             None => {}
+        }
+        // A title look goes where it sits by itself (the two serif lines over the lower part of the picture, the others at the top): the person moves it after.
+        if group == "headline" {
+            next.title_pos = next.home_of_title().into();
         }
         next
     }
@@ -665,8 +728,9 @@ impl StyleChoice {
     pub fn build(&self, kind: &str) -> Result<Built> {
         self.check(kind)?;
         let mappings = self.mappings(kind);
-        let watermark = mappings.iter().any(|mapping| mapping.watermark);
-        if let Some(logo) = Some(typed(&self.logo)).filter(|_| watermark) {
+        let shows = mappings.iter().find_map(|mapping| mapping.card);
+        let mark = mappings.iter().find_map(|mapping| mapping.watermark);
+        if let Some(logo) = Some(typed(&self.logo)).filter(|_| shows == Some(CardShows::Logo) || mark == Some(CardShows::Logo)) {
             if !std::path::Path::new(logo).is_file() {
                 return Err(bad("Your logo is not where it was.", "Pick the picture of your logo again."));
             }
@@ -688,9 +752,9 @@ impl StyleChoice {
         let layout = template
             .and_then(|mapping| mapping.template.as_ref().and_then(Template::layout).map(String::from).or_else(|| mapping.layout.clone()))
             .or_else(from_frame);
-        let end_card = mappings
-            .iter()
-            .find_map(|mapping| mapping.end_card.as_ref());
+        // How the card comes in is the choice of its own group, and counts only when the ending has a card.
+        let end_card = mappings.iter().find_map(|mapping| mapping.end_card.as_ref()).filter(|_| shows.is_some());
+        let title_place = self.title_place(&mappings);
         let preset = Preset {
             name: "studio".into(),
             label: "Style Studio".into(),
@@ -711,9 +775,10 @@ impl StyleChoice {
                 .iter()
                 .find_map(|mapping| mapping.title.clone())
                 .map(|title| match title {
-                    Title::Sub { .. } => Title::Sub { text: typed(&self.sub_line).to_string() },
+                    Title::Sub { .. } => Title::Sub { text: typed(&self.sub_line).to_string(), place: None },
                     other => other,
-                }),
+                })
+                .map(|title| title.at(title_place)),
             frame: mappings.iter().find_map(|mapping| mapping.frame),
             several: Several {
                 two: mappings.iter().find_map(|mapping| mapping.two),
@@ -731,14 +796,17 @@ impl StyleChoice {
                     seconds: card.seconds,
                     fade_in: card.fade_in,
                     fade_out: card.fade_out,
-                    look: card.text_look,
+                    // The look is of the handle's letters: a logo has none.
+                    look: card.text_look.filter(|_| shows == Some(CardShows::Handle)),
                     text: None,
                     image: None,
                     colour: None,
                     needs_content: true,
                 }),
                 follow: mappings.iter().find_map(|mapping| mapping.follow.clone()),
-                watermark,
+                watermark: mark == Some(CardShows::Logo),
+                watermark_text: mark == Some(CardShows::Handle),
+                watermark_place: mark.and(mappings.iter().find_map(|mapping| mapping.watermark_place)),
             },
             effects: mappings
                 .iter()
@@ -760,8 +828,10 @@ impl StyleChoice {
         Ok(Built {
             layout,
             preset,
-            handle: end_card.and(self.handle.as_deref().map(|handle| handle.trim().to_string())),
-            watermark: watermark.then(|| self.logo.as_deref().map(|logo| std::path::PathBuf::from(logo.trim()))).flatten(),
+            handle: self.handle.as_deref().filter(|_| end_card.is_some() && shows == Some(CardShows::Handle)).map(|handle| handle.trim().to_string()),
+            card_logo: self.logo.as_deref().filter(|_| end_card.is_some() && shows == Some(CardShows::Logo)).map(|logo| std::path::PathBuf::from(logo.trim())),
+            watermark: self.logo.as_deref().filter(|_| mark == Some(CardShows::Logo)).map(|logo| std::path::PathBuf::from(logo.trim())),
+            mark_text: self.handle.as_deref().filter(|_| mark == Some(CardShows::Handle)).map(|handle| handle.trim().to_string()),
             clear_music: mappings.iter().any(|mapping| mapping.clear_music),
         })
     }

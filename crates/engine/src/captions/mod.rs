@@ -149,7 +149,12 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
         }
         // The follow badge and the logo are drawn with the captions too; only a clip that has them says so, so that others are not drawn again.
         if follow.is_some() || logo.is_some() {
-            whole["moves"] = json!({"follow": follow, "logo": logo.as_ref().map(|logo| crate::export::batch::file_stamp(Path::new(&logo.image)))});
+            // (A logo where it always was is the stamp of its file, as it always was; a handle and another place say so.)
+            let mark = logo.as_ref().map(|mark| {
+                let stamp = mark.image.as_ref().map(|image| crate::export::batch::file_stamp(Path::new(image)));
+                if mark.text.is_none() && mark.place.is_none() { json!(stamp) } else { json!({"image": stamp, "text": mark.text, "place": mark.place}) }
+            });
+            whole["moves"] = json!({"follow": follow, "logo": mark});
         }
         // A card or sticker is drawn with the captions too (its words, its colours); a clip without one is drawn from what it always was.
         if let Some(template) = template {
@@ -245,7 +250,7 @@ fn draw(
     let mut logos: Vec<PathBuf> = Vec::new();
     for file in files {
         let mut clip = clips::load(file)?;
-        logos.extend(clip.recipe.iter().flat_map(|recipe| recipe.ending.logo.iter()).map(|logo| PathBuf::from(&logo.image)));
+        logos.extend(clip.recipe.iter().flat_map(|recipe| recipe.ending.logo.iter()).filter_map(|logo| logo.image.as_ref()).map(PathBuf::from));
         if let Some(layout) = unplanned(&clip) {
             return Err(Problem::new(Code::NoLayouts, format!("The clip {} has no room planned for its captions: its layout \"{layout}\" has no safe zones.", clip.id)).fix("Plan the layouts first.").about(clip.id).into());
         }

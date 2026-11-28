@@ -1,4 +1,5 @@
-//! Style Studio: choosing how a clip looks from a list, in six sections (frame, captions, templates, background and colour, music, moves).
+//! Style Studio: choosing how a clip looks from a list: six sections a person goes through (frame, captions, title, background and colour, music, ending
+//! and logo), and two that the ready-made looks set and a clip keeps (the cards, the moves).
 //!
 //! * [`catalog`] is the list as data (`catalog.json`): sections, groups and options with their plain labels, whether each is `ready` or
 //!   `to_build`, how a ready one becomes an engine setting (`maps_to`), which kinds of video it is for, its reference reels, and the
@@ -109,7 +110,9 @@ impl Styler {
     pub fn put_on(&mut self, clip: &mut ClipFile) -> Result<bool> {
         let custom = Customise {
             handle: self.built.handle.clone(),
+            logo: self.built.card_logo.clone(),
             watermark: self.built.watermark.clone(),
+            mark_text: self.built.mark_text.clone(),
             ..Customise::default()
         };
         let recipe = recipes::recipe_of(&self.built.preset, &self.openings, &custom)?;

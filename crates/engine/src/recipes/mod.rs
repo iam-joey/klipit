@@ -158,9 +158,15 @@ pub struct PresetEnding {
     /// A "Follow for more" badge over the last seconds of the picture.
     #[serde(default)]
     pub follow: Option<FollowBadge>,
-    /// The person's own logo as a watermark in the top right corner for the whole clip: the logo itself is the person's (`Customise::watermark`).
+    /// The person's own logo as a watermark for the whole clip: the logo itself is the person's (`Customise::watermark`).
     #[serde(default)]
     pub watermark: bool,
+    /// The person's handle as a watermark, in place of a logo: the handle itself is the person's (`Customise::mark_text`).
+    #[serde(default)]
+    pub watermark_text: bool,
+    /// Where the watermark is: the top right corner when not given.
+    #[serde(default)]
+    pub watermark_place: Option<clips::MarkPlace>,
 }
 
 /// An effect a preset puts on the clip. Times are seconds into the clip; with none the effect has its usual length (or, for a progress bar,
@@ -282,6 +288,8 @@ pub struct Customise {
     pub emoji: Option<String>,
     /// The full path of the person's logo, for a style with a logo watermark.
     pub watermark: Option<PathBuf>,
+    /// The person's handle, for a style with a handle watermark.
+    pub mark_text: Option<String>,
 }
 
 fn unreadable(file: &Path, reason: String) -> anyhow::Error {
@@ -426,11 +434,17 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
             (made.has_content() || !card.needs_content).then_some(made)
         }
     };
+    let place = preset.ending.watermark_place.filter(|place| *place != clips::MarkPlace::default());
     let logo = match (preset.ending.watermark, &custom.watermark) {
-        (true, Some(path)) => Some(Watermark { image: path.display().to_string() }),
+        (true, Some(path)) => Some(Watermark { image: Some(path.display().to_string()), text: None, place }),
         (true, None) => return Err(bad(format!("The style {} has a logo watermark, so it needs your logo.", preset.name))),
         (false, Some(_)) => return Err(bad(format!("The style {} has no logo watermark, so there is nowhere to put a logo.", preset.name))),
-        (false, None) => None,
+        (false, None) => match (preset.ending.watermark_text, &custom.mark_text) {
+            (true, Some(text)) => Some(Watermark { image: None, text: Some(text.clone()), place }),
+            (true, None) => return Err(bad(format!("The style {} has a handle watermark, so it needs your handle.", preset.name))),
+            (false, Some(_)) => return Err(bad(format!("The style {} has no handle watermark, so there is nowhere to put a handle.", preset.name))),
+            (false, None) => None,
+        },
     };
     Ok(Recipe {
         name: preset.name.clone(),
@@ -907,7 +921,7 @@ mod tests {
         assert!(cut.ending.card.is_some_and(|card| !card.has_content() && card.fade_in == 0.0));
         // A title of one's own needs a title bar to go in (dark_one_word has none), and a handle a card.
         let bar = recipe("title_bar_podcast", &Customise { title: Some("Hello".into()), emoji: Some("fire".into()), ..Customise::default() }).unwrap();
-        assert_eq!(bar.title, Some(Title::Bar { text: Some("Hello".into()), emoji: Some("fire".into()), highlight: None, look: None }));
+        assert_eq!(bar.title, Some(Title::Bar { text: Some("Hello".into()), emoji: Some("fire".into()), highlight: None, look: None, place: None }));
         assert!(recipe("dark_one_word", &Customise { title: Some("Hello".into()), ..Customise::default() }).is_err());
         // Podcast Punch carries the hook as a title bar now, so a title of one's own goes in it.
         assert!(recipe("podcast_punch", &Customise { title: Some("Hello".into()), ..Customise::default() }).is_ok());
@@ -1118,7 +1132,7 @@ mod tests {
         assert!(recipe_of(&preset, &known, &Customise::default()).unwrap_err().to_string().contains("needs your logo"));
         let custom = Customise { watermark: Some("/Users/me/logo.png".into()), ..Customise::default() };
         let made = recipe_of(&preset, &known, &custom).unwrap();
-        assert_eq!(made.ending.logo, Some(Watermark { image: "/Users/me/logo.png".into() }));
+        assert_eq!(made.ending.logo, Some(Watermark::logo("/Users/me/logo.png")));
         assert_eq!((made.ending.follow.as_ref().unwrap().seconds, made.emph), (Some(3.0), Some(Emph::Shake)));
         // A logo for a style that has nowhere for it is refused.
         preset.ending.watermark = false;
