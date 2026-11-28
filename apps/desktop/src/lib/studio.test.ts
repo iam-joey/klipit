@@ -4,6 +4,7 @@ import { studioCatalog } from "../bridge/mockStudio";
 import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
+import * as studio from "./studio";
 import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, planKeyOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
 
 const catalog: StyleCatalog = studioCatalog();
@@ -267,6 +268,26 @@ describe("the clip the preview draws", () => {
     expect(moveStart("ending", clip)).toBe(28.5);
     expect(moveStart("emph", clip)).toBeCloseTo(9.6);
   });
+
+  it("plays a dissolve, a slide or a dip from a moment before the clip's first cut, and tells the three cards with a handle apart", () => {
+    // Two kept stretches: the cut is 20 s into the clip.
+    const cut = { kept: [{ start: 10, end: 30 }, { start: 40, end: 60 }], parts: [{ start: 0, layout: "speaker_focus" }], effects: [] };
+    for (const cuts of ["dissolve", "slide", "dip"] as const) expect(moveStart("cuts", { ...cut, recipe: { name: "x", cuts } })).toBeCloseTo(19.4);
+    for (const ending of ["handle", "glow", "fadecard"]) {
+      const made = previewClip(look, catalog, choiceWith({ ending, handle: "@samrivera" }), openings).clip;
+      expect(choiceOfClip(catalog, made, openings).ending).toBe(ending);
+    }
+    const glow = previewClip(look, catalog, choiceWith({ ending: "glow", handle: "@samrivera" }), openings).clip.recipe!.ending!;
+    expect(glow).toEqual({ fade_out: 0.166, card: { seconds: 2.55, fade_in: 0.47, fade_out: 0.5, look: "mark", text: "@samrivera" } });
+    for (const cuts of ["dissolve", "slide", "dip"]) expect(choiceOfClip(catalog, previewClip(look, catalog, choiceWith({ cuts }), openings).clip, openings).cuts).toBe(cuts);
+    // A card is known by its kind, not its numbers: the short black card of the "dark, one word" preset (0.4 s, nothing on it) is still the handle card, as it
+    // always read, and a glow card whose lengths were tuned since the clip was made is still the glow card, not the fade to the card.
+    const withCard = (ending: unknown) => ({ ...look.clip, recipe: { name: "dark_one_word", ending } }) as typeof look.clip;
+    expect(choiceOfClip(catalog, withCard({ card: { seconds: 0.4, fade_in: 0 } }), openings).ending).toBe("handle");
+    expect(choiceOfClip(catalog, withCard({ fade_out: 0.3, card: { seconds: 2.6, fade_in: 0.5, fade_out: 0.6, look: "mark", text: "@me" } }), openings).ending).toBe("glow");
+    expect(choiceOfClip(catalog, withCard({ fade_out: 0.3, card: { seconds: 2.45, fade_in: 0.2, fade_out: 0.1, look: "mark", text: "@me" } }), openings).ending).toBe("fadecard");
+    expect(choiceOfClip(catalog, withCard({}), openings).ending).toBe("stop");
+  });
 });
 
 describe("the shape, padding and frame of a choice", () => {
@@ -392,7 +413,38 @@ describe("the options taken from the study of reels", () => {
     expect(optionsFor(group("capLook")).map((option) => option.id)).toEqual(["bold", "clean", "box", "serif", "story", "neon", "glowphrase", "glowslant", "glowone", "glowcaps", "smallcaps", "soft", "softyellow", "serifglow", "scriptaccent", "redwall", "bigword", "giantcaps", "thinside", "scatter", "floating", "stackglow", "none"]);
     expect(optionsFor(group("look")).map((option) => option.id)).toEqual(["natural", "dark", "bw", "warm", "film", "teal"]);
     expect(optionsFor(group("emph")).map((option) => option.id)).toEqual(["none", "zoom", "shake", "pushin", "laugh", "skull", "line", "lineskull"]);
-    expect(optionsFor(group("cuts")).map((option) => option.id)).toEqual(["hard", "leak"]);
+    expect(optionsFor(group("cuts")).map((option) => option.id)).toEqual(["hard", "leak", "dissolve", "slide", "dip"]);
+    expect(optionsFor(group("ending")).map((option) => option.id)).toEqual(["stop", "handle", "glow", "fadecard", "follow", "logo"]);
     expect(sectionsFor(catalog).find((section) => section.id === "moves")!.groups.map((one) => one.id)).toEqual(["opening", "emph", "cuts", "ending"]);
+  });
+});
+
+describe("the small stills", () => {
+  it("draws as pictures the groups a still can tell apart, and leaves as words the ones that move or sound", () => {
+    const pictured = catalog.sections.flatMap((s) => s.groups).filter(studio.showsInStill).map((g) => g.id);
+    expect(pictured).toEqual(["frame", "frame2", "frame3", "frame4", "size", "capLook", "capPos", "headline", "template", "bg", "pad", "look"]);
+    // A group the list adds later is decided by what its options say they do, with nothing named here.
+    const added = { ...group("frame"), id: "people", options: [{ ...group("frame").options[0]!, id: "grid", maps_to: { layout: "speaker_focus", frame: "grid" } }] };
+    expect(studio.showsInStill(added as never)).toBe(true);
+    expect(studio.showsInStill({ ...added, options: [{ ...added.options[0]!, maps_to: { caption_anim: "popin" } }] } as never)).toBe(false);
+  });
+
+  it("makes the choice a press on an option would make: the option, what it brings along, and the starting colours", () => {
+    const base = choiceWith({ frame: "solo", size: "1:1" });
+    expect(studio.choiceWith(catalog, base, "template", "xlight")).toMatchObject({ template: "xlight", frame: "centered", size: "9:16", capPos: "below" });
+    expect(studio.choiceWith(catalog, base, "bg", "color").bgColour).toBeTruthy();
+    expect(studio.choiceWith(catalog, base, "look", "film")).toMatchObject({ look: "film", frame: "solo", size: "1:1" });
+  });
+
+  it("takes the still at a spoken word once the opening is over, and at the middle of a clip with no words", () => {
+    const kept = [{ start: 10, end: 14 }, { start: 20, end: 30 }];
+    const words = [0, 1, 2, 3, 10, 11].map((at) => ({ start: 10 + at, end: 10.4 + at }));
+    // The word at 12 s of the video is 2 s in: too early. The one at 13 s is 3.2 s in.
+    expect(studio.stillMoment({ kept, words })).toBeCloseTo(3.2);
+    // A word that was cut out is not on screen.
+    expect(studio.stillMoment({ kept, words: [{ start: 16, end: 16.4 }, { start: 21, end: 21.4 }] })).toBeCloseTo(5.2);
+    expect(studio.stillMoment({ kept })).toBe(7);
+    // A clip shorter than the wait takes a word of its second half.
+    expect(studio.stillMoment({ kept: [{ start: 0, end: 3 }], words: [{ start: 0.2, end: 0.6 }, { start: 1.8, end: 2.2 }] })).toBeCloseTo(2);
   });
 });

@@ -1,31 +1,68 @@
 import { memo, useId } from "react";
-import type { StyleBlocked, StyleChoice, StyleGroup, StyleNumber, StyleSection } from "../../bridge/types";
+import type { StyleBlocked, StyleCatalog, StyleChoice, StyleGroup, StyleNumber, StyleSection } from "../../bridge/types";
 import { smoothstep } from "@captions/ease.ts";
-import { isPickable, numberValue, numbersOf, optionsFor, withNumber, type TypedInput } from "../../lib/studio";
+import { choiceWith, inputsOf, isPickable, mappingOf, numberValue, numbersOf, optionsFor, showsInStill, withNumber, type TypedInput } from "../../lib/studio";
 import { Button } from "../../ui";
+import { Tile } from "./Still";
+
+/** The question each group answers, as its heading; a group the list adds later is headed by its own name. */
+const QUESTIONS: Record<string, string> = {
+  size: "What shape?",
+  capLook: "What should the captions look like?",
+  capAnim: "How should the words arrive?",
+  capPos: "Where should they sit?",
+  headline: "Title",
+  template: "Put it in a card?",
+  bg: "What goes behind the picture?",
+  pad: "Edges of the picture",
+  look: "Colours",
+  music: "Music",
+  opening: "How should it open?",
+  emph: "At the big moments",
+  cuts: "At a cut",
+  ending: "How should it end?",
+};
+
+/** The width, in pixels, an option's still is drawn at (a tile is about half as wide on screen). */
+const OPTION_STILL = 240;
 
 /**
- * The buttons of one group. An option that is not built yet is shown, switched off, with "Coming soon"; one that does not go with the rest of the choice is
- * switched off too, with the reason. `labelled`: the group has its name above it (not when the section already says it). Drawn again only when its own props
- * change, so `onPick` and `blocked` must be the same from one render to the next.
+ * The options of one group, under the question it answers. Where a still can show the difference (`stills`), each option is a small picture of the person's
+ * clip with only that option changed from the choice now (and what the option brings along), its name under it; the rest are buttons with words. An option
+ * that is not built yet is shown, switched off, with "Coming soon"; one that does not go with the rest of the choice is switched off too, with the reason.
+ * `said`: a plain line about the group (shots that could not be shown as chosen). `moment`: the moment of the clip its stills show, when not the usual one.
+ * Drawn again only when its own props change, so `onPick`, `blocked` and `stills` must be the same from one render to the next.
  */
-export const OptionGroup = memo(function OptionGroup({ group, choice, labelled, blocked = NOT_BLOCKED, note, onPick, extra }: { group: StyleGroup; choice: StyleChoice; labelled: boolean; blocked?: StyleBlocked[]; note?: string; onPick: (group: StyleGroup, option: string) => void; extra?: React.ReactNode }) {
+export const OptionGroup = memo(function OptionGroup({ group, choice, blocked = NOT_BLOCKED, said, moment, onPick, extra, stills }: { group: StyleGroup; choice: StyleChoice; blocked?: StyleBlocked[]; said?: string; moment?: number; onPick: (group: StyleGroup, option: string) => void; extra?: React.ReactNode; stills?: { catalog: StyleCatalog; base: StyleChoice } | null }) {
   const options = optionsFor(group);
   if (options.length === 0) return null;
   // An option that does not go with the rest of the choice is switched off, and the group says why (once for each reason).
   const mine = blocked.filter((entry) => entry.group === group.id);
   const reasons = [...new Set(mine.map((entry) => `${entry.reason} ${entry.fix}`))].map((reason) => ({ reason, names: mine.filter((entry) => `${entry.reason} ${entry.fix}` === reason).map((entry) => options.find((option) => option.id === entry.option)?.label ?? entry.option) }));
+  const pictured = stills && showsInStill(group) ? stills : null;
   return (
     <div className="studio-group">
-      {labelled ? <p className="studio-glabel">{group.label}</p> : null}
-      <div className="studio-opts" role="group" aria-label={group.label}>
+      {/* With pictures to look at, the group's longer note is kept for whoever points at the question. */}
+      <h3 className="studio-question" title={pictured ? group.hint : undefined}>
+        {QUESTIONS[group.id] ?? group.label}
+      </h3>
+      <div className={pictured ? "studio-tiles small" : "studio-opts"} role="group" aria-label={group.label}>
         {options.map((option) => {
           const switchedOff = mine.find((entry) => entry.option === option.id);
           const pickable = isPickable(option) && !switchedOff;
+          const pressed = choice[group.id] === option.id;
+          const why = switchedOff ? `${switchedOff.reason} ${switchedOff.fix}`.trim() : option.tip;
+          const note = pickable ? null : switchedOff ? "Not with your choices" : "Coming soon";
+          if (pictured) {
+            // An option that needs a picture of the person's own first (a background image not chosen yet) has nothing to show.
+            const made = choiceWith(pictured.catalog, pictured.base, group.id, option.id);
+            const empty = inputsOf(mappingOf(option), pictured.catalog.limits).some((input) => input.kind === "image" && !made[input.key]);
+            return <Tile key={option.id} small label={option.label} choice={empty ? null : made} width={OPTION_STILL} moment={moment} pressed={pressed} disabled={!pickable} title={why} note={note} onClick={() => onPick(group, option.id)} />;
+          }
           return (
-            <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} title={switchedOff ? `${switchedOff.reason} ${switchedOff.fix}`.trim() : option.tip} onClick={() => onPick(group, option.id)}>
+            <button key={option.id} type="button" className="studio-opt" aria-pressed={pressed} disabled={!pickable} title={why} onClick={() => onPick(group, option.id)}>
               <span>{option.label}</span>
-              {pickable ? null : <span className="studio-soon">{switchedOff ? "Not with your choices" : "Coming soon"}</span>}
+              {note ? <span className="studio-soon">{note}</span> : null}
             </button>
           );
         })}
@@ -35,8 +72,8 @@ export const OptionGroup = memo(function OptionGroup({ group, choice, labelled, 
           {names.join(", ")} {names.length === 1 ? "is" : "are"} switched off. {reason}
         </p>
       ))}
-      {note ? <p className="muted small" role="status">{note}</p> : null}
-      {group.hint ? <p className="muted small">{group.hint}</p> : null}
+      {said ? <p className="muted small" role="status">{said}</p> : null}
+      {group.hint && !pictured ? <p className="muted small">{group.hint}</p> : null}
       {extra}
     </div>
   );

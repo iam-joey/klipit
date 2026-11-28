@@ -143,6 +143,10 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
         let Ending { fade_out: _, card, follow, logo } = ending;
         let card_text = card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
         whole["recipe"] = json!({"captions": captions, "title": title, "card": card_text});
+        // A card with a look of its own for its text says so; the others are drawn from what they always were. (How it fades is the video's.)
+        if let Some(look) = card.as_ref().and_then(|card| card.look) {
+            whole["recipe"]["card_look"] = json!(look);
+        }
         // The follow badge and the logo are drawn with the captions too; only a clip that has them says so, so that others are not drawn again.
         if follow.is_some() || logo.is_some() {
             whole["moves"] = json!({"follow": follow, "logo": logo.as_ref().map(|logo| crate::export::batch::file_stamp(Path::new(&logo.image)))});
@@ -152,7 +156,8 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
             whole["recipe"]["template"] = json!(template);
         }
         // So is a light leak over the cuts, and it goes where the picture jumps (the parts above, and the close-ups); a clip with hard cuts is drawn from what it always was.
-        if let Some(cuts) = cuts {
+        // The other moves at a cut (a dissolve, a slide, a dip) are the video's.
+        if let Some(cuts) = cuts.filter(|cuts| cuts.with_captions()) {
             whole["recipe"]["cuts"] = json!(cuts);
             whole["zooms"] = json!(clip.zooms);
         }
@@ -798,6 +803,21 @@ pub(crate) mod tests {
         assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), hard, "a close-up is the video's, not the captions', when there is no flare");
         leaky.zooms.clear();
         assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), hard);
+        // A dissolve, a slide and a dip at the cuts are the video's own: the pictures are the ones a clip with hard cuts has.
+        for cuts in [clips::Cuts::Dissolve, clips::Cuts::Slide, clips::Cuts::Dip] {
+            leaky.recipe.as_mut().unwrap().cuts = Some(cuts);
+            assert_eq!(drawn_from(&leaky, None, Some(25), &USUAL), hard, "{cuts:?}");
+        }
+        leaky.recipe.as_mut().unwrap().cuts = None;
+        // How an end card fades is the video's too; the look of its text is drawn here.
+        let mut breathing = carded.clone();
+        breathing.recipe.as_mut().unwrap().ending.card.get_or_insert(clips::EndCard { seconds: 2.55, text: Some("@me".into()), image: None, colour: None, fade_in: 0.47, fade_out: 0.0, look: None });
+        let still = drawn_from(&breathing, None, Some(25), &USUAL);
+        breathing.recipe.as_mut().unwrap().ending.card.as_mut().unwrap().fade_out = 0.5;
+        breathing.recipe.as_mut().unwrap().ending.fade_out = Some(0.166);
+        assert_eq!(drawn_from(&breathing, None, Some(25), &USUAL), still);
+        breathing.recipe.as_mut().unwrap().ending.card.as_mut().unwrap().look = Some(clips::CardLook::Mark);
+        assert_ne!(drawn_from(&breathing, None, Some(25), &USUAL), still);
         // Emphasis and stickers are drawn with the captions, and only those: taking them off is a change too, back to what it was.
         let mut effects = made();
         effects

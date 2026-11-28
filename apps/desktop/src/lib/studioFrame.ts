@@ -4,6 +4,7 @@
 
 import { heightOf, type Shape } from "@captions/clipfile.ts";
 import { clamp, easeOutCubic, smoothstep } from "@captions/ease.ts";
+import { EDGE, JUMP } from "@captions/leak.ts";
 import exportSettings from "../../../../crates/engine/src/export/settings.json";
 import type { StudioPlan, StudioRect } from "../bridge/types";
 import type { Opening, PreviewClip } from "./studio";
@@ -289,3 +290,79 @@ export const lookOf = (clip: PreviewClip): string | null => {
   const name = effect?.params?.name;
   return typeof name === "string" && LOOKS[name] ? name : null;
 };
+
+/** The moves at a cut that are drawn on the picture (`export/cuts.rs`, which this is the window's copy of): how long each takes, in seconds. */
+export const CUT_SECONDS = { dissolve: 0.133, slide: 0.1, dip: 1 / 30 } as const;
+export type CutMove = keyof typeof CUT_SECONDS;
+/** The move the clip's style draws on the picture at its cuts, if it has one (the light leak is drawn with the captions, and is not one of these). */
+export const cutMoveOf = (clip: Pick<PreviewClip, "recipe">): CutMove | null => (clip.recipe?.cuts && clip.recipe.cuts in CUT_SECONDS ? (clip.recipe.cuts as CutMove) : null);
+
+/**
+ * Where the clip's cuts are, as seconds of the clip, in order (`cuts::frames_of`, which the guard file holds this to): where a stretch of the video was cut
+ * out, where the layout changes and where the crop moves to someone else. A zoom toward the face is no cut. One too near either end of the clip, or the cut
+ * before it, is left out (`EDGE`, and how far a crop must move, `JUMP`, are the light leak's).
+ */
+export function cutTimes(clip: Pick<PreviewClip, "kept" | "parts">): number[] {
+  const found: number[] = [];
+  let before = 0;
+  clip.kept.forEach((span, index) => {
+    if (index > 0) found.push(before);
+    for (const at of clip.parts.map((part) => part.start).filter((start) => start > span.start + 1e-6 && start < span.end - 1e-6)) {
+      const [from, to] = [clip.parts[partAt(clip.parts, at - 0.02)], clip.parts[partAt(clip.parts, at + 1e-6)]];
+      const [a, b] = [from?.crop?.picture, to?.crop?.picture];
+      if (from !== to && (from?.layout !== to?.layout || (!!a && !!b && Math.abs(a.x - b.x) >= JUMP * b.width))) found.push(before + at - span.start);
+    }
+    before += span.end - span.start;
+  });
+  const kept: number[] = [];
+  for (const at of [...new Set(found)].sort((x, y) => x - y)) {
+    if (at >= EDGE && at <= before - EDGE && (kept.length === 0 || at - kept[kept.length - 1]! >= EDGE)) kept.push(at);
+  }
+  return kept;
+}
+
+/**
+ * The rectangle of the frame a slide stays inside (`plan::slide_area`): the picture's, when every part of the clip shows one picture in the same place; else
+ * the whole frame.
+ */
+export function slideArea(clip: Pick<PreviewClip, "parts" | "layout_settings">, frameHeight: number = FRAME.height): StudioRect {
+  const places = clip.parts.map((part) => clip.layout_settings[part.layout]?.placement?.picture);
+  const first = places[0];
+  const same = !!first && places.every((place) => !!place && place.x === first.x && place.y === first.y && place.width === first.width && place.height === first.height);
+  return same && first.x + first.width <= FRAME.width && first.y + first.height <= frameHeight ? first : rect(0, 0, FRAME.width, frameHeight);
+}
+
+/**
+ * What a move draws at the moment `t` of the clip, or null when no cut is being drawn: `old`, how much of the picture before the cut shows through the new
+ * one (the dissolve: three quarters, a half, a quarter); `left`, how far the new picture still has to slide up, as a share of the height (the slide: fast
+ * and slowing); `black`, the frame is black (the dip). `fps` is the video's frame rate: a move is drawn in whole frames, as the export draws it.
+ */
+export function cutMoveAt(kind: CutMove, cuts: number[], t: number, fps = 30): { cut: number; old: number; left: number; black: boolean } | null {
+  for (const cut of cuts) {
+    // The frame the moment is in, counted from the first frame after the cut.
+    const frame = Math.floor((t - cut) * fps + 0.5);
+    if (frame < 0) break;
+    if (kind === "dip") {
+      if (frame < Math.max(1, Math.round(CUT_SECONDS.dip * fps))) return { cut, old: 0, left: 0, black: true };
+      continue;
+    }
+    const steps = Math.max(2, Math.round(CUT_SECONDS[kind] * fps));
+    if (frame >= steps - 1) continue;
+    const done = (frame + 1) / steps;
+    return kind === "dissolve" ? { cut, old: 1 - done, left: 0, black: false } : { cut, old: 0, left: 1 - easeOutCubic(done), black: false };
+  }
+  return null;
+}
+
+/** How dark the fade to black at the end of the clip is at the moment `t` (0 none, 1 black): the picture fades out over the last `fade_out` seconds. */
+export function fadeOutAt(clip: PreviewClip, t: number, seconds: number): number {
+  const fade = clip.recipe?.ending?.fade_out;
+  return fade && fade > 0 ? clamp((t - (seconds - fade)) / fade, 0, 1) : 0;
+}
+
+/** How much of the end card's handle shows `after` seconds into a card of `seconds`: it fades in, stays, and (for a card that says so) fades away again by the last frame. */
+export function cardShows(card: { fade_in?: number; fade_out?: number } | undefined, after: number, seconds: number): number {
+  const up = clamp(after / Math.max(0.05, card?.fade_in ?? 0.333), 0, 1);
+  const out = card?.fade_out ?? 0;
+  return out > 0 ? Math.min(up, clamp((seconds - 1 / 30 - after) / out, 0, 1)) : up;
+}

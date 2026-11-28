@@ -148,6 +148,15 @@ impl Styler {
 // * An emphasis (what happens at the clip's big moments): a name in `clips::Emph`, the effects it makes in `recipes::emphasis_effects`, and the same effects in
 //   the window's copy (`emphasisEffects` in `apps/desktop/src/lib/studio.ts`), which the guard file checks against the engine. What it does not go with is said
 //   in `choice.rs` (`conflict_in`).
+// * A move at the cuts: a name in `clips::Cuts`. One drawn on the picture (the dissolve, the slide, the dip) is filters in `export/cuts.rs`, which also says
+//   where a clip's cuts are (`frames_of`: the source jumps or the shot changes; a zoom punch is no cut), and the same in the window's copy (`cutTimes`,
+//   `cutMoveAt`, `slideArea` in `apps/desktop/src/lib/studioFrame.ts`, drawn by `drawCutMove` in the preview), which the guard file holds to the engine's list
+//   (`tests::guard_cuts`: add a clip there for a new rule); one drawn with the captions (the light leak) is a scene item in `packages/captions`, and `Cuts::with_captions` says which it is. A move that needs
+//   the frames on both sides of a cut says how many in `cuts::reach`, so that a draft's piece before the cut runs on until the move is over.
+// * An ending card: its lengths in the option's `end_card` (`catalog::EndCard`: how long, the handle's fade in and out, the picture's fade before it,
+//   `text_look` for the handle's letters, a name in `clips::CardLook` and a row in `packages/captions/src/endcard.ts`), which become `recipe.ending`; the
+//   window's copy is `cardShows` and `fadeOutAt`. The window tells the cards apart by kind (the look, whether the fades are set), then by the nearest length
+//   (`choiceOfClip`): a new card needs a kind of its own or a length far from the others'.
 //
 // To switch on a kind of video (gaming): set `enabled` to true on its entry in `kinds`, and make the pipeline hand the kind to `check`.
 

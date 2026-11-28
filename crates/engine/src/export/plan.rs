@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use super::bound::looped_still;
+use super::cuts;
 use super::effects;
 use super::reveal;
 use super::settings::Settings;
@@ -847,6 +848,15 @@ pub fn recipe_frames(clip: &ClipFile, fps: f64) -> RecipeFrames {
     }
 }
 
+/// The cuts of the clip that its style draws a move over which needs the frames on both sides in one job (a dissolve, a slide), as the first frame after
+/// each, and how many frames either side of a cut the move needs. No cuts for a clip without such a move.
+pub fn held_cuts(clip: &ClipFile, spans: &[FrameSpan], fps: f64) -> (Vec<i64>, i64) {
+    let Some(kind) = clip.recipe.as_ref().and_then(|recipe| recipe.cuts).filter(|kind| cuts::reach(*kind, fps) > 0) else {
+        return (Vec::new(), 0);
+    };
+    (cuts::frames_of(clip, &stretches(clip, spans, fps), fps), cuts::reach(kind, fps))
+}
+
 /// The ffmpeg job for one clip, or for a window of it (see [`Window`] and [`Stage`]).
 pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let (clip, picture) = (wanted.clip, wanted.picture);
@@ -867,6 +877,9 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let all = stretches(clip, &spans, fps);
     let clip_frames = total_frames(&spans);
     let fps_text = picture.fps_text();
+    // What the picture does at its cuts, when the style says (a dissolve, a slide, a dip), and where they are.
+    let cut_move = clip.recipe.as_ref().and_then(|recipe| recipe.cuts).filter(|kind| !kind.with_captions());
+    let cut_frames = cut_move.map(|_| cuts::frames_of(clip, &all, fps)).unwrap_or_default();
     let canvas = reveal::Canvas {
         size: wanted.size,
         shape: clip.shape(),
@@ -1036,6 +1049,18 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         .filter(|_| stage != Stage::Base)
         .and_then(|(open, area)| reveal::opening(open, *area, canvas, frames, clip.recipe.as_ref().and_then(|recipe| recipe.bg.as_ref()), "raw", opened));
     let joined_into = if opens.is_some() { "raw" } else { opened };
+    // The moves at the cuts are drawn on the picture after its effects, before it is opened and the captions go over it; the dip goes over the captions too.
+    let cut_frame = cuts::Frame {
+        fps,
+        size: (wanted.size.width(), wanted.size.frame_height(clip.shape())),
+        area: slide_area(clip, wanted.size),
+        from: offset,
+        frames: frames.min(clip_frames - offset),
+    };
+    let cut_move = cut_move.filter(|_| stage != Stage::Base);
+    let cut_graph = cut_move.and_then(|kind| cuts::picture(kind, &cut_frames, cut_frame, "cut", joined_into));
+    let dip = cut_move.and_then(|kind| cuts::over_all(kind, &cut_frames, cut_frame));
+    let joined_into = if cut_graph.is_some() { "cut" } else { joined_into };
     let join = if count == 1 {
         String::new()
     } else {
@@ -1060,6 +1085,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             joined_into
         }
     ));
+    graph.extend(cut_graph.into_iter().flatten());
     graph.extend(opens.into_iter().flatten());
     let mut listing = None;
     let mut ticker_file: Option<PathBuf> = None;
@@ -1101,6 +1127,14 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     let card_image = card_image.filter(|_| window.is_none());
     if let Some(tail) = &tail {
         graph.extend(reveal::finish(tail, canvas, "comp", "vout", card_image.as_ref().map(|_| card_input), matrix(&picture.colour)));
+    }
+
+    // The dip is black over everything the clip shows (the captions, the progress bar, an opening): it is the last filter of the picture.
+    if let Some(dip) = dip {
+        let last_line = graph.iter_mut().rfind(|line| line.ends_with("[vout]")).expect("the graph ends in the output");
+        last_line.truncate(last_line.len() - "[vout]".len());
+        last_line.push_str("[dipped]");
+        graph.push(format!("[dipped]{dip}[vout]"));
     }
 
     let mut args = job_header();
@@ -1284,6 +1318,16 @@ fn finishing(
     };
     let tail = reveal::tail(fade_up, recipe.ending.fade_out, card, seconds, canvas);
     Ok((opening, tail, image))
+}
+
+/// The rectangle of the frame a slide at a cut stays inside: the picture's, when every part of the clip shows one picture in the same place; else the whole frame.
+fn slide_area(clip: &ClipFile, size: Size) -> reveal::Area {
+    let whole = (0, 0, size.width(), size.frame_height(clip.shape()));
+    let mut places = clip.parts.iter().map(|part| placement(clip, &part.layout, "picture", size).ok());
+    match places.next().flatten() {
+        Some(first) if places.all(|place| place == Some(first)) && first.0 + first.2 <= whole.2 && first.1 + first.3 <= whole.3 => first,
+        _ => whole,
+    }
 }
 
 /// The rectangle of the frame an opening uncovers: the picture, when it sits on black in the middle of the frame; else the whole frame.
@@ -1628,6 +1672,54 @@ mod tests {
         let mut clip = planned();
         clip.recipe = Some(serde_json::from_value(json).unwrap());
         clip
+    }
+
+    #[test]
+    fn a_move_at_the_cuts_is_drawn_on_the_joined_picture_and_a_clip_without_one_has_the_same_graph_as_ever() {
+        let picture = picture();
+        let plain = build(&wanted(&planned(), &picture, Mode::Final), &settings()).unwrap();
+        let graph_with = |cuts: &str, stage: Stage| {
+            let clip = with_recipe(json!({"name": "x", "cuts": cuts}));
+            let mut job = wanted(&clip, &picture, Mode::Final);
+            job.stage = stage;
+            job.base = (stage == Stage::Finish).then_some(Path::new("/x/base.mp4"));
+            let plan = build(&job, &settings()).unwrap();
+            (graph_of(&plan).to_string(), plan.frames)
+        };
+        // The clip's three kept stretches meet at the frames 13 and 57 of 88: its two cuts.
+        let (dissolve, frames) = graph_with("dissolve", Stage::Whole);
+        assert_eq!(frames, plain.frames, "the clip is as long as it was");
+        assert!(dissolve.contains("fps=25/1,format=yuv420p[cut];[cut]split[cuta][cutb];[cutb]tmix=frames=3[cutm];[cuta][cutm]overlay=enable='between(t,0.50000,0.58000)+between(t,2.26000,2.34000)'"), "{dissolve}");
+        assert!(dissolve.ends_with("format=yuv420p[vout]"), "{dissolve}");
+        let (slide, _) = graph_with("slide", Stage::Whole);
+        assert!(slide.contains("[cutb]tpad=start=2:start_mode=clone[cutz]") && slide.contains("shortest=1"), "{slide}");
+        let (dip, _) = graph_with("dip", Stage::Whole);
+        assert!(dip.ends_with("fps=25/1,format=yuv420p[dipped];[dipped]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='between(t,0.50000,0.54000)+between(t,2.26000,2.30000)'[vout]"), "{dip}");
+        // The light leak is drawn with the captions, and the picture alone (the base of a draft's piece) has no move on it: both are the graph of a clip with hard cuts.
+        let hard = graph_with("leak", Stage::Whole).0;
+        assert_eq!(hard, graph_of(&plain));
+        let base = |cuts: &str| graph_with(cuts, Stage::Base).0;
+        assert_eq!(base("dissolve"), base("leak"));
+        // Made from the base, the move is there.
+        assert!(graph_with("slide", Stage::Finish).0.contains("tpad=start=2"));
+        // With captions the dip goes over them.
+        let folder = crate::process::scratch("plan-dip");
+        std::fs::write(folder.join("0000.png"), b"x").unwrap();
+        let list = CaptionList { frames: vec![CaptionFrame { start: 0.0, end: 3.0, file: "0000.png".into() }], ..Default::default() };
+        // With captions, a progress bar and an opening the dip is still one filter, the last: black over all of them.
+        let mut clip = with_recipe(json!({"name": "x", "cuts": "dip", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1}}));
+        clip.effects.push(crate::clips::Effect::new(crate::clips::EffectKind::ProgressBar, 9.88, 16.12));
+        let mut job = wanted(&clip, &picture, Mode::Final);
+        job.captions = Some((&folder, &list));
+        let over = build(&job, &settings()).unwrap();
+        let graph = graph_of(&over);
+        assert!(graph.contains("[bar]") && graph.contains("[cap]overlay=0:0") && graph.contains("[k0]overlay="), "{graph}");
+        assert_eq!(graph.matches("drawbox=x=0:y=0:w=iw:h=ih:color=black").count(), 1, "{graph}");
+        assert!(graph.rsplit(';').next().unwrap().starts_with("[dipped]drawbox=") && graph.ends_with("[vout]") && graph.matches("[vout]").count() == 1, "{graph}");
+        // The pieces of a draft that meet at a cut are cut a little after it for a dissolve or a slide, and where they were for a dip.
+        let spans = frame_spans(&clip, &picture);
+        assert_eq!(held_cuts(&clip, &spans, 25.0), (vec![], 0));
+        assert_eq!(held_cuts(&with_recipe(json!({"name": "x", "cuts": "dissolve"})), &spans, 25.0), (vec![13, 57], 3));
     }
 
     #[test]
@@ -2126,6 +2218,9 @@ mod tests {
             json!({"name": "x", "bg": {"kind": "gradient", "from": "#ff7a18", "to": "#af002d"}, "pad": "rounded", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1, "start_width": 0.4}}),
             json!({"name": "x", "bg": {"kind": "colour", "colour": "#1f3a5f"}, "opening": {"kind": "scale_up", "seconds": 0.5, "start_height": 0.3, "start_width": 0.3}}),
             json!({"name": "x", "bg": {"kind": "black"}, "ending": {"fade_out": 0.3, "card": {"seconds": 2.0, "text": "@me"}}}),
+            json!({"name": "x", "cuts": "slide", "ending": {"fade_out": 0.166, "card": {"seconds": 2.55, "fade_in": 0.47, "fade_out": 0.5, "look": "mark", "text": "@me"}}}),
+            json!({"name": "x", "cuts": "dissolve"}),
+            json!({"name": "x", "cuts": "dip"}),
         ];
         let folder = crate::process::scratch("plan-bounded");
         std::fs::write(folder.join("endcard.png"), b"x").unwrap();
@@ -2137,7 +2232,7 @@ mod tests {
             clip.recipe = Some(serde_json::from_value(recipe.clone()).unwrap());
             for with_captions in [false, true] {
                 // The end card's words are a caption picture: it needs them drawn.
-                if n == 3 && !with_captions {
+                if (n == 3 || n == 4) && !with_captions {
                     continue;
                 }
                 let list = CaptionList { width: None, frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], endcard: Some("endcard.png".into()), ticker: Some(strip.clone()), ..Default::default() };

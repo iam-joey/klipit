@@ -12,7 +12,7 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 112] = [
+const READY: [&str; 117] = [
     "frame:solo", "frame:split", "frame:pip", "frame:centered", "frame:wide", "frame:tall", "frame:square", "frame:close",
     "frame2:speaker", "frame2:stacked", "frame2:side", "frame2:pip", "frame2:whole", "frame3:speaker", "frame3:stacked", "frame3:whole", "frame4:speaker", "frame4:grid", "frame4:whole", "size:9:16", "size:1:1", "size:4:5",
     "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:scriptaccent", "capLook:redwall", "capLook:bigword", "capLook:giantcaps", "capLook:thinside", "capLook:scatter", "capLook:floating", "capLook:stackglow", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline", "capAnim:softin", "capAnim:lightup",
@@ -20,7 +20,7 @@ const READY: [&str; 112] = [
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "pad:c", "look:natural", "look:dark", "look:bw", "look:warm", "look:film", "look:teal",
     "music:none", "music:steady", "music:rise",
-    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "emph:pushin", "emph:laugh", "emph:skull", "emph:line", "emph:lineskull", "cuts:hard", "cuts:leak", "ending:stop", "ending:handle", "ending:follow", "ending:logo",
+    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "emph:pushin", "emph:laugh", "emph:skull", "emph:line", "emph:lineskull", "cuts:hard", "cuts:leak", "cuts:dissolve", "cuts:slide", "cuts:dip", "ending:stop", "ending:handle", "ending:glow", "ending:fadecard", "ending:follow", "ending:logo",
 ];
 /// Nothing is left to build: every option of the list is ready. An option added later goes here until it is built.
 #[rustfmt::skip]
@@ -495,13 +495,13 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     );
     let mut blurred = choice_with("frame", "centered");
     blurred.set("bg", "blur");
-    let made = blurred.build("podcast").unwrap();
-    assert_eq!(made.layout.as_deref(), Some("full_frame_on_blur"));
+    let blurry = blurred.build("podcast").unwrap();
+    assert_eq!(blurry.layout.as_deref(), Some("full_frame_on_blur"));
     // A blurred background is said in the recipe, so that it is behind the picture whatever the frame: a window, people side by side, a shot shown whole.
-    assert_eq!(made.preset.bg, Some(crate::clips::Background::Blur));
+    assert_eq!(blurry.preset.bg, Some(crate::clips::Background::Blur));
     blurred.set("frame", "square");
-    let made = blurred.build("podcast").unwrap();
-    assert_eq!((made.layout.as_deref(), made.preset.bg.clone()), (Some("speaker_focus"), Some(crate::clips::Background::Blur)));
+    let blurry = blurred.build("podcast").unwrap();
+    assert_eq!((blurry.layout.as_deref(), blurry.preset.bg.clone()), (Some("speaker_focus"), Some(crate::clips::Background::Blur)));
     assert_eq!(built("bg", "black").preset.bg, None);
     // Captions.
     let captions = |group: &str, value: &str| built(group, value).preset.captions;
@@ -563,7 +563,30 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     );
     assert!(built("ending", "stop").preset.ending.card.is_none());
     let card = built("ending", "handle").preset.ending.card.unwrap();
-    assert_eq!((card.seconds, card.fade_in), (1.85, 0.333));
+    assert_eq!((card.seconds, card.fade_in, card.fade_out), (1.85, 0.333, 0.0));
+    assert_eq!(built("ending", "handle").preset.ending.fade_out, None);
+    // The glow card: the picture fades to black, the handle breathes in, stays and breathes out again (viapreneurs, DSkmPnOk6mG). Fade to card: the same with
+    // the picture a little slower and the handle quicker (viapreneurs, DUJEhKvkyl3).
+    let glow = built("ending", "glow").preset.ending;
+    let card = glow.card.unwrap();
+    assert_eq!((glow.fade_out, card.seconds, card.fade_in, card.fade_out, card.look), (Some(0.166), 2.55, 0.47, 0.5, Some(crate::clips::CardLook::Mark)));
+    assert_eq!(built("ending", "handle").preset.ending.card.unwrap().look, None);
+    let fade = built("ending", "fadecard").preset.ending;
+    let card = fade.card.unwrap();
+    assert_eq!((fade.fade_out, card.seconds, card.fade_in, card.fade_out), (Some(0.2), 2.5, 0.27, 0.2));
+    // Both are the person's own handle on black, and are refused without one.
+    for ending in ["glow", "fadecard"] {
+        let mut choice = choice_with("ending", ending);
+        choice.handle = None;
+        assert_eq!(Problem::of(&choice.check("podcast").unwrap_err()).message, "This card needs your handle.", "{ending}");
+        choice.handle = Some("@samrivera".into());
+        choice.set("music", "none");
+        let mut clip = made();
+        Styler::new(Path::new("/no/such/home"), choice.build("podcast").unwrap(), &choice).unwrap().put_on(&mut clip).unwrap();
+        let ending = &clip.recipe.as_ref().unwrap().ending;
+        assert_eq!(ending.card.as_ref().unwrap().text.as_deref(), Some("@samrivera"));
+        assert!(ending.fade_out.is_some() && ending.card.as_ref().unwrap().fade_out > 0.0);
+    }
     // Music.
     let steady = built("music", "steady");
     assert_eq!(
@@ -753,6 +776,16 @@ fn the_options_from_the_reel_study_are_recipe_fields_and_an_effect_and_leave_eve
     assert_eq!(built("look", "film").preset.look.as_deref(), Some("film"));
     assert_eq!(built("cuts", "leak").preset.cuts, Some(Cuts::Leak));
     assert_eq!(built("cuts", "hard").preset.cuts, None);
+    // The dissolve, the slide and the dip are recipe fields too, drawn by the export on the picture: one of them at a time, since they are one choice.
+    for (option, cuts) in [("dissolve", Cuts::Dissolve), ("slide", Cuts::Slide), ("dip", Cuts::Dip)] {
+        assert_eq!(built("cuts", option).preset.cuts, Some(cuts), "{option}");
+        let mut choice = choice_with("cuts", option);
+        choice.set("music", "none");
+        let mut clip = made();
+        put(&choice, &mut clip);
+        assert_eq!(clip.recipe.as_ref().unwrap().cuts, Some(cuts));
+        assert!(clip.effects.iter().all(|effect| effect.source != EffectSource::Auto || effect.kind == EffectKind::Look), "{option} adds no effect");
+    }
     let push = built("emph", "pushin").preset;
     assert_eq!((push.emph, push.effects.len(), push.effects[0].kind.as_str(), push.effects[0].from), (None, 1, "push_in", Some(0.0)));
     // Captions near the top draw the solo picture over the whole frame, as the other places over the picture do.
@@ -1389,6 +1422,10 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
     (rise.music_volume, rise.music_peak, rise.music_rise) = (-14.0, -2.0, 6.0);
     let mut leak = with(&[("cuts", "leak"), ("emph", "pushin"), ("look", "film")]);
     leak.music = "none".into();
+    let mut glow_end = with(&[("ending", "glow"), ("cuts", "dissolve")]);
+    glow_end.handle = Some("@samrivera".into());
+    let mut fade_end = with(&[("ending", "fadecard"), ("cuts", "slide")]);
+    fade_end.handle = Some("@samrivera".into());
     vec![
         ("the usual choice", StyleChoice::default()),
         ("two people stacked, the captions below", with(&[("frame2", "stacked")])),
@@ -1413,6 +1450,9 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
         ("story lines near the top of the picture", with(&[("frame", "solo"), ("capLook", "story"), ("capAnim", "fullline"), ("capPos", "top"), ("headline", "off")])),
         ("a glowing phrase, film look", with(&[("frame", "solo"), ("capLook", "glowphrase"), ("capAnim", "popline"), ("capPos", "middle"), ("look", "film"), ("headline", "off")])),
         ("a slow push-in, a light leak and the film look", leak),
+        ("a quick dissolve at the cuts and the glow card", glow_end),
+        ("a quick slide at the cuts and the fade to the card", fade_end),
+        ("a dip to black at the cuts", with(&[("cuts", "dip")])),
         ("a tall window with rounded corners, a small yellow word at its bottom, a plain headline with an emoji", with(&[("frame", "tall"), ("pad", "c"), ("capLook", "softyellow"), ("capAnim", "onebyone"), ("capPos", "low"), ("headline", "plainemoji")])),
         ("a square window, slanted glowing captions, small capitals above it", with(&[("frame", "square"), ("capLook", "glowslant"), ("capAnim", "buildup"), ("capPos", "over"), ("headline", "plaincaps")])),
         ("a serif glow line under the face of a full frame", with(&[("frame", "solo"), ("capLook", "serifglow"), ("capAnim", "fullline"), ("capPos", "chest"), ("headline", "off")])),
@@ -1420,6 +1460,36 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
         ("a big light word that fades in, an emoji at the big moments", with(&[("frame", "solo"), ("capLook", "bigword"), ("capAnim", "softin"), ("capPos", "middle"), ("headline", "off"), ("emph", "laugh")])),
         ("a two-line serif title and no captions", StyleChoice::of_style("serif_title").unwrap()),
     ]
+}
+
+/// Where the engine says the cuts of a few clips are (`export::cuts::frames_of`, the places a dissolve, a slide or a dip is drawn), for the window's own list
+/// (`cutTimes`) to be held to: three kept stretches; one stretch whose crop moves a little, then far, whose layout changes and which is zoomed; cuts too near
+/// the ends and each other; and the first again at 29.97 frames a second.
+fn guard_cuts() -> Vec<serde_json::Value> {
+    use crate::clips::{Rect, Span, Zoom};
+    let part = |start: f64, layout: &str, x: u32| {
+        let mut part = made().parts[0].clone();
+        (part.start, part.layout) = (start, layout.into());
+        part.crop.insert("picture".into(), Rect { x, y: 0, width: 600, height: 1080 });
+        part
+    };
+    let spans = |list: &[(f64, f64)]| list.iter().map(|(start, end)| Span { start: *start, end: *end }).collect::<Vec<_>>();
+    let one = [part(0.0, "speaker_focus", 100)];
+    let moving = [part(0.0, "speaker_focus", 100), part(8.0, "speaker_focus", 130), part(15.0, "speaker_focus", 700), part(22.0, "full_frame_on_blur", 700)];
+    let clips = [
+        ("three kept stretches", spans(&[(10.0, 20.0), (25.0, 40.0), (50.0, 60.0)]), &one[..], vec![], (25, 1)),
+        ("a crop that moves, another layout and a zoom punch", spans(&[(0.0, 40.0)]), &moving[..], vec![Zoom { at: 30.0, zoom: 1.12 }, Zoom { at: 33.0, zoom: 1.0 }], (25, 1)),
+        ("cuts too near the ends and each other", spans(&[(0.0, 0.2), (5.0, 9.0), (20.0, 20.2), (30.0, 34.0), (50.0, 50.1)]), &one[..], vec![], (25, 1)),
+        ("three kept stretches at 29.97", spans(&[(10.0, 20.0), (25.0, 40.0), (50.0, 60.0)]), &one[..], vec![], (30000, 1001)),
+    ];
+    clips
+        .into_iter()
+        .map(|(name, kept, parts, zooms, fps)| {
+            let mut clip = made();
+            (clip.kept, clip.parts, clip.zooms) = (kept, parts.to_vec(), zooms);
+            json!({"name": name, "kept": clip.kept, "parts": clip.parts, "zooms": clip.zooms, "seconds": crate::export::cuts::seconds_of(&clip, fps)})
+        })
+        .collect()
 }
 
 /// A stand-in for the person's logo, at the same place on every machine: its name is swapped for this one in what is written.
@@ -1449,7 +1519,7 @@ fn what_the_engine_writes_into_a_clip_for_a_choice_is_the_file_the_previews_own_
             "blur_fills": crate::export::blur_fills(&clip),
         }));
     }
-    let written = serde_json::to_string_pretty(&json!({ "clip": base, "cases": cases })).unwrap().replace(&real_logo.display().to_string(), GUARD_LOGO) + "\n";
+    let written = serde_json::to_string_pretty(&json!({ "clip": base, "cases": cases, "cuts": guard_cuts() })).unwrap().replace(&real_logo.display().to_string(), GUARD_LOGO) + "\n";
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(GUARD);
     if std::env::var_os("UPDATE_FIXTURES").is_some() {
         std::fs::write(&path, &written).unwrap();

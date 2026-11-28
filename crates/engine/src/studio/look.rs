@@ -75,6 +75,8 @@ pub struct Look {
     /// Where the picture is (`picture` and `picture_missing` in the JSON).
     #[serde(flatten)]
     pub found: PictureFound,
+    /// The video's frames a second, to the nearest whole: the window draws a move at a cut in whole frames, as the export does.
+    pub fps: u32,
     /// Every layout the list can use for this kind of video, planned for this clip, by layout name.
     pub plans: BTreeMap<String, Planned>,
     /// The layouts that could not be planned for this clip, with the reason in words for the person.
@@ -82,6 +84,9 @@ pub struct Look {
     /// The shots of the clip with two, three and four people on screen together, by the group of the list that says how they are shown (`frame2`, `frame3`,
     /// `frame4`): a group that is not here has no such shot in this clip, and the window does not offer it.
     pub groups: BTreeMap<String, Shots>,
+    /// For each of those groups, a moment of the video (seconds) in the middle of the clip's longest shot with that many people: where the window takes
+    /// the picture it shows that group's options with.
+    pub moments: BTreeMap<String, f64>,
     /// The options that are not for this clip, with the reason in words for the person: every option of a group the clip has no shots for.
     pub blocked: Vec<Blocked>,
     /// The same plans for each shape and padding of the frame the person can pick, by `"{size}|{pad}"` (`9:16`, `1:1` or `4:5`, and `none`, `padded`,
@@ -228,12 +233,14 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str) 
     let mut shaped: BTreeMap<String, BTreeMap<String, Planned>> = BTreeMap::new();
     let mut unplanned = BTreeMap::new();
     let mut groups: BTreeMap<String, Shots> = BTreeMap::new();
+    let mut moments: BTreeMap<String, f64> = BTreeMap::new();
     match Replanner::new(&home, folder, manifest, &clip) {
         Ok(planner) => {
             // Which shots the clip has (with two, three, four people together) is the same whatever the frame: any plan says.
             let counted = planner.plan_all(&[Job { recipe: recipe_for(&clip, Shape::Tall, Pad::None, None, Several::default()), layout: USUAL.to_string(), lean: true }]).pop().and_then(Result::ok);
             let people: Vec<usize> = counted.iter().flat_map(|plan| plan.report.groups.keys().copied()).collect();
             groups = counted.iter().flat_map(|plan| plan.report.groups.iter()).map(|(people, shots)| (group_of(*people), Shots { shots: shots.shots, uncut: 0 })).collect();
+            moments = counted.iter().flat_map(|plan| plan.report.group_moments.iter()).map(|(people, (at, _))| (group_of(*people), *at)).collect();
             // Every frame at every shape and padding it is made for. Only the usual frame's plan is kept whole.
             // For each job: the key of the plan, and where it goes: `None` for the usual frame's plan (kept whole), else its key in `shaped`.
             // ...and the key in `shaped` of the same plan with rounded corners.
@@ -304,11 +311,13 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str) 
         })
         .collect();
     Look {
+        fps: crate::captions::fps_of(&manifest.info),
         clip,
         found,
         plans,
         unplanned,
         groups,
+        moments,
         blocked,
         shaped,
     }

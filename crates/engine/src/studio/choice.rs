@@ -325,11 +325,13 @@ impl StyleChoice {
                 ));
             }
         }
-        if mappings.iter().any(|mapping| mapping.end_card.is_some()) {
+        if let Some(card) = mappings.iter().find_map(|mapping| mapping.end_card.as_ref()) {
             let handle = typed(&self.handle);
             if handle.is_empty() {
+                // The handle card is called by its name; the other cards with a handle on them (the glow card, the fade to the card) are "this card".
+                let plain = card.text_look.is_none() && card.fade_out == 0.0 && card.picture_fade == 0.0;
                 return Err(bad(
-                    "The handle card needs your handle.",
+                    if plain { "The handle card needs your handle." } else { "This card needs your handle." },
                     "Type your handle, for example @yourname.",
                 ));
             }
@@ -710,10 +712,12 @@ impl StyleChoice {
             look: first(|mapping| mapping.look.as_ref()),
             opening: first(|mapping| mapping.opening.as_ref()).map(OpeningChoice::Named),
             ending: PresetEnding {
-                fade_out: None,
+                fade_out: end_card.map(|card| card.picture_fade).filter(|seconds| *seconds > 0.0),
                 card: end_card.map(|card| Card {
                     seconds: card.seconds,
                     fade_in: card.fade_in,
+                    fade_out: card.fade_out,
+                    look: card.text_look,
                     text: None,
                     image: None,
                     colour: None,

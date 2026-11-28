@@ -5,6 +5,7 @@
 import { heightOf, type ClipFile, type Recipe as CaptionsRecipe, type RecipeCaptions, type RecipeTemplate, type RecipeTitle, type Shape } from "@captions/clipfile.ts";
 import { leakStarts } from "@captions/leak.ts";
 import { timeline } from "@captions/timeline.ts";
+import { cutMoveOf, cutTimes } from "./studioFrame";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
@@ -29,7 +30,7 @@ export interface Mapping {
   look?: string;
   opening?: string;
   effect?: { kind: string; from?: number; to?: number; strength?: number; params?: Record<string, unknown> };
-  end_card?: { seconds: number; fade_in: number };
+  end_card?: { seconds: number; fade_in: number; fade_out?: number; picture_fade?: number; text_look?: "mark" };
   music?: { family?: string; level?: number; rise?: { peak: number; seconds: number } };
   clear_music?: boolean;
   steady_music?: boolean;
@@ -37,7 +38,7 @@ export interface Mapping {
   /** A card or sticker the headline goes on; its words are the choice's own (see `inputsOf`). */
   template?: { kind: string; dark?: boolean; name?: string; handle?: string; question?: string; a?: string; b?: string; text?: string };
   emph?: string;
-  /** What the picture does at a cut: `leak`, a warm flare over it (drawn with the captions). */
+  /** What the picture does at a cut: `leak`, a warm flare over it (drawn with the captions); `dissolve`, `slide` and `dip`, drawn on the picture. */
   cuts?: string;
   follow?: Record<string, unknown>;
   /** The person's logo as a watermark (the choice's `logo`). */
@@ -439,7 +440,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim as RecipeCaptions["anim"], place: place as RecipeCaptions["place"], ...(captionsOff ? { off: true } : {}) },
     ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : ({ ...title } as RecipeTitle) } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
-    ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
+    ...(card || follow || logo ? { ending: { ...(card?.picture_fade ? { fade_out: card.picture_fade } : {}), ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(card.fade_out ? { fade_out: card.fade_out } : {}), ...(card.text_look ? { look: card.text_look } : {}), ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
     ...(template ? { template: templateWith(template, choice, catalog.limits.poll) } : {}),
     ...(emph ? { emph } : {}),
     ...(cuts ? { cuts: cuts as CaptionsRecipe["cuts"] } : {}),
@@ -509,7 +510,12 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || (recipe.template.kind === "post" && recipe.template.dark === mapping.template.dark)));
     if (mapping.emph) checks.push(recipe?.emph === mapping.emph);
     if (mapping.cuts) checks.push(recipe?.cuts === mapping.cuts);
-    if (mapping.end_card) checks.push(recipe?.ending?.card !== undefined);
+    // A card is told from the others by the look of its text and by whether it fades away and the picture fades before it, never by its numbers: a clip made
+    // before a card's lengths were tuned, or by a preset with a card of another length, still reads as the card it is. (Two of a kind: the nearest length, below.)
+    if (mapping.end_card) {
+      const [has, wanted] = [recipe?.ending?.card, mapping.end_card];
+      checks.push(!!has && (has.look ?? null) === (wanted.text_look ?? null) && !!has.fade_out === !!wanted.fade_out && !!recipe?.ending?.fade_out === !!wanted.picture_fade);
+    }
     if (mapping.follow) checks.push(recipe?.ending?.follow !== undefined);
     if (mapping.watermark) checks.push(recipe?.ending?.logo !== undefined);
     if (mapping.music?.rise) checks.push(!!(file.music as { rise?: unknown } | undefined)?.rise);
@@ -521,8 +527,9 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
   for (const group of groupsOf(catalog)) {
     const options = optionsFor(group).filter((option) => option.status === "ready");
     const matching = options.filter((option) => shows(mappingOf(option) ?? {}) === true);
-    // Two matches: the one that says more (a blurred layout over a plain one).
-    const best = matching.sort((a, b) => Object.keys(mappingOf(b) ?? {}).length - Object.keys(mappingOf(a) ?? {}).length)[0];
+    // Two matches: the one that says more (a blurred layout over a plain one); of two cards of a kind, the one whose length is nearest the clip's.
+    const cardGap = (option: StyleOption) => Math.abs((mappingOf(option)?.end_card?.seconds ?? 0) - (recipe?.ending?.card?.seconds ?? 0));
+    const best = matching.sort((a, b) => Object.keys(mappingOf(b) ?? {}).length - Object.keys(mappingOf(a) ?? {}).length || cardGap(a) - cardGap(b))[0];
     const plain = options.find((option) => Object.keys(mappingOf(option) ?? {}).length === 0);
     const found = best ?? plain;
     if (found) choice[group.id as StyleGroupId] = found.id;
@@ -560,11 +567,63 @@ export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | 
   const seconds = clipSeconds(clip.kept);
   if (group === "opening") return 0;
   // A cut is seen from a little before the first flare.
-  if (group === "cuts") return clip.parts ? Math.max(0, (leakStarts(clip as unknown as ClipFile, timeline(clip.kept))[0] ?? 0) - 0.6) : 0;
+  if (group === "cuts") {
+    if (!clip.parts) return 0;
+    // A dissolve, a slide and a dip are at the clip's own cuts; the flare has places of its own (and one at the start of a clip with no cut).
+    const first = cutMoveOf(clip) ? cutTimes({ kept: clip.kept, parts: clip.parts })[0] : leakStarts(clip as unknown as ClipFile, timeline(clip.kept))[0];
+    return Math.max(0, (first ?? 0) - 0.6);
+  }
   // An ending is seen from a little before it starts: the follow badge is on for its own last seconds (and slides up first).
   if (group === "ending") return Math.max(0, seconds - (clip.recipe?.ending?.follow ? (clip.recipe.ending.follow.seconds ?? 2) + 0.5 : 1.5));
   const first = (clip.effects ?? []).filter((effect) => effect.source === "auto" && effect.kind !== "look").sort((a, b) => a.start - b.start)[0];
   return first ? Math.max(0, toClip(clip.kept, first.start) - 0.4) : 0;
+}
+
+// ------------------------------------------------------------------------------------------------------------------- the small stills
+
+/** What an option can say it does that one still frame shows: where the picture sits, the words and their place, a card, what is behind, the colours. */
+const STILL_KEYS = new Set<string>(["layout", "layout_with_blur", "background", "frame", "two", "three", "four", "size", "pad", "caption_style", "caption_place", "captions_off", "title", "look", "template"]);
+
+/**
+ * Whether the options of a group can be told apart in a still picture: none of them is something that moves or sounds (how words arrive, an opening, a zoom,
+ * a cut, an ending, music). Read from what the options say they do, so a new option or group in the list is decided by itself.
+ */
+export function showsInStill(group: StyleGroup): boolean {
+  if (group.play) return false;
+  return optionsFor(group).every((option) => Object.keys(mappingOf(option) ?? {}).every((key) => STILL_KEYS.has(key)));
+}
+
+/** The choice with one option picked, and what that option brings along: what a press on it would make (`pickedWith`, `withStarts`). */
+export function choiceWith(catalog: StyleCatalog, choice: StyleChoice, group: StyleGroupId, option: string): StyleChoice {
+  return withStarts(catalog, { ...choice, [group]: option, ...pickedWith(catalog.picks, group, option) });
+}
+
+/** How far into a clip (seconds) its stills are not taken before: every opening is over by then. */
+const STILL_AFTER = 2.2;
+
+/**
+ * The moment of a clip (seconds) its stills show: the middle of the first word spoken once the opening is over, so that a caption is on screen whatever the
+ * look; the middle of the clip when it has no such word.
+ */
+export function stillMoment(clip: Pick<StudioLook["clip"], "kept"> & { words?: unknown }): number {
+  const seconds = clipSeconds(clip.kept);
+  const words = Array.isArray(clip.words) ? (clip.words as { start: number; end: number }[]) : [];
+  for (const word of words) {
+    const middle = (word.start + word.end) / 2;
+    if (!isKept(clip.kept, middle)) continue;
+    const at = toClip(clip.kept, middle);
+    if (at >= Math.min(STILL_AFTER, seconds / 2) && at < seconds - 0.1) return at;
+  }
+  return seconds / 2;
+}
+
+/**
+ * The moment of a clip (seconds) the stills of a group's options show, when it is not the usual one: for the groups that say how a shot with two, three or
+ * four people is shown, a moment with that many people in the shot (`StudioLook.moments`), since at any other moment every option of the group looks the same.
+ */
+export function groupMoment(look: Pick<StudioLook, "moments" | "clip">, group: string): number | undefined {
+  const at = look.moments?.[group];
+  return at === undefined ? undefined : toClip(look.clip.kept, at);
 }
 
 /** The ready-made styles for podcasts, and the tags they can be filtered by (in the order first met). */

@@ -5,7 +5,8 @@ import settings from "../../../../crates/engine/src/export/settings.json";
 import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
-import { BLUR_LAYOUT, blurFills, blurSource, fadeUp, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
+import guard from "./studioGuard.json";
+import { BLUR_LAYOUT, blurFills, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, slideArea, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
 
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -179,5 +180,69 @@ describe("the colour looks of the preview", () => {
     const clip = (name: string) => ({ ...look.clip, effects: [{ kind: "look", start: 0, end: 5, params: { name } }] }) as unknown as PreviewClip;
     expect(lookOf(clip("teal"))).toBe("teal");
     expect(lookOf(clip("sepia"))).toBeNull();
+  });
+});
+
+describe("the moves at a cut and the cards the picture fades into", () => {
+  const parts = (list: [number, string, number][]) => list.map(([start, layout, x]) => ({ start, layout, crop: { picture: { x, y: 0, width: 600, height: 1080 } } }));
+
+  it("finds the cuts where the engine finds them: a stretch cut out, another layout, a crop that moved far, and no zoom punch", () => {
+    // What `export::cuts::frames_of` says for a few clips (written by the engine into the guard file): the window's list is within a frame of it.
+    const engine = (guard as unknown as { cuts: { name: string; kept: PreviewClip["kept"]; parts: PreviewClip["parts"]; seconds: number[] }[] }).cuts;
+    expect(engine.length).toBeGreaterThanOrEqual(4);
+    expect(engine.some((one) => one.seconds.length >= 2)).toBe(true);
+    for (const one of engine) {
+      const found = cutTimes(one);
+      expect(found.length, one.name).toBe(one.seconds.length);
+      found.forEach((at, index) => expect(Math.abs(at - one.seconds[index]!), one.name).toBeLessThanOrEqual(1 / 25));
+    }
+    // A zoom toward the face at a part's start is no cut either.
+    expect(cutTimes({ kept: [{ start: 0, end: 30 }], parts: parts([[0, "speaker_focus", 100], [12, "speaker_focus", 110]]) })).toEqual([]);
+  });
+
+  it("slides inside the picture's window when every part has the same one, and over the whole frame when they differ", () => {
+    const window = { x: 0, y: 576, width: 1080, height: 608 };
+    const settings = { band_on_black: { placement: { picture: window } }, speaker_focus: { placement: { picture: { x: 0, y: 0, width: 1080, height: 1920 } } } };
+    const clip = (layouts: string[]) => ({ parts: layouts.map((layout, index) => ({ start: index * 5, layout })), layout_settings: settings });
+    expect(slideArea(clip(["band_on_black", "band_on_black"]))).toEqual(window);
+    expect(slideArea(clip(["band_on_black", "speaker_focus"]))).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+    expect(slideArea(clip(["band_on_black", "nowhere"]), 1350)).toEqual({ x: 0, y: 0, width: 1080, height: 1350 });
+  });
+
+  it("draws the dissolve as three blended frames, the slide as two moving ones that slow, and the dip as one black frame, as the export does", () => {
+    const at = (kind: Parameters<typeof cutMoveAt>[0], frame: number) => cutMoveAt(kind, [8], 8 + frame / 30);
+    expect([0, 1, 2].map((frame) => at("dissolve", frame)?.old)).toEqual([0.75, 0.5, 0.25]);
+    expect(at("dissolve", 3)).toBeNull();
+    expect(at("dissolve", -1)).toBeNull();
+    // `cuts::slide_left`: (1 - (frame + 1) / 3) cubed.
+    expect(at("slide", 0)?.left).toBeCloseTo(0.2963, 4);
+    expect(at("slide", 1)?.left).toBeCloseTo(0.037, 4);
+    expect(at("slide", 2)).toBeNull();
+    expect([at("dip", 0)?.black, at("dip", 1)]).toEqual([true, null]);
+    // At 25 frames a second the dissolve is two blended frames, and at 60 the dip is two black ones: whole frames of the video, as the export draws them.
+    expect([0, 1, 2].map((frame) => cutMoveAt("dissolve", [8], 8 + frame / 25, 25)?.old)).toEqual([1 - 1 / 3, 1 - 2 / 3, undefined]);
+    expect([0, 1, 2].map((frame) => cutMoveAt("dip", [8], 8 + frame / 60, 60)?.black)).toEqual([true, true, undefined]);
+    // The second cut is drawn too, and a moment between two cuts is not.
+    expect(cutMoveAt("dissolve", [8, 12], 12.03)?.cut).toBe(12);
+    expect(cutMoveAt("dissolve", [8, 12], 10)).toBeNull();
+  });
+
+  it("names the move of a style only when it is one drawn on the picture", () => {
+    const clip = (cuts?: string) => ({ ...look.clip, recipe: { name: "studio", cuts } }) as unknown as PreviewClip;
+    expect([cutMoveOf(clip("dissolve")), cutMoveOf(clip("slide")), cutMoveOf(clip("dip")), cutMoveOf(clip("leak")), cutMoveOf(clip())]).toEqual(["dissolve", "slide", "dip", null, null]);
+  });
+
+  it("fades the picture to black before a card that says so, and lets the handle breathe in and out", () => {
+    const clip = (fade_out?: number) => ({ ...look.clip, recipe: { name: "studio", ending: { fade_out } } }) as unknown as PreviewClip;
+    expect([fadeOutAt(clip(0.2), 9.7, 10), fadeOutAt(clip(0.2), 9.9, 10), fadeOutAt(clip(0.2), 10, 10)].map((value) => Math.round(value * 100) / 100)).toEqual([0, 0.5, 1]);
+    expect(fadeOutAt(clip(), 10, 10)).toBe(0);
+    // The glow card: 0.47 s in, 0.5 s out, gone on the last frame of 2.55 s.
+    const glow = { fade_in: 0.47, fade_out: 0.5 };
+    expect(cardShows(glow, 0.235, 2.55)).toBeCloseTo(0.5, 2);
+    expect(cardShows(glow, 1.2, 2.55)).toBe(1);
+    expect(cardShows(glow, 2.55 - 1 / 30 - 0.25, 2.55)).toBeCloseTo(0.5, 2);
+    expect(cardShows(glow, 2.55 - 1 / 30, 2.55)).toBe(0);
+    // The handle card stays to the end.
+    expect(cardShows({ fade_in: 0.333 }, 1.84, 1.85)).toBe(1);
   });
 });

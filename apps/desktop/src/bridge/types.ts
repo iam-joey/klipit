@@ -832,6 +832,8 @@ export interface StudioLook {
   /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
   picture: StudioPicture | null;
   picture_missing: string | null;
+  /** The video's frames a second, to the nearest whole (30 when an older engine does not say): a move at a cut is drawn in whole frames. */
+  fps?: number;
   /** By plan key: `frame:{one-person frame}` followed by `+{people}{option}` for each group the clip has shots for (`frame:solo+2stacked`), and a card's layout name. */
   plans: Record<string, StudioPlan>;
   /** Layouts that cannot be planned for this clip, with the reason in plain words. */
@@ -839,6 +841,8 @@ export interface StudioLook {
   /** The shots of the clip with two, three and four people on screen together, by the group of the list that says how they are shown (`frame2`, `frame3`, `frame4`).
    * A group that is not here has no such shot in this clip, and is not offered. */
   groups?: Record<string, { shots: number; uncut: number }>;
+  /** For each of those groups, a moment of the whole video (seconds) in the clip's longest shot with that many people: where the stills of that group's options are taken. */
+  moments?: Record<string, number>;
   /** The options that are not for this clip (every option of a group it has no shots for), with the reason in plain words. */
   blocked?: StyleBlocked[];
   /** The same plans for each shape and padding, by `"{size}|{pad}"` (`"1:1|rounded"`: size `9:16`, `1:1` or `4:5`; pad `none`, `padded` or `rounded`), except the usual

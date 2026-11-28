@@ -1555,7 +1555,7 @@
         {
           "id": "cuts",
           "label": "Cuts",
-          "hint": "The flare shows where the picture jumps: another speaker comes in, or a stretch was cut out. A clip with no cut gets one at the start.",
+          "hint": "A cut is where the picture jumps: another speaker comes in, or a stretch was cut out. The light leak flares once at the start of a clip with no cut.",
           "play": true,
           "options": [
             {
@@ -1577,6 +1577,39 @@
               ],
               "maps_to": {
                 "cuts": "leak"
+              }
+            },
+            {
+              "id": "dissolve",
+              "label": "Quick dissolve",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "cuts": "dissolve"
+              }
+            },
+            {
+              "id": "slide",
+              "label": "Quick slide",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "cuts": "slide"
+              }
+            },
+            {
+              "id": "dip",
+              "label": "Dip to black",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "cuts": "dip"
               }
             }
           ]
@@ -1608,6 +1641,42 @@
                 "end_card": {
                   "seconds": 1.85,
                   "fade_in": 0.333
+                }
+              }
+            },
+            {
+              "id": "glow",
+              "label": "Glow card",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "end_card": {
+                  "seconds": 2.55,
+                  "fade_in": 0.47,
+                  "fade_out": 0.5,
+                  "picture_fade": 0.166,
+                  "text_look": "mark"
+                }
+              }
+            },
+            {
+              "id": "fadecard",
+              "label": "Fade to card",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "end_card": {
+                  "seconds": 2.5,
+                  "fade_in": 0.27,
+                  "fade_out": 0.2,
+                  "picture_fade": 0.2,
+                  "text_look": "mark"
                 }
               }
             },

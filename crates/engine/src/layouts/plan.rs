@@ -73,6 +73,9 @@ pub struct Report {
     /// The shots with several people in them, by how many (2, 3, and 4 for four or more): how many there are, and how many of them could not be shown
     /// the way the clip's style asks (the people too small to cut out) and show the whole shot.
     pub groups: BTreeMap<usize, Shots>,
+    /// For each such number of people, the longest shot with that many: the moment in its middle (seconds of the source video) and how long it is. A picture
+    /// of how such a shot would look is taken there.
+    pub group_moments: BTreeMap<usize, (f64, f64)>,
 }
 
 /// The shots of a clip with one number of people in them.
@@ -243,6 +246,10 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
         let chosen = look.several.of(here.len()).zip(slot::find(&wanted));
         if here.len() >= 2 {
             report.groups.entry(here.len().min(4)).or_default().shots += 1;
+            let longest = report.group_moments.entry(here.len().min(4)).or_insert((0.0, 0.0));
+            if atom.end - atom.start > longest.1 {
+                *longest = ((atom.start + atom.end) / 2.0, atom.end - atom.start);
+            }
         }
         let made = if let Some((group, layout)) = chosen {
             let noted = report.fallbacks.len();
@@ -2244,6 +2251,8 @@ mod tests {
         assert!(stacked.parts[0].crop["top"].x < stacked.parts[0].crop["bottom"].x);
         assert_eq!(stacked.layout_settings["speaker_focus"]["placement"]["picture"]["height"], json!(1920));
         assert_eq!(stacked.report.groups, BTreeMap::from([(2, Shots { shots: 2, uncut: 0 })]));
+        // The longest shot with two people is the second kept stretch (10.88 to 12.62): its middle is where a picture of such a shot is taken.
+        assert!((stacked.report.group_moments[&2].0 - 11.75).abs() < 1e-9, "{:?}", stacked.report.group_moments);
         assert!(stacked.report.fallbacks.is_empty());
         // Side by side, picture in picture and the whole shot, each for the two-person shots only.
         assert_eq!(layouts(&made("solo", "side")), ["side_by_side", "speaker_focus"]);
