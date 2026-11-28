@@ -257,6 +257,9 @@ enum Commands {
         /// The spoken language as a two-letter code; detected when not given.
         #[arg(long)]
         language: Option<String>,
+        /// Your own subtitles (a .srt or .vtt file) to use as the words of the video, instead of listening to it: no speech model is asked.
+        #[arg(long)]
+        subtitles: Option<PathBuf>,
         /// The kind of video: podcast or gaming; worked out from the video when not given.
         #[arg(long = "type")]
         content_type: Option<String>,
@@ -782,6 +785,7 @@ fn run(command: Commands) -> Result<()> {
             swears,
             model,
             language,
+            subtitles,
             content_type,
             layout,
             style,
@@ -814,6 +818,7 @@ fn run(command: Commands) -> Result<()> {
             let options = make::Options {
                 speech_model: model.as_deref(),
                 language: language.as_deref(),
+                subtitles: subtitles.as_deref(),
                 pick,
                 content_type: content_type.as_deref(),
                 layout: layout.as_deref(),

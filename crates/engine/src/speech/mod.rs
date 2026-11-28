@@ -15,6 +15,7 @@ pub mod roman;
 pub mod services;
 pub mod sources;
 pub mod speakers;
+pub mod subtitles;
 pub mod whisper_cpp;
 
 use std::path::{Path, PathBuf};
@@ -186,6 +187,47 @@ pub fn saved(folder: &Path) -> Result<Transcript> {
         paths::write_atomic(&file, &serde_json::to_string(&transcript)?)?;
     }
     Ok(transcript)
+}
+
+/// What a transcript made from a person's subtitle file is called as its "model": the same file gives the same name, a changed one another.
+fn subtitles_id(bytes: &[u8]) -> String {
+    format!("subtitles-{:08x}", intake::fnv1a(bytes) & 0xFFFF_FFFF)
+}
+
+/// The words of the video in `folder` read from the subtitle file `file`, saved as its transcript, with no speech model asked. `language` is the
+/// spoken language when the person said it; else the video's own, or Hindi when the file is in Devanagari. A file in Devanagari goes through the same step
+/// as a Hindi transcript, [`roman::ensure`]: the person's own language model writes it in Roman letters when there is one that can be asked (a request for
+/// text, not for listening), else it is spelled plainly, and captions are never in a script the fonts cannot draw. Names are not proofread: the person's
+/// subtitles are taken as they are. Returns the transcript and, in plain words, what to tell the person about how the file lies against the video
+/// (see [`subtitles::fit`]). A file already saved as this video's transcript is not read again.
+pub fn use_subtitles(
+    folder: &Path,
+    file: &Path,
+    language: Option<&str>,
+    info: &intake::VideoInfo,
+) -> Result<(Transcript, Option<String>)> {
+    let bytes = std::fs::read(file).map_err(|error| {
+        Problem::new(Code::BadFile, format!("The subtitle file {} could not be read.", file.display()))
+            .fix("Pick the subtitle file again.")
+            .detail(error.to_string())
+    })?;
+    let cues = subtitles::parse(&bytes)?;
+    let warning = subtitles::fit(&cues, info.duration)?;
+    let id = subtitles_id(&bytes);
+    if let Ok(mut saved) = saved(folder) {
+        if saved.model == id {
+            roman::ensure(folder, &mut saved)?;
+            return Ok((saved, warning));
+        }
+    }
+    let mut words = subtitles::words(&cues);
+    put_in_order(&mut words);
+    share_time(&mut words);
+    let language = if subtitles::is_devanagari(&cues) { hindi::HINDI.to_string() } else { language.unwrap_or_else(|| info.spoken_language()).to_string() };
+    tracing::info!(words = words.len(), cues = cues.len(), language, "the person's own subtitles read as the transcript");
+    let (_, mut transcript) = save(folder.join(TRANSCRIPT_FILE), language, &id, words)?;
+    roman::ensure(folder, &mut transcript)?;
+    Ok((transcript, warning))
 }
 
 /// Transcribes the video in `folder` and saves the result there. A transcript
@@ -1550,4 +1592,66 @@ mod tests {
             Some(opened)
         );
     }
+
+    #[test]
+    fn the_persons_subtitles_become_the_transcript_without_asking_a_model_and_are_not_read_again() {
+        let folder = scratch("subtitles-transcript");
+        let info = crate::chat::session::tests::manifest().info;
+        let file = folder.join("mine.srt");
+        std::fs::write(&file, "1\n00:00:01,000 --> 00:00:03,000\nSo, what do we do?\n\n2\n00:00:03,500 --> 00:00:05,000\nWe begin.\n").unwrap();
+        let before = crate::model::ASKED_OFFLINE.with(std::cell::Cell::get);
+        let _offline = crate::model::offline();
+        let (transcript, warning) = use_subtitles(&folder, &file, None, &info).unwrap();
+        assert!(transcript.model.starts_with("subtitles-"), "{}", transcript.model);
+        assert_eq!(transcript.language, "en");
+        assert_eq!(transcript.words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(), ["So,", "what", "do", "we", "do?", "We", "begin."]);
+        assert!((transcript.words[0].start - 1.0).abs() < 1e-9 && (transcript.words[4].end - 3.0).abs() < 1e-9);
+        assert!(transcript.words.iter().all(|word| !word.doubtful()));
+        assert_eq!(transcript.sentences.len(), 2, "split at the full stop and the question mark: {:?}", transcript.sentences);
+        // The video is 100 s long and the subtitles stop at 5 s: used, and the part without words is said.
+        assert!(warning.unwrap().contains("stop at 0:05"));
+        // The same file is what the saved transcript is; saved() reads it back like any other.
+        assert_eq!(saved(&folder).unwrap(), transcript);
+        assert_eq!(use_subtitles(&folder, &file, None, &info).unwrap().0, transcript);
+        // A changed file is another transcript.
+        std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nChanged.\n").unwrap();
+        assert_ne!(use_subtitles(&folder, &file, None, &info).unwrap().0.model, transcript.model);
+        // English subtitles never ask a language model for anything.
+        assert_eq!(crate::model::ASKED_OFFLINE.with(std::cell::Cell::get), before);
+    }
+
+    #[test]
+    fn subtitles_in_devanagari_go_through_the_step_a_hindi_transcript_goes_through_and_come_out_in_roman_letters() {
+        let folder = scratch("subtitles-hindi");
+        let info = crate::chat::session::tests::manifest().info;
+        let file = folder.join("hindi.vtt");
+        std::fs::write(&file, "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nमैं बहुत खुश हूँ।\n").unwrap();
+        let before = crate::model::ASKED_OFFLINE.with(std::cell::Cell::get);
+        // Offline, the language model cannot be asked: the words are spelled plainly, and that was the only request tried.
+        let _offline = crate::model::offline();
+        let (transcript, _) = use_subtitles(&folder, &file, Some("en"), &info).unwrap();
+        assert_eq!(crate::model::ASKED_OFFLINE.with(std::cell::Cell::get), before + 1);
+        assert_eq!(transcript.language, "hi", "Devanagari is Hindi whatever was said");
+        assert_eq!(transcript.words.len(), 4);
+        assert!(transcript.words.iter().all(|word| !hindi::has_devanagari(&word.text)), "{:?}", transcript.words);
+        assert!(transcript.words.windows(2).all(|pair| pair[0].end <= pair[1].start + 1e-9));
+        // What is saved is the Roman one too.
+        assert!(saved(&folder).unwrap().words.iter().all(|word| !hindi::has_devanagari(&word.text)));
+    }
+
+    #[test]
+    fn subtitles_for_another_cut_of_the_video_are_refused_and_nothing_is_saved() {
+        let folder = scratch("subtitles-mismatch");
+        let info = crate::chat::session::tests::manifest().info;
+        let file = folder.join("long.srt");
+        std::fs::write(&file, "1\n00:00:01,000 --> 00:00:03,000\nhello\n\n2\n00:09:00,000 --> 00:09:03,000\nfar too late\n").unwrap();
+        let problem = Problem::of(&use_subtitles(&folder, &file, None, &info).unwrap_err());
+        assert!(problem.message.contains("9:03") && problem.message.contains("1:40") && problem.message.contains("longer cut"), "{}", problem.message);
+        assert!(!folder.join(TRANSCRIPT_FILE).exists());
+        // A file that is not there, or not subtitles, is a plain problem too.
+        assert_eq!(Problem::of(&use_subtitles(&folder, &folder.join("none.srt"), None, &info).unwrap_err()).code, Code::BadFile);
+        std::fs::write(&file, "not subtitles").unwrap();
+        assert!(Problem::of(&use_subtitles(&folder, &file, None, &info).unwrap_err()).message.contains("does not look like a subtitle file"));
+    }
+
 }

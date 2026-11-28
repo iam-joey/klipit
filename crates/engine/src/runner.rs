@@ -110,6 +110,9 @@ pub struct FindOptions {
     /// The language spoken, as a two-letter code ("en", "hi" for Hindi and Hinglish). Found from the sound when not given or "auto".
     #[serde(default)]
     pub language: Option<String>,
+    /// The full path of a subtitle file (.srt or .vtt) of the person's own, read as the words of the video instead of listening to it.
+    #[serde(default)]
+    pub subtitles: Option<String>,
     /// A look from Style Studio for the new clips (see `studio`). Ignored when a layout or caption style is chosen. When it is not given
     /// and the person has saved a style of their own, new clips get that one, unless an edit style other than "mix" was asked for.
     #[serde(default)]
@@ -1365,6 +1368,7 @@ impl Runner {
             swears: look.swears,
             cleanup: look.cleanup,
             language: look.language.as_deref(),
+            subtitles: look.subtitles.as_deref().map(std::path::Path::new),
             only,
             mode: Mode::Preview,
             out_in_work_folder: Some(results::PREVIEWS_FOLDER),
@@ -1464,6 +1468,7 @@ fn picks_differ(before: &FindOptions, now: &FindOptions) -> bool {
         &before.to,
         &before.content_type,
         &before.spoken_language(),
+        &before.subtitles,
     ) != (
         &now.instruction,
         &now.length,
@@ -1473,6 +1478,7 @@ fn picks_differ(before: &FindOptions, now: &FindOptions) -> bool {
         &now.to,
         &now.content_type,
         &now.spoken_language(),
+        &now.subtitles,
     )
 }
 
@@ -1490,6 +1496,8 @@ struct Look {
     cleanup: Cleanup,
     /// The language to hear the video in; found from the sound when `None`.
     language: Option<String>,
+    /// The person's own subtitle file, taken as the words of the video.
+    subtitles: Option<String>,
 }
 
 impl Look {
@@ -1512,6 +1520,7 @@ impl Look {
             swears: Some(options.swears),
             cleanup: options.cleanup,
             language: options.spoken_language(),
+            subtitles: options.subtitles.clone().filter(|file| !file.trim().is_empty()),
         }
     }
 }
@@ -2015,7 +2024,23 @@ mod tests {
             swears: SwearMode::Show,
             language: None,
             studio: None,
+            subtitles: None,
         })
+    }
+
+    #[test]
+    fn the_persons_own_subtitles_make_new_picks_and_a_find_from_before_has_none() {
+        let Request::Find(options) = find("/v/talk.mp4") else { unreachable!() };
+        assert_eq!(Look::of(&options).subtitles, None);
+        let with = FindOptions { subtitles: Some("/s/talk.srt".into()), ..options.clone() };
+        assert_eq!(Look::of(&with).subtitles.as_deref(), Some("/s/talk.srt"));
+        // A blank path is no subtitles. Words from a file are not the words that were heard, so the picks are made again; the same file is the same picks.
+        assert_eq!(Look::of(&FindOptions { subtitles: Some("  ".into()), ..options.clone() }).subtitles, None);
+        assert!(picks_differ(&options, &with));
+        assert!(!picks_differ(&with, &FindOptions { sounds_on: true, ..with.clone() }));
+        let mut old = serde_json::to_value(&options).unwrap();
+        old.as_object_mut().unwrap().remove("subtitles");
+        assert_eq!(serde_json::from_value::<FindOptions>(old).unwrap().subtitles, None);
     }
 
     #[test]

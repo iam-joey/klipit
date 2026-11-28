@@ -118,6 +118,7 @@ impl Engine for RunnerEngine {
             swears: Default::default(),
             language: request.language.clone(),
             studio: None,
+            subtitles: None,
         };
         Ok(self.runner.submit(Request::Find(options))?.id)
     }

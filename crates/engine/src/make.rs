@@ -48,6 +48,8 @@ pub struct Options<'a> {
     /// Which speech model or service to transcribe with; the default one when not given.
     pub speech_model: Option<&'a str>,
     pub language: Option<&'a str>,
+    /// A subtitle file (.srt or .vtt) of the person's own, read as the words of the video instead of listening to it: no speech model is asked.
+    pub subtitles: Option<&'a Path>,
     /// What to pick; anything given here picks (or finds the same picks saved).
     pub pick: picks::Options,
     /// "podcast" or "gaming"; the one the picks were made for when not given.
@@ -356,17 +358,21 @@ fn run_phases(
     } else {
         // 2. transcript
         on_event(Event::Starting { number: 2 });
+        // The person's own subtitles, when given, are the words of the video: nothing is listened to, and nothing saved before stands in their way.
+        let own = options.subtitles.map(|file| speech::use_subtitles(&folder, file, options.language, &manifest.info)).transpose()?;
         let mut saved = speech::saved(&folder)
             .ok()
-            .filter(|_| options.speech_model.is_none() && options.language.is_none());
+            .filter(|_| options.speech_model.is_none() && options.language.is_none() && own.is_none());
         // A transcript of Hindi made before it was written in Roman letters is written so now.
         if let Some(transcript) = saved.as_mut() {
             speech::roman::ensure(&folder, transcript)?;
         }
         let reused = saved.is_some();
-        let transcript = match saved {
-            Some(transcript) => transcript,
-            None => {
+        let own_warning = own.as_ref().and_then(|(_, warning)| warning.clone());
+        let transcript = match (saved, own) {
+            (Some(transcript), _) => transcript,
+            (None, Some((transcript, _))) => transcript,
+            (None, None) => {
                 let id = match options.speech_model {
                     Some(id) => id,
                     None => sources::default_source()?,
@@ -396,12 +402,20 @@ fn run_phases(
         on_event(Event::Finished {
             number: 2,
             reused,
-            note: format!(
-                "{} words, language {}, by {}",
-                transcript.words.len(),
-                transcript.language,
-                transcript.model
-            ),
+            note: match (&options.subtitles, own_warning) {
+                (Some(_), warning) => format!(
+                    "{} words, language {}, from your subtitles{}",
+                    transcript.words.len(),
+                    transcript.language,
+                    warning.map_or_else(String::new, |warning| format!(". {warning}"))
+                ),
+                (None, _) => format!(
+                    "{} words, language {}, by {}",
+                    transcript.words.len(),
+                    transcript.language,
+                    transcript.model
+                ),
+            },
         });
         cancel.check()?;
         if options.stop_after == Some(2) {
@@ -925,4 +939,47 @@ mod tests {
         );
         assert!(!log.contains("My Secret Title"), "{log}");
     }
+
+    #[test]
+    fn a_video_with_the_persons_own_subtitles_is_never_listened_to_and_stops_with_a_plain_message_when_they_are_for_another_cut() {
+        crate::process::with_home("make-subtitles", || {
+            let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+            let folder = crate::process::scratch("make-subtitles-files");
+            let video = folder.join("talk.mp4");
+            let made = std::process::Command::new(ffmpeg)
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=24", "-f", "lavfi", "-i", "sine=frequency=300:duration=24"])
+                .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest"])
+                .arg(&video)
+                .status();
+            if !made.is_ok_and(|status| status.success()) {
+                return;
+            }
+            let (good, wrong) = (folder.join("good.srt"), folder.join("wrong.srt"));
+            std::fs::write(&good, "1\n00:00:01,000 --> 00:00:05,000\nThis is what is said first.\n\n2\n00:00:06,000 --> 00:00:22,000\nAnd this is the rest of it, all the way to the end.\n").unwrap();
+            std::fs::write(&wrong, "1\n00:00:01,000 --> 00:00:05,000\nWords.\n\n2\n00:05:00,000 --> 00:05:05,000\nFar past the end of a 24 second video.\n").unwrap();
+            // A speech model that does not exist: listening to the video would fail, so getting past the transcript step shows nothing listened.
+            let input = video.display().to_string();
+            let run = |subtitles: &Path| {
+                let options = Options { subtitles: Some(subtitles), speech_model: Some("there-is-no-such-model"), stop_after: Some(2), ..Default::default() };
+                let mut notes = Vec::new();
+                let result = run_phases(&input, &options, &Cancel::default(), &mut |event| {
+                    if let Event::Finished { number: 2, note, reused, .. } = event {
+                        notes.push((note, reused));
+                    }
+                });
+                (result.map(|_| ()).map_err(|error| Problem::of(&error)), notes)
+            };
+            let (result, notes) = run(&good);
+            result.unwrap();
+            assert_eq!(notes.len(), 1);
+            assert!(notes[0].0.contains("from your subtitles") && notes[0].0.contains("language en"), "{}", notes[0].0);
+            assert!(!notes[0].1);
+            // Subtitles for a longer cut are refused before anything else is done, saying what is wrong.
+            let (result, notes) = run(&wrong);
+            let problem = result.unwrap_err();
+            assert!(problem.message.contains("longer cut") && problem.message.contains("0:24"), "{}", problem.message);
+            assert!(notes.is_empty());
+        });
+    }
+
 }
