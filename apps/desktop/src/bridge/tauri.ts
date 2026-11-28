@@ -49,7 +49,7 @@ export const tauriBridge: Bridge = {
   cancelJob: (id) => ask("cancel_job", { id }),
   setTicks: (key, ids) => ask("set_ticks", { key, ids }),
   restyle: (key, options) => ask("restyle", { key, options }),
-  styleCatalog: () => ask("style_catalog"),
+  styleCatalog: (kind = "podcast") => ask("style_catalog", { kind }),
   styleBlocked: (choice, kind = "podcast") => ask("style_blocked", { choice, kind }),
   applyStyle: (key, clip, choice) => ask("restyle", { key, options: { studio: choice, clip } }),
   applyStyleToAll: (key, choice) => ask("restyle", { key, options: { studio: choice } }),

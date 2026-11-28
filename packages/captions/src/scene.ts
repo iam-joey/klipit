@@ -110,6 +110,12 @@ function titleRoom(clip: ClipFile, part: number): Rect {
   return clip.recipe?.template && !pageOf(clip.recipe.template) ? stickerRoom(zones).zone : zones.title;
 }
 
+/** The picture of a part that captions and badges are placed against: the layout's one picture, or the game of a layout that shows the streamer and the game (the captions go over the game). */
+function pictureOf(clip: ClipFile, part: number): Rect | undefined {
+  const placement = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement;
+  return placement?.picture ?? placement?.game;
+}
+
 /**
  * The room for the captions of a part of the clip. `below` is the one the layout planned. `over`, `middle` and `top` put it over the picture (round
  * a share of the picture's height, no lower than planned), and clear of the room the title has when the clip has one. What else a place does (a room
@@ -118,7 +124,7 @@ function titleRoom(clip: ClipFile, part: number): Rect {
 function captionZone(clip: ClipFile, part: number, where: Place): Rect {
   const { captions } = zonesOf(clip, part);
   const title = titleRoom(clip, part);
-  const picture = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement?.picture;
+  const picture = pictureOf(clip, part);
   if (where === 'below' || !picture) return captions;
   const lowest = captions.y + captions.height;
   const placing = PLACES[where];
@@ -452,8 +458,7 @@ function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, w
     // It goes low in the frame, clear of the captions, the title and every face (see `badgeSpot`).
     const captions = captionZone(clip, last, where);
     const title = drawn.find((item) => item.shown.kind === 'title' && item.shown.part === last && item.shown.end > start)?.shown.zone ?? null;
-    const settings = clip.layout_settings[clip.parts[last]?.layout ?? 'auto'];
-    const picture = settings?.placement?.picture ?? null;
+    const picture = pictureOf(clip, last) ?? null;
     const bottom = badgeSpot(frame, text, { captions, title, faces: clip.parts[last]?.faces ?? [], picture, card: onCard });
     // The line it rests on: just under it.
     const zone = { ...captions, y: bottom + BADGE_GAP * frame.width };

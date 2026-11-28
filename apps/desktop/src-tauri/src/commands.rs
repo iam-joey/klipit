@@ -297,8 +297,8 @@ pub fn choices() -> results::Choices {
 
 /// The Style Studio list: sections, groups and options with their status, reference reels and ready-made styles. The same file the engine reads.
 #[tauri::command]
-pub fn style_catalog() -> studio::Served<'static> {
-    studio::served("podcast")
+pub fn style_catalog(kind: Option<String>) -> studio::Served<'static> {
+    studio::served(kind.as_deref().unwrap_or("podcast"))
 }
 
 /// The options that cannot be picked with what is chosen now (a card with another frame...), each with why in plain words: the window switches them off.
@@ -311,7 +311,12 @@ pub fn style_blocked(choice: StyleChoice, kind: String) -> Vec<studio::Blocked> 
 /// Writes nothing; made from the clip's saved scan, so it takes a moment and no picture is cut.
 #[tauri::command]
 pub async fn studio_look(key: String, clip: String) -> Reply<studio::Look> {
-    blocking(move || studio::look_for_video(&key, &clip, "podcast").map_err(problem)).await
+    blocking(move || {
+        // The look is for the kind of video the library says this one is.
+        let kind = clipkit_engine::library::Library::open().ok().and_then(|library| library.video(&key).ok().flatten()).and_then(|video| video.content_type).unwrap_or_else(|| "podcast".into());
+        studio::look_for_video(&key, &clip, &kind).map_err(problem)
+    })
+    .await
 }
 
 /// Where a clip's picture is and whether the window can play it: what `studio_look` says of the picture, but at once, so that the copy of a picture the window

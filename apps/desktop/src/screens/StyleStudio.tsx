@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
-import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleBlocked, StyleCatalog, StyleChoice, StyleGroup } from "../bridge/types";
+import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleBlocked, StyleCatalog, StyleChoice, StyleGroup, StyleKind } from "../bridge/types";
 import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { toProblem } from "../lib/problem";
-import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, pickedWith, withStarts, type Opening, type TypedInput } from "../lib/studio";
+import { backgroundOf, choiceOfClip, choiceOfStyle, clipSeconds, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stylesOfKind, styleOfChoice, summaryOf, pickedWith, unavailableFor, withStarts, type Opening, type TypedInput } from "../lib/studio";
 import { neighbour } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
@@ -69,7 +69,7 @@ function useLatestCallback<A extends unknown[], R>(fn: (...args: A) => R): (...a
  * which the preview does not draw), and `seen`, which the preview and the engine's check are made from: the same as `picks`, but a word being typed
  * arrives a moment after the last key.
  */
-export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { videoKey: string; cards: Card[]; clipId: string; onClose: () => void; onStarted: (job: JobView) => void }) {
+export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose, onStarted }: { videoKey: string; kind?: StyleKind; cards: Card[]; clipId: string; onClose: () => void; onStarted: (job: JobView) => void }) {
   const bridge = useBridge();
   const [catalog, setCatalog] = useState<StyleCatalog | null>(null);
   const [clip, setClip] = useState(clipId);
@@ -113,8 +113,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const groupPicks = useMemo(() => picks, [groupKey]);
 
   useEffect(() => {
-    void bridge.styleCatalog().then(setCatalog, (thrown) => setLookProblem(toProblem(thrown)));
-  }, [bridge]);
+    void bridge.styleCatalog(kind).then(setCatalog, (thrown) => setLookProblem(toProblem(thrown)));
+  }, [bridge, kind]);
   useEffect(() => () => window.clearTimeout(settle.current), []);
 
   // The clip's own data. The first time, the choice is the clip's own look where it can be told, else the list's defaults; after that it is the person's.
@@ -181,14 +181,14 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   useEffect(() => {
     if (!groupKey || !fullRef.current) return;
     let current = true;
-    bridge.styleBlocked(fullRef.current).then(
+    bridge.styleBlocked(fullRef.current, kind).then(
       (found) => current && setBlocked(found),
       () => current && setBlocked([]),
     );
     return () => {
       current = false;
     };
-  }, [bridge, groupKey]);
+  }, [bridge, groupKey, kind]);
 
   useEffect(() => {
     const element = root.current;
@@ -213,6 +213,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const wanted = useMemo(() => (catalog && seen ? backgroundOf(catalog, seen) : null), [catalog, seen]);
   const behind = useMemo(() => (wanted?.kind === "image" ? (shown[wanted.file] ? { kind: "image" as const, file: shown[wanted.file]! } : null) : wanted), [wanted, shown]);
   const unplanned = made?.layout ? look?.unplanned[made.layout] : null;
+  // What this clip cannot have (a gaming frame with the face in it, when the clip has no camera) is switched off beside what does not go with the choice.
+  const switchedOff = useMemo(() => [...blocked, ...(catalog && look ? unavailableFor(catalog, look) : [])], [blocked, catalog, look]);
   const summary = useMemo(() => (catalog && picks ? summaryOf(catalog, picks, ["frame", "capLook", "capAnim", "template", "music"]) : ""), [catalog, picks]);
   const seconds = useMemo(() => (made ? clipSeconds(made.clip.kept) : undefined), [made]);
   const inputsOfGroup = useMemo(() => new Map<string, TypedInput[]>(catalog && picks ? inputsFor(catalog, picks).map((entry) => [entry.group, entry.inputs]) : []), [catalog, picks]);
@@ -298,7 +300,8 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     const next = neighbour(cards.map((one) => one.id), clip, by);
     if (next && !loading) setClip(next);
   };
-  const apply = (which: "clip" | "mine") => full && busy === null && void run(which);
+  // A saved style is the one new podcasts get: there is none to save for a gaming video.
+  const apply = (which: "clip" | "mine") => full && busy === null && (which === "clip" || kind === "podcast") && void run(which);
   useShortcuts("studio", {
     help: () => setHelp(true),
     play: () => preview.current?.togglePlay(),
@@ -373,9 +376,9 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
                     <span className="studio-num">{section.number}</span>
                     {section.title}
                   </h2>
-                  <p className="muted">{section.sub}</p>
+                  <p className="muted">{(kind === "gaming" && section.gaming_sub) || section.sub}</p>
                   {section.groups.map((group) => (
-                    <OptionGroup key={group.id} group={group} choice={groupPicks!} labelled={section.groups.length > 1 && group.label !== section.title} blocked={blocked} onPick={pick} extra={extras.get(group.id)} />
+                    <OptionGroup key={group.id} group={group} choice={groupPicks!} labelled={section.groups.length > 1 && group.label !== section.title} kind={kind} blocked={switchedOff} onPick={pick} extra={extras.get(group.id)} />
                   ))}
                   <MusicNumbers section={section} choice={full} onChange={(next) => setMusic(musicOf(next))} seconds={seconds} />
                 </section>
@@ -389,9 +392,11 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
           {problem ? <ErrorNotice problem={problem} /> : saidSaved ? <span>Saved. New videos you make will use this style.</span> : <span className="muted small">The picture shows your choice as you make it. Nothing is made until you press a button.</span>}
         </div>
         <div className="row studio-buttons">
-          <Button busy={busy === "mine"} disabled={!full || busy !== null} onClick={() => void run("mine")}>
-            Save as my style
-          </Button>
+          {kind === "podcast" ? (
+            <Button busy={busy === "mine"} disabled={!full || busy !== null} onClick={() => void run("mine")}>
+              Save as my style
+            </Button>
+          ) : null}
           <Button busy={busy === "all"} disabled={!full || busy !== null} onClick={() => void run("all")}>
             Apply to all clips
           </Button>

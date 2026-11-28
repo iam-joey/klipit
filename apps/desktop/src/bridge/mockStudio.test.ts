@@ -12,7 +12,7 @@ async function defaults(b = bridge()): Promise<StyleChoice> {
 }
 
 describe("the Style Studio list", () => {
-  it("has the six sections, a choice in every group for each kind of video and only podcasts open", async () => {
+  it("has the six sections, a choice in every group for each kind of video and both kinds open", async () => {
     const catalog = await bridge().styleCatalog();
     expect(catalog.sections.map((s) => s.title)).toEqual(["Frame", "Captions", "Templates", "Background and colour", "Music", "Moves"]);
     const groups = catalog.sections.flatMap((s) => s.groups);
@@ -22,7 +22,7 @@ describe("the Style Studio list", () => {
         expect(option?.applies, `${kind} ${group.id}`).toContain(kind);
       }
     }
-    expect(catalog.kinds.filter((k) => k.enabled).map((k) => k.id)).toEqual(["podcast"]);
+    expect(catalog.kinds.filter((k) => k.enabled).map((k) => k.id)).toEqual(["podcast", "gaming"]);
     expect(groups.every((g) => g.options.every((o) => (o.status === "ready") === (o.maps_to !== undefined)))).toBe(true);
     expect(catalog.styles.find((s) => s.id === "punch")?.status).toBe("ready");
     expect(catalog.styles.find((s) => s.id === "dark")?.status).toBe("ready");

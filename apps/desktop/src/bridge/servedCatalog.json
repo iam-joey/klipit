@@ -226,7 +226,10 @@
                 "gaming"
               ],
               "maps_to": {
-                "caption_style": "bold"
+                "podcast": {
+                  "caption_style": "bold"
+                },
+                "caption_style": "gaming"
               }
             },
             {
@@ -238,7 +241,10 @@
                 "gaming"
               ],
               "maps_to": {
-                "caption_style": "plain"
+                "podcast": {
+                  "caption_style": "plain"
+                },
+                "caption_style": "gaming_plain"
               }
             },
             {
@@ -250,7 +256,10 @@
                 "gaming"
               ],
               "maps_to": {
-                "caption_style": "box"
+                "podcast": {
+                  "caption_style": "box"
+                },
+                "caption_style": "gaming_box"
               }
             },
             {
@@ -306,6 +315,10 @@
                 "gaming"
               ],
               "maps_to": {
+                "podcast": {
+                  "captions_off": true
+                },
+                "caption_style": "gaming",
                 "captions_off": true
               }
             }

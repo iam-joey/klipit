@@ -5,7 +5,7 @@
 import { heightOf, type ClipFile, type Shape } from "@captions/clipfile.ts";
 import { leakStarts } from "@captions/leak.ts";
 import { timeline } from "@captions/timeline.ts";
-import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
+import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleBlocked, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
 export interface Mapping {
@@ -53,30 +53,33 @@ export interface Opening {
 /** An opening with what the clip file leaves out when it is the usual written in (`recipe::Opening`: a whole height and width, a first frame of lead, a linear ease). */
 const canonicalOpening = (open: Opening | undefined) => open && { kind: open.kind, seconds: open.seconds, start_height: open.start_height ?? 1, start_width: open.start_width ?? 1, lead: open.lead ?? 0.033, ease: open.ease ?? null };
 
-/** What an option does on a podcast video (the studio is for podcasts): its mapping, or the part of it that says what it is for podcasts. */
-export const mappingOf = (option: StyleOption | undefined): Mapping | undefined => {
+/** What an option does on a video of `kind`: its mapping, or on a podcast video the part of it that says what it is for podcasts. */
+export const mappingOf = (option: StyleOption | undefined, kind: StyleKind = "podcast"): Mapping | undefined => {
   const mapping = option?.maps_to as Mapping | undefined;
-  return mapping?.podcast ?? mapping;
+  return kind === "podcast" ? (mapping?.podcast ?? mapping) : mapping;
 };
+
+/** The name an option has on a video of `kind` (a gaming video has names of its own for some). */
+export const labelOf = (option: StyleOption, kind: StyleKind): string => (kind === "gaming" ? (option.gaming_label ?? option.label) : option.label);
 
 export const groupsOf = (catalog: StyleCatalog): StyleGroup[] => catalog.sections.flatMap((section) => section.groups);
 
 const optionIn = (group: StyleGroup, id: string | null | undefined) => group.options.find((option) => option.id === id);
 
-/** The studio is open for podcasts only (gaming is switched off); the engine is asked about this kind of video. */
-const KIND: StyleKind = "podcast";
+/** The kind of video the list was served for (`StyleCatalog.kind`): a podcast one when it does not say. */
+const kindOf = (catalog: Pick<StyleCatalog, "kind">): StyleKind => catalog.kind ?? "podcast";
 
-/** The options of a group that exist for podcasts (the others are not for them, and are not shown at all). */
-export const optionsFor = (group: StyleGroup): StyleOption[] => group.options.filter((option) => option.applies.includes(KIND));
+/** The options of a group that exist for a video of `kind` (the others are not for it, and are not shown at all). */
+export const optionsFor = (group: StyleGroup, kind: StyleKind = "podcast"): StyleOption[] => group.options.filter((option) => option.applies.includes(kind));
 
-/** Whether an option can be picked: the engine draws it today, and it is for podcasts. */
-export const isPickable = (option: StyleOption): boolean => option.status === "ready" && option.applies.includes(KIND);
+/** Whether an option can be picked: the engine draws it today, and it is for this kind of video. */
+export const isPickable = (option: StyleOption, kind: StyleKind = "podcast"): boolean => option.status === "ready" && option.applies.includes(kind);
 
-/** The sections that have something to show for podcasts. */
-export const sectionsFor = (catalog: StyleCatalog): StyleSection[] => catalog.sections.filter((section) => section.groups.some((group) => optionsFor(group).length > 0));
+/** The sections that have something to show for a video of the catalog's kind. */
+export const sectionsFor = (catalog: StyleCatalog): StyleSection[] => catalog.sections.filter((section) => section.groups.some((group) => optionsFor(group, kindOf(catalog)).length > 0));
 
 /** The choice a new video gets when nothing else is chosen, with the music's numbers at their usual. */
-export function defaultChoice(catalog: StyleCatalog, kind: StyleKind = KIND): StyleChoice {
+export function defaultChoice(catalog: StyleCatalog, kind: StyleKind = kindOf(catalog)): StyleChoice {
   const choice = { ...catalog.defaults[kind], musicVolume: 0, musicPeak: 0, musicRise: 0, handle: null, subLine: null } as unknown as StyleChoice;
   for (const section of catalog.sections) for (const spec of section.numbers ?? []) choice[numberField(spec)] = spec.default;
   return choice;
@@ -112,7 +115,7 @@ export function pickedWith(picks: StylePick[], group: string, option: string): P
 /** The mapping of each option the choice has, in the order of the list. */
 export function mappingsOf(catalog: StyleCatalog, choice: StyleChoice): Mapping[] {
   return groupsOf(catalog).flatMap((group) => {
-    const mapping = mappingOf(optionIn(group, choice[group.id]));
+    const mapping = mappingOf(optionIn(group, choice[group.id]), kindOf(catalog));
     return mapping ? [mapping] : [];
   });
 }
@@ -171,7 +174,7 @@ export function inputsOf(mapping: Mapping | undefined, limits: StyleLimits): Typ
 
 /** The typed things the choice's options need, and the group each belongs under (the group whose chosen option asks for it). */
 export function inputsFor(catalog: StyleCatalog, choice: StyleChoice): { group: StyleGroupId; inputs: TypedInput[] }[] {
-  return groupsOf(catalog).map((group) => ({ group: group.id, inputs: inputsOf(mappingOf(optionIn(group, choice[group.id])), catalog.limits) })).filter((entry) => entry.inputs.length > 0);
+  return groupsOf(catalog).map((group) => ({ group: group.id, inputs: inputsOf(mappingOf(optionIn(group, choice[group.id]), kindOf(catalog)), catalog.limits) })).filter((entry) => entry.inputs.length > 0);
 }
 
 /** The choice with the starting colours of what it now needs filled in (a colour cannot be left empty: the engine refuses it). */
@@ -207,7 +210,7 @@ export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, v
 
 // ------------------------------------------------------------------------------------------------------------------- the preview's clip
 
-type Recipe = { name: string; size?: string; pad?: string; frame?: string; bg?: Record<string, string>; captions?: { anim?: string; place?: string; off?: boolean }; title?: { mode: string; text?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number }; follow?: { text?: string; seconds?: number }; logo?: { image: string } }; template?: Record<string, unknown>; emph?: string; cuts?: string };
+type Recipe = { name: string; size?: string; pad?: string; frame?: string; bg?: Record<string, string>; captions?: { anim?: string; place?: string; off?: boolean }; title?: { mode: string; text?: string; emoji?: string }; opening?: Opening; ending?: { card?: { seconds: number; text?: string; fade_in?: number }; follow?: { text?: string; seconds?: number }; logo?: { image: string } }; template?: Record<string, unknown>; emph?: string; cuts?: string };
 type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
 export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] } };
 
@@ -342,7 +345,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(pad ? { pad } : {}),
     ...(frame ? { frame } : {}),
     captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim, place, ...(captionsOff ? { off: true } : {}) },
-    ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : { mode: title.mode } } : {}),
+    ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : title.mode === "bar" && look.gaming_title ? { mode: "bar", ...(look.gaming_title.text ? { text: look.gaming_title.text } : {}), ...(look.gaming_title.emoji ? { emoji: look.gaming_title.emoji } : {}) } : { mode: title.mode } } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
     ...(card || follow || logo ? { ending: { ...(card ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(handle ? { text: handle } : {}) } } : {}), ...(follow ? { follow } : {}), ...(logo ? { logo: { image: logo } } : {}) } } : {}),
     ...(template ? { template: templateWith(template, choice, catalog.limits.poll) } : {}),
@@ -370,6 +373,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
 export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], openings: Record<string, Opening>): StyleChoice {
   // A clip the studio styled has the choice recorded as it was made: nothing to guess.
   if (clip.studio_choice) return { ...defaultChoice(catalog), ...clip.studio_choice };
+  const kind = kindOf(catalog);
   const choice = defaultChoice(catalog);
   const file = clip as unknown as { recipe?: Recipe; captions?: { style?: string }; effects?: Effect[]; music?: unknown; parts: StudioPart[] };
   const recipe = file.recipe;
@@ -413,16 +417,16 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
   };
 
   for (const group of groupsOf(catalog)) {
-    const options = optionsFor(group).filter((option) => option.status === "ready");
-    const matching = options.filter((option) => shows(mappingOf(option) ?? {}) === true);
+    const options = optionsFor(group, kind).filter((option) => option.status === "ready");
+    const matching = options.filter((option) => shows(mappingOf(option, kind) ?? {}) === true);
     // Two matches: the one that says more (a blurred layout over a plain one).
-    const best = matching.sort((a, b) => Object.keys(mappingOf(b) ?? {}).length - Object.keys(mappingOf(a) ?? {}).length)[0];
-    const plain = options.find((option) => Object.keys(mappingOf(option) ?? {}).length === 0);
+    const best = matching.sort((a, b) => Object.keys(mappingOf(b, kind) ?? {}).length - Object.keys(mappingOf(a, kind) ?? {}).length)[0];
+    const plain = options.find((option) => Object.keys(mappingOf(option, kind) ?? {}).length === 0);
     const found = best ?? plain;
     if (found) choice[group.id as StyleGroupId] = found.id;
   }
   // The matching above cannot tell a centred frame from a wide one on a blurred background (one layout serves both): keep the list's own.
-  if (blurred) choice.frame = catalog.defaults[KIND].frame;
+  if (blurred) choice.frame = catalog.defaults[kind].frame;
   if (recipe?.bg?.kind === "colour") choice.bgColour = recipe.bg.colour ?? null;
   if (recipe?.bg?.kind === "gradient") [choice.bgFrom, choice.bgTo] = [recipe.bg.from ?? null, recipe.bg.to ?? null];
   if (recipe?.bg?.kind === "image") choice.bgImage = recipe.bg.file ?? null;
@@ -459,16 +463,35 @@ export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | 
   return first ? Math.max(0, toClip(clip.kept, first.start) - 0.4) : 0;
 }
 
-/** The ready-made styles for podcasts, and the tags they can be filtered by (in the order first met). */
+/** The ready-made styles for the catalog's kind of video, and the tags they can be filtered by (in the order first met). */
 export function stylesOfKind(catalog: StyleCatalog): { styles: ReadyMadeStyle[]; tags: string[] } {
-  const styles = catalog.styles.filter((style) => style.kind === KIND);
+  const styles = catalog.styles.filter((style) => style.kind === kindOf(catalog));
   return { styles, tags: [...new Set(styles.flatMap((style) => style.tags))] };
+}
+
+/**
+ * The options of a gaming video that this clip cannot have, each with why: a frame with the streamer's face in it needs the streamer's camera, and the engine says
+ * (`StudioLook.unplanned`) which layouts it could not plan for the clip. Nothing for a podcast video, whose frames are the engine's to fall back from.
+ */
+export function unavailableFor(catalog: StyleCatalog, look: Pick<StudioLook, "unplanned">): StyleBlocked[] {
+  const kind = kindOf(catalog);
+  if (kind !== "gaming") return [];
+  return groupsOf(catalog).flatMap((group) =>
+    optionsFor(group, kind).flatMap((option) => {
+      const layout = mappingOf(option, kind)?.layout;
+      const reason = layout ? look.unplanned[layout] : undefined;
+      return reason ? [{ group: group.id, option: option.id, reason, fix: "" }] : [];
+    }),
+  );
 }
 
 /** The labels of the options chosen in some groups, for the line under the preview. */
 export function summaryOf(catalog: StyleCatalog, choice: StyleChoice, groups: StyleGroupId[]): string {
   return groups
-    .map((id) => catalog.sections.flatMap((section) => section.groups).find((group) => group.id === id)?.options.find((option) => option.id === choice[id])?.label)
+    .map((id) => {
+      const option = catalog.sections.flatMap((section) => section.groups).find((group) => group.id === id)?.options.find((one) => one.id === choice[id]);
+      return option && labelOf(option, kindOf(catalog));
+    })
     .filter(Boolean)
     .join(" · ");
 }

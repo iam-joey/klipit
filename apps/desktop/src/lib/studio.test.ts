@@ -4,7 +4,7 @@ import { studioCatalog } from "../bridge/mockStudio";
 import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
-import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, inputsFor, inputsOf, isPickable, labelOf, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, unavailableFor, withStarts, type Mapping, type Opening } from "./studio";
 
 const catalog: StyleCatalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -350,5 +350,54 @@ describe("the options taken from the study of reels", () => {
     expect(optionsFor(group("emph")).map((option) => option.id)).toEqual(["none", "zoom", "shake", "pushin"]);
     expect(optionsFor(group("cuts")).map((option) => option.id)).toEqual(["hard", "leak"]);
     expect(sectionsFor(catalog).find((section) => section.id === "moves")!.groups.map((one) => one.id)).toEqual(["opening", "emph", "cuts", "ending"]);
+  });
+});
+
+describe("a gaming video", () => {
+  const gaming: StyleCatalog = { ...catalog, kind: "gaming" };
+  const ggroup = (id: string) => gaming.sections.flatMap((s) => s.groups).find((g) => g.id === id)!;
+  const gchoice = (patch: Partial<StyleChoice>): StyleChoice => ({ ...defaultChoice(gaming), ...patch });
+
+  it("is offered the frames, looks and positions that apply to it, with the names it has for them", () => {
+    expect(optionsFor(ggroup("frame"), "gaming").map((option) => labelOf(option, "gaming"))).toEqual(["Game only", "Face on top, game below", "Game on top, face below", "Game full, face in corner", "Game centred", "Wide clip"]);
+    expect(optionsFor(ggroup("capPos"), "gaming").map((option) => option.id)).toEqual(["below", "over", "middle"]);
+    expect(optionsFor(ggroup("capLook"), "gaming").map((option) => option.id)).toEqual(["bold", "clean", "box", "none"]);
+    expect(labelOf(ggroup("headline").options.find((option) => option.id === "on")!, "gaming")).toBe("Title box");
+    expect(sectionsFor(gaming).map((section) => section.id)).toEqual(["frame", "captions", "templates", "background", "music", "moves"]);
+    // The podcast list is as it was.
+    expect(optionsFor(group("frame")).map((option) => option.id)).toEqual(["solo", "split", "pip", "trio", "centered", "wide"]);
+    expect(isPickable(ggroup("frame").options.find((option) => option.id === "trio")!, "gaming")).toBe(false);
+  });
+
+  it("starts from face on top with no captions and a title box, and each frame is the layout the engine plans it with", () => {
+    const start = defaultChoice(gaming);
+    expect([start.frame, start.capLook, start.headline, start.music, start.opening]).toEqual(["split", "none", "on", "none", "hard"]);
+    const layout = (frame: string) => layoutOf(gaming, gchoice({ frame }));
+    expect(["solo", "split", "flip", "pip", "centered", "wide"].map(layout)).toEqual(["game_only", "facecam_above_gameplay", "gameplay_above_facecam", "game_with_window", "band_on_black", "full_frame_on_dark"]);
+    // The same frames on a podcast video are what they were.
+    expect(layoutOf(catalog, choiceWith({ frame: "solo" }))).toBe("speaker_focus");
+    expect(layoutOf(catalog, choiceWith({ frame: "pip" }))).toBe("band_on_black");
+    expect(stylesOfKind(gaming).styles.map((style) => style.id)).toEqual(["game", "gcap", "gpip", "gx", "graw"]);
+  });
+
+  it("keeps the gaming title box in the preview, with the words and emoji the engine made of the hook, and the captions' look is the gaming one", () => {
+    const withTitle = { ...look, gaming_title: { text: "Speed screams at the ending", emoji: "crying" } };
+    const { clip } = previewClip(withTitle, gaming, gchoice({ capLook: "clean" }), openings);
+    expect(clip.recipe?.title).toEqual({ mode: "bar", text: "Speed screams at the ending", emoji: "crying" });
+    expect(clip.captions.style).toBe("gaming_plain");
+    expect(previewClip(withTitle, gaming, gchoice({ headline: "off" }), openings).clip.recipe?.title).toEqual({ mode: "off" });
+    expect(previewClip(withTitle, gaming, gchoice({}), openings).clip.captions.style).toBe("gaming");
+  });
+
+  it("switches off the frames with the face in them for a clip the engine could not plan them for, and does so for gaming only", () => {
+    const noCamera = { unplanned: { facecam_above_gameplay: "There is no streamer camera in this clip.", game_with_window: "There is no streamer camera in this clip." } };
+    expect(unavailableFor(gaming, noCamera).map((entry) => [entry.group, entry.option])).toEqual([["frame", "split"], ["frame", "pip"]]);
+    expect(unavailableFor(gaming, noCamera)[0]!.reason).toMatch(/no streamer camera/);
+    expect(unavailableFor(catalog, noCamera)).toEqual([]);
+  });
+
+  it("knows the choice of a gaming clip made before the studio: face on top, no captions, a title box", () => {
+    const clip = { ...look.clip, recipe: { name: "gaming_seam", captions: { off: true }, title: { mode: "bar" } }, captions: { style: "gaming", keywords: [] }, effects: [], parts: look.clip.parts.map((part) => ({ ...part, layout: "facecam_above_gameplay" })) } as unknown as typeof look.clip;
+    expect(choiceOfClip(gaming, clip, openings)).toMatchObject({ frame: "split", capLook: "none", headline: "on" });
   });
 });

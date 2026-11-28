@@ -1,7 +1,7 @@
 import { memo, useId } from "react";
-import type { StyleBlocked, StyleChoice, StyleGroup, StyleNumber, StyleSection } from "../../bridge/types";
+import type { StyleBlocked, StyleChoice, StyleGroup, StyleKind, StyleNumber, StyleSection } from "../../bridge/types";
 import { smoothstep } from "@captions/ease.ts";
-import { isPickable, numberValue, numbersOf, optionsFor, withNumber, type TypedInput } from "../../lib/studio";
+import { isPickable, labelOf, numberValue, numbersOf, optionsFor, withNumber, type TypedInput } from "../../lib/studio";
 import { Button } from "../../ui";
 
 /**
@@ -9,22 +9,22 @@ import { Button } from "../../ui";
  * switched off too, with the reason. `labelled`: the group has its name above it (not when the section already says it). Drawn again only when its own props
  * change, so `onPick` and `blocked` must be the same from one render to the next.
  */
-export const OptionGroup = memo(function OptionGroup({ group, choice, labelled, blocked = NOT_BLOCKED, onPick, extra }: { group: StyleGroup; choice: StyleChoice; labelled: boolean; blocked?: StyleBlocked[]; onPick: (group: StyleGroup, option: string) => void; extra?: React.ReactNode }) {
-  const options = optionsFor(group);
+export const OptionGroup = memo(function OptionGroup({ group, kind = "podcast", choice, labelled, blocked = NOT_BLOCKED, onPick, extra }: { group: StyleGroup; kind?: StyleKind; choice: StyleChoice; labelled: boolean; blocked?: StyleBlocked[]; onPick: (group: StyleGroup, option: string) => void; extra?: React.ReactNode }) {
+  const options = optionsFor(group, kind);
   if (options.length === 0) return null;
   // An option that does not go with the rest of the choice is switched off, and the group says why (once for each reason).
   const mine = blocked.filter((entry) => entry.group === group.id);
-  const reasons = [...new Set(mine.map((entry) => `${entry.reason} ${entry.fix}`))].map((reason) => ({ reason, names: mine.filter((entry) => `${entry.reason} ${entry.fix}` === reason).map((entry) => options.find((option) => option.id === entry.option)?.label ?? entry.option) }));
+  const reasons = [...new Set(mine.map((entry) => `${entry.reason} ${entry.fix}`))].map((reason) => ({ reason, names: mine.filter((entry) => `${entry.reason} ${entry.fix}` === reason).map((entry) => { const found = options.find((option) => option.id === entry.option); return found ? labelOf(found, kind) : entry.option; }) }));
   return (
     <div className="studio-group">
       {labelled ? <p className="studio-glabel">{group.label}</p> : null}
       <div className="studio-opts" role="group" aria-label={group.label}>
         {options.map((option) => {
           const switchedOff = mine.find((entry) => entry.option === option.id);
-          const pickable = isPickable(option) && !switchedOff;
+          const pickable = isPickable(option, kind) && !switchedOff;
           return (
             <button key={option.id} type="button" className="studio-opt" aria-pressed={choice[group.id] === option.id} disabled={!pickable} title={switchedOff ? `${switchedOff.reason} ${switchedOff.fix}` : undefined} onClick={() => onPick(group, option.id)}>
-              <span>{option.label}</span>
+              <span>{labelOf(option, kind)}</span>
               {pickable ? null : <span className="studio-soon">{switchedOff ? "Not with your choices" : "Coming soon"}</span>}
             </button>
           );

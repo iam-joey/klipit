@@ -629,7 +629,7 @@ export interface RestyleOptions {
 // Style Studio: the list of options and the one style choice (crates/engine/src/studio; the list is studio/catalog.json).
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** The kinds of video the studio knows. Only podcasts are open (`StyleKindInfo.enabled`); nothing should offer gaming yet. */
+/** The kinds of video the studio knows. */
 export type StyleKind = "podcast" | "gaming";
 /** `ready`: the engine draws it today. `to_build`: in the list to see what is coming; choosing it is refused. */
 export type StyleStatus = "ready" | "to_build";
@@ -684,6 +684,8 @@ export interface StyleOption {
   /** Stable: a choice names an option by it. */
   id: string;
   label: string;
+  /** Another name for it on a gaming video. */
+  gaming_label?: string;
   status: StyleStatus;
   applies: StyleKind[];
   /** For whoever builds on the engine: how a ready option becomes an engine setting. Not for showing. */
@@ -743,6 +745,8 @@ export interface StyleKindInfo {
 /** The whole Style Studio list: six sections of groups of options, the defaults of each kind of video, and the ready-made styles. */
 export interface StyleCatalog {
   version: number;
+  /** The kind of video the list was served for: the options shown are those that apply to it, with its names. */
+  kind: StyleKind;
   kinds: StyleKindInfo[];
   /** The option of every group a new video gets when nothing else is chosen (the music's numbers are in the sections). */
   defaults: Record<StyleKind, Record<StyleGroupId, string>>;
@@ -830,6 +834,8 @@ export interface StudioLook {
   plans: Record<string, StudioPlan>;
   /** Layouts that cannot be planned for this clip, with the reason in plain words. */
   unplanned: Record<string, string>;
+  /** For a gaming clip: its title as the title box draws it (the hook has its emoji as a character, which the box cannot draw). */
+  gaming_title?: { text: string | null; emoji: string | null } | null;
   /** The same plans for each shape and padding, by `"{size}|{pad}"` (`"1:1|rounded"`: size `9:16`, `1:1` or `4:5`; pad `none`, `padded` or `rounded`), except the usual
    * `9:16|none`, which is `plans`. A layout made for 9:16 only (the cards) is not in them. Missing in an older engine: then `plans` are used. All plan the captions under the
    * picture; `"{size}|{pad}|whole"` holds the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when its picture fills the frame. */
@@ -993,7 +999,7 @@ export interface Bridge {
   /** Re-renders every clip with the new look (the model is not asked again). */
   restyle(key: string, options: RestyleOptions): Promise<JobView>;
   /** The Style Studio list: sections, groups and options with their status and reference reels, and the ready-made styles. */
-  styleCatalog(): Promise<StyleCatalog>;
+  styleCatalog(kind?: StyleKind): Promise<StyleCatalog>;
   /** The options that cannot be picked with what `choice` has (a card with another frame, a card at 1:1), with why in plain words: the window switches them off. And what picking each option brings along. */
   styleBlocked(choice: StyleChoice, kind?: StyleKind): Promise<StyleBlocked[]>;
   /** Makes one clip again with a style choice (a restyle job of that clip; the model is not asked). Rejects with a Problem in plain words (an option not built yet, a missing handle) before anything changes. */

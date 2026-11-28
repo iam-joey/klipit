@@ -89,15 +89,21 @@ describe("Style Studio", () => {
     expect(clip.selectedOptions[0]!.textContent).toMatch(/^2\. /);
   });
 
-  it("has no Style button on a gaming video", async () => {
-    const bridge = createMockBridge("waiting_gaming", { fast: true, freeze: true });
+  it("has a Style button on a gaming video too, which opens the studio for it", async () => {
+    const bridge = createMockBridge("cards", { fast: true, freeze: true });
+    const asked = vi.spyOn(bridge, "styleCatalog");
+    const user = userEvent.setup();
     render(
       <BridgeProvider bridge={bridge}>
-        <Results target={{ key: "youtube-eldenring", jobId: null }} onBack={() => {}} onRestart={() => {}} />
+        <Results target={{ key: "youtube-speed", jobId: null }} onBack={() => {}} onRestart={() => {}} />
       </BridgeProvider>,
     );
-    await screen.findByRole("heading", { level: 1 });
-    expect(screen.queryAllByRole("button", { name: /^Change the style of/ })).toHaveLength(0);
+    const buttons = await screen.findAllByRole("button", { name: /^Change the style of/ });
+    await user.click(buttons[0]!);
+    await screen.findByRole("heading", { name: "Style Studio" });
+    expect(asked).toHaveBeenCalledWith("gaming");
+    // There is no style to save as the one new videos get: that is for podcasts.
+    expect(screen.queryByRole("button", { name: "Save as my style" })).toBeNull();
   });
 
   it("selects the default look and shows what is not built yet switched off, marked Coming soon", async () => {

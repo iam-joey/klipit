@@ -147,6 +147,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
       <div className="page wide studio-page">
         <StyleStudio
           videoKey={key}
+          kind={results?.video.content_type === "gaming" ? "gaming" : "podcast"}
           cards={cards}
           clipId={studioClip}
           onClose={() => setStudioClip(null)}
@@ -275,7 +276,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
                   ticked={ticked.has(card.id)}
                   onTick={(on) => tick(card.id, on)}
                   onChat={active ? undefined : () => setChatClip(card.id === chatClip ? null : card.id)}
-                  onStyle={active || results?.video.content_type === "gaming" ? undefined : () => setStudioClip(card.id)}
+                  onStyle={active ? undefined : () => setStudioClip(card.id)}
                   chatting={card.id === chatClip}
                   edited={edited.has(card.id)}
                   look={looks[card.id]}
