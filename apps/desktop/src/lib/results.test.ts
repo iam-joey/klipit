@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card } from "../bridge/types";
 import { jobView, steps } from "../test-jobs";
-import { categoriesOf, formatClock, isWaiting, parseClock, relativeDate, restyleChanges, stepName, visibleCards, waitingText } from "./results";
+import { categoriesOf, formatClock, isWaiting, parseClock, relativeDate, restyleChanges, sizeNote, stepName, visibleCards, waitingText } from "./results";
 
 const card = (id: string, total: number, category: string): Card => ({
   id, title: id, total, shown: total, label: "", category, category_label: category, reason: "", scores: null, seconds: 30, risky: false, doubtful_words: 0, length_note: null,
@@ -64,5 +64,16 @@ describe("waitingText", () => {
     expect(waitingText(jobView({ state: "done", waiting: null }))).toBeNull();
     expect(isWaiting(jobView({ waiting: behind }))).toBe(true);
     expect(stepName(jobView({ steps: steps(2) }))).toBe("Picking clips");
+  });
+});
+
+describe("sizeNote", () => {
+  it("says in plain words that 4K of a video that is not 4K has sharper text and graphics but a video only as sharp as the original", () => {
+    const real = { id: "2160" as const, label: "4K" as const, is_default: false, picture_fills: true };
+    expect(sizeNote(real)).toBe("Biggest and sharpest. Takes longest and makes large files.");
+    const soft = sizeNote({ ...real, picture_fills: false });
+    expect(soft).toMatch(/text and graphics are drawn extra sharp/i);
+    expect(soft).toMatch(/only as sharp as the original/);
+    expect(sizeNote({ id: "1080", label: "1080p", is_default: true, picture_fills: true })).toMatch(/Reels/);
   });
 });

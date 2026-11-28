@@ -40,15 +40,17 @@ const CHOICES: Choices = {
 
 const SIZES: Record<string, SizeOption[]> = {
   "2160": [
-    { id: "720", label: "720p", is_default: false },
-    { id: "1080", label: "1080p", is_default: true },
-    { id: "2160", label: "4K", is_default: false },
+    { id: "720", label: "720p", is_default: false, picture_fills: true },
+    { id: "1080", label: "1080p", is_default: true, picture_fills: true },
+    { id: "2160", label: "4K", is_default: false, picture_fills: true },
   ],
+  // A 1080p video is offered 4K too: the text and graphics are drawn at 4K, the video is as sharp as it was.
   "1080": [
-    { id: "720", label: "720p", is_default: false },
-    { id: "1080", label: "1080p", is_default: true },
+    { id: "720", label: "720p", is_default: false, picture_fills: true },
+    { id: "1080", label: "1080p", is_default: true, picture_fills: true },
+    { id: "2160", label: "4K", is_default: false, picture_fills: false },
   ],
-  "720": [{ id: "720", label: "720p", is_default: true }],
+  "720": [{ id: "720", label: "720p", is_default: true, picture_fills: true }],
 };
 
 const SENTENCES = [

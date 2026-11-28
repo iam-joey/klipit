@@ -560,6 +560,8 @@ export interface SizeOption {
   id: "720" | "1080" | "2160";
   label: "720p" | "1080p" | "4K";
   is_default: boolean;
+  /** Whether the video's own picture is big enough to fill this size. False for the 4K of a video that is not 4K: its text and graphics are drawn at 4K, but the video is only as sharp as the original. */
+  picture_fills: boolean;
 }
 
 export interface Rect {

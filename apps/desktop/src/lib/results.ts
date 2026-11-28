@@ -99,11 +99,17 @@ const RECIPE_LABELS: Record<string, string> = { podcast_punch: "Podcast Punch", 
 export const recipeLabel = (name: string) => RECIPE_LABELS[name] ?? name.replace(/_/g, " ");
 
 /** What each export size is, in a few plain words. */
-export const SIZE_NOTES: Record<SizeOption["id"], string> = {
+const SIZE_NOTES: Record<SizeOption["id"], string> = {
   "720": "Small and quick. Good for a first look.",
   "1080": "The usual size for Reels, TikTok and Shorts.",
   "2160": "Biggest and sharpest. Takes longest and makes large files.",
 };
+
+/** What an export size is, in a few plain words. 4K of a video that is not 4K says what is sharper and what is not: the text and graphics are, the video is only as sharp as the original. */
+export function sizeNote(size: SizeOption): string {
+  if (size.id === "2160" && !size.picture_fills) return "Text and graphics are drawn extra sharp. The video itself is only as sharp as the original. Files are about two to three times bigger than 1080p.";
+  return SIZE_NOTES[size.id];
+}
 
 /** The changes in a restyle bar, without what is as it was. Empty when nothing changed. */
 export function restyleChanges(now: { layout: string; style: string; soundsOn: boolean; volume: number; swears: SwearMode }, was: { soundsOn: boolean; volume: number; swears: SwearMode }): RestyleOptions {
