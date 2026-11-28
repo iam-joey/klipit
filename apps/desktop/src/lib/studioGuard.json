@@ -13,6 +13,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "centered",
@@ -71,6 +72,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "split",
@@ -130,6 +132,7 @@
         "capLook": "none",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "pip",
@@ -190,6 +193,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "centered",
@@ -254,6 +258,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "centered",
@@ -315,6 +320,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
@@ -379,6 +385,7 @@
         "capLook": "bold",
         "capPos": "over",
         "commentText": "  Is this actually true?  ",
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
@@ -441,6 +448,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
@@ -502,6 +510,7 @@
         "capLook": "bold",
         "capPos": "middle",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
@@ -560,6 +569,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "zoom",
         "ending": "handle",
         "frame": "centered",
@@ -641,6 +651,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "follow",
         "frame": "centered",
@@ -703,6 +714,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "logo",
         "frame": "centered",
@@ -766,6 +778,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "centered",
@@ -833,6 +846,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "wide",
@@ -897,6 +911,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
@@ -959,6 +974,7 @@
         "capLook": "box",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "centered",
@@ -1028,6 +1044,7 @@
         "capLook": "bold",
         "capPos": "below",
         "commentText": null,
+        "cuts": "hard",
         "emph": "shake",
         "ending": "stop",
         "frame": "centered",
@@ -1116,6 +1133,7 @@
         "capLook": "neon",
         "capPos": "over",
         "commentText": null,
+        "cuts": "hard",
         "emph": "none",
         "ending": "stop",
         "frame": "solo",
@@ -1158,6 +1176,208 @@
         },
         "title": {
           "mode": "off"
+        }
+      }
+    },
+    {
+      "captions_on_picture": true,
+      "captions_style": "story",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "fullline",
+        "capLook": "story",
+        "capPos": "top",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "solo",
+        "handle": null,
+        "headline": "off",
+        "logo": null,
+        "look": "natural",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [],
+      "name": "story lines near the top of the picture",
+      "recipe": {
+        "captions": {
+          "anim": "fullline",
+          "place": "top"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "off"
+        }
+      }
+    },
+    {
+      "captions_on_picture": true,
+      "captions_style": "glow_phrase",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "popline",
+        "capLook": "glowphrase",
+        "capPos": "middle",
+        "commentText": null,
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "solo",
+        "handle": null,
+        "headline": "off",
+        "logo": null,
+        "look": "film",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [
+        {
+          "end": 16.12,
+          "kind": "look",
+          "params": {
+            "name": "film"
+          },
+          "source": "auto",
+          "start": 9.88,
+          "strength": 0.5
+        }
+      ],
+      "name": "a glowing phrase, film look",
+      "recipe": {
+        "captions": {
+          "anim": "popline",
+          "place": "middle"
+        },
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "off"
+        }
+      }
+    },
+    {
+      "captions_on_picture": false,
+      "captions_style": "bold",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "bold",
+        "capPos": "below",
+        "commentText": null,
+        "cuts": "leak",
+        "emph": "pushin",
+        "ending": "stop",
+        "frame": "centered",
+        "handle": null,
+        "headline": "on",
+        "logo": null,
+        "look": "film",
+        "music": "none",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none"
+      },
+      "effects": [
+        {
+          "end": 16.12,
+          "kind": "look",
+          "params": {
+            "name": "film"
+          },
+          "source": "auto",
+          "start": 9.88,
+          "strength": 0.5
+        },
+        {
+          "end": 16.12,
+          "kind": "push_in",
+          "source": "auto",
+          "start": 9.88,
+          "strength": 0.5
+        }
+      ],
+      "name": "a slow push-in, a light leak and the film look",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "place": "below"
+        },
+        "cuts": "leak",
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "title": {
+          "mode": "bar"
         }
       }
     }

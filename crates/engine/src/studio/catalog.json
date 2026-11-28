@@ -28,6 +28,7 @@
       "music": "steady",
       "opening": "vopen",
       "emph": "none",
+      "cuts": "hard",
       "ending": "stop"
     },
     "gaming": {
@@ -44,6 +45,7 @@
       "music": "none",
       "opening": "hard",
       "emph": "none",
+      "cuts": "hard",
       "ending": "stop"
     }
   },
@@ -245,6 +247,17 @@
               }
             },
             {
+              "id": "story",
+              "label": "Story lines",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "story"
+              }
+            },
+            {
               "id": "neon",
               "label": "Glow word",
               "status": "ready",
@@ -253,6 +266,17 @@
               ],
               "maps_to": {
                 "caption_style": "neon_word"
+              }
+            },
+            {
+              "id": "glowphrase",
+              "label": "Glow phrase",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "glow_phrase"
               }
             },
             {
@@ -396,6 +420,17 @@
               ],
               "maps_to": {
                 "caption_place": "middle"
+              }
+            },
+            {
+              "id": "top",
+              "label": "Near the top",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "top"
               }
             }
           ]
@@ -731,6 +766,18 @@
               }
             },
             {
+              "id": "film",
+              "label": "Film",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "look": "film"
+              }
+            },
+            {
               "id": "teal",
               "label": "Teal and orange",
               "status": "ready",
@@ -941,6 +988,50 @@
               ],
               "maps_to": {
                 "emph": "shake"
+              }
+            },
+            {
+              "id": "pushin",
+              "label": "Slow push-in",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "effect": {
+                  "kind": "push_in",
+                  "from": 0.0,
+                  "to": 3600.0
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "cuts",
+          "label": "Cuts",
+          "hint": "The flare shows where the picture jumps: another speaker comes in, or a stretch was cut out. A clip with no cut gets one at the start.",
+          "play": true,
+          "options": [
+            {
+              "id": "hard",
+              "label": "Hard cut",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {}
+            },
+            {
+              "id": "leak",
+              "label": "Light leak",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "cuts": "leak"
               }
             }
           ]
@@ -1267,6 +1358,55 @@
         "pad": "r",
         "capLook": "none",
         "opening": "hard"
+      }
+    },
+    {
+      "id": "story_top",
+      "kind": "podcast",
+      "label": "Story lines",
+      "description": "Small lines of text near the top of a full-frame picture, like the quotes and story text in the reels.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "frame": "solo",
+        "capLook": "story",
+        "capAnim": "fullline",
+        "capPos": "top",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "glow_film",
+      "kind": "podcast",
+      "label": "Film glow",
+      "description": "Glowing white capitals with one warm yellow word, over a film-graded full-frame picture.",
+      "tags": [
+        "hindi"
+      ],
+      "set": {
+        "frame": "solo",
+        "look": "film",
+        "capLook": "glowphrase",
+        "capAnim": "popline",
+        "capPos": "middle",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "slow_leak",
+      "kind": "podcast",
+      "label": "Slow push, light leak",
+      "description": "The usual podcast clip with a slow push-in, a light leak over the cuts and a film look.",
+      "tags": [
+        "moves"
+      ],
+      "set": {
+        "look": "film",
+        "emph": "pushin",
+        "cuts": "leak"
       }
     }
   ]

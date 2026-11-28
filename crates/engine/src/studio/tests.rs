@@ -4,7 +4,7 @@ use std::path::Path;
 use super::*;
 use crate::clips::tests::made;
 use serde_json::json;
-use crate::clips::{Background as Behind, CaptionAnim, CaptionPlace, ClipFile, EffectKind, EffectSource, Emph, FollowBadge, Framing, Music, Pad, Rise, Shape, Template, Title};
+use crate::clips::{Background as Behind, CaptionAnim, CaptionPlace, ClipFile, Cuts, EffectKind, EffectSource, Emph, FollowBadge, Framing, Music, Pad, Rise, Shape, Template, Title};
 use crate::problem::{Code, Problem};
 use crate::process::scratch;
 use crate::recipes::{self, Customise, OpeningChoice};
@@ -12,14 +12,14 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 62] = [
+const READY: [&str; 69] = [
     "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "size:9:16", "size:1:1", "size:4:5",
-    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:neon", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
-    "capPos:below", "capPos:over", "capPos:middle", "headline:on", "headline:sub", "headline:off",
+    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
+    "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "headline:on", "headline:sub", "headline:off",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
-    "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "look:natural", "look:dark", "look:bw", "look:warm", "look:teal",
+    "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "look:natural", "look:dark", "look:bw", "look:warm", "look:film", "look:teal",
     "music:none", "music:steady", "music:rise",
-    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "ending:stop", "ending:handle", "ending:follow", "ending:logo",
+    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "emph:pushin", "cuts:hard", "cuts:leak", "ending:stop", "ending:handle", "ending:follow", "ending:logo",
 ];
 /// Nothing is left to build: every option of the list is ready. An option added later goes here until it is built.
 #[rustfmt::skip]
@@ -110,7 +110,7 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
         groups,
         [
             "frame", "size", "capLook", "capAnim", "capPos", "headline", "template", "bg", "pad",
-            "look", "music", "opening", "emph", "ending"
+            "look", "music", "opening", "emph", "cuts", "ending"
         ]
     );
     assert_eq!(
@@ -188,7 +188,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         [
             "punch", "dark", "over", "blur", "x", "news", "hook", "raw", "game", "gcap", "gpip",
             "gx", "graw", "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band",
-            "hi_soft_window", "hi_title_only"
+            "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak"
         ]
     );
     let ready: Vec<&str> = catalog
@@ -202,7 +202,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         ready,
         [
             "punch", "dark", "over", "blur", "x", "news", "hook", "raw", "game", "gcap", "gpip", "gx", "graw",
-            "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band", "hi_soft_window", "hi_title_only"
+            "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band", "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak"
         ]
     );
     // The default style is what a new video gets, so it is ready and is the podcast default.
@@ -670,7 +670,7 @@ fn the_moves_end_up_on_the_clip_and_a_clip_whose_style_has_none_of_them_is_as_it
     choice.set("music", "none");
     put(&choice, &mut plain);
     let written = serde_json::to_value(plain.recipe.as_ref().unwrap()).unwrap();
-    assert!(written.get("emph").is_none() && written["ending"].get("follow").is_none() && written["ending"].get("logo").is_none(), "{written}");
+    assert!(written.get("emph").is_none() && written.get("cuts").is_none() && written["ending"].get("follow").is_none() && written["ending"].get("logo").is_none(), "{written}");
     assert!(plain.effects.iter().all(|effect| effect.kind == EffectKind::Look) && plain.music.is_none());
 
     // Zoom punch and shake: effects the rules made, at the clip's big moments, written with the choice on the recipe.
@@ -702,6 +702,79 @@ fn the_moves_end_up_on_the_clip_and_a_clip_whose_style_has_none_of_them_is_as_it
     put(&choice, &mut clip);
     let ending = &clip.recipe.as_ref().unwrap().ending;
     assert_eq!((ending.follow.is_none(), ending.logo.as_ref().map(|logo| logo.image.clone())), (true, Some(path)));
+}
+
+/// The options taken from the first reel study: what each is in the engine, that a clip without them is as it always was, that each comes off again, and
+/// the words a person is given where one cannot work.
+#[test]
+fn the_options_from_the_reel_study_are_recipe_fields_and_an_effect_and_leave_every_other_clip_as_it_was() {
+    let home = Path::new("/no/such/home");
+    let put = |choice: &StyleChoice, clip: &mut ClipFile| {
+        Styler::new(home, choice.build("podcast").unwrap(), choice).unwrap().put_on(clip).unwrap();
+    };
+    let built = |group: &str, value: &str| choice_with(group, value).build("podcast").unwrap();
+    // What each is in the engine's words.
+    assert_eq!(built("capPos", "top").preset.captions.place, Some(CaptionPlace::Top));
+    assert_eq!(built("capLook", "story").preset.captions.style.as_deref(), Some("story"));
+    assert_eq!(built("capLook", "glowphrase").preset.captions.style.as_deref(), Some("glow_phrase"));
+    assert_eq!(built("look", "film").preset.look.as_deref(), Some("film"));
+    assert_eq!(built("cuts", "leak").preset.cuts, Some(Cuts::Leak));
+    assert_eq!(built("cuts", "hard").preset.cuts, None);
+    let push = built("emph", "pushin").preset;
+    assert_eq!((push.emph, push.effects.len(), push.effects[0].kind.as_str(), push.effects[0].from), (None, 1, "push_in", Some(0.0)));
+    // Captions near the top draw the solo picture over the whole frame, as the other places over the picture do.
+    let mut top = choice_with("capPos", "top");
+    top.set("music", "none");
+    let mut clip = made();
+    put(&top, &mut clip);
+    assert!(clip.recipe.as_ref().unwrap().captions_on_picture());
+    // The slow push-in is one effect over the whole clip, made by the rules, and it comes off with the choice; the light leak is a recipe field only.
+    let mut choice = choice_with("emph", "pushin");
+    choice.set("cuts", "leak");
+    choice.set("music", "none");
+    let mut clip = made();
+    put(&choice, &mut clip);
+    let pushes: Vec<_> = clip.effects.iter().filter(|effect| effect.kind == EffectKind::PushIn).collect();
+    assert_eq!(pushes.len(), 1);
+    assert_eq!((pushes[0].start, pushes[0].end, pushes[0].source), (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end, EffectSource::Auto));
+    assert_eq!(clip.recipe.as_ref().unwrap().cuts, Some(Cuts::Leak));
+    assert!(clip.effects.iter().all(|effect| effect.kind != EffectKind::Flash && effect.kind != EffectKind::Zoom));
+    choice.set("emph", "none");
+    choice.set("cuts", "hard");
+    put(&choice, &mut clip);
+    assert!(clip.effects.iter().all(|effect| effect.kind != EffectKind::PushIn) && clip.recipe.as_ref().unwrap().cuts.is_none());
+    // Not chosen: the clip is what the same choice made before the options were in the list.
+    let mut plain = made();
+    let mut usual = StyleChoice::default();
+    usual.set("music", "none");
+    put(&usual, &mut plain);
+    let written = serde_json::to_value(plain.recipe.as_ref().unwrap()).unwrap();
+    assert!(written.get("cuts").is_none() && written["captions"].get("place").is_none_or(|place| place == "below"), "{written}");
+    assert!(plain.effects.iter().all(|effect| effect.kind == EffectKind::Look));
+    // Podcast Punch is what it was.
+    assert_eq!(StyleChoice::of_style("punch").unwrap(), StyleChoice::default());
+    assert_eq!((StyleChoice::default().cuts.as_str(), StyleChoice::default().cap_pos.as_str(), StyleChoice::default().emph.as_str()), ("hard", "below", "none"));
+    // The three ready-made styles use the new options and are told by their tags.
+    for (id, wanted) in [("story_top", "top"), ("glow_film", "film"), ("slow_leak", "leak")] {
+        let choice = StyleChoice::of_style(id).unwrap();
+        choice.check("podcast").unwrap_or_else(|error| panic!("{id}: {error:#}"));
+        assert!([choice.cap_pos.as_str(), choice.look.as_str(), choice.cuts.as_str()].contains(&wanted), "{id} uses {wanted}");
+        assert!(!catalog().style(id).unwrap().tags.is_empty());
+    }
+    // Where it cannot work, it is refused in words a person can follow, and the window switches it off.
+    for (group, value) in [("template", "xlight"), ("template", "news")] {
+        let mut choice = choice_with(group, value);
+        choice.set("capPos", "top");
+        let problem = refused(&choice, "podcast");
+        assert!(problem.message.contains("captions under the picture") && problem.fix.as_deref().is_some_and(|fix| fix.contains("Pick Below")), "{value}: {}", problem.message);
+    }
+    for frame in ["split", "pip", "trio"] {
+        let mut choice = choice_with("frame", frame);
+        choice.set("capPos", "top");
+        assert!(refused(&choice, "podcast").message.contains("keep the captions under the pictures"), "{frame}");
+        let blocked = choice_with("frame", frame).blocked("podcast");
+        assert!(blocked.iter().any(|one| (one.group.as_str(), one.option.as_str()) == ("capPos", "top")), "{frame}: the window switches it off");
+    }
 }
 
 #[test]
@@ -1266,6 +1339,8 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
     picture.bg_image = Some(GUARD_LOGO.into());
     let mut rise = with(&[("music", "rise"), ("look", "warm"), ("emph", "shake")]);
     (rise.music_volume, rise.music_peak, rise.music_rise) = (-14.0, -2.0, 6.0);
+    let mut leak = with(&[("cuts", "leak"), ("emph", "pushin"), ("look", "film")]);
+    leak.music = "none".into();
     vec![
         ("the usual choice", StyleChoice::default()),
         ("a split frame with the captions below", with(&[("frame", "split")])),
@@ -1285,6 +1360,9 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
         ("a blurred background, a dark look, box captions, no headline", with(&[("bg", "blur"), ("look", "dark"), ("capLook", "box"), ("headline", "off")])),
         ("music that rises, warm look, shake", rise),
         ("a glowing spoken word over the picture", with(&[("frame", "solo"), ("capLook", "neon"), ("capAnim", "highlight"), ("capPos", "over"), ("headline", "off")])),
+        ("story lines near the top of the picture", with(&[("frame", "solo"), ("capLook", "story"), ("capAnim", "fullline"), ("capPos", "top"), ("headline", "off")])),
+        ("a glowing phrase, film look", with(&[("frame", "solo"), ("capLook", "glowphrase"), ("capAnim", "popline"), ("capPos", "middle"), ("look", "film"), ("headline", "off")])),
+        ("a slow push-in, a light leak and the film look", leak),
     ]
 }
 

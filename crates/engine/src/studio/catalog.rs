@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clips::{CaptionAnim, CaptionPlace, Emph, FollowBadge, Framing, Pad, Shape, Template, Title};
+use crate::clips::{CaptionAnim, CaptionPlace, Cuts, Emph, FollowBadge, Framing, Pad, Shape, Template, Title};
 use crate::recipes::{EffectTemplate, PresetMusic};
 
 const BUILT_IN: &str = include_str!("catalog.json");
@@ -126,6 +126,9 @@ pub struct Mapping {
     /// What is done at the clip's big moments (`recipe.emph`): a zoom punch or a shake there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emph: Option<Emph>,
+    /// What the picture does at its cuts (`recipe.cuts`): a light leak.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuts: Option<Cuts>,
     /// A "Follow for more" badge over the last seconds of the picture (`recipe.ending.follow`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowBadge>,

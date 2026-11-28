@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 
 use crate::captions;
 use crate::clips::{
-    self, Background, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Effect, EffectKind, EffectSource, Emph, EndCard, Ending, FollowBadge, Framing, Opening, Pad, Position, Recipe, Rise,
+    self, Background, CaptionAnim, CaptionMode, CaptionPlace, CaptionPlan, ClipFile, Cuts, Effect, EffectKind, EffectSource, Emph, EndCard, Ending, FollowBadge, Framing, Opening, Pad, Position, Recipe, Rise,
     Shape, Side, Template, Title, Watermark,
 };
 use crate::intake::Manifest;
@@ -216,6 +216,9 @@ pub struct Preset {
     /// What is done at the clip's big moments (a zoom punch or a shake); none when not given (what the clip has is left alone).
     #[serde(default)]
     pub emph: Option<Emph>,
+    /// What the picture does at its cuts (a light leak); hard cuts when not given.
+    #[serde(default)]
+    pub cuts: Option<Cuts>,
     /// A card or sticker the title goes on, in place of the headline.
     #[serde(default)]
     pub template: Option<Template>,
@@ -444,6 +447,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         pad: preset.pad,
         music: preset.music.as_ref().map(serde_json::to_value).transpose()?,
         emph: preset.emph,
+        cuts: preset.cuts,
         template: preset.template.clone(),
     })
 }

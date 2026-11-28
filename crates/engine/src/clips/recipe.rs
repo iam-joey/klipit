@@ -7,7 +7,8 @@
 //! * `opening`: how the picture comes in (the vertical open, a scale-up, a fade up from black);
 //! * `ending`: a fade to black, an end card (a handle or a logo on black, 1 to 2.4 s), a "Follow for more" badge over the last seconds of the
 //!   picture and the person's own logo as a small watermark for the whole clip (the badge and the watermark are drawn with the captions);
-//! * `emph`: what happens at the clip's big moments (a zoom punch or a shake).
+//! * `emph`: what happens at the clip's big moments (a zoom punch or a shake);
+//! * `cuts`: what the picture does at a cut (a light leak).
 //! * `music`: what the preset suggested for the music bed (kept as given); the clip's own `music` is the bed.
 //!
 //! A clip with no recipe is drawn exactly as it always was.
@@ -78,6 +79,8 @@ pub enum CaptionPlace {
     Over,
     /// In the middle of the picture.
     Middle,
+    /// Near the top of the picture (below the headline, when there is one).
+    Top,
 }
 
 /// How the people sit in the frame (the list's own ids, `studio/catalog.json`). `solo`, `centered` and `wide` show the picture in one
@@ -409,6 +412,15 @@ pub enum Emph {
     Shake,
 }
 
+/// What the picture does at its cuts. A clip with no choice has hard cuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cuts {
+    /// A warm orange flare over the cut (drawn with the captions, `packages/captions/src/leak.ts`), where the picture jumps: a stretch cut out, another speaker,
+    /// a push in on the face; one at the start when the clip has no cut.
+    Leak,
+}
+
 /// A "Follow for more" badge that slides up near the bottom of the picture, over the picture and above the captions, for the last seconds of the clip.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -474,6 +486,9 @@ pub struct Recipe {
     /// What is done at the clip's big moments; the effects that make it are the clip's own `effects` (put there by the style).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emph: Option<Emph>,
+    /// What the picture does at its cuts (a light leak), drawn with the captions; hard cuts when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuts: Option<Cuts>,
     /// A card or sticker the title goes on, in place of the headline (`title` is then not drawn).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<Template>,
@@ -617,7 +632,7 @@ impl Recipe {
     /// Whether the captions are not on the empty canvas under the picture: there are none, or they are drawn over the picture or in the middle of it.
     /// The solo picture then fills the whole frame, as there is nothing to keep room for.
     pub fn captions_on_picture(&self) -> bool {
-        self.captions.off || matches!(self.captions.place, Some(CaptionPlace::Over | CaptionPlace::Middle))
+        self.captions.off || matches!(self.captions.place, Some(CaptionPlace::Over | CaptionPlace::Middle | CaptionPlace::Top))
     }
 }
 

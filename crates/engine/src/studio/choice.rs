@@ -39,6 +39,7 @@ pub struct StyleChoice {
     pub music: String,
     pub opening: String,
     pub emph: String,
+    pub cuts: String,
     pub ending: String,
     /// How loud the music is under the voice at most (dB; the clip's mood and language can make it quieter), how loud it is against the voice
     /// where a rise ends (dB) and how long the rise takes (seconds): for the options that use them (`used_by` in the list).
@@ -127,7 +128,7 @@ macro_rules! named_fields {
 named_fields! {
     groups {
         "frame" => frame, "size" => size, "capLook" => cap_look, "capAnim" => cap_anim, "capPos" => cap_pos, "headline" => headline, "template" => template,
-        "bg" => bg, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "ending" => ending,
+        "bg" => bg, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "cuts" => cuts, "ending" => ending,
     }
     numbers { "volume" => music_volume, "peak" => music_peak, "rise" => music_rise }
     typed { handle, logo, sub_line, bg_colour, bg_from, bg_to, bg_image, name, poll_question, poll_a, poll_b, comment_text }
@@ -649,6 +650,7 @@ impl StyleChoice {
             steady_music: mappings.iter().any(|mapping| mapping.steady_music),
             template: template.and_then(|mapping| mapping.template.as_ref()).map(|template| self.template(template)),
             emph: mappings.iter().find_map(|mapping| mapping.emph),
+            cuts: mappings.iter().find_map(|mapping| mapping.cuts),
         };
         Ok(Built {
             layout,

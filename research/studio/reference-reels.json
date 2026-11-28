@@ -1046,6 +1046,179 @@
         "source": "yizerge",
         "reels": []
       }
+    },
+    "capPos:top": {
+      "note": "The captions near the top of the picture, under the headline when there is one (the study's 'Placement: top').",
+      "refs": {
+        "source": "reels",
+        "count": 59,
+        "reels": [
+          {
+            "page": "nathanazareth",
+            "views": 12200000,
+            "url": "https://www.instagram.com/reel/DPejelwDoO9/"
+          },
+          {
+            "page": "glazemind",
+            "views": 6800000,
+            "url": "https://www.instagram.com/reel/DetnsvBN1fs/"
+          },
+          {
+            "page": "cortexarchive",
+            "views": 3800000,
+            "url": "https://www.instagram.com/reel/DYho9KWNIuT/"
+          }
+        ]
+      }
+    },
+    "capLook:story": {
+      "note": "Small sentence-case lines of white text, a quote or a point-of-view line, held whole; the study's 'Small sans story lines and POV text'. Built as the story look.",
+      "refs": {
+        "source": "reels",
+        "count": 40,
+        "reels": [
+          {
+            "page": "nathanazareth",
+            "views": 12200000,
+            "url": "https://www.instagram.com/reel/DPejelwDoO9/"
+          },
+          {
+            "page": "nathanazareth",
+            "views": 7000000,
+            "url": "https://www.instagram.com/reel/DQze6xjDC3H/"
+          },
+          {
+            "page": "nathanazareth",
+            "views": 4800000,
+            "url": "https://www.instagram.com/reel/DagLhLIOvgW/"
+          }
+        ]
+      }
+    },
+    "capLook:glowphrase": {
+      "note": "White capitals with a soft glow on every word, one warm yellow word. The study's glow looks are green or white; the green is not used (the founder dislikes bright neon green).",
+      "refs": {
+        "source": "reels",
+        "count": 47,
+        "reels": [
+          {
+            "page": "hardknockseffects",
+            "views": 4700000,
+            "url": "https://www.instagram.com/reel/DfuzVE7BkrX/"
+          },
+          {
+            "page": "hardknockseffects",
+            "views": 1700000,
+            "url": "https://www.instagram.com/reel/Da6KuOsTei5/"
+          },
+          {
+            "page": "hardknockseffects",
+            "views": 812000,
+            "url": "https://www.instagram.com/reel/DbREePfz7r0/"
+          },
+          {
+            "page": "cortexarchive",
+            "views": 1000000,
+            "url": "https://www.instagram.com/reel/DcwBgE0tpxk/"
+          }
+        ]
+      }
+    },
+    "look:film": {
+      "note": "The film grade: warm highlights, cool shadows, a soft vignette (the study's 'Film grade').",
+      "refs": {
+        "source": "reels",
+        "count": 99,
+        "reels": [
+          {
+            "page": "hardknockseffects",
+            "views": 34800000,
+            "url": "https://www.instagram.com/reel/DfIFAyumGRP/"
+          },
+          {
+            "page": "cortexarchive",
+            "views": 2500000,
+            "url": "https://www.instagram.com/reel/DVXgXayE_FJ/"
+          },
+          {
+            "page": "ventormen",
+            "views": 1400000,
+            "url": "https://www.instagram.com/reel/DctHbnHhTZ2/"
+          }
+        ]
+      }
+    },
+    "emph:pushin": {
+      "note": "A slow creep toward the speaker over the whole clip (the study's 'Slow push-in').",
+      "refs": {
+        "source": "reels",
+        "count": 103,
+        "reels": [
+          {
+            "page": "cortexarchive",
+            "views": 4000000,
+            "url": "https://www.instagram.com/reel/DdG5CPezJEm/"
+          },
+          {
+            "page": "hardknockseffects",
+            "views": 34800000,
+            "url": "https://www.instagram.com/reel/DfIFAyumGRP/"
+          },
+          {
+            "page": "quinlanwalther",
+            "views": 21400000,
+            "url": "https://www.instagram.com/reel/DePC4Y8hi5U/"
+          }
+        ]
+      }
+    },
+    "cuts:leak": {
+      "note": "A warm orange flare over a cut (the study's 'Light leak'). Its views signal in the study is negative, so it is an option and not a default.",
+      "refs": {
+        "source": "reels",
+        "count": 55,
+        "reels": [
+          {
+            "page": "quinlanwalther",
+            "views": 4200000,
+            "url": "https://www.instagram.com/reel/DcvwWPlSSCs/"
+          },
+          {
+            "page": "cortexarchive",
+            "views": 3700000,
+            "url": "https://www.instagram.com/reel/DWjZzajtwI8/"
+          },
+          {
+            "page": "viapreneurs",
+            "views": 2600000,
+            "url": "https://www.instagram.com/reel/DUNyGyLk_-w/"
+          }
+        ]
+      }
+    },
+    "cuts:hard": {
+      "note": "A plain cut, the usual: the most used transition in the study.",
+      "refs": {
+        "source": "reels",
+        "count": 560,
+        "reels": [
+          {
+            "page": "hardknockseffects",
+            "views": 34800000,
+            "url": "https://www.instagram.com/reel/DfIFAyumGRP/"
+          },
+          {
+            "page": "cuzimroy",
+            "views": 26500000,
+            "url": "https://www.instagram.com/reel/DdR_XpIxnSn/"
+          },
+          {
+            "page": "quinlanwalther",
+            "views": 21400000,
+            "url": "https://www.instagram.com/reel/DePC4Y8hi5U/"
+          }
+        ]
+      }
     }
   }
 }
