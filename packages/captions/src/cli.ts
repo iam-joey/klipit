@@ -12,10 +12,13 @@
 
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { Shape } from './clipfile.ts';
+import { CANVAS, type Shape } from './clipfile.ts';
 import { drawCover } from './cover.ts';
 import { loadStyles, readClipFileAt, registerFonts, renderClip, STYLES_DIR } from './node.ts';
 import { Problem } from './problem.ts';
+
+/** The pictures are drawn at a share of the usual 1080 wide: from a quick look (the engine draws 540 wide, half) to the widest export, 4K (2160 wide, twice). */
+const SCALE_RANGE = { min: 0.25, max: 2160 / CANVAS.width } as const;
 
 /** What is being drawn, for the lines printed when it fails. */
 let drawing = 'starting up';
@@ -56,7 +59,7 @@ async function main(): Promise<void> {
   const fps = values.fps === undefined ? undefined : Number(values.fps);
   if (fps !== undefined && !(fps >= 1 && fps <= 120)) throw new Problem('bad_input', `"${values.fps}" is not a number of frames per second.`);
   const scale = values.scale === undefined ? undefined : Number(values.scale);
-  if (scale !== undefined && !(scale >= 0.25 && scale <= 2)) throw new Problem('bad_input', `"${values.scale}" is not a size for the pictures: use a share of the usual from 0.25 (a quick look) to 2 (4K).`);
+  if (scale !== undefined && !(scale >= SCALE_RANGE.min && scale <= SCALE_RANGE.max)) throw new Problem('bad_input', `"${values.scale}" is not a size for the pictures: use a share of the usual from ${SCALE_RANGE.min} (a quick look) to ${SCALE_RANGE.max} (4K).`);
   registerFonts();
   const styles = loadStyles(STYLES_DIR, ...(values.styles ?? []));
   for (const file of positionals) {

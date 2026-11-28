@@ -51,9 +51,14 @@ const USUAL: Look = Look { folder: Cow::Borrowed(CAPTIONS_FOLDER), scale: 1.0 };
 const DRAFT: Look = Look { folder: Cow::Borrowed(DRAFT_FOLDER), scale: DRAFT_SCALE };
 
 impl Look {
-    /// The pictures of an export at a big size: as wide as its frame, in a folder named for the width.
-    fn of_size(size: Size) -> Self {
-        Self { folder: Cow::Owned(big_folder(size)), scale: size.scale() }
+    /// The pictures of an export (or quick look) at `size`: as wide as its frame, so the scale is the frame's width against the 1080 they are usually drawn at.
+    /// The folder is the usual one at 1080, the draft's at the quick look's 540, and one named for the width above that.
+    fn for_size(size: Size) -> Self {
+        match size {
+            Size::P1080 => USUAL,
+            Size::P540 => DRAFT,
+            _ => Self { folder: Cow::Owned(big_folder(size)), scale: size.scale() },
+        }
     }
 }
 
@@ -187,7 +192,7 @@ pub fn run(
     options: &Options,
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
-    draw(home, folder, files, options, USUAL, on_done)
+    draw(home, folder, files, options, Look::for_size(Size::P1080), on_done)
 }
 
 /// The same, drawn small (540 x 960) into the draft folder for the quick look while editing: several times faster, since the
@@ -198,13 +203,13 @@ pub fn run_draft(
     files: &[PathBuf],
     options: &Options,
 ) -> Result<Vec<Done>> {
-    draw(home, folder, files, options, DRAFT, &mut |_| {})
+    draw(home, folder, files, options, Look::for_size(Size::P540), &mut |_| {})
 }
 
 /// The same, drawn as wide as the frame of an export at `size` (2160 x 3840 for 4K) into its big folder: the text is drawn at that size, so it is as sharp as
 /// the frame allows. The folder of a clip is [`BigPictures::of`]; make a [`BigPictures`] first, which takes them away.
 pub fn run_big(home: &Path, folder: &Path, files: &[PathBuf], options: &Options, size: Size) -> Result<Vec<Done>> {
-    draw(home, folder, files, options, Look::of_size(size), &mut |_| {})
+    draw(home, folder, files, options, Look::for_size(size), &mut |_| {})
 }
 
 fn draw(
@@ -679,6 +684,19 @@ pub(crate) mod tests {
         assert_eq!(failure(&odd).code, Code::Unexpected);
     }
 
+    /// The folder and the scale of the pictures follow from the size's width; the usual and the draft are what they always were (their fingerprints are above).
+    #[test]
+    fn the_look_of_a_size_is_derived_from_its_width() {
+        let (usual, draft, big) = (Look::for_size(Size::P1080), Look::for_size(Size::P540), Look::for_size(Size::P2160));
+        assert_eq!((&*usual.folder, usual.scale), (CAPTIONS_FOLDER, 1.0));
+        assert_eq!((&*draft.folder, draft.scale), (DRAFT_FOLDER, DRAFT_SCALE));
+        assert_eq!((&*big.folder, big.scale), ("captions-2160", 2.0));
+        for size in [Size::P540, Size::P720, Size::P1080, Size::P2160] {
+            assert_eq!(Look::for_size(size).scale, size.scale(), "{size:?}");
+        }
+        assert_eq!(&*Look::for_size(Size::P720).folder, "captions-720");
+    }
+
     /// The fingerprints of clips that use none of the options added since are what they were before them, so that updating the app does not draw the
     /// captions of every clip again. (Numbers made with the code before the light leak.)
     #[test]
@@ -697,8 +715,8 @@ pub(crate) mod tests {
         assert_eq!(drawn_from(&styled, None, Some(25), &USUAL), "e320ca91b943bb7c");
         assert_eq!(drawn_from(&styled, Some("glow"), Some(30), &DRAFT), "ddbacf79a986da09");
         // Pictures for a 4K export are drawn from the same clip but at twice the size: they are never taken for the usual ones.
-        assert_ne!(drawn_from(&styled, None, Some(25), &Look::of_size(Size::P2160)), drawn_from(&styled, None, Some(25), &USUAL));
-        assert_ne!(drawn_from(&styled, None, Some(25), &Look::of_size(Size::P2160)), drawn_from(&styled, None, Some(25), &DRAFT));
+        assert_ne!(drawn_from(&styled, None, Some(25), &Look::for_size(Size::P2160)), drawn_from(&styled, None, Some(25), &USUAL));
+        assert_ne!(drawn_from(&styled, None, Some(25), &Look::for_size(Size::P2160)), drawn_from(&styled, None, Some(25), &DRAFT));
     }
 
     #[test]
