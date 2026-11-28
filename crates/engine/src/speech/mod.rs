@@ -223,7 +223,7 @@ pub fn use_subtitles(
     let mut words = subtitles::words(&cues);
     put_in_order(&mut words);
     share_time(&mut words);
-    let language = if subtitles::is_devanagari(&cues) { hindi::HINDI.to_string() } else { language.unwrap_or_else(|| info.spoken_language()).to_string() };
+    let language = if words.iter().any(|word| hindi::has_devanagari(&word.text)) { hindi::HINDI.to_string() } else { language.unwrap_or_else(|| info.spoken_language()).to_string() };
     tracing::info!(words = words.len(), cues = cues.len(), language, "the person's own subtitles read as the transcript");
     let (_, mut transcript) = save(folder.join(TRANSCRIPT_FILE), language, &id, words)?;
     roman::ensure(folder, &mut transcript)?;

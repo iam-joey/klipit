@@ -10,6 +10,7 @@
 use anyhow::Result;
 
 use super::{letters, longest_word, ms, Word};
+use crate::clock::clock;
 use crate::problem::{Code, Problem};
 
 /// The largest file read: subtitles for a day of talk are well under a megabyte.
@@ -20,6 +21,8 @@ const OVERRUN_SECONDS: f64 = 10.0;
 /// Subtitles that start later than this, or stop earlier than this before the video does, are said not to cover it: a share of it, and at least this many seconds.
 const GAP_SHARE: f64 = 0.15;
 const GAP_SECONDS: f64 = 30.0;
+/// A file with invalid UTF-8 in it is UTF-8 with a few damaged bytes, not Latin-1, when it has this many letters above 127 that are fine for each damaged one.
+const DAMAGED_BYTES_PER_LETTER: usize = 10;
 /// A line is bad when it has "-->" but not two times; more than this share of cues bad is a file that is not subtitles.
 const MOST_BAD: f64 = 0.5;
 
@@ -45,7 +48,9 @@ fn refused(what: impl Into<String>) -> anyhow::Error {
 }
 
 /// The text of the file: UTF-8 (with or without its byte order mark), UTF-16 with its mark, or else Latin-1 (the old Windows way of writing English and
-/// most European languages), which every byte can be read as.
+/// most European languages), which every byte can be read as. A UTF-8 file with a few damaged bytes (a Hindi one that was cut or copied badly) is still
+/// UTF-8: the damaged bytes are lost, and the rest is not turned into Latin-1 nonsense. It is told from a Latin-1 file by its other letters: in Latin-1
+/// almost every byte above 127 is invalid UTF-8, in a damaged UTF-8 file almost none is.
 fn decode(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return String::from_utf8_lossy(rest).into_owned();
@@ -60,9 +65,13 @@ fn decode(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         return utf16(rest, true);
     }
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_string(),
-        Err(_) => bytes.iter().map(|&byte| char::from(byte)).collect(),
+    let text = String::from_utf8_lossy(bytes);
+    let lost = text.matches('\u{FFFD}').count();
+    let kept = text.chars().filter(|c| !c.is_ascii() && *c != '\u{FFFD}').count();
+    if lost == 0 || kept >= lost * DAMAGED_BYTES_PER_LETTER {
+        text.into_owned()
+    } else {
+        bytes.iter().map(|&byte| char::from(byte)).collect()
     }
 }
 
@@ -72,21 +81,11 @@ fn time_of(text: &str) -> Option<f64> {
     if !(2..=3).contains(&parts.len()) {
         return None;
     }
-    let (last, whole) = parts.split_last()?;
-    let (seconds, fraction) = match last.split_once([',', '.']) {
-        Some((seconds, fraction)) => (seconds, fraction),
-        None => (*last, ""),
-    };
-    let digits = |text: &str| !text.is_empty() && text.len() <= 6 && text.chars().all(|c| c.is_ascii_digit());
-    if !digits(seconds) || !(fraction.is_empty() || digits(fraction)) || !whole.iter().all(|part| digits(part)) {
-        return None;
-    }
-    let mut total: f64 = whole.iter().try_fold(0.0, |sum, part| part.parse::<f64>().ok().map(|n| sum * 60.0 + n))?;
-    total = total * 60.0 + seconds.parse::<f64>().ok()?;
-    if !fraction.is_empty() {
-        total += format!("0.{fraction}").parse::<f64>().ok()?;
-    }
-    Some(total)
+    // Hours, minutes and seconds count up by sixty; a comma may stand for the decimal point (SubRip), and nothing but digits is a number (no signs, no "inf").
+    parts.iter().try_fold(0.0, |sum, part| {
+        let number = part.replace(',', ".");
+        number.bytes().all(|b| b.is_ascii_digit() || b == b'.').then(|| number.parse::<f64>().ok()).flatten().map(|n| sum * 60.0 + n)
+    })
 }
 
 /// The two times of a line like `00:00:01,000 --> 00:00:03,500 align:start`: `None` when the line has no arrow, `Some(None)` when it has one but not two times.
@@ -199,7 +198,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Cue>> {
     // A note, style or region block of a WebVTT file runs to the next blank line and is not a cue.
     let mut skipping = false;
     for (at, raw) in lines.iter().enumerate() {
-        let line = raw.trim_start_matches('\u{FEFF}');
+        let line = *raw;
         if skipping {
             if line.trim().is_empty() {
                 skipping = false;
@@ -310,20 +309,6 @@ pub fn words(cues: &[Cue]) -> Vec<Word> {
         }
     }
     words
-}
-
-/// Whether the file's words are in Devanagari (Hindi), whatever the video's language is said to be.
-pub fn is_devanagari(cues: &[Cue]) -> bool {
-    cues.iter().any(|cue| cue.lines.iter().any(|line| super::hindi::has_devanagari(line)))
-}
-
-/// 1:05 or 1:02:05.
-fn clock(seconds: f64) -> String {
-    let total = seconds.round() as u64;
-    match (total / 3600, total / 60 % 60, total % 60) {
-        (0, minutes, seconds) => format!("{minutes}:{seconds:02}"),
-        (hours, minutes, seconds) => format!("{hours}:{minutes:02}:{seconds:02}"),
-    }
 }
 
 /// How the subtitles lie against a video of `duration` seconds. Subtitles that run well past the end of the video are for another cut of it, and words
@@ -448,10 +433,17 @@ mod tests {
     }
 
     #[test]
-    fn hindi_in_devanagari_is_found() {
-        let cues = parse("1\n00:00:01,000 --> 00:00:03,000\nमैं बहुत खुश हूँ\n".as_bytes()).unwrap();
-        assert!(is_devanagari(&cues));
-        assert!(!is_devanagari(&parse(b"1\n00:00:01,000 --> 00:00:03,000\nmain bahut khush hoon\n").unwrap()));
+    fn a_utf8_file_with_a_damaged_byte_is_still_utf8_and_a_latin1_file_is_still_latin1() {
+        // A Hindi file with one bad byte in the middle of a line keeps its Devanagari (the damaged byte is lost), and is not turned into Latin-1.
+        let mut hindi = "1\n00:00:01,000 --> 00:00:03,000\nमैं बहुत खुश हूँ और आज बहुत अच्छा दिन है\n".as_bytes().to_vec();
+        let at = hindi.len() - 20;
+        hindi[at] = 0xFF;
+        let said = words(&parse(&hindi).unwrap());
+        assert!(said.iter().filter(|word| super::super::hindi::has_devanagari(&word.text)).count() >= 8, "{said:?}");
+        assert!(said.iter().all(|word| !word.text.contains('Ã') && !word.text.contains('à')), "no Latin-1 nonsense: {said:?}");
+        // A Latin-1 file with several accents has no valid letters above 127 at all.
+        let latin1: Vec<u8> = "1\n00:00:01,000 --> 00:00:02,000\nSeñor Müller dit « bonjour » à l'été\n".chars().map(|c| c as u8).collect();
+        assert_eq!(lines(&parse(&latin1).unwrap()[0]), "Señor Müller dit « bonjour » à l'été");
     }
 
     #[test]
@@ -497,10 +489,10 @@ mod tests {
 
     #[test]
     fn times_are_read_in_every_form_a_file_writes_them() {
-        for (text, seconds) in [("00:00:01,000", 1.0), ("01:02:03.5", 3723.5), ("1:02", 62.0), ("00:01.250", 1.25), ("0:0:7", 7.0)] {
+        for (text, seconds) in [("00:00:01,000", 1.0), ("01:02:03.5", 3723.5), ("1:02", 62.0), ("00:01.250", 1.25), ("0:0:7", 7.0), (" 00:00:02,5 ", 2.5)] {
             assert_eq!(time_of(text), Some(seconds), "{text}");
         }
-        for text in ["", "12", "a:b", "00:00:01,x", "1:2:3:4", "-1:00"] {
+        for text in ["", "12", "a:b", "00:00:01,x", "1:2:3:4", "-1:00", "1:inf", "1:2.3.4", "1::2", ":30"] {
             assert_eq!(time_of(text), None, "{text}");
         }
     }
