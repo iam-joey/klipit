@@ -1,5 +1,8 @@
 //! Exporting every clip of a video: best first, only what changed, named from the hook title.
 //!
+//! A finished clip has a folder of its own inside the video's folder, named with its number in the list and its title
+//! ("1. Kai waited"), which holds its video, cover, caption and song card (see [`clip_folder`]). Previews are not sorted so.
+//!
 //! A final export is made one of two ways (see [`Songs`]): with the clip's song mixed under the voice, ready to post (the default; a preview
 //! has the bed too), or clean, the voice alone, for the song to be added in Instagram's own music picker. Either way the card that names the
 //! song goes in the folder as a small text file next to the video (see [`song_file`]); a clean video's name ends in " (clean)", so that both
@@ -174,6 +177,81 @@ pub fn file_stem(title: &str, fallback: &str) -> String {
         fallback.to_string()
     } else {
         words
+    }
+}
+
+/// The folder of one finished clip inside the video's folder `out`: its number in the list and its title, so that the folders
+/// lie in the order of the list. The files inside keep the title as their name, so that one dragged elsewhere is still known.
+fn clip_folder(out: &Path, number: usize, stem: &str) -> PathBuf {
+    out.join(format!("{number}. {stem}"))
+}
+
+/// Whether a folder's name is one [`clip_folder`] gives: only such a folder is ever taken away.
+fn is_clip_folder(folder: &Path) -> bool {
+    folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.split_once(". "))
+        .is_some_and(|(number, title)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) && !title.is_empty())
+}
+
+/// The number of each clip in the list, by its name: the best is 1, as the Results screen lists them (by score, then by name).
+fn numbers(mut clips: Vec<(String, f64)>) -> HashMap<String, usize> {
+    clips.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    clips
+        .into_iter()
+        .enumerate()
+        .map(|(position, (id, _))| (id, position + 1))
+        .collect()
+}
+
+/// The score a clip is ranked by.
+fn score(clip: &ClipFile) -> f64 {
+    clip.scorecard.as_ref().map_or(0.0, |card| f64::from(card.total))
+}
+
+/// Takes away the video a clip was exported as before (`was`, with the size the record says it had), now that it is at `now`: under a
+/// new title, a new number, or loose in the video's folder as older versions left it. Only a file that is still the one Clipkit made
+/// (by its size) goes; and the clip's old folder goes with it when that leaves it empty, never when anything else is in it.
+fn retire(was: &Path, bytes: u64, now: &Path) {
+    if was == now {
+        return;
+    }
+    if was.metadata().is_ok_and(|meta| meta.is_file() && meta.len() == bytes) {
+        let _ = std::fs::remove_file(was);
+    }
+    let Some(folder) = was.parent().filter(|folder| Some(*folder) != now.parent() && is_clip_folder(folder)) else {
+        return;
+    };
+    // Finder's own note of how the folder was shown is not something in the folder.
+    let only_finders = std::fs::read_dir(folder).is_ok_and(|mut entries| entries.all(|entry| entry.is_ok_and(|entry| entry.file_name() == ".DS_Store")));
+    if only_finders {
+        let _ = std::fs::remove_file(folder.join(".DS_Store"));
+        // Refused by the Mac when anything is in it.
+        let _ = std::fs::remove_dir(folder);
+    }
+}
+
+/// Why finished clips cannot be saved in `folder`, in plain words; `None` when they can. Nothing is made: a folder that is not there
+/// yet is judged by the nearest folder above it that is.
+pub fn folder_problem(folder: &Path) -> Option<String> {
+    let there = folder.ancestors().find(|part| part.symlink_metadata().is_ok())?;
+    if !there.is_dir() {
+        return Some(if there == folder {
+            "This is a file, not a folder.".to_string()
+        } else {
+            format!("{} is a file, so a folder cannot be made inside it.", there.display())
+        });
+    }
+    let probe = there.join(format!(".{}-can-save-{}", crate::brand::folder().to_lowercase(), std::process::id()));
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            None
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+        Err(_) if there == folder => Some(format!("{} is not allowed to save files in this folder.", crate::brand::name())),
+        Err(_) => Some(format!("{} is not allowed to make a folder inside {}.", crate::brand::name(), there.display())),
     }
 }
 
@@ -430,15 +508,31 @@ pub fn run(
         .out
         .map_or_else(|| default_folder(&manifest.info.title), Path::to_path_buf);
 
+    // A finished clip goes in a folder of its own, numbered as the whole list is, whichever clips are exported now.
+    let numbers = if options.mode == Mode::Final {
+        numbers(
+            clip_files(folder)?
+                .iter()
+                .filter_map(|file| clips::load(file).ok())
+                .map(|clip| (clip.id.clone(), score(&clip)))
+                .collect(),
+        )
+    } else {
+        HashMap::new()
+    };
     // Names are given in the order of the clips' numbers, so that a clip keeps its name from one run to the next.
     let mut taken = HashSet::new();
     let mut jobs: Vec<(ClipFile, Option<Record>, PathBuf)> = Vec::new();
     for clip in clips.drain(..) {
         let kind = (options.mode, options.songs(), size);
         let record = paths::read_json::<Record>(&record_path(folder, &clip.id, kind));
+        let stem = file_stem(&clip.hook.lines.join(" "), &clip.id);
+        let dir = numbers
+            .get(&clip.id)
+            .map_or_else(|| out.clone(), |number| clip_folder(&out, *number, &stem));
         let name = file_name(
-            &out,
-            &file_stem(&clip.hook.lines.join(" "), &clip.id),
+            &dir,
+            &stem,
             kind,
             &taken,
             record.as_ref().map(|record| record.file.as_path()),
@@ -446,7 +540,6 @@ pub fn run(
         taken.insert(name.clone());
         jobs.push((clip, record, name));
     }
-    let score = |clip: &ClipFile| clip.scorecard.as_ref().map_or(0.0, |card| card.total);
     jobs.sort_by(|a, b| score(&b.0).total_cmp(&score(&a.0)));
 
     let count = jobs.len();
@@ -461,11 +554,16 @@ pub fn run(
             file: &target,
         });
         let before = record.as_ref().map(|record| record.file.clone());
+        let before_bytes = record.as_ref().map_or(0, |record| record.report.bytes);
         let exported = export_one(&run, &posting(&songs.heard(&clip), options.mode, options.songs()), record, &target, on_event)?;
         if options.mode == Mode::Final {
             song_file(&exported.file, before.as_deref(), card::for_clip(run.home, &clip))?;
             post_file(&exported.file, before.as_deref(), clip.post.as_deref())?;
             cover_file(&run, &exported.file, before.as_deref(), &clip);
+            // Last, when the old cover, caption and card are gone, so that the old folder can be seen to be empty.
+            if let Some(old) = &before {
+                retire(old, before_bytes, &exported.file);
+            }
         }
         // The file's name comes from the clip's words, so it is not logged: the clip's id and the numbers are.
         tracing::info!(
@@ -642,8 +740,8 @@ fn export_one(
                 Duration::ZERO,
             ));
         }
-        if !target.exists() {
-            std::fs::rename(&record.file, target)?;
+        // A file that cannot be moved there (another disk) is made again there.
+        if !target.exists() && target.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::rename(&record.file, target).is_ok() {
             let renamed = Record {
                 file: target.to_path_buf(),
                 ..record
@@ -922,9 +1020,49 @@ mod tests {
     /// that: a frame in the wrong layout shows the dark half, so every frame of the clip must be bright.
     #[test]
     fn no_frame_is_blank_where_the_layout_switches_with_the_camera_cut() {
+        let Some((home, folder, manifest)) = switching_video("export-switch") else {
+            return;
+        };
+        let out = folder.join("out");
+        for (mode, songs) in [(Mode::Preview, Songs::With), (Mode::Final, Songs::With), (Mode::Final, Songs::Clean)] {
+            let done = run(
+                &home,
+                &folder,
+                &manifest,
+                &Options {
+                    mode,
+                    songs,
+                    size: Some(Size::P720),
+                    out: Some(&out),
+                    clip: None,
+                    only: &[],
+                    force: true,
+                },
+                &Cancel::default(),
+                &mut |_| {},
+            )
+            .unwrap();
+            assert!(done[0].report.passed(), "{:?}", done[0].report.problems);
+            // Only a finished clip is sorted into a folder of its own.
+            assert_eq!(done[0].file.parent() == Some(out.as_path()), mode == Mode::Preview);
+            let lit = brightness(&done[0].file);
+            assert_eq!(lit.len(), 150);
+            // Frame 75 is the first of the second layout. Every frame shows a lit half, the ones at the switch above all.
+            let dim: Vec<(usize, f64)> = lit
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(_, light)| light < 200.0)
+                .collect();
+            assert!(dim.is_empty(), "{mode:?}: dark frames {dim:?}");
+        }
+    }
+
+    /// A video folder with one clip that can really be exported (see the test above for its picture); `None` where there is no ffmpeg.
+    fn switching_video(name: &str) -> Option<(PathBuf, PathBuf, Manifest)> {
         use crate::clips::{Part, Rect, Span};
         use crate::intake::{Kind, Section, VideoInfo};
-        let (home, folder) = (scratch("export-switch-home"), scratch("export-switch"));
+        let (home, folder) = (scratch(&format!("{name}-home")), scratch(name));
         let (clips_folder, captions, sections) = (
             folder.join(clips::CLIPS_FOLDER),
             folder
@@ -965,7 +1103,7 @@ mod tests {
             &path(&captions, "blank.png"),
         ]);
         if !made_all {
-            return;
+            return None;
         }
         std::fs::write(
             captions.join("list.json"),
@@ -1051,36 +1189,187 @@ mod tests {
             serde_json::to_string(&manifest).unwrap(),
         )
         .unwrap();
+        Some((home, folder, manifest))
+    }
+
+    /// The files under `folder`, as paths from it, sorted.
+    fn tree(folder: &Path) -> Vec<String> {
+        fn walk(folder: &Path, from: &Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, from, found);
+                } else {
+                    found.push(path.strip_prefix(from).unwrap().display().to_string());
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(folder, folder, &mut found);
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn a_clip_folder_is_named_with_the_number_in_the_list_and_the_title() {
+        let out = Path::new("/m/The video");
+        assert_eq!(clip_folder(out, 1, "Everyone is born with a great instrument"), out.join("1. Everyone is born with a great instrument"));
+        assert_eq!(clip_folder(out, 12, "Kai waited"), out.join("12. Kai waited"));
+        // The best clip is 1; clips with one score go by their names; every clip of the video counts, not only the ones exported now.
+        let numbered = numbers(vec![("2-b".into(), 7.0), ("9-top".into(), 9.5), ("1-a".into(), 7.0), ("4-low".into(), 3.0)]);
+        assert_eq!((numbered["9-top"], numbered["1-a"], numbered["2-b"], numbered["4-low"]), (1, 2, 3, 4));
+        for (name, is) in [("1. Kai waited", true), ("12. A. B.", true), ("Kai waited", false), ("1.Kai", false), (". Kai", false), ("x1. Kai", false), ("1. ", false)] {
+            assert_eq!(is_clip_folder(&Path::new("/m").join(name)), is, "{name}");
+        }
+        // The longest name still fits in a Mac's 255 bytes.
+        let folder = clip_folder(out, 999, &file_stem(&"日".repeat(90), "x"));
+        assert!(folder.file_name().unwrap().len() <= 255);
+    }
+
+    #[test]
+    fn the_old_video_goes_with_its_folder_but_never_a_file_clipkit_did_not_write_or_a_folder_with_anything_in_it() {
+        let out = scratch("export-retire");
+        let folder = |name: &str| {
+            let folder = out.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            folder
+        };
+        let now = folder("1. New title").join("New title.mp4");
+        std::fs::write(&now, "new").unwrap();
+        // The old video, as it was made, goes, and its folder with it once it is empty (Finder's own note does not count).
+        let old = folder("2. Old title");
+        std::fs::write(old.join("Old title.mp4"), "12345").unwrap();
+        std::fs::write(old.join(".DS_Store"), "finder").unwrap();
+        retire(&old.join("Old title.mp4"), 5, &now);
+        assert!(!old.exists());
+        // A folder that holds anything else stays, with it.
+        let kept = folder("3. Old title");
+        std::fs::write(kept.join("Old title.mp4"), "12345").unwrap();
+        std::fs::write(kept.join("my notes.txt"), "mine").unwrap();
+        std::fs::create_dir_all(kept.join("my folder")).unwrap();
+        retire(&kept.join("Old title.mp4"), 5, &now);
+        assert_eq!(tree(&kept), ["my notes.txt"]);
+        assert!(kept.join("my folder").is_dir());
+        // A file there that is not the one Clipkit made (another size: the person put their own in its place) stays.
+        let own = folder("4. Old title");
+        std::fs::write(own.join("Old title.mp4"), "the person's own edit").unwrap();
+        retire(&own.join("Old title.mp4"), 5, &now);
+        assert_eq!(tree(&own), ["Old title.mp4"]);
+        // A video loose in the video's folder (an older version's) goes; the video's folder and what else is loose in it stay.
+        std::fs::write(out.join("Loose.mp4"), "12345").unwrap();
+        std::fs::write(out.join("Another clip.mp4"), "12345").unwrap();
+        retire(&out.join("Loose.mp4"), 5, &now);
+        assert!(!out.join("Loose.mp4").exists() && out.join("Another clip.mp4").is_file());
+        // A folder that is not a clip's is never taken away, empty or not.
+        let plain = folder("Desktop things");
+        std::fs::write(plain.join("Old.mp4"), "12345").unwrap();
+        retire(&plain.join("Old.mp4"), 5, &now);
+        assert!(plain.is_dir() && tree(&plain).is_empty());
+        // The clip's own file, exported again where it was, is not touched.
+        retire(&now, 3, &now);
+        assert!(now.is_file());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_saved_in_is_told_in_plain_words_before_anything_is_made() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("export-folder-problem");
+        assert_eq!(folder_problem(&root), None);
+        // A folder that is not there yet is fine when it can be made, and it is not made by asking.
+        assert_eq!(folder_problem(&root.join("new/deeper")), None);
+        assert!(!root.join("new").exists() && tree(&root).is_empty(), "nothing is left behind");
+        std::fs::write(root.join("a file"), "x").unwrap();
+        assert!(folder_problem(&root.join("a file")).unwrap().contains("a file, not a folder"));
+        assert!(folder_problem(&root.join("a file/inside")).unwrap().contains("is a file"));
+        let locked = root.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(folder_problem(&locked).unwrap().contains("not allowed to save files in this folder"));
+        assert!(folder_problem(&locked.join("new")).unwrap().contains("not allowed to make a folder inside"));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_finished_clip_has_its_own_folder_and_moves_with_a_new_title_and_out_of_the_loose_files_of_an_older_version() {
+        let Some((home, folder, manifest)) = switching_video("export-folders") else {
+            return;
+        };
+        let file = folder.join(clips::CLIPS_FOLDER).join("3-that-was-wild-honestly.json");
+        let titled = |title: &str| {
+            let mut clip = clips::load(&file).unwrap();
+            clip.hook.lines = vec![title.to_string()];
+            clip.post = Some("The caption".into());
+            clips::save(&file, &clip).unwrap();
+        };
         let out = folder.join("out");
-        for (mode, songs) in [(Mode::Preview, Songs::With), (Mode::Final, Songs::With), (Mode::Final, Songs::Clean)] {
-            let done = run(
+        let export = |force| {
+            run(
                 &home,
                 &folder,
                 &manifest,
-                &Options {
-                    mode,
-                    songs,
-                    size: Some(Size::P720),
-                    out: Some(&out),
-                    clip: None,
-                    only: &[],
-                    force: true,
-                },
+                &Options { mode: Mode::Final, songs: Songs::With, size: Some(Size::P720), out: Some(&out), clip: None, only: &[], force },
                 &Cancel::default(),
                 &mut |_| {},
             )
-            .unwrap();
-            assert!(done[0].report.passed(), "{:?}", done[0].report.problems);
-            let lit = brightness(&done[0].file);
-            assert_eq!(lit.len(), 150);
-            // Frame 75 is the first of the second layout. Every frame shows a lit half, the ones at the switch above all.
-            let dim: Vec<(usize, f64)> = lit
-                .iter()
-                .copied()
-                .enumerate()
-                .filter(|&(_, light)| light < 200.0)
-                .collect();
-            assert!(dim.is_empty(), "{mode:?}: dark frames {dim:?}");
+            .unwrap()
+            .remove(0)
+        };
+        // Without the cover, which this made-up video may or may not get.
+        let files = || tree(&out).into_iter().filter(|name| !name.ends_with("- cover.jpg")).collect::<Vec<_>>();
+
+        titled("Kai waited");
+        let first = export(false);
+        assert_eq!(first.file, out.join("1. Kai waited/Kai waited (720p).mp4"));
+        assert_eq!(files(), ["1. Kai waited/Kai waited (720p) - caption.txt", "1. Kai waited/Kai waited (720p).mp4"]);
+        // What is recorded, and so what the Results screen and everything else opens, is the file in the folder.
+        assert_eq!(exported_file(&folder, &first.id, (Mode::Final, Songs::With), Size::P720), Some(first.file.clone()));
+        // Exported again as it is: the same folder, nothing made again.
+        assert_eq!(export(false).status, Status::Unchanged);
+
+        // A new title, the video as it was: the files move to the new folder, and the old folder, with something of the person's in it, stays.
+        std::fs::write(out.join("1. Kai waited/my notes.txt"), "mine").unwrap();
+        titled("Kai left");
+        let renamed = export(false);
+        assert_eq!(renamed.file, out.join("1. Kai left/Kai left (720p).mp4"));
+        assert_eq!(files(), ["1. Kai left/Kai left (720p) - caption.txt", "1. Kai left/Kai left (720p).mp4", "1. Kai waited/my notes.txt"]);
+        std::fs::remove_file(out.join("1. Kai waited/my notes.txt")).unwrap();
+        std::fs::remove_dir(out.join("1. Kai waited")).unwrap();
+
+        // A new title and the video made again: the old video and its folder are gone, not left beside the new one.
+        titled("Kai came back");
+        let again = export(true);
+        assert_eq!(again.status, Status::Rendered);
+        assert_eq!(files(), ["1. Kai came back/Kai came back (720p) - caption.txt", "1. Kai came back/Kai came back (720p).mp4"]);
+        assert!(!out.join("1. Kai left").exists());
+
+        // As an older version left it: loose in the video's folder, next to a file of the person's and another clip's loose video.
+        let record_file = record_path(&folder, &again.id, (Mode::Final, Songs::With, Size::P720));
+        let loose = out.join("Kai came back (720p).mp4");
+        std::fs::rename(&again.file, &loose).unwrap();
+        std::fs::rename(post::file_path(&again.file), post::file_path(&loose)).unwrap();
+        std::fs::write(song_path(&loose), "the song").unwrap();
+        std::fs::write(cover::file_path(&loose), "the cover").unwrap();
+        let _ = std::fs::remove_file(cover::file_path(&again.file));
+        std::fs::remove_dir(out.join("1. Kai came back")).unwrap();
+        let mut record: Record = paths::read_json(&record_file).unwrap();
+        record.file = loose.clone();
+        paths::write_atomic(&record_file, &serde_json::to_string(&record).unwrap()).unwrap();
+        std::fs::write(out.join("Another clip.mp4"), "not exported again").unwrap();
+        std::fs::write(out.join("my notes.txt"), "mine").unwrap();
+        for force in [false, true] {
+            if force {
+                // Loose once more, for the export that makes the video again.
+                std::fs::rename(out.join("1. Kai came back/Kai came back (720p).mp4"), &loose).unwrap();
+                record.file = loose.clone();
+                paths::write_atomic(&record_file, &serde_json::to_string(&record).unwrap()).unwrap();
+            }
+            let moved = export(force);
+            assert_eq!(moved.status, if force { Status::Rendered } else { Status::Renamed });
+            assert_eq!(
+                tree(&out).into_iter().filter(|name| !name.starts_with("1. Kai came back/Kai came back (720p) - cover")).collect::<Vec<_>>(),
+                ["1. Kai came back/Kai came back (720p) - caption.txt", "1. Kai came back/Kai came back (720p).mp4", "Another clip.mp4", "my notes.txt"],
+                "force {force}: the loose video, cover, caption and song card are gone; what was not exported again stays"
+            );
         }
     }
 
