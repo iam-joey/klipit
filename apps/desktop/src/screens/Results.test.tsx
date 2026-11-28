@@ -207,6 +207,7 @@ describe("Results with clips", () => {
     const title = (await bridge.openVideo("youtube-startup")).video.title;
     await waitFor(() => expect(within(dialog).getByTitle(`/Users/you/Movies/Clipkit/${title}`)).toBeTruthy());
     expect(dialog.textContent).toContain("Each clip gets its own folder");
+    expect(dialog.textContent).toContain("clips you exported before stay in the old one");
     await user.click(within(dialog).getByRole("button", { name: "Change…" }));
     await waitFor(() => expect(within(dialog).getByTitle(`/Users/you/Desktop/Clips/${title}`)).toBeTruthy());
     expect((await bridge.getSettings()).export_folder).toBe("/Users/you/Desktop/Clips");
@@ -240,6 +241,33 @@ describe("Results with clips", () => {
     await user.click(within(dialog).getByRole("button", { name: "Change…" }));
     await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
     expect(within(dialog).getByRole("button", { name: "Export" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("does not export before the folder has been checked, and says so when the check itself fails", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const exporting = vi.spyOn(bridge, "exportClips");
+    let answer: (place: { root: string; folder: string; problem: null }) => void = () => {};
+    const checking = vi.spyOn(bridge, "exportPlace").mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await screen.findAllByRole("article");
+    await user.click(exportButton());
+    const dialog = screen.getByRole("dialog");
+    const go = () => within(dialog).getByRole("button", { name: "Export" });
+    await waitFor(() => expect(checking).toHaveBeenCalled());
+    expect(go().hasAttribute("disabled")).toBe(true);
+    await user.click(go());
+    expect(exporting).not.toHaveBeenCalled();
+    answer({ root: "/Users/you/Movies/Clipkit", folder: "/Users/you/Movies/Clipkit/Video", problem: null });
+    await waitFor(() => expect(go().hasAttribute("disabled")).toBe(false));
+    // A check that fails is told, and nothing can be exported until one answers.
+    checking.mockRejectedValueOnce({ code: "unexpected", message: "Something went wrong inside the app.", fix: null, subject: null, detail: null });
+    await user.click(within(dialog).getByRole("button", { name: "Change…" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("The folder could not be checked. Something went wrong inside the app.");
+    expect(go().hasAttribute("disabled")).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Change…" }));
+    await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
+    expect(go().hasAttribute("disabled")).toBe(false);
   });
 
   it("says plainly that there is no song when no music folder is set, and can choose one from the dialog", async () => {

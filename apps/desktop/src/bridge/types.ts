@@ -1025,7 +1025,7 @@ export interface Bridge {
   setCamera(key: string, box: Rect | null): Promise<JobView>;
   /** Makes the finished files of the ticked clips at one size (`SizeOption.id`) in the export folder. */
   exportClips(key: string, ids: string[], size: string): Promise<JobView>;
-  /** Where an export of this video's clips would go now, and whether files can be saved there. Nothing is made. */
+  /** Where an export of this video's clips would go now, and whether files can be saved there. No folder is made; where the Mac's permissions allow it, an empty file is made there and removed at once to be sure. */
   exportPlace(key: string): Promise<ExportPlace>;
   /** The transcript written so far, for a screen opened part-way. */
   transcriptText(key: string): Promise<string>;

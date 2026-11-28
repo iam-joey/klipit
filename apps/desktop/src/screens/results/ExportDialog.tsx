@@ -21,8 +21,20 @@ export function ExportDialog({ videoKey, sizes, count, folder, songs: first, has
   const bridge = useBridge();
   const [place, setPlace] = useState<ExportPlace | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  // Nothing is exported until the folder has been tried: the answer, or in plain words that it could not be tried.
+  const check = () => bridge.exportPlace(videoKey).then(
+    (found) => {
+      setPlace(found);
+      setFailed(null);
+    },
+    (thrown) => {
+      setPlace(null);
+      setFailed(`The folder could not be checked. ${toProblem(thrown).message}`);
+    },
+  );
   useEffect(() => {
-    void bridge.exportPlace(videoKey).then(setPlace, () => {});
+    void check();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, videoKey]);
   const saveTo = place?.folder ?? folder;
   const trouble = failed ?? place?.problem ?? null;
@@ -33,11 +45,12 @@ export function ExportDialog({ videoKey, sizes, count, folder, songs: first, has
       const chosen = await bridge.chooseFolder(place?.root ?? null);
       if (!chosen) return;
       await bridge.saveSettings({ ...(await bridge.getSettings()), export_folder: chosen });
-      setPlace(await bridge.exportPlace(videoKey));
       onFolderChanged();
     } catch (thrown) {
-      setFailed(toProblem(thrown).message);
+      setFailed(`The folder could not be changed. ${toProblem(thrown).message}`);
+      return;
     }
+    await check();
   }
 
   const [songs, setSongs] = useState<ExportSongs>(first);
@@ -81,10 +94,10 @@ export function ExportDialog({ videoKey, sizes, count, folder, songs: first, has
           <div>{trouble} Press Change… to choose another folder.</div>
         </div>
       ) : null}
-      <p className="muted small">Each clip gets its own folder with its video, cover picture, caption, and a small text file with the song, where to start it and how loud.</p>
+      <p className="muted small">Each clip gets its own folder with its video, cover picture, caption, and a small text file with the song, where to start it and how loud. If you change the folder, clips you exported before stay in the old one.</p>
       <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={trouble !== null} onClick={() => onExport(size, songs)}>
+        <Button variant="primary" disabled={place === null || trouble !== null} onClick={() => onExport(size, songs)}>
           Export
         </Button>
       </div>
