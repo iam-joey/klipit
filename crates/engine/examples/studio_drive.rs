@@ -3,6 +3,8 @@
 //!
 //!     CLIPKIT_HOME=<scratch home> cargo run --example studio_drive -- <video key> <cases.json> <out folder>
 //!
+//! `STUDIO_KIND=gaming` makes it a gaming video (a podcast one otherwise): a case with no `style` then starts from the gaming defaults.
+//!
 //! With `STUDIO_LOOKS=<folder>` set, what the studio screen is given for each clip afterwards (`studio::look_for_video`) is written there as `<case>.json`.
 //!
 //! `cases.json` is a list of `{"name", "clip", "style": <ready-made style id, optional>, "choice": <fields of a StyleChoice over it, optional>}`. A case with
@@ -55,7 +57,8 @@ fn main() -> anyhow::Result<()> {
         info["channel"].as_str(),
         (info["duration"].as_f64().unwrap_or(0.0), info["width"].as_u64().unwrap_or(0) as u32, info["height"].as_u64().unwrap_or(0) as u32),
     )?;
-    library.set_content_type(&key, "podcast")?;
+    let kind = std::env::var("STUDIO_KIND").unwrap_or_else(|_| "podcast".into());
+    library.set_content_type(&key, &kind)?;
 
     let runner = Runner::start(|_| {})?;
     let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&cases)?)?;
@@ -71,7 +74,7 @@ fn main() -> anyhow::Result<()> {
         });
         let mut choice = match case["style"].as_str() {
             Some(style) => serde_json::to_value(StyleChoice::of_style(style)?)?,
-            None => serde_json::to_value(StyleChoice::default())?,
+            None => serde_json::to_value(StyleChoice::defaults(&kind))?,
         };
         if let (Some(over), Some(base)) = (case["choice"].as_object(), choice.as_object_mut()) {
             base.extend(over.clone());
@@ -90,7 +93,7 @@ fn main() -> anyhow::Result<()> {
             }
             let look = if case["my_style"].as_bool().unwrap_or(false) { clipkit_engine::studio::my_style(&home) } else { Some(choice.clone()) };
             // The find job plans every clip with the layout the choice names (`Look::of`).
-            let layout = look.as_ref().and_then(|choice| choice.layout("podcast"));
+            let layout = look.as_ref().and_then(|choice| choice.layout(&kind));
             let options = clipkit_engine::make::Options {
                 layout: layout.as_deref(),
                 studio: look.as_ref(),
@@ -141,7 +144,7 @@ fn main() -> anyhow::Result<()> {
         }
         // What the studio screen would be given for the clip now: for looking at its preview beside the finished clip.
         if let (Some(dir), Some(id)) = (std::env::var_os("STUDIO_LOOKS"), clip.as_deref()) {
-            let look = clipkit_engine::studio::look_for_video(&key, id, "podcast")?;
+            let look = clipkit_engine::studio::look_for_video(&key, id, &kind)?;
             std::fs::create_dir_all(&dir)?;
             std::fs::write(PathBuf::from(dir).join(format!("{name}.json")), serde_json::to_string(&look)?)?;
         }

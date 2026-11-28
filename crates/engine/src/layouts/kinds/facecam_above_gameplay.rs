@@ -94,23 +94,29 @@ impl Layout for FacecamAboveGameplay {
             f64::from(zones.gap),
         );
         Some(Zones {
-            title: seam_title(&fit.placement["face"], zones),
+            title: seam_title(&fit.placement["face"], zones, &fit.clear),
             // On the empty canvas under the game, so the game's own subtitles are never covered.
             captions: Area::new(side, game.bottom() + gap, wide, f64::from(rules.captions_height)),
         })
     }
 }
 
-/// Where the title sits: centred on the seam between the camera above it and the picture below, as wide as the frame allows.
-pub fn seam_title(above: &Area, zones: &super::super::settings::Zones) -> Area {
+/// Where the title sits: centred on the seam between the camera above it and the picture below, as wide as the frame allows. A face that comes down into
+/// the box (`faces`, as they land on the frame) is cleared: the box goes down over the picture below, no further than its top edge reaches the seam.
+pub fn seam_title(above: &Area, zones: &super::super::settings::Zones, faces: &[Area]) -> Area {
     let height = f64::from(zones.title_height) + 40.0;
+    let centred = (above.bottom() - height / 2.0).max(0.0);
+    let clear_of_faces = faces.iter().map(|face| face.bottom() + FACE_GAP).fold(centred, f64::max);
     Area::new(
         f64::from(zones.side),
-        (above.bottom() - height / 2.0).max(0.0),
+        clear_of_faces.min(above.bottom()),
         CANVAS_WIDTH - 2.0 * f64::from(zones.side),
         height,
     )
 }
+
+/// The title keeps this far under a face.
+const FACE_GAP: f64 = 8.0;
 
 /// The game's crop for a panel of `shape` (width over height): from where the game's action is for a streamer who is cut out over it, else the
 /// largest piece of the picture that leaves the camera out.

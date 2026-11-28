@@ -236,10 +236,13 @@ fn the_hindi_styles_can_be_made_and_every_caption_look_is_a_style_file() {
     }
     let styles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/captions/styles");
     for option in catalog.groups().filter(|group| group.id == "capLook").flat_map(|group| group.options.iter()) {
-        let Some(name) = option.maps_to.as_ref().and_then(|mapping| mapping.caption_style.as_deref()) else { continue };
-        let file = std::fs::read_to_string(styles.join(format!("{name}.json")));
-        let found = file.ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_some_and(|style| style["name"] == name || style["aliases"].as_array().is_some_and(|aliases| aliases.iter().any(|alias| alias == name)));
-        assert!(found, "{} names the caption style {name}, which is not in the captions package", option.id);
+        // The look is a style of the captions package on a gaming video as well as on a podcast one.
+        let mapping = option.maps_to.as_ref();
+        for name in [mapping.and_then(|mapping| mapping.caption_style.as_deref()), mapping.and_then(|mapping| mapping.podcast.as_ref()).and_then(|own| own.caption_style.as_deref())].into_iter().flatten() {
+            let file = std::fs::read_to_string(styles.join(format!("{name}.json")));
+            let found = file.ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_some_and(|style| style["name"] == name || style["aliases"].as_array().is_some_and(|aliases| aliases.iter().any(|alias| alias == name)));
+            assert!(found, "{} names the caption style {name}, which is not in the captions package", option.id);
+        }
     }
 }
 

@@ -1,0 +1,65 @@
+{
+  "name": "gaming_box",
+  "aliases": [],
+  "caption": {
+    "font": "Nunito Sans ExtraBold",
+    "size": 76,
+    "case": "none",
+    "colour": "#ffffff",
+    "speakerColours": null,
+    "keyword": {
+      "colour": "#ffe23d",
+      "font": null,
+      "size": null,
+      "ownLine": false
+    },
+    "outline": null,
+    "shadow": {
+      "dx": 0,
+      "dy": 4,
+      "blur": 16,
+      "colour": "rgba(0,0,0,0.9)"
+    },
+    "box": null,
+    "glow": null,
+    "lineGap": 4,
+    "words": 3,
+    "chars": 22,
+    "pause": 0.5,
+    "wrap": true,
+    "anchor": 0.5,
+    "pop": null,
+    "reveal": null,
+    "highlight": {
+      "colour": "#ffe23d",
+      "ink": "#0e0e12",
+      "box": {
+        "padX": 16,
+        "padY": 2,
+        "radius": 14
+      }
+    }
+  },
+  "title": {
+    "font": "Nunito Sans ExtraBold",
+    "size": 58,
+    "case": "none",
+    "colour": "#0b0b0f",
+    "highlight": null,
+    "outline": null,
+    "shadow": null,
+    "box": {
+      "colour": "#ffffff",
+      "padX": 34,
+      "padY": 20,
+      "radius": 38,
+      "unified": true
+    },
+    "glow": null,
+    "lineGap": 4,
+    "start": 0,
+    "until": 4,
+    "anchor": 0.5,
+    "pop": null
+  }
+}

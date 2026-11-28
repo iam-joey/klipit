@@ -1,14 +1,15 @@
 //! Gameplay above facecam: the game on top, the streamer below it (10% of the gaming reels in the study, and they did well).
 //!
-//! The game takes the top of the frame, the camera sits under it at the frame's width, at most 29% of the frame's height (a band of the
-//! camera that keeps the face when it is taller), and ends where the app's own buttons begin. The title is a white box on the seam between
-//! the two. The game is cut from the part of the picture that leaves the camera out, so that the streamer is never shown twice.
+//! The game takes the top of the frame under the title, the camera sits under it at the frame's width, at most 29% of the frame's height (a band
+//! of the camera that keeps the face when it is taller), and ends where the app's own buttons begin. The title is a white box on the black above
+//! the game (as the winning reels of this kind have it: a box on the seam would lie over the top of the streamer's head). The game is cut from the
+//! part of the picture that leaves the camera out, so that the streamer is never shown twice.
 
 use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
 use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
-use super::facecam_above_gameplay::{game_crop_for, seam_title, trimmed};
+use super::facecam_above_gameplay::{game_crop_for, trimmed};
 use crate::clips::Shape;
 
 pub struct GameplayAboveFacecam;
@@ -19,6 +20,8 @@ const FACE_TALLEST: f64 = 560.0;
 const BOTTOM: f64 = 1710.0;
 /// The game is given at least this much of the frame's height.
 const LEAST_GAME_HEIGHT: f64 = 600.0;
+/// The game starts under the title.
+const GAME_TOP: f64 = 330.0;
 
 impl Layout for GameplayAboveFacecam {
     fn name(&self) -> &'static str {
@@ -44,7 +47,7 @@ impl Layout for GameplayAboveFacecam {
             .round();
         let face_crop = trimmed(&camera, face_height * border.width / wide);
         let face_panel = Area::new(left, BOTTOM - face_height, wide, face_height);
-        let game_panel = Area::new(left, left, wide, face_panel.y - left);
+        let game_panel = Area::new(left, GAME_TOP, wide, face_panel.y - GAME_TOP);
         if game_panel.height < LEAST_GAME_HEIGHT {
             return Err(Reason::NoRoom);
         }
@@ -73,11 +76,12 @@ impl Layout for GameplayAboveFacecam {
 
     fn zones(&self, fits: &[&Fit], settings: &Layouts) -> Option<Zones> {
         let fit = fits.first()?;
-        let face = fit.placement["face"];
+        let (face, game) = (fit.placement["face"], fit.placement["game"]);
         let zones = &settings.zones;
+        let side = f64::from(zones.side);
         Some(Zones {
-            // On the seam, the camera's top edge, where the game ends.
-            title: seam_title(&fit.placement["game"], zones),
+            // On the black above the game.
+            title: Area::new(side, f64::from(zones.top), CANVAS_WIDTH - 2.0 * side, game.y - f64::from(zones.top) - f64::from(zones.gap)),
             captions: Area::new(
                 f64::from(zones.side),
                 face.bottom() + f64::from(zones.gap),
@@ -140,7 +144,7 @@ mod tests {
             fit.placement["face"],
             Area::new(0.0, 1710.0 - 560.0, 1080.0, 560.0)
         );
-        assert_eq!(fit.placement["game"], Area::new(0.0, 0.0, 1080.0, 1150.0));
+        assert_eq!(fit.placement["game"], Area::new(0.0, 330.0, 1080.0, 820.0));
         // The camera is in the corner: the game is cut from beside it.
         let game = fit.crops["game"];
         assert!(game.x >= 480.0 || game.bottom() <= 700.0, "{game:?}");
@@ -152,7 +156,7 @@ mod tests {
     }
 
     #[test]
-    fn the_title_sits_on_the_seam_between_the_game_and_the_camera() {
+    fn the_title_is_on_the_black_above_the_game_and_never_over_the_streamer() {
         let settings = settings();
         let fit = GameplayAboveFacecam
             .fit(&view(
@@ -161,8 +165,8 @@ mod tests {
             ))
             .unwrap();
         let zones = GameplayAboveFacecam.zones(&[&fit], &settings).unwrap();
-        let seam = fit.placement["game"].bottom();
-        assert!((zones.title.y + zones.title.height / 2.0 - seam).abs() < 1.0);
+        assert!(zones.title.bottom() <= fit.placement["game"].y);
+        assert!(!zones.title.overlaps(&fit.placement["face"]));
     }
 
     #[test]
