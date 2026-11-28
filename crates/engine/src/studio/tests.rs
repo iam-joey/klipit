@@ -227,7 +227,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
     );
 }
 
-/// The ready-made styles taken from the study of Hindi reels: each is tagged for the Hindi filter, can be made, and keeps the podcast defaults for
+/// The ready-made styles taken from the study of Hindi reels: each is tagged by how its picture sits, can be made, and keeps the podcast defaults for
 /// whatever it does not say. Every caption look the list names is a style file of the captions package, so a misspelt name fails here and not on a clip.
 #[test]
 fn the_hindi_styles_can_be_made_and_every_caption_look_is_a_style_file() {
@@ -235,7 +235,7 @@ fn the_hindi_styles_can_be_made_and_every_caption_look_is_a_style_file() {
     let hindi: Vec<&Style> = catalog.styles.iter().filter(|style| style.id.starts_with("hi_")).collect();
     assert_eq!(hindi.len(), 6);
     for style in hindi {
-        assert!(style.tags.iter().any(|tag| tag == "hindi"), "{} is for the Hindi filter", style.id);
+        assert!(style.tags.iter().any(|tag| tag == "full" || tag == "window"), "{} is filtered by how its picture sits", style.id);
         let choice = StyleChoice::of_style(&style.id).unwrap();
         choice.check("podcast").unwrap_or_else(|error| panic!("{}: {error:#}", style.id));
         choice.build("podcast").unwrap();

@@ -2026,7 +2026,9 @@
       "kind": "podcast",
       "label": "None",
       "description": "A plain clip: full screen on whoever is speaking, with no captions, title, card or music.",
-      "tags": [],
+      "tags": [
+        "full"
+      ],
       "set": {
         "frame": "solo",
         "frame2": "speaker",
@@ -2044,7 +2046,7 @@
       "label": "Podcast Punch",
       "description": "Picture in the middle, Bold Caps below, headline on top.",
       "tags": [
-        "hindi"
+        "whole"
       ],
       "set": {}
     },
@@ -2053,7 +2055,9 @@
       "kind": "podcast",
       "label": "Dark, one word",
       "description": "Full frame, dark look, one big word at a time.",
-      "tags": [],
+      "tags": [
+        "full"
+      ],
       "set": {
         "frame": "solo",
         "frame2": "speaker",
@@ -2071,7 +2075,7 @@
       "label": "Captions over video",
       "description": "Full frame, clean captions on the picture, word lighting up.",
       "tags": [
-        "hindi"
+        "full"
       ],
       "set": {
         "frame": "solo",
@@ -2090,7 +2094,7 @@
       "label": "Wide on blur",
       "description": "The whole wide shot on a blurred copy, with padding.",
       "tags": [
-        "hindi"
+        "whole"
       ],
       "set": {
         "frame": "centered",
@@ -2266,7 +2270,7 @@
       "label": "Glow word, in a window",
       "description": "The speaker in a tall window on black, small slanted glowing capitals low on the picture with the last words bigger.",
       "tags": [
-        "hindi"
+        "window"
       ],
       "set": {
         "frame": "tall",
@@ -2286,7 +2290,7 @@
       "label": "Glow word, full frame",
       "description": "Full frame, one glowing word in capitals at a time under the face.",
       "tags": [
-        "hindi"
+        "full"
       ],
       "set": {
         "frame": "solo",
@@ -2306,7 +2310,7 @@
       "label": "Capitals, one yellow word",
       "description": "Full frame, one small white capital word at a time under the face, the clip's key words in yellow.",
       "tags": [
-        "hindi"
+        "full"
       ],
       "set": {
         "frame": "solo",
@@ -2326,7 +2330,7 @@
       "label": "Title band, soft captions",
       "description": "A small white title above a square window, small plain captions at the bottom of the picture.",
       "tags": [
-        "hindi"
+        "window"
       ],
       "set": {
         "frame": "square",
@@ -2346,7 +2350,7 @@
       "label": "Soft captions, rounded window",
       "description": "The speaker in a tall window with rounded corners on black, one small yellow word at a time at the bottom of the picture, no title.",
       "tags": [
-        "hindi"
+        "window"
       ],
       "set": {
         "frame": "tall",
@@ -2367,7 +2371,7 @@
       "label": "Title only, no captions",
       "description": "The speaker in a tall window on black with a small white title and an emoji above it, no captions.",
       "tags": [
-        "hindi"
+        "window"
       ],
       "set": {
         "frame": "tall",
@@ -2385,7 +2389,7 @@
       "label": "Story lines",
       "description": "Small lines of text near the top of a full-frame picture, like the quotes and story text in the reels.",
       "tags": [
-        "hindi"
+        "full"
       ],
       "set": {
         "frame": "solo",
@@ -2405,7 +2409,7 @@
       "label": "Film glow",
       "description": "Glowing white capitals with one warm yellow word, over a film-graded full-frame picture.",
       "tags": [
-        "hindi"
+        "full"
       ],
       "set": {
         "frame": "solo",
@@ -2426,7 +2430,7 @@
       "label": "Slow push, light leak",
       "description": "The usual podcast clip with a slow push-in, a light leak over the cuts and a film look.",
       "tags": [
-        "moves"
+        "whole"
       ],
       "set": {
         "look": "film",
@@ -2440,7 +2444,7 @@
       "label": "Red word title",
       "description": "Small white capitals with one red word and an emoji above a square window, small glowing capitals low on the picture.",
       "tags": [
-        "hindi"
+        "window"
       ],
       "set": {
         "frame": "square",
@@ -2459,7 +2463,9 @@
       "kind": "podcast",
       "label": "Serif glow line",
       "description": "Full frame, a white serif line with a soft glow under the face.",
-      "tags": [],
+      "tags": [
+        "full"
+      ],
       "set": {
         "frame": "solo",
         "frame2": "speaker",
@@ -2477,7 +2483,9 @@
       "kind": "podcast",
       "label": "Big light word",
       "description": "The speaker close in a wide window on black, one big pale blue word at a time across the middle of the picture, fading in softly.",
-      "tags": [],
+      "tags": [
+        "window"
+      ],
       "set": {
         "frame": "close",
         "frame3": "whole",
@@ -2494,7 +2502,9 @@
       "kind": "podcast",
       "label": "Giant caps",
       "description": "Full frame, one giant cream word in capitals at a time, wall to wall, clear of the face.",
-      "tags": [],
+      "tags": [
+        "full"
+      ],
       "set": {
         "frame": "solo",
         "frame2": "speaker",
@@ -2512,7 +2522,9 @@
       "kind": "podcast",
       "label": "Red wall caps",
       "description": "Full frame, a wall of tall red capitals with a small white line under it, clear of the face.",
-      "tags": [],
+      "tags": [
+        "full"
+      ],
       "set": {
         "frame": "solo",
         "frame2": "speaker",
@@ -2530,7 +2542,9 @@
       "kind": "podcast",
       "label": "Thin words by the face",
       "description": "The speaker close in a wide window on black, thin white words beside the head.",
-      "tags": [],
+      "tags": [
+        "window"
+      ],
       "set": {
         "frame": "close",
         "frame3": "whole",
@@ -2548,7 +2562,7 @@
       "label": "Serif title, no captions",
       "description": "The speaker close in a tall window on black, a two-line serif title over the lower middle of the picture, white then blue, and no captions.",
       "tags": [
-        "hindi"
+        "window"
       ],
       "set": {
         "frame": "tall",
@@ -2566,7 +2580,7 @@
       "label": "Glowing stack, big lines",
       "description": "A wide window on black with a dark look: one speaker close, or the whole shot when two people are in it. Glowing white capitals stacked in the free space by the faces, each word dim and then lit; the big moments as one glowing line in yellow or red, and a skull at the end.",
       "tags": [
-        "hindi"
+        "window"
       ],
       "set": {
         "frame": "close",
