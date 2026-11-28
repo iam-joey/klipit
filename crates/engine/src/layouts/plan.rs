@@ -860,9 +860,10 @@ const OF_A_SIZE: f64 = 0.5;
 /// A shot with several people (`here`) shown the way the style says for that many. `cut` is the ground with the limits of a cut-out. When the people cannot
 /// be cut out (too small even enlarged as far as a cut-out goes), the shot is shown whole and the reason is noted: never without a word.
 fn grouped(group: Group, here: &[usize], ground: &Ground, cut: &Ground, layout: &'static dyn Layout, notes: &mut Vec<Fallback>) -> Result<Vec<Stretch>, String> {
-    // A frame that shows the whole picture has always shown who is talking in a shot of three or more (a close band, two people, the whole group when they
-    // talk over each other): Speaker only is that rule, unchanged, so that a clip styled before the choice existed looks as it did.
-    if group == Group::Speaker && here.len() >= GROUP_FROM && layout.frames_groups() {
+    // A frame that shows the whole picture has always had its own rule for a shot of three or more: the band shows who is talking (a close band, two people,
+    // the whole group when they talk over each other), and the picture on a blurred copy stays whole. Speaker only is that rule, unchanged, so that a clip
+    // styled before the choice existed looks as it did.
+    if group == Group::Speaker && here.len() >= GROUP_FROM && !layout.follows_person() {
         return stretches_of(layout, ground, notes);
     }
     let made = match (group, here.len()) {
@@ -2330,6 +2331,11 @@ mod tests {
             let now = plan(&styled(json!({"frame": "centered", "several": {"two": "whole", "three": "speaker", "four": "speaker"}})), &band);
             assert!(before.parts.iter().any(|part| part.speaker.is_some()), "the old frame followed the talker: {:?}", before.parts);
             assert_eq!((&now.parts, &now.zooms, &now.layout_settings), (&before.parts, &before.zooms, &before.layout_settings));
+            // On a blurred copy the old frame showed such a shot whole, and still does.
+            let blur = Inputs { layout: Some(FALLBACK), ..inputs(scan, &settings, "podcast") };
+            let blurred = plan(&styled(json!({"frame": "centered", "bg": {"kind": "blur"}, "several": {"two": "whole", "three": "speaker", "four": "speaker"}})), &blur);
+            assert_eq!(blurred.parts, plan(&clip(), &blur).parts);
+            assert!(blurred.parts.iter().all(|part| part.layout == FALLBACK && part.speaker.is_none()));
             // Whole shot for the group is the whole table, which is another picture.
             let whole = plan(&styled(json!({"frame": "centered", "several": {"two": "whole", "three": "whole", "four": "whole"}})), &band);
             assert!(whole.parts.iter().all(|part| part.speaker.is_none()) && whole.parts != before.parts);

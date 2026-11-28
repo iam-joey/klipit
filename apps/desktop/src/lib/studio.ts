@@ -13,7 +13,7 @@ export interface Mapping {
   layout?: string;
   layout_with_blur?: string;
   background?: string;
-  /** How the people sit in the frame, for the frames that have a plan of their own (`pip`, `split`, `trio`, and the windows `tall` and `square`): the plan is `frame:{frame}`. */
+  /** The one-person frame (`solo`, `tall`, `square`, `close`, `centered`): with the choices for two, three and four people it names the plan (`planKeyOf`). */
   frame?: string;
   /** How the shots with two, three and four people are shown (`speaker`, `stacked`, `side`, `pip`, `grid`, `whole`): each is the choice of its own group. */
   two?: string;
@@ -441,8 +441,10 @@ export function withPlans(look: StudioLook, more: Pick<StudioLook, "plans" | "un
 }
 
 /**
- * The plan of a layout (or of a frame with several people, `frame:pip`) at a shape and padding: from `look.shaped`, or the usual 9:16 edge-to-edge one.
- * `whole`: the captions are off or over the picture, and the solo frame's picture then fills the frame (`Recipe::captions_on_picture`): its own plans.
+ * The plan with a key (`planKeyOf`: a one-person frame with the choices for the shots with several people, or a card's layout) at a shape and padding: from
+ * `look.shaped`, or the usual 9:16 edge-to-edge one. `whole`: the captions are off or over the picture, which a window and the pieces of several people are
+ * planned for apart (`{size}|{pad}|whole`); the full-screen frame has one plan, which always fills the frame. Null for a key the engine has not planned
+ * (yet: `notPlanned`).
  */
 export function planFor(look: StudioLook, key: string | null, size: string, pad: string, whole = false): StudioPlan | null {
   if (!key) return null;
