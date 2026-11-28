@@ -189,6 +189,30 @@
               }
             },
             {
+              "id": "boxcam",
+              "label": "Game box, camera in the corner",
+              "tip": "The game as a box, the streamer's camera as a box over its corner, the title above.",
+              "status": "ready",
+              "applies": [
+                "gaming"
+              ],
+              "maps_to": {
+                "layout": "game_box_with_camera"
+              }
+            },
+            {
+              "id": "faceband",
+              "label": "Camera alone",
+              "tip": "Only the streamer's camera, as a band across the frame, the title above.",
+              "status": "ready",
+              "applies": [
+                "gaming"
+              ],
+              "maps_to": {
+                "layout": "camera_band"
+              }
+            },
+            {
               "id": "wide",
               "label": "Wide clip",
               "gaming_label": "Wide clip",
@@ -999,6 +1023,62 @@
               }
             },
             {
+              "id": "yellow",
+              "label": "Yellow box",
+              "status": "ready",
+              "applies": [
+                "gaming"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "look": "yellow_box"
+                }
+              }
+            },
+            {
+              "id": "white",
+              "label": "Plain white lines",
+              "status": "ready",
+              "applies": [
+                "gaming"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "look": "white_plain"
+                }
+              }
+            },
+            {
+              "id": "outline",
+              "label": "Outlined capitals",
+              "status": "ready",
+              "applies": [
+                "gaming"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "look": "outline_caps"
+                }
+              }
+            },
+            {
+              "id": "capsbox",
+              "label": "White box, emoji above",
+              "status": "ready",
+              "applies": [
+                "gaming"
+              ],
+              "maps_to": {
+                "title": {
+                  "mode": "bar",
+                  "look": "caps_box"
+                }
+              }
+            },
+            {
               "id": "plain",
               "label": "Small plain line",
               "tip": "A small white line with one word in red.",
@@ -1083,6 +1163,10 @@
           "when": {
             "headline": [
               "on",
+              "yellow",
+              "white",
+              "outline",
+              "capsbox",
               "plain",
               "plainemoji",
               "plaincaps",
@@ -2260,10 +2344,21 @@
       "status": "ready"
     },
     {
+      "id": "graw",
+      "kind": "gaming",
+      "label": "None",
+      "description": "The clip as it is: the streamer on top, the game below, no title and no captions.",
+      "tags": [],
+      "set": {
+        "headline": "off"
+      },
+      "status": "ready"
+    },
+    {
       "id": "game",
       "kind": "gaming",
       "label": "Face on top",
-      "description": "Streamer on top, game below, title box on the seam, no captions.",
+      "description": "The streamer on top, the game below, a white title box on the seam.",
       "tags": [],
       "set": {},
       "status": "ready"
@@ -2272,7 +2367,7 @@
       "id": "gcap",
       "kind": "gaming",
       "label": "Face on top + captions",
-      "description": "The same, with bold captions over the game.",
+      "description": "The same with big captions over the game.",
       "tags": [],
       "set": {
         "capLook": "bold",
@@ -2281,13 +2376,49 @@
       "status": "ready"
     },
     {
-      "id": "gpip",
+      "id": "gyellow",
       "kind": "gaming",
-      "label": "Game full, face in corner",
-      "description": "The game fills the screen, the streamer sits in a circle.",
+      "label": "Yellow title, camera in the corner",
+      "description": "The game as a box, the camera as a box over its corner, the title in a yellow box above.",
       "tags": [],
       "set": {
-        "frame": "pip"
+        "frame": "boxcam",
+        "headline": "yellow"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "gplain",
+      "kind": "gaming",
+      "label": "Plain title on black",
+      "description": "Only the streamer's camera, with a plain white title on the black above it.",
+      "tags": [],
+      "set": {
+        "frame": "faceband",
+        "headline": "white"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "goutline",
+      "kind": "gaming",
+      "label": "Big capitals on the seam",
+      "description": "The streamer on top, the game below, the title in big outlined capitals across the seam.",
+      "tags": [],
+      "set": {
+        "headline": "outline"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "gboxes",
+      "kind": "gaming",
+      "label": "Boxes on black",
+      "description": "The whole stream as a band on black, the title in a white box above it with its emoji over the box.",
+      "tags": [],
+      "set": {
+        "frame": "centered",
+        "headline": "capsbox"
       },
       "status": "ready"
     },
@@ -2295,23 +2426,12 @@
       "id": "gx",
       "kind": "gaming",
       "label": "Post card",
-      "description": "The clip inside a post card, as many gaming pages do.",
+      "description": "The clip inside a light post card with your name and handle, the title as the post.",
       "tags": [],
       "set": {
         "capPos": "below",
         "frame": "centered",
-        "template": "xdark"
-      },
-      "status": "ready"
-    },
-    {
-      "id": "graw",
-      "kind": "gaming",
-      "label": "Raw cut",
-      "description": "Face on top, game below, nothing else on screen.",
-      "tags": [],
-      "set": {
-        "headline": "off"
+        "template": "xlight"
       },
       "status": "ready"
     },

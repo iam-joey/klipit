@@ -30,6 +30,20 @@
       }
     },
     {
+      "group": "frame",
+      "option": "boxcam",
+      "set": {
+        "size": "9:16"
+      }
+    },
+    {
+      "group": "frame",
+      "option": "faceband",
+      "set": {
+        "size": "9:16"
+      }
+    },
+    {
       "group": "template",
       "option": "xlight",
       "set": {

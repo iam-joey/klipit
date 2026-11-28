@@ -12,11 +12,11 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 131] = [
-    "frame:solo", "frame:split", "frame:flip", "frame:pip", "frame:centered", "frame:wide", "frame:tall", "frame:square", "frame:close",
+const READY: [&str; 137] = [
+    "frame:solo", "frame:split", "frame:flip", "frame:pip", "frame:boxcam", "frame:faceband", "frame:centered", "frame:wide", "frame:tall", "frame:square", "frame:close",
     "frame2:speaker", "frame2:stacked", "frame2:side", "frame2:pip", "frame2:whole", "frame3:speaker", "frame3:stacked", "frame3:whole", "frame4:speaker", "frame4:grid", "frame4:whole", "size:9:16", "size:1:1", "size:4:5",
     "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:scriptaccent", "capLook:redwall", "capLook:bigword", "capLook:giantcaps", "capLook:thinside", "capLook:scatter", "capLook:floating", "capLook:stackglow", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline", "capAnim:softin", "capAnim:lightup",
-    "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "capPos:beside", "capPos:banner", "headline:on", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:seriftwo", "headline:off", "titlePos:auto", "titlePos:top", "titlePos:middle", "titlePos:bottom",
+    "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "capPos:beside", "capPos:banner", "headline:on", "headline:yellow", "headline:white", "headline:outline", "headline:capsbox", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:seriftwo", "headline:off", "titlePos:auto", "titlePos:top", "titlePos:middle", "titlePos:bottom",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "pad:c", "look:natural", "look:dark", "look:bw", "look:warm", "look:film", "look:teal",
     "music:none", "music:steady", "music:rise",
@@ -196,8 +196,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
     assert_eq!(
         ids,
         [
-            "raw", "punch", "dark", "over", "blur", "x", "xdark", "news", "hook", "poll", "comment", "game", "gcap", "gpip",
-            "gx", "graw", "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band",
+            "raw", "punch", "dark", "over", "blur", "x", "xdark", "news", "hook", "poll", "comment", "graw", "game", "gcap", "gyellow", "gplain", "goutline", "gboxes", "gx", "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band",
             "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak", "red_word_title", "serif_glow_line",
             "big_light_word", "giant_wall", "red_wall_caps", "thin_side", "serif_title", "stack_glow"
         ]
@@ -212,7 +211,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
     assert_eq!(
         ready,
         [
-            "raw", "punch", "dark", "over", "blur", "x", "xdark", "news", "hook", "poll", "comment", "game", "gcap", "gpip", "gx", "graw",
+            "raw", "punch", "dark", "over", "blur", "x", "xdark", "news", "hook", "poll", "comment", "graw", "game", "gcap", "gyellow", "gplain", "goutline", "gboxes", "gx",
             "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band", "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak", "red_word_title", "serif_glow_line",
             "big_light_word", "giant_wall", "red_wall_caps", "thin_side", "serif_title", "stack_glow"
         ]
@@ -1917,7 +1916,17 @@ fn gaming_choice(style: &str) -> StyleChoice {
 
 #[test]
 fn every_gaming_style_can_be_made_and_means_the_layout_the_mock_up_says() {
-    let layouts = [("game", "facecam_above_gameplay"), ("gcap", "facecam_above_gameplay"), ("gpip", "game_with_window"), ("gx", "post_card"), ("graw", "facecam_above_gameplay")];
+    // Each is one reel's picture: the frame and the title's look.
+    let layouts = [("graw", "facecam_above_gameplay"), ("game", "facecam_above_gameplay"), ("gcap", "facecam_above_gameplay"), ("gyellow", "game_box_with_camera"), ("gplain", "camera_band"), ("goutline", "facecam_above_gameplay"), ("gboxes", "band_on_black"), ("gx", "post_card")];
+    assert_eq!(catalog().styles.iter().filter(|style| style.kind == "gaming").map(|style| style.id.as_str()).collect::<Vec<_>>(), layouts.map(|(style, _)| style), "the plain one first");
+    let look = |style: &str| match gaming_choice(style).build("gaming").unwrap().preset.title {
+        Some(Title::Bar { look, .. }) => look,
+        _ => None,
+    };
+    assert_eq!([look("game"), look("gyellow"), look("gplain"), look("goutline"), look("gboxes")], [None, Some(TitleLook::YellowBox), Some(TitleLook::WhitePlain), Some(TitleLook::OutlineCaps), Some(TitleLook::CapsBox)]);
+    // The post card is the light one, as the reel's is, and none of them has captions but the one that says so.
+    assert!(matches!(gaming_choice("gx").build("gaming").unwrap().preset.template, Some(crate::clips::Template::Post { dark: false, .. })));
+    assert!(["gyellow", "gplain", "goutline", "gboxes"].iter().all(|style| gaming_choice(style).build("gaming").unwrap().preset.captions.off));
     for (style, layout) in layouts {
         let choice = gaming_choice(style);
         let built = choice.build("gaming").unwrap_or_else(|error| panic!("{style}: {error:#}"));
@@ -1941,8 +1950,8 @@ fn each_gaming_frame_is_a_layout_and_the_podcast_frames_are_what_they_were() {
         choice.frame = frame.into();
         choice.layout(kind)
     };
-    let gaming: Vec<Option<String>> = ["solo", "split", "flip", "pip", "centered", "wide"].iter().map(|frame| layout("gaming", frame)).collect();
-    assert_eq!(gaming, ["game_only", "facecam_above_gameplay", "gameplay_above_facecam", "game_with_window", "band_on_black", "full_frame_on_dark"].map(|name| Some(name.to_string())));
+    let gaming: Vec<Option<String>> = ["solo", "split", "flip", "pip", "centered", "wide", "boxcam", "faceband"].iter().map(|frame| layout("gaming", frame)).collect();
+    assert_eq!(gaming, ["game_only", "facecam_above_gameplay", "gameplay_above_facecam", "game_with_window", "band_on_black", "full_frame_on_dark", "game_box_with_camera", "camera_band"].map(|name| Some(name.to_string())));
     assert_eq!(layout("podcast", "solo").as_deref(), Some("speaker_focus"));
     assert_eq!(layout("podcast", "centered").as_deref(), Some("band_on_black"));
     // The frame with a face in it is not for a podcast, and the caption looks keep the gaming title box.

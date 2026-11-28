@@ -38,6 +38,8 @@ const GAMEPLAY_ABOVE_FACECAM: &str = "gameplay_above_facecam";
 const GAME_WITH_INSET: &str = "game_with_inset";
 const GAME_WITH_WINDOW: &str = "game_with_window";
 const GAME_ONLY: &str = "game_only";
+const GAME_BOX_WITH_CAMERA: &str = "game_box_with_camera";
+const CAMERA_BAND: &str = "camera_band";
 const FULL_FRAME_ON_BLUR: &str = "full_frame_on_blur";
 const BAND_ON_BLACK: &str = "band_on_black";
 const FULL_FRAME_ON_DARK: &str = "full_frame_on_dark";
@@ -446,7 +448,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     match layout {
         // The picture whole (or the close-up) in its place on black: `full_frame_on_dark` has no copy of the picture behind it, so that the
         // canvas under the picture, where the captions are, is plain. The cards' windows are the same (the card is drawn over the black).
-        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | GAME_ONLY | POST_CARD | NEWS_CARD => {
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | GAME_ONLY | CAMERA_BAND | POST_CARD | NEWS_CARD => {
             let mut crop = crop_of(part, clip, "picture")?;
             if layout == SPEAKER_FOCUS && stretch.zoom > 1.0 {
                 let size = (f64::from(clip.video.width), f64::from(clip.video.height));
@@ -578,7 +580,7 @@ fn staged(clip: &ClipFile, layout: &str) -> bool {
     if matches!(layout, POST_CARD | NEWS_CARD) {
         return false;
     }
-    matches!(layout, THREE_UP | PICTURE_IN_PICTURE | SIDE_BY_SIDE | GRID_OF_FOUR | GAME_WITH_WINDOW)
+    matches!(layout, THREE_UP | PICTURE_IN_PICTURE | SIDE_BY_SIDE | GRID_OF_FOUR | GAME_WITH_WINDOW | GAME_BOX_WITH_CAMERA)
         // Two people cut out of a wide shot are sharpened, which the stage does.
         || (layout == TWO_UP && clip.layout_settings.get(layout).and_then(|settings| settings.get("enlargement")).and_then(serde_json::Value::as_f64).is_some_and(|most| most > stage::SHARPEN_FROM))
         || clip.recipe.as_ref().is_some_and(|recipe| recipe.bg.is_some())
@@ -591,11 +593,12 @@ fn staged(clip: &ClipFile, layout: &str) -> bool {
 /// The pieces a layout is made of, by the names its placements and its parts' crops use.
 fn pieces_of(layout: &str) -> Option<&'static [&'static str]> {
     Some(match layout {
-        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | FULL_FRAME_ON_BLUR | GAME_ONLY => &["picture"],
+        SPEAKER_FOCUS | BAND_ON_BLACK | FULL_FRAME_ON_DARK | FULL_FRAME_ON_BLUR | GAME_ONLY | CAMERA_BAND => &["picture"],
         FACECAM_ABOVE_GAMEPLAY | GAMEPLAY_ABOVE_FACECAM => &["face", "game"],
         // The camera is drawn over the game, so it comes last.
         GAME_WITH_INSET => &["game", "face"],
         GAME_WITH_WINDOW => &["game", "window"],
+        GAME_BOX_WITH_CAMERA => &["game", "inset"],
         TWO_UP => &["top", "bottom"],
         THREE_UP => &["top", "middle", "bottom"],
         PICTURE_IN_PICTURE => &["picture", "window"],
@@ -1966,8 +1969,19 @@ mod tests {
             let graph = graph_of(&plan);
             assert!(graph.contains("crop=390:220:0:470") && graph.contains("crop=1216:1080:390:0"), "{layout}: {graph}");
         }
-        // The game's own picture is one piece, drawn as the solo frame is.
+        // The game's own picture is one piece, drawn as the solo frame is; so is the camera alone as a band.
         assert_eq!(pieces_of(GAME_ONLY), Some(&["picture"][..]));
+        assert_eq!(pieces_of(CAMERA_BAND), Some(&["picture"][..]));
+        // The game as a box with the camera's box over its corner is staged: the game first, the camera over it, each in its place on black.
+        clip.parts[0].layout = GAME_BOX_WITH_CAMERA.into();
+        clip.parts[0].crop.clear();
+        clip.parts[0].crop.insert("inset".into(), rect(0, 460, 480, 270));
+        clip.parts[0].crop.insert("game".into(), rect(552, 0, 1296, 1080));
+        clip.layout_settings.entry(GAME_BOX_WITH_CAMERA.into()).or_default().insert("placement".into(), json!({"inset": {"x": 0, "y": 1280, "width": 700, "height": 394}, "game": {"x": 0, "y": 510, "width": 1080, "height": 900}}));
+        let plan = build(&wanted(&clip, &picture(), Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(graph.contains("crop=1296:1080:552:0") && graph.contains("crop=480:270:0:460") && graph.contains("overlay=0:1280"), "{graph}");
+        assert!(graph.find("overlay=0:510").unwrap() < graph.find("overlay=0:1280").unwrap(), "the camera is put on after the game: {graph}");
     }
 
     #[test]

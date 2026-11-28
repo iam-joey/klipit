@@ -176,6 +176,7 @@ pub fn focus(clip: &ClipFile, at: f64, size: Size) -> (f64, f64) {
     let (piece, face) = match part.layout.as_str() {
         "facecam_above_gameplay" | "gameplay_above_facecam" | "game_with_inset" => ("face", None),
         "game_with_window" => ("window", None),
+        "game_box_with_camera" => ("inset", None),
         _ => ("picture", part.crop.get("focus")),
     };
     let Ok((x, y, w, h)) = placement(clip, &part.layout, piece, size) else {

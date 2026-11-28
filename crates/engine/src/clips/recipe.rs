@@ -434,6 +434,14 @@ pub enum TitleLook {
     PlainCaps,
     /// Two lines of narrow serif letters over the lower middle of the picture, the first white and the second blue with a mark after it.
     SerifTwo,
+    /// Dark heavy letters in a rounded yellow box round all the lines.
+    YellowBox,
+    /// Plain white lines with nothing round them.
+    WhitePlain,
+    /// Big white capitals with a dark outline.
+    OutlineCaps,
+    /// Narrow dark capitals in a white box, the title's emoji in a row above it.
+    CapsBox,
 }
 
 /// A place of its own for the title (`packages/captions/src/animations.ts`, `TITLE_PLACES`, has what each is): at the top of the frame, or over the picture

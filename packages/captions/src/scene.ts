@@ -224,8 +224,10 @@ const lookOf = (style: CaptionStyle | TitleStyle): block.Look => ({
  * big for the zone, and placed in it as the style says (0 at the top, 1 at the bottom).
  */
 function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run[][], look: block.Look, mostLines?: number, fill = false, column = Infinity) {
-  let made: { laid: block.Laid; scale: number; cx: number; cy: number } | null = null;
+  let made: { laid: block.Laid; scale: number; cx: number; cy: number; height: number } | null = null;
   return {
+    /** Where the top edge of the block is, once it is laid out (it is when it has been painted). */
+    top: (): number | null => (made ? made.cy - made.height / 2 : null),
     paint(ctx: Canvas2D, scale: number, opacity: (index: number) => number, emphasis?: (index: number) => block.Emphasis | null) {
       if (!made) {
         let laid = block.layout(ctx, paragraphs, look, wrap ? Math.min(zone.width, column) - 2 * block.reachOf(look) : null);
@@ -238,7 +240,7 @@ function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run
         const fit = Math.min(fill ? Infinity : 1, zone.width / ink.width, zone.height / ink.height);
         // Lines that start at the left start at the left of the room.
         const cx = look.align === 'left' ? zone.x + (ink.width * fit) / 2 : zone.x + zone.width / 2;
-        made = { laid, scale: fit, cx, cy: zone.y + anchor * (zone.height - ink.height * fit) + (ink.height * fit) / 2 };
+        made = { laid, scale: fit, cx, cy: zone.y + anchor * (zone.height - ink.height * fit) + (ink.height * fit) / 2, height: ink.height * fit };
       }
       block.draw(ctx, made.laid, look, made.cx, made.cy, made.scale * scale, opacity, emphasis);
     },
@@ -541,7 +543,9 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
     if (second.length) {
       paragraphs.push(second.map((word): block.Run => ({ text: cased(word, style.case), font: style.font, size: Math.round(size * line.size), colour: line.colour ?? style.colour, glows: false })));
     }
-    if (art !== undefined) paragraphs[paragraphs.length - 1]!.push({ text: '', font: style.font, size, colour: style.colour, glows: false, image: art });
+    // The emoji is at the end of the last line, or (a look with a crown) in a row above the title.
+    const crown = art !== undefined && look?.crown ? look.crown : 0;
+    if (art !== undefined && !crown) paragraphs[paragraphs.length - 1]!.push({ text: '', font: style.font, size, colour: style.colour, glows: false, image: art });
     // A title that was moved over the picture is in the middle of its room; one in the room the layout planned sits in it as its style says.
     const moved = zone !== zonesOf(clip, part).title && setting?.place !== undefined;
     const text = placed(zone, moved ? 0.5 : style.anchor, true, paragraphs, lookOf(style), look?.lines);
@@ -552,11 +556,24 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
         const scale = stylePop(pop, t - start);
         return { key: `t${part}|${scale}`, view: { scale, steps: [] } };
       },
-      paint: (ctx, view) => text.paint(ctx, view.scale, () => 1),
+      paint: (ctx, view) => {
+        text.paint(ctx, view.scale, () => 1);
+        const top = text.top();
+        if (!crown || top === null) return;
+        // The row of emoji sits on the title, a little clear of it, in the middle of its room.
+        const row = Array.from({ length: crown }, (): block.Run => ({ text: '', font: style.font, size: CROWN_SIZE, colour: style.colour, glows: false, image: art }));
+        const laid = block.layout(ctx, [row], CROWN_LOOK, null);
+        block.draw(ctx, laid, CROWN_LOOK, zone.x + zone.width / 2, top - CROWN_GAP - block.inkSize(laid).height / 2, view.scale, () => 1);
+      },
     });
   }
   return items;
 }
+
+/** The row of emoji above a title whose look has one (`TitleLook.crown`): how big each is, how far above the title, and that nothing is round them. */
+const CROWN_SIZE = 84;
+const CROWN_GAP = 6;
+const CROWN_LOOK: block.Look = { outline: null, shadow: null, box: null, glow: null, lineGap: 0 };
 
 function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stickers | undefined, where: Place): Item[] {
   return effectsOf(clip, 'sticker').flatMap((effect, index) => {

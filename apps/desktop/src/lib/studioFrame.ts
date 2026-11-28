@@ -14,7 +14,7 @@ export const FRAME = { width: 1080, height: 1920 } as const;
 export const BLUR_LAYOUT = "full_frame_on_blur";
 const SPEAKER_FOCUS = "speaker_focus";
 /** The piece a zoom grows toward on the gaming frames that show the streamer: the camera's own, or the round window (`export::effects::focus`). */
-const STREAMER_PIECE: Record<string, string> = { facecam_above_gameplay: "face", gameplay_above_facecam: "face", game_with_inset: "face", game_with_window: "window" };
+const STREAMER_PIECE: Record<string, string> = { facecam_above_gameplay: "face", gameplay_above_facecam: "face", game_with_inset: "face", game_with_window: "window", game_box_with_camera: "inset" };
 
 const fx = exportSettings.effects;
 const blur = exportSettings.blur;

@@ -613,7 +613,8 @@ describe("a gaming video", () => {
   const gchoice = (patch: Partial<StyleChoice>): StyleChoice => ({ ...defaultChoice(gaming), ...patch });
 
   it("is offered the frames, looks and positions that apply to it, with the names it has for them", () => {
-    expect(optionsFor(ggroup("frame"), "gaming").map((option) => labelOf(option, "gaming"))).toEqual(["Game only", "Game centred", "Face on top, game below", "Game on top, face below", "Game full, face in corner", "Wide clip"]);
+    expect(optionsFor(ggroup("frame"), "gaming").map((option) => labelOf(option, "gaming"))).toEqual(["Game only", "Game centred", "Face on top, game below", "Game on top, face below", "Game full, face in corner", "Game box, camera in the corner", "Camera alone", "Wide clip"]);
+    expect(optionsFor(ggroup("headline"), "gaming").map((option) => option.id)).toEqual(["off", "on", "yellow", "white", "outline", "capsbox"]);
     expect(optionsFor(ggroup("capPos"), "gaming").map((option) => option.id)).toEqual(["below", "over", "middle"]);
     expect(optionsFor(ggroup("capLook"), "gaming").map((option) => option.id)).toEqual(["none", "bold", "clean", "box"]);
     expect(labelOf(ggroup("headline").options.find((option) => option.id === "on")!, "gaming")).toBe("Title box");
@@ -627,10 +628,15 @@ describe("a gaming video", () => {
     const start = defaultChoice(gaming);
     expect([start.frame, start.capLook, start.headline, start.music, start.opening]).toEqual(["split", "none", "on", "none", "hard"]);
     const layout = (frame: string) => layoutOf(gaming, gchoice({ frame }));
-    expect(["solo", "split", "flip", "pip", "centered", "wide"].map(layout)).toEqual(["game_only", "facecam_above_gameplay", "gameplay_above_facecam", "game_with_window", "band_on_black", "full_frame_on_dark"]);
+    expect(["solo", "split", "flip", "pip", "centered", "wide", "boxcam", "faceband"].map(layout)).toEqual(["game_only", "facecam_above_gameplay", "gameplay_above_facecam", "game_with_window", "band_on_black", "full_frame_on_dark", "game_box_with_camera", "camera_band"]);
     // The same frames on a podcast video are what they were.
     expect(layoutOf(catalog, choiceWith({ frame: "solo" }))).toBe("speaker_focus");
-    expect(stylesOfKind(gaming).styles.map((style) => style.id)).toEqual(["game", "gcap", "gpip", "gx", "graw"]);
+    // The templates: a plain "None" first, then one for each reel.
+    expect(stylesOfKind(gaming).styles.map((style) => [style.id, style.label])).toEqual([["graw", "None"], ["game", "Face on top"], ["gcap", "Face on top + captions"], ["gyellow", "Yellow title, camera in the corner"], ["gplain", "Plain title on black"], ["goutline", "Big capitals on the seam"], ["gboxes", "Boxes on black"], ["gx", "Post card"]]);
+    // A blurred background on a frame with a layout of its own for it is a plan of its own; a podcast's blur changes no plan.
+    expect(planKeyOf(gaming, gchoice({ frame: "wide", bg: "blur" }), {})).toBe("frame:wide~blur");
+    expect(planKeyOf(gaming, gchoice({ frame: "split", bg: "blur" }), {})).toBe("frame:split");
+    expect(planKeyOf(catalog, choiceWith({ frame: "centered", bg: "blur" }), {})).toBe("frame:centered");
   });
 
   it("keeps the gaming title box in the preview, with the words and emoji the engine made of the hook, and the captions' look is the gaming one", () => {
@@ -640,6 +646,8 @@ describe("a gaming video", () => {
     expect(clip.captions.style).toBe("gaming_plain");
     expect(previewClip(withTitle, gaming, gchoice({ headline: "off" }), openings).clip.recipe?.title).toEqual({ mode: "off" });
     expect(previewClip(withTitle, gaming, gchoice({}), openings).clip.captions.style).toBe("gaming");
+    // A title look of a reel keeps the same words and emoji.
+    expect(previewClip(withTitle, gaming, gchoice({ headline: "yellow" }), openings).clip.recipe?.title).toEqual({ mode: "bar", look: "yellow_box", text: "Speed screams at the ending", emoji: "crying" });
   });
 
   it("switches off the frames with the face in them for a clip the engine could not plan them for, and does so for gaming only", () => {

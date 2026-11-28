@@ -488,7 +488,7 @@ pub fn window(clip: &ClipFile) -> (f64, f64) {
 }
 
 /// The layouts that show the streamer's camera and the game together.
-pub const CAMERA_LAYOUTS: [&str; 4] = [FACECAM_LAYOUT, "gameplay_above_facecam", "game_with_inset", "game_with_window"];
+pub const CAMERA_LAYOUTS: [&str; 6] = [FACECAM_LAYOUT, "gameplay_above_facecam", "game_with_inset", "game_with_window", "game_box_with_camera", "camera_band"];
 
 /// The layouts that are shown the camera when there is one and do as well without it: the game's own picture, which keeps the camera out of its crop.
 const CAMERA_KEPT_OUT: [&str; 1] = ["game_only"];

@@ -133,6 +133,78 @@ const SERIF_TWO: TitleStyle = {
   pop: null,
 };
 
+/** Dark heavy letters in a rounded yellow box round all the lines: the title of the gaming reels that sits on the black above the game. */
+const YELLOW_BOX: TitleStyle = {
+  font: 'Nunito Sans ExtraBold',
+  size: 60,
+  case: 'none',
+  colour: '#0b0b0f',
+  highlight: null,
+  outline: null,
+  shadow: null,
+  box: { colour: '#ffe812', padX: 36, padY: 26, radius: 46, unified: true },
+  glow: null,
+  lineGap: 6,
+  start: 0,
+  until: 4,
+  anchor: 1,
+  pop: null,
+};
+
+/** Plain white lines on the black above the picture, with nothing round them. */
+const WHITE_PLAIN: TitleStyle = {
+  font: 'Inter Medium',
+  size: 60,
+  case: 'none',
+  colour: '#ffffff',
+  highlight: null,
+  outline: null,
+  shadow: null,
+  box: null,
+  glow: null,
+  lineGap: 10,
+  start: 0,
+  until: 4,
+  anchor: 1,
+  pop: null,
+};
+
+/** Big white capitals with a dark outline, written across the seam between the streamer and the game. */
+const OUTLINE_CAPS: TitleStyle = {
+  font: 'Inter Bold',
+  size: 70,
+  case: 'upper',
+  colour: '#ffffff',
+  highlight: null,
+  outline: { width: 9, colour: '#0b0b0f' },
+  shadow: { dx: 0, dy: 3, blur: 6, colour: 'rgba(0,0,0,0.6)' },
+  box: null,
+  glow: null,
+  lineGap: 2,
+  start: 0,
+  until: 4,
+  anchor: 0.5,
+  pop: null,
+};
+
+/** Narrow dark capitals in a white box, with the title's emoji in a row above the box. */
+const CAPS_BOX: TitleStyle = {
+  font: 'League Gothic',
+  size: 92,
+  case: 'upper',
+  colour: '#0b0b0f',
+  highlight: null,
+  outline: null,
+  shadow: null,
+  box: { colour: '#ffffff', padX: 30, padY: 16, radius: 14, unified: true },
+  glow: null,
+  lineGap: 0,
+  start: 0,
+  until: 4,
+  anchor: 1,
+  pop: null,
+};
+
 /** A look a title bar has whatever the caption style is (`recipe.title.look`), in place of the style's own title look. */
 export interface TitleLook {
   style: TitleStyle;
@@ -146,6 +218,8 @@ export interface TitleLook {
   lines: number;
   /** It shows the clip's short title (`hook.short`) when the clip has one, on one line. */
   short: boolean;
+  /** The title's emoji is not at the end of its last line but this many times in a row above the title. */
+  crown?: number;
 }
 
 /** A place of its own for a title: at the top of the frame, or over the picture round its middle or over its lower part (`clips::TitlePlace`). */
@@ -167,6 +241,10 @@ export const TITLE_LOOKS = {
   plain: { style: PLAIN_TITLE, lines: 2, short: true },
   plain_caps: { style: { ...PLAIN_TITLE, case: 'upper', size: 42 }, lines: 2, short: true },
   serif_two: { style: SERIF_TWO, lines: 2, short: true, over: 0.75, split: true, last: { colour: '#3ea2ff', mark: '>>' } },
+  yellow_box: { style: YELLOW_BOX, lines: 3, short: false },
+  white_plain: { style: WHITE_PLAIN, lines: 3, short: false },
+  outline_caps: { style: OUTLINE_CAPS, lines: 3, short: false },
+  caps_box: { style: CAPS_BOX, lines: 2, short: false, crown: 3 },
 } satisfies Record<string, TitleLook>;
 export type TitleLookName = keyof typeof TITLE_LOOKS;
 
