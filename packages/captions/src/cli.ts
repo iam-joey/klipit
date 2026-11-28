@@ -56,7 +56,7 @@ async function main(): Promise<void> {
   const fps = values.fps === undefined ? undefined : Number(values.fps);
   if (fps !== undefined && !(fps >= 1 && fps <= 120)) throw new Problem('bad_input', `"${values.fps}" is not a number of frames per second.`);
   const scale = values.scale === undefined ? undefined : Number(values.scale);
-  if (scale !== undefined && !(scale >= 0.25 && scale <= 1)) throw new Problem('bad_input', `"${values.scale}" is not a size for the pictures: use a share of the usual from 0.25 to 1.`);
+  if (scale !== undefined && !(scale >= 0.25 && scale <= 2)) throw new Problem('bad_input', `"${values.scale}" is not a size for the pictures: use a share of the usual from 0.25 (a quick look) to 2 (4K).`);
   registerFonts();
   const styles = loadStyles(STYLES_DIR, ...(values.styles ?? []));
   for (const file of positionals) {

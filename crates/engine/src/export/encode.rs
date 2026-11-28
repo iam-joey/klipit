@@ -25,7 +25,7 @@ pub fn encoders() -> Result<Encoders> {
     command.args(["-hide_banner", "-encoders"]);
     let out = run(&mut command, None, Duration::from_secs(30))?;
     let has = |name: &str| out.stdout.lines().any(|line| line.split_whitespace().nth(1) == Some(name));
-    let found = Encoders { x264: has("libx264"), videotoolbox: has("h264_videotoolbox") };
+    let found = Encoders { x264: has("libx264"), videotoolbox: has("h264_videotoolbox"), hevc_videotoolbox: has("hevc_videotoolbox") };
     Ok(*FOUND.get_or_init(|| found))
 }
 

@@ -110,6 +110,8 @@ pub struct Encoders {
     pub x264: bool,
     /// The Mac's own H.264 encoder (`h264_videotoolbox`).
     pub videotoolbox: bool,
+    /// The Mac's own H.265 encoder (`hevc_videotoolbox`), for 4K at more frames a second than H.264 holds.
+    pub hevc_videotoolbox: bool,
 }
 
 /// A stretch of the finished clip, as frames: `from` up to, not including, `to`.
@@ -659,12 +661,33 @@ impl Reading {
     }
 }
 
+/// Whether the final video is made as H.265 (`hvc1`): 4K at more frames a second than H.264 holds a level phones play (5.1), when the Mac can.
+fn is_hevc(wanted: &Wanted, settings: &Settings) -> bool {
+    four_k(wanted) && wanted.encoders.hevc_videotoolbox && wanted.picture.fps_value() > settings.fourk.h264_most_fps
+}
+
+/// Whether the final video is made by the 4K recipe: the Mac's hardware encoder, and a bitrate for the size.
+fn four_k(wanted: &Wanted) -> bool {
+    wanted.mode == Mode::Final && wanted.size == Size::P2160 && wanted.encoders.videotoolbox
+}
+
 /// The encoder's arguments.
 fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
     let fps = wanted.picture.fps_value();
     let mut args: Vec<String> = Vec::new();
     let mut add = |items: &[&str]| args.extend(items.iter().map(|item| item.to_string()));
     match wanted.mode {
+        Mode::Final if four_k(wanted) => {
+            let keyframes = (settings.finished.keyframe_seconds * fps).round().max(1.0).to_string();
+            if is_hevc(wanted, settings) {
+                add(&["-c:v", "hevc_videotoolbox", "-b:v", &format!("{}k", settings.fourk.hevc_video_kbps), "-profile:v", "main"]);
+            } else {
+                // Level 5.1 holds 2160 x 3840 up to 30 frames a second, 5.2 up to 60.
+                let level = if fps > 30.0 { "5.2" } else { "5.1" };
+                add(&["-c:v", &settings.preview.encoder, "-b:v", &format!("{}k", settings.fourk.video_kbps), "-profile:v", "high", "-level", level]);
+            }
+            add(&["-g", &keyframes, "-allow_sw", "1"]);
+        }
         Mode::Draft if wanted.encoders.x264 => {
             let crf = if wanted.stage == Stage::Base {
                 settings.draft.base_crf
@@ -743,7 +766,7 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
         "-fps_mode",
         "cfr",
         "-tag:v",
-        "avc1",
+        if is_hevc(wanted, settings) { "hvc1" } else { "avc1" },
     ]);
     if wanted.sound.is_some() {
         add(&[
@@ -818,6 +841,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         shape: clip.shape(),
         fps,
         fps_text: &fps_text,
+        drawn_at: wanted.captions.and_then(|(_, list)| list.width).unwrap_or(WIDTH),
     };
     let (opening, whole_tail, card_image) = finishing(wanted, canvas, clip_frames as f64 / fps)?;
     let card_frames = whole_tail.as_ref().map_or(0, reveal::Tail::card_frames);
@@ -1011,7 +1035,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     if let Some((folder, list)) = captions {
         // The pictures are 1080 x 1920 unless they were drawn at the size asked for. For another size they are scaled with their colours
         // weighted by their opacity, so that the edge of a letter does not take on the black of the clear pixels around it.
-        let drawn_at = list.width.unwrap_or(WIDTH);
+        let drawn_at = canvas.drawn_at;
         let same_width = drawn_at == wanted.size.width();
         let resize = if same_width { String::new() } else { weighted_scale(&format!("{}:{}", wanted.size.width(), wanted.size.frame_height(clip.shape()))) };
         graph.push(format!("[{CAPTIONS_INPUT}:v]fps={},{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
@@ -1363,7 +1387,7 @@ mod tests {
             listing_path: Path::new("/tmp/list.txt"),
             mode,
             size: Size::default(),
-            encoders: Encoders { x264: true, videotoolbox: true },
+            encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
         }
     }
 
@@ -1933,6 +1957,62 @@ mod tests {
             .args
             .windows(2)
             .any(|pair| pair[0] == "-b:v" && pair[1] == "4000k"));
+    }
+
+    fn args_of(plan: &Plan, name: &str) -> Option<String> {
+        plan.args.windows(2).find(|pair| pair[0] == name).map(|pair| pair[1].clone())
+    }
+
+    #[test]
+    fn a_4k_export_uses_the_hardware_encoder_at_a_level_phones_play_and_hevc_only_above_30_frames() {
+        let (clip, mut pic) = (planned(), picture());
+        let mut job = wanted(&clip, &pic, Mode::Final);
+        job.size = Size::P2160;
+        let plan = build(&job, &settings()).unwrap();
+        // 25 frames a second: H.264 High at level 5.1, a bitrate for the size (not 24 Mbps times four), tagged avc1 for QuickTime.
+        for (name, value) in [("-c:v", "h264_videotoolbox"), ("-b:v", "25000k"), ("-profile:v", "high"), ("-level", "5.1"), ("-tag:v", "avc1"), ("-g", "50")] {
+            assert_eq!(args_of(&plan, name).as_deref(), Some(value), "{name}: {:?}", plan.args);
+        }
+        assert!(!plan.args.iter().any(|arg| arg == "-crf"), "x264 is not used at 4K");
+        // The size of every other final export is as it was: x264 at a constant quality.
+        job.size = Size::P1080;
+        let usual = build(&job, &settings()).unwrap();
+        assert_eq!((args_of(&usual, "-c:v").as_deref(), args_of(&usual, "-crf").as_deref()), (Some("libx264"), Some("15")));
+        // Above 30 frames a second H.264 needs level 5.2; the Mac's H.265 holds it as hvc1, which QuickTime and Safari play.
+        pic.fps = (60, 1);
+        let mut fast = wanted(&clip, &pic, Mode::Final);
+        fast.size = Size::P2160;
+        let plan = build(&fast, &settings()).unwrap();
+        for (name, value) in [("-c:v", "hevc_videotoolbox"), ("-b:v", "18000k"), ("-tag:v", "hvc1")] {
+            assert_eq!(args_of(&plan, name).as_deref(), Some(value), "{name}: {:?}", plan.args);
+        }
+        fast.encoders.hevc_videotoolbox = false;
+        let plan = build(&fast, &settings()).unwrap();
+        assert_eq!((args_of(&plan, "-c:v").as_deref(), args_of(&plan, "-level").as_deref(), args_of(&plan, "-tag:v").as_deref()), (Some("h264_videotoolbox"), Some("5.2"), Some("avc1")));
+        // Without any hardware encoder the usual way is used, as it was.
+        fast.encoders.videotoolbox = false;
+        assert_eq!(args_of(&build(&fast, &settings()).unwrap(), "-c:v").as_deref(), Some("libx264"));
+    }
+
+    #[test]
+    fn caption_pictures_drawn_at_the_frames_width_are_laid_on_as_they_are() {
+        let (clip, pic) = (planned(), picture());
+        let list = |width| CaptionList {
+            width,
+            frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }],
+            endcard: None,
+            ticker: None,
+        };
+        let (usual, big) = (list(None), list(Some(2160)));
+        let mut job = wanted(&clip, &pic, Mode::Final);
+        job.size = Size::P2160;
+        job.captions = Some((Path::new("/c"), &usual));
+        let enlarged = build(&job, &settings()).unwrap();
+        assert!(graph_of(&enlarged).contains("premultiply=inplace=1,scale=2160:3840:flags=lanczos"), "{}", graph_of(&enlarged));
+        job.captions = Some((Path::new("/c"), &big));
+        let drawn = build(&job, &settings()).unwrap();
+        assert!(graph_of(&drawn).contains("[1:v]fps=25/1,format=rgba,scale=out_color_matrix"), "{}", graph_of(&drawn));
+        assert!(!graph_of(&drawn).contains("premultiply"), "{}", graph_of(&drawn));
     }
 
     #[test]

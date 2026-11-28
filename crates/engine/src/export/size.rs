@@ -3,7 +3,9 @@
 //! Layouts are planned on a 1080 x 1920 frame and the caption pictures are drawn on it; a size is that frame scaled at
 //! render time (the crops are in pixels of the video, so the same plan fits every size). A size is offered only when the
 //! video's picture is big enough to fill it without being blown up, judged by its shorter side: a 1080p video offers 720p
-//! and 1080p, a 4K video offers all three, a 1440p one offers 720p and 1080p, a 720p one offers 720p only.
+//! and 1080p, a 1440p one offers 720p and 1080p, a 720p one offers 720p only. 4K is the exception: the captions, title and every other
+//! graphic are drawn at the size of the frame, so it is worth having whenever the video can fill 1080p, even though the video's own
+//! picture is then only as sharp as the original (see [`Size::picture_fills`]).
 
 use anyhow::Result;
 
@@ -97,8 +99,18 @@ impl Size {
     }
 
     /// Whether a picture of this many pixels fills the size without being blown up.
-    pub fn fits(self, width: u32, height: u32) -> bool {
+    pub fn picture_fills(self, width: u32, height: u32) -> bool {
         f64::from(width.min(height)) >= f64::from(self.width()) * SLACK
+    }
+
+    /// Whether a video with a picture of this many pixels can be exported at this size: it must fill it, except at 4K, which is offered to every
+    /// video that fills 1080p (what is sharper there is what the clips draw, not the video).
+    pub fn is_offered(self, width: u32, height: u32) -> bool {
+        match self {
+            Size::P540 | Size::P720 => true,
+            Size::P1080 => self.picture_fills(width, height),
+            Size::P2160 => Size::P1080.picture_fills(width, height),
+        }
     }
 
     /// What goes after a clip's name in its file name: nothing for the usual size.
@@ -123,11 +135,13 @@ const SITE_WIDTHS: [f64; 4] = [1920.0, 2560.0, 3840.0, 7680.0];
 /// rows is asked for, with a floor that keeps the short H.264 one from being taken. A video with nothing taller is asked for as
 /// usual and comes as small as it is.
 pub fn picture_for(info: &VideoInfo, frame_width: u32) -> Want {
-    let usual = Want::up_to(frame_width);
     let (width, height) = (f64::from(info.width), f64::from(info.height));
     if width <= 0.0 || height <= 0.0 {
-        return usual;
+        return Want::up_to(frame_width);
     }
+    // A frame wider than 1080 (4K) is asked for no taller than the video is: a 1080p video has nothing bigger to fetch, and asking for 2160 rows
+    // would only make the parts fetched for 1080 look too small, and fetch them all again.
+    let usual = Want::up_to(if frame_width > Size::P1080.width() { frame_width.min(info.height) } else { frame_width });
     let needed = (f64::from(frame_width) * SLACK).min(height).ceil();
     // Rows of the copy the usual ask gets: a site scales a picture to 16:9 of the cap wide, and does not enlarge.
     let usual_rows = height * (f64::from(frame_width) * 16.0 / 9.0 / width).min(1.0);
@@ -147,11 +161,11 @@ pub fn picture_for(info: &VideoInfo, frame_width: u32) -> Want {
     }
 }
 
-/// The sizes a picture of this many pixels fills, smallest first. The smallest is always there, so that a small video can be
+/// The sizes a picture of this many pixels can be exported at, smallest first. The smallest is always there, so that a small video can be
 /// exported at all.
 pub fn fitting(width: u32, height: u32) -> Vec<Size> {
     ALL.into_iter()
-        .filter(|size| *size == Size::P720 || size.fits(width, height))
+        .filter(|size| size.is_offered(width, height))
         .collect()
 }
 
@@ -234,13 +248,15 @@ mod tests {
     fn a_video_offers_the_sizes_its_picture_can_fill() {
         let offered = |width, height| available(&video(width, height));
         assert_eq!(offered(1280, 720), [Size::P720]);
-        assert_eq!(offered(1920, 1080), [Size::P720, Size::P1080]);
         assert_eq!(offered(3840, 2160), ALL);
-        // Odd sizes are judged by the shorter side: 1440p cannot fill 4K; a few missing rows still count; a portrait video goes by its width.
-        assert_eq!(offered(2560, 1440), [Size::P720, Size::P1080]);
-        assert_eq!(offered(1920, 1038), [Size::P720, Size::P1080]);
-        assert_eq!(offered(4096, 2160), ALL);
-        assert_eq!(offered(1080, 1920), [Size::P720, Size::P1080]);
+        // 4K is offered to every video that fills 1080p (the text and graphics are drawn at 4K; the video is as sharp as it is), though only
+        // a 4K picture fills it. Odd sizes are judged by the shorter side; a few missing rows still count; a portrait video goes by its width.
+        for (width, height) in [(1920, 1080), (2560, 1440), (1920, 1038), (4096, 2160), (1080, 1920)] {
+            assert_eq!(offered(width, height), ALL, "{width} x {height}");
+        }
+        assert!(!Size::P2160.picture_fills(1920, 1080) && !Size::P2160.picture_fills(2560, 1440));
+        assert!(Size::P2160.picture_fills(3840, 2160) && Size::P1080.picture_fills(1920, 1038));
+        assert!(!Size::P1080.is_offered(1280, 720) && !Size::P2160.is_offered(1280, 720), "a 720p video is not blown up to 1080p or 4K");
         // Too small for any size still has the smallest, and a video whose size is not known is not turned away.
         assert_eq!(offered(640, 360), [Size::P720]);
         assert_eq!(offered(0, 0), [Size::P720]);
@@ -264,6 +280,9 @@ mod tests {
         }
         assert_eq!(want(3840, 2160, 2160), Want::up_to(2160));
         assert_eq!(want(1920, 1080, 720), Want::up_to(720));
+        // A 4K frame of a video that is smaller asks for the rows it has, which the parts fetched for 1080 are (nothing is fetched again).
+        assert_eq!(want(1920, 1080, 2160), Want::up_to(1080));
+        assert_eq!(want(2560, 1440, 2160), Want::up_to(1440));
         assert_eq!(picture_for(&video(0, 0), 1080), Want::up_to(1080));
         // A 2.39:1 trailer: the 1080p copy is 1920 x 804, so the 1440p copy (2560 x 1072) is asked for, and no shorter than the
         // rows a 1080 frame needs.
@@ -286,7 +305,7 @@ mod tests {
             }
         );
         // And a 4K frame needs more rows than the video has, so it gets the most there are.
-        assert_eq!(want(3840, 1608, 2160), Want::up_to(2160));
+        assert_eq!(want(3840, 1608, 2160), Want::up_to(1608));
     }
 
     #[test]
@@ -321,16 +340,18 @@ mod tests {
         assert_eq!(choose(&small, None).unwrap(), Size::P720);
         assert_eq!(choose(&uhd, Some(Size::P2160)).unwrap(), Size::P2160);
         assert_eq!(choose(&hd, Some(Size::P720)).unwrap(), Size::P720);
-        let problem = Problem::of(&choose(&hd, Some(Size::P2160)).unwrap_err());
+        assert_eq!(choose(&hd, Some(Size::P2160)).unwrap(), Size::P2160, "4K is asked for, never chosen unasked");
+        assert_eq!(choose(&hd, None).unwrap(), Size::P1080);
+        let problem = Problem::of(&choose(&small, Some(Size::P2160)).unwrap_err());
         assert_eq!(problem.code, Code::BadInput);
         assert!(
-            problem.message.contains("4K") && problem.message.contains("1920 x 1080"),
+            problem.message.contains("4K") && problem.message.contains("1280 x 720"),
             "{}",
             problem.message
         );
         assert_eq!(
             problem.fix.as_deref(),
-            Some("Sizes it can be exported at: 720p and 1080p.")
+            Some("Sizes it can be exported at: 720p.")
         );
         assert_eq!(list(&ALL), "720p, 1080p and 4K");
         assert_eq!(list(&[Size::P720]), "720p");

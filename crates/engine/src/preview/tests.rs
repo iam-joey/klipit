@@ -97,7 +97,7 @@ fn names(clip: &ClipFile, folder: &Path, list: &CaptionList, size: Size) -> Vec<
         settings: &settings(),
         size,
         keyframes: &[0],
-        encoders: Encoders { x264: true, videotoolbox: true },
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
     })
     .unwrap()
     .into_iter()
@@ -118,7 +118,7 @@ fn bases(clip: &ClipFile, folder: &Path, list: &CaptionList, size: Size) -> Vec<
         settings: &settings(),
         size,
         keyframes: &[0],
-        encoders: Encoders { x264: true, videotoolbox: true },
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
     })
     .unwrap()
     .into_iter()
@@ -244,7 +244,7 @@ fn a_cut_leaves_the_pieces_before_it_and_the_picture_a_piece_is_cut_from_decides
             settings: &settings(),
             size: Size::P540,
             keyframes: &[0],
-            encoders: Encoders { x264: true, videotoolbox: true },
+            encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
         })
         .unwrap()
         .into_iter()
@@ -273,7 +273,7 @@ fn the_effects_of_a_piece_are_on_its_own_clock_and_an_effect_elsewhere_is_not_in
         settings: &settings(),
         size: Size::P540,
         keyframes: &[0],
-        encoders: Encoders { x264: true, videotoolbox: true },
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
     })
     .unwrap();
     let graph = |piece: &Piece| {
@@ -661,7 +661,7 @@ fn without_x264_the_pieces_are_made_by_the_hardware_encoder_and_join_without_a_s
         settings: &settings,
         size: Size::P540,
         keyframes: &[0, 30],
-        encoders: Encoders { x264: false, videotoolbox: true },
+        encoders: Encoders { x264: false, videotoolbox: true, hevc_videotoolbox: true },
     };
     let hardware = match make_look(&material, &Cancel::default()) {
         Ok(made) => made,

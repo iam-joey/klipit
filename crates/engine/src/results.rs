@@ -98,6 +98,9 @@ pub struct SizeOption {
     pub id: String,
     pub label: &'static str,
     pub is_default: bool,
+    /// Whether the video's own picture is big enough to fill this size. 4K is offered to videos that are not that big (the text and graphics are
+    /// drawn at 4K), and the screen says in plain words that the video itself is only as sharp as the original.
+    pub picture_fills: bool,
 }
 
 /// A gaming video's camera, for the person to confirm, move or say there is none. Boxes are in pixels of the video.
@@ -373,12 +376,14 @@ fn sizes_of(folder: &Path) -> Vec<SizeOption> {
         return Vec::new();
     };
     let chosen = size::choose(&manifest.info, None).ok();
-    size::available(&manifest.info)
+    let info = &manifest.info;
+    size::available(info)
         .into_iter()
         .map(|size| SizeOption {
             id: size.width().to_string(),
             label: size.label(),
             is_default: Some(size) == chosen,
+            picture_fills: size.picture_fills(info.width, info.height),
         })
         .collect()
 }

@@ -11,7 +11,7 @@
 //! is recorded in the video's `exports` folder with a fingerprint of everything the file was made from, so that the next
 //! run leaves alone every clip whose clip file, captions, sounds and picture are as they were.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -23,7 +23,7 @@ use super::check::Report;
 use super::size::{self, Size};
 use super::source::{aligned, probe, Picture};
 use super::{read_captions, render, Cancel, Inputs, Mode, Progress, Settings, Songs};
-use crate::captions::CAPTIONS_FOLDER;
+use crate::captions::{self, CAPTIONS_FOLDER};
 use crate::clips::{self, Censor, ClipFile};
 use crate::cover;
 use crate::intake::{self, fnv1a, Manifest};
@@ -258,6 +258,8 @@ struct Run<'a> {
     folder: &'a Path,
     manifest: &'a Manifest,
     size: Size,
+    /// Where each clip's file is, by the clip's name: a 4K export draws the captions again, from the file.
+    files: HashMap<String, PathBuf>,
     library: Library,
     audio: PathBuf,
     /// The export settings as written, which is what a fingerprint holds of them.
@@ -332,6 +334,11 @@ fn fingerprint(
         "audio": file_stamp(&run.audio),
         "captions": [fnv1a(&std::fs::read(captions.join("list.json"))?), drawn.join(";")],
     });
+    // A 4K file has its captions drawn at that size (the same words in the same places, but not enlarged), so it is not the file a
+    // 1080 drawing made; the other sizes are made as they always were.
+    if run.size == Size::P2160 {
+        whole["captions_drawn_at"] = json!(2160);
+    }
     // Only a clip that has effects says so, so that the clips exported before there were any are not made again.
     if !clip.effects.is_empty() {
         whole["effects"] = json!(clip.effects);
@@ -369,10 +376,13 @@ pub fn run(
     on_event: &mut dyn FnMut(Event),
 ) -> Result<Vec<Exported>> {
     let size = size::choose(&manifest.info, options.size)?;
-    let mut clips: Vec<ClipFile> = select_clips(clip_files(folder)?, options.clip)?
-        .iter()
-        .map(|file| clips::load(file))
-        .collect::<Result<_>>()?;
+    let mut clips: Vec<ClipFile> = Vec::new();
+    let mut files = HashMap::new();
+    for file in select_clips(clip_files(folder)?, options.clip)? {
+        let clip = clips::load(&file)?;
+        files.insert(clip.id.clone(), file);
+        clips.push(clip);
+    }
     if !options.only.is_empty() {
         clips.retain(|clip| options.only.contains(&clip.id));
     }
@@ -393,6 +403,7 @@ pub fn run(
         folder,
         manifest,
         size,
+        files,
         library: Library::open(home)?,
         audio: source_audio(folder, manifest),
         settings: Settings::text(home)?,
@@ -522,12 +533,33 @@ fn cover_file(run: &Run, video: &Path, was: Option<&Path>, clip: &ClipFile) {
 
 /// What to tell when the picture is smaller than `size` needs.
 fn small_picture_warning(picture: &Picture, size: Size) -> String {
+    if size == Size::P2160 {
+        return format!(
+            "The text and graphics are drawn at 4K, so they are extra sharp. The original video's picture is only {} x {}, the biggest it has, so the video itself is only as sharp as that.",
+            picture.width, picture.height
+        );
+    }
     format!(
         "The original video's picture is only {} x {}, smaller than {} needs, so it was enlarged and may look a little soft. It is the biggest picture the original has.",
         picture.width,
         picture.height,
         size.label()
     )
+}
+
+/// Draws the captions of `clip` at 2160 wide for a 4K export, in the style and at the frame rate of the usual pictures (`usual`: their folder,
+/// which says both), and returns the folder they are in. The text, the title and the end card are drawn at that size, not enlarged from 1080.
+fn draw_big(run: &Run, clip: &ClipFile, usual: &Path) -> Result<PathBuf> {
+    let file = run.files.get(&clip.id).ok_or_else(|| anyhow::anyhow!("the file of the clip {} is not known", clip.id))?;
+    let drawn: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(usual.join("list.json"))?)?;
+    let content_type = crate::effects::content_type_of(run.folder);
+    let options = captions::Options {
+        content_type: &content_type,
+        style: drawn["style"].as_str(),
+        fps: drawn["fps"].as_f64().map(|fps| fps.round() as u32),
+    };
+    captions::run_big(run.home, run.folder, std::slice::from_ref(file), &options)?;
+    Ok(run.folder.join(captions::BIG_FOLDER).join(&clip.id))
 }
 
 fn export_one(
@@ -603,7 +635,7 @@ fn export_one(
     let picture = probe(&found.file, source_start)?;
     // What was downloaded is the biggest picture the original has (a taller one is fetched where there is one), so a picture too
     // small for the size is not turned away: it is enlarged, and the person is told.
-    let warning = (!run.size.fits(picture.width, picture.height))
+    let warning = (!run.size.picture_fills(picture.width, picture.height))
         .then(|| small_picture_warning(&picture, run.size));
     if let Some(text) = &warning {
         tracing::warn!(
@@ -614,7 +646,10 @@ fn export_one(
             "{text}"
         );
     }
-    let (rendered, mix_took) = paths::in_scratch_dir("export-sound", |scratch| {
+    // A 4K file has its captions drawn at 4K (see `draw_big`), for this clip only, and taken away when the file is made.
+    let big = (run.size == Size::P2160).then(|| draw_big(run, clip, &captions)).transpose()?;
+    let drawn_in = big.as_deref().unwrap_or(&captions);
+    let made = paths::in_scratch_dir("export-sound", |scratch| {
         let started = Instant::now();
         let sound = scratch.join("sound.wav");
         mix_for_export(
@@ -628,7 +663,7 @@ fn export_one(
         let inputs = Inputs {
             clip,
             picture: &picture,
-            captions: Some(&captions),
+            captions: Some(drawn_in),
             sound: &sound,
             out: target,
             mode: options.mode,
@@ -640,7 +675,11 @@ fn export_one(
             })?,
             mix_took,
         ))
-    })?;
+    });
+    if let Some(dir) = &big {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let (rendered, mix_took) = made?;
     paths::write_atomic(
         &record_file,
         &serde_json::to_string_pretty(&Record {
@@ -702,7 +741,7 @@ mod tests {
             first_frame_at: 0.0,
             colour: crate::export::source::Colour::standard(),
         };
-        assert!(!Size::P1080.fits(picture.width, picture.height));
+        assert!(!Size::P1080.picture_fills(picture.width, picture.height));
         let text = small_picture_warning(&picture, Size::P1080);
         assert!(
             text.contains("1920 x 804") && text.contains("1080p") && text.contains("enlarged"),

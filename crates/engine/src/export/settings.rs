@@ -30,6 +30,20 @@ pub struct Final {
     pub resize: String,
 }
 
+/// 4K (2160 x 3840): the Mac's hardware encoder, since x264 at that size is many times slower for what a clip that is 1080p underneath gains.
+/// H.264 where a phone can play it (level 5.1 holds 4K at up to 30 frames a second), and H.265 for more frames than that.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FourK {
+    /// The bitrate of the H.264 file: the 1080 one is 24 Mbps at its constant quality for a picture of a quarter the pixels; text and
+    /// graphics are drawn at this size, but the video is only as sharp as the original, so it needs far less than four times as much.
+    pub video_kbps: u32,
+    /// The bitrate of the H.265 file (it holds the same picture in fewer bits).
+    pub hevc_video_kbps: u32,
+    /// The most frames a second that go in H.264 at 4K; more than that is H.265.
+    pub h264_most_fps: f64,
+}
+
 /// Preview: the Mac's hardware encoder, for a quick look.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -165,6 +179,10 @@ fn built_in_effects() -> Effects {
     built_in("effects")
 }
 
+fn built_in_fourk() -> FourK {
+    built_in("fourk")
+}
+
 fn built_in_draft() -> Draft {
     let built_in: serde_json::Value =
         serde_json::from_str(BUILT_IN).expect("the built-in settings read");
@@ -177,6 +195,9 @@ pub struct Settings {
     #[serde(rename = "final")]
     pub finished: Final,
     pub preview: Preview,
+    /// A settings file from before 4K gets the built-in numbers.
+    #[serde(default = "built_in_fourk")]
+    pub fourk: FourK,
     /// A settings file from before there was a draft gets the built-in one.
     #[serde(default = "built_in_draft")]
     pub draft: Draft,

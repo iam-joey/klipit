@@ -117,8 +117,8 @@ const TICKER = 'ticker.png';
 const IN_FLIGHT = 8;
 
 export interface RenderOptions extends SceneOptions {
-  /** The pictures are this share of the usual 1080 x 1920 (0.5 for a quick look at 540 x 960): drawn small, not scaled down afterwards,
-   * which makes them several times cheaper to draw and encode. */
+  /** The pictures are this share of the usual 1080 x 1920: 0.5 for a quick look at 540 x 960 (drawn small, not scaled down afterwards, which makes
+   * them several times cheaper to draw and encode), 2 for a 4K export at 2160 x 3840 (drawn big, not scaled up, so the text is sharp). */
   scale?: number;
 }
 

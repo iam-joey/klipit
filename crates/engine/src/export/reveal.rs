@@ -24,6 +24,9 @@ pub struct Canvas<'a> {
     pub fps: f64,
     /// The frame rate as ffmpeg is told it (`30000/1001` for 29.97).
     pub fps_text: &'a str,
+    /// The width the caption pictures (and the end card's text) were drawn at: 1080, or the frame's own width for 4K. Pictures drawn at the
+    /// frame's width are laid on as they are, the others are scaled to it.
+    pub drawn_at: u32,
 }
 
 impl Canvas<'_> {
@@ -312,7 +315,7 @@ pub fn card(
         (Some(content), Some(number)) => {
             // The picture is read as a still, turned into the picture's own colours, faded in on its transparency, and laid on black.
             let fit = match content {
-                Content::Text(_) if canvas.size == Size::default() => String::new(),
+                Content::Text(_) if canvas.drawn_at == canvas.size.width() => String::new(),
                 Content::Text(_) => format!("format=gbrap,premultiply=inplace=1,scale={width}:{height}:flags=lanczos,unpremultiply=inplace=1,"),
                 Content::Logo(_) => format!("scale=w='min(iw,{})':h='min(ih,{})':force_original_aspect_ratio=decrease:flags=lanczos,", f64::from(width) * 0.7, f64::from(height) * 0.4),
             };
@@ -349,6 +352,7 @@ mod tests {
 
     fn canvas<'a>() -> Canvas<'a> {
         Canvas {
+            drawn_at: 1080,
             size: Size::P1080,
             shape: Shape::Tall,
             fps: 30.0,
@@ -421,6 +425,12 @@ mod tests {
         assert!(graph.contains("fade=t=in:st=0:d=0.3330:alpha=1"), "{graph}");
         assert!(graph.contains("trim=end_frame=56"), "{graph}");
         assert!(graph.ends_with("[voutf][voutc]concat=n=2:v=1:a=0[vout]"), "{graph}");
+        // The end card's text drawn at the frame's own width (4K) is laid on as it is; drawn at 1080 it is scaled to a bigger frame.
+        let big = Canvas { size: Size::P2160, drawn_at: 2160, ..canvas() };
+        let on_as_it_is = finish(&made, big, "comp", "vout", Some(3), "bt709").join(";");
+        assert!(!on_as_it_is.contains("premultiply"), "{on_as_it_is}");
+        let enlarged = finish(&made, Canvas { drawn_at: 1080, ..big }, "comp", "vout", Some(3), "bt709").join(";");
+        assert!(enlarged.contains("premultiply=inplace=1,scale=2160:3840:flags=lanczos"), "{enlarged}");
         // A hard cut to black has no picture on it, and a static card no fade.
         let plain = EndCard { seconds: 0.5, text: None, image: None, colour: None, fade_in: 0.0 };
         let black = tail(None, None, Some((&plain, None)), 10.0, canvas()).unwrap();
@@ -458,7 +468,7 @@ mod tests {
     }
 
     fn small() -> Canvas<'static> {
-        Canvas { size: Size::P720, shape: Shape::Tall, fps: 25.0, fps_text: "25" }
+        Canvas { size: Size::P720, shape: Shape::Tall, fps: 25.0, fps_text: "25", drawn_at: 1080 }
     }
 
     #[test]

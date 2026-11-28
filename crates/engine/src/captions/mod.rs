@@ -27,6 +27,11 @@ pub const CAPTIONS_FOLDER: &str = "captions";
 pub const DRAFT_FOLDER: &str = "captions-draft";
 /// How big the draft's pictures are, against the usual 1080 x 1920: they are drawn at 540 x 960.
 pub const DRAFT_SCALE: f64 = 0.5;
+/// The folder that holds the pictures drawn for a 4K export (2160 wide), one folder for each clip: they are drawn at that size, not scaled up
+/// from the usual ones, and are taken away when the export is done.
+pub const BIG_FOLDER: &str = "captions-2160";
+/// How big the pictures of a 4K export are, against the usual 1080 x 1920.
+pub const BIG_SCALE: f64 = 2.0;
 /// Inside the captions folder: the clip files as the captions are drawn from them, with the swear words as the person chose to show them.
 const DRAWN_FROM_FOLDER: &str = ".clips";
 /// The folder of the Clipkit home folder with a person's own caption styles, one JSON file each.
@@ -37,6 +42,17 @@ const PLACEHOLDER_STYLE: &str = "house";
 const DRAWN_FROM_FILE: &str = ".drawn-from";
 /// Drawing a long clip takes seconds; this is only for a program that hangs.
 const LIMIT: Duration = Duration::from_secs(600);
+
+/// Which pictures are drawn: the folder they go in and how big they are against the usual 1080 x 1920.
+#[derive(Clone, Copy)]
+struct Look {
+    folder: &'static str,
+    scale: f64,
+}
+
+const USUAL: Look = Look { folder: CAPTIONS_FOLDER, scale: 1.0 };
+const DRAFT: Look = Look { folder: DRAFT_FOLDER, scale: DRAFT_SCALE };
+const BIG: Look = Look { folder: BIG_FOLDER, scale: BIG_SCALE };
 
 pub struct Options<'a> {
     /// The kind of video: "podcast" or "gaming".
@@ -54,7 +70,7 @@ pub fn fps_of(info: &VideoInfo) -> u32 {
 
 /// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
 /// are planned after it and change the clip file, which must not make the captions be drawn again.
-fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: bool) -> String {
+fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: Look) -> String {
     let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
     // Emphasis and stickers are drawn with the captions; a clip without them is drawn from what it always was.
     let drawn = clip.caption_effects();
@@ -84,9 +100,9 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: boo
             whole["zooms"] = json!(clip.zooms);
         }
     }
-    // Pictures drawn small are not the usual ones, so each has its own print.
-    if draft {
-        whole["scale"] = json!(DRAFT_SCALE);
+    // Pictures drawn at another size are not the usual ones, so each has its own print.
+    if look.scale != USUAL.scale {
+        whole["scale"] = json!(look.scale);
     }
     format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
 }
@@ -94,26 +110,19 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: boo
 /// Whether the clip's caption pictures are there and were drawn from the clip as it is now (in `style`, at `fps`). Every drawing
 /// leaves its fingerprint, so a clip that changed since, in any way and by whatever made the change, is found out here.
 pub fn current(folder: &Path, clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> bool {
-    is_current(folder, CAPTIONS_FOLDER, clip, style, fps, false)
+    is_current(folder, USUAL, clip, style, fps)
 }
 
 /// The same for the draft's pictures (see [`run_draft`]).
 pub fn draft_current(folder: &Path, clip: &ClipFile, fps: Option<u32>) -> bool {
-    is_current(folder, DRAFT_FOLDER, clip, None, fps, true)
+    is_current(folder, DRAFT, clip, None, fps)
 }
 
-fn is_current(
-    folder: &Path,
-    kind: &str,
-    clip: &ClipFile,
-    style: Option<&str>,
-    fps: Option<u32>,
-    draft: bool,
-) -> bool {
-    let at = folder.join(kind).join(&clip.id);
+fn is_current(folder: &Path, look: Look, clip: &ClipFile, style: Option<&str>, fps: Option<u32>) -> bool {
+    let at = folder.join(look.folder).join(&clip.id);
     at.join("list.json").is_file()
         && std::fs::read_to_string(at.join(DRAWN_FROM_FILE))
-            .is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps, draft))
+            .is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps, look))
 }
 
 /// What was drawn for one clip.
@@ -139,7 +148,7 @@ pub fn run(
     options: &Options,
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
-    draw(home, folder, files, options, false, on_done)
+    draw(home, folder, files, options, USUAL, on_done)
 }
 
 /// The same, drawn small (540 x 960) into the draft folder for the quick look while editing: several times faster, since the
@@ -150,7 +159,13 @@ pub fn run_draft(
     files: &[PathBuf],
     options: &Options,
 ) -> Result<Vec<Done>> {
-    draw(home, folder, files, options, true, &mut |_| {})
+    draw(home, folder, files, options, DRAFT, &mut |_| {})
+}
+
+/// The same, drawn at 2160 x 3840 into the big folder for a 4K export: the text is drawn at that size, so it is as sharp as the frame
+/// allows. The folder of a clip is `folder/captions-2160/<id>`; the caller takes it away when it is done with it.
+pub fn run_big(home: &Path, folder: &Path, files: &[PathBuf], options: &Options) -> Result<Vec<Done>> {
+    draw(home, folder, files, options, BIG, &mut |_| {})
 }
 
 fn draw(
@@ -158,10 +173,10 @@ fn draw(
     folder: &Path,
     files: &[PathBuf],
     options: &Options,
-    draft: bool,
+    look: Look,
     on_done: &mut dyn FnMut(&Done),
 ) -> Result<Vec<Done>> {
-    let kind = if draft { DRAFT_FOLDER } else { CAPTIONS_FOLDER };
+    let kind = look.folder;
     let mut inputs = Vec::new();
     let mut prints = Vec::new();
     // The logos the clips have as watermarks: the program that draws reads those pictures, and nothing else of the person's.
@@ -176,7 +191,7 @@ fn draw(
         inputs.push(write_view(home, folder, kind, file, &clip)?);
         prints.push((
             clip.id.clone(),
-            drawn_from(&clip, options.style, options.fps, draft),
+            drawn_from(&clip, options.style, options.fps, look),
         ));
     }
     let missing = || {
@@ -211,8 +226,8 @@ fn draw(
     if let Some(fps) = options.fps {
         command.args(["--fps", &fps.to_string()]);
     }
-    if draft {
-        command.args(["--scale", &DRAFT_SCALE.to_string()]);
+    if look.scale != USUAL.scale {
+        command.args(["--scale", &look.scale.to_string()]);
     }
     if own_styles.is_dir() {
         command.arg("--styles").arg(own_styles);
@@ -630,7 +645,7 @@ pub(crate) mod tests {
     #[test]
     fn a_clip_that_uses_no_new_option_has_the_fingerprint_it_always_had() {
         let plain = made();
-        assert_eq!(drawn_from(&plain, None, Some(25), false), "004fe772828b1c8d");
+        assert_eq!(drawn_from(&plain, None, Some(25), USUAL), "004fe772828b1c8d");
         let mut styled = made();
         styled.recipe = Some(
             serde_json::from_value(json!({
@@ -640,46 +655,49 @@ pub(crate) mod tests {
             }))
             .unwrap(),
         );
-        assert_eq!(drawn_from(&styled, None, Some(25), false), "e320ca91b943bb7c");
-        assert_eq!(drawn_from(&styled, Some("glow"), Some(30), true), "ddbacf79a986da09");
+        assert_eq!(drawn_from(&styled, None, Some(25), USUAL), "e320ca91b943bb7c");
+        assert_eq!(drawn_from(&styled, Some("glow"), Some(30), DRAFT), "ddbacf79a986da09");
+        // Pictures for a 4K export are drawn from the same clip but at twice the size: they are never taken for the usual ones.
+        assert_ne!(drawn_from(&styled, None, Some(25), BIG), drawn_from(&styled, None, Some(25), USUAL));
+        assert_ne!(drawn_from(&styled, None, Some(25), BIG), drawn_from(&styled, None, Some(25), DRAFT));
     }
 
     #[test]
     fn captions_are_drawn_again_only_when_what_they_are_drawn_from_changes() {
         let mut clip = made();
-        let before = drawn_from(&clip, None, Some(25), false);
+        let before = drawn_from(&clip, None, Some(25), USUAL);
         // Sounds are planned after the captions and rewrite the clip file; the captions do not care.
         clip.sounds.on = true;
         clip.scorecard = None;
-        assert_eq!(drawn_from(&clip, None, Some(25), false), before);
-        assert_ne!(drawn_from(&clip, Some("glow"), Some(25), false), before);
-        assert_ne!(drawn_from(&clip, None, Some(30), false), before);
+        assert_eq!(drawn_from(&clip, None, Some(25), USUAL), before);
+        assert_ne!(drawn_from(&clip, Some("glow"), Some(25), USUAL), before);
+        assert_ne!(drawn_from(&clip, None, Some(30), USUAL), before);
         clip.hook.lines = vec!["Another title".into()];
-        assert_ne!(drawn_from(&clip, None, Some(25), false), before);
+        assert_ne!(drawn_from(&clip, None, Some(25), USUAL), before);
         // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
         let mut carded = made();
         let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
         carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)) });
-        let light = drawn_from(&carded, None, Some(25), false);
+        let light = drawn_from(&carded, None, Some(25), USUAL);
         assert_ne!(light, before);
         carded.recipe.as_mut().unwrap().template = Some(post(true));
-        assert_ne!(drawn_from(&carded, None, Some(25), false), light);
+        assert_ne!(drawn_from(&carded, None, Some(25), USUAL), light);
         // A light leak is drawn with the captions: asking for one draws them again, and taking it off is back to what it was.
         let mut leaky = carded.clone();
-        let hard = drawn_from(&leaky, None, Some(25), false);
+        let hard = drawn_from(&leaky, None, Some(25), USUAL);
         leaky.recipe.as_mut().unwrap().cuts = Some(clips::Cuts::Leak);
-        assert_ne!(drawn_from(&leaky, None, Some(25), false), hard);
+        assert_ne!(drawn_from(&leaky, None, Some(25), USUAL), hard);
         // The flares go where the picture jumps, close-ups included: moving one moves them, and only for a clip that has them.
-        let flared = drawn_from(&leaky, None, Some(25), false);
+        let flared = drawn_from(&leaky, None, Some(25), USUAL);
         leaky.zooms.push(clips::Zoom { at: 12.0, zoom: 1.12 });
-        assert_ne!(drawn_from(&leaky, None, Some(25), false), flared);
+        assert_ne!(drawn_from(&leaky, None, Some(25), USUAL), flared);
         leaky.zooms.clear();
-        assert_eq!(drawn_from(&leaky, None, Some(25), false), flared);
+        assert_eq!(drawn_from(&leaky, None, Some(25), USUAL), flared);
         leaky.recipe.as_mut().unwrap().cuts = None;
         leaky.zooms.push(clips::Zoom { at: 12.0, zoom: 1.12 });
-        assert_eq!(drawn_from(&leaky, None, Some(25), false), hard, "a close-up is the video's, not the captions', when there is no flare");
+        assert_eq!(drawn_from(&leaky, None, Some(25), USUAL), hard, "a close-up is the video's, not the captions', when there is no flare");
         leaky.zooms.clear();
-        assert_eq!(drawn_from(&leaky, None, Some(25), false), hard);
+        assert_eq!(drawn_from(&leaky, None, Some(25), USUAL), hard);
         // Emphasis and stickers are drawn with the captions, and only those: taking them off is a change too, back to what it was.
         let mut effects = made();
         effects
@@ -688,21 +706,21 @@ pub(crate) mod tests {
                     .with("emoji", json!("fire")),
             )
             .unwrap();
-        let stickered = drawn_from(&effects, None, Some(25), false);
+        let stickered = drawn_from(&effects, None, Some(25), USUAL);
         assert_ne!(stickered, before);
         effects
             .add_effect(clips::Effect::new(clips::EffectKind::Zoom, 11.0, 12.0))
             .unwrap();
-        assert_eq!(drawn_from(&effects, None, Some(25), false), stickered);
+        assert_eq!(drawn_from(&effects, None, Some(25), USUAL), stickered);
         effects.replace_effects(Vec::new()).unwrap();
-        assert_eq!(drawn_from(&effects, None, Some(25), false), before);
+        assert_eq!(drawn_from(&effects, None, Some(25), USUAL), before);
         // Starring the swears changes the pictures; the sound choices among the star modes do not.
         let mut starred = made();
         starred.captions.swears = SwearMode::Star;
-        assert_ne!(drawn_from(&starred, None, Some(25), false), before);
+        assert_ne!(drawn_from(&starred, None, Some(25), USUAL), before);
         starred.captions.swears = SwearMode::StarBleep;
         assert_eq!(
-            drawn_from(&starred, None, Some(25), false),
+            drawn_from(&starred, None, Some(25), USUAL),
             drawn_from(
                 &{
                     let mut mute = made();
@@ -711,7 +729,7 @@ pub(crate) mod tests {
                 },
                 None,
                 Some(25),
-                false
+                USUAL
             )
         );
     }
