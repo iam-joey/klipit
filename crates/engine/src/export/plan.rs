@@ -1046,7 +1046,8 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         let drawn_at = canvas.drawn_at;
         let same_width = drawn_at == wanted.size.width();
         let resize = if same_width { String::new() } else { weighted_scale(&format!("{}:{}", wanted.size.width(), wanted.size.frame_height(clip.shape()))) };
-        graph.push(format!("[{CAPTIONS_INPUT}:v]fps={},{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p[cap]", picture.fps_text(), matrix(&picture.colour)));
+        // The colours are converted before `fps`, which repeats pictures to every frame: there are a few hundred different pictures and thousands of frames.
+        graph.push(format!("[{CAPTIONS_INPUT}:v]{resize}format=rgba,scale=out_color_matrix={}:out_range=tv:flags=bicubic,format=yuva420p,fps={}[cap]", matrix(&picture.colour), picture.fps_text()));
         // The news ticker slides along under the captions, which are drawn with a hole where it goes.
         let under = if let Some(strip) = &list.ticker {
             let factor = f64::from(wanted.size.width()) / f64::from(WIDTH);
@@ -1104,8 +1105,8 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         ]);
     }
     if let Some(strip) = &ticker_file {
-        // A still, repeated for as long as the clip is.
-        args.extend(looped_still(strip, &fps_text, fps, last_frame - reading.base + 2));
+        // One picture: the overlay keeps the last picture of an input that has ended (`eof_action=repeat`), so it is converted and scaled once, not at every frame.
+        args.extend(["-i".into(), strip.display().to_string()]);
     }
     if let Some(sound) = wanted.sound {
         args.extend(["-i".into(), sound.display().to_string()]);
@@ -1657,6 +1658,8 @@ mod tests {
         // The strip is the input after the captions, so the sound is the one after it; the captions go over the strip, which goes over the picture.
         assert!(plan.args.windows(2).any(|pair| pair[0] == "-i" && pair[1] == "/c/ticker.png"), "{:?}", plan.args);
         assert!(graph.contains("[2:v]format=rgba"), "{graph}");
+        // It is read once: the overlay keeps it on after it has ended, so it is not looped into a picture for every frame.
+        assert!(!plan.args.iter().any(|arg| arg == "-loop"), "{:?}", plan.args);
         assert!(graph.contains("[base][strip]overlay=x='-mod(round((round(t*25.000000)+0)*180.000000/25.000000),1473.500000)*1.000000':y=1524:eval=frame"), "{graph}");
         assert!(graph.contains("[ticked][cap]overlay=0:0"), "{graph}");
         assert!(plan.args.windows(2).any(|pair| pair[0] == "-map" && pair[1] == "3:a"));
@@ -2036,7 +2039,7 @@ mod tests {
         assert!(graph_of(&enlarged).contains("premultiply=inplace=1,scale=2160:3840:flags=lanczos"), "{}", graph_of(&enlarged));
         job.captions = Some((Path::new("/c"), &big));
         let drawn = build(&job, &settings()).unwrap();
-        assert!(graph_of(&drawn).contains("[1:v]fps=25/1,format=rgba,scale=out_color_matrix"), "{}", graph_of(&drawn));
+        assert!(graph_of(&drawn).contains("[1:v]format=rgba,scale=out_color_matrix=bt709:out_range=tv:flags=bicubic,format=yuva420p,fps=25/1[cap]"), "{}", graph_of(&drawn));
         assert!(!graph_of(&drawn).contains("premultiply"), "{}", graph_of(&drawn));
     }
 
