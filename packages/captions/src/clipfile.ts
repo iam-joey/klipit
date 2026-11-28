@@ -87,6 +87,10 @@ export interface EndCard {
   image?: string;
   colour?: string;
   fade_in?: number;
+  /** The content fades away again over this long at the end of the card; it stays when not given. */
+  fade_out?: number;
+  /** A look of its own for the text: `mark`, heavy upright letters across six tenths of the frame (`endcard.ts`). */
+  look?: 'mark';
 }
 
 /** The "Follow for more" badge that slides up near the bottom over the last seconds of the clip. */
@@ -106,12 +110,16 @@ export interface Recipe {
   name: string;
   captions?: RecipeCaptions;
   title?: RecipeTitle;
-  ending?: { card?: EndCard; follow?: FollowBadge; logo?: Watermark };
+  /** `fade_out`: the clip fades to black over this long at its end (the video's own: the export does it). */
+  ending?: { fade_out?: number; card?: EndCard; follow?: FollowBadge; logo?: Watermark };
   template?: RecipeTemplate;
   /** The shape of the video: `9:16` (the usual), `1:1` or `4:5`. */
   size?: Shape;
-  /** What the picture does at a cut: `leak`, a warm flare over it (`leak.ts`). Hard cuts when not given. */
-  cuts?: 'leak';
+  /**
+   * What the picture does at a cut: `leak`, a warm flare over it (`leak.ts`); `dissolve`, `slide` and `dip` are the video's own (the export draws them on the
+   * picture, and the studio's window as it plays), and nothing is drawn for them here. Hard cuts when not given.
+   */
+  cuts?: 'leak' | 'dissolve' | 'slide' | 'dip';
 }
 
 export interface ClipFile {

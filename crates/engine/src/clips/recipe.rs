@@ -465,6 +465,17 @@ pub struct EndCard {
     /// that stays to the last frame.
     #[serde(default, skip_serializing_if = "is_none_at_all")]
     pub fade_out: f64,
+    /// How the text is written: the caption style's title letters with a strong glow when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<CardLook>,
+}
+
+/// A look of its own for the text of an end card (`packages/captions/src/endcard.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardLook {
+    /// A page's mark, as the reels end on: heavy upright letters across six tenths of the frame, with only a breath of glow.
+    Mark,
 }
 
 fn is_none_at_all(value: &f64) -> bool {

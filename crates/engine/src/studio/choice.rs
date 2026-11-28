@@ -649,6 +649,7 @@ impl StyleChoice {
                     seconds: card.seconds,
                     fade_in: card.fade_in,
                     fade_out: card.fade_out,
+                    look: card.text_look,
                     text: None,
                     image: None,
                     colour: None,

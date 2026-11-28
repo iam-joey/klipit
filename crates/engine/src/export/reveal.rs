@@ -425,6 +425,7 @@ mod tests {
             colour: None,
             fade_in: 0.333,
             fade_out: 0.0,
+            look: None,
         };
         let made = tail(Some(0.5), Some(0.3), Some((&card, Some(Content::Text("/x/endcard.png".into())))), 10.0, canvas()).unwrap();
         assert_eq!(made.chain, "fade=t=in:st=0:d=0.5000:color=black,fade=t=out:st=9.7000:d=0.3000:color=black");
@@ -448,7 +449,7 @@ mod tests {
         assert!(graph.contains("fade=t=in:st=0:d=0.4700:alpha=1,fade=t=out:st=2.0333:d=0.5000:alpha=1"), "{graph}");
         assert!(graph.starts_with("[comp]fade=t=out:st=9.8340:d=0.1660:color=black"), "{graph}");
         // A hard cut to black has no picture on it, and a static card no fade.
-        let plain = EndCard { seconds: 0.5, text: None, image: None, colour: None, fade_in: 0.0, fade_out: 0.0 };
+        let plain = EndCard { seconds: 0.5, text: None, image: None, colour: None, fade_in: 0.0, fade_out: 0.0, look: None };
         let black = tail(None, None, Some((&plain, None)), 10.0, canvas()).unwrap();
         let graph = finish(&black, canvas(), "comp", "vout", None, "bt709").join(";");
         assert_eq!(graph, "color=c=black:s=1080x1920:r=30,format=yuv420p,setsar=1,trim=end_frame=15[voutc];[comp][voutc]concat=n=2:v=1:a=0[vout]");

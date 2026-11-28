@@ -576,7 +576,8 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     // the picture a little slower and the handle quicker (viapreneurs, DUJEhKvkyl3).
     let glow = built("ending", "glow").preset.ending;
     let card = glow.card.unwrap();
-    assert_eq!((glow.fade_out, card.seconds, card.fade_in, card.fade_out), (Some(0.166), 2.55, 0.47, 0.5));
+    assert_eq!((glow.fade_out, card.seconds, card.fade_in, card.fade_out, card.look), (Some(0.166), 2.55, 0.47, 0.5, Some(crate::clips::CardLook::Mark)));
+    assert_eq!(built("ending", "handle").preset.ending.card.unwrap().look, None);
     let fade = built("ending", "fadecard").preset.ending;
     let card = fade.card.unwrap();
     assert_eq!((fade.fade_out, card.seconds, card.fade_in, card.fade_out), (Some(0.2), 2.5, 0.27, 0.2));

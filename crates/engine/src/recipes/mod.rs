@@ -135,6 +135,9 @@ pub struct Card {
     /// The content fades away again over this long at the end of the card; 0 when not given.
     #[serde(default)]
     pub fade_out: f64,
+    /// A look of its own for the text (`clips::CardLook`).
+    #[serde(default)]
+    pub look: Option<clips::CardLook>,
     #[serde(default)]
     pub text: Option<String>,
     #[serde(default)]
@@ -414,6 +417,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
                 colour: card.colour.clone(),
                 fade_in: card.fade_in,
                 fade_out: card.fade_out,
+                look: card.look,
             };
             // A card with nothing on it is a long black tail: only a preset that wants a hard cut to black has one.
             (made.has_content() || !card.needs_content).then_some(made)

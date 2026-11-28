@@ -60,6 +60,9 @@ pub struct EndCard {
     /// The picture fades to black over this long before the card (`recipe.ending.fade_out`); it cuts to the card when not given.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub picture_fade: f64,
+    /// A look of its own for the handle (`clips::CardLook`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_look: Option<crate::clips::CardLook>,
 }
 
 fn is_zero(value: &f64) -> bool {

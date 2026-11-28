@@ -1648,6 +1648,49 @@ mod tests {
     }
 
     #[test]
+    fn a_move_at_the_cuts_is_drawn_on_the_joined_picture_and_a_clip_without_one_has_the_same_graph_as_ever() {
+        let picture = picture();
+        let plain = build(&wanted(&planned(), &picture, Mode::Final), &settings()).unwrap();
+        let graph_with = |cuts: &str, stage: Stage| {
+            let clip = with_recipe(json!({"name": "x", "cuts": cuts}));
+            let mut job = wanted(&clip, &picture, Mode::Final);
+            job.stage = stage;
+            job.base = (stage == Stage::Finish).then_some(Path::new("/x/base.mp4"));
+            let plan = build(&job, &settings()).unwrap();
+            (graph_of(&plan).to_string(), plan.frames)
+        };
+        // The clip's three kept stretches meet at the frames 13 and 57 of 88: its two cuts.
+        let (dissolve, frames) = graph_with("dissolve", Stage::Whole);
+        assert_eq!(frames, plain.frames, "the clip is as long as it was");
+        assert!(dissolve.contains("fps=25/1,format=yuv420p[cut];[cut]split[cuta][cutb];[cutb]tmix=frames=3[cutm];[cuta][cutm]overlay=enable='between(t,0.50000,0.58000)+between(t,2.26000,2.34000)'"), "{dissolve}");
+        assert!(dissolve.ends_with("format=yuv420p[vout]"), "{dissolve}");
+        let (slide, _) = graph_with("slide", Stage::Whole);
+        assert!(slide.contains("[cutb]tpad=start=2:start_mode=clone[cutz]") && slide.contains("shortest=1"), "{slide}");
+        let (dip, _) = graph_with("dip", Stage::Whole);
+        assert!(dip.ends_with("fps=25/1,format=yuv420p,drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='between(t,0.50000,0.54000)+between(t,2.26000,2.30000)'[vout]"), "{dip}");
+        // The light leak is drawn with the captions, and the picture alone (the base of a draft's piece) has no move on it: both are the graph of a clip with hard cuts.
+        let hard = graph_with("leak", Stage::Whole).0;
+        assert_eq!(hard, graph_of(&plain));
+        let base = |cuts: &str| graph_with(cuts, Stage::Base).0;
+        assert_eq!(base("dissolve"), base("leak"));
+        // Made from the base, the move is there.
+        assert!(graph_with("slide", Stage::Finish).0.contains("tpad=start=2"));
+        // With captions the dip goes over them.
+        let folder = crate::process::scratch("plan-dip");
+        std::fs::write(folder.join("0000.png"), b"x").unwrap();
+        let list = CaptionList { frames: vec![CaptionFrame { start: 0.0, end: 3.0, file: "0000.png".into() }], ..Default::default() };
+        let clip = with_recipe(json!({"name": "x", "cuts": "dip"}));
+        let mut job = wanted(&clip, &picture, Mode::Final);
+        job.captions = Some((&folder, &list));
+        let over = build(&job, &settings()).unwrap();
+        assert!(graph_of(&over).contains("overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p,drawbox="), "{}", graph_of(&over));
+        // The pieces of a draft that meet at the cut are made as one for a dissolve or a slide, and stay two for a dip.
+        let spans = frame_spans(&clip, &picture);
+        assert_eq!(held_cuts(&clip, &spans, 25.0), (vec![], 0));
+        assert_eq!(held_cuts(&with_recipe(json!({"name": "x", "cuts": "dissolve"})), &spans, 25.0), (vec![13, 57], 3));
+    }
+
+    #[test]
     fn a_clip_without_a_recipe_has_the_same_graph_as_ever_and_one_with_an_opening_changes_only_the_picture_before_the_captions() {
         let picture = picture();
         let plain = build(&wanted(&planned(), &picture, Mode::Final), &settings()).unwrap();
@@ -2143,6 +2186,9 @@ mod tests {
             json!({"name": "x", "bg": {"kind": "gradient", "from": "#ff7a18", "to": "#af002d"}, "pad": "rounded", "opening": {"kind": "vertical_open", "seconds": 1.0, "start_height": 0.1, "start_width": 0.4}}),
             json!({"name": "x", "bg": {"kind": "colour", "colour": "#1f3a5f"}, "opening": {"kind": "scale_up", "seconds": 0.5, "start_height": 0.3, "start_width": 0.3}}),
             json!({"name": "x", "bg": {"kind": "black"}, "ending": {"fade_out": 0.3, "card": {"seconds": 2.0, "text": "@me"}}}),
+            json!({"name": "x", "cuts": "slide", "ending": {"fade_out": 0.166, "card": {"seconds": 2.55, "fade_in": 0.47, "fade_out": 0.5, "look": "mark", "text": "@me"}}}),
+            json!({"name": "x", "cuts": "dissolve"}),
+            json!({"name": "x", "cuts": "dip"}),
         ];
         let folder = crate::process::scratch("plan-bounded");
         std::fs::write(folder.join("endcard.png"), b"x").unwrap();
@@ -2154,7 +2200,7 @@ mod tests {
             clip.recipe = Some(serde_json::from_value(recipe.clone()).unwrap());
             for with_captions in [false, true] {
                 // The end card's words are a caption picture: it needs them drawn.
-                if n == 3 && !with_captions {
+                if (n == 3 || n == 4) && !with_captions {
                     continue;
                 }
                 let list = CaptionList { width: None, frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], endcard: Some("endcard.png".into()), ticker: Some(strip.clone()), ..Default::default() };

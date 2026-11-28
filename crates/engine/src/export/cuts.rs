@@ -25,8 +25,8 @@ const EDGE_SECONDS: f64 = 0.4;
 const JUMP: f64 = 0.2;
 const ZOOM_STEP: f64 = 0.05;
 
-/// The steps a move takes at `fps`: the frame after the last step shows the new picture alone (so a move of `n` steps draws `n - 1` frames). None for a
-/// move drawn elsewhere.
+/// The steps a move takes at `fps`: the frame after the last step shows the new picture alone (so a move of `n` steps draws `n - 1` frames). 0 for a
+/// move that has no steps (the dip, and the light leak, which is drawn elsewhere).
 fn steps(kind: Cuts, fps: f64) -> i64 {
     let seconds = match kind {
         Cuts::Dissolve => DISSOLVE_SECONDS,
@@ -79,7 +79,7 @@ pub fn frames_of(clip: &ClipFile, all: &[Stretch], fps: f64) -> Vec<i64> {
 /// The cuts of `cuts` that a job for the frames `from..from + frames` of the clip can draw, on the job's own clock.
 fn inside(kind: Cuts, cuts: &[i64], from: i64, frames: i64, fps: f64) -> Vec<i64> {
     let reach = reach(kind, fps);
-    cuts.iter().map(|at| at - from).filter(|at| *at >= reach.max(0) && *at + reach.max(dip_frames(fps)) <= frames && *at < frames).collect()
+    cuts.iter().map(|at| at - from).filter(|at| *at >= reach && *at + reach.max(1) <= frames).collect()
 }
 
 /// 1 on the frames `at ..= at + last` of one cut and 0 elsewhere, as an ffmpeg expression in `t`: from half a frame before the first to half a frame after
