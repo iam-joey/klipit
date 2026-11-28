@@ -9,6 +9,9 @@ use super::super::slot::{canvas_height, face_fits, not_too_big, not_too_small, A
 
 pub struct SpeakerFocus;
 
+/// How tall the face is in a window at least, as a share of the window's height (the reels' windows are close-ups).
+const WINDOW_FACE_SHARE: f64 = 0.34;
+
 /// Where the face sits in the crop, from the top: the eyes a little above the middle looks natural.
 const FACE_HEIGHT_IN_CROP: f64 = 0.4;
 
@@ -48,10 +51,12 @@ impl Layout for SpeakerFocus {
             let crop = Area::new(((view.width - width) / 2.0).floor(), ((view.height - height) / 2.0).floor(), width, height);
             return Ok(Fit { crops: BTreeMap::from([("picture", crop)]), placement: BTreeMap::from([("picture", frame)]), enlargement, clear: Vec::new(), zoom: 1.0 });
         };
-        // A small face (a wide shot of a group) is shown closer, or not close at all when even that leaves it tiny.
+        // A small face (a wide shot of a group) is shown closer, or not close at all when even that leaves it tiny. A window is a close-up: its face is at least a
+        // share of the window's height, as far as the picture can be enlarged for it.
+        let min_face = if zones.windowed() { rules.min_face.max(WINDOW_FACE_SHARE * shown_height) } else { rules.min_face };
         let landing = focus.height * frame_width / width;
-        if landing < rules.min_face {
-            let closer = (frame_width / (rules.min_face / focus.height).min(rules.max_close) / 2.0)
+        if landing < min_face {
+            let closer = (frame_width / (min_face / focus.height).min(rules.max_close) / 2.0)
                 .floor()
                 * 2.0;
             if closer < width {

@@ -1982,8 +1982,9 @@ mod tests {
         assert!(tall.report.fallbacks.is_empty() && tall.parts.iter().all(|part| part.layout == "speaker_focus"));
         let entry = &tall.layout_settings["speaker_focus"];
         assert_eq!(entry["placement"]["picture"], json!({"x": 0, "y": 285, "width": 1080, "height": 1350}));
+        // A window is a close-up: the face (340 tall in the picture) is a third of the window's height, so the crop is closer than the tallest one the picture has.
         let crop = tall.parts[0].crop["picture"];
-        assert_eq!((crop.width, crop.height), (864, 1080));
+        assert_eq!((crop.width, crop.height), (800, 1000));
         assert!(crop.x <= 1100 && crop.x + crop.width >= 1360, "the face is whole in {crop:?}");
         // The headline is on the black above the window, and captions over the picture have the low part of the window.
         let (title, captions) = (&entry["safe_zones"]["title"], &entry["safe_zones"]["captions"]);
@@ -1999,12 +2000,12 @@ mod tests {
         let square = plan(&styled(json!({"frame": "square", "pad": "corners"})), &wanted);
         assert_eq!(square.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 0, "y": 420, "width": 1080, "height": 1080}));
         assert_eq!(square.layout_settings["speaker_focus"]["corners"], json!({"picture": 48}));
-        assert_eq!(square.parts[0].crop["picture"].width, 1080);
+        assert_eq!(square.parts[0].crop["picture"].width, 998);
         let padded = plan(&styled(json!({"frame": "tall", "pad": "rounded"})), &wanted);
         assert_eq!(padded.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 54, "y": 353, "width": 972, "height": 1215}));
-        // From a 720p video the window needs 1.875 times, which any video takes.
+        // From a 720p video the window needs 1.875 times, and a little more for the close-up: never more than the closest a small face is shown.
         let small = plan(&styled(json!({"frame": "tall", "captions": {"off": true}})), &inputs(&hd, &settings, "podcast"));
-        assert!(small.report.fallbacks.is_empty() && small.report.most_enlarged < 1.9, "{:?}", small.report);
+        assert!(small.report.fallbacks.is_empty() && small.report.most_enlarged <= 2.2, "{:?}", small.report);
         // A frame that is not a window says nothing of one: the solo picture is where it always was.
         let solo = plan(&styled(json!({"frame": "solo"})), &wanted);
         assert_eq!(solo.layout_settings["speaker_focus"]["placement"]["picture"], json!({"x": 0, "y": 0, "width": 1080, "height": 1456}));
