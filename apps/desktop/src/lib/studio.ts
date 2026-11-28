@@ -72,6 +72,9 @@ export const mappingOf = (option: StyleOption | undefined, kind: StyleKind): Map
 /** The name an option has on a video of `kind` (a gaming video has names of its own for some). */
 export const labelOf = (option: StyleOption, kind: StyleKind): string => (kind === "gaming" ? (option.gaming_label ?? option.label) : option.label);
 
+/** The few words that say what an option shows on a video of `kind`: a gaming video has its own for an option that is another thing there, and none where only the podcast's are written. */
+export const tipOf = (option: StyleOption, kind: StyleKind): string | undefined => (kind === "gaming" ? (option.gaming_tip ?? (option.applies.includes("podcast") ? undefined : option.tip)) : option.tip);
+
 export const groupsOf = (catalog: StyleCatalog): StyleGroup[] => catalog.sections.flatMap((section) => section.groups);
 
 const optionIn = (group: StyleGroup, id: string | null | undefined) => group.options.find((option) => option.id === id);
@@ -751,7 +754,8 @@ const STILL_KEYS = new Set<string>(["layout", "layout_with_blur", "background", 
  */
 export function showsInStill(group: StyleGroup, kind: StyleKind): boolean {
   if (group.play) return false;
-  return optionsFor(group, kind).every((option) => Object.keys(mappingOf(option, kind) ?? {}).every((key) => STILL_KEYS.has(key)));
+  // (What an option is on a podcast video instead, `podcast`, is not something it does on this one.)
+  return optionsFor(group, kind).every((option) => Object.keys(mappingOf(option, kind) ?? {}).every((key) => STILL_KEYS.has(key) || (key === "podcast" && kind !== "podcast")));
 }
 
 /** The choice with one option picked, and what that option brings along: what a press on it would make (`pickedWith`, `withStarts`). */

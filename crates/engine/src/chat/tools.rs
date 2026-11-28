@@ -188,7 +188,7 @@ fn core() -> Vec<Tool> {
             name: "set_layout",
             description: "Lay the whole clip out in one of the layouts and plan the crops again. Slow (a few seconds).",
             schema: object(
-                json!({"layout": {"type": "string", "enum": crate::layouts::slot::all().iter().map(|layout| layout.name()).collect::<Vec<_>>()}}),
+                json!({"layout": {"type": "string", "enum": crate::layouts::slot::all().iter().map(|layout| layout.name()).filter(|name| !crate::layouts::kinds::boxes::STUDIO_ONLY.contains(name)).collect::<Vec<_>>()}}),
                 &["layout"],
             ),
             read_only: false,

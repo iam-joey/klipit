@@ -705,6 +705,8 @@ export interface StyleOption {
   gaming_label?: string;
   /** A few words for a tooltip: what the option shows. */
   tip?: string;
+  /** The same for a gaming video, when the option is another thing there. */
+  gaming_tip?: string;
   status: StyleStatus;
   applies: StyleKind[];
   /** For whoever builds on the engine: how a ready option becomes an engine setting. Not for showing. */

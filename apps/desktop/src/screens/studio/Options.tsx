@@ -1,6 +1,6 @@
 import { memo, useId } from "react";
 import type { StyleBlocked, StyleCatalog, StyleChoice, StyleGroup, StyleKind, StyleSection } from "../../bridge/types";
-import { choiceWith, inputsOf, isPickable, labelOf, mappingOf, numberValue, numbersOf, optionsFor, showsInStill, withNumber, type TypedInput } from "../../lib/studio";
+import { choiceWith, inputsOf, isPickable, labelOf, mappingOf, numberValue, numbersOf, optionsFor, showsInStill, tipOf, withNumber, type TypedInput } from "../../lib/studio";
 import { Button } from "../../ui";
 import { Tile } from "./Still";
 
@@ -21,6 +21,8 @@ const QUESTIONS: Record<string, string> = {
   watermark: "Watermark",
   markPos: "Where?",
 };
+/** The questions that are other ones on a gaming video. */
+const GAMING_QUESTIONS: Record<string, string> = { frame: "Where do the streamer and the game sit?" };
 
 /** The width, in pixels, an option's still is drawn at (a tile is about half as wide on screen). */
 const OPTION_STILL = 240;
@@ -44,14 +46,15 @@ export const OptionGroup = memo(function OptionGroup({ group, kind, choice, bloc
     <div className="studio-group">
       {/* With pictures to look at, the group's longer note is kept for whoever points at the question. */}
       <h3 className="studio-question" title={pictured ? group.hint : undefined}>
-        {QUESTIONS[group.id] ?? group.label}
+        {(kind === "gaming" ? GAMING_QUESTIONS[group.id] : undefined) ?? QUESTIONS[group.id] ?? group.label}
       </h3>
       <div className={pictured ? "studio-tiles small" : "studio-opts"} role="group" aria-label={group.label}>
         {options.map((option) => {
           const switchedOff = mine.find((entry) => entry.option === option.id);
           const pickable = isPickable(option, kind) && !switchedOff;
           const pressed = choice[group.id] === option.id;
-          const why = switchedOff ? `${switchedOff.reason} ${switchedOff.fix}`.trim() : option.tip;
+          const tip = tipOf(option, kind);
+          const why = switchedOff ? `${switchedOff.reason} ${switchedOff.fix}`.trim() : tip;
           const note = pickable ? null : switchedOff ? "Not with your choices" : "Coming soon";
           if (pictured) {
             // An option that needs a picture of the person's own first (a background image not chosen yet) has nothing to show.
@@ -60,10 +63,10 @@ export const OptionGroup = memo(function OptionGroup({ group, kind, choice, bloc
             return <Tile key={option.id} small label={labelOf(option, kind)} choice={empty ? null : made} width={OPTION_STILL} moment={moment} pressed={pressed} disabled={!pickable} title={why} note={note} onClick={() => onPick(group, option.id)} />;
           }
           return (
-            <button key={option.id} type="button" className={`studio-opt${option.tip ? " described" : ""}`} aria-pressed={pressed} disabled={!pickable} title={switchedOff ? why : undefined} onClick={() => onPick(group, option.id)}>
+            <button key={option.id} type="button" className={`studio-opt${tip ? " described" : ""}`} aria-pressed={pressed} disabled={!pickable} title={switchedOff ? why : undefined} onClick={() => onPick(group, option.id)}>
               <span>{labelOf(option, kind)}</span>
               {note ? <span className="studio-soon">{note}</span> : null}
-              {option.tip ? <span className="studio-opt-tip">{option.tip}</span> : null}
+              {tip ? <span className="studio-opt-tip">{tip}</span> : null}
             </button>
           );
         })}

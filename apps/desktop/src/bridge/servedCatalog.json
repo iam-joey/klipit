@@ -80,6 +80,7 @@
               "label": "Full screen",
               "gaming_label": "Game only",
               "tip": "The speaker fills the whole screen, the captions on the picture under the face.",
+              "gaming_tip": "Only the game, filling the screen.",
               "status": "ready",
               "applies": [
                 "podcast",
@@ -137,6 +138,7 @@
               "label": "Whole shot",
               "gaming_label": "Game centred",
               "tip": "The whole wide picture as a band, the title above and the captions under it.",
+              "gaming_tip": "The whole stream as a band on black, the title above.",
               "status": "ready",
               "applies": [
                 "podcast",
@@ -156,6 +158,7 @@
               "id": "split",
               "label": "Split",
               "gaming_label": "Face on top, game below",
+              "gaming_tip": "The streamer on top, the game below, the title on the seam.",
               "status": "ready",
               "applies": [
                 "gaming"
@@ -168,6 +171,7 @@
               "id": "flip",
               "label": "Game on top",
               "gaming_label": "Game on top, face below",
+              "gaming_tip": "The game on top, the streamer below.",
               "status": "ready",
               "applies": [
                 "gaming"
@@ -180,6 +184,7 @@
               "id": "pip",
               "label": "Picture in picture",
               "gaming_label": "Game full, face in corner",
+              "gaming_tip": "The game fills the screen, the streamer in a round window in a corner.",
               "status": "ready",
               "applies": [
                 "gaming"
@@ -216,6 +221,7 @@
               "id": "wide",
               "label": "Wide clip",
               "gaming_label": "Wide clip",
+              "gaming_tip": "The whole stream, wide, on a dark frame.",
               "status": "ready",
               "applies": [
                 "gaming"

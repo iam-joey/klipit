@@ -186,6 +186,9 @@ pub struct Opt {
     /// A few words for a tooltip: what the option shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tip: Option<String>,
+    /// The same for a gaming video, when the option is another thing there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gaming_tip: Option<String>,
     pub status: Status,
     /// The kinds of video it applies to.
     pub applies: Vec<String>,
