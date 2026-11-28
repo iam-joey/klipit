@@ -13,6 +13,21 @@ const look = mockStudioLook("c", "Title");
 const clipFor = (patch: Parameters<typeof defaultChoice>[0] extends never ? never : Record<string, string>): PreviewClip => previewClip(look, catalog, { ...defaultChoice(catalog), ...patch } as never, openings).clip;
 
 describe("where the picture goes on the frame", () => {
+  it("draws the pieces of a gaming frame from the engine's data: the game, and the camera as a round window with a ring that a zoom grows toward", () => {
+    const base = clipFor({});
+    const clip = {
+      ...base,
+      parts: [{ ...base.parts[0]!, layout: "game_with_window", crop: { game: { x: 480, y: 0, width: 844, height: 1080 }, window: { x: 100, y: 480, width: 270, height: 270 } } }],
+      layout_settings: { game_with_window: { placement: { game: { x: 0, y: 330, width: 1080, height: 1380 }, window: { x: 24, y: 1346, width: 340, height: 340 } }, corners: { window: 170 }, rings: { window: 8 } } },
+    } as unknown as PreviewClip;
+    const plan = framePlan(clip, 12);
+    expect(plan.pieces.map((piece) => [piece.key, piece.radius, piece.ring])).toEqual([["game", 0, 0], ["window", 170, 8]]);
+    expect(plan.focus).toEqual({ x: 24 + 170, y: 1346 + 170 });
+    // The camera above the game is the face the zoom grows toward on the other frames.
+    const above = { ...clip, parts: [{ ...clip.parts[0]!, layout: "facecam_above_gameplay", crop: { face: { x: 0, y: 470, width: 390, height: 220 }, game: { x: 390, y: 0, width: 1216, height: 1080 } } }], layout_settings: { facecam_above_gameplay: { placement: { face: { x: 0, y: 0, width: 1080, height: 710 }, game: { x: 0, y: 710, width: 1080, height: 1000 } } } } } as unknown as PreviewClip;
+    expect(framePlan(above, 12).focus).toEqual({ x: 540, y: 355 });
+  });
+
   it("puts the whole picture in the band the planner placed for the centred frame", () => {
     const plan = framePlan(clipFor({}), 12);
     expect(plan.pieces).toEqual([{ key: "picture", from: { x: 0, y: 0, width: 1920, height: 1080 }, to: { x: 0, y: 576, width: 1080, height: 608 }, radius: 0, ring: 0 }]);

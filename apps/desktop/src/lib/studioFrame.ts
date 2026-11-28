@@ -11,6 +11,8 @@ export const FRAME = { width: 1080, height: 1920 } as const;
 /** The layout that puts the picture on a blurred copy of itself (the engine's `slot::FALLBACK`). */
 export const BLUR_LAYOUT = "full_frame_on_blur";
 const SPEAKER_FOCUS = "speaker_focus";
+/** The piece a zoom grows toward on the gaming frames that show the streamer: the camera's own, or the round window (`export::effects::focus`). */
+const STREAMER_PIECE: Record<string, string> = { facecam_above_gameplay: "face", gameplay_above_facecam: "face", game_with_inset: "face", game_with_window: "window" };
 
 const fx = exportSettings.effects;
 const blur = exportSettings.blur;
@@ -84,7 +86,9 @@ export function framePlan(clip: PreviewClip, source: number): FramePlan {
   }
   const area = pieces.length === 0 ? null : union(pieces.map((piece) => piece.to));
   const picture = pieces.find((piece) => piece.key === "picture");
-  const focus = picture && crops.focus ? { x: picture.to.x + ((crops.focus.x + crops.focus.width / 2 - picture.from.x) / picture.from.width) * picture.to.width, y: picture.to.y + ((crops.focus.y + crops.focus.height / 2 - picture.from.y) / picture.from.height) * picture.to.height } : null;
+  // The gaming frames with the streamer in them zoom toward the streamer's piece, as the export does (`effects::focus`): its middle.
+  const streamer = pieces.find((piece) => piece.key === STREAMER_PIECE[layout]);
+  const focus = streamer ? { x: streamer.to.x + streamer.to.width / 2, y: streamer.to.y + streamer.to.height / 2 } : picture && crops.focus ? { x: picture.to.x + ((crops.focus.x + crops.focus.width / 2 - picture.from.x) / picture.from.width) * picture.to.width, y: picture.to.y + ((crops.focus.y + crops.focus.height / 2 - picture.from.y) / picture.from.height) * picture.to.height } : null;
   return { layout, pieces, area, blurredTo: layout === BLUR_LAYOUT && picture ? picture.to.y + picture.to.height : null, focus };
 }
 
