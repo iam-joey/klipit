@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CANVAS, createScene, type ClipFile, type Place, type RecipeCaptions } from '../src/index.ts';
-import { LEAK_SECONDS, leakLevel, leakStarts } from '../src/leak.ts';
+import { LEAK_LEAD, LEAK_SECONDS, leakLevel, leakStarts } from '../src/leak.ts';
 import { timeline } from '../src/timeline.ts';
 import { canvas, changed, fixture, inkBox, styles } from './helpers.ts';
 
@@ -31,6 +31,24 @@ test('captions at the top keep clear of the title the clip has', () => {
   assert.ok(zone.y >= title.y + title.height || zone.y + zone.height <= title.y, `${JSON.stringify(zone)} overlaps the title ${JSON.stringify(title)}`);
 });
 
+test('captions at the top keep off the faces: above the highest when there is room, under the lowest when there is not', () => {
+  const clip = (face: { x: number; y: number; width: number; height: number }) =>
+    changed(fixture('podcast'), (copy) => {
+      for (const part of copy.parts) part.faces = [face];
+    });
+  const zone = (face: { x: number; y: number; width: number; height: number }) => {
+    const scene = createScene(withRecipe(clip(face), { captions: { place: 'top' }, title: { mode: 'off' } }), styles);
+    return scene.shown.find((one) => one.kind === 'caption')!.zone;
+  };
+  const roomAbove = zone({ x: 300, y: 600, width: 400, height: 500 });
+  assert.ok(roomAbove.y + roomAbove.height <= 600, JSON.stringify(roomAbove));
+  const none = zone({ x: 300, y: 60, width: 400, height: 500 });
+  assert.ok(none.y >= 560, JSON.stringify(none));
+  // Zones that were not asked to keep off faces are as they were.
+  const middle = (face: { x: number; y: number; width: number; height: number }) => createScene(withRecipe(clip(face), { captions: { place: 'middle' }, title: { mode: 'off' } }), styles).shown.find((one) => one.kind === 'caption')!.zone;
+  assert.deepEqual(middle({ x: 300, y: 600, width: 400, height: 500 }), middle({ x: 300, y: 60, width: 400, height: 500 }));
+});
+
 test('a clip whose style does not ask for the light leak has none, and one that does keeps its captions as they were', () => {
   const clip = fixture('podcast');
   const plain = createScene(clip, styles);
@@ -45,7 +63,7 @@ test('the light leak flares over the cuts: the first few, far enough apart, a li
   const time = timeline(clip.kept);
   const starts = leakStarts(clip, time);
   // Three of the four jumps of the picture are far enough apart (127.53 s, 131.69 s and 141.13 s of the video).
-  assert.deepEqual(starts.map((at) => Math.round((at + 0.12) * 100) / 100), [6.4, 10.56, 20]);
+  assert.deepEqual(starts.map((at) => Math.round((at + LEAK_LEAD) * 100) / 100), [6.4, 10.56, 20]);
   const scene = createScene(withRecipe(clip, { cuts: 'leak' }), styles, { fps: 30 });
   const leaks = scene.shown.filter((one) => one.kind === 'leak');
   assert.equal(leaks.length, 3);
@@ -64,18 +82,18 @@ test('a stretch cut out of the video is a cut, and the flare comes before it', (
     copy.kept = [{ start: 108.6, end: 112.6 }, { start: 115.6, end: 122.6 }];
   });
   const time = timeline(clip.kept);
-  assert.deepEqual(leakStarts(clip, time).map((at) => Math.round((at + 0.12) * 100) / 100), [4]);
+  assert.deepEqual(leakStarts(clip, time).map((at) => Math.round((at + LEAK_LEAD) * 100) / 100), [4]);
 });
 
-test('the flare is orange, never fully opaque, brightest at the cut and gone after half a second', () => {
+test('the flare is orange, never fully opaque, brightest at the cut and gone after a third of a second', () => {
   assert.equal(leakLevel(-0.1), 0);
   assert.equal(leakLevel(LEAK_SECONDS), 0);
-  assert.ok(leakLevel(0.12) > leakLevel(0.02) && leakLevel(0.12) > leakLevel(0.3));
+  assert.ok(leakLevel(LEAK_LEAD) > leakLevel(0.02) && leakLevel(LEAK_LEAD) > leakLevel(0.25));
   // No captions and no title, so that only the flare is drawn.
   const clip = withRecipe(fixture('hinglish'), { cuts: 'leak', captions: { off: true }, title: { mode: 'off' } });
   const scene = createScene(clip, styles, { fps: 30 });
   const { ctx } = canvas();
-  scene.draw(ctx, 0.12);
+  scene.draw(ctx, LEAK_LEAD);
   const { data } = ctx.getImageData(0, 0, CANVAS.width, CANVAS.height);
   let [reddest, alpha] = [0, 0];
   for (let i = 0; i < data.length; i += 4 * 997) {
@@ -84,10 +102,10 @@ test('the flare is orange, never fully opaque, brightest at the cut and gone aft
     reddest = Math.max(reddest, data[i]! - data[i + 2]!);
   }
   assert.ok(reddest > 60, 'warm: more red than blue');
-  assert.ok(alpha > 100 && alpha < 190, `an opacity between 0.4 and 0.75, not ${alpha / 255}`);
+  assert.ok(alpha > 100 && alpha < 235, `an opacity between 0.4 and 0.9, not ${alpha / 255}`);
   const later = canvas();
-  scene.draw(later.ctx, 0.52);
-  assert.equal(inkBox(later.ctx, 0), null, 'nothing is left of it after half a second');
+  scene.draw(later.ctx, LEAK_SECONDS + 0.02);
+  assert.equal(inkBox(later.ctx, 0), null, 'nothing is left of it afterwards');
 });
 
 test('the story lines look is small and the glow phrase look glows every word, in white and warm yellow, not green', () => {

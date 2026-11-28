@@ -433,7 +433,8 @@
                 "caption_place": "top"
               }
             }
-          ]
+          ],
+          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin."
         },
         {
           "id": "headline",
@@ -1390,7 +1391,7 @@
         "look": "film",
         "capLook": "glowphrase",
         "capAnim": "popline",
-        "capPos": "middle",
+        "capPos": "over",
         "headline": "off",
         "opening": "hard"
       }

@@ -1,4 +1,4 @@
-// The light leak: a warm orange flare that washes in from one side of the frame over a cut and fades away in half a second. It goes over the cuts of the
+// The light leak: a warm orange flare that washes in from one side of the frame over a cut and fades away in a third of a second (the study's leaks are a few frames). It goes over the cuts of the
 // clip that the picture jumps at (a stretch cut out, another speaker, a push in on the face), and, when the clip has no cut at all, once at the start.
 // It is drawn on the picture the captions are drawn on, so the preview and the export run the same code.
 
@@ -8,8 +8,8 @@ import { clamp, easeOutCubic, smoothstep } from './ease.ts';
 import type { Timeline } from './timeline.ts';
 
 /** How long the flare lasts, and how much of that it takes to come in (it is brightest at the cut), in seconds. */
-export const LEAK_SECONDS = 0.5;
-const LEAD = 0.12;
+export const LEAK_SECONDS = 0.32;
+export const LEAK_LEAD = 0.07;
 /** The most flares a clip gets, and the least time between two: a clip that flares all the time looks cheap. */
 const MOST = 3;
 const APART = 4;
@@ -19,7 +19,7 @@ const ZOOM_STEP = 0.05;
 /** A cut this close to the start or the end of the clip is no cut. */
 const EDGE = 0.4;
 /** How bright it gets at the most (opacity of the orange). */
-const PEAK = 0.62;
+const PEAK = 0.85;
 
 const zoomAt = (zooms: ClipFile['zooms'], source: number): number => (zooms ?? []).reduce((zoom, entry) => (entry.at <= source + 1e-6 ? entry.zoom : zoom), 1);
 
@@ -41,13 +41,13 @@ function cutsOf(clip: ClipFile, time: Timeline): number[] {
 export function leakStarts(clip: ClipFile, time: Timeline): number[] {
   const cuts: number[] = [];
   for (const at of cutsOf(clip, time)) if (cuts.length < MOST && (cuts.length === 0 || at - cuts[cuts.length - 1]! >= APART)) cuts.push(at);
-  return cuts.length === 0 ? [0] : cuts.map((at) => Math.max(0, at - LEAD));
+  return cuts.length === 0 ? [0] : cuts.map((at) => Math.max(0, at - LEAK_LEAD));
 }
 
 /** How bright the flare is `after` seconds since it began, from 0 to 1: in quickly, then away slowly. */
-export const leakLevel = (after: number): number => (after < 0 || after >= LEAK_SECONDS ? 0 : after < LEAD ? easeOutCubic(after / LEAD) : 1 - smoothstep((after - LEAD) / (LEAK_SECONDS - LEAD)));
+export const leakLevel = (after: number): number => (after < 0 || after >= LEAK_SECONDS ? 0 : after < LEAK_LEAD ? easeOutCubic(after / LEAK_LEAD) : 1 - smoothstep((after - LEAK_LEAD) / (LEAK_SECONDS - LEAK_LEAD)));
 
-/** Draws one flare on a frame of `width` x `height`: a glow with a pale core on one side (the other side for the next flare), drifting toward the middle as it fades. */
+/** Draws one flare on a frame of `width` x `height`: a glow on one side (the other side for the next flare), drifting toward the middle as it fades. */
 export function drawLeak(ctx: Canvas2D, width: number, height: number, after: number, side: 0 | 1): void {
   const level = leakLevel(after) * PEAK;
   if (level <= 0.005) return;
@@ -57,9 +57,9 @@ export function drawLeak(ctx: Canvas2D, width: number, height: number, after: nu
   const reach = Math.max(width, height * 0.62);
   ctx.save();
   const glow = ctx.createRadialGradient(x, y, 0, x, y, reach);
-  glow.addColorStop(0, `rgba(255,226,170,${(level * 0.95).toFixed(3)})`);
-  glow.addColorStop(0.16, `rgba(255,160,56,${(level * 0.88).toFixed(3)})`);
-  glow.addColorStop(0.5, `rgba(255,92,30,${(level * 0.42).toFixed(3)})`);
+  glow.addColorStop(0, `rgba(255,168,60,${(level * 0.95).toFixed(3)})`);
+  glow.addColorStop(0.16, `rgba(255,140,40,${(level * 0.9).toFixed(3)})`);
+  glow.addColorStop(0.5, `rgba(255,82,22,${(level * 0.42).toFixed(3)})`);
   glow.addColorStop(1, 'rgba(255,70,20,0)');
   ctx.fillStyle = glow;
   ctx.beginPath();

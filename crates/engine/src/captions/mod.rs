@@ -73,6 +73,10 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, draft: boo
         if let Some(template) = &recipe.template {
             whole["recipe"]["template"] = json!(template);
         }
+        // So is a light leak over the cuts; a clip with hard cuts is drawn from what it always was.
+        if let Some(cuts) = recipe.cuts {
+            whole["recipe"]["cuts"] = json!(cuts);
+        }
     }
     // Pictures drawn small are not the usual ones, so each has its own print.
     if draft {
@@ -635,6 +639,13 @@ pub(crate) mod tests {
         assert_ne!(light, before);
         carded.recipe.as_mut().unwrap().template = Some(post(true));
         assert_ne!(drawn_from(&carded, None, Some(25), false), light);
+        // A light leak is drawn with the captions: asking for one draws them again, and taking it off is back to what it was.
+        let mut leaky = carded.clone();
+        let hard = drawn_from(&leaky, None, Some(25), false);
+        leaky.recipe.as_mut().unwrap().cuts = Some(clips::Cuts::Leak);
+        assert_ne!(drawn_from(&leaky, None, Some(25), false), hard);
+        leaky.recipe.as_mut().unwrap().cuts = None;
+        assert_eq!(drawn_from(&leaky, None, Some(25), false), hard);
         // Emphasis and stickers are drawn with the captions, and only those: taking them off is a change too, back to what it was.
         let mut effects = made();
         effects

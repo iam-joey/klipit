@@ -59,6 +59,9 @@ export interface Scene {
 
 /** Floating point noise in times that sit on the frame grid. */
 const EPS = 1e-6;
+/** How tall the room for captions near the top is (two lines), and how far they keep from a face, in pixels of the frame. */
+const TOP_ROOM = 220;
+const FACE_GAP = 12;
 /** The height of the strip of the picture a line of captions is read over, round the middle of its zone. */
 const LINE = 120;
 
@@ -109,8 +112,9 @@ function titleRoom(clip: ClipFile, part: number): Rect {
 }
 
 /**
- * The room for the captions of a part of the clip. `below` is the one the layout planned. `over` and `middle` put it over the picture (round
- * a share of the picture's height, no lower than planned), and clear of the room the title has when the clip has one.
+ * The room for the captions of a part of the clip. `below` is the one the layout planned. `over`, `middle` and `top` put it over the picture (round
+ * a share of the picture's height, no lower than planned), and clear of the room the title has when the clip has one. `top` is a room of about two
+ * lines and keeps off the faces: above the highest of them when there is room, else under the lowest.
  */
 function captionZone(clip: ClipFile, part: number, where: Place): Rect {
   const { captions } = zonesOf(clip, part);
@@ -118,11 +122,21 @@ function captionZone(clip: ClipFile, part: number, where: Place): Rect {
   const picture = clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement?.picture;
   if (where === 'below' || !picture) return captions;
   const lowest = captions.y + captions.height;
-  let y = Math.min(Math.max(0, picture.y + PLACES[where].at * picture.height - captions.height / 2), lowest - captions.height);
-  if ((clip.recipe?.template || clip.recipe?.title?.mode !== 'off') && y < title.y + title.height && y + captions.height > title.y) {
-    y = title.y + title.height + captions.height <= lowest ? title.y + title.height : Math.max(0, title.y - captions.height);
+  const height = where === 'top' ? Math.min(captions.height, TOP_ROOM) : captions.height;
+  const titled = clip.recipe?.template || clip.recipe?.title?.mode !== 'off';
+  let y = Math.min(Math.max(0, picture.y + PLACES[where].at * picture.height - height / 2), lowest - height);
+  if (titled && y < title.y + title.height && y + height > title.y) {
+    y = title.y + title.height + height <= lowest ? title.y + title.height : Math.max(0, title.y - height);
   }
-  return { ...captions, y };
+  const faces = where === 'top' ? (clip.parts[part]?.faces ?? []) : [];
+  if (faces.some((face) => y < face.y + face.height + FACE_GAP && y + height > face.y - FACE_GAP)) {
+    const floor = titled && title.y + title.height <= y + height ? title.y + title.height : 0;
+    const above = Math.min(...faces.map((face) => face.y)) - FACE_GAP - height;
+    const below = Math.max(...faces.map((face) => face.y + face.height)) + FACE_GAP;
+    if (above >= floor) y = above;
+    else if (below + height <= lowest) y = below;
+  }
+  return { ...captions, y, height };
 }
 
 const lookOf = (style: CaptionStyle | TitleStyle): block.Look => ({
