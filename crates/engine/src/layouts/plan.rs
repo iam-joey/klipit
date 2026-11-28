@@ -251,6 +251,10 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
                 report.groups.entry(here.len().min(4)).or_default().uncut += 1;
             }
             made
+        } else if let (false, [alone], Some(layout)) = (look.several.is_empty(), here.as_slice(), slot::find(&wanted)) {
+            // One person in the shot, in a clip whose style says how the shots with several are shown: the one-person frame on that person, whoever else was
+            // taken for a face now and then (a picture on the wall, someone far behind).
+            stretches_of(layout, &Ground { people: std::slice::from_ref(&people[*alone]), ..ground }, &mut report.fallbacks)
         } else {
             // A frame with several people (of a clip from before the choice by shot) is used only where that many are on screen together; anywhere else the usual frame is.
             let several = look.frame.and_then(|frame| several(frame, &ground, &mut report.fallbacks));
@@ -780,8 +784,11 @@ fn stacked(frame: Framing, ground: &Ground, here: &[usize]) -> Result<Vec<Stretc
 /// biggest (a face in a picture on the wall, or someone far behind, is not one of the people of the shot), each once.
 fn present(ground: &Ground) -> Vec<usize> {
     let (people, span) = (ground.people, (ground.atom.start, ground.atom.end));
+    // Against whoever was found most often: a short shot has few looks, and those right at a cut are left out.
+    let seen = |person: &Person| person.track.iter().filter(|point| point.t >= span.0 - 1e-6 && point.t < span.1).count() as f64;
+    let most = people.iter().map(seen).fold(0.0, f64::max);
     let mut here: Vec<(usize, Area)> = (0..people.len())
-        .filter(|&person| presence(&people[person], span, ground.settings.scan.face_fps) >= THERE)
+        .filter(|&person| most > 0.0 && seen(&people[person]) / most >= THERE)
         .filter_map(|person| Some((person, ground.box_at(person, span)?)))
         .collect();
     here.sort_by(|a, b| people[b.0].share.total_cmp(&people[a.0].share));
@@ -795,8 +802,8 @@ fn present(ground: &Ground) -> Vec<usize> {
     kept.into_iter().map(|(person, _)| person).collect()
 }
 
-/// A person is one of the people of a shot when their face was found in this share of the looks in it: less than for the old frames (`TOGETHER`), since the
-/// small faces of a wide shot are not found at every look.
+/// A person is one of the people of a shot when their face was found this often against whoever was found most in it: the small faces of a wide shot are
+/// not found at every look.
 const THERE: f64 = 0.4;
 /// A face this share of the tallest in the shot, or more, is one of its people.
 const OF_A_SIZE: f64 = 0.5;
