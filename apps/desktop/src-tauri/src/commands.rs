@@ -470,6 +470,13 @@ pub fn export_clips(
         .map_err(problem)
 }
 
+/// Where an export of this video's clips would go, and why it cannot when the folder cannot be saved in.
+#[tauri::command]
+pub async fn export_place(key: String) -> Reply<results::ExportPlace> {
+    // Trying the folder touches the disk, which can be a slow outside one.
+    blocking(move || results::export_place(&key).map_err(problem)).await
+}
+
 #[tauri::command]
 pub async fn transcript_text(key: String) -> Reply<String> {
     blocking(move || results::transcript_text(&key).map_err(problem)).await

@@ -332,6 +332,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
 
       {exporting && results && key ? (
         <ExportDialog
+          videoKey={key}
+          onFolderChanged={() => void reload()}
           sizes={sizes}
           count={chosen.length}
           folder={results.export_folder}

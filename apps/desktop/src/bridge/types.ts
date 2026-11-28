@@ -585,6 +585,13 @@ export interface FacecamAsk {
   confirmed: boolean;
 }
 
+/** Where finished clips go: the export folder of the settings, the video's own folder inside it, and in plain words why nothing can be saved there (null when it can). */
+export interface ExportPlace {
+  root: string;
+  folder: string;
+  problem: string | null;
+}
+
 /** Everything the Results screen draws for one video. */
 export interface Results {
   video: VideoSummary;
@@ -598,7 +605,7 @@ export interface Results {
   sizes: SizeOption[];
   /** For a gaming video once its layouts are planned; null otherwise. */
   facecam: FacecamAsk | null;
-  /** Where "Export selected" puts the files (the Settings folder, plus the video's own folder). */
+  /** Where "Export selected" puts the files (the Settings folder, plus the video's own folder): one folder for each clip inside it. */
   export_folder: string;
   /** The thinking model that picked the clips, by name ("Sonnet"), when it is known. */
   picked_with: string | null;
@@ -1018,6 +1025,8 @@ export interface Bridge {
   setCamera(key: string, box: Rect | null): Promise<JobView>;
   /** Makes the finished files of the ticked clips at one size (`SizeOption.id`) in the export folder. */
   exportClips(key: string, ids: string[], size: string): Promise<JobView>;
+  /** Where an export of this video's clips would go now, and whether files can be saved there. Nothing is made. */
+  exportPlace(key: string): Promise<ExportPlace>;
   /** The transcript written so far, for a screen opened part-way. */
   transcriptText(key: string): Promise<string>;
   /** A quick look at one clip as it is now: a small video made in a second or two, for the editing loop. Ask again after every edit; only what the edit touched is made again. `size` is 540 (the default), 720 or 1080. */

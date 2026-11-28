@@ -115,6 +115,7 @@ pub fn run() {
             commands::show_more,
             commands::set_camera,
             commands::export_clips,
+            commands::export_place,
             commands::transcript_text,
             commands::render_preview,
             commands::make_cover,

@@ -50,6 +50,13 @@ export function folderName(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
 }
 
+/** A long path with its middle left out ("/Users/you/Mov…/How to get a deeper voice"), so that both where it is and its own name can be read. */
+export function shortPath(path: string, most = 56): string {
+  if (path.length <= most) return path;
+  const head = Math.floor((most - 1) * 0.4);
+  return `${path.slice(0, head)}…${path.slice(path.length - (most - 1 - head))}`;
+}
+
 /** "Took 12 min", "Took 1 h 5 min", "Took under a minute": how long finding the clips took, in seconds. */
 export function tookText(seconds: number): string {
   const minutes = Math.round(seconds / 60);

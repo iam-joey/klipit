@@ -511,6 +511,30 @@ pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
     })
 }
 
+/// Where an export of a video's clips would go now, for the export dialog to show before anything is made.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportPlace {
+    /// The export folder of the settings.
+    pub root: PathBuf,
+    /// The video's own folder inside it, which holds a folder for each clip.
+    pub folder: PathBuf,
+    /// In plain words, why nothing can be saved there; none when it can.
+    pub problem: Option<String>,
+}
+
+pub fn export_place(key: &str) -> Result<ExportPlace> {
+    let video = Library::open()?.video(key)?.ok_or_else(|| {
+        Problem::new(Code::BadInput, "That video is not in the library.")
+            .fix("Go back to Home and find clips again.")
+    })?;
+    let folder = batch::default_folder(&video.title);
+    Ok(ExportPlace {
+        root: crate::settings::load().export_folder(),
+        problem: batch::folder_problem(&folder),
+        folder,
+    })
+}
+
 /// The transcript written so far for a video, as plain text.
 pub fn transcript_text(key: &str) -> Result<String> {
     let transcript = speech::saved(&folder_of(key))?;

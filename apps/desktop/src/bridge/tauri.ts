@@ -62,6 +62,7 @@ export const tauriBridge: Bridge = {
   showMore: (key) => ask("show_more", { key }),
   setCamera: (key, box) => ask("set_camera", { key, rect: box }),
   exportClips: (key, ids, size) => ask("export_clips", { key, ids, size }),
+  exportPlace: (key) => ask("export_place", { key }),
   transcriptText: (key) => ask("transcript_text", { key }),
   makeCover: (key, clip) => ask("make_cover", { key, clip }),
   async saveCover(key, clip, suggestedName) {

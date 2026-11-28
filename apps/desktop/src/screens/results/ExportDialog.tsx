@@ -1,5 +1,8 @@
-import { useState } from "react";
-import type { ExportSongs, SizeOption } from "../../bridge/types";
+import { useEffect, useState } from "react";
+import type { ExportPlace, ExportSongs, SizeOption } from "../../bridge/types";
+import { useBridge } from "../../context";
+import { shortPath } from "../../lib/format";
+import { toProblem } from "../../lib/problem";
 import { plural, sizeNote } from "../../lib/results";
 import { Button } from "../../ui";
 import { Dialog } from "../../ui/Dialog";
@@ -9,8 +12,34 @@ const SONGS: { id: ExportSongs; label: string; note: string }[] = [
   { id: "clean", label: "Clean + song card", note: "Voice only. Add the song in Instagram." },
 ];
 
-/** Which size to export at, and whether the clip's song is in the video or only named on a card next to it. Only the sizes the video can really fill are offered. */
-export function ExportDialog({ sizes, count, folder, songs: first, hasMusicFolder, onChooseMusicFolder, onExport, onClose }: { sizes: SizeOption[]; count: number; folder: string; songs: ExportSongs; hasMusicFolder: boolean; onChooseMusicFolder: () => void; onExport: (size: SizeOption["id"], songs: ExportSongs) => void; onClose: () => void }) {
+/**
+ * Which size to export at, whether the clip's song is in the video or only named on a card next to it, and where the files go. Only the
+ * sizes the video can really fill are offered. The folder is the export folder of the settings, so one chosen here is remembered; a folder
+ * that cannot be saved in is said here, before anything is made.
+ */
+export function ExportDialog({ videoKey, sizes, count, folder, songs: first, hasMusicFolder, onChooseMusicFolder, onExport, onFolderChanged, onClose }: { videoKey: string; sizes: SizeOption[]; count: number; folder: string; songs: ExportSongs; hasMusicFolder: boolean; onChooseMusicFolder: () => void; onExport: (size: SizeOption["id"], songs: ExportSongs) => void; onFolderChanged: () => void; onClose: () => void }) {
+  const bridge = useBridge();
+  const [place, setPlace] = useState<ExportPlace | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    void bridge.exportPlace(videoKey).then(setPlace, () => {});
+  }, [bridge, videoKey]);
+  const saveTo = place?.folder ?? folder;
+  const trouble = failed ?? place?.problem ?? null;
+
+  async function changeFolder() {
+    setFailed(null);
+    try {
+      const chosen = await bridge.chooseFolder(place?.root ?? null);
+      if (!chosen) return;
+      await bridge.saveSettings({ ...(await bridge.getSettings()), export_folder: chosen });
+      setPlace(await bridge.exportPlace(videoKey));
+      onFolderChanged();
+    } catch (thrown) {
+      setFailed(toProblem(thrown).message);
+    }
+  }
+
   const [songs, setSongs] = useState<ExportSongs>(first);
   const [size, setSize] = useState<SizeOption["id"]>((sizes.find((s) => s.is_default) ?? sizes[sizes.length - 1]).id);
   const softFourK = sizes.some((s) => s.id === "2160" && !s.picture_fills);
@@ -39,10 +68,23 @@ export function ExportDialog({ sizes, count, folder, songs: first, hasMusicFolde
           <Button onClick={onChooseMusicFolder}>Choose music folder…</Button>
         </div>
       ) : null}
-      <p className="muted small selectable">The files go in {folder}. Next to each video is a small text file with the song, where to start it and how loud.</p>
+      <div className="row spread">
+        <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+          <strong>Save to</strong>
+          <span className="path selectable" title={saveTo}>{shortPath(saveTo, 40)}</span>
+        </div>
+        <Button onClick={() => void changeFolder()}>Change…</Button>
+      </div>
+      {trouble ? (
+        <div className="notice" role="alert">
+          <div className="notice-title">Clips can’t be saved in this folder</div>
+          <div>{trouble} Press Change… to choose another folder.</div>
+        </div>
+      ) : null}
+      <p className="muted small">Each clip gets its own folder with its video, cover picture, caption, and a small text file with the song, where to start it and how loud.</p>
       <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="primary" onClick={() => onExport(size, songs)}>
+        <Button variant="primary" disabled={trouble !== null} onClick={() => onExport(size, songs)}>
           Export
         </Button>
       </div>

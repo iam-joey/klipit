@@ -233,6 +233,15 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     ...createHealthMock(scenario, delay),
     ...createAboutMock({ ready: scenario === "update_ready", say, delay }),
     ...createChatMock({ fast, availability: chat }),
+    // Where the files go follows the export folder of the settings; a folder of the system is one that cannot be saved in.
+    openVideo: async (key) => {
+      const opened = await videos.openVideo(key);
+      return { ...opened, export_folder: `${settings.export_folder ?? info.default_export_folder}/${opened.video.title}` };
+    },
+    exportPlace: async (key) => {
+      const root = settings.export_folder ?? info.default_export_folder;
+      return { root, folder: `${root}/${(await videos.openVideo(key)).video.title}`, problem: root.startsWith("/System") ? "Clipkit is not allowed to save files in this folder." : null };
+    },
     chooseFolder: async () => "/Users/you/Desktop/Clips",
     chooseImage: async () => "/Users/you/Pictures/logo.png",
     showPicture: async (path) => path,
