@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clips::{CaptionAnim, CaptionPlace, Cuts, Emph, FollowBadge, Framing, Pad, Shape, Template, Title};
+use crate::clips::{CaptionAnim, CaptionPlace, Cuts, Emph, FollowBadge, Framing, Group as Several, Pad, Shape, Template, Title};
 use crate::recipes::{EffectTemplate, PresetMusic};
 
 const BUILT_IN: &str = include_str!("catalog.json");
@@ -85,6 +85,13 @@ pub struct Mapping {
     /// where there are not enough people on screen for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Framing>,
+    /// How the shots with two, three and four people in them are shown (`recipe.several`): each is the choice of its own group of the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub two: Option<Several>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub three: Option<Several>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub four: Option<Several>,
     /// How tall the video is (`recipe.size`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Shape>,
@@ -159,6 +166,9 @@ pub struct Opt {
     /// Another name for it on a gaming video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gaming_label: Option<String>,
+    /// A few words for a tooltip: what the option shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip: Option<String>,
     pub status: Status,
     /// The kinds of video it applies to.
     pub applies: Vec<String>,

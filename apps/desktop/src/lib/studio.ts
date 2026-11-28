@@ -13,8 +13,12 @@ export interface Mapping {
   layout?: string;
   layout_with_blur?: string;
   background?: string;
-  /** How the people sit in the frame, for the frames that have a plan of their own (`pip`, `split`, `trio`, and the windows `tall` and `square`): the plan is `frame:{frame}`. */
+  /** The one-person frame (`solo`, `tall`, `square`, `close`, `centered`): with the choices for two, three and four people it names the plan (`planKeyOf`). */
   frame?: string;
+  /** How the shots with two, three and four people are shown (`speaker`, `stacked`, `side`, `pip`, `grid`, `whole`): each is the choice of its own group. */
+  two?: string;
+  three?: string;
+  four?: string;
   /** The shape of the video (`1:1`, `4:5`) and the padding round the picture (`padded`, `rounded`, or `corners` for rounded corners alone). */
   size?: string;
   pad?: string;
@@ -213,7 +217,7 @@ export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, v
  * The recipe the preview's clip carries: the captions package's own type for what it draws (so that a field changed there changes here, and the two cannot differ), and the
  * fields only the video's frame, opening and emphasis read, which the captions package leaves alone (`Recipe` in crates/engine/src/clips/recipe.rs).
  */
-type Recipe = CaptionsRecipe & { pad?: string; frame?: string; bg?: Record<string, string>; opening?: Opening; emph?: string };
+type Recipe = CaptionsRecipe & { pad?: string; frame?: string; several?: { two?: string; three?: string; four?: string }; bg?: Record<string, string>; opening?: Opening; emph?: string };
 type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
 /** `scorecard`: what picking marked of the clip that the emphasis reads: its punchlines, and where its strongest line is. */
 export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] }; scorecard?: { punchlines?: { start: number; end: number }[]; peak_at?: number | null } };
@@ -340,15 +344,116 @@ const USUAL_STRENGTH = 0.5;
 /** How long an effect lasts when the list does not say (`EffectKind::usual_seconds`). */
 const USUAL_SECONDS: Record<string, number> = { zoom: 1, push_in: 4, shake: 0.4, flash: 0.3, whip: 0.35, emphasis: 0.5, sticker: 1.4 };
 
+/** The groups of the list for the shots with two, three and four people, and how many people each is for. */
+const PEOPLE_GROUPS = [
+  ["frame2", 2],
+  ["frame3", 3],
+  ["frame4", 4],
+] as const;
+
+/** Whether a group of the list is for this clip: the groups for two, three and four people only when the clip has shots with that many (`look.groups`). */
+export function groupIsFor(look: Pick<StudioLook, "groups"> | null | undefined, group: string): boolean {
+  if (!PEOPLE_GROUPS.some(([id]) => id === group)) return true;
+  return !!look?.groups?.[group];
+}
+
+/**
+ * The key of the plan a choice's frames mean (`studio::look::frame_key`): the one-person frame, and the choice for each group the clip has shots for
+ * (`frame:solo+2stacked`). A card has its own layout, which shows every shot whole.
+ */
+export function planKeyOf(catalog: StyleCatalog, choice: StyleChoice, look: Pick<StudioLook, "groups">): string {
+  const templated = mappingsOf(catalog, choice).find((mapping) => mapping.template);
+  const card = templated?.template ? CARD_LAYOUTS[templated.template.kind] : undefined;
+  if (card) return card;
+  return `frame:${choice.frame}` + PEOPLE_GROUPS.filter(([group]) => look.groups?.[group]).map(([group, people]) => `+${people}${choice[group]}`).join("");
+}
+
+/**
+ * What to say next to a choice for the shots with several people when some of them could not be shown that way: the people are too small to cut out, and those
+ * shots show whole. Nothing when every shot is as chosen. Never silent: the plan says how many (`StudioPlan.uncut`).
+ */
+export function frameNotes(plan: Pick<StudioPlan, "uncut"> | null | undefined): { group: StyleGroupId; note: string }[] {
+  return PEOPLE_GROUPS.flatMap(([group]) => {
+    const found = plan?.uncut?.[group];
+    if (!found || found.uncut === 0) return [];
+    const all = found.uncut === found.shots;
+    const note = found.shots === 1 ? "In this shot the people are too small to cut out, so it shows the whole shot." : all ? `In all ${found.shots} of these shots the people are too small to cut out, so they show the whole shot.` : `In ${found.uncut} of ${found.shots} shots the people are too small to cut out; ${found.uncut === 1 ? "that one shows" : "those show"} the whole shot.`;
+    return [{ group: group as StyleGroupId, note }];
+  });
+}
+
 /** Whether the captions are not on the empty canvas under the picture (off, or in any place over the picture): `Recipe::captions_on_picture`, which the engine plans the solo frame with. */
 export const onPicture = (captionsOff: boolean, place: string | undefined): boolean => captionsOff || (place !== undefined && place !== "below");
 
+/** Whether the one-person picture fills the whole frame (`Recipe::fills_frame`): the full-screen frame always does, and any frame when the captions are off or over the picture. */
+export const fillsFrame = (frame: string | undefined, captionsOff: boolean, place: string | undefined): boolean => frame === "solo" || onPicture(captionsOff, place);
+
+/** The padding whose plan a padding with rounded corners shares, and the roundness of a card when the engine does not say (`shapes.card.radius`). */
+const ROUND_OF: Record<string, string | undefined> = { rounded: "padded", corners: "none" };
+const CARD_RADIUS = 48;
+const roundedPlans = new WeakMap<StudioPlan, Map<number, StudioPlan>>();
+
 /**
- * The plan of a layout (or of a frame with several people, `frame:pip`) at a shape and padding: from `look.shaped`, or the usual 9:16 edge-to-edge one.
- * `whole`: the captions are off or over the picture, and the solo frame's picture then fills the frame (`Recipe::captions_on_picture`): its own plans.
+ * A plan with the corners of its pictures rounded (`layouts::plan::round_corners`): every piece that has no roundness of its own gets `radius`; a card's own
+ * window keeps its. The same object for the same plan, so that what is drawn from it is not drawn again.
+ */
+export function roundedPlan(plan: StudioPlan, radius: number): StudioPlan {
+  const kept = roundedPlans.get(plan) ?? new Map<number, StudioPlan>();
+  roundedPlans.set(plan, kept);
+  let made = kept.get(radius);
+  if (!made) {
+    const settings = Object.fromEntries(
+      Object.entries(plan.layout_settings).map(([name, entry]) => {
+        const pieces = Object.keys(entry?.placement ?? {});
+        if (!entry || pieces.length === 0 || Object.values(CARD_LAYOUTS).includes(name)) return [name, entry];
+        const own = (entry as { corners?: Record<string, number> }).corners ?? {};
+        return [name, { ...entry, corners: Object.fromEntries(pieces.map((piece) => [piece, own[piece] ?? radius])) }];
+      }),
+    );
+    made = { ...plan, layout_settings: settings };
+    kept.set(radius, made);
+  }
+  return made;
+}
+
+/**
+ * The plans a choice needs that the screen shows at once (`studio::look::first_keys`): its own, the same with each other option of the one-person frame and of
+ * each group the clip has shots for (what the option tiles show), and those of `also` (the ready-made looks of the gallery).
+ */
+export function plansNeeded(catalog: StyleCatalog, choice: StyleChoice, look: Pick<StudioLook, "groups">, also: StyleChoice[] = []): string[] {
+  const keys = new Set<string>([planKeyOf(catalog, choice, look)]);
+  for (const group of groupsOf(catalog)) {
+    if (group.id !== "frame" && !(PEOPLE_GROUPS.some(([id]) => id === group.id) && look.groups?.[group.id])) continue;
+    for (const option of optionsFor(group).filter(isPickable)) keys.add(planKeyOf(catalog, choiceWith(catalog, choice, group.id, option.id), look));
+  }
+  for (const other of also) keys.add(planKeyOf(catalog, other, look));
+  return [...keys];
+}
+
+/** Whether the engine has not planned a key yet (it is neither planned nor refused). */
+export const notPlanned = (look: Pick<StudioLook, "plans" | "unplanned">, key: string): boolean => !(key in look.plans) && !(key in look.unplanned);
+
+/** A look with the plans of another answer for the same clip put with its own (the plans asked for after the screen opened). */
+export function withPlans(look: StudioLook, more: Pick<StudioLook, "plans" | "unplanned" | "shaped">): StudioLook {
+  const shaped: NonNullable<StudioLook["shaped"]> = { ...look.shaped };
+  for (const [at, plans] of Object.entries(more.shaped ?? {})) shaped[at] = { ...shaped[at], ...plans };
+  return { ...look, plans: { ...look.plans, ...more.plans }, unplanned: { ...look.unplanned, ...more.unplanned }, shaped };
+}
+
+/**
+ * The plan with a key (`planKeyOf`: a one-person frame with the choices for the shots with several people, or a card's layout) at a shape and padding: from
+ * `look.shaped`, or the usual 9:16 edge-to-edge one. `whole`: the captions are off or over the picture, which a window and the pieces of several people are
+ * planned for apart (`{size}|{pad}|whole`); the full-screen frame has one plan, which always fills the frame. Null for a key the engine has not planned
+ * (yet: `notPlanned`).
  */
 export function planFor(look: StudioLook, key: string | null, size: string, pad: string, whole = false): StudioPlan | null {
   if (!key) return null;
+  // Rounded corners change nothing of a plan but its corners: the plan without them, rounded here.
+  const flat = ROUND_OF[pad];
+  if (flat) {
+    const plan = planFor(look, key, size, flat, whole);
+    return plan && roundedPlan(plan, look.corner_radius ?? CARD_RADIUS);
+  }
   const filled = whole ? look.shaped?.[`${size}|${pad}|whole`]?.[key] : undefined;
   if (filled) return filled;
   const usual = size === "9:16" && pad === "none";
@@ -360,7 +465,7 @@ export function planFor(look: StudioLook, key: string | null, size: string, pad:
  * (how captions arrive and where they sit, the headline, the opening, the end card). What `Styler::put_on` and the planner write, without writing.
  * `plan` is null when the choice has no layout of its own (the clip keeps the one it has). The clip's own effects stay, except those the rules put there.
  */
-export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: StyleChoice, openings: Record<string, Opening>): { clip: PreviewClip; layout: string | null; plan: StudioPlan | null; whole: boolean } {
+export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: StyleChoice, openings: Record<string, Opening>): { clip: PreviewClip; layout: string | null; key: string; plan: StudioPlan | null; whole: boolean } {
   const layout = layoutOf(catalog, choice);
   const mappings = mappingsOf(catalog, choice);
   const frame = mappings.find((mapping) => mapping.frame)?.frame;
@@ -369,8 +474,11 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   // A card or sticker has its own layout, over the frame's (the frames that show several people are for the usual layouts).
   const place = mappings.find((mapping) => mapping.caption_place)?.caption_place;
   const captionsOff = mappings.some((mapping) => mapping.captions_off);
-  const whole = onPicture(captionsOff, place);
-  const plan = planFor(look, frame && !mappings.some((mapping) => mapping.template) ? `frame:${frame}` : layout, size ?? "9:16", pad ?? "none", whole);
+  const whole = fillsFrame(frame, captionsOff, place);
+  const key = planKeyOf(catalog, choice, look);
+  const plan = planFor(look, key, size ?? "9:16", pad ?? "none", whole);
+  const several = { two: mappings.find((mapping) => mapping.two)?.two, three: mappings.find((mapping) => mapping.three)?.three, four: mappings.find((mapping) => mapping.four)?.four };
+  const blurred = mappings.some((mapping) => mapping.background === "blur");
   const base = look.clip as PreviewClip;
   const title = mappings.find((mapping) => mapping.title)?.title;
   const card = mappings.find((mapping) => mapping.end_card)?.end_card;
@@ -386,6 +494,9 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(size ? { size: size as Shape } : {}),
     ...(pad ? { pad } : {}),
     ...(frame ? { frame } : {}),
+    ...(several.two || several.three || several.four ? { several: JSON.parse(JSON.stringify(several)) as NonNullable<Recipe["several"]> } : {}),
+    // A blurred copy of the video behind everything (a colour, a gradient and a picture are drawn from `backgroundOf`).
+    ...(blurred ? { bg: { kind: "blur" } } : {}),
     captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim as RecipeCaptions["anim"], place: place as RecipeCaptions["place"], ...(captionsOff ? { off: true } : {}) },
     ...(title ? { title: title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : ({ ...title } as RecipeTitle) } : {}),
     ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
@@ -402,7 +513,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     effects: [...own, ...effectsOf(mappings, base.kept), ...emphasisEffects(emph, base)],
     recipe,
   };
-  return { clip, layout, plan, whole };
+  return { clip, layout, key, plan, whole };
 }
 
 // ------------------------------------------------------------------------------------------------------------------- what a clip has now
@@ -428,14 +539,20 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
   const shows = (mapping: Mapping): boolean | undefined => {
     const checks: boolean[] = [];
     if (mapping.layout || mapping.layout_with_blur) {
+      // A style that says the frame is read from the frame (the shots with several people have layouts of their own); else the layout is all there is.
       const plain = mapping.layout !== undefined && layouts.has(mapping.layout) && !blurred;
-      checks.push(plain || (mapping.layout_with_blur !== undefined && layouts.has(mapping.layout_with_blur) && blurred));
+      if (!(mapping.frame && recipe?.frame)) checks.push(plain || (mapping.layout_with_blur !== undefined && layouts.has(mapping.layout_with_blur) && blurred));
     }
-    if (mapping.background === "black" || mapping.background === "blur") checks.push((mapping.background === "blur") === blurred && !recipe?.bg?.colour && !recipe?.bg?.from && !recipe?.bg?.file);
+    // A blurred background is said by the style, or is the engine's own blurred layout on a clip no style gave a background.
+    if (mapping.background === "black" || mapping.background === "blur") checks.push((mapping.background === "blur") === (recipe?.bg?.kind === "blur" || (blurred && !recipe?.bg)) && !recipe?.bg?.colour && !recipe?.bg?.from && !recipe?.bg?.file);
     else if (mapping.background) checks.push(recipe?.bg?.kind === mapping.background);
     if (mapping.size) checks.push(recipe?.size === mapping.size);
     if (mapping.pad) checks.push(recipe?.pad === mapping.pad);
-    if (mapping.frame) checks.push(recipe?.frame === mapping.frame);
+    // A clip made before a style said its frame has none written: its layout is all there is to go on.
+    if (mapping.frame && recipe?.frame) checks.push(recipe.frame === mapping.frame);
+    if (mapping.two && recipe?.several) checks.push(recipe.several.two === mapping.two);
+    if (mapping.three && recipe?.several) checks.push(recipe.several.three === mapping.three);
+    if (mapping.four && recipe?.several) checks.push(recipe.several.four === mapping.four);
     // No captions is a flag of the recipe (the clip file keeps the caption style it had); any look is not shown while it is on.
     if (mapping.captions_off) checks.push(recipe?.captions?.off === true);
     else if (mapping.caption_style) checks.push(file.captions?.style === mapping.caption_style && recipe?.captions?.off !== true);
@@ -477,8 +594,11 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     const found = best ?? plain;
     if (found) choice[group.id as StyleGroupId] = found.id;
   }
-  // The matching above cannot tell a centred frame from a wide one on a blurred background (one layout serves both): keep the list's own.
-  if (blurred) choice.frame = catalog.defaults[KIND].frame;
+  // A clip all on the blur layout is the whole shot on a blurred background.
+  if (blurred && !recipe?.frame) choice.frame = catalog.defaults[KIND].frame;
+  // A clip whose style never said how a shot with several people is shown: a frame that follows the speaker did so in those shots too, the others showed them whole.
+  // (`StyleChoice::from_before_groups`: the whole shot followed the talker in a group of three or more.)
+  if (!recipe?.several) for (const [group, people] of PEOPLE_GROUPS) choice[group] = ["solo", "tall", "square"].includes(choice.frame) || (choice.frame === "centered" && people > 2) ? "speaker" : "whole";
   if (recipe?.bg?.kind === "colour") choice.bgColour = recipe.bg.colour ?? null;
   if (recipe?.bg?.kind === "gradient") [choice.bgFrom, choice.bgTo] = [recipe.bg.from ?? null, recipe.bg.to ?? null];
   if (recipe?.bg?.kind === "image") choice.bgImage = recipe.bg.file ?? null;
@@ -523,7 +643,7 @@ export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | 
 // ------------------------------------------------------------------------------------------------------------------- the small stills
 
 /** What an option can say it does that one still frame shows: where the picture sits, the words and their place, a card, what is behind, the colours. */
-const STILL_KEYS = new Set<string>(["layout", "layout_with_blur", "background", "frame", "size", "pad", "caption_style", "caption_place", "captions_off", "title", "look", "template"]);
+const STILL_KEYS = new Set<string>(["layout", "layout_with_blur", "background", "frame", "two", "three", "four", "size", "pad", "caption_style", "caption_place", "captions_off", "title", "look", "template"]);
 
 /**
  * Whether the options of a group can be told apart in a still picture: none of them is something that moves or sounds (how words arrive, an opening, a zoom,
@@ -556,6 +676,15 @@ export function stillMoment(clip: Pick<StudioLook["clip"], "kept"> & { words?: u
     if (at >= Math.min(STILL_AFTER, seconds / 2) && at < seconds - 0.1) return at;
   }
   return seconds / 2;
+}
+
+/**
+ * The moment of a clip (seconds) the stills of a group's options show, when it is not the usual one: for the groups that say how a shot with two, three or
+ * four people is shown, a moment with that many people in the shot (`StudioLook.moments`), since at any other moment every option of the group looks the same.
+ */
+export function groupMoment(look: Pick<StudioLook, "moments" | "clip">, group: string): number | undefined {
+  const at = look.moments?.[group];
+  return at === undefined ? undefined : toClip(look.clip.kept, at);
 }
 
 /** The ready-made styles for podcasts, and the tags they can be filtered by (in the order first met). */

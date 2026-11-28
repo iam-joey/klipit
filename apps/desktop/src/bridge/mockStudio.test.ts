@@ -64,7 +64,7 @@ describe("what the mock says of a choice, as the engine does", () => {
     expect(blocked.filter((entry) => entry.group === "template").map((entry) => entry.option).sort()).toEqual(["news", "xdark", "xlight"]);
     expect(blocked.find((entry) => entry.option === "news")?.reason).toContain("page of its own");
     expect((await b.styleBlocked({ ...(await defaults(b)), bg: "blur" })).some((entry) => entry.option === "news")).toBe(true);
-    expect((await b.styleCatalog()).picks.find((pick) => pick.group === "template" && pick.option === "news")?.set).toEqual({ frame: "centered", size: "9:16", capPos: "below" });
+    expect((await b.styleCatalog()).picks.find((pick) => pick.group === "template" && pick.option === "news")?.set).toEqual({ frame: "centered", frame2: "whole", frame3: "whole", frame4: "whole", size: "9:16", capPos: "below" });
     // Nothing is blocked on the usual choice but what the frame and the size make impossible.
     expect(await b.styleBlocked(await defaults(b))).toEqual([]);
   });

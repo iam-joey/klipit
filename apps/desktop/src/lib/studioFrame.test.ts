@@ -6,7 +6,7 @@ import { studioCatalog } from "../bridge/mockStudio";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import { defaultChoice, previewClip, type Opening, type PreviewClip } from "./studio";
 import guard from "./studioGuard.json";
-import { BLUR_LAYOUT, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, slideArea, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
+import { BLUR_LAYOUT, blurFills, blurSource, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, fadeUp, slideArea, framePlan, LOOKS, lookOf, motionAt, motionTransform, moves, openingBoxes, openingShare, STILL, vignetteOf, zoomAt, zoomed } from "./studioFrame";
 
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -20,10 +20,24 @@ describe("where the picture goes on the frame", () => {
     expect(plan.blurredTo).toBeNull();
   });
 
-  it("blurs a copy behind it down to the bottom of the picture on the blurred layout", () => {
-    const plan = framePlan(clipFor({ bg: "blur" }), 12);
-    expect(plan.layout).toBe(BLUR_LAYOUT);
-    expect(plan.blurredTo).toBe(576 + 608);
+  it("blurs a copy of the video over the whole frame behind the picture when the choice says a blurred background, whatever the frame", () => {
+    // The whole shot, a window, full screen and the square size: the blur reaches the bottom of the frame, with no black under the picture.
+    expect(framePlan(clipFor({ bg: "blur" }), 12).blurredTo).toBe(1920);
+    expect(framePlan(clipFor({ bg: "blur", frame: "square" }), 12).blurredTo).toBe(1920);
+    expect(framePlan(clipFor({ bg: "blur", frame: "solo" }), 12).blurredTo).toBe(1920);
+    expect(framePlan(clipFor({ bg: "blur", size: "1:1" }), 12).blurredTo).toBe(1080);
+    expect(blurFills(clipFor({ bg: "blur" }))).toBe(true);
+    // Black, or a colour of the person's own: no blurred copy.
+    expect(framePlan(clipFor({ frame: "square" }), 12).blurredTo).toBeNull();
+    expect(framePlan(clipFor({ bg: "color", bgColour: "#1f3a5f" }), 12).blurredTo).toBeNull();
+  });
+
+  it("keeps the black under the picture for a clip on the engine's own blurred layout that no style framed, as the export does", () => {
+    const base = clipFor({});
+    const part = { ...base.parts[0]!, layout: BLUR_LAYOUT };
+    const own = { ...base, recipe: { name: "podcast_punch" }, parts: [part], layout_settings: { [BLUR_LAYOUT]: base.layout_settings.band_on_black } } as unknown as PreviewClip;
+    expect(blurFills(own)).toBe(false);
+    expect(framePlan(own, 12).blurredTo).toBe(576 + 608);
   });
 
   it("follows the part of the clip that holds, and zooms in on the face after a jump cut", () => {

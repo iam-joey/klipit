@@ -641,7 +641,11 @@ export type StyleStatus = "ready" | "to_build";
 
 /** One choice per group of the list, by the group's id, plus the music's numbers. The window and the saved file use these names. */
 export interface StyleChoice {
+  /** How a shot with one person is shown; `frame2`, `frame3` and `frame4` are how the shots with two, three and four people are. */
   frame: string;
+  frame2: string;
+  frame3: string;
+  frame4: string;
   size: string;
   capLook: string;
   capAnim: string;
@@ -689,6 +693,8 @@ export interface StyleOption {
   /** Stable: a choice names an option by it. */
   id: string;
   label: string;
+  /** A few words for a tooltip: what the option shows. */
+  tip?: string;
   status: StyleStatus;
   applies: StyleKind[];
   /** For whoever builds on the engine: how a ready option becomes an engine setting. Not for showing. */
@@ -795,6 +801,8 @@ export interface StudioPlan {
   zooms: { at: number; zoom: number }[];
   /** For each layout the plan uses: `placement` (each piece's rectangle on the frame) and `safe_zones` (room for the headline and captions). */
   layout_settings: Record<string, { placement?: Record<string, StudioRect>; safe_zones?: { title: StudioRect; captions: StudioRect } } | undefined>;
+  /** The shots this plan shows whole because the people in them are too small to cut out, by group of the list (`frame2`...): how many, of how many such shots. */
+  uncut?: Record<string, { shots: number; uncut: number }>;
 }
 
 /**
@@ -833,14 +841,24 @@ export interface StudioLook {
   picture_missing: string | null;
   /** The video's frames a second, to the nearest whole (30 when an older engine does not say): a move at a cut is drawn in whole frames. */
   fps?: number;
-  /** By layout name, and `frame:split`, `frame:pip`, `frame:trio` for the frames that show several people (the usual frame where the shot has not). */
+  /** By plan key: `frame:{one-person frame}` followed by `+{people}{option}` for each group the clip has shots for (`frame:solo+2stacked`), and a card's layout name. */
   plans: Record<string, StudioPlan>;
   /** Layouts that cannot be planned for this clip, with the reason in plain words. */
   unplanned: Record<string, string>;
+  /** The shots of the clip with two, three and four people on screen together, by the group of the list that says how they are shown (`frame2`, `frame3`, `frame4`).
+   * A group that is not here has no such shot in this clip, and is not offered. */
+  groups?: Record<string, { shots: number; uncut: number }>;
+  /** For each of those groups, a moment of the whole video (seconds) in the clip's longest shot with that many people: where the stills of that group's options are taken. */
+  moments?: Record<string, number>;
+  /** The options that are not for this clip (every option of a group it has no shots for), with the reason in plain words. */
+  blocked?: StyleBlocked[];
   /** The same plans for each shape and padding, by `"{size}|{pad}"` (`"1:1|rounded"`: size `9:16`, `1:1` or `4:5`; pad `none`, `padded` or `rounded`), except the usual
    * `9:16|none`, which is `plans`. A layout made for 9:16 only (the cards) is not in them. Missing in an older engine: then `plans` are used. All plan the captions under the
    * picture; `"{size}|{pad}|whole"` holds the solo frame's plan (`speaker_focus`) for captions that are off or over the picture, when its picture fills the frame. */
   shaped?: Record<string, Record<string, StudioPlan>>;
+  /** How round the corners of a picture with rounded corners are (pixels on the frame): the plan for `rounded` is the `padded` one, and for `corners` the `none`
+   * one, with this on each piece that has no roundness of its own. */
+  corner_radius?: number;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1014,7 +1032,8 @@ export interface Bridge {
   /** Forgets the saved style: new videos get the usual look again. */
   clearMyStyle(): Promise<void>;
   /** A clip as the Style Studio screen draws it (see `StudioLook`). Takes a moment: it reads the clip's saved scan and cuts no picture. */
-  studioLook(key: string, clip: string): Promise<StudioLook>;
+  /** `keys`: only the plans with those keys (`StudioLook.plans`), for a frame picked after the screen opened; without them, the plans the screen needs first. */
+  studioLook(key: string, clip: string, keys?: string[]): Promise<StudioLook>;
   /** Where the clip's picture is and whether the window can play it: what `studioLook` says of its picture, without waiting for the planning, so that the copy for a picture that is not `playable` can be started at once. */
   studioPicture(key: string, clip: string): Promise<Pick<StudioLook, "picture" | "picture_missing">>;
   /** A small copy of the clip's picture that the window can play, for a picture that is not `playable` (a few seconds the first time; kept after). */

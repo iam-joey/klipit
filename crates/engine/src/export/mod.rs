@@ -36,7 +36,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub use check::{Expected, Report};
-pub use plan::{CaptionList, HEIGHT, WIDTH};
+pub use plan::{blur_fills, CaptionList, HEIGHT, WIDTH};
 pub use settings::Settings;
 pub use size::{available as available_sizes, Size};
 pub use source::{aligned, probe, Picture};

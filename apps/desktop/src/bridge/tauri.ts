@@ -53,7 +53,7 @@ export const tauriBridge: Bridge = {
   styleBlocked: (choice, kind = "podcast") => ask("style_blocked", { choice, kind }),
   applyStyle: (key, clip, choice) => ask("restyle", { key, options: { studio: choice, clip } }),
   applyStyleToAll: (key, choice) => ask("restyle", { key, options: { studio: choice } }),
-  studioLook: (key, clip) => ask("studio_look", { key, clip }),
+  studioLook: (key, clip, keys) => ask("studio_look", { key, clip, keys: keys ?? null }),
   studioPicture: (key, clip) => ask("studio_picture", { key, clip }),
   studioPreviewCopy: (key, clip) => ask("studio_preview_copy", { key, clip }),
   myStyle: () => ask("my_style"),

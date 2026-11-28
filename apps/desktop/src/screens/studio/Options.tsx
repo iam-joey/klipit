@@ -7,7 +7,6 @@ import { Tile } from "./Still";
 
 /** The question each group answers, as its heading; a group the list adds later is headed by its own name. */
 const QUESTIONS: Record<string, string> = {
-  frame: "How should the picture sit?",
   size: "What shape?",
   capLook: "What should the captions look like?",
   capAnim: "How should the words arrive?",
@@ -31,9 +30,10 @@ const OPTION_STILL = 240;
  * The options of one group, under the question it answers. Where a still can show the difference (`stills`), each option is a small picture of the person's
  * clip with only that option changed from the choice now (and what the option brings along), its name under it; the rest are buttons with words. An option
  * that is not built yet is shown, switched off, with "Coming soon"; one that does not go with the rest of the choice is switched off too, with the reason.
+ * `said`: a plain line about the group (shots that could not be shown as chosen). `moment`: the moment of the clip its stills show, when not the usual one.
  * Drawn again only when its own props change, so `onPick`, `blocked` and `stills` must be the same from one render to the next.
  */
-export const OptionGroup = memo(function OptionGroup({ group, choice, blocked = NOT_BLOCKED, onPick, extra, stills }: { group: StyleGroup; choice: StyleChoice; blocked?: StyleBlocked[]; onPick: (group: StyleGroup, option: string) => void; extra?: React.ReactNode; stills?: { catalog: StyleCatalog; base: StyleChoice } | null }) {
+export const OptionGroup = memo(function OptionGroup({ group, choice, blocked = NOT_BLOCKED, said, moment, onPick, extra, stills }: { group: StyleGroup; choice: StyleChoice; blocked?: StyleBlocked[]; said?: string; moment?: number; onPick: (group: StyleGroup, option: string) => void; extra?: React.ReactNode; stills?: { catalog: StyleCatalog; base: StyleChoice } | null }) {
   const options = optionsFor(group);
   if (options.length === 0) return null;
   // An option that does not go with the rest of the choice is switched off, and the group says why (once for each reason).
@@ -51,13 +51,13 @@ export const OptionGroup = memo(function OptionGroup({ group, choice, blocked = 
           const switchedOff = mine.find((entry) => entry.option === option.id);
           const pickable = isPickable(option) && !switchedOff;
           const pressed = choice[group.id] === option.id;
-          const why = switchedOff ? `${switchedOff.reason} ${switchedOff.fix}` : undefined;
+          const why = switchedOff ? `${switchedOff.reason} ${switchedOff.fix}`.trim() : option.tip;
           const note = pickable ? null : switchedOff ? "Not with your choices" : "Coming soon";
           if (pictured) {
             // An option that needs a picture of the person's own first (a background image not chosen yet) has nothing to show.
             const made = choiceWith(pictured.catalog, pictured.base, group.id, option.id);
             const empty = inputsOf(mappingOf(option), pictured.catalog.limits).some((input) => input.kind === "image" && !made[input.key]);
-            return <Tile key={option.id} small label={option.label} choice={empty ? null : made} width={OPTION_STILL} pressed={pressed} disabled={!pickable} title={why} note={note} onClick={() => onPick(group, option.id)} />;
+            return <Tile key={option.id} small label={option.label} choice={empty ? null : made} width={OPTION_STILL} moment={moment} pressed={pressed} disabled={!pickable} title={why} note={note} onClick={() => onPick(group, option.id)} />;
           }
           return (
             <button key={option.id} type="button" className="studio-opt" aria-pressed={pressed} disabled={!pickable} title={why} onClick={() => onPick(group, option.id)}>
@@ -72,6 +72,7 @@ export const OptionGroup = memo(function OptionGroup({ group, choice, blocked = 
           {names.join(", ")} {names.length === 1 ? "is" : "are"} switched off. {reason}
         </p>
       ))}
+      {said ? <p className="muted small" role="status">{said}</p> : null}
       {group.hint && !pictured ? <p className="muted small">{group.hint}</p> : null}
       {extra}
     </div>

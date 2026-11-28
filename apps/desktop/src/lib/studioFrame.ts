@@ -2,6 +2,7 @@
 // effects do to it. The rectangles are the planner's (`StudioLook.plans`); the rest follows the export (crates/engine/src/export: `plan.rs`, `reveal.rs`,
 // `effects.rs`, with the numbers from `export/settings.json`), written out here for the browser. Pure: nothing here touches the page.
 
+import { heightOf, type Shape } from "@captions/clipfile.ts";
 import { clamp, easeOutCubic, smoothstep } from "@captions/ease.ts";
 import { EDGE, JUMP } from "@captions/leak.ts";
 import exportSettings from "../../../../crates/engine/src/export/settings.json";
@@ -86,7 +87,25 @@ export function framePlan(clip: PreviewClip, source: number): FramePlan {
   const area = pieces.length === 0 ? null : union(pieces.map((piece) => piece.to));
   const picture = pieces.find((piece) => piece.key === "picture");
   const focus = picture && crops.focus ? { x: picture.to.x + ((crops.focus.x + crops.focus.width / 2 - picture.from.x) / picture.from.width) * picture.to.width, y: picture.to.y + ((crops.focus.y + crops.focus.height / 2 - picture.from.y) / picture.from.height) * picture.to.height } : null;
-  return { layout, pieces, area, blurredTo: layout === BLUR_LAYOUT && picture ? picture.to.y + picture.to.height : null, focus };
+  return { layout, pieces, area, blurredTo: blurredTo(clip, layout, picture?.to), focus };
+}
+
+/**
+ * Whether a blurred copy of the video fills the whole frame behind everything (`export::plan::blur_fills`): when the clip's style says how it is framed, or that
+ * its background is blurred. A clip with no such style keeps plain black under the picture.
+ */
+export function blurFills(clip: Pick<PreviewClip, "recipe">): boolean {
+  const recipe = clip.recipe as { bg?: { kind?: string }; frame?: string; several?: Record<string, string | undefined> } | undefined;
+  return recipe?.bg?.kind === "blur" || !!recipe?.frame || Object.values(recipe?.several ?? {}).some(Boolean);
+}
+
+/** How far down the frame the blurred copy reaches: all of it, or to the bottom of the picture; null when there is none (`export::plan`: the blur layout, and a blurred background). */
+function blurredTo(clip: PreviewClip, layout: string, picture: StudioRect | undefined): number | null {
+  const wanted = (clip.recipe as { bg?: { kind?: string } } | undefined)?.bg?.kind === "blur";
+  const own = !(clip.recipe as { bg?: unknown } | undefined)?.bg && layout === BLUR_LAYOUT;
+  if (!wanted && !own) return null;
+  if (blurFills(clip)) return heightOf((clip.recipe as { size?: Shape } | undefined)?.size ?? "9:16");
+  return picture ? picture.y + picture.height : null;
 }
 
 function union(rects: StudioRect[]): StudioRect {

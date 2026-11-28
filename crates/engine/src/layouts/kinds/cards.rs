@@ -159,7 +159,7 @@ mod tests {
     use super::*;
 
     fn view(settings: &Layouts, width: f64, height: f64) -> View<'_> {
-        View { width, height, focus: None, partner: None, third: None, camera: None, allow_zoom: false, settings }
+        View { width, height, focus: None, partner: None, third: None, fourth: None, camera: None, allow_zoom: false, settings }
     }
 
     fn settings() -> Layouts {

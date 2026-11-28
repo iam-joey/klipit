@@ -22,15 +22,15 @@ function copyOf(canvas: HTMLCanvasElement): HTMLCanvasElement {
 /**
  * The still of a choice: a phone-shaped box with the person's clip drawn the way the choice would make it. Empty and quiet until the still is drawn (it is
  * asked for when the box comes near the window; `eager`: also before that, after those in view); the last still stays while a new one is drawn.
- * `choice` null: nothing to draw (the option needs something from the person first).
+ * `choice` null: nothing to draw (the option needs something from the person first). `moment`: the moment of the clip (seconds) to show, when not the usual one.
  */
-export const StillPicture = memo(function StillPicture({ choice, width, eager = false }: { choice: StyleChoice | null; width: number; eager?: boolean }) {
+export const StillPicture = memo(function StillPicture({ choice, width, eager = false, moment }: { choice: StyleChoice | null; width: number; eager?: boolean; moment?: number }) {
   const stills = useContext(StillsContext);
   const box = useRef<HTMLSpanElement>(null);
   const host = useRef<HTMLSpanElement>(null);
   const [near, setNear] = useState(false);
   const [shown, setShown] = useState<StillResult | null>(null);
-  const key = stills && choice ? stills.keyOf(choice, width) : null;
+  const key = stills && choice ? stills.keyOf(choice, width, moment) : null;
   const wanted = useRef(choice);
   wanted.current = choice;
   const from = useRef(stills);
@@ -54,8 +54,8 @@ export const StillPicture = memo(function StillPicture({ choice, width, eager = 
     const ready = stills.ready(key);
     if (ready) return setShown(ready);
     if (!near && !eager) return;
-    return stills.want(wanted.current, width, near, setShown);
-  }, [stills, key, near, eager, width]);
+    return stills.want(wanted.current, width, near, setShown, moment);
+  }, [stills, key, near, eager, width, moment]);
 
   // The still's own canvases are put in the box (a copy, if they are on screen in another tile).
   useLayoutEffect(() => {
@@ -91,10 +91,10 @@ export const StillPicture = memo(function StillPicture({ choice, width, eager = 
  * A tile: the still of a choice with its name under it, and nothing else. Pressed, it is that choice; `note` says why it cannot be pressed.
  * `title` is its tooltip and what a screen reader says after its name.
  */
-export function Tile({ label, choice, width, eager, pressed, disabled, title, note, small, onClick }: { label: string; choice: StyleChoice | null; width: number; eager?: boolean; pressed: boolean; disabled?: boolean; title?: string; note?: string | null; small?: boolean; onClick: () => void }) {
+export function Tile({ label, choice, width, eager, moment, pressed, disabled, title, note, small, onClick }: { label: string; choice: StyleChoice | null; width: number; eager?: boolean; moment?: number; pressed: boolean; disabled?: boolean; title?: string; note?: string | null; small?: boolean; onClick: () => void }) {
   return (
     <button type="button" className={small ? "studio-tile small" : "studio-tile"} aria-pressed={pressed} disabled={disabled} title={title} onClick={onClick}>
-      <StillPicture choice={choice} width={width} eager={eager} />
+      <StillPicture choice={choice} width={width} eager={eager} moment={moment} />
       <span className="studio-tile-name">{label}</span>
       {note ? <span className="studio-soon">{note}</span> : null}
     </button>

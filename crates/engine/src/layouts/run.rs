@@ -406,6 +406,11 @@ impl<'a> Replanner<'a> {
         self.settings.layouts.shapes.card.radius
     }
 
+    /// The shots of the clip with two, three and four people in them (`plan::people_in_shots`).
+    pub fn people(&self) -> plan::Report {
+        plan::people_in_shots(self.clip, &self.scan, &self.settings, &self.shared)
+    }
+
     /// The plan of the clip as `recipe` says (its shape, padding and frame) with `layout` as the frame it is otherwise shown in.
     pub fn plan(&self, recipe: &clips::Recipe, layout: &str) -> Result<plan::Plan> {
         self.plan_on(&mut self.blank(), recipe, layout, false)

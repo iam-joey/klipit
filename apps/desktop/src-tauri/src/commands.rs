@@ -307,11 +307,12 @@ pub fn style_blocked(choice: StyleChoice, kind: String) -> Vec<studio::Blocked> 
     choice.blocked(&kind)
 }
 
-/// A clip of a video as the Style Studio screen draws it: the clip file, where its picture is, and how each layout of the list would place it.
+/// A clip of a video as the Style Studio screen draws it: the clip file, where its picture is, and how the frames of the list would place it: the plans the
+/// window needs first, or, with `keys`, the plans it asks for (a frame picked later).
 /// Writes nothing; made from the clip's saved scan, so it takes a moment and no picture is cut.
 #[tauri::command]
-pub async fn studio_look(key: String, clip: String) -> Reply<studio::Look> {
-    blocking(move || studio::look_for_video(&key, &clip, "podcast").map_err(problem)).await
+pub async fn studio_look(key: String, clip: String, keys: Option<Vec<String>>) -> Reply<studio::Look> {
+    blocking(move || studio::look_for_video(&key, &clip, "podcast", keys.as_deref()).map_err(problem)).await
 }
 
 /// Where a clip's picture is and whether the window can play it: what `studio_look` says of the picture, but at once, so that the copy of a picture the window

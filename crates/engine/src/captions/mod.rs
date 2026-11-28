@@ -139,7 +139,7 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
         // Every field of the recipe and of its ending is named here, with no `..`, so that a field added later does not compile until someone has said whether it
         // changes the pictures: one left out by mistake would show a stale picture. The ones named `_` are the video's (how it is framed, opened, faded, scored) and
         // not drawn here; the frame and the shape reach the pictures through the clip's layout settings, which are above.
-        let Recipe { name: _, captions, title, opening: _, ending, frame: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template } = recipe;
+        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template } = recipe;
         let Ending { fade_out: _, card, follow, logo } = ending;
         let card_text = card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
         whole["recipe"] = json!({"captions": captions, "title": title, "card": card_text});
@@ -782,7 +782,7 @@ pub(crate) mod tests {
         // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
         let mut carded = made();
         let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
-        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)) });
+        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)) });
         let light = drawn_from(&carded, None, Some(25), &USUAL);
         assert_ne!(light, before);
         carded.recipe.as_mut().unwrap().template = Some(post(true));

@@ -163,6 +163,8 @@ interface Waiting<Choice> {
   key: string;
   choice: Choice;
   width: number;
+  /** The moment of the clip it shows, when not the usual one. */
+  moment?: number;
   listeners: Set<(result: StillResult) => void>;
   /** How many of those who asked have it in view. */
   urgent: number;
@@ -172,8 +174,10 @@ interface Waiting<Choice> {
 export interface StillsSetup<Choice> {
   /** The clip's picture as the window plays it, and the moment of that file to take; null when there is none. */
   video: { url: string; at: number } | null;
-  /** The moment of the clip (seconds) every still shows. */
+  /** The moment of the clip (seconds) a still shows unless it is asked for at another. */
   t: number;
+  /** The moment of the video file that shows the clip at `t` seconds, for a still asked for at a moment of its own. */
+  videoAt?: (t: number) => number;
   /** What a choice is drawn from. */
   inputOf(choice: Choice): StillInput;
   /** What tells two choices apart, for what a still shows. */
@@ -191,7 +195,8 @@ export interface StillsSetup<Choice> {
 export class Stills<Choice> {
   private readonly kept = new Map<string, StillResult>();
   private readonly waiting = new Map<string, Waiting<Choice>>();
-  private frame: Promise<PictureSource | null> | null = null;
+  /** The kept frame of the video for each moment stills are drawn at. */
+  private readonly frames = new Map<number, Promise<PictureSource | null>>();
   private readonly logos = new Map<string, Promise<HTMLImageElement | null>>();
   private running = false;
   private generation = 0;
@@ -200,8 +205,8 @@ export class Stills<Choice> {
   constructor(private readonly setup: StillsSetup<Choice>) {}
 
   /** What tells the still of a choice at a width from every other. */
-  keyOf(choice: Choice, width: number): string {
-    return `${width}|${this.setup.keyOf(choice)}`;
+  keyOf(choice: Choice, width: number, moment?: number): string {
+    return `${width}|${moment === undefined || moment === this.setup.t ? "" : `${moment.toFixed(2)}|`}${this.setup.keyOf(choice)}`;
   }
 
   /** The still of a key, if it is drawn already. */
@@ -219,10 +224,10 @@ export class Stills<Choice> {
    * Asks for a still; `listener` is told when it is drawn. `urgent`: it is in view, so it goes before those that are not. Returns what takes the
    * request back (a still nobody waits for any more is not drawn).
    */
-  want(choice: Choice, width: number, urgent: boolean, listener: (result: StillResult) => void): () => void {
-    const key = this.keyOf(choice, width);
+  want(choice: Choice, width: number, urgent: boolean, listener: (result: StillResult) => void, moment?: number): () => void {
+    const key = this.keyOf(choice, width, moment);
     let entry = this.waiting.get(key);
-    if (!entry) this.waiting.set(key, (entry = { key, choice, width, listeners: new Set(), urgent: 0 }));
+    if (!entry) this.waiting.set(key, (entry = { key, choice, width, moment, listeners: new Set(), urgent: 0 }));
     entry.listeners.add(listener);
     if (urgent) entry.urgent += 1;
     const asked = entry;
@@ -240,7 +245,7 @@ export class Stills<Choice> {
     this.kept.clear();
     this.bytes = 0;
     this.waiting.clear();
-    this.frame = null;
+    this.frames.clear();
     this.running = false;
   }
 
@@ -263,11 +268,14 @@ export class Stills<Choice> {
     const { setup } = this;
     const pause = setup.pause ?? ((then: () => void) => void window.setTimeout(then, PAUSE_MS));
     await loadCaptionFonts();
-    this.frame ??= setup.video ? (setup.capture ?? captureFrame)(setup.video.url, setup.video.at) : Promise.resolve(null);
-    const frame = await this.frame;
+    // The usual moment's frame first: most stills are of it.
+    await this.frameAt(setup.t);
     while (generation === this.generation) {
       const entry = this.next();
       if (!entry) break;
+      const t = entry.moment ?? setup.t;
+      const frame = await this.frameAt(t);
+      if (generation !== this.generation) return;
       let result: StillResult = "failed";
       try {
         const input = setup.inputOf(entry.choice);
@@ -275,7 +283,7 @@ export class Stills<Choice> {
         const logo = input.logoUrl ? await this.logo(input.logoUrl) : null;
         if (generation !== this.generation) return;
         const started = performance.now();
-        result = (setup.draw ?? drawStill)(input, frame, setup.t, entry.width, logo);
+        result = (setup.draw ?? drawStill)(input, frame, t, entry.width, logo);
         // How long each took, for anyone measuring (the browser's own timeline).
         performance.measure?.("studio-still", { start: started, end: performance.now() });
       } catch {
@@ -288,6 +296,18 @@ export class Stills<Choice> {
       await new Promise<void>((resolve) => pause(resolve));
     }
     if (generation === this.generation) this.running = false;
+  }
+
+  /** The frame of the video at a moment of the clip, taken once. */
+  private frameAt(t: number): Promise<PictureSource | null> {
+    const { setup } = this;
+    let found = this.frames.get(t);
+    if (!found) {
+      const at = setup.video ? (t === setup.t || !setup.videoAt ? setup.video.at : setup.videoAt(t)) : 0;
+      found = setup.video ? (setup.capture ?? captureFrame)(setup.video.url, at) : Promise.resolve(null);
+      this.frames.set(t, found);
+    }
+    return found;
   }
 
   private keep(key: string, result: StillResult): void {

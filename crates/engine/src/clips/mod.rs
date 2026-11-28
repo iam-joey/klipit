@@ -44,7 +44,7 @@ pub use extend::{around, around_sentences, Around, Extended, Near, LONGEST as EX
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
 pub use music::{Music, Rise, LEVELS, RISE_LENGTHS, RISE_PEAKS};
 pub(crate) use recipe::is_zero;
-pub use recipe::{is_picture_path, Background, CaptionAnim, CardLook, CaptionMode, CaptionPlace, CaptionPlan, Cuts, Ease, Emph, EndCard, Ending, FollowBadge, Framing, Opening, OpeningKind, Pad, Position, Recipe, Shape, Side, Template, Title, TitleLook, Watermark, one_line_within, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
+pub use recipe::{is_picture_path, Background, CaptionAnim, CardLook, CaptionMode, CaptionPlace, CaptionPlan, Cuts, Ease, Emph, EndCard, Ending, FollowBadge, Framing, Group, Opening, OpeningKind, Pad, Position, Recipe, Several, Shape, Side, Template, Title, TitleLook, Watermark, one_line_within, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
 pub use settings::{Cleanup, Rules};
 pub use swears::{Censor, Cover, SwearMode};
 pub use timeline::Timeline;

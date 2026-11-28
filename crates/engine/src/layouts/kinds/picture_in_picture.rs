@@ -31,7 +31,10 @@ impl Layout for PictureInPicture {
         let window = view.settings.shapes.window;
         let diameter = f64::from(window.diameter);
         // The part of the picture the window shows: square, the face filling `face_share` of it, as near as the picture allows.
+        // A person cut out of a wide shot is shown no closer than a cut-out is enlarged at most (smaller in the window instead).
+        let least = if view.settings.cutout { diameter / view.settings.several.max_enlargement + 2.0 } else { 0.0 };
         let side = (partner.height / window.face_share)
+            .max(least)
             .min(view.width)
             .min(view.height)
             .max(2.0);
@@ -75,9 +78,15 @@ impl Layout for PictureInPicture {
         if title_y + f64::from(zones.title_height) + f64::from(zones.gap) > highest {
             return None;
         }
+        // Over a picture that fills the frame the captions are low in it, where the window is: they go just above the window.
+        let window_top = fits.iter().filter_map(|fit| fit.placement.get("window")).map(|window| window.y).fold(f64::MAX, f64::min);
+        let mut captions = below.captions;
+        if zones.whole_frame && captions.bottom() > window_top {
+            captions.y = window_top - f64::from(zones.gap) - captions.height;
+        }
         Some(Zones {
             title: Area::new(f64::from(zones.side), title_y, CANVAS_WIDTH - 2.0 * f64::from(zones.side), f64::from(zones.title_height)),
-            captions: below.captions,
+            captions,
         })
     }
 }
@@ -100,6 +109,7 @@ mod tests {
             focus: Some(talker),
             partner: other,
             third: None,
+            fourth: None,
             camera: None,
             allow_zoom: true,
             settings,

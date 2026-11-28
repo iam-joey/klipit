@@ -162,6 +162,13 @@ pub struct Facecam {
 pub struct Layouts {
     pub speaker_focus: SpeakerFocus,
     pub band_on_black: Enlargement,
+    /// The people of a shot with several in it, cut out of the wide picture (speaker only, stacked, side by side, the grid, picture in picture): how far a
+    /// cut-out may be enlarged, which is further than a single speaker's close crop, as the reels do it.
+    #[serde(default)]
+    pub several: Cutout,
+    /// The plan is for people cut out of a shot with several in it: the limits are those of `several` (set by `Layouts::for_look`, never written).
+    #[serde(skip)]
+    pub cutout: bool,
     pub facecam_above_gameplay: FacecamAboveGameplay,
     /// Where the title and the captions may sit on the usual 1080 x 1920 frame.
     pub zones: Zones,
@@ -173,7 +180,7 @@ pub struct Layouts {
 impl Layouts {
     /// The settings for a clip of `shape` whose picture has `pad` round it: the same, with the zones of that shape (the usual ones for
     /// 9:16) and the room the card leaves. The layouts read only `zones`, so they plan for the shape without knowing it.
-    pub fn for_look(&self, Tuning { shape, room, whole, window }: Tuning) -> Layouts {
+    pub fn for_look(&self, Tuning { shape, room, whole, window, cutout }: Tuning) -> Layouts {
         let mut made = self.clone();
         made.zones = match shape {
             Shape::Tall => self.zones.clone(),
@@ -186,6 +193,20 @@ impl Layouts {
         }
         made.zones.whole_frame = whole;
         made.zones.window_height = window.map_or(0, |height| height.min(shape.height()));
+        // A picture that fills the whole frame is there to show the speaker: in a wide shot the crop goes closer, as far as the usual close crop may, so that
+        // the person is not a small figure in a tall strip.
+        if whole && window.is_none() {
+            made.speaker_focus.min_face = made.speaker_focus.min_face.max(self.several.min_face);
+        }
+        if cutout {
+            // A person cut out of a wide shot is small in it: the close crop may go as far as the cut-outs do.
+            let most = self.several.max_enlargement.max(self.speaker_focus.max_enlargement);
+            let focus = &mut made.speaker_focus;
+            (focus.max_enlargement, focus.max_close, focus.max_fill) = (most, most, most.max(focus.max_fill));
+            focus.smallest_face = focus.smallest_face.min(self.several.smallest_face);
+            focus.min_face = focus.min_face.max(self.several.min_face);
+            made.cutout = true;
+        }
         made
     }
 }
@@ -200,12 +221,14 @@ pub struct Tuning {
     pub whole: bool,
     /// The solo picture is a window this tall when it is as wide as the frame (`Framing::window`), in the middle of the frame; never taller than the frame.
     pub window: Option<u32>,
+    /// For people cut out of a shot with several in it (`Layouts::several`).
+    pub cutout: bool,
 }
 
 impl Tuning {
     /// The usual zones of a shape: the picture edge to edge, room under it for the captions, no window.
     pub fn of(shape: Shape) -> Self {
-        Self { shape, room: false, whole: false, window: None }
+        Self { shape, room: false, whole: false, window: None, cutout: false }
     }
 }
 
@@ -250,6 +273,31 @@ pub struct Window {
     pub ring: u32,
     /// How much of the window the face fills, top to chin.
     pub face_share: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cutout {
+    /// No cut-out is shown at more than this many times its size in the source: a face too small for its place at that is shown smaller in it, not refused.
+    pub max_enlargement: f64,
+    /// A face that would land shorter than this on the frame even so is not cut out: the shot is shown whole.
+    pub smallest_face: f64,
+    /// The speaker followed in a shot with several people is shown close enough for the face to be this tall on the frame, as far as the picture can be
+    /// enlarged for it: the person fills the screen, and is not a small figure in a tall strip of the wide shot.
+    #[serde(default = "Cutout::default_min_face")]
+    pub min_face: f64,
+}
+
+impl Default for Cutout {
+    fn default() -> Self {
+        Self { max_enlargement: 4.0, smallest_face: 70.0, min_face: Self::default_min_face() }
+    }
+}
+
+impl Cutout {
+    fn default_min_face() -> f64 {
+        320.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -386,6 +434,7 @@ impl Settings {
             layouts.speaker_focus.max_enlargement,
             layouts.band_on_black.max_enlargement,
             layouts.facecam_above_gameplay.max_enlargement,
+            layouts.several.max_enlargement,
         ];
         if caps.iter().any(|&cap| cap < 1.0) {
             return Err(bad(

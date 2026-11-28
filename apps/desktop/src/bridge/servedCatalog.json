@@ -22,6 +22,9 @@
       "emph": "none",
       "ending": "stop",
       "frame": "split",
+      "frame2": "whole",
+      "frame3": "whole",
+      "frame4": "whole",
       "headline": "on",
       "look": "natural",
       "music": "none",
@@ -39,6 +42,9 @@
       "emph": "none",
       "ending": "stop",
       "frame": "centered",
+      "frame2": "whole",
+      "frame3": "speaker",
+      "frame4": "speaker",
       "headline": "on",
       "look": "natural",
       "music": "steady",
@@ -58,95 +64,30 @@
       "groups": [
         {
           "id": "frame",
-          "label": "Frame",
-          "hint": "Tall window and Square window show the speaker close in a window as wide as the frame, in the middle of black, as most podcast reels do. Wide close-up is the same in a wide (16:9) window: head and shoulders of one speaker, or the whole shot when two people are in it.",
+          "label": "One person on screen",
           "options": [
             {
               "id": "solo",
-              "label": "Solo",
+              "label": "Full screen",
               "gaming_label": "Game only",
+              "tip": "The speaker fills the whole screen, the captions on the picture under the face.",
               "status": "ready",
               "applies": [
                 "podcast",
                 "gaming"
               ],
               "maps_to": {
-                "layout": "speaker_focus"
-              }
-            },
-            {
-              "id": "split",
-              "label": "Split",
-              "gaming_label": "Face on top, game below",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "layout": "facecam_above_gameplay",
+                "layout": "speaker_focus",
                 "podcast": {
-                  "layout": "band_on_black",
-                  "frame": "split"
+                  "layout": "speaker_focus",
+                  "frame": "solo"
                 }
-              }
-            },
-            {
-              "id": "pip",
-              "label": "Picture in picture",
-              "gaming_label": "Game full, face in corner",
-              "status": "ready",
-              "applies": [
-                "podcast"
-              ],
-              "maps_to": {
-                "layout": "band_on_black",
-                "frame": "pip"
-              }
-            },
-            {
-              "id": "trio",
-              "label": "Trio",
-              "status": "ready",
-              "applies": [
-                "podcast"
-              ],
-              "maps_to": {
-                "layout": "band_on_black",
-                "frame": "trio"
-              }
-            },
-            {
-              "id": "centered",
-              "label": "Centred",
-              "gaming_label": "Game centred",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "layout": "band_on_black",
-                "layout_with_blur": "full_frame_on_blur"
-              }
-            },
-            {
-              "id": "wide",
-              "label": "Wide clip",
-              "gaming_label": "Wide clip",
-              "status": "ready",
-              "applies": [
-                "podcast",
-                "gaming"
-              ],
-              "maps_to": {
-                "layout": "full_frame_on_dark",
-                "layout_with_blur": "full_frame_on_blur"
               }
             },
             {
               "id": "tall",
               "label": "Tall window",
+              "tip": "The speaker close in a tall window, the title above it.",
               "status": "ready",
               "applies": [
                 "podcast"
@@ -159,6 +100,7 @@
             {
               "id": "square",
               "label": "Square window",
+              "tip": "The speaker close in a square window, the title above it.",
               "status": "ready",
               "applies": [
                 "podcast"
@@ -171,6 +113,7 @@
             {
               "id": "close",
               "label": "Wide close-up",
+              "tip": "Head and shoulders in a wide window.",
               "status": "ready",
               "applies": [
                 "podcast"
@@ -178,6 +121,223 @@
               "maps_to": {
                 "layout": "speaker_focus",
                 "frame": "close"
+              }
+            },
+            {
+              "id": "centered",
+              "label": "Whole shot",
+              "gaming_label": "Game centred",
+              "tip": "The whole wide picture as a band, the title above and the captions under it.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "layout": "band_on_black",
+                "layout_with_blur": "full_frame_on_blur",
+                "podcast": {
+                  "layout": "band_on_black",
+                  "layout_with_blur": "full_frame_on_blur",
+                  "frame": "centered"
+                }
+              }
+            },
+            {
+              "id": "split",
+              "label": "Split",
+              "gaming_label": "Face on top, game below",
+              "status": "ready",
+              "applies": [
+                "gaming"
+              ],
+              "maps_to": {
+                "layout": "facecam_above_gameplay"
+              }
+            },
+            {
+              "id": "pip",
+              "label": "Picture in picture",
+              "gaming_label": "Game full, face in corner",
+              "status": "ready",
+              "applies": [
+                "gaming"
+              ],
+              "maps_to": {
+                "layout": "band_on_black",
+                "frame": "pip"
+              }
+            },
+            {
+              "id": "wide",
+              "label": "Wide clip",
+              "gaming_label": "Wide clip",
+              "status": "ready",
+              "applies": [
+                "gaming"
+              ],
+              "maps_to": {
+                "layout": "full_frame_on_dark",
+                "layout_with_blur": "full_frame_on_blur"
+              }
+            }
+          ]
+        },
+        {
+          "id": "frame2",
+          "label": "Two people on screen",
+          "options": [
+            {
+              "id": "speaker",
+              "label": "Speaker only",
+              "tip": "Only whoever is talking, in the one-person frame. It switches when another person talks.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "two": "speaker"
+              }
+            },
+            {
+              "id": "stacked",
+              "label": "Stacked",
+              "tip": "One person on top, the other below.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "two": "stacked"
+              }
+            },
+            {
+              "id": "side",
+              "label": "Side by side",
+              "tip": "Two tall pictures next to each other, the title above and the captions under them.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "two": "side"
+              }
+            },
+            {
+              "id": "pip",
+              "label": "Picture in picture",
+              "tip": "The talker fills the screen, the other person in a round window.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "two": "pip"
+              }
+            },
+            {
+              "id": "whole",
+              "label": "Whole shot",
+              "tip": "The whole wide picture, everyone in it.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "podcast": {
+                  "two": "whole"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "frame3",
+          "label": "Three people on screen",
+          "options": [
+            {
+              "id": "speaker",
+              "label": "Speaker only",
+              "tip": "Only whoever is talking, in the one-person frame. It switches when another person talks.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "three": "speaker"
+              }
+            },
+            {
+              "id": "stacked",
+              "label": "Three stacked",
+              "tip": "Three people, one above the other.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "three": "stacked"
+              }
+            },
+            {
+              "id": "whole",
+              "label": "Whole shot",
+              "tip": "The whole wide picture, everyone in it.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "podcast": {
+                  "three": "whole"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "frame4",
+          "label": "Four people on screen",
+          "options": [
+            {
+              "id": "speaker",
+              "label": "Speaker only",
+              "tip": "Only whoever is talking, in the one-person frame. It switches when another person talks.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "four": "speaker"
+              }
+            },
+            {
+              "id": "grid",
+              "label": "Grid of four",
+              "tip": "Four people, two by two.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "four": "grid"
+              }
+            },
+            {
+              "id": "whole",
+              "label": "Whole shot",
+              "tip": "The whole wide picture, everyone in it.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "podcast": {
+                  "four": "whole"
+                }
               }
             }
           ]
@@ -611,7 +771,7 @@
         {
           "id": "capPos",
           "label": "Position",
-          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin. In the free space by the faces puts the words beside the speaker, or between two people: it needs a frame with room there (Wide close-up or Wide clip).",
+          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin. In the free space by the faces puts the words beside the speaker, or between two people: it needs a frame with room there (Wide close-up or Whole shot).",
           "options": [
             {
               "id": "below",
@@ -942,7 +1102,7 @@
         {
           "id": "bg",
           "label": "Background",
-          "hint": "A colour, gradient or picture only shows with the Centred frame or Wide clip, or when the video card has padding.",
+          "hint": "Shows wherever the picture does not fill the frame.",
           "options": [
             {
               "id": "black",
@@ -1575,6 +1735,9 @@
       "set": {
         "capPos": "over",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "look": "dark",
         "opening": "hard"
@@ -1594,6 +1757,9 @@
         "capLook": "clean",
         "capPos": "over",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "opening": "fade"
       },
       "status": "ready"
@@ -1610,7 +1776,7 @@
         "bg": "blur",
         "capAnim": "highlight",
         "capLook": "box",
-        "frame": "wide",
+        "frame": "centered",
         "opening": "hard",
         "pad": "r"
       },
@@ -1627,6 +1793,8 @@
       "set": {
         "capAnim": "highlight",
         "capLook": "box",
+        "frame3": "whole",
+        "frame4": "whole",
         "opening": "hard",
         "template": "xlight"
       },
@@ -1642,6 +1810,8 @@
       ],
       "set": {
         "capAnim": "popin",
+        "frame3": "whole",
+        "frame4": "whole",
         "opening": "flash",
         "template": "news"
       },
@@ -1660,6 +1830,9 @@
         "capLook": "box",
         "capPos": "over",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "opening": "hard",
         "template": "tiktok"
       },
@@ -1676,6 +1849,9 @@
       "set": {
         "capLook": "none",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "music": "none",
         "opening": "hard"
@@ -1749,6 +1925,9 @@
         "capLook": "glowslant",
         "capPos": "over",
         "frame": "tall",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "opening": "hard"
       },
@@ -1767,6 +1946,9 @@
         "capLook": "glowone",
         "capPos": "chest",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "opening": "hard"
       },
@@ -1785,6 +1967,9 @@
         "capLook": "smallcaps",
         "capPos": "chest",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "opening": "hard"
       },
@@ -1803,6 +1988,9 @@
         "capLook": "soft",
         "capPos": "low",
         "frame": "square",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "plain",
         "opening": "hard"
       },
@@ -1821,6 +2009,9 @@
         "capLook": "softyellow",
         "capPos": "low",
         "frame": "tall",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "opening": "hard",
         "pad": "c"
@@ -1838,6 +2029,9 @@
       "set": {
         "capLook": "none",
         "frame": "tall",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "plainemoji",
         "opening": "hard"
       },
@@ -1856,6 +2050,9 @@
         "capLook": "story",
         "capPos": "top",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "opening": "hard"
       },
@@ -1874,6 +2071,9 @@
         "capLook": "glowphrase",
         "capPos": "over",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "look": "film",
         "opening": "hard"
@@ -1908,6 +2108,9 @@
         "capLook": "glowcaps",
         "capPos": "over",
         "frame": "square",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "plaincaps",
         "opening": "hard"
       },
@@ -1924,6 +2127,9 @@
         "capLook": "serifglow",
         "capPos": "chest",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "opening": "hard"
       },
@@ -1940,6 +2146,8 @@
         "capLook": "bigword",
         "capPos": "middle",
         "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "headline": "off",
         "opening": "hard"
       },
@@ -1956,6 +2164,9 @@
         "capLook": "giantcaps",
         "capPos": "banner",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "opening": "hard"
       },
@@ -1972,6 +2183,9 @@
         "capLook": "redwall",
         "capPos": "banner",
         "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "off",
         "opening": "hard"
       },
@@ -1988,6 +2202,8 @@
         "capLook": "thinside",
         "capPos": "beside",
         "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "headline": "off",
         "opening": "hard"
       },
@@ -2004,6 +2220,9 @@
       "set": {
         "capLook": "none",
         "frame": "tall",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker",
         "headline": "seriftwo",
         "opening": "hard"
       },
@@ -2023,6 +2242,8 @@
         "capPos": "beside",
         "emph": "lineskull",
         "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "headline": "off",
         "look": "dark",
         "opening": "hard"
@@ -2046,27 +2267,6 @@
   "picks": [
     {
       "group": "frame",
-      "option": "split",
-      "set": {
-        "capPos": "below"
-      }
-    },
-    {
-      "group": "frame",
-      "option": "pip",
-      "set": {
-        "capPos": "below"
-      }
-    },
-    {
-      "group": "frame",
-      "option": "trio",
-      "set": {
-        "capPos": "below"
-      }
-    },
-    {
-      "group": "frame",
       "option": "tall",
       "set": {
         "size": "9:16"
@@ -2087,11 +2287,21 @@
       }
     },
     {
+      "group": "frame2",
+      "option": "side",
+      "set": {
+        "capPos": "below"
+      }
+    },
+    {
       "group": "template",
       "option": "xlight",
       "set": {
         "capPos": "below",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "size": "9:16"
       }
     },
@@ -2101,6 +2311,9 @@
       "set": {
         "capPos": "below",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "size": "9:16"
       }
     },
@@ -2108,7 +2321,10 @@
       "group": "template",
       "option": "tiktok",
       "set": {
-        "frame": "solo"
+        "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker"
       }
     },
     {
@@ -2117,6 +2333,9 @@
       "set": {
         "capPos": "below",
         "frame": "centered",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
         "size": "9:16"
       }
     },
@@ -2124,14 +2343,20 @@
       "group": "template",
       "option": "poll",
       "set": {
-        "frame": "solo"
+        "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker"
       }
     },
     {
       "group": "template",
       "option": "comment",
       "set": {
-        "frame": "solo"
+        "frame": "solo",
+        "frame2": "speaker",
+        "frame3": "speaker",
+        "frame4": "speaker"
       }
     }
   ]

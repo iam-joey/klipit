@@ -134,10 +134,16 @@ impl Styler {
 //
 // What two kinds of option needed besides the list, when they were added:
 //
-// * A frame (the tall and square windows): a name in `clips::Framing` (and what it is, `Framing::window`), its layout in `layouts::plan::single_layout`,
-//   the zones it plans with (`layouts::settings::Tuning`, read by its layout), a plan of its own for the preview when its layout's name does not say it
-//   (`look.rs`: `planned_by_frame`, `plan_of_key`), and what it does not go with in `choice.rs` (`conflict_in`, `with_pick`). The window's preview and the
-//   export draw it from the plan, with no code of their own.
+// * A frame for a shot with one person (the tall and square windows): a name in `clips::Framing` (and what it is, `Framing::window`), its layout in
+//   `layouts::plan::single_layout`, the zones it plans with (`layouts::settings::Tuning`, read by its layout), and what it does not go with in `choice.rs`
+//   (`conflict_in`, `with_pick`). `look.rs` plans every option of the `frame` group by itself (`plans_of`), and the window's preview and the export draw it from
+//   the plan, with no code of their own.
+// * A way of showing a shot with several people (side by side, the grid of four): a name in `clips::Group`, a layout in `layouts::kinds` (the cells and the
+//   limits of a cut-out are shared: `two_up::cells_fit`), its case in `layouts::plan::grouped`, its pieces in `export::plan::pieces_of`, and an option in the
+//   group for that many people (`frame2`, `frame3`, `frame4`) with `two`, `three` or `four` in its `maps_to`. What it does not go with is said in
+//   `choice.rs` (`conflict_in`: a logo where a headline sits above cut-out people, captions anywhere but below with side by side), and mirrored in the mock
+//   engine (`apps/desktop/src/bridge/mockStudio.ts`). The window asks for the plan of a mix it has not got (`look_for_video` with `keys`). Which of those groups a clip is offered comes from
+//   the clip (`Look::groups` and `Look::blocked`), and a shot whose people are too small to cut out shows whole and is counted (`Planned::uncut`).
 // * A place for the captions: a name in `clips::CaptionPlace` and a row in `PLACES` (`packages/captions/src/animations.ts`), with the same name. A caption
 //   look is a file in `packages/captions/styles`, and a title look a name in `clips::TitleLook` and a row in `TITLE_LOOKS` (the same file as `PLACES`).
 // * A way for the caption words to arrive: a name in `clips::CaptionAnim` and a row in `ANIMATIONS` (the same file as `PLACES`), with the same name.

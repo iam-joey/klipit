@@ -141,6 +141,8 @@ pub struct View<'a> {
     pub partner: Option<Area>,
     /// The face of a third person, for a layout that shows three.
     pub third: Option<Area>,
+    /// The face of a fourth, for a layout that shows four.
+    pub fourth: Option<Area>,
     pub camera: Option<Camera>,
     /// Whether the layout may leave room to zoom in on jump cuts.
     pub allow_zoom: bool,
@@ -309,11 +311,11 @@ pub fn made_for(layout: &dyn Layout, zones: &settings::Zones) -> Result<(), Reas
 }
 
 /// Every layout the engine has.
-pub fn all() -> [&'static dyn Layout; 10] {
+pub fn all() -> [&'static dyn Layout; 12] {
     use super::kinds::{
         band_on_black::BandOnBlack, cards::{NewsCard, PostCard}, facecam_above_gameplay::FacecamAboveGameplay,
         full_frame_on_blur::FullFrameOnBlur, full_frame_on_dark::FullFrameOnDark,
-        picture_in_picture::PictureInPicture, speaker_focus::SpeakerFocus, three_up::ThreeUp,
+        grid_of_four::GridOfFour, picture_in_picture::PictureInPicture, side_by_side::SideBySide, speaker_focus::SpeakerFocus, three_up::ThreeUp,
         two_up::TwoUp,
     };
     [
@@ -325,6 +327,8 @@ pub fn all() -> [&'static dyn Layout; 10] {
         &TwoUp,
         &PictureInPicture,
         &ThreeUp,
+        &SideBySide,
+        &GridOfFour,
         &PostCard,
         &NewsCard,
     ]
@@ -443,6 +447,8 @@ mod tests {
                 "two_up",
                 "picture_in_picture",
                 "three_up",
+                "side_by_side",
+                "grid_of_four",
                 "post_card",
                 "news_card"
             ]
