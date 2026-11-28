@@ -3,7 +3,7 @@
   "aliases": [],
   "caption": {
     "font": "League Gothic",
-    "size": 38,
+    "size": 44,
     "case": "upper",
     "colour": "#ffb028",
     "speakerColours": null,
@@ -19,8 +19,8 @@
     "glow": {
       "blur": 12,
       "words": "all",
-      "colour": "#ff7a00",
-      "passes": 3
+      "colour": "#ff6a00",
+      "passes": 4
     },
     "lineGap": 0,
     "words": 5,
@@ -34,7 +34,7 @@
     "slant": 10,
     "tail": {
       "words": 2,
-      "size": 76,
+      "size": 80,
       "colour": "#ffd21f"
     }
   },

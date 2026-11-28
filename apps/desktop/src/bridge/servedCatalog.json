@@ -326,6 +326,17 @@
               }
             },
             {
+              "id": "glowcaps",
+              "label": "Small glowing capitals",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "glow_caps"
+              }
+            },
+            {
               "id": "smallcaps",
               "label": "Small capitals",
               "status": "ready",
@@ -1616,13 +1627,13 @@
       "id": "red_word_title",
       "kind": "podcast",
       "label": "Red word title",
-      "description": "Small white capitals with one red word and an emoji above a square window, glowing capitals low on the picture.",
+      "description": "Small white capitals with one red word and an emoji above a square window, small glowing capitals low on the picture.",
       "tags": [
         "hindi"
       ],
       "set": {
         "capAnim": "popline",
-        "capLook": "glowone",
+        "capLook": "glowcaps",
         "capPos": "over",
         "frame": "square",
         "headline": "plaincaps",
@@ -1637,7 +1648,7 @@
       "description": "Full frame, a white serif line with a soft glow under the face.",
       "tags": [],
       "set": {
-        "capAnim": "fullline",
+        "capAnim": "popline",
         "capLook": "serifglow",
         "capPos": "chest",
         "frame": "solo",

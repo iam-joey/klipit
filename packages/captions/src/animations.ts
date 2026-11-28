@@ -55,7 +55,7 @@ export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
   middle: { at: 0.5 },
   top: { at: 0.2, room: 220, clearOfFaces: true },
   low: { at: 0.93, room: 130 },
-  chest: { at: 0.62, room: 180, underFaces: true },
+  chest: { at: 0.62, room: 220, underFaces: true },
 };
 
 /** The lit word of a style that does not say how: in its keyword colour (or yellow), on dark ink when boxed. */
@@ -70,7 +70,7 @@ export const litWord = (style: { highlight?: Highlight; keyword: { colour: strin
  */
 export const PLAIN_TITLE: TitleStyle = {
   font: 'Nunito Sans ExtraBold',
-  size: 50,
+  size: 64,
   case: 'none',
   colour: '#ffffff',
   highlight: '#ff2b2b',

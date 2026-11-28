@@ -12,9 +12,9 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 83] = [
+const READY: [&str; 84] = [
     "frame:solo", "frame:split", "frame:pip", "frame:trio", "frame:centered", "frame:wide", "frame:tall", "frame:square", "size:9:16", "size:1:1", "size:4:5",
-    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
+    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline",
     "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "headline:on", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:off",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "pad:c", "look:natural", "look:dark", "look:bw", "look:warm", "look:film", "look:teal",
@@ -625,7 +625,7 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
         assert_eq!((made.layout.as_deref(), made.preset.frame), (Some("speaker_focus"), Some(frame)), "{value}");
     }
     // The caption looks, places and plain headlines made for them.
-    for (value, style) in [("glowslant", "glow_slant"), ("glowone", "glow_word"), ("smallcaps", "small_caps"), ("soft", "soft"), ("softyellow", "soft_yellow"), ("serifglow", "serif_glow")] {
+    for (value, style) in [("glowslant", "glow_slant"), ("glowone", "glow_word"), ("glowcaps", "glow_caps"), ("smallcaps", "small_caps"), ("soft", "soft"), ("softyellow", "soft_yellow"), ("serifglow", "serif_glow")] {
         assert_eq!(built("capLook", value).preset.captions.style.as_deref(), Some(style));
     }
     assert_eq!(built("capPos", "low").preset.captions.place, Some(CaptionPlace::Low));

@@ -2,13 +2,16 @@
   "name": "soft",
   "aliases": [],
   "caption": {
-    "font": "Nunito Sans Bold",
-    "size": 50,
+    "font": "Nunito Sans ExtraBold",
+    "size": 58,
     "case": "none",
     "colour": "#ffffff",
     "speakerColours": null,
     "keyword": null,
-    "outline": null,
+    "outline": {
+      "width": 2,
+      "colour": "rgba(0,0,0,0.55)"
+    },
     "shadow": {
       "dx": 0,
       "dy": 2,

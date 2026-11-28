@@ -345,7 +345,7 @@ describe("the options taken from the study of reels", () => {
 
   it("lists them in the groups they belong in, and nothing else of the list changed order", () => {
     expect(optionsFor(group("capPos")).map((option) => option.id)).toEqual(["below", "over", "middle", "top", "low", "chest"]);
-    expect(optionsFor(group("capLook")).map((option) => option.id)).toEqual(["bold", "clean", "box", "serif", "story", "neon", "glowphrase", "glowslant", "glowone", "smallcaps", "soft", "softyellow", "serifglow", "none"]);
+    expect(optionsFor(group("capLook")).map((option) => option.id)).toEqual(["bold", "clean", "box", "serif", "story", "neon", "glowphrase", "glowslant", "glowone", "glowcaps", "smallcaps", "soft", "softyellow", "serifglow", "none"]);
     expect(optionsFor(group("look")).map((option) => option.id)).toEqual(["natural", "dark", "bw", "warm", "film", "teal"]);
     expect(optionsFor(group("emph")).map((option) => option.id)).toEqual(["none", "zoom", "shake", "pushin"]);
     expect(optionsFor(group("cuts")).map((option) => option.id)).toEqual(["hard", "leak"]);

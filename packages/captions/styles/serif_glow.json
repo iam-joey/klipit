@@ -3,7 +3,7 @@
   "aliases": [],
   "caption": {
     "font": "Gelasio Bold",
-    "size": 70,
+    "size": 82,
     "case": "none",
     "colour": "#ffffff",
     "speakerColours": null,
@@ -17,14 +17,14 @@
     },
     "box": null,
     "glow": {
-      "blur": 10,
+      "blur": 12,
       "words": "all",
-      "colour": "rgba(255,255,255,0.75)",
-      "passes": 2
+      "colour": "rgba(255,255,255,0.8)",
+      "passes": 3
     },
     "lineGap": 2,
     "words": 6,
-    "chars": 32,
+    "chars": 30,
     "pause": 0.5,
     "wrap": true,
     "anchor": 0.5,
