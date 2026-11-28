@@ -1874,8 +1874,15 @@ input[type="range"] {
 }
 
 .studio-tiles.small {
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
   gap: 12px 10px;
+}
+
+/* A smaller window (a MacBook Air) keeps four across, so that a step is not a long scroll. */
+@media (max-width: 1300px) {
+  .studio-tiles.small {
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  }
 }
 
 .studio-tile {
@@ -1919,6 +1926,14 @@ input[type="range"] {
 .studio-still[data-state="waiting"] .studio-still-frame,
 .studio-still[data-state="none"] .studio-still-frame {
   display: none;
+}
+
+/* An option that has nothing to show before the person gives it something (their own picture). */
+.studio-still[data-state="none"]::after {
+  content: "No picture yet";
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--text-2);
 }
 
 .studio-still-frame {
@@ -2297,7 +2312,7 @@ input[type="range"] {
 }
 
 .studio.compact .studio-tiles.small {
-  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
 }
 
 @media (prefers-reduced-motion: reduce) {
