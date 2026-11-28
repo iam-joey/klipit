@@ -20,6 +20,7 @@ use super::settings::Settings;
 use super::slot::{self, Area};
 use crate::clips::{self, ClipFile, Rect};
 use crate::intake::{self, Progress};
+use crate::parallel;
 use crate::problem::{Code, Problem};
 use crate::speech::speakers;
 
@@ -407,29 +408,9 @@ impl<'a> Replanner<'a> {
 
     /// Every job's plan, in the order of the jobs, made on all of the Mac's cores.
     pub fn plan_all(&self, jobs: &[Job]) -> Vec<Result<plan::Plan>> {
-        let next = std::sync::atomic::AtomicUsize::new(0);
         // Not every core: the window and the preview copy's encoder are working at the same time.
-        let workers = thread::available_parallelism().map_or(1, |cores| usize::from(cores).saturating_sub(1).clamp(1, 4)).min(jobs.len());
-        let mut made: Vec<(usize, Result<plan::Plan>)> = thread::scope(|scope| {
-            let handles: Vec<_> = (0..workers)
-                .map(|_| {
-                    scope.spawn(|| {
-                        let mut picked = self.blank();
-                        let mut mine = Vec::new();
-                        loop {
-                            let at = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(job) = jobs.get(at) else {
-                                break mine;
-                            };
-                            mine.push((at, self.plan_on(&mut picked, job)));
-                        }
-                    })
-                })
-                .collect();
-            handles.into_iter().flat_map(|handle| handle.join().expect("a plan does not panic")).collect()
-        });
-        made.sort_by_key(|(at, _)| *at);
-        made.into_iter().map(|(_, plan)| plan).collect()
+        let workers = thread::available_parallelism().map_or(1, |cores| usize::from(cores).saturating_sub(1).clamp(1, 4));
+        parallel::map_parallel_with(jobs, workers, || self.blank(), |picked, job| self.plan_on(picked, job))
     }
 
     /// The clip with one part that is a person's pick, for [`Self::plan_on`] to put a style on.

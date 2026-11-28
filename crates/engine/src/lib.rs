@@ -24,6 +24,7 @@ pub mod model;
 pub mod moments;
 pub mod music;
 pub mod notices;
+pub mod parallel;
 pub mod paths;
 pub mod perf;
 pub mod picks;
