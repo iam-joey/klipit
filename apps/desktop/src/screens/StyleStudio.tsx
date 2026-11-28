@@ -5,7 +5,7 @@ import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { describeError } from "../lib/log";
 import { toProblem } from "../lib/problem";
-import { backgroundOf, choiceOfClip, choiceWith, choiceOfStyle, frameNotes, groupIsFor, groupMatters, groupMoment, groupsOf, notPlanned, ownOf, plansNeeded, withPlans, frameHeightOf, inputsFor, moveStart, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
+import { backgroundOf, carriedTo, choiceOfClip, choiceWith, choiceOfStyle, endingStart, frameNotes, groupIsFor, groupMatters, groupMoment, groupsOf, keepingMoves, notPlanned, ownOf, plansNeeded, stepMissing, withPlans, frameHeightOf, inputsFor, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
 import { neighbour } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
@@ -13,6 +13,7 @@ import { ShortcutsDialog, ShortcutsLink } from "../ui/Shortcuts";
 import { Numbers, OptionGroup, SongSource, Typed } from "./studio/Options";
 import { StudioPreview, type PreviewHandle } from "./studio/Preview";
 import { StillsContext, Tile } from "./studio/Still";
+import type { PictureSource } from "./studio/draw";
 import { Stills, captureFrame, pictureFrame } from "./studio/stills";
 
 const OPENINGS = openingsFile as Record<string, Opening>;
@@ -26,6 +27,8 @@ const musicOf = ({ musicVolume, musicPeak, musicRise }: StyleChoice): Music => (
 const CLIP_FIELDS = ["handle", "subLine", "logo", "name", "pollQuestion", "pollA", "pollB", "commentText"] as const;
 /** How long after a step change the button that was "Next" does not apply (milliseconds): a second click or a held Return meant for "Next" lands on it. */
 const JUST_STEPPED_MS = 500;
+/** How long the engine may take to hand over a frame for the stills (milliseconds) before the video the window plays is tried instead. */
+const FRAME_MS = 8000;
 const FILTER_NAMES: Record<string, string> = { hindi: "Hindi", cards: "Cards", moves: "Moves" };
 /** The two ways to choose: a whole look at once, or one thing at a time. */
 type Mode = "templates" | "manual";
@@ -148,12 +151,24 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const stepped = useRef(-Infinity);
   const shownRef = useRef(shown);
   shownRef.current = shown;
+  /** Whether a template was picked: it sets the groups the screen does not offer on purpose, so they go with the choice to other clips. */
+  const templated = useRef(false);
+  /** The frames of the clip on screen that the stills are drawn from, by moment: asked for once each, forgotten with the clip. */
+  const frames = useRef(new Map<string, Promise<PictureSource | null>>());
+  useEffect(() => () => frames.current.clear(), [videoKey, clip]);
 
   const sections = useMemo(() => (catalog ? sectionsFor(catalog) : []), [catalog]);
   // Every group of the list, offered as a step or not: all of them are part of the choice.
   const groupIds = useMemo(() => (catalog ? groupsOf(catalog).map((group) => group.id) : []), [catalog]);
   /** The whole choice, as the engine takes it. */
-  const full = useMemo(() => (picks && music ? { ...picks, ...music } : null), [picks, music]);
+  // (A song that gets louder at the end has to end louder than it sits, or the engine refuses it: the end, which the screen does not show, is sent a
+  // little above the volume when the volume was moved past it. The number itself stays as the clip had it.)
+  const full = useMemo(() => {
+    if (!picks || !music) return null;
+    const peak = sections.flatMap((section) => section.numbers ?? []).find((spec) => spec.id === "peak");
+    const rises = !!peak && peak.used_by.includes(picks.music) && music.musicPeak <= music.musicVolume;
+    return { ...picks, ...music, ...(rises ? { musicPeak: Math.min(peak.max, music.musicVolume + 3) } : {}) };
+  }, [picks, music, sections]);
   const fullRef = useRef(full);
   fullRef.current = full;
   const groupKey = picks ? groupIds.map((id) => picks[id]).join("|") : "";
@@ -187,12 +202,20 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
         if (!current) return;
         setLook(loaded);
         setLoading(false);
+        const own = choiceOfClip(catalog, loaded.clip, OPENINGS);
         if (!latest.current) {
-          const first = choiceOfClip(catalog, loaded.clip, OPENINGS);
-          latest.current = first;
-          setPicks(first);
-          setSeen(first);
-          setMusic(musicOf(first));
+          latest.current = own;
+          setPicks(own);
+          setSeen(own);
+          setMusic(musicOf(own));
+        } else if (!templated.current && loaded.clip.id !== onLook.current?.clip.id) {
+          // Another clip: what the person sees stays, and what the screen does not show (its card, its opening, its big moments, its cuts) is this clip's
+          // own, so that applying to it does not put the last clip's there.
+          const carried = carriedTo(catalog, latest.current, own);
+          window.clearTimeout(settle.current);
+          latest.current = carried;
+          setPicks(carried);
+          setSeen(carried);
         }
         if (!loaded.picture || loaded.picture.playable) {
           setCopy(null);
@@ -299,20 +322,32 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     return new Stills<StyleChoice>({
       // The engine's picture file of the moment first: a frame taken from a video element comes out empty in the app's window. Then the video the
       // window plays (the mock-up in a browser has nothing else); then none, and the stills are drawn plain. Why is put in the log.
-      frame: async (moment) => {
+      frame: (moment) => {
+        // Asked for and decoded once for a clip and a moment, however often the stills are made again (they are whenever a plan arrives): kept here, outside them.
         const at = toSource(kept, moment);
-        const why: string[] = [];
-        const file = await bridge.studioFrame(videoKey, clip, at).catch((thrown) => {
-          why.push(`the engine made no picture (${describeError(thrown)})`);
-          return null;
-        });
-        const made = file ? await pictureFrame(bridge.assetUrl(file)) : null;
-        if (made) return made;
-        if (file) why.push("the window could not show the engine's picture");
-        const taken = videoUrl ? await captureFrame(videoUrl, Math.max(0, at - start), (problem) => why.push(`the video gave no frame (${problem})`)) : null;
-        // Said only where the engine was asked and the stills are worse for it: the mock-up has no engine picture and says nothing.
-        if (why.length > 0) void bridge.logFromWindow(taken ? "info" : "warn", "studio", `Stills: ${taken ? "frame taken from the video" : "drawn without the clip's picture"}: ${why.join("; ")}`);
-        return taken;
+        const key = `${videoKey}|${clip}|${at.toFixed(3)}|${videoUrl ?? ""}`;
+        let found = frames.current.get(key);
+        if (!found) {
+          found = (async () => {
+            const why: string[] = [];
+            // The engine has a moment to make the picture; a call that never answers must not hold every still up.
+            const late = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), FRAME_MS));
+            const file = await Promise.race([bridge.studioFrame(videoKey, clip, at).catch((thrown) => `!${describeError(thrown)}`), late.then(() => "!no answer in time")]);
+            const refused = typeof file === "string" && file.startsWith("!") ? file.slice(1) : null;
+            if (refused) why.push(`the engine made no picture (${refused})`);
+            const made = file && !refused ? await pictureFrame(bridge.assetUrl(file)) : null;
+            if (made) return made;
+            if (file && !refused) why.push("the window could not show the engine's picture");
+            const taken = videoUrl ? await captureFrame(videoUrl, Math.max(0, at - start), (problem) => why.push(`the video gave no frame (${problem})`)) : null;
+            // Said only where the engine was asked and the stills are worse for it: the mock-up has no engine picture and says nothing.
+            if (why.length > 0) void bridge.logFromWindow(taken ? "info" : "warn", "studio", `Stills: ${taken ? "frame taken from the video" : "drawn without the clip's picture"}: ${why.join("; ")}`);
+            // A frame that could not be had is asked for again the next time, not remembered as missing.
+            if (!taken) frames.current.delete(key);
+            return taken;
+          })();
+          frames.current.set(key, found);
+        }
+        return found;
       },
       t,
       inputOf: (choice) => ({ clip: plannedClip(look, catalog, choice), frameHeight: frameHeightOf(choice), behind: behindOf(catalog, choice, shownRef.current), logoUrl: choice.logo ? shownRef.current[choice.logo] || null : null }),
@@ -332,7 +367,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   const inputsOfGroup = useMemo(() => new Map<string, TypedInput[]>(catalog && picks ? inputsFor(catalog, picks).map((entry) => [entry.group, entry.inputs]) : []), [catalog, picks]);
 
   /** What the person did: `typing` for a word, a colour or a file, which reaches the preview a moment later. */
-  const change = useLatestCallback((patch: Partial<StyleChoice>, played?: { group: Parameters<typeof moveStart>[0] }, typing = false) => {
+  const change = useLatestCallback((patch: Partial<StyleChoice>, played = false, typing = false) => {
     if (!picks || !catalog || !look) return;
     // Built on what was chosen last, even before the screen has drawn again (two presses in one moment both count).
     const next = withStarts(catalog, { ...(latest.current ?? picks), ...patch });
@@ -343,12 +378,13 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     else setSeen(next);
     setSaidSaved(false);
     setProblem(null);
-    if (played) preview.current?.playFrom(moveStart(played.group, previewClip(look, catalog, next, OPENINGS).clip));
+    // An ending is played from a little before it, so that it is the first thing seen.
+    if (played) preview.current?.playFrom(endingStart(previewClip(look, catalog, next, OPENINGS).clip));
   });
   // An option brings what it needs of the rest with it (a card, the frame and size it is made for), so that it can be picked from the usual choice.
   // The same formula the option's tile is drawn from (`choiceWith`), so that a press makes what the tile showed.
-  const pick = useLatestCallback((group: StyleGroup, option: string) => catalog && picks && change(choiceWith(catalog, latest.current ?? picks, group.id, option), group.play ? { group: group.id } : undefined));
-  const type = useLatestCallback((patch: Partial<StyleChoice>) => change(patch, undefined, true));
+  const pick = useLatestCallback((group: StyleGroup, option: string) => catalog && picks && change(choiceWith(catalog, latest.current ?? picks, group.id, option), !!group.play));
+  const type = useLatestCallback((patch: Partial<StyleChoice>) => change(patch, false, true));
   const pickImage = useLatestCallback(async (key: TypedInput["key"]) => {
     try {
       const file = await bridge.chooseImage();
@@ -369,7 +405,7 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
     latest.current = next;
     setPicks(next);
     setSeen(next);
-    setMusic(musicOf(next));
+    templated.current = true;
     setProblem(null);
     setSaidSaved(false);
     preview.current?.playFrom(0);
@@ -391,10 +427,19 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
         setMine(await bridge.saveMyStyle(full));
         setSaidSaved(true);
       } else {
-        onStarted(await (which === "clip" ? bridge.applyStyle(videoKey, clip, full) : bridge.applyStyleToAll(videoKey, full)));
+        // To all the clips goes what the person can see; each clip's own opening, big moments and cuts stay, unless a template set them on purpose.
+        onStarted(await (which === "clip" ? bridge.applyStyle(videoKey, clip, full) : bridge.applyStyleToAll(videoKey, templated.current ? full : keepingMoves(full))));
       }
     } catch (thrown) {
       setProblem(toProblem(thrown));
+      // What the engine refused for want of something (a logo, a handle, a card's words) is asked for on its own step: the person is taken there.
+      const missing = catalog ? stepMissing(catalog, full) : null;
+      const at = sections.findIndex((section) => section.id === missing);
+      if (missing === "templates") show("templates");
+      else if (at >= 0 && (mode !== "manual" || at !== step)) {
+        setMode("manual");
+        goTo(at, true);
+      }
     } finally {
       setBusy(null);
     }
@@ -426,7 +471,11 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   /** Shows the templates or the steps. */
   const show = (next: Mode) => {
     setMode(next);
-    requestAnimationFrame(() => root.current?.scrollIntoView?.({ block: "start" }));
+    // The keyboard goes to what is shown: the button or tile that was pressed may be gone with the other mode.
+    requestAnimationFrame(() => {
+      root.current?.scrollIntoView?.({ block: "start" });
+      panel.current?.focus({ preventScroll: true });
+    });
   };
   const chooseSongFolder = async () => {
     try {
@@ -604,7 +653,6 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
   );
 }
 
-/** What is behind the picture for a choice, with a picture of the person's own as the address the window can show it from (null until it can). */
 /** The clip a still is drawn from. A frame the engine has not planned yet has no still (the tile shows its name until the plan is here). */
 function plannedClip(look: StudioLook, catalog: StyleCatalog, choice: StyleChoice) {
   const made = previewClip(look, catalog, choice, OPENINGS);
@@ -612,6 +660,7 @@ function plannedClip(look: StudioLook, catalog: StyleCatalog, choice: StyleChoic
   return made.clip;
 }
 
+/** What is behind the picture for a choice, with a picture of the person's own as the address the window can show it from (null until it can). */
 function behindOf(catalog: StyleCatalog, choice: StyleChoice, shown: Record<string, string>): Behind | null {
   const wanted = backgroundOf(catalog, choice);
   if (wanted?.kind !== "image") return wanted;

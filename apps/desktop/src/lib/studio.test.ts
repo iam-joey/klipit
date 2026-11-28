@@ -5,7 +5,8 @@ import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
 import * as studio from "./studio";
-import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, moveStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, endingStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+import realClip from "./realClip.fixture.json";
 
 const catalog: StyleCatalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
@@ -261,7 +262,7 @@ describe("the clip the preview draws", () => {
     expect(previewClip(look, catalog, choiceWith({ ending: "stop", cardIn: "glow", handle: "@sam" }), openings).clip.recipe?.ending).toBeUndefined();
     expect(previewClip(look, catalog, choiceWith({}), openings).clip.recipe).not.toHaveProperty("emph");
     // The ending's move starts early enough to see the badge slide up.
-    expect(moveStart("ending", { kept: [{ start: 0, end: 30 }], effects: [], recipe: { name: "x", ending: { follow: {} } } })).toBe(27.5);
+    expect(endingStart({ kept: [{ start: 0, end: 30 }], recipe: { name: "x", ending: { follow: {} } } })).toBe(27.5);
     // A clip's bed that rises gives the choice its numbers, and tells a rise from a steady bed.
     const rising = { ...look.clip, music: { track: "t", level: -14, rise: { peak: -2, seconds: 6 } } } as typeof look.clip;
     const got = choiceOfClip(catalog, rising, openings);
@@ -294,15 +295,10 @@ describe("the clip the preview draws", () => {
 
   it("starts a move where it is the first thing seen", () => {
     const clip = { kept: [{ start: 10, end: 40 }], effects: [{ kind: "zoom", start: 20, end: 21, source: "auto" }], recipe: undefined };
-    expect(moveStart("opening", clip)).toBe(0);
-    expect(moveStart("ending", clip)).toBe(28.5);
-    expect(moveStart("emph", clip)).toBeCloseTo(9.6);
+    expect(endingStart(clip)).toBe(28.5);
   });
 
-  it("plays a dissolve, a slide or a dip from a moment before the clip's first cut, and tells the three cards with a handle apart", () => {
-    // Two kept stretches: the cut is 20 s into the clip.
-    const cut = { kept: [{ start: 10, end: 30 }, { start: 40, end: 60 }], parts: [{ start: 0, layout: "speaker_focus" }], effects: [] };
-    for (const cuts of ["dissolve", "slide", "dip"] as const) expect(moveStart("cuts", { ...cut, recipe: { name: "x", cuts } })).toBeCloseTo(19.4);
+  it("tells the cards with a handle or a logo apart by how they come in, and reads a watermark and a title's place back from a clip", () => {
     for (const ending of ["handle", "logocard"]) {
       for (const cardIn of ["cut", "fade", "glow"]) {
         const made = previewClip(look, catalog, choiceWith({ ending, cardIn, handle: "@samrivera", logo: "/me/logo.png" }), openings).clip;
@@ -472,8 +468,6 @@ describe("the options taken from the study of reels", () => {
     const clip = made(picks).clip;
     const found = choiceOfClip(catalog, clip as unknown as typeof look.clip, openings);
     expect(Object.fromEntries(Object.keys(picks).map((key) => [key, found[key as keyof typeof picks]]))).toEqual(picks);
-    expect(moveStart("cuts", clip)).toBeGreaterThanOrEqual(0);
-    expect(moveStart("cuts", { kept: [{ start: 0, end: 30 }], effects: [], recipe: undefined })).toBe(0);
   });
 
   it("lists them in the groups they belong in, and nothing else of the list changed order", () => {
@@ -528,5 +522,87 @@ describe("the small stills", () => {
     expect(studio.stillMoment({ kept })).toBe(7);
     // A clip shorter than the wait takes a word of its second half.
     expect(studio.stillMoment({ kept: [{ start: 0, end: 3 }], words: [{ start: 0.2, end: 0.6 }, { start: 1.8, end: 2.2 }] })).toBeCloseTo(2);
+  });
+});
+
+describe("what the screen does not offer", () => {
+  // A real clip that was never styled in the studio (made with the Punch edit style), cut down to what the screen reads of it.
+  const real = realClip as unknown as typeof look.clip;
+  const realLook = { ...look, clip: real } as typeof look;
+  type Had = { recipe: NonNullable<studio.PreviewClip["recipe"]>; effects: { kind: string; start: number; end: number; source?: string }[] };
+  const withMoves = (change: (clip: Had) => void) => {
+    const copy = structuredClone(real) as unknown as Had;
+    change(copy);
+    return copy as unknown as typeof look.clip;
+  };
+
+  it("reads a real never-styled clip's own moves as the options they are", () => {
+    const found = choiceOfClip(catalog, real, openings);
+    expect([found.opening, found.emph, found.cuts, found.template]).toEqual(["vopen", "none", "hard", "none"]);
+  });
+
+  it("keeps a move the clip has that no option of the list is, instead of reading it as none and taking it away", () => {
+    // An opening the list does not offer (openings.json has five, the list two of them), zooms the rules put on the big moments with nothing in the
+    // recipe to name them, and nothing the list knows at the cuts.
+    for (const name of ["glazemind", "scale_up", "ventormen"]) {
+      const clip = withMoves((copy) => (copy.recipe.opening = openings[name]!));
+      const found = choiceOfClip(catalog, clip, openings);
+      expect(found.opening, name).toBe(studio.KEEP);
+      // The preview's clip, and so what is drawn, has the clip's own opening still, after something else is changed.
+      const made = previewClip({ ...realLook, clip }, catalog, { ...found, headline: "plain" }, openings).clip;
+      expect(made.recipe?.opening).toEqual(openings[name]);
+    }
+    const zoomed = withMoves((copy) => copy.effects.push({ kind: "zoom", start: copy.effects[0]?.start ?? 0, end: (copy.effects[0]?.start ?? 0) + 1, source: "auto" }, { kind: "flash", start: 0, end: 0.3, source: "auto" }));
+    const found = choiceOfClip(catalog, zoomed, openings);
+    expect(found.emph).toBe(studio.KEEP);
+    const made = previewClip({ ...realLook, clip: zoomed }, catalog, { ...found, capLook: "clean" }, openings).clip;
+    expect(made.effects!.filter((effect) => effect.kind === "zoom")).toHaveLength(1);
+    // What is chosen for a group replaces the clip's own, as it always did.
+    const replaced = previewClip({ ...realLook, clip: zoomed }, catalog, { ...found, emph: "none" }, openings).clip;
+    expect(replaced.effects!.some((effect) => effect.kind === "zoom")).toBe(false);
+    // A clip with no moves at all has nothing to keep.
+    const bare = withMoves((copy) => { delete copy.recipe.opening; copy.effects = []; });
+    expect([choiceOfClip(catalog, bare, openings).opening, choiceOfClip(catalog, bare, openings).emph, choiceOfClip(catalog, bare, openings).cuts]).toEqual(["hard", "none", "hard"]);
+  });
+
+  it("takes what is seen to another clip and leaves that clip its own card and moves; to all the clips, each keeps its own moves", () => {
+    const shown = choiceWith({ capLook: "clean", frame: "solo", opening: "fade", emph: "zoom", cuts: "leak", template: "none" });
+    const own = choiceWith({ opening: studio.KEEP, emph: "none", cuts: "dip", template: "none" });
+    const carried = studio.carriedTo(catalog, shown, own);
+    expect([carried.capLook, carried.frame, carried.opening, carried.emph, carried.cuts]).toEqual(["clean", "solo", studio.KEEP, "none", "dip"]);
+    // A card of the clip's own comes with the frame it needs; a card the last clip had does not travel.
+    const carded = studio.carriedTo(catalog, shown, choiceWith({ template: "xlight" }));
+    expect([carded.template, carded.frame, carded.capPos, carded.capLook]).toEqual(["xlight", "centered", "below", "clean"]);
+    expect(studio.carriedTo(catalog, choiceWith({ template: "news" }), own).template).toBe("none");
+    expect(studio.unofferedGroups(catalog)).toEqual(["template", "opening", "emph", "cuts"]);
+    const all = studio.keepingMoves(shown);
+    expect([all.opening, all.emph, all.cuts, all.capLook, all.template]).toEqual([studio.KEEP, studio.KEEP, studio.KEEP, "clean", "none"]);
+  });
+
+  it("says which step a refused choice is missing something on", () => {
+    expect(studio.stepMissing(catalog, choiceWith({}))).toBeNull();
+    expect(studio.stepMissing(catalog, choiceWith({ ending: "logocard" }))).toBe("ending");
+    expect(studio.stepMissing(catalog, choiceWith({ ending: "logocard", logo: "/me/logo.png" }))).toBeNull();
+    expect(studio.stepMissing(catalog, choiceWith({ watermark: "handle" }))).toBe("ending");
+    expect(studio.stepMissing(catalog, choiceWith({ headline: "sub" }))).toBe("title");
+    expect(studio.stepMissing(catalog, choiceWith({ template: "xlight" }))).toBe("templates");
+    // A poll has its usual words, and how a card comes in asks for nothing when there is no card.
+    expect(studio.stepMissing(catalog, choiceWith({ template: "poll", cardIn: "glow" }))).toBeNull();
+  });
+
+  it("knows a template by the groups that matter, and an old choice by its ending alone", () => {
+    const styles = studio.stylesOfKind(catalog).styles;
+    const none = styles.find((style) => style.id === "raw")!;
+    const picked = choiceOfStyle(catalog, none, {});
+    expect(studio.styleOfChoice(catalog, picked, styles)?.id).toBe("raw");
+    // Where the title would sit, how the captions would arrive and where a watermark would be say nothing of a clip that has none of them.
+    expect(studio.styleOfChoice(catalog, { ...picked, titlePos: "middle", capAnim: "popin", capPos: "top", markPos: "bl", cardIn: "glow" }, styles)?.id).toBe("raw");
+    expect(studio.styleOfChoice(catalog, { ...picked, look: "warm" }, styles)).toBeNull();
+    // Captions "None" hides where they sit and how they arrive.
+    expect(studio.groupMatters(group("capPos"), choiceWith({ capLook: "none" }))).toBe(false);
+    expect(studio.groupMatters(group("capAnim"), choiceWith({ capLook: "bold" }))).toBe(true);
+    expect(studio.fromBeforeMarks({ ending: "logocard", cardIn: "glow" })).toEqual({ ending: "logocard", cardIn: "glow" });
+    expect(studio.fromBeforeMarks({ ending: "handle", cardIn: "fade", markPos: "bl" })).toEqual({ ending: "handle", cardIn: "fade", markPos: "bl" });
+    expect(studio.fromBeforeMarks({ ending: "logo", headline: "off" })).toEqual({ ending: "stop", watermark: "logo", markPos: "tr", headline: "off" });
   });
 });

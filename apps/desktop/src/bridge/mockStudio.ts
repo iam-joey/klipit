@@ -24,6 +24,8 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
     const waiting: string[] = [];
     for (const group of groups) {
       const option = group.options.find((o) => o.id === choice[group.id as StyleGroupId]);
+      // The moves can be left as each clip has them (`KEEP` in the engine).
+      if (!option && choice[group.id as StyleGroupId] === "keep" && ["opening", "emph", "cuts"].includes(group.id)) continue;
       if (!option) throw toProblem({ code: "bad_input", message: `"${choice[group.id as StyleGroupId]}" is not one of the choices for ${group.label.toLowerCase()}.`, fix: "Pick one from the list.", subject: null, detail: null });
       if (option.status === "to_build") waiting.push(`${group.label} “${option.label}”`);
     }

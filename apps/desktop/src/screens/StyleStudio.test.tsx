@@ -30,7 +30,11 @@ async function openStudio(prepare: (bridge: ReturnType<typeof createMockBridge>)
   await screen.findByRole("heading", { name: "Style Studio" });
   if (waitForScreen) {
     await screen.findByRole("group", { name: "Templates" });
-    if (mode === "manual") toManual();
+    if (mode === "manual") {
+      toManual();
+      // The keyboard lands on the panel that is shown, a moment after the switch.
+      await waitFor(() => expect(document.activeElement?.id).toBe("studio-section-frame"));
+    }
   }
   return { bridge, user };
 }
@@ -367,6 +371,85 @@ describe("Style Studio", () => {
     expect(apply.mock.calls[0]![2]).toMatchObject({ look: "warm", opening: defaults.opening, emph: "pushin", cuts: "leak" });
   });
 
+  it("leaves another clip its own card and moves when what is seen is taken to it, and takes a template's with it", async () => {
+    // The second clip on screen has moves of its own, recorded when it was styled: a zoom at its big moments, a dip at its cuts.
+    const moved = async (bridge: ReturnType<typeof createMockBridge>) => {
+      const real = bridge.studioLook.bind(bridge);
+      const defaults = (served as unknown as StyleCatalog).defaults.podcast;
+      let first: string | null = null;
+      vi.spyOn(bridge, "studioLook").mockImplementation(async (key, clip, keys) => {
+        first ??= clip;
+        const look = await real(key, clip, keys);
+        return clip === first ? look : { ...look, clip: { ...look.clip, id: clip, studio_choice: { ...defaults, emph: "zoom", cuts: "dip", opening: "fade" } as never } };
+      });
+    };
+    const { bridge, user } = await openStudio((bridge) => void moved(bridge));
+    const apply = vi.spyOn(bridge, "applyStyle");
+    await user.click(option("Captions", "Clean white"));
+    const clip = screen.getByRole("combobox", { name: "Choose a clip" }) as HTMLSelectElement;
+    await user.selectOptions(clip, clip.options[3]!.value);
+    await waitFor(() => expect(screen.queryByText("Loading the clip…")).toBeNull());
+    // What was chosen is still chosen; nothing on screen shows the moves, and they are that clip's own when it is applied.
+    expect(option("Captions", "Clean white").getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    expect(apply.mock.calls[0]![1]).toBe(clip.options[3]!.value);
+    expect(apply.mock.calls[0]![2]).toMatchObject({ capLook: "clean", emph: "zoom", cuts: "dip", opening: "fade" });
+  });
+
+  it("applies to all the clips what is seen and lets each keep its own moves, unless a template set them", async () => {
+    const { bridge, user } = await openStudio();
+    const all = vi.spyOn(bridge, "applyStyleToAll");
+    await user.click(option("Captions", "Clean white"));
+    await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
+    await waitFor(() => expect(all).toHaveBeenCalledTimes(1));
+    expect(all.mock.calls[0]![1]).toMatchObject({ capLook: "clean", opening: "keep", emph: "keep", cuts: "keep" });
+  });
+
+  it("applies a template's own moves to all the clips, and keeps the song volume the person set", async () => {
+    const { bridge, user } = await openStudio();
+    const all = vi.spyOn(bridge, "applyStyleToAll");
+    toStep("Music");
+    fireEvent.change(screen.getByRole("slider", { name: "Song volume" }), { target: { value: "-20" } });
+    await user.click(template(/Slow push, light leak/));
+    toStep("Music");
+    expect((screen.getByRole("slider", { name: "Song volume" }) as HTMLInputElement).value).toBe("-20");
+    await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
+    await waitFor(() => expect(all).toHaveBeenCalledTimes(1));
+    expect(all.mock.calls[0]![1]).toMatchObject({ emph: "pushin", cuts: "leak", opening: "vopen", musicVolume: -20 });
+  });
+
+  it("takes the person to the step that has what a refused choice is missing, and puts the keyboard on what a change of mode shows", async () => {
+    const { user } = await openStudio();
+    await user.click(option("Ending", /Your logo/));
+    // Back on the templates, where there is no logo button: the refusal leads to step 6, where it is.
+    toTemplates();
+    await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
+    expect(await screen.findByText("The logo card needs your logo.")).toBeTruthy();
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Steps" })).getByRole("button", { name: /Ending and logo/ }).getAttribute("aria-current")).toBe("step"));
+    expect(screen.getByRole("button", { name: "Choose logo…" })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.id).toBe("studio-section-ending"));
+    // A change of mode from inside the panel leaves the keyboard on the panel that is shown, not on the page.
+    toTemplates();
+    await waitFor(() => expect(document.activeElement?.id).toBe("studio-section-templates"));
+    const link = screen.getByRole("button", { name: "Switch to Manual." });
+    link.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement?.id).toBe("studio-section-ending"));
+  });
+
+  it("asks where the captions sit and how they arrive only while there are captions", async () => {
+    const { user } = await openStudio();
+    toStep("Captions");
+    expect(screen.getByRole("group", { name: "Position" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Animation" })).toBeTruthy();
+    await user.click(option("Captions", "None"));
+    expect(screen.queryByRole("group", { name: "Position" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Animation" })).toBeNull();
+    await user.click(option("Captions", "Bold Caps"));
+    expect(screen.getByRole("group", { name: "Position" })).toBeTruthy();
+  });
+
   it("makes the music plain: three choices with a line each, one slider with no numbers, and where the song comes from", async () => {
     const { bridge, user } = await openStudio((bridge) => {
       const real = bridge.getSettings.bind(bridge);
@@ -388,6 +471,12 @@ describe("Style Studio", () => {
     await user.click(within(panel).getByRole("button", { name: "Choose music folder…" }));
     expect(await within(panel).findByText("Uses a song from your song folder.")).toBeTruthy();
     expect(save.mock.calls.at(-1)![0]).toMatchObject({ music_folder: "/Users/me/Songs" });
+    // With no music the slider is off, and says why.
+    await user.click(option("Music", /Quiet under the voice/));
+    expect(within(panel).queryByText(/Nothing to set/)).toBeNull();
+    await user.click(option("Music", /No music/));
+    expect((within(panel).getByRole("slider", { name: "Song volume" }) as HTMLInputElement).disabled).toBe(true);
+    expect(within(panel).getByText("Nothing to set: what is chosen above has no song.")).toBeTruthy();
   });
 
   it("keeps a song that gets louder at the end ending louder than it sits, whatever the slider is moved to", async () => {
@@ -402,6 +491,19 @@ describe("Style Studio", () => {
     const sent = apply.mock.calls[0]![2];
     expect(sent.musicVolume).toBe(Number(volume.max));
     expect(sent.musicPeak).toBeGreaterThan(sent.musicVolume);
+  });
+
+  it("leaves the end of a rise as the clip had it when the song stays quiet, however the slider is moved", async () => {
+    const { bridge, user } = await openStudio();
+    const all = vi.spyOn(bridge, "applyStyleToAll");
+    await user.click(option("Music", /Quiet under the voice/));
+    const volume = screen.getByRole("slider", { name: "Song volume" }) as HTMLInputElement;
+    const peak = (served as unknown as StyleCatalog).sections.flatMap((section) => section.numbers ?? []).find((spec) => spec.id === "peak")!.default;
+    fireEvent.change(volume, { target: { value: volume.max } });
+    fireEvent.change(volume, { target: { value: volume.min } });
+    await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
+    await waitFor(() => expect(all).toHaveBeenCalledTimes(1));
+    expect(all.mock.calls[0]![1]).toMatchObject({ musicVolume: Number(volume.min), musicPeak: peak });
   });
 
   it("shows as picture tiles the options a still can tell apart, whatever the list holds, and as words the ones that move or sound", async () => {

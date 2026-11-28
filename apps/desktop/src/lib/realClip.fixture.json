@@ -1,0 +1,230 @@
+{
+ "id": "real-never-styled",
+ "kept": [
+  {
+   "start": 698.03,
+   "end": 721.32
+  }
+ ],
+ "hook": {
+  "lines": [
+   "A real clip"
+  ],
+  "highlight": []
+ },
+ "parts": [
+  {
+   "start": 698.03,
+   "layout": "band_on_black",
+   "crop": {
+    "picture": {
+     "x": 0,
+     "y": 0,
+     "width": 1280,
+     "height": 720
+    }
+   },
+   "picked": true,
+   "faces": [
+    {
+     "x": 510,
+     "y": 704,
+     "width": 172,
+     "height": 200
+    },
+    {
+     "x": 433,
+     "y": 683,
+     "width": 141,
+     "height": 182
+    }
+   ],
+   "burned": [
+    {
+     "x": 113,
+     "y": 917,
+     "width": 184,
+     "height": 49
+    },
+    {
+     "x": 112,
+     "y": 1004,
+     "width": 166,
+     "height": 35
+    }
+   ]
+  }
+ ],
+ "zooms": [],
+ "layout_settings": {
+  "band_on_black": {
+   "enlargement": 0.84,
+   "placement": {
+    "picture": {
+     "height": 608,
+     "width": 1080,
+     "x": 0,
+     "y": 576
+    }
+   },
+   "safe_zones": {
+    "captions": {
+     "height": 301,
+     "width": 960,
+     "x": 60,
+     "y": 1207
+    },
+    "title": {
+     "height": 221,
+     "width": 960,
+     "x": 60,
+     "y": 332
+    }
+   }
+  },
+  "speaker_focus": {
+   "enlargement": 2.02,
+   "placement": {
+    "picture": {
+     "height": 1456,
+     "width": 1080,
+     "x": 0,
+     "y": 0
+    }
+   },
+   "safe_zones": {
+    "captions": {
+     "height": 300,
+     "width": 960,
+     "x": 60,
+     "y": 1480
+    },
+    "title": {
+     "height": 221,
+     "width": 960,
+     "x": 60,
+     "y": 808
+    }
+   }
+  }
+ },
+ "captions": {
+  "style": "bold",
+  "keywords": [
+   "air",
+   "purifiers",
+   "bubble",
+   "car",
+   "breathe"
+  ],
+  "swears": "show"
+ },
+ "effects": [
+  {
+   "kind": "look",
+   "start": 698.03,
+   "end": 721.32,
+   "strength": 0.5,
+   "params": {
+    "name": "dark"
+   },
+   "source": "auto"
+  }
+ ],
+ "recipe": {
+  "name": "podcast_punch",
+  "captions": {
+   "mode": "word",
+   "words": 2,
+   "position": "bottom"
+  },
+  "title": {
+   "mode": "bar"
+  },
+  "opening": {
+   "kind": "vertical_open",
+   "seconds": 1.766,
+   "start_height": 0.033,
+   "lead": 0.033
+  },
+  "music": {
+   "family": "slowed-phonk",
+   "level": -6.0,
+   "track": null
+  }
+ },
+ "words": [
+  {
+   "text": "You",
+   "start": 698.03,
+   "end": 698.11,
+   "confidence": 1.0
+  },
+  {
+   "text": "can",
+   "start": 698.11,
+   "end": 698.27,
+   "confidence": 1.0
+  },
+  {
+   "text": "put",
+   "start": 698.27,
+   "end": 698.51,
+   "confidence": 1.0
+  },
+  {
+   "text": "all",
+   "start": 698.51,
+   "end": 698.67,
+   "confidence": 1.0
+  },
+  {
+   "text": "your",
+   "start": 698.67,
+   "end": 698.83,
+   "confidence": 1.0
+  },
+  {
+   "text": "air",
+   "start": 698.83,
+   "end": 699.07,
+   "confidence": 1.0
+  },
+  {
+   "text": "purifiers.",
+   "start": 699.07,
+   "end": 699.79,
+   "confidence": 0.9791667
+  },
+  {
+   "text": "You",
+   "start": 699.79,
+   "end": 699.87,
+   "confidence": 1.0
+  },
+  {
+   "text": "can",
+   "start": 699.87,
+   "end": 700.03,
+   "confidence": 1.0
+  },
+  {
+   "text": "have",
+   "start": 700.03,
+   "end": 700.19,
+   "confidence": 1.0
+  },
+  {
+   "text": "a",
+   "start": 700.19,
+   "end": 700.35,
+   "confidence": 1.0
+  },
+  {
+   "text": "bubble",
+   "start": 700.35,
+   "end": 700.59,
+   "confidence": 0.99902344
+  }
+ ]
+}

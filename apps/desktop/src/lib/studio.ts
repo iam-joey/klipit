@@ -2,10 +2,7 @@
 // picked, which extra inputs a choice needs, what layout it means, what clip file it would make (for the preview), and, the other way round,
 // which choice a clip already has. Nothing here is written for one option: an option the list switches on starts working by itself.
 
-import { heightOf, type ClipFile, type MarkPlace, type Recipe as CaptionsRecipe, type RecipeCaptions, type RecipeTemplate, type RecipeTitle, type Shape } from "@captions/clipfile.ts";
-import { leakStarts } from "@captions/leak.ts";
-import { timeline } from "@captions/timeline.ts";
-import { cutMoveOf, cutTimes } from "./studioFrame";
+import { heightOf, type MarkPlace, type Recipe as CaptionsRecipe, type RecipeCaptions, type RecipeTemplate, type RecipeTitle, type Shape } from "@captions/clipfile.ts";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
@@ -114,14 +111,60 @@ export function choiceOfStyle(catalog: StyleCatalog, style: ReadyMadeStyle, keep
  * logo watermark was an ending, and the glow card and the fade to the card were endings of their own. Clips styled then have such a choice recorded.
  */
 export function fromBeforeMarks(saved: Partial<StyleChoice>): Partial<StyleChoice> {
-  if (saved.watermark !== undefined || saved.ending === undefined) return saved;
-  const now = ({ logo: ["stop", "cut", "logo"], glow: ["handle", "glow", "none"], fadecard: ["handle", "fade", "none"] } as Record<string, [string, string, string]>)[saved.ending] ?? [saved.ending, "cut", "none"];
-  return { ...saved, ending: now[0], cardIn: now[1], watermark: now[2], markPos: "tr" };
+  // (Told by the endings that are no more, as the engine tells it: a choice written now may leave any key out.)
+  if (saved.ending === "logo") return { ...saved, ending: "stop", watermark: "logo", markPos: "tr" };
+  if (saved.ending === "glow") return { ...saved, ending: "handle", cardIn: "glow" };
+  if (saved.ending === "fadecard") return { ...saved, ending: "handle", cardIn: "fade" };
+  return saved;
 }
 
-/** The ready-made style whose choices the choice is, if it is one (the options only; the music's numbers and typed lines are the person's own). */
+/**
+ * What a choice says for a group of the moves to leave that part of a clip as the clip has it (`KEEP` in the engine's `studio/choice.rs`): its opening, what
+ * happens at its big moments, what its cuts do. The screen does not offer those groups; it sends this where a clip's own is to stay.
+ */
+export const KEEP = "keep";
+const KEPT_GROUPS = ["opening", "emph", "cuts"] as const;
+/** The effects the rules put on a clip for each part that can be kept (`Keep::effects` in the engine). */
+const KEPT_EFFECTS: Record<(typeof KEPT_GROUPS)[number], string[]> = { opening: ["flash"], emph: ["zoom", "push_in", "shake", "emphasis", "sticker"], cuts: [] };
+
+/** The choice with every clip's own moves left alone: what "Apply to all clips" sends when no template was picked, since the screen shows none of them. */
+export const keepingMoves = (choice: StyleChoice): StyleChoice => ({ ...choice, ...Object.fromEntries(KEPT_GROUPS.map((group) => [group, KEEP])) });
+
+/** The groups the screen does not offer as steps (the cards, the moves): their choice is each clip's own, or a template's. */
+export const unofferedGroups = (catalog: StyleCatalog): StyleGroupId[] => catalog.sections.filter((section) => section.offered === false).flatMap((section) => section.groups.map((group) => group.id));
+
+/**
+ * The choice on screen as it is taken to another clip: what the person sees stays, and the groups the screen does not offer are that clip's own (`own`,
+ * from `choiceOfClip`). A card of the clip's own comes with what it needs (its frame, where its captions sit), as when it is picked.
+ */
+export function carriedTo(catalog: StyleCatalog, shown: StyleChoice, own: StyleChoice): StyleChoice {
+  let next = { ...shown };
+  for (const group of unofferedGroups(catalog)) if (group !== "template") next[group] = own[group];
+  if (own.template !== next.template) next = choiceWith(catalog, next, "template", own.template);
+  return next;
+}
+
+/**
+ * The step a refused choice needs the person at: the first group whose chosen option asks for something that is not there yet (a logo for the logo card, a
+ * handle), as the id of its section; "templates" when it is the words of a card. Null when nothing is missing.
+ */
+export function stepMissing(catalog: StyleCatalog, choice: StyleChoice): string | null {
+  for (const section of catalog.sections) {
+    for (const group of section.groups) {
+      if (!groupMatters(group, choice)) continue;
+      const inputs = inputsOf(mappingOf(optionIn(group, choice[group.id])), catalog.limits);
+      if (inputs.some((input) => !input.initial && !choice[input.key]?.trim())) return section.offered === false ? "templates" : section.id;
+    }
+  }
+  return null;
+}
+
+/**
+ * The ready-made style whose choices the choice is, if it is one (the options only; the music's numbers and typed lines are the person's own). Only the
+ * groups that matter with the choice count (`groupMatters`): where the title would sit says nothing of a clip with no title.
+ */
 export function styleOfChoice(catalog: StyleCatalog, choice: StyleChoice, styles: ReadyMadeStyle[]): ReadyMadeStyle | null {
-  const groups = groupsOf(catalog);
+  const groups = groupsOf(catalog).filter((group) => groupMatters(group, choice));
   return (
     styles.find((style) => {
       const wanted = { ...catalog.defaults[style.kind], ...style.set };
@@ -517,6 +560,10 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const shows = mappings.find((mapping) => mapping.card)?.card;
   const card = shows ? mappings.find((mapping) => mapping.end_card)?.end_card : undefined;
   const opening = mappings.find((mapping) => mapping.opening)?.opening;
+  // A part of the moves that is kept is the clip's own: its recipe says it, and the effects the rules put there for it stay.
+  const kept = KEPT_GROUPS.filter((group) => choice[group] === KEEP);
+  const keptEffects = kept.flatMap((group) => KEPT_EFFECTS[group]);
+  const had = base.recipe;
   const handle = choice.handle?.trim();
   const template = mappings.find((mapping) => mapping.template)?.template;
   const emph = mappings.find((mapping) => mapping.emph)?.emph;
@@ -540,13 +587,13 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(blurred ? { bg: { kind: "blur" } } : {}),
     captions: { anim: mappings.find((mapping) => mapping.caption_anim)?.caption_anim as RecipeCaptions["anim"], place: place as RecipeCaptions["place"], ...(captionsOff ? { off: true } : {}) },
     ...(title ? { title: withPlace(title.mode === "sub" ? { mode: "sub", text: choice.subLine?.trim() ?? "" } : ({ ...title } as RecipeTitle), titlePlace) } : {}),
-    ...(opening && openings[opening] ? { opening: openings[opening] } : {}),
+    ...(kept.includes("opening") ? (had?.opening ? { opening: had.opening } : {}) : opening && openings[opening] ? { opening: openings[opening] } : {}),
     ...(card || follow || mark ? { ending: { ...(card?.picture_fade ? { fade_out: card.picture_fade } : {}), ...(card && content ? { card: { seconds: card.seconds, fade_in: card.fade_in, ...(card.fade_out ? { fade_out: card.fade_out } : {}), ...(card.text_look && shows === "handle" ? { look: card.text_look } : {}), ...content } } : {}), ...(follow ? { follow } : {}), ...(mark ? { logo: mark } : {}) } } : {}),
     ...(template ? { template: templateWith(template, choice, catalog.limits.poll) } : {}),
-    ...(emph ? { emph } : {}),
-    ...(cuts ? { cuts: cuts as CaptionsRecipe["cuts"] } : {}),
+    ...(kept.includes("emph") ? (had?.emph ? { emph: had.emph } : {}) : emph ? { emph } : {}),
+    ...(kept.includes("cuts") ? (had?.cuts ? { cuts: had.cuts } : {}) : cuts ? { cuts: cuts as CaptionsRecipe["cuts"] } : {}),
   };
-  const own = (base.effects ?? []).filter((effect) => effect.source !== "auto" && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
+  const own = (base.effects ?? []).filter((effect) => (effect.source !== "auto" || keptEffects.includes(effect.kind)) && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
   const clip: PreviewClip = {
     ...base,
     ...(plan ? { parts: plan.parts, zooms: plan.zooms, layout_settings: { ...base.layout_settings, ...plan.layout_settings } } : {}),
@@ -629,6 +676,12 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     return checks.length === 0 ? undefined : checks.every(Boolean);
   };
 
+  const auto = new Set((file.effects ?? []).filter((effect) => effect.source === "auto").map((effect) => effect.kind));
+  const has: Partial<Record<string, boolean>> = {
+    opening: !!recipe?.opening || KEPT_EFFECTS.opening.some((kind) => auto.has(kind)),
+    emph: (!!recipe?.emph && recipe.emph !== "none") || KEPT_EFFECTS.emph.some((kind) => auto.has(kind)),
+    cuts: !!recipe?.cuts,
+  };
   for (const group of groupsOf(catalog)) {
     const options = optionsFor(group).filter((option) => option.status === "ready");
     const matching = options.filter((option) => shows(mappingOf(option) ?? {}) === true);
@@ -638,6 +691,9 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     const plain = options.find((option) => Object.keys(mappingOf(option) ?? {}).length === 0);
     const found = best ?? plain;
     if (found) choice[group.id as StyleGroupId] = found.id;
+    // A move the clip has that no option of the list is (an opening the list does not offer, zooms the rules put on its big moments with nothing in the
+    // recipe to name them) is not "none": it is kept as it is, so that changing something else does not take it away.
+    if (!best && has[group.id as (typeof KEPT_GROUPS)[number]]) choice[group.id as StyleGroupId] = KEEP;
   }
   // A clip all on the blur layout is the whole shot on a blurred background.
   if (blurred && !recipe?.frame) choice.frame = catalog.defaults[KIND].frame;
@@ -670,21 +726,9 @@ type StudioPart = StudioLook["clip"]["parts"][number];
 /** How tall the frame the choice makes is (1080 wide): the captions package's table of frame heights, which the engine's `Shape::height` is the table of. */
 export const frameHeightOf = (choice: StyleChoice): number => heightOf(choice.size as Shape);
 
-/** Where in the clip (seconds) to start playing when a move is clicked, so that the move is the first thing seen: an opening at the start, an emphasis or a cut a moment before it, an ending shortly before the end. */
-export function moveStart(group: StyleGroupId, clip: Pick<PreviewClip, "kept" | "effects" | "recipe"> & Partial<Pick<PreviewClip, "parts" | "zooms">>): number {
-  const seconds = clipSeconds(clip.kept);
-  if (group === "opening") return 0;
-  // A cut is seen from a little before the first flare.
-  if (group === "cuts") {
-    if (!clip.parts) return 0;
-    // A dissolve, a slide and a dip are at the clip's own cuts; the flare has places of its own (and one at the start of a clip with no cut).
-    const first = cutMoveOf(clip) ? cutTimes({ kept: clip.kept, parts: clip.parts })[0] : leakStarts(clip as unknown as ClipFile, timeline(clip.kept))[0];
-    return Math.max(0, (first ?? 0) - 0.6);
-  }
-  // An ending is seen from a little before it starts: the follow badge is on for its own last seconds (and slides up first).
-  if (group === "ending" || group === "cardIn") return Math.max(0, seconds - (clip.recipe?.ending?.follow ? (clip.recipe.ending.follow.seconds ?? 2) + 0.5 : 1.5));
-  const first = (clip.effects ?? []).filter((effect) => effect.source === "auto" && effect.kind !== "look").sort((a, b) => a.start - b.start)[0];
-  return first ? Math.max(0, toClip(clip.kept, first.start) - 0.4) : 0;
+/** Where in the clip (seconds) to start playing when an ending is clicked, so that it is the first thing seen: a little before the end; the follow badge is on for its own last seconds (and slides up first). */
+export function endingStart(clip: Pick<PreviewClip, "kept" | "recipe">): number {
+  return Math.max(0, clipSeconds(clip.kept) - (clip.recipe?.ending?.follow ? (clip.recipe.ending.follow.seconds ?? 2) + 0.5 : 1.5));
 }
 
 // ------------------------------------------------------------------------------------------------------------------- the small stills

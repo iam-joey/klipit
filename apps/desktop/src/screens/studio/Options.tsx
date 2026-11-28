@@ -131,31 +131,25 @@ export function Typed({ inputs, choice, onChange, onPickImage }: { inputs: Typed
 
 /**
  * The numbers of a section that the list says to show (the song's volume), each as a slider between two words ("Quieter", "Louder"): no figures and no units.
- * A slider is switched off while nothing chosen uses it. The numbers that are not shown keep the values the clip has, except where the engine would refuse
- * the two together: a song that gets louder at the end has to end louder than it sits, so its end is moved up with the volume when it must be.
+ * A slider is switched off while nothing chosen uses it, and says so. The numbers that are not shown keep the values the clip has.
  */
 export function Numbers({ section, choice, onChange }: { section: StyleSection; choice: StyleChoice; onChange: (next: StyleChoice) => void }) {
   const base = useId();
   const numbers = numbersOf(section, choice).filter(({ spec }) => spec.shown !== false);
   if (numbers.length === 0) return null;
-  const peak = (section.numbers ?? []).find((spec) => spec.id === "peak");
   return (
     <div className="studio-sliders">
       {numbers.map(({ spec, used }) => {
         const id = `${base}-${spec.id}`;
-        const set = (value: number) => {
-          const next = withNumber(choice, spec, value);
-          if (spec.id === "volume" && peak && next.musicPeak <= value) next.musicPeak = Math.min(peak.max, value + 3);
-          onChange(next);
-        };
         return (
           <div key={spec.id} className={used ? "studio-slider" : "studio-slider off"}>
             <label htmlFor={id}>{spec.label}</label>
             <div className="studio-slider-row">
               <span className="muted small" aria-hidden>{spec.low}</span>
-              <input id={id} type="range" min={spec.min} max={spec.max} step={spec.max - spec.min > 20 ? 1 : 0.5} value={numberValue(choice, spec)} disabled={!used} aria-valuetext={sliderWords(spec.min, spec.max, numberValue(choice, spec), spec.low, spec.high)} onChange={(e) => set(Number(e.target.value))} />
+              <input id={id} type="range" min={spec.min} max={spec.max} step={spec.max - spec.min > 20 ? 1 : 0.5} value={numberValue(choice, spec)} disabled={!used} aria-valuetext={sliderWords(spec.min, spec.max, numberValue(choice, spec), spec.low, spec.high)} aria-describedby={used ? undefined : `${id}-off`} onChange={(e) => onChange(withNumber(choice, spec, Number(e.target.value)))} />
               <span className="muted small" aria-hidden>{spec.high}</span>
             </div>
+            {used ? null : <span id={`${id}-off`} className="small">Nothing to set: what is chosen above has no song.</span>}
           </div>
         );
       })}

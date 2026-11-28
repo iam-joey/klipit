@@ -1756,8 +1756,7 @@ input[type="range"] {
   white-space: nowrap;
 }
 
-.studio-summary,
-.studio-title {
+.studio-summary {
   text-align: center;
   text-wrap: balance;
 }
@@ -2175,7 +2174,8 @@ input[type="range"] {
   font-weight: 600;
 }
 
-.studio-slider.off {
+.studio-slider.off label,
+.studio-slider.off .studio-slider-row {
   opacity: 0.5;
 }
 
@@ -2349,8 +2349,7 @@ input[type="range"] {
   flex-basis: 100%;
 }
 
-.studio.compact .studio-summary,
-.studio.compact .studio-title {
+.studio.compact .studio-summary {
   text-align: left;
 }
 
