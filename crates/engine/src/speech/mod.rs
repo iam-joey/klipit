@@ -207,7 +207,7 @@ pub fn use_subtitles(
     info: &intake::VideoInfo,
 ) -> Result<(Transcript, Option<String>)> {
     let bytes = std::fs::read(file).map_err(|error| {
-        Problem::new(Code::BadFile, format!("The subtitle file {} could not be read.", file.display()))
+        Problem::new(Code::BadInput, format!("The subtitle file {} could not be read.", file.display()))
             .fix("Pick the subtitle file again.")
             .detail(error.to_string())
     })?;
@@ -1649,7 +1649,7 @@ mod tests {
         assert!(problem.message.contains("9:03") && problem.message.contains("1:40") && problem.message.contains("longer cut"), "{}", problem.message);
         assert!(!folder.join(TRANSCRIPT_FILE).exists());
         // A file that is not there, or not subtitles, is a plain problem too.
-        assert_eq!(Problem::of(&use_subtitles(&folder, &folder.join("none.srt"), None, &info).unwrap_err()).code, Code::BadFile);
+        assert_eq!(Problem::of(&use_subtitles(&folder, &folder.join("none.srt"), None, &info).unwrap_err()).code, Code::BadInput);
         std::fs::write(&file, "not subtitles").unwrap();
         assert!(Problem::of(&use_subtitles(&folder, &file, None, &info).unwrap_err()).message.contains("does not look like a subtitle file"));
     }

@@ -39,7 +39,7 @@ impl Cue {
 }
 
 fn refused(what: impl Into<String>) -> anyhow::Error {
-    Problem::new(Code::BadFile, what)
+    Problem::new(Code::BadInput, what)
         .fix("Pick a .srt or .vtt subtitle file made for this video, or leave the subtitles out and let Clipkit listen instead.")
         .into()
 }
@@ -339,7 +339,7 @@ pub fn fit(cues: &[Cue], duration: f64) -> Result<Option<String>> {
     let (starts, stops) = (first.start, cues.iter().map(|cue| cue.end).fold(0.0, f64::max));
     if stops > duration * (1.0 + OVERRUN_SHARE) + OVERRUN_SECONDS {
         return Err(Problem::new(
-            Code::BadFile,
+            Code::BadInput,
             format!("These subtitles do not fit this video: they go on until {} but the video is only {} long. They are probably for a longer cut of it, so the words would not line up with what is said and the clips would be wrong.", clock(stops), clock(duration)),
         )
         .fix("Use the subtitles that were made for this exact video, or leave the subtitles out and let Clipkit listen instead.")
@@ -465,7 +465,7 @@ mod tests {
         let broken = "1\n00:00:01,000 --> 00:00:02,000\nok\n\n2\nxx --> yy\nbad\n\n3\nxx --> yy\nbad\n\n4\nxx --> yy\nbad\n";
         let problem = Problem::of(&parse(broken.as_bytes()).unwrap_err());
         assert!(problem.message.contains("badly damaged") && problem.message.contains("3 of its 4"), "{}", problem.message);
-        assert_eq!(problem.code, Code::BadFile);
+        assert_eq!(problem.code, Code::BadInput);
         assert!(problem.fix.unwrap().contains("subtitle file"));
         // A few damaged lines among good ones are skipped.
         let mostly = "1\n00:00:01,000 --> 00:00:02,000\nok\n\n2\n00:00:03,000 --> 00:00:04,000\nstill ok\n\n3\nxx --> yy\nbad\n";
