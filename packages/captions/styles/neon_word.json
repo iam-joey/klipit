@@ -3,7 +3,7 @@
   "aliases": [],
   "caption": {
     "font": "Inter Bold",
-    "size": 56,
+    "size": 62,
     "case": "upper",
     "colour": "#ffffff",
     "speakerColours": null,
@@ -11,7 +11,7 @@
     "outline": { "width": 5, "colour": "#000000" },
     "shadow": { "dx": 0, "dy": 4, "blur": 12, "colour": "rgba(0,0,0,0.85)" },
     "box": null,
-    "glow": { "blur": 18, "words": "keyword" },
+    "glow": { "blur": 28, "words": "keyword" },
     "lineGap": 2,
     "words": 3,
     "chars": 26,
