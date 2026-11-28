@@ -33,7 +33,7 @@ pub use catalog::{
     catalog, Background, Catalog, EndCard, Group, Kind, Mapping, NumberSpec, Opt,
     Section, Status, Style,
 };
-pub use choice::{Blocked, Built, Pick, StyleChoice};
+pub use choice::{Blocked, Built, Keep, Pick, StyleChoice, KEEP};
 pub use look::{frame_for_video, look_for_video, picture_for_video, preview_copy_for_video, Look, Picture, PictureFound, Planned};
 
 use crate::clips::{self, ClipFile, Opening};
@@ -115,8 +115,9 @@ impl Styler {
             mark_text: self.built.mark_text.clone(),
             ..Customise::default()
         };
-        let recipe = recipes::recipe_of(&self.built.preset, &self.openings, &custom)?;
-        let mut changed = recipes::apply_recorded(clip, &self.built.preset, recipe, None, &self.used, Some(self.choice.clone()))?;
+        // What the choice leaves alone is each clip's own: its opening, what happens at its big moments, what its cuts do.
+        let recipe = self.built.keep.on(recipes::recipe_of(&self.built.preset, &self.openings, &custom)?, clip.recipe.as_ref());
+        let mut changed = recipes::apply_recorded(clip, &self.built.preset, recipe, None, &self.used, Some(self.choice.clone()), &self.built.keep.effects())?;
         if self.built.clear_music {
             changed |= clip.clear_music()?;
         }
@@ -175,6 +176,9 @@ impl Styler {
 // * A group that matters only with another choice (where the title sits, how the card comes in, where the watermark is) says so in `when`: the screen shows
 //   it only then. A section the screen does not offer as a step (`offered: false`: the cards, which are picked as templates, and the moves) is still chosen
 //   by the ready-made looks and kept as a clip has it.
+// * A group the screen does not offer can be left as each clip has it: the choice says `KEEP` for it (the opening, the big moments, the cuts), and the
+//   recipe and the effects of that part are the clip's own (`Keep::on`, `Keep::effects`). The screen sends it for "Apply to all clips" when no template
+//   was picked, and for a clip whose own is not an option of the list (`choiceOfClip`).
 // * A choice saved before a group was split is read as the one that looks the same in `StyleChoice::deserialize` (`from_before_marks`), and the same in the
 //   window (`fromBeforeMarks` in `apps/desktop/src/lib/studio.ts`) for the choice a clip file has recorded.
 //

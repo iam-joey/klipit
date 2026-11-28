@@ -151,3 +151,59 @@ test('the logo of an end card is in the middle of the frame, its own size or sma
   drawEndCard(ctx, clip, styles.get('bold'));
   assert.equal(inkBox(ctx), null);
 });
+
+test('a watermark with no place keeps clear too once the title has a place: only a clip from before either had one is drawn as it was', async () => {
+  const logo = await loadImage(LOGO);
+  // The title at the top of a full-screen picture is where the top right corner is.
+  const clip = withRecipe({ title: { mode: 'bar', place: 'top' }, captions: { off: true }, ending: { logo: { image: LOGO } } }, [{ x: 380, y: 620, width: 320, height: 420 }]);
+  const scene = createScene(clip, styles, { logo });
+  const title = scene.shown.find((shown) => shown.kind === 'title')!.zone;
+  const box = scene.shown.find((shown) => shown.kind === 'logo')!.box!;
+  assert.ok(title.y < 200, JSON.stringify(title));
+  assert.ok(!overlaps(box, title), `${JSON.stringify(box)} is on the title ${JSON.stringify(title)}`);
+  // With no place for either, it is just in the corner, whatever is there.
+  const old = createScene(changed(clip, (copy) => { copy.recipe!.title = { mode: 'bar' }; copy.layout_settings.speaker_focus!.safe_zones!.title = { x: 60, y: 40, width: 960, height: 220 }; }), styles, { logo });
+  const corner = old.shown.find((shown) => shown.kind === 'logo')!.box!;
+  assert.ok(Math.abs(corner.y - 54) < 1 && Math.abs(corner.x + corner.width - 1026) < 1, JSON.stringify(corner));
+});
+
+test('captions are never squeezed to less than a line by a title that was placed: the title goes back to its planned room', () => {
+  // A face above where a title at the bottom would be, on a full-screen picture.
+  const face: Rect = { x: 380, y: 760, width: 320, height: 520 };
+  for (const [place, where, at] of ['top', 'middle', 'bottom'].flatMap((place) => ['below', 'over', 'middle', 'top', 'low', 'chest', 'beside'].flatMap((where) => [face, { ...face, y: 800, height: 640 }, { ...face, y: 300 }].map((at) => [place, where, at] as const)))) {
+    {
+      const clip = withRecipe({ title: { mode: 'bar', place: place as 'top' }, captions: { place: where as 'over' } }, [at]);
+      const title = titles(clip)[0]!.zone;
+      for (const caption of captions(clip)) {
+        assert.ok(caption.zone.height >= 130, `title ${place}, captions ${where}: the captions have ${caption.zone.height} px`);
+        assert.ok(!overlaps(title, caption.zone), `title ${place} ${JSON.stringify(title)} and captions ${where} ${JSON.stringify(caption.zone)}`);
+      }
+    }
+  }
+  // The case the title gives way in: at the bottom, with captions low on the picture and no room left between the face and the title.
+  const tight = withRecipe({ title: { mode: 'bar', place: 'bottom' }, captions: { place: 'chest' } }, [{ x: 380, y: 800, width: 320, height: 640 }]);
+  assert.deepEqual(titles(tight)[0]!.zone, fixture('podcast').layout_settings.speaker_focus!.safe_zones!.title);
+});
+
+test('a watermark with nowhere clear goes to the other side, then where it covers least, and never on a face', () => {
+  const size = { width: 216, height: 86 };
+  const on = (box: Rect, others: Rect[]) => others.some((other) => overlaps(box, other));
+  // Its own side is taken all the way down to the middle: the other side of the frame, at the same edge.
+  const left: Rect = { x: 0, y: 0, width: 500, height: 1000 };
+  const across = markSpot(size, FRAME, 'top_left', [left]);
+  assert.ok(across.x > 540 && Math.abs(across.y - 54) < 1, JSON.stringify(across));
+  // From the middle of the bottom it goes to a side.
+  const sideways = markSpot(size, FRAME, 'bottom_centre', [{ x: 300, y: 900, width: 480, height: 1020 }]);
+  assert.ok(Math.abs(sideways.x - 54) < 1 && Math.abs(sideways.y + sideways.height - 1866) < 1, JSON.stringify(sideways));
+  // A grid of four faces that fill the corners, and the captions' room across the middle: nothing is clear. It is put off every face.
+  const faces: Rect[] = [{ x: 0, y: 0, width: 520, height: 760 }, { x: 560, y: 0, width: 520, height: 760 }, { x: 0, y: 1160, width: 520, height: 760 }, { x: 560, y: 1160, width: 520, height: 760 }];
+  const captionsRoom: Rect = { x: 0, y: 760, width: 1080, height: 400 };
+  for (const place of ['top_left', 'top_right', 'bottom_left', 'bottom_right', 'bottom_centre'] as const) {
+    const box = markSpot(size, FRAME, place, [captionsRoom], faces);
+    assert.ok(!on(box, faces), `${place}: ${JSON.stringify(box)} is on a face`);
+  }
+  // With part of the middle free of captions, that part is where it goes rather than onto them.
+  const narrow: Rect = { x: 0, y: 900, width: 1080, height: 260 };
+  const free = markSpot(size, FRAME, 'top_right', [narrow], faces);
+  assert.ok(!on(free, [...faces, narrow]), JSON.stringify(free));
+});

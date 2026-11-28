@@ -125,7 +125,17 @@ function titleZone(clip: ClipFile, part: number): Rect {
   const title = clip.recipe?.title;
   const own = title && title.mode !== 'off' && title.place !== undefined ? titlePlace(title.place) : undefined;
   if (own === 'top' && zones.title.y + zones.title.height / 2 < canvasOf(clip).height / 3) return zones.title;
-  if (own !== undefined) return titleAt(clip, part, own);
+  if (own !== undefined) {
+    const placed = titleAt(clip, part, own);
+    // The captions move clear of a title that was placed. Where that would leave them less than a line to be written in (a face above the title, the
+    // bottom of the picture under it), the title goes back to the room the layout planned, and the captions keep theirs.
+    const captions = clip.recipe?.captions;
+    if (placed !== zones.title && !captions?.off && !clip.recipe?.template) {
+      const room = captionZone(clip, part, placeOf(captions?.place), placed);
+      if (room.height < CAPTIONS_LEAST) return zones.title;
+    }
+    return placed;
+  }
   const over = title?.mode === 'bar' && title.look ? titleLook(title.look).over : undefined;
   return over === undefined ? zones.title : titleOver(clip, part, over);
 }
@@ -138,11 +148,12 @@ const facesSpan = (faces: Rect[]): { top: number; bottom: number } => ({ top: Ma
  * a share of the picture's height, no lower than planned), and clear of the room the title has when the clip has one. What else a place does (a room
  * of its own height, keeping off the faces) is in its row of `PLACES`.
  */
-function captionZone(clip: ClipFile, part: number, where: Place | Placing): Rect {
+function captionZone(clip: ClipFile, part: number, where: Place | Placing, givenTitle?: Rect): Rect {
   const { captions } = zonesOf(clip, part);
   const picture = pictureOf(clip, part);
   if (where === 'below' || !picture) return captions;
-  const title = titleRoom(clip, part);
+  // (`givenTitle`: the room the title would have, when it is being decided where the title goes.)
+  const title = givenTitle ?? titleRoom(clip, part);
   const lowest = captions.y + captions.height;
   const placing = typeof where === 'string' ? PLACES[where] : where;
   let height = placing.fixed ?? Math.min(captions.height, placing.room ?? captions.height);
@@ -397,6 +408,9 @@ function halves(words: string[]): string[][] {
   }
   return [words.slice(0, cut), words.slice(cut)];
 }
+
+/** The least height of the captions' room next to a title that was placed (pixels of the frame): a line of captions and a little air. */
+const CAPTIONS_LEAST = 130;
 
 /** How tall the room of a title over the picture is (pixels of the frame). */
 const TITLE_OVER = 230;
@@ -655,19 +669,22 @@ function moveItems(clip: ClipFile, style: Style, duration: number, snap: Snap, w
     if (mark.image && logo === undefined) throw new Problem('bad_input', `The logo of the clip ${clip.id} has not been loaded.`, { fix: 'Pick the logo again.', subject: clip.id });
     const text = mark.image ? '' : (mark.text ?? '');
     const size = mark.image ? logoSize(logo, frame) : markTextSize(text, frame);
-    // In the top right corner, where it always was, when the clip says no place. With a place of its own it keeps clear of everything that is on the frame at
-    // any moment of the clip (it does not move): the rooms of the title and the captions, every face, the follow badge.
+    // Just in the top right corner, where it always was, for a clip from before the watermark and the title had places (neither says one): its picture is
+    // what it was. Otherwise it keeps clear of everything that is on the frame at any moment of the clip (it does not move): the rooms of the title and the
+    // captions, the follow badge, and every face.
+    const place = mark.place ?? 'top_right';
+    const title = clip.recipe?.title;
+    const asItWas = mark.place === undefined && !(title && title.mode !== 'off' && title.place !== undefined);
     let box: Rect;
-    if (mark.place === undefined) box = markSpot(size, frame, 'top_right', []);
+    if (asItWas) box = markSpot(size, frame, place, []);
     else {
       const gap = BADGE_GAP * frame.width;
       const taken: Rect[] = drawn.filter((item) => item.shown.kind === 'title' || item.shown.kind === 'caption').map((item) => item.shown.zone);
-      for (const part of clip.parts) for (const face of part.faces ?? []) taken.push({ x: face.x - gap, y: face.y - gap, width: face.width + 2 * gap, height: face.height + 2 * gap });
+      const faces: Rect[] = clip.parts.flatMap((part) => (part.faces ?? []).map((face) => ({ x: face.x - gap, y: face.y - gap, width: face.width + 2 * gap, height: face.height + 2 * gap })));
       const badged = items.find((item) => item.shown.kind === 'badge');
       if (badged) taken.push({ x: 0.08 * frame.width, y: badged.shown.zone.y - gap - badgeHeight(frame), width: 0.84 * frame.width, height: badgeHeight(frame) });
-      box = markSpot(size, frame, mark.place, taken);
+      box = markSpot(size, frame, place, taken, faces);
     }
-    const place = mark.place ?? 'top_right';
     items.push({
       shown: { kind: 'logo', start: 0, end: duration, text, words: text ? [text] : [], zone: { x: 0, y: 0, width: frame.width, height: 0 }, part: 0, box },
       state: () => ({ key: 'logo', view: { scale: 1, steps: [] } }),

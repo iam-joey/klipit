@@ -667,6 +667,32 @@
         {
           "id": "capPos",
           "label": "Position",
+          "when": {
+            "capLook": [
+              "bold",
+              "clean",
+              "box",
+              "serif",
+              "story",
+              "neon",
+              "glowphrase",
+              "glowslant",
+              "glowone",
+              "glowcaps",
+              "smallcaps",
+              "soft",
+              "softyellow",
+              "serifglow",
+              "scriptaccent",
+              "redwall",
+              "bigword",
+              "giantcaps",
+              "thinside",
+              "scatter",
+              "floating",
+              "stackglow"
+            ]
+          },
           "options": [
             {
               "id": "below",
@@ -764,6 +790,32 @@
         {
           "id": "capAnim",
           "label": "Animation",
+          "when": {
+            "capLook": [
+              "bold",
+              "clean",
+              "box",
+              "serif",
+              "story",
+              "neon",
+              "glowphrase",
+              "glowslant",
+              "glowone",
+              "glowcaps",
+              "smallcaps",
+              "soft",
+              "softyellow",
+              "serifglow",
+              "scriptaccent",
+              "redwall",
+              "bigword",
+              "giantcaps",
+              "thinside",
+              "scatter",
+              "floating",
+              "stackglow"
+            ]
+          },
           "options": [
             {
               "id": "onebyone",

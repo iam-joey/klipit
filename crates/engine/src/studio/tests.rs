@@ -1796,3 +1796,94 @@ fn the_title_has_a_place_the_watermark_has_a_place_and_each_is_written_only_wher
     assert!(none.preset.ending.card.is_none() && !none.preset.ending.watermark && none.preset.look.is_none() && none.preset.bg.is_none());
     assert_eq!((none.layout.as_deref(), none.preset.frame, none.preset.several.two), (Some("speaker_focus"), Some(Framing::Solo), Some(crate::clips::Group::Speaker)));
 }
+
+#[test]
+fn a_choice_that_keeps_the_moves_leaves_each_clips_own_opening_big_moments_and_cuts_alone() {
+    use crate::clips::{Effect, EffectKind, EffectSource};
+    let known = openings();
+    // A clip that was never styled in the studio, with an opening the list does not offer, zooms the rules put on its big moments with nothing in the recipe
+    // to say so, a flash, and a light leak at its cuts.
+    let own = || {
+        let mut clip = made();
+        let mut recipe = recipes::recipe_of(&recipes::preset(Path::new("/no/such/home"), "podcast_punch").unwrap(), &known, &Customise::default()).unwrap();
+        recipe.opening = Some(known["glazemind"].clone());
+        recipe.cuts = Some(Cuts::Leak);
+        clip.recipe = Some(recipe);
+        let (start, end) = (clip.kept[0].start, clip.kept[0].start + 1.0);
+        for kind in [EffectKind::Zoom, EffectKind::Flash] {
+            let mut effect = Effect::new(kind, start, end);
+            effect.source = EffectSource::Auto;
+            clip.effects.push(effect);
+        }
+        clip
+    };
+    let moves = |clip: &ClipFile| {
+        let recipe = clip.recipe.as_ref().unwrap();
+        let kinds: Vec<EffectKind> = clip.effects.iter().filter(|effect| effect.source == EffectSource::Auto && effect.kind != EffectKind::Look).map(|effect| effect.kind).collect();
+        (recipe.opening.clone(), recipe.cuts, recipe.emph, kinds)
+    };
+    let mut choice = StyleChoice::default().with_pick("capLook", "clean").with_pick("headline", "plain");
+    choice.set("music", "none");
+    // Kept: the caption look and the title change, and the moves are the clip's own, to the last effect.
+    let mut keeping = choice.clone();
+    for group in ["opening", "emph", "cuts"] {
+        keeping.set(group, KEEP);
+    }
+    keeping.check("podcast").unwrap();
+    let mut clip = own();
+    let before = moves(&clip);
+    put(&keeping, &mut clip);
+    assert_eq!(clip.captions.style, "plain");
+    assert_eq!(moves(&clip), before);
+    assert_eq!(before.0, Some(known["glazemind"].clone()));
+    // The same choice on another clip keeps that clip's own, which is nothing at all for a clip that has none.
+    let mut bare = made();
+    put(&keeping, &mut bare);
+    assert_eq!(moves(&bare), (None, None, None, vec![]));
+    // Not kept: the moves are the choice's, as they always were (the usual opening, no zooms, hard cuts).
+    let mut clip = own();
+    put(&choice, &mut clip);
+    assert_eq!(moves(&clip), (Some(known["novxy"].clone()), None, None, vec![]));
+    // One group can be kept and the others chosen.
+    let mut mixed = choice.clone();
+    mixed.set("emph", KEEP);
+    mixed.set("cuts", "dip");
+    let mut clip = own();
+    put(&mixed, &mut clip);
+    assert_eq!(moves(&clip), (Some(known["novxy"].clone()), Some(Cuts::Dip), None, vec![EffectKind::Zoom]));
+    // Only the moves can be kept: anywhere else it is not a choice.
+    let mut wrong = choice.clone();
+    wrong.set("capLook", KEEP);
+    assert!(refused(&wrong, "podcast").message.contains("is not one of the choices"));
+    // The choice is recorded on the clip as it was made, and reads back.
+    let recorded: StyleChoice = serde_json::from_value(serde_json::to_value(&keeping).unwrap()).unwrap();
+    assert_eq!(recorded, keeping);
+}
+
+#[test]
+fn only_a_choice_with_an_ending_that_is_no_more_is_read_as_an_old_one() {
+    // A choice written now may leave any key out: what it does say stays as said.
+    let new: StyleChoice = serde_json::from_value(json!({"frame2": "whole", "ending": "logocard", "cardIn": "glow", "markPos": "bl"})).unwrap();
+    assert_eq!((new.ending.as_str(), new.card_in.as_str(), new.watermark.as_str(), new.mark_pos.as_str()), ("logocard", "glow", "none", "bl"));
+    let handle: StyleChoice = serde_json::from_value(json!({"frame2": "whole", "ending": "handle", "cardIn": "fade"})).unwrap();
+    assert_eq!((handle.ending.as_str(), handle.card_in.as_str()), ("handle", "fade"));
+    // An old ending is read as what it is now, and what else the choice says stays.
+    let old: StyleChoice = serde_json::from_value(json!({"frame2": "whole", "ending": "logo", "headline": "off"})).unwrap();
+    assert_eq!((old.ending.as_str(), old.watermark.as_str(), old.mark_pos.as_str(), old.headline.as_str()), ("stop", "logo", "tr", "off"));
+}
+
+#[test]
+fn a_watermark_at_the_top_is_refused_where_a_sticker_or_the_title_is_at_the_top() {
+    // A sticker takes the title's place: on a square frame it is at the top, where a top watermark would be, wherever the title was put.
+    let mut poll = choice_with("watermark", "logo").with_pick("template", "poll").with_pick("size", "1:1").with_pick("titlePos", "bottom");
+    assert!(refused(&poll, "podcast").message.contains("where the watermark would go"));
+    poll.set("markPos", "tl");
+    assert!(poll.check("podcast").is_err());
+    poll.set("markPos", "bl");
+    poll.check("podcast").unwrap();
+    // A title that was moved off the top leaves the top free on such a frame; one at the top does not.
+    let square = choice_with("watermark", "logo").with_pick("size", "1:1");
+    assert!(square.check("podcast").is_err());
+    square.with_pick("titlePos", "top").check("podcast").unwrap_err();
+    square.with_pick("titlePos", "bottom").check("podcast").unwrap();
+}

@@ -669,6 +669,32 @@
           "id": "capPos",
           "label": "Position",
           "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin. In the free space by the faces puts the words beside the speaker, or between two people: it needs a frame with room there (Wide close-up or Whole shot).",
+          "when": {
+            "capLook": [
+              "bold",
+              "clean",
+              "box",
+              "serif",
+              "story",
+              "neon",
+              "glowphrase",
+              "glowslant",
+              "glowone",
+              "glowcaps",
+              "smallcaps",
+              "soft",
+              "softyellow",
+              "serifglow",
+              "scriptaccent",
+              "redwall",
+              "bigword",
+              "giantcaps",
+              "thinside",
+              "scatter",
+              "floating",
+              "stackglow"
+            ]
+          },
           "options": [
             {
               "id": "below",
@@ -765,6 +791,32 @@
         {
           "id": "capAnim",
           "label": "Animation",
+          "when": {
+            "capLook": [
+              "bold",
+              "clean",
+              "box",
+              "serif",
+              "story",
+              "neon",
+              "glowphrase",
+              "glowslant",
+              "glowone",
+              "glowcaps",
+              "smallcaps",
+              "soft",
+              "softyellow",
+              "serifglow",
+              "scriptaccent",
+              "redwall",
+              "bigword",
+              "giantcaps",
+              "thinside",
+              "scatter",
+              "floating",
+              "stackglow"
+            ]
+          },
           "options": [
             {
               "id": "onebyone",

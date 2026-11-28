@@ -94,7 +94,8 @@ impl<'de> Deserialize<'de> for StyleChoice {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(deserializer)?;
         let before = value.is_object() && value.get("frame2").is_none();
-        let before_marks = value.is_object() && value.get("watermark").is_none();
+        // (Told by the endings that are no more, not by a key that is missing: a choice written now may leave any key out.)
+        let before_marks = value.get("ending").and_then(|ending| ending.as_str()).is_some_and(|ending| ["logo", "glow", "fadecard"].contains(&ending));
         let choice = Self::deserialize(value).map_err(serde::de::Error::custom)?;
         let choice = if before { choice.from_before_groups() } else { choice };
         Ok(if before_marks { choice.from_before_marks() } else { choice })
@@ -202,8 +203,11 @@ const SIDE: &str = "side";
 const TALL_SIZE: &str = "9:16";
 /// Options of the ending's groups that old choices are read as.
 const HANDLE: &str = "handle";
-const CUT: &str = "cut";
-const NONE: &str = "none";
+/// What a choice says for a group of the moves to leave that part of each clip as the clip has it (its opening, what happens at its big moments, what its
+/// cuts do). The screen no longer offers those groups: it sends this when a clip's own is to stay, and where a clip has something no option of the list is.
+pub const KEEP: &str = "keep";
+/// The groups that can be kept.
+const KEPT_GROUPS: [&str; 3] = ["opening", "emph", "cuts"];
 
 
 /// Whether the frame with that id shows the speaker in a window in the middle of the tall frame.
@@ -228,6 +232,46 @@ pub struct Built {
     pub mark_text: Option<String>,
     /// The music is taken off the clips instead of kept.
     pub clear_music: bool,
+    /// The parts of each clip that are left as the clip has them.
+    pub keep: Keep,
+}
+
+/// The parts of a clip a choice leaves alone (`KEEP`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Keep {
+    pub opening: bool,
+    pub emph: bool,
+    pub cuts: bool,
+}
+
+impl Keep {
+    /// The effects the rules put on a clip for the parts that are kept: a flash is an opening's; a zoom, a push-in, a shake, the words that pop and an
+    /// emoji are the big moments'.
+    pub fn effects(self) -> Vec<crate::clips::EffectKind> {
+        use crate::clips::EffectKind::{Emphasis, Flash, PushIn, Shake, Sticker, Zoom};
+        let mut kinds = Vec::new();
+        if self.opening {
+            kinds.push(Flash);
+        }
+        if self.emph {
+            kinds.extend([Zoom, PushIn, Shake, Emphasis, Sticker]);
+        }
+        kinds
+    }
+
+    /// The recipe made for a clip with the kept parts as the clip had them.
+    pub fn on(self, mut recipe: crate::clips::Recipe, had: Option<&crate::clips::Recipe>) -> crate::clips::Recipe {
+        if self.opening {
+            recipe.opening = had.and_then(|had| had.opening.clone());
+        }
+        if self.emph {
+            recipe.emph = had.and_then(|had| had.emph);
+        }
+        if self.cuts {
+            recipe.cuts = had.and_then(|had| had.cuts);
+        }
+        recipe
+    }
 }
 
 impl StyleChoice {
@@ -266,13 +310,12 @@ impl StyleChoice {
     /// A choice from before the ending and the watermark were chosen apart, as the choice that looks the same: the logo watermark was one of the endings
     /// (top right, and the clip just stopped); the glow card and the fade to the card were endings of their own, each the handle's card coming in its own way.
     fn from_before_marks(mut self) -> Self {
-        let (ending, card_in, watermark) = match self.ending.as_str() {
-            "logo" => ("stop", CUT, "logo"),
-            "glow" => (HANDLE, "glow", NONE),
-            "fadecard" => (HANDLE, "fade", NONE),
-            other => (other, CUT, NONE),
-        };
-        (self.ending, self.card_in, self.watermark, self.mark_pos) = (ending.to_string(), card_in.into(), watermark.into(), "tr".into());
+        match self.ending.as_str() {
+            "logo" => (self.ending, self.watermark, self.mark_pos) = ("stop".into(), "logo".into(), "tr".into()),
+            "glow" => (self.ending, self.card_in) = (HANDLE.into(), "glow".into()),
+            "fadecard" => (self.ending, self.card_in) = (HANDLE.into(), "fade".into()),
+            _ => {}
+        }
         self
     }
 
@@ -315,6 +358,9 @@ impl StyleChoice {
         let mut waiting: Vec<String> = Vec::new();
         for group in catalog.groups() {
             let value = self.get(&group.id).unwrap_or_default();
+            if value == KEEP && KEPT_GROUPS.contains(&group.id.as_str()) {
+                continue;
+            }
             let option = group.option(value).ok_or_else(|| {
                 bad(
                     format!(
@@ -480,7 +526,8 @@ impl StyleChoice {
             if templates.iter().any(|template| matches!(template, Template::News)) {
                 return conflict("markPos", "The news card has its banner where the watermark would go.", "Pick a place at the bottom for the watermark, or another card.");
             }
-            if (self.size != TALL_SIZE || self.cuts_out_above()) && self.has_title(mappings) && templates.is_empty() && matches!(self.title_place(mappings), None | Some(TitlePlace::Top)) {
+            // (A sticker takes the title's place at the top, wherever the title was put.)
+            if (self.size != TALL_SIZE || self.cuts_out_above()) && self.has_title(mappings) && (!templates.is_empty() || matches!(self.title_place(mappings), None | Some(TitlePlace::Top))) {
                 return conflict("markPos", "The title sits where the watermark would go on this frame.", "Pick a place at the bottom for the watermark, or turn the title off.");
             }
         }
@@ -811,6 +858,7 @@ impl StyleChoice {
             watermark: self.logo.as_deref().filter(|_| mark == Some(CardShows::Logo)).map(|logo| std::path::PathBuf::from(logo.trim())),
             mark_text: self.handle.as_deref().filter(|_| mark == Some(CardShows::Handle)).map(|handle| handle.trim().to_string()),
             clear_music: mappings.iter().any(|mapping| mapping.clear_music),
+            keep: Keep { opening: self.opening == KEEP, emph: self.emph == KEEP, cuts: self.cuts == KEEP },
         })
     }
 }

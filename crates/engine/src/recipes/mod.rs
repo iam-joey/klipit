@@ -596,12 +596,14 @@ fn emphasis_effects(clip: &ClipFile, emph: Option<Emph>) -> Vec<Effect> {
 
 /// The effects of the clip once the preset is on it: what the rules put there before is replaced, a person's own stay (a look of a person's
 /// is replaced when the preset has one, since a clip has one look).
-fn effects_with(clip: &ClipFile, made: Vec<Effect>) -> Vec<Effect> {
+///
+/// `kept`: the kinds of effect the rules put there that stay as they are (a style that leaves the clip's own opening or big moments alone).
+fn effects_with(clip: &ClipFile, made: Vec<Effect>, kept: &[EffectKind]) -> Vec<Effect> {
     let has_look = made.iter().any(|effect| effect.kind == EffectKind::Look);
     let mut all: Vec<Effect> = clip
         .effects
         .iter()
-        .filter(|effect| effect.source != EffectSource::Auto && !(has_look && effect.kind == EffectKind::Look))
+        .filter(|effect| (effect.source != EffectSource::Auto || kept.contains(&effect.kind)) && !(has_look && effect.kind == EffectKind::Look))
         .cloned()
         .collect();
     all.extend(made);
@@ -611,11 +613,12 @@ fn effects_with(clip: &ClipFile, made: Vec<Effect>) -> Vec<Effect> {
 /// Puts the preset on the clip as one edit: its recipe, caption style, the layout `plan` made (when it has one) and the effects. Says
 /// whether the clip changed (a preset that is on the clip already as it is leaves it alone, with no step).
 pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>, used: &[String]) -> Result<bool> {
-    apply_recorded(clip, preset, recipe, plan, used, None)
+    apply_recorded(clip, preset, recipe, plan, used, None, &[])
 }
 
-/// As [`apply`], recording `choice` (the Style Studio choice the preset was built from) on the clip in the same edit.
-pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>, used: &[String], choice: Option<Value>) -> Result<bool> {
+/// As [`apply`], recording `choice` (the Style Studio choice the preset was built from) on the clip in the same edit. `kept`: the kinds of effect the
+/// rules put on the clip before that stay (see `effects_with`).
+pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>, used: &[String], choice: Option<Value>, kept: &[EffectKind]) -> Result<bool> {
     let mut places: Vec<(String, Option<Value>)> = vec![("/recipe".into(), Some(serde_json::to_value(&recipe)?))];
     if choice.is_some() {
         places.push((clips::STUDIO_CHOICE.to_string(), choice));
@@ -632,7 +635,7 @@ pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan
         places.push(("/layout_settings".into(), Some(serde_json::to_value(&settings)?)));
         places.push(("/planned_for".into(), Some(serde_json::to_value(plan.planned_for)?)));
     }
-    places.push(clip.effects_place(effects_with(clip, effects_of(clip, preset)?))?);
+    places.push(clip.effects_place(effects_with(clip, effects_of(clip, preset)?, kept))?);
     // The bed that goes with the style, unless the clip has music of its own.
     if let (Some(choice), None) = (&preset.music, &clip.music) {
         let home = crate::paths::home();

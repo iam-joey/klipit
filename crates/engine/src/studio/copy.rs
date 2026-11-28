@@ -128,8 +128,10 @@ pub fn frame(folder: &Path, clip: &str, picture: &Picture, at: f64) -> Result<Pa
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // Written under another name and renamed, so that a frame that was stopped half-way is never shown.
-    let partial = file.with_extension("part.jpg");
+    // Written under another name and renamed, so that a frame that was stopped half-way is never shown. The name is this call's own: the window may ask for
+    // the same frame twice at once, and two ffmpeg runs must not write into one file.
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let partial = file.with_extension(format!("{}-{}.part.jpg", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let mut command = Command::new(tool("ffmpeg")?);
     command
         .args(["-y", "-v", "error", "-nostdin", "-ss", &format!("{:.3}", at - picture.source_start)])
@@ -144,7 +146,13 @@ pub fn frame(folder: &Path, clip: &str, picture: &Picture, at: f64) -> Result<Pa
         let _ = std::fs::remove_file(&partial);
         bail!("ffmpeg could not take a frame for the stills: {}", out.last_error_line());
     }
-    std::fs::rename(&partial, &file)?;
+    // Another call may have put the same frame there in the meantime: that one is as good.
+    if let Err(error) = std::fs::rename(&partial, &file) {
+        let _ = std::fs::remove_file(&partial);
+        if !file.metadata().is_ok_and(|have| have.len() > 0) {
+            return Err(error.into());
+        }
+    }
     Ok(file)
 }
 
@@ -200,6 +208,14 @@ mod tests {
         let first = file.metadata().unwrap().modified().unwrap();
         assert_eq!(frame(&folder, "one", &picture, 11.5).unwrap(), file);
         assert_eq!(file.metadata().unwrap().modified().unwrap(), first);
+        // Asked for by several at once, every one gets the whole picture and no partial file is left.
+        let asked: Vec<_> = (0..4).map(|_| { let (folder, picture) = (folder.clone(), picture.clone()); std::thread::spawn(move || frame(&folder, "two", &picture, 12.0)) }).collect();
+        for one in asked {
+            let made = one.join().unwrap().unwrap();
+            let bytes = std::fs::read(&made).unwrap();
+            assert_eq!((&bytes[..2], &bytes[bytes.len() - 2..]), (&[0xff, 0xd8][..], &[0xff, 0xd9][..]), "a whole JPEG");
+        }
+        assert_eq!(std::fs::read_dir(folder.join(FOLDER).join("two")).unwrap().count(), 1);
         // A moment the file does not hold gives an error and leaves nothing behind.
         assert!(frame(&folder, "one", &picture, 60.0).is_err());
         assert_eq!(std::fs::read_dir(folder.join(FOLDER).join("one")).unwrap().count(), 1);

@@ -163,20 +163,41 @@ export function markBox(size: { width: number; height: number }, frame: Frame, p
   return { x: margin + side * (frame.width - 2 * margin - size.width), y: top ? margin : frame.height - margin - size.height, ...size };
 }
 
+const overlapOf = (a: Rect, b: Rect): number => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+
 /**
- * Where a watermark goes when other things are on the frame: at its place when that is clear of all of `taken` (the rooms of the title and the captions, the
- * faces, the follow badge), else moved along its edge toward the middle of the frame's height, to the first clear spot; at its place when there is none. It
- * is in one spot for the whole clip, so `taken` is everything that is anywhere in it.
+ * Where a watermark goes when other things are on the frame. It is in one spot for the whole clip, so `taken` (the rooms of the title and the captions, the
+ * follow badge) and `faces` are everything that is anywhere in it. In order: its place, when that is clear of all of them; the first clear spot along its
+ * edge toward the middle of the frame's height; the same along the other side of the frame (and from the middle, either side); and when nothing is clear,
+ * the spot that covers the least of what is `taken`, anywhere along those edges. It is never put on a face while any spot is off the faces.
  */
-export function markSpot(size: { width: number; height: number }, frame: Frame, place: MarkPlace, taken: Rect[]): Rect {
+export function markSpot(size: { width: number; height: number }, frame: Frame, place: MarkPlace, taken: Rect[], faces: Rect[] = []): Rect {
+  const { side, top } = MARK_PLACES[place];
+  const margin = LOGO.margin * frame.width;
   const home = markBox(size, frame, place);
-  const step = 0.02 * frame.height * (MARK_PLACES[place].top ? 1 : -1);
+  const step = 0.02 * frame.height * (top ? 1 : -1);
   const middle = (frame.height - size.height) / 2;
-  for (let y = home.y; step > 0 ? y <= middle : y >= middle; y += step) {
-    const box = { ...home, y };
-    if (!taken.some((other) => crosses(box, other))) return box;
+  const far = top ? frame.height - margin - size.height : margin;
+  const xAt = (at: number) => margin + at * (frame.width - 2 * margin - size.width);
+  // Its own side first, then the other one (from the middle: the left, then the right).
+  const sides = [side, ...[0, 1, 0.5].filter((other) => other !== side && !(side !== 0.5 && other === 0.5))];
+  const all = [...taken, ...faces];
+  const clear = (box: Rect) => !all.some((other) => crosses(box, other));
+  const along = (at: number, until: number): Rect[] => {
+    const boxes: Rect[] = [];
+    for (let y = home.y; step > 0 ? y <= until : y >= until; y += step) boxes.push({ ...home, x: xAt(at), y });
+    return boxes;
+  };
+  for (const at of sides) {
+    const found = along(at, middle).find(clear);
+    if (found) return found;
   }
-  return home;
+  // Nothing is clear: the least covered spot of the whole of those edges, off the faces when any is.
+  const spots = sides.flatMap((at) => along(at, far));
+  const offFaces = spots.filter((box) => !faces.some((face) => crosses(box, face)));
+  const covered = (box: Rect, of: Rect[]) => of.reduce((sum, other) => sum + overlapOf(box, other), 0);
+  const least = (boxes: Rect[], of: Rect[]) => boxes.reduce((best, box) => (covered(box, of) < covered(best, of) ? box : best));
+  return offFaces.length > 0 ? least(offFaces, taken) : least(spots, all);
 }
 
 export function drawLogo(ctx: Canvas2D, art: unknown, frame: Frame, box: Rect = logoBox(art, frame)): void {
