@@ -9,6 +9,8 @@
     "resize": "lanczos+accurate_rnd+full_chroma_int"
   },
   "fourk": {
+    "encoder": "h264_videotoolbox",
+    "hevc_encoder": "hevc_videotoolbox",
     "video_kbps": 16000,
     "hevc_video_kbps": 11000,
     "h264_most_fps": 30

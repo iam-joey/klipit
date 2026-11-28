@@ -64,6 +64,7 @@ fn captions(folder: &Path, size: u32) -> CaptionList {
         width: Some(size),
         endcard: None,
         ticker: None,
+        ..Default::default()
     }
 }
 

@@ -339,7 +339,8 @@ mod tests {
             width: None,
             endcard: None,
             ticker: None,
-        };
+        ..Default::default()
+    };
         let (a, b, c) = (
             list(&["0000.png"]),
             list(&["0007.png"]),

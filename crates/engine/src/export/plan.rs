@@ -16,7 +16,7 @@ use super::bound::looped_still;
 use super::effects;
 use super::reveal;
 use super::settings::Settings;
-use super::size::Size;
+use super::size::{draws_own_captions, Size};
 use super::source::{frame_spans, total_frames, Colour, FrameSpan, Picture};
 use super::stage::{self, Blur, Piece};
 use super::Mode;
@@ -67,9 +67,14 @@ pub struct Plan {
 }
 
 /// What the caption program wrote for one clip: when each picture is on screen.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
 pub struct CaptionList {
     pub frames: Vec<CaptionFrame>,
+    /// The caption style the pictures were drawn in, and their frame rate: what a second drawing of them (at 4K) must be given to come out the same.
+    #[serde(default)]
+    pub style: Option<String>,
+    #[serde(default)]
+    pub fps: Option<f64>,
     /// The width the pictures were drawn at; 1080 when the list does not say. Pictures drawn at the size of the frame are laid on
     /// as they are, the others are scaled to it.
     #[serde(default)]
@@ -283,6 +288,8 @@ pub fn captions_in(list: &CaptionList, fps: f64, window: Window) -> CaptionList 
         width: list.width,
         endcard: list.endcard.clone(),
         ticker: list.ticker.clone(),
+        style: list.style.clone(),
+        fps: list.fps,
     }
 }
 
@@ -668,23 +675,25 @@ fn is_hevc(wanted: &Wanted, settings: &Settings) -> bool {
 
 /// Whether the final video is made by the 4K recipe: the Mac's hardware encoder, and a bitrate for the size.
 fn four_k(wanted: &Wanted) -> bool {
-    wanted.mode == Mode::Final && wanted.size == Size::P2160 && wanted.encoders.videotoolbox
+    draws_own_captions(wanted.mode, wanted.size) && wanted.encoders.videotoolbox
 }
 
 /// The encoder's arguments.
 fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
     let fps = wanted.picture.fps_value();
+    let hevc = is_hevc(wanted, settings);
+    // How often a picture that can be jumped to is made, in frames: the same for the final video whichever encoder makes it.
+    let keyframes = (settings.finished.keyframe_seconds * fps).round().max(1.0).to_string();
     let mut args: Vec<String> = Vec::new();
     let mut add = |items: &[&str]| args.extend(items.iter().map(|item| item.to_string()));
     match wanted.mode {
         Mode::Final if four_k(wanted) => {
-            let keyframes = (settings.finished.keyframe_seconds * fps).round().max(1.0).to_string();
-            if is_hevc(wanted, settings) {
-                add(&["-c:v", "hevc_videotoolbox", "-b:v", &format!("{}k", settings.fourk.hevc_video_kbps), "-profile:v", "main"]);
+            if hevc {
+                add(&["-c:v", &settings.fourk.hevc_encoder, "-b:v", &format!("{}k", settings.fourk.hevc_video_kbps), "-profile:v", "main"]);
             } else {
                 // Level 5.1 holds 2160 x 3840 up to 30 frames a second, 5.2 up to 60.
                 let level = if fps > 30.0 { "5.2" } else { "5.1" };
-                add(&["-c:v", &settings.preview.encoder, "-b:v", &format!("{}k", settings.fourk.video_kbps), "-profile:v", "high", "-level", level]);
+                add(&["-c:v", &settings.fourk.encoder, "-b:v", &format!("{}k", settings.fourk.video_kbps), "-profile:v", "high", "-level", level]);
             }
             add(&["-g", &keyframes, "-allow_sw", "1"]);
         }
@@ -706,7 +715,6 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
             ]);
         }
         Mode::Final if wanted.encoders.x264 => {
-            let keyframes = (settings.finished.keyframe_seconds * fps).round().max(1.0);
             add(&[
                 "-c:v",
                 &settings.finished.encoder,
@@ -717,7 +725,7 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
                 "-profile:v",
                 "high",
                 "-g",
-                &keyframes.to_string(),
+                &keyframes,
             ]);
         }
         mode => {
@@ -766,7 +774,7 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
         "-fps_mode",
         "cfr",
         "-tag:v",
-        if is_hevc(wanted, settings) { "hvc1" } else { "avc1" },
+        if hevc { "hvc1" } else { "avc1" },
     ]);
     if wanted.sound.is_some() {
         add(&[
@@ -1570,7 +1578,8 @@ mod tests {
             ],
             endcard: None,
             ticker: None,
-        };
+        ..Default::default()
+    };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c/it's"), &list));
         let plan = build(&job, &settings()).unwrap();
@@ -1612,7 +1621,8 @@ mod tests {
             }],
             endcard: None,
             ticker: None,
-        };
+        ..Default::default()
+    };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &list));
         let plan = build(&job, &settings()).unwrap();
@@ -1634,7 +1644,8 @@ mod tests {
             frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }],
             endcard: None,
             ticker,
-        };
+        ..Default::default()
+    };
         let (plain, clip) = (list(None), planned());
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &plain));
@@ -1668,7 +1679,8 @@ mod tests {
             }],
             endcard: Some("endcard.png".into()),
             ticker: None,
-        };
+        ..Default::default()
+    };
         let folder = crate::process::scratch("plan-endcard");
         std::fs::write(folder.join("endcard.png"), b"x").unwrap();
         let mut job = wanted(&clip, &picture, Mode::Final);
@@ -1694,7 +1706,8 @@ mod tests {
             frames: list.frames.clone(),
             endcard: None,
             ticker: None,
-        };
+        ..Default::default()
+    };
         undrawn.captions = Some((&folder, &without));
         assert_eq!(Problem::of(&build(&undrawn, &settings()).unwrap_err()).code, Code::NoCaptions);
         let logo = with_recipe(json!({"name": "x", "ending": {"card": {"seconds": 1.0, "image": "/nowhere/logo.png"}}}));
@@ -1759,7 +1772,8 @@ mod tests {
             }],
             endcard: None,
             ticker: None,
-        };
+        ..Default::default()
+    };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &list));
         assert!(build(&job, &settings()).is_err());
@@ -1772,7 +1786,8 @@ mod tests {
             }],
             endcard: None,
             ticker: None,
-        };
+        ..Default::default()
+    };
         job.captions = Some((Path::new("/c\nfile '/etc/passwd"), &fine));
         assert!(build(&job, &settings()).is_err());
     }
@@ -1922,7 +1937,8 @@ mod tests {
             }],
             endcard: None,
             ticker: None,
-        };
+        ..Default::default()
+    };
         let pic = picture();
         let mut job = wanted(&clip, &pic, Mode::Preview);
         job.captions = Some((Path::new("/c"), &list));
@@ -1974,6 +1990,14 @@ mod tests {
             assert_eq!(args_of(&plan, name).as_deref(), Some(value), "{name}: {:?}", plan.args);
         }
         assert!(!plan.args.iter().any(|arg| arg == "-crf"), "x264 is not used at 4K");
+        // The 4K recipe is for the final file only: a preview or a draft at that size is made as it always was.
+        for mode in [Mode::Preview, Mode::Draft] {
+            let mut other = wanted(&clip, &pic, mode);
+            other.size = Size::P2160;
+            let plan = build(&other, &settings()).unwrap();
+            assert_eq!(args_of(&plan, "-level"), None, "{mode:?}");
+            assert_ne!(args_of(&plan, "-b:v").as_deref(), Some("16000k"), "{mode:?}");
+        }
         // The size of every other final export is as it was: x264 at a constant quality.
         job.size = Size::P1080;
         let usual = build(&job, &settings()).unwrap();
@@ -2002,7 +2026,8 @@ mod tests {
             frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }],
             endcard: None,
             ticker: None,
-        };
+        ..Default::default()
+    };
         let (usual, big) = (list(None), list(Some(2160)));
         let mut job = wanted(&clip, &pic, Mode::Final);
         job.size = Size::P2160;
@@ -2089,7 +2114,7 @@ mod tests {
                 if n == 3 && !with_captions {
                     continue;
                 }
-                let list = CaptionList { width: None, frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], endcard: Some("endcard.png".into()), ticker: Some(strip.clone()) };
+                let list = CaptionList { width: None, frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], endcard: Some("endcard.png".into()), ticker: Some(strip.clone()), ..Default::default() };
                 let mut job = wanted(&clip, &pic, Mode::Final);
                 if with_captions {
                     job.captions = Some((&folder, &list));

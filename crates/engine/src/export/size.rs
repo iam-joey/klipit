@@ -11,6 +11,7 @@ use anyhow::Result;
 
 use crate::clips::Shape;
 use crate::intake::{VideoInfo, Want};
+use super::Mode;
 use crate::problem::{Code, Problem};
 
 /// A picture a few pixels short of a size (a 1920 x 1038 "1080p" with its black bars cut off) still counts as that size.
@@ -98,6 +99,12 @@ impl Size {
         })
     }
 
+    /// Whether this is a size above the usual 1080: 4K, whose captions are drawn at the size of the frame and whose file is made by the 4K recipe (see
+    /// [`draws_own_captions`]), and which is offered to videos that do not fill it.
+    pub fn is_big(self) -> bool {
+        self.width() > Size::P1080.width()
+    }
+
     /// Whether a picture of this many pixels fills the size without being blown up.
     pub fn picture_fills(self, width: u32, height: u32) -> bool {
         f64::from(width.min(height)) >= f64::from(self.width()) * SLACK
@@ -108,8 +115,8 @@ impl Size {
     pub fn is_offered(self, width: u32, height: u32) -> bool {
         match self {
             Size::P540 | Size::P720 => true,
-            Size::P1080 => self.picture_fills(width, height),
-            Size::P2160 => Size::P1080.picture_fills(width, height),
+            size if size.is_big() => Size::P1080.picture_fills(width, height),
+            size => size.picture_fills(width, height),
         }
     }
 
@@ -121,6 +128,12 @@ impl Size {
             format!(" ({})", self.label())
         }
     }
+}
+
+/// Whether an export of `mode` at `size` draws its own caption pictures at the size of the frame (not enlarged from 1080) and is made by the 4K recipe: only a
+/// final export at a big size. A draft or a preview at any size is made as it always was.
+pub fn draws_own_captions(mode: Mode, size: Size) -> bool {
+    mode == Mode::Final && size.is_big()
 }
 
 /// The widths of the pictures a site offers for a video, from its 1080p one up (a 16:9 picture of 1080, 1440, 2160 or 4320 rows).
@@ -378,4 +391,14 @@ mod tests {
         assert_eq!((Size::P540.width(), Size::P540.height()), (540, 960));
         assert!(Size::parse_look("1000").is_err());
     }
+
+    #[test]
+    fn only_a_size_above_1080_is_big_and_only_a_final_export_at_one_draws_its_own_captions() {
+        assert_eq!([Size::P540, Size::P720, Size::P1080, Size::P2160].map(Size::is_big), [false, false, false, true]);
+        assert!(draws_own_captions(Mode::Final, Size::P2160));
+        for (mode, size) in [(Mode::Preview, Size::P2160), (Mode::Draft, Size::P2160), (Mode::Final, Size::P1080), (Mode::Final, Size::P720)] {
+            assert!(!draws_own_captions(mode, size), "{mode:?} {size:?}");
+        }
+    }
+
 }

@@ -35,6 +35,9 @@ pub struct Final {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FourK {
+    /// The Mac's hardware encoders: H.264 (`h264_videotoolbox`) and H.265.
+    pub encoder: String,
+    pub hevc_encoder: String,
     /// The bitrate of the H.264 file. Measured on a 46 second clip of a 1080p video, against the same clip at 25 Mbps (138 MB): 10 Mbps (58 MB) came out at
     /// 52 dB (SSIM 0.996) and 16 Mbps (90 MB) at 53 dB (SSIM 0.997), so more than that only makes the file bigger; the 1080 file is 39 MB. The video is only as
     /// sharp as the original, so four times the pixels does not need four times the bits.
