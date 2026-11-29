@@ -363,7 +363,7 @@ impl Told {
 }
 
 /// Where the joke's line and each marked punchline of `pick` end, in seconds of the stream.
-fn punches(pick: &Pick) -> Vec<f64> {
+pub(super) fn punches(pick: &Pick) -> Vec<f64> {
     let joke = pick.joke.as_ref().filter(|joke| joke.end > joke.start).map(|joke| joke.end);
     joke.into_iter().chain(pick.punchlines.iter().map(|punch| punch.end)).collect()
 }

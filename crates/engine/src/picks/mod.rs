@@ -12,7 +12,7 @@ mod chapters;
 mod checks;
 mod cold_open;
 mod curve;
-mod endings;
+pub(crate) mod endings;
 mod finish;
 mod prompts;
 mod replay;
