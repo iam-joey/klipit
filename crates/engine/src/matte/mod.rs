@@ -327,8 +327,10 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> Result<Facts> {
     Ok(facts)
 }
 
-/// The matte of one still picture (a JPEG or PNG file), written as a grey PNG of the same shape at `out`: for the small pictures of the studio screen,
+/// The matte of one still picture (a JPEG or PNG file), written as a white PNG of the same shape at `out` that is see-through where nobody is: for the small pictures of the studio screen,
 /// which show a look on one frame of the clip. Made if it is not there yet.
+///
+/// [`still_file`] says where the matte of a frame is kept: beside it, under the same name.
 pub fn still(picture: &Path, out: &Path) -> Result<()> {
     if out.metadata().is_ok_and(|have| have.len() > 0) {
         return Ok(());
@@ -367,7 +369,9 @@ pub fn still(picture: &Path, out: &Path) -> Result<()> {
         static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let partial = out.with_extension(format!("{}-{}.part.png", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let mut writer = Command::new(tool("ffmpeg")?)
-            .args(["-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", &format!("{width}x{height}"), "-i", "pipe:0", "-frames:v", "1", "-f", "image2"])
+            // White, see-through where there is nobody: a window can lay it on a picture without reading its pixels.
+            .args(["-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", &format!("{width}x{height}"), "-i", "pipe:0"])
+            .args(["-filter_complex", "[0:v]format=gray,split[a][b];[a]lutyuv=y=255[w];[w][b]alphamerge[out]", "-map", "[out]", "-frames:v", "1", "-f", "image2"])
             .arg(&partial)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -386,6 +390,11 @@ pub fn still(picture: &Path, out: &Path) -> Result<()> {
         }
         Ok(())
     }
+}
+
+/// Where the matte of the still picture `frame` is kept (`frame-1200.jpg` has `frame-1200.matte.png`). The window finds it by the same rule.
+pub fn still_file(frame: &Path) -> PathBuf {
+    frame.with_extension("matte.png")
 }
 
 #[cfg(test)]

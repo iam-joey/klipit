@@ -655,6 +655,8 @@ export interface StyleChoice {
   titlePos: string;
   template: string;
   bg: string;
+  /** Whether the speaker is cut out of the picture with a line round them. */
+  cutout: string;
   pad: string;
   look: string;
   music: string;
@@ -874,6 +876,10 @@ export interface StudioLook {
   /** How round the corners of a picture with rounded corners are (pixels on the frame): the plan for `rounded` is the `padded` one, and for `corners` the `none`
    * one, with this on each piece that has no roundness of its own. */
   corner_radius?: number;
+  /** The pictures that ship with the app for a background of the list, by the option's id (`head`): files the window can ask to show (`showPicture`). */
+  art?: Record<string, string>;
+  /** How much of the clip its matte is too poor to draw with (0 to 1), when the clip was made with a look that cuts the speaker out. */
+  matte_poor?: number;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

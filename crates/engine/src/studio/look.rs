@@ -97,6 +97,12 @@ pub struct Look {
     /// How round the corners of a picture with rounded corners are, in pixels on the frame: the plan for rounded corners is the plan without them, with this on
     /// each piece that has no roundness of its own (a card's window and a round window keep theirs). The window makes it.
     pub corner_radius: u32,
+    /// The pictures that ship with the app for a background of the list, by the option's id (`head`), as files the window can ask to show.
+    pub art: BTreeMap<String, String>,
+    /// How much of the clip its matte is too poor to draw with (0 to 1), when the clip has a matte (it was made with a look that cuts the speaker out):
+    /// the window says so in plain words when that is most of the clip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matte_poor: Option<f64>,
 }
 
 /// The key of the plan of a one-person frame (`frame`, an option of the list's first group) with a choice for each group the clip has shots for (`picks`: the
@@ -340,7 +346,12 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str, 
             })
         })
         .collect();
+    // The app's own background pictures, where the window can ask to show them (put in the home folder when they are not there).
+    let art = [("head", super::art::HEAD)].into_iter().filter_map(|(id, name)| Some((id.to_string(), super::art::file(&crate::paths::home(), name).ok()?.display().to_string()))).collect();
+    let matte_poor = crate::matte::current(folder, &clip).map(|facts| facts.poor_share());
     Look {
+        art,
+        matte_poor,
         fps: crate::captions::fps_of(&manifest.info),
         clip,
         found,
@@ -405,7 +416,13 @@ pub fn frame_for_video(key: &str, clip: &str, at: f64) -> Result<PathBuf> {
     let span = reach(&clip, manifest.info.duration);
     let found = part_for(&folder, &manifest, span.0, span.1, Size::default().width())?;
     let original = Picture { file: found.file, source_start: found.source_start, playable: false };
-    copy::frame(&folder, &clip.id, &original, at.clamp(span.0, span.1))
+    let frame = copy::frame(&folder, &clip.id, &original, at.clamp(span.0, span.1))?;
+    // The frame's matte goes with it (who is a person in it), for the stills of the looks that put words behind the speaker or a line round them. A frame
+    // that has none (nobody in it, no Vision) is drawn without, and the stills say so by showing the look as it falls back.
+    if let Err(error) = crate::matte::still(&frame, &crate::matte::still_file(&frame)) {
+        tracing::debug!(error = format!("{error:#}"), "no matte for a still");
+    }
+    Ok(frame)
 }
 
 #[cfg(test)]

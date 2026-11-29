@@ -37,6 +37,8 @@ export type StillResult = Still | "failed";
 
 /** The width the picture and its words are drawn at before they are made small: text drawn a few pixels high is laid out wrongly by the web view. */
 const DRAWN = 540;
+/** How wide the line round a cut-out speaker is, in pixels of the 1080-wide frame (`OUTLINE` in the engine's export). */
+const OUTLINE = 6;
 /** The pause between two stills (milliseconds): room for the preview to draw its own frames. */
 const PAUSE_MS = 24;
 /** How long the frame of the video may take to arrive before the stills are drawn without it. */
@@ -59,6 +61,55 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
   const ctx = large.getContext("2d");
   if (!ctx) throw new Error("no canvas");
   drawPicture(ctx, scale, high, behind, frame, plan, clip, blurSource(clip.video, high), []);
+  // The words are laid out knowing whether the speaker can be cut out of this frame: with a matte they may go behind the speaker, without they sit where
+  // the look puts them when it cannot (which is what the finished clip does in a shot with nobody to cut out).
+  const stands = frame?.matte ?? null;
+  const { scene } = sceneOf((stands ? { ...clip, matte: { poor: [] } } : clip) as never, logo);
+  const over = scratchCanvas(DRAWN, tall, 4);
+  const oc = over.getContext("2d")!;
+  const cutout = clip.recipe?.cutout;
+  if (stands && (cutout || scene?.layered)) {
+    // The matte laid out as the picture is, piece by piece: `fill` is what it is filled with where a person is (the picture itself, or the line's colour).
+    const cut = (slot: number, fill: (made: CanvasRenderingContext2D) => void) => {
+      const canvas = scratchCanvas(DRAWN, tall, slot);
+      const made = canvas.getContext("2d")!;
+      made.globalCompositeOperation = "source-over";
+      made.setTransform(scale, 0, 0, scale, 0, 0);
+      made.clearRect(0, 0, FRAME.width, high);
+      const by = stands.width / clip.video.width;
+      for (const piece of plan.pieces) {
+        made.clearRect(piece.to.x, piece.to.y, piece.to.width, piece.to.height);
+        made.drawImage(stands.image, piece.from.x * by, piece.from.y * by, piece.from.width * by, piece.from.height * by, piece.to.x, piece.to.y, piece.to.width, piece.to.height);
+      }
+      made.setTransform(1, 0, 0, 1, 0, 0);
+      made.globalCompositeOperation = "source-in";
+      fill(made);
+      made.globalCompositeOperation = "source-over";
+      return canvas;
+    };
+    const person = cut(8, (made) => made.drawImage(large, 0, 0));
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    if (cutout?.dim) {
+      ctx.fillStyle = `rgba(0,0,0,${cutout.dim})`;
+      ctx.fillRect(0, 0, FRAME.width, high);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (scene?.layered) {
+      oc.setTransform(scale, 0, 0, scale, 0, 0);
+      scene.draw(oc as never, t, "behind");
+      ctx.drawImage(over, 0, 0);
+    }
+    if (cutout) {
+      // The line round the speaker: their shape in the line's colour, laid a line's width out all round, under them.
+      const line = cut(9, (made) => {
+        made.fillStyle = cutout.outline;
+        made.fillRect(0, 0, DRAWN, tall);
+      });
+      const reach = OUTLINE * scale;
+      for (let step = 0; step < 16; step++) ctx.drawImage(line, Math.cos((step * Math.PI) / 8) * reach, Math.sin((step * Math.PI) / 8) * reach);
+    }
+    ctx.drawImage(person, 0, 0);
+  }
   // A zoom, a push-in or a shake that is on at this moment moves the whole picture, as the preview's transform does.
   const motion = motionAt(clip, source, plan.focus);
   let painted = large;
@@ -76,12 +127,9 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
     moved.drawImage(large, 0, 0, FRAME.width, high);
   }
 
-  // The words: the news ticker where the clip has one, then the title and captions of this moment.
-  const { scene } = sceneOf(clip as never, logo);
-  const over = scratchCanvas(DRAWN, tall, 4);
-  const oc = over.getContext("2d")!;
+  // The words: the news ticker where the clip has one, then the title and captions of this moment (but for what went behind the speaker above).
   oc.setTransform(scale, 0, 0, scale, 0, 0);
-  if (scene) scene.draw(oc as never, t);
+  if (scene) scene.draw(oc as never, t, scene.layered ? "front" : "all");
   else oc.clearRect(0, 0, FRAME.width, high);
   const bar = scene?.ticker;
   let strip: HTMLCanvasElement | null = null;
@@ -116,14 +164,20 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
 }
 
 /** A frame from a picture file (the one the engine makes of a moment of the clip); null when the file cannot be shown. */
-export function pictureFrame(url: string): Promise<PictureSource | null> {
-  return new Promise((resolve) => {
-    const image = new Image();
-    image.onload = () => resolve(image.naturalWidth > 0 ? { image, width: image.naturalWidth } : null);
-    image.onerror = () => resolve(null);
-    image.src = url;
-  });
+export function pictureFrame(url: string, matteUrl?: string): Promise<PictureSource | null> {
+  const load = (address: string) =>
+    new Promise<PictureSource | null>((resolve) => {
+      const image = new Image();
+      image.onload = () => resolve(image.naturalWidth > 0 ? { image, width: image.naturalWidth } : null);
+      image.onerror = () => resolve(null);
+      image.src = address;
+    });
+  // The frame's matte goes with it when the engine made one (a frame with nobody in it has none, and is drawn without).
+  return Promise.all([load(url), matteUrl ? load(matteUrl) : null]).then(([frame, matte]) => (frame && matte ? { ...frame, matte } : frame));
 }
+
+/** Where the matte of the engine's picture of a moment is: beside it, under the same name (`matte::still_file` in the engine). */
+export const matteFileOf = (frame: string): string => frame.replace(/\.[^./\\]+$/, ".matte.png");
 
 /** Whether nothing at all was drawn on a canvas (every pixel looked at is see-through). A canvas that may not be read has a video's picture on it. */
 function isBlank(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {

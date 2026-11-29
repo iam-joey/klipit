@@ -17,7 +17,7 @@ const group = (id: string) => catalog.sections.flatMap((s) => s.groups).find((g)
 describe("what can be picked", () => {
   it("offers only options built and for podcasts, and hides the ones for another kind of video", () => {
     // One list for a shot with one person, and one each for the shots with two, three and four people; the frames that are for gaming videos only are not shown.
-    expect(optionsFor(group("frame")).map((o) => o.label)).toEqual(["Full screen", "Tall window", "Square window", "Wide close-up", "Whole shot"]);
+    expect(optionsFor(group("frame")).map((o) => o.label)).toEqual(["Full screen", "Tall window", "Square window", "Wide close-up", "Head window", "Whole shot"]);
     expect(optionsFor(group("frame2")).map((o) => o.label)).toEqual(["Speaker only", "Stacked", "Side by side", "Picture in picture", "Whole shot"]);
     expect(optionsFor(group("frame3")).map((o) => o.label)).toEqual(["Speaker only", "Three stacked", "Whole shot"]);
     expect(optionsFor(group("frame4")).map((o) => o.label)).toEqual(["Speaker only", "Grid of four", "Whole shot"]);
@@ -138,8 +138,8 @@ describe("cards and stickers", () => {
   it("asks only for the plans one press away, and puts the ones that come later with the rest", () => {
     const two = { groups: { frame2: { shots: 3, uncut: 0 } } };
     const needed = plansNeeded(catalog, choiceWith({ frame: "solo", frame2: "stacked" }), two);
-    // The choice, the four other one-person frames with it, and the four other choices for two people: nine, not every mix.
-    expect(needed).toHaveLength(9);
+    // The choice, the five other one-person frames with it, and the four other choices for two people: ten, not every mix.
+    expect(needed).toHaveLength(10);
     expect(needed).toEqual(expect.arrayContaining(["frame:solo+2stacked", "frame:tall+2stacked", "frame:centered+2stacked", "frame:solo+2side", "frame:solo+2whole"]));
     expect(needed).not.toContain("frame:tall+2side");
     // A ready-made look is one more.
@@ -471,8 +471,8 @@ describe("the options taken from the study of reels", () => {
   });
 
   it("lists them in the groups they belong in, and nothing else of the list changed order", () => {
-    expect(optionsFor(group("capPos")).map((option) => option.id)).toEqual(["below", "over", "middle", "top", "low", "chest", "beside", "banner"]);
-    expect(optionsFor(group("capLook")).map((option) => option.id)).toEqual(["none", "bold", "clean", "box", "serif", "story", "neon", "glowphrase", "glowslant", "glowone", "glowcaps", "smallcaps", "soft", "softyellow", "serifglow", "scriptaccent", "redwall", "bigword", "giantcaps", "thinside", "scatter", "floating", "stackglow"]);
+    expect(optionsFor(group("capPos")).map((option) => option.id)).toEqual(["below", "over", "middle", "top", "low", "chest", "beside", "banner", "behind"]);
+    expect(optionsFor(group("capLook")).map((option) => option.id)).toEqual(["none", "bold", "clean", "box", "serif", "story", "neon", "glowphrase", "glowslant", "glowone", "glowcaps", "smallcaps", "soft", "softyellow", "serifglow", "scriptaccent", "redwall", "bigword", "giantcaps", "thinside", "scatter", "floating", "stackglow", "creamside", "tinyword"]);
     expect(optionsFor(group("look")).map((option) => option.id)).toEqual(["natural", "dark", "bw", "warm", "film", "teal"]);
     expect(optionsFor(group("emph")).map((option) => option.id)).toEqual(["none", "zoom", "shake", "pushin", "laugh", "skull", "line", "lineskull"]);
     expect(optionsFor(group("cuts")).map((option) => option.id)).toEqual(["hard", "leak", "dissolve", "slide", "dip"]);
@@ -498,7 +498,7 @@ describe("the options taken from the study of reels", () => {
 describe("the small stills", () => {
   it("draws as pictures the groups a still can tell apart, and leaves as words the ones that move or sound", () => {
     const pictured = catalog.sections.flatMap((s) => s.groups).filter(studio.showsInStill).map((g) => g.id);
-    expect(pictured).toEqual(["frame", "frame2", "frame3", "frame4", "size", "capLook", "capPos", "headline", "titlePos", "bg", "pad", "look", "watermark", "markPos", "template"]);
+    expect(pictured).toEqual(["frame", "frame2", "frame3", "frame4", "size", "capLook", "capPos", "headline", "titlePos", "bg", "cutout", "pad", "look", "watermark", "markPos", "template"]);
     // A group the list adds later is decided by what its options say they do, with nothing named here.
     const added = { ...group("frame"), id: "people", options: [{ ...group("frame").options[0]!, id: "grid", maps_to: { layout: "speaker_focus", frame: "grid" } }] };
     expect(studio.showsInStill(added as never)).toBe(true);

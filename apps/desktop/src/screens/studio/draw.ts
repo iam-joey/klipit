@@ -8,6 +8,11 @@ import { FRAME, LOOKS, vignetteOf, type blurSource, type cutMoveAt, type FramePl
 export interface PictureSource {
   image: CanvasImageSource;
   width: number;
+  /**
+   * Who is a person in the picture, when the engine could tell (`crates/engine/src/matte`): a picture of the same shape that is white where a person is and
+   * see-through elsewhere, and how wide it is. Only a still frame has one: the looks that put words behind the speaker, or a line round them, are drawn with it.
+   */
+  matte?: { image: CanvasImageSource; width: number };
 }
 
 /** The darkened corners of each look that has them, as the gradient that is laid over the picture: made once, not on every frame. */

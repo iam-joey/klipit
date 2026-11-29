@@ -146,26 +146,26 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
   const layers: [Layer, string][] = scene.layered ? [['front', ''], ['behind', 'b']] : [['all', '']];
   const drawn: Frame[][] = [];
   for (const [layer, prefix] of layers) {
-   const frames: Frame[] = [];
-   drawn.push(frames);
-   let count = 0;
-   for (const { start, end, key } of scene.changes(layer)) {
-    let file = BLANK;
-    if (key !== '') {
-      file = `${prefix}${String(count++).padStart(4, '0')}.png`;
-      images++;
-      scene.draw(ctx, start, layer);
-      // The canvas is drawn on again straight away: encoding works from a snapshot of what it held now.
-      const path = join(folder, file);
-      const job: Promise<void> = canvas
-        .encode('png', { compressionLevel: 1 })
-        .then((png) => writeFile(path, png))
-        .finally(() => writing.delete(job));
-      writing.add(job);
-      if (writing.size >= IN_FLIGHT) await Promise.race(writing);
+    const frames: Frame[] = [];
+    drawn.push(frames);
+    let count = 0;
+    for (const { start, end, key } of scene.changes(layer)) {
+      let file = BLANK;
+      if (key !== '') {
+        file = `${prefix}${String(count++).padStart(4, '0')}.png`;
+        images++;
+        scene.draw(ctx, start, layer);
+        // The canvas is drawn on again straight away: encoding works from a snapshot of what it held now.
+        const path = join(folder, file);
+        const job: Promise<void> = canvas
+          .encode('png', { compressionLevel: 1 })
+          .then((png) => writeFile(path, png))
+          .finally(() => writing.delete(job));
+        writing.add(job);
+        if (writing.size >= IN_FLIGHT) await Promise.race(writing);
+      }
+      frames.push({ start, end: Math.min(end, scene.duration), file });
     }
-    frames.push({ start, end: Math.min(end, scene.duration), file });
-   }
   }
   const [frames, behind] = [drawn[0]!, drawn[1]];
   await Promise.all(writing);

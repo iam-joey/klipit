@@ -156,7 +156,7 @@ describe("Style Studio", () => {
     // The frame is one short list in plain words, with no paragraph under it; the lists for two, three and four people are not there for a clip that has
     // one person in every shot.
     toStep("Frame");
-    expect(within(screen.getByRole("group", { name: "One person on screen" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Full screen", "Tall window", "Square window", "Wide close-up", "Whole shot"]);
+    expect(within(screen.getByRole("group", { name: "One person on screen" })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Full screen", "Tall window", "Square window", "Wide close-up", "Head window", "Whole shot"]);
     expect(screen.getByRole("heading", { name: "One person on screen" })).toBeTruthy();
     for (const name of ["Two people on screen", "Three people on screen", "Four people on screen"]) expect(screen.queryByRole("group", { name })).toBeNull();
     expect(screen.queryByText(/Tall window and Square window show the speaker/)).toBeNull();
