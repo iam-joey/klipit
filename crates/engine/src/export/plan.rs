@@ -2457,6 +2457,74 @@ mod tests {
     }
 
     #[test]
+    fn words_behind_the_speaker_and_a_line_round_them_go_under_the_speaker_from_the_matte_and_any_other_clip_has_the_same_job_as_ever() {
+        let picture = picture();
+        let plain = build(&wanted(&planned(), &picture, Mode::Final), &settings()).unwrap();
+        let standing = Standing { file: Path::new("/v/mattes/a.mp4"), width: 960, height: 540, poor: &[(1.0, 2.0)] };
+        // A clip whose style draws with no matte is made as it always was, whatever matte is at hand.
+        let usual = planned();
+        let mut job = wanted(&usual, &picture, Mode::Final);
+        job.matte = Some(standing);
+        assert_eq!(build(&job, &settings()).unwrap(), plain);
+
+        // Words behind the speaker: their pictures are laid on the picture, and the speaker is put back over them from the matte, before the effects.
+        let whole = |file: &str| vec![CaptionFrame { start: 0.0, end: 3.52, file: file.into() }];
+        let list = CaptionList { frames: whole("blank.png"), behind: whole("b0000.png"), ..Default::default() };
+        let behind = with_recipe(json!({"name": "x", "captions": {"place": "behind"}}));
+        let mut job = wanted(&behind, &picture, Mode::Final);
+        (job.captions, job.matte) = (Some((Path::new("/c"), &list)), Some(standing));
+        let plan = build(&job, &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(plan.behind.as_deref().is_some_and(|listing| listing.contains("file '/c/b0000.png'")), "{:?}", plan.behind);
+        for part in ["format=yuv420p[laid]", "[laid]split=2[lb][lp]", "[mat]split=1[mat0]", "[lp][mat0]alphamerge[person]", "[lb][capb]overlay=0:0:eof_action=pass", "[worded][person]overlay=0:0:eof_action=pass"] {
+            assert!(graph.contains(part), "{part} is not in {graph}");
+        }
+        // The matte is laid out as the picture is, softened, and black through the stretch where it is poor.
+        assert!(graph.contains("fps=25/1,format=gray,gblur=sigma=1.40,lutyuv=y='clip((val-34)*1.18,0,255)',lutyuv=y=0:enable='between(t,1.000,2.000)'[mat]"), "{graph}");
+        assert!(graph.contains(":v]split=3[mv0][mv1][mv2]") && graph.contains("[ms0][ms1][ms2]concat=n=3:v=1:a=0"), "{graph}");
+        // The list of the pictures behind and the matte are the last things read.
+        let args = plan.args.join(" ");
+        assert!(args.contains("-i /tmp/list.txt.behind") && args.contains("-i /v/mattes/a.mp4 -filter_complex"), "{args}");
+        assert_eq!(plan.frames, plain.frames);
+
+        // With no matte the same pictures are laid on the picture, under the others, and nobody is cut out.
+        job.matte = None;
+        let alone = build(&job, &settings()).unwrap();
+        assert!(graph_of(&alone).contains("[laid][capb]overlay") && graph_of(&alone).contains("[worded]null") && !graph_of(&alone).contains("alphamerge"), "{}", graph_of(&alone));
+
+        // A stretch of a draft reads the matte from where the stretch starts, and its poor stretch is on the stretch's own clock.
+        (job.matte, job.window, job.sound) = (Some(standing), Some(Window { from: 25, to: 60 }), None);
+        let piece = build(&job, &settings()).unwrap();
+        assert!(piece.args.join(" ").contains("-ss 0.980000 -protocol_whitelist file,crypto,data,pipe -i /v/mattes/a.mp4"), "{}", piece.args.join(" "));
+        assert!(graph_of(&piece).contains("lutyuv=y=0:enable='between(t,0.000,1.000)'[mat]"), "{}", graph_of(&piece));
+        // The picture alone (the first half of a draft's piece) has none of it.
+        (job.stage, job.window) = (Stage::Base, Some(Window { from: 25, to: 60 }));
+        assert!(!graph_of(&build(&job, &settings()).unwrap()).contains("[mat]"));
+
+        // A line round the speaker, and what is behind them darker: the line is the matte made fatter, under the speaker; where the matte is poor nothing is darker.
+        let lined = with_recipe(json!({"name": "x", "cutout": {"outline": "#ffffff", "dim": 0.45}}));
+        let mut job = wanted(&lined, &picture, Mode::Final);
+        job.matte = Some(standing);
+        let plan = build(&job, &settings()).unwrap();
+        let graph = graph_of(&plan);
+        for part in ["[mat]split=2[mat0][mat1]", "[lb]lutyuv=y=val*0.550:enable='not(between(t,1.000,2.000))'[dimmed]", "color=c=0xffffff:s=1080x1920:r=25/1", "[ink][fat]alphamerge[line]", "[dimmed][line]overlay", "[lined][person]overlay", "lutyuv=y='clip((val-84)*3,0,255)'"] {
+            assert!(graph.contains(part), "{part} is not in {graph}");
+        }
+        assert_eq!(plan.behind, None);
+        // The same clip with no matte is the picture as filmed.
+        job.matte = None;
+        assert_eq!(graph_of(&build(&job, &settings()).unwrap()), graph_of(&plain));
+    }
+
+    #[test]
+    fn the_poor_stretches_of_a_matte_are_told_on_the_clock_of_what_is_being_made() {
+        assert_eq!(poor_in(&[], 0.0, 10.0), "");
+        assert_eq!(poor_in(&[(1.0, 2.0), (8.0, 12.0)], 0.0, 10.0), "between(t,1.000,2.000)+between(t,8.000,12.000)");
+        // A stretch that starts 5 seconds in and is 2 seconds long: only what falls in it, from its own zero.
+        assert_eq!(poor_in(&[(1.0, 2.0), (4.0, 5.5), (9.0, 12.0)], 5.0, 2.0), "between(t,0.000,0.500)");
+    }
+
+    #[test]
     fn a_blurred_background_fills_the_frame_for_a_clip_whose_style_says_how_it_is_framed_and_cut_outs_are_sharpened() {
         // The engine's own fallback (no style): black under the picture, as it always was. A gaming clip is this.
         let mut clip = made();
