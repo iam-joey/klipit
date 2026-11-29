@@ -20,7 +20,9 @@ pub fn file(home: &Path, name: &str) -> Result<PathBuf> {
     let bytes = PICTURES.iter().find(|(known, _)| *known == name).map(|(_, bytes)| *bytes).ok_or_else(|| anyhow::anyhow!("\"{name}\" is not a picture of the app's"))?;
     if !path.metadata().is_ok_and(|found| found.len() == bytes.len() as u64) {
         std::fs::create_dir_all(home.join(FOLDER))?;
-        let partial = path.with_extension("part");
+        // (Under a name of this call's own: two may want the picture at once.)
+        static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let partial = path.with_extension(format!("{}-{}.part", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::write(&partial, bytes)?;
         std::fs::rename(&partial, &path)?;
     }

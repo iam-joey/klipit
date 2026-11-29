@@ -12,13 +12,13 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 130] = [
-    "frame:solo", "frame:split", "frame:pip", "frame:centered", "frame:wide", "frame:tall", "frame:square", "frame:close",
+const READY: [&str; 138] = [
+    "frame:solo", "frame:split", "frame:pip", "frame:centered", "frame:wide", "frame:tall", "frame:square", "frame:close", "frame:head",
     "frame2:speaker", "frame2:stacked", "frame2:side", "frame2:pip", "frame2:whole", "frame3:speaker", "frame3:stacked", "frame3:whole", "frame4:speaker", "frame4:grid", "frame4:whole", "size:9:16", "size:1:1", "size:4:5",
-    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:scriptaccent", "capLook:redwall", "capLook:bigword", "capLook:giantcaps", "capLook:thinside", "capLook:scatter", "capLook:floating", "capLook:stackglow", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline", "capAnim:softin", "capAnim:lightup",
-    "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "capPos:beside", "capPos:banner", "headline:on", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:seriftwo", "headline:off", "titlePos:auto", "titlePos:top", "titlePos:middle", "titlePos:bottom",
+    "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:scriptaccent", "capLook:redwall", "capLook:bigword", "capLook:giantcaps", "capLook:thinside", "capLook:scatter", "capLook:floating", "capLook:stackglow", "capLook:creamside", "capLook:tinyword", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline", "capAnim:softin", "capAnim:lightup",
+    "capPos:below", "capPos:over", "capPos:middle", "capPos:top", "capPos:low", "capPos:chest", "capPos:beside", "capPos:banner", "capPos:behind", "headline:on", "headline:sub", "headline:plain", "headline:plainemoji", "headline:plaincaps", "headline:seriftwo", "headline:off", "titlePos:auto", "titlePos:top", "titlePos:middle", "titlePos:bottom",
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
-    "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "pad:0", "pad:p", "pad:r", "pad:c", "look:natural", "look:dark", "look:bw", "look:warm", "look:film", "look:teal",
+    "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "bg:head", "cutout:none", "cutout:outline", "cutout:outlinedim", "pad:0", "pad:p", "pad:r", "pad:c", "look:natural", "look:dark", "look:bw", "look:warm", "look:film", "look:teal",
     "music:none", "music:steady", "music:rise",
     "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "emph:pushin", "emph:laugh", "emph:skull", "emph:line", "emph:lineskull", "cuts:hard", "cuts:leak", "cuts:dissolve", "cuts:slide", "cuts:dip", "ending:stop", "ending:handle", "ending:logocard", "ending:follow", "cardIn:cut", "cardIn:fade", "cardIn:glow", "watermark:none", "watermark:logo", "watermark:handle", "markPos:tl", "markPos:tr", "markPos:bl", "markPos:br", "markPos:bc",
 ];
@@ -115,7 +115,7 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
     assert_eq!(
         groups,
         [
-            "frame", "frame2", "frame3", "frame4", "size", "capLook", "capPos", "capAnim", "headline", "titlePos", "bg", "pad",
+            "frame", "frame2", "frame3", "frame4", "size", "capLook", "capPos", "capAnim", "headline", "titlePos", "bg", "cutout", "pad",
             "look", "music", "ending", "cardIn", "watermark", "markPos", "template", "opening", "emph", "cuts"
         ]
     );
@@ -198,7 +198,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
             "raw", "punch", "dark", "over", "blur", "x", "xdark", "news", "hook", "poll", "comment", "game", "gcap", "gpip",
             "gx", "graw", "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band",
             "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak", "red_word_title", "serif_glow_line",
-            "big_light_word", "giant_wall", "red_wall_caps", "thin_side", "serif_title", "stack_glow"
+            "big_light_word", "giant_wall", "red_wall_caps", "thin_side", "serif_title", "stack_glow", "outline_caps", "head_window"
         ]
     );
     let ready: Vec<&str> = catalog
@@ -213,7 +213,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
         [
             "raw", "punch", "dark", "over", "blur", "x", "xdark", "news", "hook", "poll", "comment", "game", "gcap", "gpip", "gx", "graw",
             "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band", "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak", "red_word_title", "serif_glow_line",
-            "big_light_word", "giant_wall", "red_wall_caps", "thin_side", "serif_title", "stack_glow"
+            "big_light_word", "giant_wall", "red_wall_caps", "thin_side", "serif_title", "stack_glow", "outline_caps", "head_window"
         ]
     );
     // The default style is what a new video gets, so it is ready and is the podcast default.
@@ -670,10 +670,26 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     assert_eq!(built("headline", "plainemoji").preset.title, bar(TitleLook::Plain, Some("skull")));
     assert_eq!(built("headline", "plaincaps").preset.title, bar(TitleLook::PlainCaps, Some("skull")));
     // The looks of the second reel study: eight caption looks, the soft fade-in, two places, the two-line serif title and the emoji that pops up.
-    for (value, style) in [("scriptaccent", "script_accent"), ("redwall", "red_wall"), ("bigword", "big_word"), ("giantcaps", "giant_caps"), ("thinside", "thin_beside"), ("scatter", "scatter"), ("floating", "floating"), ("stackglow", "stack_glow")] {
+    for (value, style) in [("scriptaccent", "script_accent"), ("redwall", "red_wall"), ("bigword", "big_word"), ("giantcaps", "giant_caps"), ("thinside", "thin_beside"), ("scatter", "scatter"), ("floating", "floating"), ("stackglow", "stack_glow"), ("creamside", "cream_side"), ("tinyword", "tiny_word")] {
         assert_eq!(built("capLook", value).preset.captions.style.as_deref(), Some(style));
     }
     assert_eq!(built("capAnim", "softin").preset.captions.anim, Some(CaptionAnim::Softin));
+    // The looks that need the speaker cut out: words behind the speaker, a line round them (as filmed when not chosen), and the head window with its drawn background.
+    assert_eq!(built("capPos", "behind").preset.captions.place, Some(CaptionPlace::Behind));
+    assert_eq!(built("cutout", "none").preset.cutout, None);
+    assert_eq!(built("cutout", "outline").preset.cutout, Some(crate::clips::Cutout { outline: "#ffffff".into(), dim: 0.0 }));
+    assert_eq!(built("cutout", "outlinedim").preset.cutout, Some(crate::clips::Cutout { outline: "#ffffff".into(), dim: 0.45 }));
+    let head = crate::process::with_home("studio-head", || StyleChoice::default().with_pick("frame", "head").build("podcast").unwrap());
+    assert_eq!((head.preset.frame, head.layout.as_deref()), (Some(Framing::Head), Some("speaker_focus")));
+    assert!(matches!(&head.preset.bg, Some(crate::clips::Background::Image { file }) if file.ends_with("art/head-1.png") && std::path::Path::new(file).is_file()), "{:?}", head.preset.bg);
+    // The drawn head is for its own frame, and a card shows the picture as filmed.
+    let mut alone = StyleChoice::default();
+    alone.set("bg", "head");
+    assert!(alone.check("podcast").unwrap_err().to_string().contains("Head window frame"));
+    assert!(StyleChoice::default().with_pick("bg", "head").check("podcast").is_ok());
+    let mut carded = StyleChoice::default().with_pick("template", "xlight");
+    carded.set("cutout", "outline");
+    assert!(carded.check("podcast").unwrap_err().to_string().contains("as filmed"));
     assert_eq!(built("capPos", "beside").preset.captions.place, Some(CaptionPlace::Beside));
     assert_eq!(built("capPos", "banner").preset.captions.place, Some(CaptionPlace::Banner));
     assert_eq!(built("headline", "seriftwo").preset.title, bar(TitleLook::SerifTwo, None));
@@ -1638,7 +1654,7 @@ fn the_frame_section_is_groups_by_how_many_people_are_in_the_shot_in_plain_words
     let section = &catalog().sections[0];
     let shown = |group: &str| catalog().group(group).unwrap().options.iter().filter(|option| option.applies.iter().any(|kind| kind == "podcast")).map(|option| option.label.as_str()).collect::<Vec<_>>();
     assert_eq!(section.groups.iter().map(|group| group.label.as_str()).collect::<Vec<_>>(), ["One person on screen", "Two people on screen", "Three people on screen", "Four people on screen", "Size"]);
-    assert_eq!(shown("frame"), ["Full screen", "Tall window", "Square window", "Wide close-up", "Whole shot"]);
+    assert_eq!(shown("frame"), ["Full screen", "Tall window", "Square window", "Wide close-up", "Head window", "Whole shot"]);
     assert_eq!(shown("frame2"), ["Speaker only", "Stacked", "Side by side", "Picture in picture", "Whole shot"]);
     assert_eq!(shown("frame3"), ["Speaker only", "Three stacked", "Whole shot"]);
     assert_eq!(shown("frame4"), ["Speaker only", "Grid of four", "Whole shot"]);

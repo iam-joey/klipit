@@ -431,16 +431,16 @@ mod tests {
     #[test]
     fn the_first_plans_are_the_choice_and_each_option_one_press_away_not_every_mix() {
         let usual = StyleChoice::default();
-        // A clip with one person in every shot: the five frames, and the cards.
-        assert_eq!(first_keys("podcast", &usual, &[]), ["frame:centered", "frame:solo", "frame:tall", "frame:square", "frame:close", "post_card", "news_card"]);
-        // With shots of two people: the choice, the four other frames with its choice for two, and the four other choices for two.
+        // A clip with one person in every shot: the six frames, and the cards.
+        assert_eq!(first_keys("podcast", &usual, &[]), ["frame:centered", "frame:solo", "frame:tall", "frame:square", "frame:close", "frame:head", "post_card", "news_card"]);
+        // With shots of two people: the choice, the five other frames with its choice for two, and the four other choices for two.
         let two = first_keys("podcast", &usual, &[2]);
-        assert_eq!(two.len(), 1 + 4 + 4 + 2);
+        assert_eq!(two.len(), 1 + 5 + 4 + 2);
         assert_eq!(two[0], "frame:centered+2whole");
         assert!(two.contains(&"frame:solo+2whole".to_string()) && two.contains(&"frame:centered+2stacked".to_string()) && !two.contains(&"frame:solo+2stacked".to_string()));
-        // Shots of two, three and four: 1 + 4 + 4 + 2 + 2 + 2 keys, where every mix would be 225.
+        // Shots of two, three and four: 1 + 5 + 4 + 2 + 2 + 2 keys, where every mix would be 270.
         let all = first_keys("podcast", &usual, &[2, 3, 4]);
-        assert_eq!(all.len(), 1 + 4 + 4 + 2 + 2 + 2);
+        assert_eq!(all.len(), 1 + 5 + 4 + 2 + 2 + 2);
         assert_eq!(all[0], "frame:centered+2whole+3speaker+4speaker");
         let mut once = all.clone();
         once.sort();

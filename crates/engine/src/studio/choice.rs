@@ -195,6 +195,8 @@ pub struct Blocked {
 const CENTRED: &str = "centered";
 const SOLO: &str = "solo";
 const BELOW: &str = "below";
+/// The head window (a frame) and the line-drawn head (a background) have the same id in their groups.
+const HEAD: &str = "head";
 /// The groups for the shots with two, three and four people, and their options that the old single frames are read as.
 const GROUPS: [&str; 3] = ["frame2", "frame3", "frame4"];
 const SPEAKER: &str = "speaker";
@@ -481,7 +483,7 @@ impl StyleChoice {
         }
         // A window sits in the middle of the tall frame with black above and under it: the square and portrait frames have no room for that.
         if is_window(&self.frame) && self.size != TALL_SIZE {
-            return conflict("size", "The tall, square and wide close-up windows are made for the tall 9:16 frame.", "Pick 9:16 for the size, or another frame.");
+            return conflict("size", "The window frames are made for the tall 9:16 frame.", "Pick 9:16 for the size, or another frame.");
         }
         // A card shows the whole picture in its window and a sticker goes over the full-frame picture: each decides the frame, and another frame would be quietly dropped.
         if card && self.frame != CENTRED {
@@ -511,6 +513,14 @@ impl StyleChoice {
         }
         if card && mappings.iter().any(|mapping| mapping.background.is_some_and(|background| background != Background::Black)) {
             return conflict("bg", "A post card or news card has a page of its own, so a background behind the picture would not show.", "Pick Black for the background, or no card.");
+        }
+        // The drawn head has a dark box where the head window's picture and its small word go: behind any other frame the box would be in the wrong place.
+        if self.bg == HEAD && self.frame != HEAD {
+            return conflict("bg", "The line-drawn head is made for the Head window frame.", "Pick Head window for the frame, or another background.");
+        }
+        // A card's picture sits in its window on a page: a line round the speaker would be cut by the window's edge.
+        if card && mappings.iter().any(|mapping| mapping.cutout.is_some()) {
+            return conflict("cutout", "A post card or news card shows the picture as filmed.", "Pick None for the speaker, or no card.");
         }
         // The glowing line is the captions of the clip's big moments, written over the picture: with no captions, or with a card (whose captions are on its page), there would be none.
         if mappings.iter().any(|mapping| matches!(mapping.emph, Some(Emph::Line | Emph::LineSkull))) {
@@ -577,6 +587,9 @@ impl StyleChoice {
                 next.frame = SOLO.into();
                 all(&mut next, SPEAKER);
             }
+            // The head window and the drawn head go together: its box is made for that window.
+            None if group == "frame" && option == HEAD => (next.size, next.bg) = (TALL_SIZE.into(), HEAD.into()),
+            None if group == "bg" && option == HEAD => (next.size, next.frame) = (TALL_SIZE.into(), HEAD.into()),
             None if group == "frame" && is_window(option) => next.size = TALL_SIZE.into(),
             None if group == "frame2" && option == SIDE => next.cap_pos = BELOW.into(),
             None => {}
