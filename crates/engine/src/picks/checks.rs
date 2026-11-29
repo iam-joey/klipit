@@ -5,7 +5,7 @@
 use super::chapters::Chapters;
 use super::endings;
 use super::settings::{Lean, Opening, Weights};
-use super::tags::{joke_in, keywords_in, punchlines_in, Joke, Punchline};
+use super::tags::{joke_in, keywords_in, punchlines_in, story_in, Joke, Punchline, Story};
 use super::{Adjustment, Candidate, Category, HookType, LengthKind, Pick, Scores, Settled};
 use crate::music::Mood;
 use crate::speech::{Sentence, Word};
@@ -74,6 +74,8 @@ pub struct Draft {
     pub punchlines: Vec<Punchline>,
     /// Why a gaming clip is funny, checked against its words.
     pub joke: Option<Joke>,
+    /// A gaming clip as the story the picker told, with its times.
+    pub story: Option<Story>,
     pub keywords: Vec<String>,
     pub risky: bool,
     /// The chapter (counted from 1) the clip starts in; `None` for a video without chapters.
@@ -231,12 +233,16 @@ pub fn refine_with(
                 continue;
             }
             let (last, end_note, dangling_end) = (end.last, end.note, end.dangling);
-            let note = [chapter_note, start_note, end_note].into_iter().flatten().reduce(|all, next| format!("{all}; {next}"));
-            let length = sentences[last - 1].end - sentences[first - 1].start;
             let most = match stretch {
                 Some(stretched) if end.stretched => stretched,
                 _ => longest,
             };
+            // A gaming moment the model told a little too long is not thrown away with its payoff: its setup gives way until it fits.
+            let fitted = (settled.content_type == "gaming").then(|| start_that_fits(first, last, clip.story.as_ref().map(|story| story.payoff), sentences, most)).flatten();
+            let fit_note = fitted.map(|later| format!("the model's clip was {:.0} s long: it starts {} sentence{} later to fit {most:.0} s", sentences[last - 1].end - sentences[first - 1].start, later - first, plural(later - first)));
+            let first = fitted.unwrap_or(first);
+            let note = [chapter_note, start_note, end_note, fit_note].into_iter().flatten().reduce(|all, next| format!("{all}; {next}"));
+            let length = sentences[last - 1].end - sentences[first - 1].start;
             if length < shortest || length > most {
                 dropped.length += 1;
                 continue;
@@ -279,6 +285,7 @@ pub fn refine_with(
                 mood: clip.mood,
                 punchlines: punchlines_in(&clip.punchlines, said),
                 joke,
+                story: story_in(clip.story.as_ref(), first, last, sentences),
                 keywords: keywords_in(&clip.keywords, first, last, sentences),
                 risky: clip.risky,
                 chapter: chapters.of_sentence(starts),
@@ -1184,6 +1191,22 @@ pub fn lean(drafts: &mut [Draft], seconds: &[f32], sentences: &[Sentence], rules
     }
 }
 
+/// How many seconds over the longest a gaming clip the model named may be and still be kept, with a later start.
+const GAMING_SPARE: f64 = 30.0;
+
+/// The first sentence for a gaming clip of sentences `first` to `last` that the model made longer than `most` seconds (by no more than
+/// [`GAMING_SPARE`]): the earliest sentence from which it fits, when that is not after the sentence its payoff lands in (`payoff`; the
+/// clip's last sentence when the model did not say). `None` when the clip fits as it is, is far too long, or cannot keep its payoff.
+fn start_that_fits(first: usize, last: usize, payoff: Option<usize>, sentences: &[Sentence], most: f64) -> Option<usize> {
+    let end = sentences[last - 1].end;
+    let length = end - sentences[first - 1].start;
+    if length <= most || length > most + GAMING_SPARE {
+        return None;
+    }
+    let latest = payoff.filter(|number| (first..=last).contains(number)).unwrap_or(last);
+    (first + 1..=latest).find(|number| end - sentences[number - 1].start <= most)
+}
+
 /// The most letters and words a short title may have: it is one small line above the picture.
 pub const SHORT_TITLE_LETTERS: usize = 40;
 const SHORT_TITLE_WORDS: usize = 6;
@@ -1220,6 +1243,7 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             peak_at: draft.peak_at,
             punchlines: draft.punchlines,
             joke: draft.joke,
+            story: draft.story,
             keywords: draft.keywords,
             risky: draft.risky,
             chapter: draft.chapter,
@@ -1474,6 +1498,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_gaming_clip_the_model_made_a_little_too_long_starts_later_to_fit_and_a_podcast_clip_is_thrown_out_as_before() {
+        // Twenty sentences of five seconds. The model names sentences 2 to 16 (75 s) with the payoff in sentence 10: over the 60 s a clip may be.
+        let sentences = said(&["x."; 20]);
+        let story = |payoff: usize| Some(crate::picks::Story { setup: "He warns them.".into(), payoff, outcome: "Five stars.".into(), ..Default::default() });
+        let long = Candidate { story: story(10), ..clip(2, 16) };
+        let mut dropped = Dropped::default();
+        let drafts = refine(std::slice::from_ref(&long), 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped);
+        // It starts three sentences later (sentence 5, at 20 s), ends where it did, and says so; its story starts there too.
+        assert_eq!((drafts[0].first, drafts[0].last, dropped.length), (5, 16, 0));
+        assert!(drafts[0].note.as_deref().unwrap().contains("was 75 s long: it starts 3 sentences later to fit 60 s"), "{:?}", drafts[0].note);
+        assert_eq!(drafts[0].story.as_ref().map(|story| (story.from, story.until)), Some((20.0, 80.0)));
+        // A payoff in the part that would have to go, or a clip far too long, cannot be mended: thrown out for its length.
+        for bad in [Candidate { story: story(3), ..clip(2, 16) }, Candidate { story: story(18), ..clip(1, 20) }] {
+            let mut dropped = Dropped::default();
+            assert!(refine(&[bad], 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped).is_empty());
+            assert_eq!(dropped.length, 1);
+        }
+        // A podcast clip that is too long is thrown out, as it always was.
+        let mut dropped = Dropped::default();
+        let podcast = Settled { content_type: "podcast".into(), ..settled(10.0, 60.0) };
+        assert!(refine(&[Candidate { joke: None, story: None, ..clip(2, 16) }], 1..=20, &sentences, &[], &podcast, None, &mut dropped).is_empty());
+        assert_eq!(dropped.length, 1);
+        // A gaming clip that fits is not touched.
+        assert_eq!(start_that_fits(2, 12, Some(10), &sentences, 60.0), None);
+    }
+
     fn clip(first: usize, last: usize) -> Candidate {
         Candidate {
             first,
@@ -1490,6 +1541,7 @@ mod tests {
             mood: None,
             punchlines: Vec::new(),
             joke: Some(Joke { kind: crate::picks::JokeKind::Joke, line: "x".into(), why: "it is funny".into(), laugh: 6, pop: String::new(), on_screen: String::new(), start: 0.0, end: 0.0 }),
+            story: None,
             keywords: Vec::new(),
             sponsor_or_intro: false,
             risky: false,
@@ -1577,6 +1629,7 @@ mod tests {
             mood: None,
             punchlines: Vec::new(),
             joke: None,
+            story: None,
             keywords: Vec::new(),
             risky: false,
             chapter: None,
@@ -1836,6 +1889,7 @@ mod tests {
             mood: None,
             punchlines: Vec::new(),
             joke: None,
+            story: None,
             keywords: Vec::new(),
             risky: false,
             chapter: None,

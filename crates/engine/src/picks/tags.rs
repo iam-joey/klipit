@@ -134,6 +134,45 @@ pub struct Joke {
     pub end: f64,
 }
 
+/// A gaming moment as the small story the picker told: what a stranger learns at its start, where the payoff lands, and how it ends.
+/// The clip's first sentence is the setup's and its last the outcome's; the later steps are told this, so that neither is cut off.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Story {
+    /// What a stranger learns at the start of the clip (what the streamer is trying to do, what he was asked, what he is about to react
+    /// to), in one sentence.
+    pub setup: String,
+    /// The number of the sentence the payoff lands in, counted from 1 over the whole transcript.
+    pub payoff: usize,
+    /// How it ends (what happens, and the reaction), in one sentence.
+    pub outcome: String,
+    /// Seconds of the source video: where the setup's first sentence starts, where the payoff's sentence starts and ends, and where the
+    /// outcome's last sentence ends. 0 until it is checked against the sentences.
+    #[serde(default)]
+    pub from: f64,
+    #[serde(default)]
+    pub payoff_from: f64,
+    #[serde(default)]
+    pub payoff_to: f64,
+    #[serde(default)]
+    pub until: f64,
+}
+
+/// `story` with its times, for the clip of sentences `first` to `last` (numbered from 1): `None` when the model told none, or put the
+/// payoff outside the clip.
+pub fn story_in(story: Option<&Story>, first: usize, last: usize, sentences: &[Sentence]) -> Option<Story> {
+    let story = story.filter(|story| (first..=last).contains(&story.payoff))?;
+    let payoff = sentences.get(story.payoff - 1)?;
+    Some(Story {
+        setup: story.setup.trim().to_string(),
+        payoff: story.payoff,
+        outcome: story.outcome.trim().to_string(),
+        from: sentences.get(first - 1)?.start,
+        payoff_from: payoff.start,
+        payoff_to: payoff.end,
+        until: sentences.get(last - 1)?.end,
+    })
+}
+
 /// The words the model chose to highlight in one sentence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LineKeywords {
@@ -304,6 +343,20 @@ mod tests {
             end: start + 0.4,
             confidence: 0.9,
         }
+    }
+
+    #[test]
+    fn a_story_gets_the_times_of_its_three_places_and_one_with_the_payoff_outside_the_clip_is_no_story() {
+        let sentences: Vec<Sentence> = (0..10).map(|i| Sentence { text: "x".into(), start: i as f64 * 5.0, end: i as f64 * 5.0 + 4.0, first_word: i, word_count: 1 }).collect();
+        let told = Story { setup: " He wants to jump the river. ".into(), payoff: 6, outcome: "He lands in it.".into(), ..Story::default() };
+        // The clip is sentences 3 to 8: it starts at 10 s, its payoff is the sentence of 25 to 29 s, and it is over at 39 s.
+        let story = story_in(Some(&told), 3, 8, &sentences).unwrap();
+        assert_eq!((story.from, story.payoff_from, story.payoff_to, story.until), (10.0, 25.0, 29.0, 39.0));
+        assert_eq!(story.setup, "He wants to jump the river.");
+        // A payoff the model put outside the clip, and no story at all.
+        assert_eq!(story_in(Some(&Story { payoff: 9, ..told.clone() }), 3, 8, &sentences), None);
+        assert_eq!(story_in(Some(&Story { payoff: 0, ..told }), 3, 8, &sentences), None);
+        assert_eq!(story_in(None, 3, 8, &sentences), None);
     }
 
     #[test]

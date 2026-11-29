@@ -58,7 +58,8 @@ pub struct Seen {
 /// The seconds of the clip the frames are taken at: from the start, one every [`EVERY`], at most [`MOST_FRAMES`], the last a little before the end.
 pub fn times(length: f64) -> Vec<f64> {
     let count = ((length / EVERY).floor() as usize + 1).clamp(1, MOST_FRAMES);
-    let step = if count > 1 { ((length - 0.3).max(0.0) / (count - 1) as f64).min(EVERY * 1.6) } else { 0.0 };
+    // (Spread over the whole clip, up to the longest a clip may be: 15 frames of a minute are 4.3 s apart.)
+    let step = if count > 1 { ((length - 0.3).max(0.0) / (count - 1) as f64).min(EVERY * 2.2) } else { 0.0 };
     (0..count).map(|i| (i as f64 * step).min((length - 0.3).max(0.0))).collect()
 }
 
@@ -231,8 +232,11 @@ mod tests {
         assert!(at.len() <= MOST_FRAMES && at.len() >= 12, "{at:?}");
         assert_eq!(at[0], 0.0);
         assert!(*at.last().unwrap() < 24.0);
-        assert!(at.windows(2).all(|pair| pair[1] - pair[0] <= EVERY * 1.6 + 1e-9));
+        assert!(at.windows(2).all(|pair| pair[1] - pair[0] <= EVERY + 1e-9));
         assert_eq!(times(1.0).len(), 1);
+        // A clip of a minute, the longest there is, is seen to its end.
+        let long = times(60.0);
+        assert!(long.len() == MOST_FRAMES && *long.last().unwrap() > 59.0, "{long:?}");
     }
 
     #[test]

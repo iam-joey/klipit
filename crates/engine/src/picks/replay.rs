@@ -7,6 +7,8 @@
 //! With `CLIPKIT_REPLAY_ENDINGS=1` the model is asked (one request, as a run does) whether each clip ends where its thought is finished, and
 //! a line (`"endings"`) says what became of each clip. This is the only part that is not free.
 //!
+//! For a gaming video whose signals are in the folder a line (`"shaped"`) says where the shaping puts the start and end of each clip.
+//!
 //! The video's chapters are read from its `video.json`. `CLIPKIT_REPLAY_INFO=<folder>` reads them from `<folder>/<video id>.json`
 //! (what `yt-dlp -J` printed) instead, for a video that was made from a file; `CLIPKIT_REPLAY_NO_CHAPTERS=1` reads none.
 
@@ -124,6 +126,17 @@ mod tests {
                 .map(|pick| json!({"first": pick.first, "last": pick.last, "kind": pick.length_kind, "seconds": pick.end - pick.start, "total": pick.total, "chapter": pick.chapter, "title": pick.title}))
                 .collect();
             writeln!(out, "{}", json!({"video": video, "best": best})).unwrap();
+            // A gaming video's clips as the shaping leaves them (its signals are read from the folder): where each starts and ends, and what the shaping said.
+            if let Some(signals) = crate::gaming::saved(&folder).filter(|_| settled.content_type == "gaming") {
+                let mut shaped = picks.clone();
+                crate::gaming::shape::apply(&mut shaped, &transcript, &signals, signals.seconds as f64);
+                let lines: Vec<Value> = picks
+                    .iter()
+                    .zip(&shaped)
+                    .map(|(before, after)| json!({"title": after.title, "picked": [before.start, before.end], "start": after.start, "end": after.end, "seconds": after.end - after.start, "note": after.adjustments.last().map(|said| said.reason.clone())}))
+                    .collect();
+                writeln!(out, "{}", json!({"video": video, "shaped": lines})).unwrap();
+            }
         }
     }
 

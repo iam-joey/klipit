@@ -1,29 +1,34 @@
-//! The shape of a gaming clip: 18 to 30 seconds, the payoff 9 to 14 seconds in, and the aftermath kept: the clip ends 4 to 8 seconds after
-//! the reaction peaks, while it is still entertaining.
+//! The shape of a gaming clip: the picker's own start and end, brought inside the limits, with the aftermath kept.
 //!
-//! The reels that did best in the study of 304 gaming reels were 24 s long against 30 for the rest, reached the payoff at about 12 s
-//! (18 s for the rest) and kept about 7 s after it (the laugh, the "bro what", the chat answering). Round two cut the tail to 2 s and the
-//! founder found the clips ended before they had landed, so the tail is the aftermath again. The model finds the moment and the sentences
-//! around it and names the joke; this finds the payoff (the end of the joke's line when the humour is in the words, else the loudest
-//! second of the reaction), ends the clip on the end of a word (never in the middle of one) once the reaction has died away, and gives the
-//! payoff the setup it needs when the lines before it belong to it.
+//! The picker reads the story and says where a stranger has to start, where the payoff lands and where the outcome is over. The shaping
+//! does not cut that: an earlier version moved every start to 14 s before the payoff and every end to a few seconds after it, and the
+//! clips opened after their setup and stopped before their outcome. It finds the payoff (the end of the joke's line when the humour is in
+//! the words, else the strongest second of the reaction near where the picker put it), gives a clip that stops before its reaction has
+//! peaked the aftermath (the laugh, the "bro what": 4 to 10 seconds after the peak, to the end of a finished line, never in the middle
+//! of a word), lets a clip whose reaction is still heard at its end run on until that has died away (and no further: the line after it
+//! is the next thing, and a clip that took it in looked cut off in the middle of that), gives a payoff with no setup at all the lines
+//! that run on into it, and brings the clip inside the limits (`limits.json`): not under the least length, unless it is one beat that
+//! ends on its punch, and never over the longest.
 
-use super::limits::{normal_longest, shortest};
+use super::limits::{longest, shortest};
 use super::windows::Signals;
 use crate::picks::{Adjustment, Pick};
 use crate::speech::{Sentence, Transcript, Word};
 
-/// The clip is at least this long and at most this (see `limits.json`, which holds the numbers; `LONGEST` is the same number for the
-/// picker's range, which is a constant, and a test holds the two together).
-pub const LONGEST: f64 = 30.0;
-/// The shortest a clip the model picks may be before it is shaped: the shaping adds the setup and the aftermath.
+/// The longest a clip the model picks may be (see `limits.json`, which holds the numbers; `LONGEST` is the same number as its `longest`
+/// for the picker's range, which is a constant, and a test holds the two together).
+pub const LONGEST: f64 = 60.0;
+/// The shortest a clip the model picks may be before it is shaped: the shaping adds the aftermath to one beat that was picked bare.
 pub const PICKED_SHORTEST: f64 = 10.0;
-/// The payoff comes this many seconds into the clip, or earlier; and when the moment has the lines for it, not much earlier than the
-/// least.
+/// A payoff that the picker's start leaves less than [`PAYOFF_AT_LEAST`] seconds of setup gets the lines before it that run on into it,
+/// to at most [`PAYOFF_BY`] seconds before it. A start the picker put earlier than that is never moved later.
 pub const PAYOFF_BY: f64 = 14.0;
 pub const PAYOFF_AT_LEAST: f64 = 9.0;
-/// Seconds kept after the reaction's peak: the clip ends this long after it, at least and at most (a word that is being said at the end
-/// is finished, up to [`FINISH_WORD`] more). The reaction's own end sets where in between.
+/// A clip ends on its punch when the joke's line, a marked punchline or the moment itself is within this many seconds of its end.
+pub const PUNCH_TAIL: f64 = 8.0;
+/// The aftermath window: a pick that stops before its payoff has been reacted to ends this long after the reaction's peak, at least and
+/// at most (a word that is being said at the end is finished, up to [`FINISH_WORD`] more). The reaction's own end sets where in between.
+/// A pick that already runs past its payoff keeps its own end, or runs on only until a reaction that is still heard has died away.
 pub const TAIL: (f64, f64) = (4.0, 10.0);
 /// The clip ends this long after the reaction has died away, when no finished line ends sooner.
 const AFTER_OVER: f64 = 0.8;
@@ -35,6 +40,9 @@ const SHORT_PAUSE: f64 = 0.2;
 const LENGTH_GIVE: f64 = 2.0;
 /// A line that ends this long after the window is still finished rather than cut.
 const LINE_GRACE: f64 = 1.0;
+/// A clip whose reaction has died away while a line is being said runs on to the end of that line: this many seconds at most, or to the
+/// end of the aftermath window ([`TAIL`]) when that is later.
+const RUN_ON: f64 = 4.0;
 /// A real pause is worth waiting this much longer for than the aftermath window.
 const EXTRA_FOR_A_PAUSE: f64 = 3.0;
 /// The breath kept after the last word of a clip: room for a held last frame or a fade (see `gaming::edit`'s finish) that does not run over the word.
@@ -118,7 +126,7 @@ pub fn reaction_end(live: &[f32], peak: usize) -> f64 {
 
 /// The sentence start nearest to `target` inside `[low, high]`, else the word start after a pause nearest to it, else any word start,
 /// else `target`.
-fn start_near(target: f64, low: f64, high: f64, sentences: &[Sentence], words: &[Word]) -> f64 {
+pub(super) fn start_near(target: f64, low: f64, high: f64, sentences: &[Sentence], words: &[Word]) -> f64 {
     let nearest = |times: Vec<f64>| {
         times
             .into_iter()
@@ -238,9 +246,35 @@ pub fn finished_end(words: &[Word], sentences: &[Sentence], at: f64, reaction: f
     None
 }
 
+/// The first place at or after `from`, and not after `until`, where a clip can end: the end of a word that closes a sentence or that
+/// nothing follows for [`PAUSE`], a breath after it and never into the next word; or `from` itself when nobody is talking then. Not
+/// where `dead` says the last two seconds were a pause screen, a menu or a map.
+pub(super) fn end_from(from: f64, until: f64, transcript: &Transcript, dead: &dyn Fn(f64) -> bool) -> Option<f64> {
+    let words = &transcript.words;
+    if from > until {
+        return None;
+    }
+    let talking = words.iter().any(|word| word.start < from + PAUSE && word.end > from - 0.02);
+    if !talking {
+        return Some(from);
+    }
+    let closes: std::collections::HashSet<usize> = transcript.sentences.iter().map(|s| (s.first_word + s.word_count).saturating_sub(1)).collect();
+    words.iter().enumerate().find_map(|(index, word)| {
+        if word.end < from - 0.02 || word.end > until {
+            return None;
+        }
+        let quiet = words.get(index + 1).map_or(9.0, |next| next.start - word.end);
+        if !(closes.contains(&index) || quiet >= PAUSE) {
+            return None;
+        }
+        let at = word.end + BREATH.min((quiet - 0.06).max(0.0));
+        (!(dead(at - 1.0) && dead(at - 2.0))).then_some(at)
+    })
+}
+
 /// How far the transcript goes without a hole after `from`: the end of the last word before the first gap of more than [`HOLE`] seconds between
 /// two words (or the last word). `from` itself when no word is near it.
-fn transcribed_until(words: &[Word], from: f64) -> f64 {
+pub(super) fn transcribed_until(words: &[Word], from: f64) -> f64 {
     let mut until = from;
     for pair in words.windows(2) {
         if pair[0].end < from - HOLE {
@@ -307,6 +341,46 @@ impl Anchor {
     }
 }
 
+/// What the picker said of a pick, as the shaping uses it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Told {
+    /// Where the joke's line is.
+    pub anchor: Option<Anchor>,
+    /// The first and last second of the sentence the picker put the payoff in.
+    pub payoff: Option<(f64, f64)>,
+    /// Where the joke's line and each marked punchline end.
+    pub punches: Vec<f64>,
+}
+
+impl Told {
+    pub fn of(pick: &Pick) -> Self {
+        Self {
+            anchor: pick.joke.as_ref().and_then(Anchor::of),
+            payoff: pick.story.as_ref().filter(|story| story.payoff_to > story.payoff_from).map(|story| (story.payoff_from, story.payoff_to)),
+            punches: punches(pick),
+        }
+    }
+}
+
+/// Where the joke's line and each marked punchline of `pick` end, in seconds of the stream.
+fn punches(pick: &Pick) -> Vec<f64> {
+    let joke = pick.joke.as_ref().filter(|joke| joke.end > joke.start).map(|joke| joke.end);
+    joke.into_iter().chain(pick.punchlines.iter().map(|punch| punch.end)).collect()
+}
+
+/// Whether a clip of `start` to `end` ends on one of `punches`: it is said inside the clip, within [`PUNCH_TAIL`] of its end.
+fn on_a_punch(punches: &[f64], start: f64, end: f64) -> bool {
+    punches.iter().any(|punch| *punch > start && *punch <= end + 0.3 && end - *punch <= PUNCH_TAIL)
+}
+
+/// Whether `pick`, cut as `start` to `end` with its moment at `moment`, is one beat that ends on its punch: the joke's line, a marked
+/// punchline or the moment itself lands in its last [`PUNCH_TAIL`] seconds. Only such a clip may be shorter than the least length.
+pub fn ends_on_its_punch(pick: &Pick, start: f64, end: f64, moment: Option<f64>) -> bool {
+    let mut all = punches(pick);
+    all.extend(moment);
+    on_a_punch(&all, start, end)
+}
+
 /// The new start and end of a clip that was picked as `start` to `end`, and where its payoff (the reaction's peak) is, when the signals
 /// show one.
 pub fn shaped(
@@ -317,11 +391,13 @@ pub fn shaped(
     end: f64,
     duration: f64,
 ) -> (f64, f64, Option<f64>) {
-    shaped_with(strengths, live, transcript, start, end, duration, None)
+    shaped_with(strengths, live, transcript, start, end, duration, &Told::default())
 }
 
-/// [`shaped`] for a clip whose joke is known: a joke that is in the words has its payoff at the end of its line, the reaction's peak
-/// is looked for after it, and the clip keeps the whole line.
+/// [`shaped`] for a clip the picker said more of (see [`Told`]): a joke that is in the words has its payoff at the end of its line, a
+/// payoff the picker placed is looked for in the signals near that sentence (and is that sentence when they show nothing there), and
+/// the clip keeps the joke's whole line. The picker's start is never moved later and its end never earlier, unless the clip is longer
+/// than the longest a clip may be.
 pub fn shaped_with(
     strengths: &[f32],
     live: &[f32],
@@ -329,50 +405,67 @@ pub fn shaped_with(
     start: f64,
     end: f64,
     duration: f64,
-    anchor: Option<Anchor>,
+    told: &Told,
 ) -> (f64, f64, Option<f64>) {
     let sentences = &transcript.sentences;
     let words = &transcript.words;
+    let anchor = told.anchor;
     let verbal = anchor.filter(|anchor| anchor.verbal && anchor.end > start && anchor.end < end + 3.0);
-    let first = match (verbal, payoff(strengths, start, end)) {
+    // Where the picker put the payoff, when that is inside the pick: the signals' strongest second near it, or the sentence itself.
+    let placed = told.payoff.filter(|(from, to)| *to > start && *from < end).map(|(from, to)| {
+        payoff(strengths, (from - 3.5).max(start - 1.5), to + 3.5).map_or(to.min(from + 6.0), |(at, _)| at)
+    });
+    let first = match (verbal, placed) {
         (Some(anchor), _) => anchor.end,
-        (None, Some((first, _))) => first,
-        (None, None) => {
-            // No payoff that the signals can show: keep the length in bounds and leave the rest.
-            return (
-                bounded_start(start, end, sentences, words),
-                end.min(start + normal_longest()),
-                None,
-            );
-        }
+        (None, Some(at)) => at,
+        (None, None) => match payoff(strengths, start, end) {
+            Some((at, _)) => at,
+            None => {
+                // No payoff that the picker or the signals can show: the clip is only brought inside the longest, from its start, and
+                // keeps its end.
+                let new_start = bounded_start(start, end, sentences, words);
+                return (new_start, end.min(new_start + longest()), None);
+            }
+        },
     };
     let top = if live.len() == strengths.len() && (first as usize) < live.len() { peak(live, first) } else { first as usize };
     let at = top as f64;
-    let reaction = if live.len() == strengths.len() && top < live.len() && live[top] >= LEAST {
-        reaction_end(live, top)
-    } else {
-        at + TAIL.0 - 1.0
-    };
+    // Whether a reaction is heard or seen at the peak, and where it is over.
+    let heard = live.len() == strengths.len() && top < live.len() && live[top] >= LEAST;
+    let reaction = if heard { reaction_end(live, top) } else { at + TAIL.0 - 1.0 };
     // The payoff the setup is built for: the end of the joke's line, or the reaction's first strong second.
     let pay = if verbal.is_some() { first.min(at) } else { at };
     // Only as far as the stream was written down: a hole in the transcript (the speech service was asked for the windows round the best
     // moments, not the whole stream) is not aftermath, it is not known, so the clip does not run into it.
     let known_until = transcribed_until(words, first);
     let reaction = reaction.min(known_until);
-    // The clip ends on a finished beat after the aftermath (see `finished_end`), or where the reaction does when there is none.
+    let cap = (known_until + 0.5).max(at + 2.0);
+    // The aftermath: a finished beat after the reaction (see `finished_end`), or where the reaction ends when there is none.
     let target = (reaction + AFTER_OVER).clamp(at + TAIL.0, at + TAIL.1);
-    let new_end = finished_end(words, sentences, at, reaction, duration)
+    let aftermath = finished_end(words, sentences, at, reaction, duration)
         .unwrap_or_else(|| end_at(target, at + TAIL.0 - 0.3, words))
         .min(duration)
-        .min((known_until + 0.5).max(at + 2.0));
-    // The setup: kept to what the payoff needs. A start that is more than PAYOFF_BY before it moves forward to the nearest sentence; one
-    // that is less than PAYOFF_AT_LEAST gets the lines before it, when they belong to it.
-    let mut new_start = start;
-    if pay - new_start > PAYOFF_BY {
-        new_start = start_near(pay - PAYOFF_BY + 2.0, pay - PAYOFF_BY - 0.5, pay - 3.0, sentences, words).max(start);
+        .min(cap);
+    // The end is the picker's (the last sentence of the outcome): nothing it kept is cut. A pick whose reaction is still heard at its end
+    // runs on until that has died away: to there when nobody is talking then, else to the end of the line being said, and it takes in
+    // no line after that. A pick that stops before a payoff nobody is heard reacting to gets the aftermath.
+    let picked = end.min(duration);
+    let over = reaction + AFTER_OVER;
+    let mut new_end = if heard && picked < over {
+        end_from(over, (over + RUN_ON).max(at + TAIL.1).min(cap), transcript, &|_| false)
+            .or_else(|| finished_end(words, sentences, at, reaction, duration))
+            .unwrap_or_else(|| end_at(over, picked, words))
+            .min(duration)
+            .min(cap)
+            .max(picked)
+    } else if picked < first + 0.3 {
+        aftermath.max(picked)
     } else {
-        new_start = setup_start(pay, start, sentences);
-    }
+        picked
+    };
+    // The start is the picker's (the first sentence a stranger needs). Only a payoff it left almost no setup gets the lines before it,
+    // when they belong to it.
+    let mut new_start = setup_start(pay, start, sentences);
     // The clip keeps the joke's whole line, and a beat of setup before it.
     if let Some(anchor) = anchor {
         if anchor.start - new_start < 0.8 {
@@ -380,44 +473,40 @@ pub fn shaped_with(
             new_start = earlier.min(new_start);
         }
     }
-    // Long enough to be a clip: the aftermath is let run on first (up to TAIL.1 after the peak, to a finished line or the end of a word),
-    // then more setup is taken, from the sentence starts before it.
-    let mut new_end = new_end;
-    let cap = (known_until + 0.5).max(at + 2.0);
-    if new_end - new_start < shortest() && new_end < at + TAIL.1 && new_end < cap {
-        let wanted = (new_start + shortest()).min(at + TAIL.1).min(cap);
-        // A finished end up to LENGTH_GIVE short of the shortest beats a cut in the middle of a line that makes it long enough.
+    // Long enough to be a clip (one beat that ends on its punch may be shorter, down to the least a clip is kept at): the aftermath is
+    // let run on first (up to TAIL.1 after the peak, to a finished line or the end of a word), then more setup is taken, from the
+    // sentence starts before it.
+    let least = if on_a_punch(&told.punches, new_start, new_end) { shortest_kept() } else { shortest() };
+    if new_end - new_start < least && new_end < at + TAIL.1 && new_end < cap {
+        let wanted = (new_start + least).min(at + TAIL.1).min(cap);
+        // A finished end up to LENGTH_GIVE short of the least beats a cut in the middle of a line that makes it long enough.
         let later = finished_end(words, sentences, at, wanted - 0.3 - LENGTH_GIVE, duration).filter(|end| *end >= wanted - LENGTH_GIVE && *end <= at + TAIL.1 + FINISH_WORD);
         new_end = later.unwrap_or_else(|| end_at(wanted, wanted - 0.3, words)).min(duration).min(cap).max(new_end);
     }
-    if new_end - new_start < shortest() {
-        let want = new_end - shortest();
+    if new_end - new_start < least {
+        let want = new_end - least;
         let earlier = start_near(want, want - 5.0, want.min(new_start - 0.5), sentences, words);
         new_start = if earlier < new_start { earlier } else { want.min(new_start) };
     }
-    // And not longer than the normal longest: the setup gives way first, but not the joke's line; when the line would still not fit, the aftermath does.
-    if new_end - new_start > normal_longest() {
-        let latest = anchor.map_or(f64::MAX, |anchor| anchor.start - 0.5);
-        new_start = start_near(new_end - normal_longest(), new_end - normal_longest(), new_end - normal_longest() + 5.0, sentences, words)
-            .max(new_end - normal_longest())
-            .min(latest);
+    // And never longer than the longest: the setup gives way first, to the start of a sentence, but not the joke's line nor the last
+    // seconds before the payoff; when the clip would still not fit, the outcome does.
+    if new_end - new_start > longest() {
+        let latest = anchor.map_or(f64::MAX, |anchor| anchor.start - 0.5).min(pay - 3.0);
+        new_start = start_near(new_end - longest(), new_end - longest(), new_end - longest() + 5.0, sentences, words)
+            .max(new_end - longest())
+            .min(latest)
+            .max(new_start);
     }
-    if new_end - new_start > normal_longest() {
-        new_end = end_at(new_start + normal_longest(), new_start + normal_longest() - 1.0, words).min(new_start + normal_longest());
+    if new_end - new_start > longest() {
+        new_end = end_at(new_start + longest(), new_start + longest() - 1.0, words).min(new_start + longest());
     }
     (new_start.max(0.0), new_end, Some(pay))
 }
 
+/// The start of a clip with no payoff to build on: its own, or, when it is longer than the longest, the sentence start that brings it inside.
 fn bounded_start(start: f64, end: f64, sentences: &[Sentence], words: &[Word]) -> f64 {
-    if end - start > normal_longest() {
-        start_near(
-            end - normal_longest(),
-            end - normal_longest(),
-            end - normal_longest() + 5.0,
-            sentences,
-            words,
-        )
-        .max(end - normal_longest())
+    if end - start > longest() {
+        start_near(end - longest(), end - longest(), end - longest() + 5.0, sentences, words).max(end - longest())
     } else {
         start
     }
@@ -464,7 +553,7 @@ pub fn trim_kept(cleaned: &mut crate::clips::cleanup::Cleaned, from: f64, to: f6
 /// A shaped clip shorter than this (a joke at the very start of the video, or one with a hole in the transcript after it, so that the
 /// aftermath could not be kept) is dropped: it is not a clip (see `limits.json`).
 pub fn shortest_kept() -> f64 {
-    super::limits::Limits::built_in().shortest_kept
+    super::limits::shortest_kept()
 }
 
 /// Drops the picks that the shaping left shorter than [`shortest_kept`]. Returns how many.
@@ -480,7 +569,7 @@ const DEAD_TAIL: usize = 2;
 /// Cuts the dead-screen tail (see [`DEAD_TAIL`]) off every pick that ends on one: the clip then ends at the end of the last word before it
 /// (a word that is finished), when that leaves the payoff 3 seconds of aftermath and the clip is not under 15 seconds. Returns how many were cut.
 pub fn without_dead_tails(picks: &mut [Pick], transcript: &Transcript, track: &super::visual::Track) -> usize {
-    let (sentences, words) = (&transcript.sentences, &transcript.words);
+    let words = &transcript.words;
     let mut cut = 0;
     for pick in picks {
         let Some(dead) = super::gate::dead_tail(track, pick.start.floor() as usize, pick.end.ceil() as usize, DEAD_TAIL) else {
@@ -488,15 +577,11 @@ pub fn without_dead_tails(picks: &mut [Pick], transcript: &Transcript, track: &s
         };
         let at = pick.peak_at.map_or((pick.start + pick.end) / 2.0, |peak| pick.start + f64::from(peak) * (pick.end - pick.start));
         let end = end_at(dead as f64 - 0.3, at + 3.0, words).min(dead as f64 - 0.05);
-        if end < at + 3.0 || end - pick.start < SHORTEST_AFTER_TRIM {
+        if end < at + 3.0 || end - pick.start < shortest_kept() {
             continue;
         }
         let was = pick.end;
-        pick.end = end;
-        if let Some(last) = sentences.iter().rposition(|s| s.start < end - 0.05) {
-            pick.last = (last + 1).max(pick.first);
-        }
-        pick.peak_at = Some((((at - pick.start) / (end - pick.start)).clamp(0.0, 1.0)) as f32);
+        retarget(pick, transcript, pick.start, end, at);
         pick.adjustments.push(Adjustment {
             points: 0.0,
             reason: format!("the clip ended on a pause screen, menu or map from {dead} s: cut to end {was:.0} -> {end:.1} s"),
@@ -506,24 +591,31 @@ pub fn without_dead_tails(picks: &mut [Pick], transcript: &Transcript, track: &s
     cut
 }
 
-/// The shortest a clip is left after a dead tail is cut off it.
-const SHORTEST_AFTER_TRIM: f64 = 15.0;
+/// Moves `pick` to `start`..`end` with its moment at `at`: the sentence numbers follow, and where the moment is in the clip.
+pub fn retarget(pick: &mut Pick, transcript: &Transcript, start: f64, end: f64, at: f64) {
+    let sentences = &transcript.sentences;
+    pick.start = start;
+    pick.end = end;
+    if let Some(first) = sentences.iter().position(|s| s.end > start + 0.05) {
+        pick.first = first + 1;
+    }
+    if let Some(last) = sentences.iter().rposition(|s| s.start < end - 0.05) {
+        pick.last = (last + 1).max(pick.first);
+    }
+    pick.peak_at = Some((((at - start) / (end - start)).clamp(0.0, 1.0)) as f32);
+}
 
 /// Two picks whose spans come this close (or overlap at all) are the same bit.
 const NEAR_REPEAT: f64 = 3.0;
 
-/// Takes out of `picks` any that overlap an earlier (better) one by more than a third of the shorter, since the same reaction picked
-/// twice is one clip.
+/// Takes out of `picks` any that overlap an earlier (better) one or come within [`NEAR_REPEAT`] seconds of it, since the same reaction
+/// picked twice is one clip.
 pub fn without_repeats(picks: &mut Vec<Pick>) {
     let mut kept: Vec<(f64, f64)> = Vec::new();
     picks.retain(|pick| {
-        let length = pick.end - pick.start;
-        let repeat = kept.iter().any(|(start, end)| {
-            let overlap = (pick.end.min(*end) - pick.start.max(*start)).max(0.0);
-            // Two clips that touch or are a few seconds apart are one bit told twice (a dense, edited upload has a bit every few seconds, so
-            // anything nearer than this is the same scene's aftermath).
-            overlap > 1.0 && overlap > length.min(end - start) / 3.0 || pick.start < *end + NEAR_REPEAT && *start < pick.end + NEAR_REPEAT
-        });
+        // Two clips that touch or are a few seconds apart are one bit told twice (a dense, edited upload has a bit every few seconds, so
+        // anything nearer than this is the same scene's aftermath).
+        let repeat = kept.iter().any(|(start, end)| pick.start < *end + NEAR_REPEAT && *start < pick.end + NEAR_REPEAT);
         if !repeat {
             kept.push((pick.start, pick.end));
         }
@@ -531,37 +623,29 @@ pub fn without_repeats(picks: &mut Vec<Pick>) {
     });
 }
 
-/// Shapes every pick of a gaming video by the signals: the clip's payoff, the tail after it and the length. `Pick::first` and `last` are
-/// moved to the sentences the new times start and end in, and the change is told in the pick's adjustments, with no points.
+/// Shapes every pick of a gaming video: the picker's start and end, the aftermath the signals show and the limits (see [`shaped_with`]).
+/// `Pick::first` and `last` are moved to the sentences the new times start and end in, and the change is told in the pick's adjustments,
+/// with no points.
 pub fn apply(picks: &mut [Pick], transcript: &Transcript, signals: &Signals, duration: f64) {
     let strengths = signals.strengths();
     let live = signals.live();
     for pick in picks {
         let (start, end) = (pick.start, pick.end);
-        let anchor = pick.joke.as_ref().and_then(Anchor::of);
-        let (new_start, new_end, at) = shaped_with(&strengths, &live, transcript, start, end, duration, anchor);
+        let (new_start, new_end, at) = shaped_with(&strengths, &live, transcript, start, end, duration, &Told::of(pick));
         if (new_start - start).abs() < 0.05 && (new_end - end).abs() < 0.05 && at.is_none() {
             continue;
         }
-        pick.start = new_start;
-        pick.end = new_end;
-        let sentences = &transcript.sentences;
-        if let Some(first) = sentences.iter().position(|s| s.end > new_start + 0.05) {
-            pick.first = first + 1;
+        retarget(pick, transcript, new_start, new_end, at.unwrap_or(new_start));
+        if at.is_none() {
+            pick.peak_at = None;
         }
-        if let Some(last) = sentences.iter().rposition(|s| s.start < new_end - 0.05) {
-            pick.last = (last + 1).max(pick.first);
-        }
-        pick.peak_at =
-            at.map(|at| (((at - new_start) / (new_end - new_start)).clamp(0.0, 1.0)) as f32);
         let note = match at {
             Some(at) => format!(
-                "gaming shape: the reaction peaks at {:.0} s of {:.0}; the clip ends {:.1} s after the peak (it was {:.0} s), the clip {:.0} s long (it was {:.0})",
+                "gaming shape: the payoff is {:.0} s into a clip of {:.0} s; the start moved {:+.1} s and the end {:+.1} s (the picked clip was {:.0} s long)",
                 at - new_start,
                 new_end - new_start,
-                new_end - at,
-                end - at,
-                new_end - new_start,
+                new_start - start,
+                new_end - end,
                 end - start
             ),
             None => format!("gaming shape: no payoff in the signals; kept to {:.0} s (it was {:.0})", new_end - new_start, end - start),
@@ -641,6 +725,7 @@ pub(crate) mod tests {
             peak_at: None,
             punchlines: Vec::new(),
             joke: None,
+            story: None,
             keywords: Vec::new(),
             risky: false,
             chapter: None,
@@ -688,49 +773,99 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_long_clip_is_cut_after_the_payoff_and_starts_a_few_sentences_before_it() {
-        // A 56 s pick with the payoff at 40 s: the tail is cut to the aftermath (4 to 9 s after the peak), the setup to about 14 s.
+    fn the_setup_and_the_outcome_the_picker_chose_are_kept() {
+        // A 48 s pick with the payoff at 40 s, 32 s after its start: the old shaping moved the start to 14 s before the payoff and the end
+        // to a few seconds after it. Nothing of the pick is cut now.
         let transcript = talk(100);
         let s = strengths(100, &[(40, 1.0), (41, 0.9), (42, 0.5)]);
-        let (start, end, at) = shaped(&s, &s, &transcript, 8.0, 64.0, 100.0);
-        assert_eq!(at, Some(40.0));
+        let (start, end, at) = shaped(&s, &s, &transcript, 8.0, 56.0, 100.0);
+        assert_eq!((start, end, at), (8.0, 56.0, Some(40.0)));
+        // A pick that stops as the payoff comes gets the reaction: it runs on until that has died away and the line being said is finished.
+        let (start, end, _) = shaped(&s, &s, &transcript, 8.0, 40.5, 100.0);
+        assert_eq!(start, 8.0);
         assert!(end >= 40.0 + TAIL.0 - 0.01 && end <= 40.0 + TAIL.1 + FINISH_WORD + 0.3, "{end}");
-        assert!(
-            40.0 - start <= PAYOFF_BY + 0.01 && 40.0 - start >= 5.0,
-            "{start}"
-        );
-        assert!(end - start >= shortest() && end - start <= normal_longest());
-        // The start is a sentence start, or at least the start of a word (never in the middle of one).
-        assert!(transcript.words.iter().any(|w| (w.start - start).abs() < 1e-9), "{start}");
+        assert!(!transcript.words.iter().any(|w| w.start + 0.01 < end && w.end - 0.01 > end), "{end} is inside a word");
+    }
+
+    #[test]
+    fn a_clip_whose_reaction_is_still_heard_at_its_end_runs_on_until_it_has_died_away_and_takes_in_no_new_line() {
+        // The punch line ends at 41.5 s and the picker ends the clip there; the laugh that began at 40 s is heard until 43 s. Nothing is said
+        // until a new line at 46 s (the streamer moves on): the clip ends when the laugh is over, not after the new line.
+        let mut transcript = talk(100);
+        transcript.words.retain(|w| w.end <= 41.5 || w.start >= 46.0);
+        let s = strengths(100, &[(40, 1.0), (41, 0.9), (42, 0.5)]);
+        let (start, end, at) = shaped(&s, &s, &transcript, 20.0, 41.5, 100.0);
+        assert_eq!((start, at), (20.0, Some(40.0)));
+        assert!(end > 43.0 && end < 44.5, "{end}");
+        // A reaction that is over when the clip ends moves nothing.
+        assert_eq!(shaped(&s, &s, &transcript, 20.0, 44.5, 100.0).1, 44.5);
+    }
+
+    #[test]
+    fn a_pick_longer_than_the_longest_gives_up_setup_first_and_starts_on_a_sentence() {
+        // 4 to 80 s with the payoff at 70 s: 76 s. The start gives way, to a sentence start that leaves 60 s; the end stays.
+        let transcript = talk(100);
+        let s = strengths(100, &[(70, 1.0), (71, 0.9)]);
+        let (start, end, at) = shaped(&s, &s, &transcript, 4.0, 80.0, 100.0);
+        assert_eq!((end, at), (80.0, Some(70.0)));
+        assert!(end - start <= longest() + 1e-6 && end - start >= 50.0, "{start}");
+        assert!(transcript.sentences.iter().any(|sentence| (sentence.start - start).abs() < 1e-9), "{start}");
+    }
+
+    #[test]
+    fn the_payoff_is_where_the_picker_put_it_when_the_signals_are_louder_in_the_setup() {
+        // A shout at 12 s, in the setup; the picker put the payoff in the sentence of 40 to 47.8 s, where the signals show a weaker laugh at 44.
+        let transcript = talk(100);
+        let s = strengths(100, &[(12, 1.0), (44, 0.5)]);
+        let told = Told { payoff: Some((40.0, 47.8)), ..Told::default() };
+        let (start, end, at) = shaped_with(&s, &s, &transcript, 8.0, 56.0, 100.0, &told);
+        assert_eq!((start, end, at), (8.0, 56.0, Some(44.0)));
+        // Without the picker's word the loudest second is taken for it.
+        assert_eq!(shaped(&s, &s, &transcript, 8.0, 56.0, 100.0).2, Some(12.0));
+        // Where the signals show nothing at all, the picker's sentence is the payoff.
+        let (_, _, at) = shaped_with(&vec![0.0; 100], &vec![0.0; 100], &transcript, 8.0, 56.0, 100.0, &told);
+        assert_eq!(at, Some(46.0));
     }
 
     #[test]
     fn a_clip_with_the_payoff_early_keeps_its_start_and_is_made_long_enough() {
         let transcript = talk(100);
         let s = strengths(100, &[(23, 1.0)]);
-        let (start, end, _) = shaped(&s, &s, &transcript, 16.0, 40.0, 100.0);
-        assert!(
-            start <= 16.0,
-            "the start is not moved later when the clip is short"
-        );
-        assert!(
-            end <= 23.0 + TAIL.1 + 0.7 && end - start >= shortest() - 0.01,
-            "{start} {end}"
-        );
+        let (start, end, _) = shaped(&s, &s, &transcript, 16.0, 30.0, 100.0);
+        assert!(start <= 16.0, "the start is not moved later when the clip is short");
+        assert!(end <= 23.0 + TAIL.1 + 0.7 && end - start >= shortest() - 0.01, "{start} {end}");
         // A payoff in the first seconds of a pick still gets a clip of the least length, with the setup taken from before the pick.
         let one = strengths(100, &[(52, 1.0)]);
-        let (start, end, _) = shaped(
-            &one,
-            &one,
-            &transcript,
-            50.0,
-            60.0,
-            100.0,
-        );
-        assert!(
-            end - start >= shortest() - 0.01 && start < 50.0,
-            "{start} {end}"
-        );
+        let (start, end, _) = shaped(&one, &one, &transcript, 50.0, 60.0, 100.0);
+        assert!(end - start >= shortest() - 0.01 && start < 50.0, "{start} {end}");
+    }
+
+    #[test]
+    fn one_beat_that_ends_on_its_punch_may_be_shorter_than_the_least_length_and_is_not_padded() {
+        let transcript = talk(100);
+        // The joke's line is said at 44 to 48 s (the humour is in what happens, not in the words) and the reaction is at 49 s: the clip
+        // of 40 to 50 s gets its aftermath and nothing more, since it ends on its punch.
+        let s = strengths(100, &[(49, 1.0)]);
+        let told = Told { anchor: Some(Anchor { start: 44.0, end: 48.0, verbal: false }), payoff: None, punches: vec![48.0] };
+        let (start, end, _) = shaped_with(&s, &s, &transcript, 40.0, 50.0, 100.0, &told);
+        assert!(end - start >= shortest_kept() && end - start < shortest() && start >= 38.0, "{start} {end}");
+        // The same clip with no punch named is not one beat on its punch: it is made the least length.
+        let (start, end, _) = shaped(&s, &s, &transcript, 40.0, 50.0, 100.0);
+        assert!(end - start >= shortest() - 0.01, "{start} {end}");
+    }
+
+    #[test]
+    fn a_clip_ends_on_its_punch_when_the_line_or_the_moment_is_in_its_last_seconds() {
+        let mut pick = a_pick(100.0, 118.0, 1, 2);
+        // Nothing is known of the punch: it does not.
+        assert!(!ends_on_its_punch(&pick, 100.0, 118.0, None));
+        // The moment 5 s before the end: it does; 12 s before: it does not.
+        assert!(ends_on_its_punch(&pick, 100.0, 118.0, Some(113.0)));
+        assert!(!ends_on_its_punch(&pick, 100.0, 118.0, Some(106.0)));
+        // The joke's line ends 3 s before the end: it does, and not when the cut stops before the line.
+        pick.joke = Some(crate::picks::Joke { kind: crate::picks::JokeKind::Joke, line: "x".into(), why: "it is funny".into(), laugh: 7, pop: String::new(), on_screen: String::new(), start: 112.0, end: 115.0 });
+        assert!(ends_on_its_punch(&pick, 100.0, 118.0, None));
+        assert!(!ends_on_its_punch(&pick, 100.0, 110.0, None));
     }
 
     #[test]
@@ -738,7 +873,7 @@ pub(crate) mod tests {
         let transcript = talk(100);
         // A scream that peaks at 40 and dies away over four seconds.
         let s = strengths(100, &[(40, 1.0), (41, 0.9), (42, 0.8), (43, 0.7), (44, 0.2)]);
-        let (_, end, at) = shaped(&s, &s, &transcript, 28.0, 52.0, 100.0);
+        let (_, end, at) = shaped(&s, &s, &transcript, 28.0, 40.5, 100.0);
         assert_eq!(at, Some(40.0));
         assert!(end - 40.0 >= TAIL.0 && end - 40.0 <= TAIL.1 + FINISH_WORD + 0.2, "{end}");
         assert!(
@@ -751,7 +886,7 @@ pub(crate) mod tests {
             word.start += 0.5;
             word.end += 0.5;
         }
-        let (_, end, _) = shaped(&s, &s, &late, 28.0, 52.0, 100.0);
+        let (_, end, _) = shaped(&s, &s, &late, 28.0, 40.5, 100.0);
         assert!(
             !late.words.iter().any(|w| w.start + 0.01 < end && w.end - 0.01 > end),
             "{end} is inside a word"
@@ -833,9 +968,12 @@ pub(crate) mod tests {
             sentence.first_word += 120;
         }
         let s = strengths(300, &[(104, 1.0), (105, 0.8)]);
-        let anchor = Anchor { start: 99.0, end: 105.0, verbal: true };
-        let (start, end, _) = shaped_with(&s, &s, &transcript, 96.0, 118.0, 300.0, Some(anchor));
-        assert!(end - start <= normal_longest() + 1e-6 && end > 105.0 && start <= 98.5, "{start} {end}");
+        let told = Told { anchor: Some(Anchor { start: 99.0, end: 105.0, verbal: true }), ..Told::default() };
+        let (start, end, _) = shaped_with(&s, &s, &transcript, 96.0, 118.0, 300.0, &told);
+        assert!(end - start <= longest() + 1e-6 && end > 105.0 && start <= 98.5, "{start} {end}");
+        // A pick of 90 s round the same joke comes inside the longest, and keeps the joke's line.
+        let (start, end, _) = shaped_with(&s, &s, &transcript, 40.0, 130.0, 300.0, &told);
+        assert!(end - start <= longest() + 1e-6 && start <= 98.5 && end > 105.0, "{start} {end}");
     }
 
     #[test]
@@ -844,8 +982,9 @@ pub(crate) mod tests {
         let mut transcript = talk(111);
         transcript.words.extend((400..420).map(|i| word("w", f64::from(i), f64::from(i) + 0.8)));
         let s = strengths(420, &[(105, 1.0), (106, 0.9)]);
-        let (_, end, _) = shaped(&s, &s, &transcript, 96.0, 118.0, 420.0);
-        assert!(end <= 111.5 + 0.01, "{end}");
+        // (The pick ends on the payoff's own sentence; the aftermath is what would run into the hole.)
+        let (_, end, _) = shaped(&s, &s, &transcript, 96.0, 105.6, 420.0);
+        assert!(end <= 111.5 + 0.01 && end > 106.0, "{end}");
         assert_eq!(transcribed_until(&transcript.words, 105.0), 110.8);
         assert_eq!(transcribed_until(&transcript.words[..50], 5.0), 49.8);
     }
@@ -857,8 +996,8 @@ pub(crate) mod tests {
         let s = strengths(100, &[(40, 1.0), (41, 0.9)]);
         let (start, end, at) = shaped(&s, &s, &transcript, 38.0, 48.0, 100.0);
         assert_eq!(at, Some(40.0));
-        assert!(start <= 32.0 && 40.0 - start >= PAYOFF_AT_LEAST - 1.0, "{start}");
-        assert!(end - start <= normal_longest());
+        assert!(start <= 32.0 && 40.0 - start >= PAYOFF_AT_LEAST - 1.0 && 40.0 - start <= PAYOFF_BY + 2.0, "{start}");
+        assert!(end - start <= longest());
         // Lines that are far before it (a gap of seconds) are another moment: not added, and only the clip's least length is made up.
         let gappy = Transcript {
             language: "en".into(),
@@ -909,24 +1048,20 @@ pub(crate) mod tests {
             visual: None,
             lag: None,
         };
-        let mut picks = vec![a_pick(8.0, 64.0, 2, 8)];
+        // The pick stops on the payoff: it is given its aftermath, and keeps its start.
+        let mut picks = vec![a_pick(8.0, 40.5, 2, 6)];
         apply(&mut picks, &transcript, &signals, 100.0);
         let pick = &picks[0];
-        assert!(
-            pick.end - pick.start <= normal_longest() && pick.end < 40.0 + TAIL.1 + 1.0,
-            "{} {}",
-            pick.start,
-            pick.end
-        );
+        assert!(pick.start == 8.0 && pick.end >= 44.0 && pick.end < 40.0 + TAIL.1 + 1.0, "{} {}", pick.start, pick.end);
         assert!(pick.peak_at.unwrap() > 0.4 && pick.peak_at.unwrap() < 0.9);
         assert_eq!(pick.adjustments.last().unwrap().points, 0.0);
-        assert!(pick
-            .adjustments
-            .last()
-            .unwrap()
-            .reason
-            .contains("peaks at"));
-        assert!(pick.first >= 2 && pick.last >= pick.first);
+        assert!(pick.adjustments.last().unwrap().reason.contains("the payoff is 32 s into a clip of"), "{}", pick.adjustments.last().unwrap().reason);
+        assert!(pick.first == 2 && pick.last >= 6);
+        // A pick that holds its setup and its outcome is left as the picker cut it; only where its payoff is, is told.
+        let mut whole = vec![a_pick(8.0, 56.0, 2, 7)];
+        apply(&mut whole, &transcript, &signals, 100.0);
+        assert_eq!((whole[0].start, whole[0].end, whole[0].first, whole[0].last), (8.0, 56.0, 2, 7));
+        assert!((f64::from(whole[0].peak_at.unwrap()) - 32.0 / 48.0).abs() < 1e-6);
     }
 
     #[test]
@@ -961,6 +1096,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_stub_of_a_clip_is_dropped() {
+        assert_eq!(shortest_kept(), 15.0);
         let mut picks = vec![a_pick(0.0, 14.1, 1, 2), a_pick(100.0, 118.0, 3, 4), a_pick(200.0, 215.0, 5, 6)];
         assert_eq!(without_stubs(&mut picks), 1);
         assert_eq!(picks.iter().map(|p| p.start as u32).collect::<Vec<_>>(), [100, 200]);
@@ -1083,10 +1219,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_pick_with_no_signal_is_only_kept_inside_the_longest() {
+    fn a_pick_with_no_signal_is_only_kept_inside_the_longest_and_keeps_its_end() {
         let transcript = talk(100);
-        let (start, end, at) = shaped(&vec![0.0; 100], &vec![0.0; 100], &transcript, 0.0, 50.0, 100.0);
-        assert_eq!(at, None);
-        assert!(end - start <= normal_longest() + 0.01);
+        // Inside the longest: untouched.
+        assert_eq!(shaped(&vec![0.0; 100], &vec![0.0; 100], &transcript, 0.0, 50.0, 100.0), (0.0, 50.0, None));
+        // 90 s long: it starts on the sentence that leaves it 60 s or a little less, and ends where it did (it once lost both ends, and
+        // a 50 s pick came out 6 s long).
+        let (start, end, at) = shaped(&vec![0.0; 100], &vec![0.0; 100], &transcript, 0.0, 90.0, 100.0);
+        assert_eq!((end, at), (90.0, None));
+        assert!(end - start <= longest() + 0.01 && end - start >= longest() - 5.0, "{start}");
+        assert!(transcript.sentences.iter().any(|sentence| (sentence.start - start).abs() < 1e-9), "{start}");
     }
 }

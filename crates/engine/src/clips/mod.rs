@@ -895,6 +895,7 @@ pub(crate) mod tests {
                 end: 12.5,
             }],
             joke: None,
+            story: None,
             keywords: vec!["wild".into()],
             risky: true,
             chapter: None,

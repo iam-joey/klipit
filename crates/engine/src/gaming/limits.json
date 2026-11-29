@@ -1,11 +1,13 @@
 {
-  "shortest": 18.0,
-  "normal_longest": 30.0,
-  "longest": 45.0,
+  "shortest": 20.0,
+  "normal_longest": 45.0,
+  "longest": 60.0,
   "shortest_kept": 15.0,
-  "context": 30.0,
-  "menu_starts": 18,
-  "menu_ends": 14,
+  "short_needs_punch": 22.0,
+  "context": 45.0,
+  "menu_starts": 26,
+  "menu_ends": 20,
+  "pictures_per_clip": 46,
   "clips_per_request": 2,
   "most_clips": 18
 }

@@ -2067,6 +2067,7 @@ fn apply_style(input: &str, clip: &str, lazy_captions: bool, action: StyleAction
                     .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone())),
                 title: title.clone(),
                 emoji: emoji.clone(),
+                untitled: false,
                 watermark: None,
                 mark_text: None,
             };

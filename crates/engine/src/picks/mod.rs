@@ -41,7 +41,7 @@ pub use curve::{label as score_label, look as score_look};
 pub use settings::{lead_in, lead_in_to_cut, skip_lead_in};
 use chapters::Chapters;
 use settings::{Lean, Opening, Weights};
-pub use tags::{norm, Joke, JokeKind, LineKeywords, Punchline, Tag, TagKind};
+pub use tags::{norm, Joke, JokeKind, LineKeywords, Punchline, Story, Tag, TagKind};
 
 pub const PICKS_FILE: &str = "picks.json";
 const KIND_FILE: &str = "pick-type.json";
@@ -52,8 +52,8 @@ const KEYWORDS_FROM: u32 = 4;
 /// The first method that looks for short and long clips as separate finds. Picks made by an earlier one have one length for all.
 const LENGTHS_FROM: u32 = 6;
 
-/// A clip that is not looking for short or long (a gaming video, or a range the person gave) is 20 to 60 seconds long; a gaming clip
-/// is 10 to 30, the lengths the winning reels have (see `gaming::shape`).
+/// A clip that is not looking for short or long (a range the person gave) is 20 to 60 seconds long. A gaming clip is as long as its
+/// moment needs, up to 60 seconds; the model may pick one beat as short as 10, which the shaping gives its aftermath (see `gaming::shape`).
 const DEFAULT_LENGTH: (f64, f64) = (20.0, 60.0);
 const GAMING_LENGTH: (f64, f64) = (crate::gaming::shape::PICKED_SHORTEST, crate::gaming::shape::LONGEST);
 /// About one clip for every five minutes of video, and never fewer than five.
@@ -288,6 +288,9 @@ pub struct Candidate {
     /// Why the clip is funny: the line that carries it and the reason. Only asked of a gaming video.
     #[serde(default)]
     pub joke: Option<Joke>,
+    /// The moment as a small story: its setup, where the payoff lands, its outcome. Only asked of a gaming video.
+    #[serde(default)]
+    pub story: Option<Story>,
     /// The words it would highlight in each sentence's captions.
     #[serde(default)]
     pub keywords: Vec<LineKeywords>,
@@ -347,6 +350,9 @@ pub struct Pick {
     /// Why a gaming clip is funny (its line, with the time it is said, and the reason). `None` for a podcast clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joke: Option<Joke>,
+    /// A gaming clip as the small story the picker told (its setup, its payoff, its outcome, with their times). `None` for a podcast clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story: Option<Story>,
     /// The words to highlight in the captions, from the sentences of the clip.
     #[serde(default)]
     pub keywords: Vec<String>,
@@ -411,6 +417,13 @@ impl Settled {
             Some(kind) => kind.allowed(),
             None => (self.shortest, self.longest),
         }
+    }
+
+    /// The range for a gaming video whose signals were not made (its sound could not be measured): nothing then gives a bare beat its
+    /// aftermath or drops a stub, so the model is not asked for a clip under the least length a gaming clip has.
+    fn unshaped(mut self) -> Self {
+        self.shortest = self.shortest.max(crate::gaming::limits::shortest());
+        self
     }
 
     /// How many clips of `kind` are the best: when both kinds are looked for the count is split between them, and leans to the long
@@ -749,6 +762,7 @@ fn pick_with(
         None => kind_of_video(folder, info, transcript, provider, meter)?,
     };
     let settled = options.settle(info.duration, content_type)?;
+    let settled = if content_type == "gaming" && options.length.is_none() && crate::gaming::saved(folder).is_none() { settled.unshaped() } else { settled };
     let (_, found) = moments::find(folder, transcript, Some(content_type))?;
     let chapters = Chapters::new(&info.chapters);
     let job = run::Job {
@@ -924,7 +938,7 @@ mod tests {
                 let clip = json!({
                     "first": first + 1, "last": first + 8, "category": "funny",
                     "scores": {"hook": 5 + first / 120 % 5, "moment": 7, "stands_alone": 7, "energy": 7, "share": 7},
-                    "title": format!("Clip after {first}"), "short_title": "Clip after", "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "mood": "funny", "punchlines": [{"kind": "punchline", "words": "thing"}], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
+                    "title": format!("Clip after {first}"), "short_title": "Clip after", "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "mood": "funny", "punchlines": [{"kind": "punchline", "words": "thing"}], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "story": {"setup": "What he is trying to do.", "payoff": first + 1, "outcome": "How it ends."}, "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
                 });
                 let mut clip = clip;
                 if prompt.contains("\"on_topic\"") {
@@ -981,7 +995,7 @@ mod tests {
     }
 
     /// The tests' stand-in video is told as gaming and has clips of 40 seconds: its range is the general one (20 to 60 seconds), not the
-    /// 10 to 30 a gaming video has by default.
+    /// 10 to 60 a gaming video has by default.
     fn old_range(options: &Options) -> Options {
         Options { length: options.length.or(Some(DEFAULT_LENGTH)), ..options.clone() }
     }
@@ -1331,7 +1345,7 @@ mod tests {
     fn the_options_are_filled_in_and_checked() {
         let settled = Options::default().settle(7545.0, "gaming").unwrap();
         // One clip for every five minutes would be 26: a gaming find gives 18 at most (each is looked at with its pictures and cut again), from
-        // 10 to 30 seconds (a gaming reel's length), over the whole video.
+        // 10 to 60 seconds (one beat that the shaping gives its aftermath, to a moment that needs a minute), over the whole video.
         assert_eq!(
             (
                 settled.count,
@@ -1340,8 +1354,11 @@ mod tests {
                 settled.from,
                 settled.to
             ),
-            (18, 10.0, 30.0, 0.0, 7545.0)
+            (18, 10.0, 60.0, 0.0, 7545.0)
         );
+        // A gaming video that could not be measured is not shaped, so no clip under the least length is asked for.
+        assert_eq!(settled.clone().unshaped().shortest, crate::gaming::limits::shortest());
+        assert_eq!(settled.clone().unshaped().longest, 60.0);
         // A six-hour stream, and all of its clips asked for, give no more; a number under it is the number; a podcast is not held to it.
         assert_eq!(Options::default().settle(21_600.0, "gaming").unwrap().count, 18);
         assert_eq!(Options { all: true, ..Options::default() }.settle(21_600.0, "gaming").unwrap().count, 18);
@@ -1572,7 +1589,7 @@ mod tests {
         let game = Options::default().settle(3600.0, "gaming").unwrap();
         assert_eq!(
             (game.lengths.is_empty(), game.shortest, game.longest),
-            (true, 10.0, 30.0)
+            (true, 10.0, 60.0)
         );
         assert_eq!(LengthKind::parse("Short").unwrap(), LengthKind::Short);
         assert_eq!(

@@ -178,7 +178,7 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         checks::rank(drafts, sentences, &basis.weights),
         &job.settled,
     );
-    // A gaming clip's payoff, tail and length are set from the signals once it is picked.
+    // A gaming clip keeps the start and end the picker gave its story; the signals find its payoff, give it its aftermath and bound its length.
     if let Some((signals, _)) = job.gaming() {
         job.cancel.check()?;
         // The picks are ordered by how funny they are: the model's score for the joke, the chat's laughs at the stream's delay, the streamer's laugh.
@@ -230,8 +230,8 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         } else {
             false
         };
-        // Each chosen clip is re-cut so that it stands alone: the model sees it and 30 s round it, and a blind viewer drops one with no
-        // clear moment and rewrites a title the clip does not deliver (see `gaming::standalone`).
+        // Each chosen clip is re-cut so that it stands alone: the model sees it and the stretch round it, and a blind viewer drops one with
+        // no clear moment and rewrites a title the clip does not deliver (see `gaming::standalone`).
         if job.provider.sees_pictures() {
             job.cancel.check()?;
             // (The pass never fails: once the job is stopped none of its requests is made, and the stop is told below.)
@@ -240,6 +240,10 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
             };
             let stand = crate::gaming::standalone::Job::for_video(job.folder, job.home, job.info, job.transcript, signals, &ask, job.cancel.flag());
             crate::gaming::standalone::pass(&stand, &mut picks, job.settled.count, &mut |note| on_progress(Progress::Step(note)));
+        } else {
+            // With a model that is shown no pictures the pass is not run; what a program can check of a cut still is (the pass does it itself).
+            let (moved, dropped) = crate::gaming::checks::apply(&mut picks, job.transcript, Some(signals), job.info.duration);
+            tracing::info!(moved, dropped, "gaming: the cuts checked in code");
         }
         job.cancel.check()?;
         chosen = job.settled.count.min(picks.len());

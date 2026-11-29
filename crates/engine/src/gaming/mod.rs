@@ -17,11 +17,12 @@
 //! * [`title`]: the title as the winning reels write it, and its emoji.
 //! * [`limits`]: the bounds on a clip's length, as data.
 //! * [`blind`]: a viewer who has only the clip says whether it opens clearly, has a moment, ends naturally and delivers its title.
-//! * [`standalone`]: the picked clips re-cut so that each makes sense on its own, by a model that sees the clip and 30 s round it.
+//! * [`standalone`]: the picked clips re-cut so that each makes sense on its own, by a model that sees the clip and the stretch round it.
 
 pub mod audio;
 pub mod blind;
 pub mod camera;
+pub mod checks;
 pub mod chat;
 pub mod cli;
 pub mod cover;
@@ -300,16 +301,7 @@ pub fn see(home: &Path, folder: &Path, spans: &[(f64, f64)], cancel: &AtomicBool
     if missing.is_empty() {
         return Ok(Some(signals));
     }
-    // A window whose look reaches over the whole span: its peak near the end.
-    let windows: Vec<Window> = missing
-        .iter()
-        .map(|(from, to)| {
-            let mut window = signals.window_at((*to as usize).saturating_sub(5), 0.0);
-            window.start = *from;
-            window.end = *to;
-            window
-        })
-        .collect();
+    let windows: Vec<Window> = missing.iter().flat_map(|(from, to)| look_peaks(*from, *to)).map(|peak| signals.window_at(peak, 0.0)).collect();
     let settings = Settings::load(home)?;
     let duration = signals.seconds as f64;
     let ranges = windows::merged(&windows, LOOK_BEFORE - windows::SETUP, LOOK_AFTER - windows::AFTER, duration);
@@ -318,6 +310,23 @@ pub fn see(home: &Path, folder: &Path, spans: &[(f64, f64)], cancel: &AtomicBool
     let camera = camera::saved(folder).filter(|found| !found.none).map(|found| found.camera);
     read_windows(folder, &manifest, &mut signals, &windows, camera, &settings, cancel, &mut |_| {})?;
     Ok(saved(folder))
+}
+
+/// The peaks of the windows whose looks (each from [`LOOK_BEFORE`] before its peak to [`LOOK_AFTER`] after) together cover `from` to
+/// `to`: one for a clip, several for a longer stretch (a pick with the seconds round it that the stand-alone pass reads).
+fn look_peaks(from: f64, to: f64) -> Vec<usize> {
+    let mut peaks = Vec::new();
+    let mut covered = from;
+    while covered < to {
+        // The last look ends where the stretch does, so that nothing is read past it.
+        let peak = (covered + LOOK_BEFORE).min((to - LOOK_AFTER).max(from));
+        peaks.push(peak.round() as usize);
+        if peak + LOOK_AFTER <= covered {
+            break;
+        }
+        covered = peak + LOOK_AFTER;
+    }
+    peaks
 }
 
 /// Reads the streamer's face on the camera and the writing on the game panel in the part of the stream from `from` to `to`, which `part`
@@ -388,9 +397,11 @@ pub fn regions_for(signals: &Signals, count: usize, budget: f64) -> (Vec<Window>
     (kept, regions)
 }
 
-/// What is heard before a window (so that the setup and the line that starts the story are written down) and after it.
-pub const REGION_BEFORE: f64 = 22.0;
-pub const REGION_AFTER: f64 = 12.0;
+/// What is heard before a window (so that the setup and the line that starts the story are written down) and after it (the outcome).
+/// A window starts 14 s before its peak and ends 5 s after it, so this is a minute before the peak and half a minute after: a clip's
+/// setup can be 45 to 60 s before its payoff, and its outcome 25 to 30 s after.
+pub const REGION_BEFORE: f64 = 46.0;
+pub const REGION_AFTER: f64 = 25.0;
 
 /// A line for a person: the window as a time, its score and why.
 pub fn describe(window: &Window) -> String {
@@ -489,4 +500,34 @@ pub fn context(folder: &Path, content_type: &str) -> Option<(Signals, Vec<Window
     let signals = saved(folder)?;
     let windows = signals.balanced(signals.seconds / 30 + 10, 0.0, signals.seconds as f64);
     Some((signals, windows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_looks_at_a_stretch_cover_all_of_it_and_a_clip_needs_one() {
+        let covers = |from: f64, to: f64| {
+            let peaks = look_peaks(from, to);
+            let mut reached = from;
+            for peak in &peaks {
+                assert!(*peak as f64 - LOOK_BEFORE <= reached + 0.5, "a gap before the look at {peak}");
+                reached = reached.max(*peak as f64 + LOOK_AFTER);
+            }
+            assert!(reached >= to - 0.5, "{from} to {to} is read only to {reached}");
+            peaks
+        };
+        // A clip of 20 s is one look, which ends where the clip does.
+        assert_eq!(covers(100.0, 120.0), [108]);
+        // A pick of 40 s with 45 s each side, as the stand-alone pass reads it: the seconds before the pick are read too.
+        assert_eq!(covers(100.0, 230.0), [130, 172, 214, 218]);
+        // A stretch at the very start of the stream.
+        assert_eq!(covers(0.0, 30.0), [18]);
+    }
+
+    #[test]
+    fn the_words_round_a_window_reach_a_setup_a_minute_before_the_peak_and_an_outcome_half_a_minute_after() {
+        assert!(windows::SETUP + REGION_BEFORE >= 60.0 && windows::AFTER + REGION_AFTER >= 30.0);
+    }
 }

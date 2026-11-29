@@ -305,6 +305,7 @@ pub(super) mod tests {
             mood: None,
             punchlines: Vec::new(),
             joke: None,
+            story: None,
             keywords: Vec::new(),
             risky: false,
             chapter: None,
