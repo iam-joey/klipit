@@ -144,7 +144,8 @@ fn tidy_gaming(post: &str, info: &VideoInfo) -> String {
             lines.push(line.to_string());
         }
     }
-    let mut text = lines.join("\n");
+    // (A hashtag line that held only podcast tags is gone: the blank line before it goes too.)
+    let mut text = lines.join("\n").trim_end().to_string();
     let has = |text: &str, tag: &str| text.split_whitespace().any(|word| word.eq_ignore_ascii_case(tag));
     let mut extra: Vec<String> = Vec::new();
     if !has(&text, "#gaming") {
@@ -473,6 +474,8 @@ mod tests {
         assert_eq!(tidy_gaming(full, &info), full);
         let none = tidy_gaming("Speed screams 😭", &info);
         assert!(none.ends_with("#gaming #ishowspeed"), "{none}");
+        // A hashtag line of podcast tags only goes, and leaves no second blank line before the tags that are added.
+        assert_eq!(tidy_gaming("Hook 😱\n\n#podcastclips", &info), "Hook 😱\n\n#gaming #ishowspeed");
         assert_eq!(streamer_tag(&info).as_deref(), Some("ishowspeed"));
         assert_eq!(streamer_tag(&VideoInfo { channel: None, ..info }), None);
     }

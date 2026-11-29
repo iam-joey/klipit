@@ -24,6 +24,11 @@ pub struct Signals {
     /// How late the chat answers this stream and how far its sound is trusted (measured from the two tracks; see [`lag`]).
     #[serde(default)]
     pub lag: Option<lag::Lag>,
+    /// What the picture said when the look at the stream's best windows was finished (see `gaming::look`), as one number: it stands for
+    /// the picture in the fingerprint the picks are made from. The picture read later, for the clips that were picked (`gaming::see`),
+    /// does not change it, so that picking a video does not make its own picks stale. `None` until the picture was looked at.
+    #[serde(default)]
+    pub looked: Option<u64>,
 }
 
 /// Why a window is a candidate: the signals that fired and how strongly (0 to 1).
@@ -101,6 +106,17 @@ impl Signals {
                 sound.max(0.8 * face)
             })
             .collect()
+    }
+
+    /// The picture as it is now, as one number (see `looked`): how much of it was read, what the gate makes of it and what the face shows.
+    pub fn picture_stamp(&self) -> Option<u64> {
+        use sha2::{Digest, Sha256};
+        let visual = self.visual.as_ref()?;
+        let mut hash = Sha256::new();
+        hash.update(visual.covered.iter().filter(|c| **c).count().to_le_bytes());
+        hash.update(self.factors().iter().sum::<f32>().to_le_bytes());
+        hash.update(visual.expr.iter().sum::<f32>().to_le_bytes());
+        Some(hash.finalize().iter().take(8).fold(0u64, |acc, byte| acc << 8 | u64::from(*byte)))
     }
 
     /// What the picture showed round each second (the stretch from [`SETUP`] before it to [`AFTER`] after): a second whose stretch is
@@ -366,6 +382,7 @@ mod tests {
             chat: None,
             visual: None,
             lag: None,
+            looked: None,
         }
     }
 

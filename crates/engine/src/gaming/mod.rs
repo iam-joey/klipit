@@ -173,6 +173,7 @@ pub fn analyse(folder: &Path, duration: f64, chat_file: Option<&Path>) -> Result
         chat,
         visual: None,
         lag: None,
+        looked: None,
     }
     .measured();
     save(folder, &signals)?;
@@ -236,7 +237,10 @@ pub fn look(
         "gaming: the camera"
     );
     let camera = (!stream_camera.none).then_some(stream_camera.camera);
-    read_windows(folder, &manifest, signals, windows, camera, settings, cancel, on_step)
+    read_windows(folder, &manifest, signals, windows, camera, settings, cancel, on_step)?;
+    // The picture as the picking will find it: the picks are made from this, whatever is read of the picture later (see `Signals::looked`).
+    signals.looked = signals.picture_stamp();
+    save(folder, signals)
 }
 
 /// Reads the picture of `windows` (whose parts are downloaded) into the signals and saves them.

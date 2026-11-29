@@ -938,7 +938,7 @@ mod tests {
                 let clip = json!({
                     "first": first + 1, "last": first + 8, "category": "funny",
                     "scores": {"hook": 5 + first / 120 % 5, "moment": 7, "stands_alone": 7, "energy": 7, "share": 7},
-                    "title": format!("Clip after {first}"), "short_title": "Clip after", "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "mood": "funny", "punchlines": [{"kind": "punchline", "words": "thing"}], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "story": {"setup": "What he is trying to do.", "payoff": first + 1, "outcome": "How it ends."}, "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
+                    "title": format!("Clip after {first}"), "short_title": "Clip after", "reason": "It is funny.", "hook_type": "question", "share_reason": "For a friend who laughs.", "mood": "funny", "punchlines": [{"kind": "punchline", "words": "thing"}], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6}, "story": {"setup": "What he is trying to do.", "payoff": first + 1, "outcome": "How it ends."}, "keywords": [{"sentence": first + 2, "words": ["thing"]}], "sponsor_or_intro": false, "risky": false
                 });
                 let mut clip = clip;
                 if prompt.contains("\"on_topic\"") {
@@ -1076,7 +1076,7 @@ mod tests {
             laugh: vec![0.0; seconds],
             burst: vec![0.0; seconds],
         };
-        crate::gaming::save(&folder, &crate::gaming::Signals { version: 1, seconds, audio: quiet, chat: None, visual: None, lag: None }).unwrap();
+        crate::gaming::save(&folder, &crate::gaming::Signals { version: 1, seconds, audio: quiet, chat: None, visual: None, lag: None, looked: None }).unwrap();
         /// The fake model, which answers only what it knows (the reading and the ranking): the check of the titles is refused.
         struct Reader(Fake);
         impl ModelProvider for Reader {
@@ -1117,12 +1117,21 @@ mod tests {
                     steps.push(step.to_string());
                 }
             })
-            .map(|_| ())
+            .map(|_| model.0.calls.load(Ordering::SeqCst))
         };
         // The signals are there: the steps after the reading are said in words (the model here sees no pictures, so its titles are checked instead).
         let mut steps = Vec::new();
-        run(&Cancel::default(), &mut steps).unwrap();
+        assert!(run(&Cancel::default(), &mut steps).unwrap() > 0);
         assert_eq!(steps, ["Looking at the picture of the moments that were picked", "Checking each title against its clip"]);
+        // The picking reads the picture of the clips it chose and saves it in the signals (`gaming::see`). A second find of the same video
+        // still finds the picks it made: the model is asked nothing.
+        let mut signals = crate::gaming::saved(&folder).unwrap();
+        let mut track = crate::gaming::visual::Track::new(seconds);
+        track.covered[100..400].fill(true);
+        track.expr[200] = 0.8;
+        signals.visual = Some(track);
+        crate::gaming::save(&folder, &signals).unwrap();
+        assert_eq!(run(&Cancel::default(), &mut Vec::new()).unwrap(), 0, "a second find of the same gaming video asked the model again");
         // Stopped: the windows that were read are kept, and the find ends as stopped before any of those steps.
         let _ = std::fs::remove_file(folder.join(PICKS_FILE));
         let stop = Cancel::default();
@@ -1139,7 +1148,7 @@ mod tests {
         // No picks, no gaming clip: a podcast, also when the video was once measured as a stream (a wrong guess that was run and put right).
         let seconds = 360;
         let quiet = crate::gaming::audio::Track { level: vec![-30.0; seconds], jump: vec![0.0; seconds], loud: vec![0.0; seconds], scream: vec![0.0; seconds], laugh: vec![0.0; seconds], burst: vec![0.0; seconds] };
-        let signals = crate::gaming::Signals { version: 1, seconds, audio: quiet, chat: None, visual: None, lag: None };
+        let signals = crate::gaming::Signals { version: 1, seconds, audio: quiet, chat: None, visual: None, lag: None, looked: None };
         crate::gaming::save(&folder, &signals).unwrap();
         assert_eq!(saved_kind(&folder), None);
         assert!(!crate::post::for_gaming(&folder, &no_clips));

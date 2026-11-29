@@ -247,14 +247,21 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         }
         job.cancel.check()?;
         chosen = job.settled.count.min(picks.len());
-        // Each chosen clip's title is checked against what is said and shown in the clip itself (what was looked at has its title already).
-        if !looked {
-            on_progress(Progress::Step("Checking each title against its clip"));
-            match recheck_titles(job, &mut picks[..chosen], signals) {
+        // Each chosen clip's title is checked against what is said and shown in the clip itself. What was looked at has a title that was
+        // checked against its pictures already: of those, only a title that is longer than a title may be is asked for again, once.
+        let unchecked: Vec<usize> = (0..chosen).filter(|index| !looked || !crate::gaming::title::fits(&picks[*index].title)).collect();
+        if !unchecked.is_empty() {
+            on_progress(Progress::Step(if looked { "Shortening the titles that are too long" } else { "Checking each title against its clip" }));
+            match recheck_titles(job, &mut picks[..chosen], &unchecked, signals) {
                 Err(error) if Problem::is_cancelled(&error) => return Err(error),
                 Err(error) => tracing::warn!("the titles were not checked against the clips: {error:#}"),
                 Ok(()) => {}
             }
+        }
+        // A title that is still too long is refused: the clip takes its short title, which the picker wrote for the same clip.
+        let refused = crate::gaming::title::without_long_titles(&mut picks[..chosen]);
+        if refused > 0 {
+            tracing::info!(refused, "gaming: titles that stayed too long");
         }
         // The picture fetched to find and look at the moments is given back, but for that of the clips chosen.
         let kept: Vec<(f64, f64)> = picks[..chosen].iter().map(|pick| (pick.start, pick.end)).collect();
@@ -282,10 +289,8 @@ fn look_at_picks(job: &Job, picks: &mut Vec<super::Pick>, count: usize, signals:
     let ranges: Vec<(f64, f64)> = picks[..count].iter().map(|pick| ((pick.start - 1.0).max(0.0), (pick.end + 1.0).min(job.info.duration))).collect();
     let manifest = crate::intake::fetch_sections(job.folder, &ranges, crate::gaming::LOOK_WIDTH, job.cancel.flag(), &mut |_| {})?;
     let frames_dir = job.folder.join(crate::gaming::FRAMES_FOLDER);
-    let sentences = &job.transcript.sentences;
-    let name = picks.iter().find_map(|pick| pick.title.split_whitespace().next().map(str::to_string));
-    let hinglish = job.transcript.language == crate::speech::hindi::HINDI;
-    let hint = format!(" \"{}\" on channel \"{}\"", job.info.title, job.info.channel.clone().unwrap_or_default());
+    let name = crate::gaming::title::streamer_name(picks.iter().map(|pick| pick.title.as_str()));
+    let (hint, hinglish) = stream_hint(job);
     let mut verdicts: Vec<(usize, vision::Seen)> = Vec::new();
     // A few clips at a time, a request each: the pictures of a clip are about fifteen frames.
     for (batch_number, batch) in (0..count).collect::<Vec<usize>>().chunks(3).enumerate() {
@@ -303,12 +308,7 @@ fn look_at_picks(job: &Job, picks: &mut Vec<super::Pick>, count: usize, signals:
             if found.is_empty() {
                 continue;
             }
-            let lines = sentences
-                .iter()
-                .filter(|s| s.end > pick.start && s.start < pick.end)
-                .map(|s| ((s.start - pick.start).max(0.0), s.text.clone()))
-                .collect();
-            let (_, seen) = signals.reasons(pick.start as usize, pick.end as usize + 1);
+            let (lines, seen) = said_and_seen(job, pick, signals);
             subjects.push(vision::Subject {
                 id: numbered.len() + 1,
                 title: &pick.title,
@@ -347,9 +347,23 @@ fn look_at_picks(job: &Job, picks: &mut Vec<super::Pick>, count: usize, signals:
     if verdicts.is_empty() {
         return Ok(false);
     }
+    let dropped = apply_looks(picks, count, &verdicts, name.as_deref());
+    tracing::info!(looked = verdicts.len(), dropped, "gaming: the model looked at the frames of the picked clips");
+    Ok(true)
+}
+
+/// Applies what the model saw (`verdicts`: the place of a pick among the first `count`, and what was said of it) to the picks: the title
+/// and the screen line of each, a drop for one with nothing funny or striking in it, and the first `count` that stay in order of their
+/// new totals. A pick is judged once: of two answers for the same pick (a reply can repeat an id) the first counts. Returns how many
+/// were dropped.
+fn apply_looks(picks: &mut Vec<super::Pick>, count: usize, verdicts: &[(usize, crate::gaming::vision::Seen)], name: Option<&str>) -> usize {
+    let mut judged = std::collections::BTreeSet::new();
     let mut dropped: Vec<usize> = Vec::new();
-    for (index, seen) in &verdicts {
-        if !vision::apply(&mut picks[*index], seen, name.as_deref()) {
+    for (index, seen) in verdicts {
+        if *index >= picks.len() || !judged.insert(*index) {
+            continue;
+        }
+        if !crate::gaming::vision::apply(&mut picks[*index], seen, name) {
             dropped.push(*index);
         }
     }
@@ -357,35 +371,47 @@ fn look_at_picks(job: &Job, picks: &mut Vec<super::Pick>, count: usize, signals:
     for index in dropped.iter().rev() {
         picks.remove(*index);
     }
-    let kept = count - dropped.len();
+    let kept = count.min(picks.len() + dropped.len()) - dropped.len();
     picks[..kept].sort_by(|a, b| b.total.total_cmp(&a.total).then(a.first.cmp(&b.first)));
-    tracing::info!(looked = verdicts.len(), dropped = dropped.len(), "gaming: the model looked at the frames of the picked clips");
-    Ok(true)
+    dropped.len()
 }
 
-/// Checks the titles of the gaming clips `picks` against what happens in each clip (its own lines and signals), in one request: a title
-/// the clip does not bear out is replaced by one made from the clip's own words.
-fn recheck_titles(job: &Job, picks: &mut [super::Pick], signals: &crate::gaming::Signals) -> Result<()> {
+/// The video as a request names it (its title and channel), and whether its streamer speaks Hindi or Hinglish.
+fn stream_hint(job: &Job) -> (String, bool) {
+    let hint = format!(" \"{}\" on channel \"{}\"", job.info.title, job.info.channel.clone().unwrap_or_default());
+    (hint, job.transcript.language == crate::speech::hindi::HINDI)
+}
+
+/// What a request is shown of `pick`: the lines said in it, each with the second of the clip it starts at, and what the signals found in it.
+fn said_and_seen(job: &Job, pick: &super::Pick, signals: &crate::gaming::Signals) -> (Vec<(f64, String)>, Vec<String>) {
+    let lines = job
+        .transcript
+        .sentences
+        .iter()
+        .filter(|s| s.end > pick.start && s.start < pick.end)
+        .map(|s| ((s.start - pick.start).max(0.0), s.text.clone()))
+        .collect();
+    let (_, seen) = signals.reasons(pick.start as usize, pick.end as usize + 1);
+    (lines, seen)
+}
+
+/// Checks the titles of the gaming clips `picks` that `which` names (their places in `picks`) against what happens in each clip (its own
+/// lines and signals) and against the length a title may have, in one request: a title the clip does not bear out, or one that is too
+/// long, is replaced by one made from the clip's own words, when that one may take its place (see `gaming::title::checked`).
+fn recheck_titles(job: &Job, picks: &mut [super::Pick], which: &[usize], signals: &crate::gaming::Signals) -> Result<()> {
     use crate::gaming::title;
-    if picks.is_empty() {
+    if which.is_empty() {
         return Ok(());
     }
-    let sentences = &job.transcript.sentences;
-    let name = picks
-        .iter()
-        .find_map(|pick| pick.title.split_whitespace().next().map(str::to_string));
-    let subjects: Vec<title::Subject> = picks
+    let name = title::streamer_name(picks.iter().map(|pick| pick.title.as_str()));
+    let subjects: Vec<title::Subject> = which
         .iter()
         .enumerate()
-        .map(|(index, pick)| {
-            let lines = sentences
-                .iter()
-                .filter(|s| s.end > pick.start && s.start < pick.end)
-                .map(|s| ((s.start - pick.start).max(0.0), s.text.clone()))
-                .collect();
-            let (_, seen) = signals.reasons(pick.start as usize, pick.end as usize + 1);
+        .map(|(number, index)| {
+            let pick = &picks[*index];
+            let (lines, seen) = said_and_seen(job, pick, signals);
             title::Subject {
-                id: index + 1,
+                id: number + 1,
                 title: &pick.title,
                 lines,
                 seen,
@@ -393,8 +419,7 @@ fn recheck_titles(job: &Job, picks: &mut [super::Pick], signals: &crate::gaming:
             }
         })
         .collect();
-    let hinglish = job.transcript.language == crate::speech::hindi::HINDI;
-    let hint = format!(" \"{}\" on channel \"{}\"", job.info.title, job.info.channel.clone().unwrap_or_default());
+    let (hint, hinglish) = stream_hint(job);
     let prompt = title::check_prompt(&hint, hinglish, &subjects);
     drop(subjects);
     #[derive(Deserialize)]
@@ -408,7 +433,7 @@ fn recheck_titles(job: &Job, picks: &mut [super::Pick], signals: &crate::gaming:
     let answers: Vec<Checked> = reply_clips(job.provider, &reply)?;
     let mut changed = 0;
     for answer in answers {
-        let Some(pick) = answer.id.checked_sub(1).and_then(|at| picks.get_mut(at)) else {
+        let Some(pick) = answer.id.checked_sub(1).and_then(|at| which.get(at)).and_then(|index| picks.get_mut(*index)) else {
             continue;
         };
         let new = title::checked(&pick.title, &answer.title, answer.supported, name.as_deref());
@@ -421,7 +446,7 @@ fn recheck_titles(job: &Job, picks: &mut [super::Pick], signals: &crate::gaming:
             changed += 1;
         }
     }
-    tracing::info!(changed, of = picks.len(), "gaming: titles checked against the clips");
+    tracing::info!(changed, of = which.len(), "gaming: titles checked against the clips");
     Ok(())
 }
 
@@ -697,6 +722,62 @@ fn ask_ranking(job: &Job, system: &str, drafts: &[Draft]) -> Result<Vec<Option<R
         }
     }
     Ok(scores)
+}
+
+#[cfg(test)]
+mod gaming_tests {
+    use super::*;
+    use crate::gaming::shape::tests::a_pick_scored;
+    use crate::gaming::vision::Seen;
+
+    fn seen(keep: bool, screen_funny: u8, title: &str) -> Seen {
+        Seen { id: 1, on_screen: "An NPC flips a car.".into(), screen_funny, keep, dead_screen: false, unrelated_cut: false, title: title.into() }
+    }
+
+    fn picks() -> Vec<super::super::Pick> {
+        (0..5)
+            .map(|i| {
+                let mut pick = a_pick_scored(i as f64 * 100.0, i as f64 * 100.0 + 30.0, 8.0 - i as f32);
+                pick.title = format!("Speed does the long thing number {i} 😂");
+                pick
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_the_model_saw_drops_a_clip_retitles_the_others_and_puts_the_looked_ones_in_order_of_their_new_totals() {
+        let mut picks = picks();
+        // Of the first four: the second has nothing in it, the third is the funniest on the screen, the first is dull on it.
+        let verdicts = vec![(0, seen(true, 0, "Speed stands still 😂")), (1, seen(false, 0, "x")), (2, seen(true, 10, "Speed flips a car 😂")), (3, seen(true, 5, "Speed waves 😂"))];
+        assert_eq!(apply_looks(&mut picks, 4, &verdicts, Some("Speed")), 1);
+        let starts: Vec<f64> = picks.iter().map(|pick| pick.start).collect();
+        // 8.0 - 0.6, 6.0 + 0.6 and 5.0 are the looked ones, best first; the one that was not looked at stays last.
+        assert_eq!(starts, [0.0, 200.0, 300.0, 400.0]);
+        assert_eq!(picks[1].title, "Speed flips a car 😂");
+        assert_eq!(picks[3].title, "Speed does the long thing number 4 😂");
+        // A dull screen can put a pick behind the next one.
+        let mut picks = self::picks();
+        apply_looks(&mut picks, 2, &[(0, seen(true, 0, "Speed stands still 😂")), (1, seen(true, 10, "Speed flips a car 😂"))], Some("Speed"));
+        assert_eq!(picks.iter().map(|pick| pick.start).collect::<Vec<_>>(), [100.0, 0.0, 200.0, 300.0, 400.0]);
+    }
+
+    #[test]
+    fn a_reply_that_names_the_same_clip_twice_judges_it_once_and_removes_no_other_clip() {
+        // The last of the looked picks is rejected twice: only it goes (a second removal took the next pick, or ran off the end).
+        let mut picks = picks();
+        let twice = vec![(4, seen(false, 0, "x")), (4, seen(false, 0, "x"))];
+        assert_eq!(apply_looks(&mut picks, 5, &twice, Some("Speed")), 1);
+        assert_eq!(picks.iter().map(|pick| pick.start).collect::<Vec<_>>(), [0.0, 100.0, 200.0, 300.0]);
+        let mut picks = self::picks();
+        assert_eq!(apply_looks(&mut picks, 3, &[(1, seen(false, 0, "x")), (1, seen(false, 0, "x"))], None), 1);
+        assert_eq!(picks.iter().map(|pick| pick.start).collect::<Vec<_>>(), [0.0, 200.0, 300.0, 400.0]);
+        // Kept twice: the screen's points are added once, and the first answer's title is the one taken.
+        let mut picks = self::picks();
+        apply_looks(&mut picks, 3, &[(0, seen(true, 10, "Speed flips a car 😂")), (0, seen(true, 10, "Speed waves 😂"))], Some("Speed"));
+        assert!((picks[0].total - 8.6).abs() < 1e-4 && picks[0].title == "Speed flips a car 😂", "{} {}", picks[0].total, picks[0].title);
+        // An answer for a clip that is not there is no answer.
+        assert_eq!(apply_looks(&mut picks, 3, &[(9, seen(false, 0, "x"))], None), 0);
+    }
 }
 
 #[cfg(test)]

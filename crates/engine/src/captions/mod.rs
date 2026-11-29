@@ -116,8 +116,8 @@ pub fn fps_of(info: &VideoInfo) -> u32 {
 
 /// The built-in caption styles whose look has changed since clips were first drawn in them, by each name a clip file may say, and how many times: the fingerprint
 /// holds a style's name and not what is in its file, so without this a clip already drawn would keep its old pictures. Raise the number (or add the style) when a
-/// built-in style file is changed. `bold`: its title went from 86 to 62.
-const STYLE_REVISIONS: [(&str, u32); 3] = [("bold", 1), ("bold_keyword", 1), ("gaming_bold", 1)];
+/// built-in style file is changed. `bold`: its title went from 86 to 62. `gaming`: its title box went from three lines to two.
+const STYLE_REVISIONS: [(&str, u32); 5] = [("bold", 1), ("bold_keyword", 1), ("gaming_bold", 1), ("gaming", 1), ("gaming_seam", 1)];
 
 fn style_revision(style: &str) -> Option<u32> {
     STYLE_REVISIONS.iter().find(|(name, _)| *name == style).map(|(_, revision)| *revision)

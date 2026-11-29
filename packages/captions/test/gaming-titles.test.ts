@@ -104,15 +104,16 @@ test('the row of emoji over a white box stays inside the frame when the title is
   assert.ok(reach >= zone.y - 1, `drawn from ${reach}, the room starts at ${zone.y}`);
 });
 
-test('the white title box of a gaming clip has three lines at most: a longer title is written smaller', () => {
-  const long = changed(fixture('gaming'), (copy) => {
+/** A gaming clip with the white title box on its seam and `text` in it. */
+const seam = (text: string): ClipFile =>
+  changed(fixture('gaming'), (copy) => {
     copy.captions.style = 'gaming';
-    copy.recipe = { name: 'gaming_seam', captions: { off: true }, title: { mode: 'bar', text: 'Speed loses his whole mind when the police car he just stole drives itself into the river and the mission fails for the ninth time tonight' } };
+    copy.recipe = { name: 'gaming_seam', captions: { off: true }, title: { mode: 'bar', text } };
   });
-  assert.equal(styles.get('gaming').title.lines, 3);
-  // Laid out on three lines it is as wide as its room and made smaller to fit it; on as many lines as the words take at their own size (seven) it would
-  // be made smaller to fit the room's height instead, a narrow box of tiny letters.
-  const scene = createScene(long, styles);
+
+/** How many rows of the frame's top the white box of a drawn title takes, and how wide its widest row is. */
+function boxOf(clip: ClipFile): { rows: number; widest: number; zone: { width: number; height: number } } {
+  const scene = createScene(clip, styles);
   const zone = scene.shown.find((one) => one.kind === 'title')!.zone;
   const { ctx } = canvas();
   scene.draw(ctx, 1);
@@ -122,6 +123,35 @@ test('the white title box of a gaming clip has three lines at most: a longer tit
     if (white > 300) rows++;
     widest = Math.max(widest, white);
   }
+  return { rows, widest, zone };
+}
+
+test('the white title box of a gaming clip has two lines at most: a longer title is written smaller, never cut', () => {
+  const long = seam('Speed loses his whole mind when the police car he just stole drives itself into the river and the mission fails for the ninth time tonight');
+  assert.equal(styles.get('gaming').title.lines, 2);
+  // Laid out on two lines it is as wide as its room and made smaller to fit it; on as many lines as the words take at their own size (seven) it would
+  // be made smaller to fit the room's height instead, a narrow box of tiny letters.
+  const { rows, widest, zone } = boxOf(long);
   assert.ok(widest > 0.85 * zone.width, `the box is ${widest} px wide in a room of ${zone.width}`);
-  assert.ok(rows > 60 && rows <= zone.height + 2, `${rows} rows of box`);
+  assert.ok(rows > 40 && rows <= zone.height + 2, `${rows} rows of box`);
+});
+
+test('a gaming title inside its length (eight words, 48 characters) is two lines at its full size, as tall as a short title of two lines', () => {
+  // Two lines at the style's own size: a title that had to be made smaller, or that went onto one line, has a lower box.
+  const two = boxOf(seam('Speed shocked after seeing the ending')).rows;
+  const one = boxOf(seam('Kai gets lost')).rows;
+  assert.ok(two > one * 1.5, `${two} rows for two lines, ${one} for one`);
+  for (const text of [
+    'Kai shocked after seeing Crying emotions in GTA',
+    'Speed shocked after seeing emotions in GTA six',
+    'Speed upset he got the bad GTA 6 ending',
+    'Kai apologizes before shooting up the airport',
+    'Mythpat ne galti se police ki gaadi uda di',
+    'Since when do you need a key to STEAL',
+  ]) {
+    assert.ok(text.length <= 48, text);
+    const { rows, widest, zone } = boxOf(seam(text));
+    assert.ok(Math.abs(rows - two) <= 2, `"${text}" is not two lines at full size: ${rows} rows, not ${two}`);
+    assert.ok(widest <= zone.width, text);
+  }
 });

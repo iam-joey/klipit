@@ -167,7 +167,7 @@ mod tests {
     }
 
     fn joke(start: f64, end: f64) -> Joke {
-        Joke { kind: JokeKind::Fail, line: "I didn't even click that".into(), why: "he fell out by accident".into(), laugh: 8, pop: String::new(), on_screen: String::new(), start, end }
+        Joke { kind: JokeKind::Fail, line: "I didn't even click that".into(), why: "he fell out by accident".into(), laugh: 8, on_screen: String::new(), start, end }
     }
 
     fn pick(start: f64, end: f64, line: (f64, f64)) -> Pick {
@@ -179,7 +179,7 @@ mod tests {
 
     fn quiet(seconds: usize) -> Signals {
         let audio = audio::Track { level: vec![-30.0; seconds], jump: vec![0.0; seconds], loud: vec![0.0; seconds], scream: vec![0.0; seconds], laugh: vec![0.0; seconds], burst: vec![0.0; seconds] };
-        Signals { version: 1, seconds, audio, chat: None, visual: None, lag: None }
+        Signals { version: 1, seconds, audio, chat: None, visual: None, lag: None, looked: None }
     }
 
     const LIVE: &dyn Fn(f64) -> bool = &|_| false;
