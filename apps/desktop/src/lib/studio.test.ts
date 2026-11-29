@@ -5,7 +5,7 @@ import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
 import * as studio from "./studio";
-import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, endingStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
+import { ART, backgroundOf, bigMoments, cutoutNotes, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, layoutOf, mappingOf, endingStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, withStarts, type Mapping, type Opening } from "./studio";
 import realClip from "./realClip.fixture.json";
 
 const catalog: StyleCatalog = studioCatalog();
@@ -604,5 +604,36 @@ describe("what the screen does not offer", () => {
     expect(studio.fromBeforeMarks({ ending: "logocard", cardIn: "glow" })).toEqual({ ending: "logocard", cardIn: "glow" });
     expect(studio.fromBeforeMarks({ ending: "handle", cardIn: "fade", markPos: "bl" })).toEqual({ ending: "handle", cardIn: "fade", markPos: "bl" });
     expect(studio.fromBeforeMarks({ ending: "logo", headline: "off" })).toEqual({ ending: "stop", watermark: "logo", markPos: "tr", headline: "off" });
+  });
+});
+
+describe("the looks that cut the speaker out", () => {
+  it("makes a clip whose words go behind the speaker, with a line round them, in the head window on the drawn head", () => {
+    const behind = previewClip(look, catalog, choiceWith({ frame: "close", capLook: "giantcaps", capPos: "behind", cutout: "outlinedim" }), openings).clip;
+    expect(behind.recipe?.captions?.place).toBe("behind");
+    expect(behind.recipe?.cutout).toEqual({ outline: "#ffffff", dim: 0.45 });
+    expect(previewClip(look, catalog, choiceWith({}), openings).clip.recipe?.cutout).toBeUndefined();
+    // The head window is its own plan, narrower than the frame; its background is a picture of the app's own, named until the screen has its file.
+    const head = choiceWith({ frame: "head", bg: "head", capLook: "tinyword", capPos: "below" });
+    const made = previewClip(look, catalog, head, openings);
+    expect(made.key).toBe("frame:head");
+    expect(made.clip.layout_settings.speaker_focus?.placement?.picture).toMatchObject({ x: 114, width: 852 });
+    expect(backgroundOf(catalog, head)).toEqual({ kind: "image", file: `${ART}head` });
+    // Picking either brings the other along, as the engine says.
+    expect(pickedWith(catalog.picks, "bg", "head")).toMatchObject({ frame: "head", size: "9:16" });
+    expect(pickedWith(catalog.picks, "frame", "head")).toMatchObject({ bg: "head" });
+  });
+
+  it("says in plain words what the moving preview cannot show, and when the speaker could not be cut out", () => {
+    expect(cutoutNotes(catalog, choiceWith({}), undefined)).toEqual([]);
+    const both = choiceWith({ capLook: "giantcaps", capPos: "behind", cutout: "outline" });
+    expect(cutoutNotes(catalog, both, undefined).map((entry) => entry.group)).toEqual(["capPos", "cutout"]);
+    expect(cutoutNotes(catalog, both, 0.1)[0]!.note).toContain("moving preview");
+    expect(cutoutNotes(catalog, both, 0.8).map((entry) => entry.note)).toEqual([
+      "In most of this clip nobody could be cut out cleanly, so there the words sit clear of the face instead of behind the speaker.",
+      "In most of this clip nobody could be cut out cleanly, so there the picture stays as filmed.",
+    ]);
+    // With the captions off there are no words to put behind anyone.
+    expect(cutoutNotes(catalog, choiceWith({ capLook: "none", capPos: "behind" }), undefined)).toEqual([]);
   });
 });

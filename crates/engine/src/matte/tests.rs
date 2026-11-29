@@ -74,3 +74,18 @@ fn vision_cuts_nobody_out_of_an_empty_picture() {
     segmenter.matte(&vec![90u8; 320 * 180 * 4], &mut out).unwrap();
     assert!(judge(&out).0 < NOBODY);
 }
+
+#[test]
+fn the_matte_of_a_still_is_kept_beside_it_under_the_same_name() {
+    assert_eq!(still_file(Path::new("/v/studio-preview/one/frame-12500.jpg")), Path::new("/v/studio-preview/one/frame-12500.matte.png"));
+}
+
+#[test]
+fn a_matte_is_the_same_for_every_look_of_a_clip_and_another_when_what_is_kept_changes() {
+    let mut clip = crate::clips::tests::made();
+    let before = made_from(&clip);
+    clip.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"place": "behind"}, "frame": "close"})).unwrap());
+    assert_eq!(made_from(&clip), before, "a new look reuses the matte");
+    clip.kept[0].end += 0.2;
+    assert_ne!(made_from(&clip), before);
+}

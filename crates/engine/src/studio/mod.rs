@@ -183,6 +183,18 @@ impl Styler {
 // * A choice saved before a group was split is read as the one that looks the same in `StyleChoice::deserialize` (`from_before_marks`), and the same in the
 //   window (`fromBeforeMarks` in `apps/desktop/src/lib/studio.ts`) for the choice a clip file has recorded.
 //
+// * A look that needs to know which pixels are the speaker (words behind the speaker, a line round them): the clip's matte is `crate::matte`, made once for
+//   a clip by the captions step when `matte::needed` says the clip's style draws with one, and kept in the video's `mattes` folder. A place that puts the
+//   captions behind the speaker is a row of `PLACES` with `behind` (the captions program then writes those pictures as a list of their own, `behind` in
+//   `list.json`, and places the words as its `otherwise` says where the matte is poor); the export lays that list and the line (`recipe.cutout`) on the
+//   picture and puts the speaker back over them (`export::plan::standing`, before the picture's effects). The matte is in what decides that the caption
+//   pictures, an exported file and a piece of a draft can be reused (`matte::stamp`, `Held::print`). The window draws its stills with the matte of the
+//   still's frame (`matte::still`, kept beside the frame picture) and says under the group what the moving preview cannot show (`cutoutNotes` in
+//   `apps/desktop/src/lib/studio.ts`).
+// * A background that is a picture of the app's own (the drawn head): the picture in `studio/art`, built in and put in the home folder when chosen
+//   (`art::file`), a name in `catalog::Background` and its case in `StyleChoice::behind`. One made for a frame says so in `conflict_in` and `with_pick`, and
+//   the frame keeps its own room at the sides in `Framing::inset`.
+//
 // To switch on a kind of video (gaming): set `enabled` to true on its entry in `kinds`, and make the pipeline hand the kind to `check`.
 
 #[cfg(test)]
