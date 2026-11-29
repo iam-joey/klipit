@@ -5,7 +5,7 @@ import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
 import * as studio from "./studio";
-import { backgroundOf, bigMoments, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, labelOf, layoutOf, mappingOf, endingStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, unavailableFor, withStarts, type Mapping, type Opening } from "./studio";
+import { ART, backgroundOf, bigMoments, cutoutNotes, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, labelOf, layoutOf, mappingOf, endingStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, unavailableFor, withStarts, type Mapping, type Opening } from "./studio";
 import realClip from "./realClip.fixture.json";
 
 const catalog: StyleCatalog = studioCatalog();
@@ -17,7 +17,7 @@ const group = (id: string) => catalog.sections.flatMap((s) => s.groups).find((g)
 describe("what can be picked", () => {
   it("offers only options built and for podcasts, and hides the ones for another kind of video", () => {
     // One list for a shot with one person, and one each for the shots with two, three and four people; the frames that are for gaming videos only are not shown.
-    expect(optionsFor(group("frame"), "podcast").map((o) => o.label)).toEqual(["Full screen", "Tall window", "Square window", "Wide close-up", "Whole shot"]);
+    expect(optionsFor(group("frame"), "podcast").map((o) => o.label)).toEqual(["Full screen", "Tall window", "Square window", "Wide close-up", "Head window", "Whole shot"]);
     expect(optionsFor(group("frame2"), "podcast").map((o) => o.label)).toEqual(["Speaker only", "Stacked", "Side by side", "Picture in picture", "Whole shot"]);
     expect(optionsFor(group("frame3"), "podcast").map((o) => o.label)).toEqual(["Speaker only", "Three stacked", "Whole shot"]);
     expect(optionsFor(group("frame4"), "podcast").map((o) => o.label)).toEqual(["Speaker only", "Grid of four", "Whole shot"]);
@@ -138,8 +138,8 @@ describe("cards and stickers", () => {
   it("asks only for the plans one press away, and puts the ones that come later with the rest", () => {
     const two = { groups: { frame2: { shots: 3, uncut: 0 } } };
     const needed = plansNeeded(catalog, choiceWith({ frame: "solo", frame2: "stacked" }), two);
-    // The choice, the four other one-person frames with it, and the four other choices for two people: nine, not every mix.
-    expect(needed).toHaveLength(9);
+    // The choice, the five other one-person frames with it, and the four other choices for two people: ten, not every mix.
+    expect(needed).toHaveLength(10);
     expect(needed).toEqual(expect.arrayContaining(["frame:solo+2stacked", "frame:tall+2stacked", "frame:centered+2stacked", "frame:solo+2side", "frame:solo+2whole"]));
     expect(needed).not.toContain("frame:tall+2side");
     // A ready-made look is one more.
@@ -471,8 +471,8 @@ describe("the options taken from the study of reels", () => {
   });
 
   it("lists them in the groups they belong in, and nothing else of the list changed order", () => {
-    expect(optionsFor(group("capPos"), "podcast").map((option) => option.id)).toEqual(["below", "over", "middle", "top", "low", "chest", "beside", "banner"]);
-    expect(optionsFor(group("capLook"), "podcast").map((option) => option.id)).toEqual(["none", "bold", "clean", "box", "serif", "story", "neon", "glowphrase", "glowslant", "glowone", "glowcaps", "smallcaps", "soft", "softyellow", "serifglow", "scriptaccent", "redwall", "bigword", "giantcaps", "thinside", "scatter", "floating", "stackglow"]);
+    expect(optionsFor(group("capPos"), "podcast").map((option) => option.id)).toEqual(["below", "over", "middle", "top", "low", "chest", "beside", "banner", "behind"]);
+    expect(optionsFor(group("capLook"), "podcast").map((option) => option.id)).toEqual(["none", "bold", "clean", "box", "serif", "story", "neon", "glowphrase", "glowslant", "glowone", "glowcaps", "smallcaps", "soft", "softyellow", "serifglow", "scriptaccent", "redwall", "bigword", "giantcaps", "thinside", "scatter", "floating", "stackglow", "creamside", "tinyword"]);
     expect(optionsFor(group("look"), "podcast").map((option) => option.id)).toEqual(["natural", "dark", "bw", "warm", "film", "teal"]);
     expect(optionsFor(group("emph"), "podcast").map((option) => option.id)).toEqual(["none", "zoom", "shake", "pushin", "laugh", "skull", "line", "lineskull"]);
     expect(optionsFor(group("cuts"), "podcast").map((option) => option.id)).toEqual(["hard", "leak", "dissolve", "slide", "dip"]);
@@ -498,7 +498,7 @@ describe("the options taken from the study of reels", () => {
 describe("the small stills", () => {
   it("draws as pictures the groups a still can tell apart, and leaves as words the ones that move or sound", () => {
     const pictured = catalog.sections.flatMap((s) => s.groups).filter((g) => studio.showsInStill(g, "podcast")).map((g) => g.id);
-    expect(pictured).toEqual(["frame", "frame2", "frame3", "frame4", "size", "capLook", "capPos", "headline", "titlePos", "bg", "pad", "look", "watermark", "markPos", "template"]);
+    expect(pictured).toEqual(["frame", "frame2", "frame3", "frame4", "size", "capLook", "capPos", "headline", "titlePos", "bg", "cutout", "pad", "look", "watermark", "markPos", "template"]);
     // A group the list adds later is decided by what its options say they do, with nothing named here.
     const added = { ...group("frame"), id: "people", options: [{ ...group("frame").options[0]!, id: "grid", maps_to: { layout: "speaker_focus", frame: "grid" } }] };
     expect(studio.showsInStill(added as never, "podcast")).toBe(true);
@@ -660,5 +660,36 @@ describe("a gaming video", () => {
   it("knows the choice of a gaming clip made before the studio: face on top, no captions, a title box", () => {
     const clip = { ...look.clip, recipe: { name: "gaming_seam", captions: { off: true }, title: { mode: "bar" } }, captions: { style: "gaming", keywords: [] }, effects: [], parts: look.clip.parts.map((part) => ({ ...part, layout: "facecam_above_gameplay" })) } as unknown as typeof look.clip;
     expect(choiceOfClip(gaming, clip, openings)).toMatchObject({ frame: "split", capLook: "none", headline: "on" });
+  });
+});
+
+describe("the looks that cut the speaker out", () => {
+  it("makes a clip whose words go behind the speaker, with a line round them, in the head window on the drawn head", () => {
+    const behind = previewClip(look, catalog, choiceWith({ frame: "close", capLook: "giantcaps", capPos: "behind", cutout: "outlinedim" }), openings).clip;
+    expect(behind.recipe?.captions?.place).toBe("behind");
+    expect(behind.recipe?.cutout).toEqual({ outline: "#ffffff", dim: 0.45 });
+    expect(previewClip(look, catalog, choiceWith({}), openings).clip.recipe?.cutout).toBeUndefined();
+    // The head window is its own plan, narrower than the frame; its background is a picture of the app's own, named until the screen has its file.
+    const head = choiceWith({ frame: "head", bg: "head", capLook: "tinyword", capPos: "below" });
+    const made = previewClip(look, catalog, head, openings);
+    expect(made.key).toBe("frame:head");
+    expect(made.clip.layout_settings.speaker_focus?.placement?.picture).toMatchObject({ x: 114, width: 852 });
+    expect(backgroundOf(catalog, head)).toEqual({ kind: "image", file: `${ART}head` });
+    // Picking either brings the other along, as the engine says.
+    expect(pickedWith(catalog.picks, "bg", "head")).toMatchObject({ frame: "head", size: "9:16" });
+    expect(pickedWith(catalog.picks, "frame", "head")).toMatchObject({ bg: "head" });
+  });
+
+  it("says in plain words what the moving preview cannot show, and when the speaker could not be cut out", () => {
+    expect(cutoutNotes(catalog, choiceWith({}), undefined)).toEqual([]);
+    const both = choiceWith({ capLook: "giantcaps", capPos: "behind", cutout: "outline" });
+    expect(cutoutNotes(catalog, both, undefined).map((entry) => entry.group)).toEqual(["capPos", "cutout"]);
+    expect(cutoutNotes(catalog, both, 0.1)[0]!.note).toContain("moving preview");
+    expect(cutoutNotes(catalog, both, 0.8).map((entry) => entry.note)).toEqual([
+      "In most of this clip nobody could be cut out cleanly, so there the words sit clear of the face instead of behind the speaker.",
+      "In most of this clip nobody could be cut out cleanly, so there the picture stays as filmed.",
+    ]);
+    // With the captions off there are no words to put behind anyone.
+    expect(cutoutNotes(catalog, choiceWith({ capLook: "none", capPos: "behind" }), undefined)).toEqual([]);
   });
 });

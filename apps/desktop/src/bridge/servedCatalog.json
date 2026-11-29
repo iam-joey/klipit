@@ -19,6 +19,7 @@
       "capLook": "none",
       "capPos": "over",
       "cardIn": "cut",
+      "cutout": "none",
       "cuts": "hard",
       "emph": "none",
       "ending": "stop",
@@ -43,6 +44,7 @@
       "capLook": "bold",
       "capPos": "below",
       "cardIn": "cut",
+      "cutout": "none",
       "cuts": "hard",
       "emph": "none",
       "ending": "stop",
@@ -131,6 +133,19 @@
               "maps_to": {
                 "layout": "speaker_focus",
                 "frame": "close"
+              }
+            },
+            {
+              "id": "head",
+              "label": "Head window",
+              "tip": "A small wide window with room round it, for the line-drawn head background.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "layout": "speaker_focus",
+                "frame": "head"
               }
             },
             {
@@ -716,13 +731,37 @@
               "maps_to": {
                 "caption_style": "stack_glow"
               }
+            },
+            {
+              "id": "creamside",
+              "label": "Cream caps, small line",
+              "tip": "Tall cream capitals with a small white line under them.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "cream_side"
+              }
+            },
+            {
+              "id": "tinyword",
+              "label": "Tiny word",
+              "tip": "One very small white word in capitals at a time.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "tiny_word"
+              }
             }
           ]
         },
         {
           "id": "capPos",
           "label": "Position",
-          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin. In the free space by the faces puts the words beside the speaker, or between two people: it needs a frame with room there (Wide close-up or Whole shot).",
+          "hint": "Near the top keeps off faces: where a close-up leaves no room above the head, the captions go under the chin. In the free space by the faces puts the words beside the speaker, or between two people: it needs a frame with room there (Wide close-up or Whole shot). Behind the speaker cuts the speaker out of the picture and puts the words behind them; in a shot where nobody can be cut out cleanly the words sit clear of the face instead.",
           "when": {
             "capLook": [
               "bold",
@@ -746,7 +785,9 @@
               "thinside",
               "scatter",
               "floating",
-              "stackglow"
+              "stackglow",
+              "creamside",
+              "tinyword"
             ]
           },
           "options": [
@@ -840,6 +881,18 @@
               "maps_to": {
                 "caption_place": "banner"
               }
+            },
+            {
+              "id": "behind",
+              "label": "Behind the speaker",
+              "tip": "Very big words across the picture, with the speaker in front of them.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_place": "behind"
+              }
             }
           ]
         },
@@ -869,7 +922,9 @@
               "thinside",
               "scatter",
               "floating",
-              "stackglow"
+              "stackglow",
+              "creamside",
+              "tinyword"
             ]
           },
           "options": [
@@ -1303,6 +1358,65 @@
               ],
               "maps_to": {
                 "background": "image"
+              }
+            },
+            {
+              "id": "head",
+              "label": "Line-drawn head",
+              "tip": "A head drawn in thin lines on black, with the picture in a dark box inside it.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "background": "head"
+              }
+            }
+          ]
+        },
+        {
+          "id": "cutout",
+          "label": "The speaker",
+          "hint": "Cuts the speaker out of the picture and draws a line round them. In a shot where nobody can be cut out cleanly the picture stays as filmed.",
+          "options": [
+            {
+              "id": "none",
+              "label": "None",
+              "tip": "The picture as filmed.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {}
+            },
+            {
+              "id": "outline",
+              "label": "White outline",
+              "tip": "A white line round the speaker.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "cutout": {
+                  "outline": "#ffffff"
+                }
+              }
+            },
+            {
+              "id": "outlinedim",
+              "label": "White outline, darker behind",
+              "tip": "A white line round the speaker, and what is behind them made darker.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "cutout": {
+                  "outline": "#ffffff",
+                  "dim": 0.45
+                }
               }
             }
           ]
@@ -2694,18 +2808,17 @@
       "id": "giant_wall",
       "kind": "podcast",
       "label": "Giant caps",
-      "description": "Full frame, one giant cream word in capitals at a time, wall to wall, clear of the face.",
+      "description": "A wide window on black: one giant cream word in capitals at a time, behind the speaker's head and shoulders.",
       "tags": [
-        "full"
+        "window"
       ],
       "set": {
         "capAnim": "onebyone",
         "capLook": "giantcaps",
-        "capPos": "banner",
-        "frame": "solo",
-        "frame2": "speaker",
-        "frame3": "speaker",
-        "frame4": "speaker",
+        "capPos": "behind",
+        "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "headline": "off",
         "opening": "hard"
       },
@@ -2715,18 +2828,17 @@
       "id": "red_wall_caps",
       "kind": "podcast",
       "label": "Red wall caps",
-      "description": "Full frame, a wall of tall red capitals with a small white line under it, clear of the face.",
+      "description": "A wide window on black: a wall of tall red capitals behind the speaker's head, with a small white line under it.",
       "tags": [
-        "full"
+        "window"
       ],
       "set": {
         "capAnim": "fullline",
         "capLook": "redwall",
-        "capPos": "banner",
-        "frame": "solo",
-        "frame2": "speaker",
-        "frame3": "speaker",
-        "frame4": "speaker",
+        "capPos": "behind",
+        "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
         "headline": "off",
         "opening": "hard"
       },
@@ -2792,6 +2904,48 @@
         "opening": "hard"
       },
       "status": "ready"
+    },
+    {
+      "id": "outline_caps",
+      "kind": "podcast",
+      "label": "White outline, cream caps",
+      "description": "A wide window on black: the speaker cut out with a white line round them, tall cream capitals beside the head with a small white line under them.",
+      "tags": [
+        "window"
+      ],
+      "set": {
+        "capAnim": "fullline",
+        "capLook": "creamside",
+        "capPos": "beside",
+        "cutout": "outline",
+        "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
+        "headline": "off",
+        "opening": "hard"
+      },
+      "status": "ready"
+    },
+    {
+      "id": "head_window",
+      "kind": "podcast",
+      "label": "Head window, tiny word",
+      "description": "A head drawn in thin lines on black with a dark box in it: the speaker in a small wide window in the box, and one tiny white word under the picture.",
+      "tags": [
+        "window"
+      ],
+      "set": {
+        "bg": "head",
+        "capAnim": "onebyone",
+        "capLook": "tinyword",
+        "capPos": "below",
+        "frame": "head",
+        "frame3": "whole",
+        "frame4": "whole",
+        "headline": "off",
+        "opening": "hard"
+      },
+      "status": "ready"
     }
   ],
   "limits": {
@@ -2831,10 +2985,26 @@
       }
     },
     {
+      "group": "frame",
+      "option": "head",
+      "set": {
+        "bg": "head",
+        "size": "9:16"
+      }
+    },
+    {
       "group": "frame2",
       "option": "side",
       "set": {
         "capPos": "below"
+      }
+    },
+    {
+      "group": "bg",
+      "option": "head",
+      "set": {
+        "frame": "head",
+        "size": "9:16"
       }
     },
     {

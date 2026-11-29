@@ -79,7 +79,7 @@ fn rgb(text: &str) -> (u32, u32, u32) {
 }
 
 /// A path as a filter argument: its characters that mean something to a filter graph are escaped.
-fn filter_path(path: &str) -> String {
+pub(super) fn filter_path(path: &str) -> String {
     path.chars()
         .flat_map(|c| match c {
             '\\' | '\'' | ':' | ',' | '[' | ']' | ';' | '=' | ' ' => vec!['\\', '\\', c],

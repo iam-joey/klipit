@@ -657,6 +657,8 @@ export interface StyleChoice {
   titlePos: string;
   template: string;
   bg: string;
+  /** Whether the speaker is cut out of the picture with a line round them. */
+  cutout: string;
   pad: string;
   look: string;
   music: string;
@@ -857,6 +859,13 @@ export interface StylePick {
   set: Partial<Record<StyleGroupId, string>>;
 }
 
+/** One frame of a clip's picture as a picture file the engine made, and who is a person in it. */
+export interface StudioFrame {
+  file: string;
+  /** The frame's matte (white where a person is, see-through elsewhere), a file beside it; null when nobody can be cut out of the frame cleanly. */
+  matte: string | null;
+}
+
 export interface StudioLook {
   clip: Record<string, unknown> & { id: string; kept: { start: number; end: number }[]; parts: StudioPart[]; video: { width: number; height: number }; studio_choice?: StyleChoice | null };
   /** null when the video was cleared to free up space (`picture_missing` says so). `source_start`: the moment of the whole video at the file's time zero. */
@@ -884,6 +893,10 @@ export interface StudioLook {
   /** How round the corners of a picture with rounded corners are (pixels on the frame): the plan for `rounded` is the `padded` one, and for `corners` the `none`
    * one, with this on each piece that has no roundness of its own. */
   corner_radius?: number;
+  /** The pictures that ship with the app for a background of the list, by the option's id (`head`): files the window can ask to show (`showPicture`). */
+  art?: Record<string, string>;
+  /** How much of the clip its matte is too poor to draw with (0 to 1), when the clip was made with a look that cuts the speaker out. */
+  matte_poor?: number;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1068,7 +1081,7 @@ export interface Bridge {
    * after): what the small stills of the Style Studio are drawn from. The file's path, for `assetUrl`; null where no such file is made (the mock-up in a
    * browser, which takes the frame from the video it plays).
    */
-  studioFrame(key: string, clip: string, at: number): Promise<string | null>;
+  studioFrame(key: string, clip: string, at: number): Promise<StudioFrame | null>;
   /** Makes the next batch of lower-scored clips. */
   showMore(key: string): Promise<JobView>;
   /** Confirms or moves the facecam box (pixels of the video), or null for "use the full frame on blur". Re-renders. */

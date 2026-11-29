@@ -19,6 +19,7 @@
 //!
 //! To add an option: build it in the engine, then flip it in `catalog.json` (`status` to `ready`, a `maps_to` for it); see the end of this file.
 
+pub mod art;
 mod catalog;
 mod choice;
 pub mod copy;
@@ -34,7 +35,7 @@ pub use catalog::{
     Section, Status, Style,
 };
 pub use choice::{Blocked, Built, Keep, Pick, StyleChoice, KEEP};
-pub use look::{frame_for_video, look_for_video, picture_for_video, preview_copy_for_video, GamingTitle, Look, Picture, PictureFound, Planned};
+pub use look::{Frame, frame_for_video, look_for_video, picture_for_video, preview_copy_for_video, GamingTitle, Look, Picture, PictureFound, Planned};
 
 use crate::clips::{self, ClipFile, Opening};
 use crate::paths;
@@ -188,6 +189,21 @@ impl Styler {
 //   was picked, and for a clip whose own is not an option of the list (`choiceOfClip`).
 // * A choice saved before a group was split is read as the one that looks the same in `StyleChoice::deserialize` (`from_before_marks`), and the same in the
 //   window (`fromBeforeMarks` in `apps/desktop/src/lib/studio.ts`) for the choice a clip file has recorded.
+//
+// * A look that needs to know which pixels are the speaker (words behind the speaker, a line round them): the clip's matte is `crate::matte`, made once for
+//   a clip and kept in the video's `mattes` folder; `matte::of` is the one place that reads it. The next such look must do four things. (1) Say so in
+//   `Recipe::draws_with_matte` (and its mirror `drawsWithMatte` in `apps/desktop/src/lib/studio.ts`; the guard file holds the two together): the matte is
+//   then made for it (`make.rs` with the job's cancel and a "Cutting out the speaker" note, the captions step for every other caller), is in every
+//   fingerprint (`captions::stamp_of`, `Held::print` in the export's and the draft's), and the screen's stills are drawn with the frame's matte. (2) Lay
+//   itself under the speaker in the export (`export::plan`: a kind of `Laid` if it needs the matte in another shape, laid out by `standing` from the same
+//   crops as the picture, `crops_at`), and the same in the stills (`stills.ts`). (3) Add its mapping's key to `STILL_KEYS` if a still can show it, and
+//   block what it cannot be drawn with in `conflict_in` (several pictures, a round window, rounded corners), mirrored in the mock engine. (4) Say in
+//   plain words under its group what the moving preview cannot show and what happens where nobody can be cut out (`cutoutNotes`).
+//   A place that puts the captions behind the speaker is a row of `PLACES` with `behind` (the captions program then writes those pictures as a list of
+//   their own, `behind` in `list.json`, and places the words as the row's `otherwise` says where the matte is poor, a whole camera shot at a time).
+// * A background that is a picture of the app's own (the drawn head): the picture in `studio/art`, built in and put in the home folder when chosen
+//   (`art::file`), a name in `catalog::Background` and its case in `StyleChoice::behind`. One made for a frame says so in `conflict_in` and `with_pick`, and
+//   the frame keeps its own room at the sides in `Framing::inset`.
 //
 // To switch a kind of video on or off: `enabled` on its entry in `kinds`. The kind of the video is handed to `StyleChoice::check`, `build`, `blocked` and `picks`,
 // to `look_for_video` and to `served` (the restyle job reads it from the library; the window asks for the list of the kind of the video it is opened for), so there is

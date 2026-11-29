@@ -5,6 +5,9 @@
 import { heightOf, type MarkPlace, type Recipe as CaptionsRecipe, type RecipeCaptions, type RecipeTemplate, type RecipeTitle, type Shape } from "@captions/clipfile.ts";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleBlocked, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
+/** How a background picture of the app's own is named until the screen has its file (`art:head`). */
+export const ART = "art:";
+
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
 export interface Mapping {
   layout?: string;
@@ -40,6 +43,8 @@ export interface Mapping {
   /** A card or sticker the headline goes on; its words are the choice's own (see `inputsOf`). */
   template?: { kind: string; dark?: boolean; name?: string; handle?: string; question?: string; a?: string; b?: string; text?: string };
   emph?: string;
+  /** The speaker cut out of the picture with a line round them: the line's colour and how much darker what is behind them is made. */
+  cutout?: { outline: string; dim?: number };
   /** What the picture does at a cut: `leak`, a warm flare over it (drawn with the captions); `dissolve`, `slide` and `dip`, drawn on the picture. */
   cuts?: string;
   follow?: Record<string, unknown>;
@@ -271,6 +276,8 @@ export function backgroundOf(catalog: StyleCatalog, choice: StyleChoice): Behind
   if (kind === "colour" && choice.bgColour) return { kind, colour: choice.bgColour };
   if (kind === "gradient" && choice.bgFrom && choice.bgTo) return { kind, from: choice.bgFrom, to: choice.bgTo };
   if (kind === "image" && choice.bgImage) return { kind, file: choice.bgImage };
+  // A picture of the app's own: named here by the option, and found by the screen in what the engine says of the clip (`StudioLook.art`).
+  if (kind === "head") return { kind: "image", file: `${ART}${kind}` };
   return null;
 }
 
@@ -292,7 +299,7 @@ export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, v
  * The recipe the preview's clip carries: the captions package's own type for what it draws (so that a field changed there changes here, and the two cannot differ), and the
  * fields only the video's frame, opening and emphasis read, which the captions package leaves alone (`Recipe` in crates/engine/src/clips/recipe.rs).
  */
-type Recipe = CaptionsRecipe & { pad?: string; frame?: string; several?: { two?: string; three?: string; four?: string }; bg?: Record<string, string>; opening?: Opening; emph?: string };
+type Recipe = CaptionsRecipe & { cutout?: { outline: string; dim?: number }; pad?: string; frame?: string; several?: { two?: string; three?: string; four?: string }; bg?: Record<string, string>; opening?: Opening; emph?: string };
 type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
 /** `scorecard`: what picking marked of the clip that the emphasis reads: its punchlines, and where its strongest line is. */
 export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] }; scorecard?: { punchlines?: { start: number; end: number }[]; peak_at?: number | null } };
@@ -465,8 +472,32 @@ export function frameNotes(plan: Pick<StudioPlan, "uncut"> | null | undefined): 
   });
 }
 
+/**
+ * What the screen says, in plain words, under the groups of a look that cuts the speaker out (`capPos` for words behind the speaker, `cutout` for a line
+ * round them): that the moving preview cannot show it and the small pictures and the finished clip do, and, for a clip that was made with such a look,
+ * that the speaker could not be cut out in most of it (`poor`: `StudioLook.matte_poor`), so the look falls back there.
+ */
+export function cutoutNotes(catalog: StyleCatalog, choice: StyleChoice, poor: number | undefined): { group: StyleGroupId; note: string }[] {
+  const mappings = mappingsOf(catalog, choice);
+  const line = mappings.find((mapping) => mapping.cutout)?.cutout;
+  const captions = { place: mappings.find((mapping) => mapping.caption_place)?.caption_place, off: mappings.some((mapping) => mapping.captions_off) };
+  // Each half of the look by itself, asked the one question.
+  const behind = drawsWithMatte({ captions });
+  const weak = poor !== undefined && poor > 0.5;
+  const notes: { group: StyleGroupId; note: string }[] = [];
+  if (behind) notes.push({ group: "capPos", note: weak ? "In most of this clip nobody could be cut out cleanly, so there the words sit clear of the face instead of behind the speaker." : "The small pictures and the finished clip have the words behind the speaker. The moving preview shows them clear of the face." });
+  if (line) notes.push({ group: "cutout", note: weak ? "In most of this clip nobody could be cut out cleanly, so there the picture stays as filmed." : "The small pictures and the finished clip have the line round the speaker. The moving preview plays without it." });
+  return notes;
+}
+
 /** Whether the captions are not on the empty canvas under the picture (off, or in any place over the picture): `Recipe::captions_on_picture`, which the engine plans the solo frame with. */
 export const onPicture = (captionsOff: boolean, place: string | undefined): boolean => captionsOff || (place !== undefined && place !== "below");
+
+/**
+ * Whether a look is drawn with the clip's matte, which says who is a person in the picture (`Recipe::draws_with_matte` in the engine, which the guard file
+ * holds this to): the speaker has a line round them, or the captions are on and go behind the speaker. The notes of the screen and its stills ask this.
+ */
+export const drawsWithMatte = (recipe: { cutout?: unknown; captions?: { off?: boolean; place?: string } } | undefined): boolean => !!recipe && (!!recipe.cutout || (!recipe.captions?.off && recipe.captions?.place === "behind"));
 
 /** Whether the one-person picture fills the whole frame (`Recipe::fills_frame`): the full-screen frame always does, and any frame when the captions are off or over the picture. */
 export const fillsFrame = (frame: string | undefined, captionsOff: boolean, place: string | undefined): boolean => frame === "solo" || onPicture(captionsOff, place);
@@ -578,6 +609,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const template = mappings.find((mapping) => mapping.template)?.template;
   const emph = mappings.find((mapping) => mapping.emph)?.emph;
   const cuts = mappings.find((mapping) => mapping.cuts)?.cuts;
+  const cutout = mappings.find((mapping) => mapping.cutout)?.cutout;
   const follow = mappings.find((mapping) => mapping.follow)?.follow;
   const logoFile = choice.logo?.trim();
   // The person's mark on the picture: their logo or their handle; a place is written only when it is not the top right corner, where it always was.
@@ -602,6 +634,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(template ? { template: templateWith(template, choice, catalog.limits.poll) } : {}),
     ...(kept.includes("emph") ? (had?.emph ? { emph: had.emph } : {}) : emph ? { emph } : {}),
     ...(kept.includes("cuts") ? (had?.cuts ? { cuts: had.cuts } : {}) : cuts ? { cuts: cuts as CaptionsRecipe["cuts"] } : {}),
+    ...(cutout ? { cutout } : {}),
   };
   const own = (base.effects ?? []).filter((effect) => (effect.source !== "auto" || keptEffects.includes(effect.kind)) && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
   const clip: PreviewClip = {
@@ -746,7 +779,7 @@ export function endingStart(clip: Pick<PreviewClip, "kept" | "recipe">): number 
 // ------------------------------------------------------------------------------------------------------------------- the small stills
 
 /** What an option can say it does that one still frame shows: where the picture sits, the words and their place, a card, what is behind, the colours. */
-const STILL_KEYS = new Set<string>(["layout", "layout_with_blur", "background", "frame", "two", "three", "four", "size", "pad", "caption_style", "caption_place", "captions_off", "title", "title_place", "look", "template", "watermark", "watermark_place"]);
+const STILL_KEYS = new Set<string>(["layout", "layout_with_blur", "background", "frame", "two", "three", "four", "size", "pad", "caption_style", "caption_place", "captions_off", "title", "title_place", "look", "template", "watermark", "watermark_place", "cutout"]);
 
 /**
  * Whether the options of a group can be told apart in a still picture: none of them is something that moves or sounds (how words arrive, an opening, a zoom,

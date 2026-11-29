@@ -7,13 +7,13 @@ import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
 import { studioCatalog } from "../bridge/mockStudio";
 import type { StudioLook, StyleChoice } from "../bridge/types";
 import guard from "./studioGuard.json";
-import { backgroundOf, previewClip, type Opening } from "./studio";
+import { backgroundOf, drawsWithMatte, previewClip, type Opening } from "./studio";
 import { blurFills } from "./studioFrame";
 
 const catalog = studioCatalog();
 const openings = openingsFile as Record<string, Opening>;
 /** What the engine wrote for each choice, and the clip it wrote it on. */
-const { clip, cases } = guard as unknown as { clip: StudioLook["clip"]; cases: { name: string; choice: StyleChoice; recipe: unknown; effects: unknown[]; captions_style: string; fills_frame: boolean; blur_fills: boolean }[] };
+const { clip, cases } = guard as unknown as { clip: StudioLook["clip"]; cases: { name: string; choice: StyleChoice; recipe: unknown; effects: unknown[]; captions_style: string; fills_frame: boolean; blur_fills: boolean; draws_with_matte: boolean }[] };
 const look = { clip, picture: null, picture_missing: null, plans: {}, unplanned: {}, shaped: {}, groups: {}, blocked: [] } as unknown as StudioLook;
 /**
  * As a clip file is written: a field that is not there and one that is `undefined` are the same. And two things the engine writes that the window does not, and
@@ -38,6 +38,7 @@ describe("the preview's clip and the clip the engine writes", () => {
     // whole frame (full screen always does), and whether a blurred copy of the video fills the frame behind everything.
     expect(preview.whole).toBe(expected.fills_frame);
     expect(blurFills(made)).toBe(expected.blur_fills);
+    expect(drawsWithMatte(made.recipe)).toBe(expected.draws_with_matte);
     expect(written(made.recipe)).toEqual(written(expected.recipe));
     expect(rounded(made.effects)).toEqual(rounded(expected.effects));
     expect(made.captions.style).toBe(expected.captions_style);
@@ -62,5 +63,8 @@ describe("the preview's clip and the clip the engine writes", () => {
     expect(framed.some((one) => one.recipe.frame === "solo" && one.recipe.captions?.place === "below" && one.fills_frame)).toBe(true);
     expect(framed.filter((one) => one.recipe.bg?.kind === "blur" && one.blur_fills).map((one) => one.recipe.frame).sort()).toEqual(["centered", "square"]);
     expect(framed.some((one) => one.recipe.several?.two === "side" && one.recipe.several.four === "grid")).toBe(true);
+    // Looks drawn with the matte, looks that are not, and the one that only seems to be (behind the speaker, captions off).
+    expect(cases.filter((one) => one.draws_with_matte).length).toBeGreaterThanOrEqual(2);
+    expect(cases.some((one) => !one.draws_with_matte && (one.recipe as { captions?: { place?: string } }).captions?.place === "behind")).toBe(true);
   });
 });

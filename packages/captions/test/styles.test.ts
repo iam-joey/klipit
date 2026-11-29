@@ -8,7 +8,7 @@ import { loadStyles, STYLES_DIR } from '../src/node.ts';
 import { root, styles } from './helpers.ts';
 
 test('the styles ship, and the old prototype names are aliases', () => {
-  assert.deepEqual(styles.names().sort(), ['big_word', 'bold', 'box', 'floating', 'gaming', 'gaming_box', 'gaming_plain', 'giant_caps', 'glow', 'glow_caps', 'glow_phrase', 'glow_slant', 'glow_word', 'minimal', 'neon_phrase', 'neon_word', 'one_word', 'plain', 'red_wall', 'scatter', 'script_accent', 'serif', 'serif_glow', 'small_caps', 'soft', 'soft_yellow', 'speaker_colour', 'stack_glow', 'story', 'thin_beside', 'thin_word']);
+  assert.deepEqual(styles.names().sort(), ['big_word', 'bold', 'box', 'cream_side', 'floating', 'gaming', 'gaming_box', 'gaming_plain', 'giant_caps', 'glow', 'glow_caps', 'glow_phrase', 'glow_slant', 'glow_word', 'minimal', 'neon_phrase', 'neon_word', 'one_word', 'plain', 'red_wall', 'scatter', 'script_accent', 'serif', 'serif_glow', 'small_caps', 'soft', 'soft_yellow', 'speaker_colour', 'stack_glow', 'story', 'thin_beside', 'thin_word', 'tiny_word']);
   assert.equal(styles.get('band_plain').name, 'plain');
   assert.equal(styles.get('bold_keyword').name, 'bold');
   assert.equal(styles.get('gaming_bold').name, 'bold');
@@ -47,7 +47,7 @@ test('a style file with a mistake says where, and a new file is a new style', ()
   writeFileSync(join(dir, 'quiet.json'), JSON.stringify({ ...style, name: 'quiet' }));
   const set = loadStyles(STYLES_DIR, dir, join(dir, 'there-is-no-such-folder'));
   assert.equal(set.get('quiet').caption.font, 'Inter Medium');
-  assert.equal(set.names().length, 32);
+  assert.equal(set.names().length, 34);
 
   writeFileSync(join(dir, 'minimal.json'), JSON.stringify({ ...style, caption: { ...style.caption, size: 30 } }));
   assert.equal(loadStyles(STYLES_DIR, dir).get('minimal').caption.size, 30, 'a file of the same name replaces the built-in one');

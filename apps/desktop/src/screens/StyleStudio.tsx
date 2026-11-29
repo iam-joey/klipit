@@ -5,7 +5,7 @@ import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { describeError } from "../lib/log";
 import { toProblem } from "../lib/problem";
-import { backgroundOf, carriedTo, choiceOfClip, choiceWith, choiceOfStyle, endingStart, frameNotes, groupIsFor, groupMatters, groupMoment, groupsOf, keepingMoves, notPlanned, ownOf, plansNeeded, stepMissing, withPlans, frameHeightOf, inputsFor, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, unavailableFor, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
+import { ART, backgroundOf, carriedTo, cutoutNotes, choiceOfClip, choiceWith, choiceOfStyle, endingStart, frameNotes, groupIsFor, groupMatters, groupMoment, groupsOf, keepingMoves, notPlanned, ownOf, plansNeeded, stepMissing, withPlans, frameHeightOf, inputsFor, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, unavailableFor, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
 import { neighbour } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
@@ -245,7 +245,7 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
 
   // A logo or background picture the clip already has (chosen when it was last styled) is made showable too, so that the preview draws it.
   useEffect(() => {
-    for (const file of [picks?.logo, picks?.bgImage]) {
+    for (const file of [picks?.logo, picks?.bgImage, ...Object.values(look?.art ?? {})]) {
       if (!file || shown[file] !== undefined) continue;
       setShown((now) => ({ ...now, [file]: "" }));
       bridge.showPicture(file).then(
@@ -253,7 +253,7 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
         () => {},
       );
     }
-  }, [bridge, picks?.logo, picks?.bgImage, shown]);
+  }, [bridge, picks?.logo, picks?.bgImage, look?.art, shown]);
 
   // What does not go with the choice depends on the groups' picks alone: asked again only when one of them changes.
   useEffect(() => {
@@ -309,12 +309,12 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
   const picture = look?.picture?.playable ? look.picture : typeof copy === "object" ? copy : null;
   const videoUrl = picture ? bridge.assetUrl(picture.file) : null;
   const shownLook = useMemo(() => (look ? { ...look, picture } : null), [look, picture]);
-  const behind = useMemo(() => (catalog && seen ? behindOf(catalog, seen, shown) : null), [catalog, seen, shown]);
+  const behind = useMemo(() => (catalog && seen ? behindOf(catalog, seen, shown, look?.art) : null), [catalog, seen, shown, look?.art]);
   const unplanned = made ? (look?.unplanned[made.key] ?? null) : null;
   // What is not for this clip (a frame for two people when no shot has two) is switched off with the rest; and what the clip could not be cut for is said.
   // (And what this clip cannot have: a gaming frame with the face in it, when the clip has no camera.)
   const allBlocked = useMemo(() => [...blocked, ...(look?.blocked ?? []), ...(catalog && look ? unavailableFor(catalog, look) : [])], [blocked, look, catalog]);
-  const notes = useMemo(() => new Map(frameNotes(made?.plan).map((entry) => [entry.group, entry.note])), [made]);
+  const notes = useMemo(() => new Map([...frameNotes(made?.plan), ...(catalog && seen ? cutoutNotes(catalog, seen, look?.matte_poor) : [])].map((entry) => [entry.group, entry.note])), [made, catalog, seen, look?.matte_poor]);
   const summary = useMemo(() => (catalog && picks ? summaryOf(catalog, picks, ["frame", "capLook", "headline", ...(picks.template === "none" ? [] : (["template"] as const)), "music"]) : ""), [catalog, picks]);
   // The stills of this clip: one frame of its picture, at a moment a caption is on screen, drawn again for each choice a tile shows. Made again for another
   // clip or another picture; what is typed (a handle, a colour) or chosen as a picture is part of what tells two stills apart.
@@ -337,12 +337,14 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
             const why: string[] = [];
             // The engine has a moment to make the picture; a call that never answers must not hold every still up.
             const late = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), FRAME_MS));
-            const file = await Promise.race([bridge.studioFrame(videoKey, clip, at).catch((thrown) => `!${describeError(thrown)}`), late.then(() => "!no answer in time")]);
-            const refused = typeof file === "string" && file.startsWith("!") ? file.slice(1) : null;
+            const answer = await Promise.race([bridge.studioFrame(videoKey, clip, at).catch((thrown) => `!${describeError(thrown)}`), late.then(() => "!no answer in time")]);
+            const refused = typeof answer === "string" ? answer.slice(1) : null;
             if (refused) why.push(`the engine made no picture (${refused})`);
-            const made = file && !refused ? await pictureFrame(bridge.assetUrl(file)) : null;
+            const frame = typeof answer === "string" ? null : answer;
+            // The frame's matte comes with it when somebody can be cut out of it; with none, the stills are drawn as the look falls back.
+            const made = frame ? await pictureFrame(bridge.assetUrl(frame.file), frame.matte ? bridge.assetUrl(frame.matte) : undefined) : null;
             if (made) return made;
-            if (file && !refused) why.push("the window could not show the engine's picture");
+            if (frame) why.push("the window could not show the engine's picture");
             const taken = videoUrl ? await captureFrame(videoUrl, Math.max(0, at - start), (problem) => why.push(`the video gave no frame (${problem})`)) : null;
             // Said only where the engine was asked and the stills are worse for it: the mock-up has no engine picture and says nothing.
             if (why.length > 0) void bridge.logFromWindow(taken ? "info" : "warn", "studio", `Stills: ${taken ? "frame taken from the video" : "drawn without the clip's picture"}: ${why.join("; ")}`);
@@ -355,7 +357,7 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
         return found;
       },
       t,
-      inputOf: (choice) => ({ clip: plannedClip(look, catalog, choice), frameHeight: frameHeightOf(choice), behind: behindOf(catalog, choice, shownRef.current), logoUrl: choice.logo ? shownRef.current[choice.logo] || null : null }),
+      inputOf: (choice) => ({ clip: plannedClip(look, catalog, choice), frameHeight: frameHeightOf(choice), behind: behindOf(catalog, choice, shownRef.current, look.art), logoUrl: choice.logo ? shownRef.current[choice.logo] || null : null }),
       keyOf: (choice) => JSON.stringify([groupIds.map((id) => choice[id]), CLIP_FIELDS.map((field) => choice[field]), choice.bgColour, choice.bgFrom, choice.bgTo, choice.bgImage && shownRef.current[choice.bgImage], choice.logo && shownRef.current[choice.logo]]),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -669,8 +671,10 @@ function plannedClip(look: StudioLook, catalog: StyleCatalog, choice: StyleChoic
 }
 
 /** What is behind the picture for a choice, with a picture of the person's own as the address the window can show it from (null until it can). */
-function behindOf(catalog: StyleCatalog, choice: StyleChoice, shown: Record<string, string>): Behind | null {
+function behindOf(catalog: StyleCatalog, choice: StyleChoice, shown: Record<string, string>, art?: Record<string, string>): Behind | null {
   const wanted = backgroundOf(catalog, choice);
   if (wanted?.kind !== "image") return wanted;
-  return shown[wanted.file] ? { kind: "image", file: shown[wanted.file]! } : null;
+  // A picture of the app's own is a file the engine names for the clip.
+  const file = wanted.file.startsWith(ART) ? art?.[wanted.file.slice(ART.length)] : wanted.file;
+  return file && shown[file] ? { kind: "image", file: shown[file]! } : null;
 }

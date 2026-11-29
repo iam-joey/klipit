@@ -45,6 +45,8 @@ pub struct StyleChoice {
     pub title_pos: String,
     pub template: String,
     pub bg: String,
+    /// Whether the speaker is cut out of the picture with a line round them.
+    pub cutout: String,
     pub pad: String,
     pub look: String,
     pub music: String,
@@ -162,7 +164,7 @@ macro_rules! named_fields {
 named_fields! {
     groups {
         "frame" => frame, "frame2" => frame2, "frame3" => frame3, "frame4" => frame4, "size" => size, "capLook" => cap_look, "capAnim" => cap_anim, "capPos" => cap_pos, "headline" => headline, "titlePos" => title_pos, "template" => template,
-        "bg" => bg, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "cuts" => cuts, "ending" => ending,
+        "bg" => bg, "cutout" => cutout, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "cuts" => cuts, "ending" => ending,
         "cardIn" => card_in, "watermark" => watermark, "markPos" => mark_pos,
     }
     numbers { "volume" => music_volume, "peak" => music_peak, "rise" => music_rise }
@@ -193,6 +195,8 @@ pub struct Blocked {
 const CENTRED: &str = "centered";
 const SOLO: &str = "solo";
 const BELOW: &str = "below";
+/// The head window (a frame) and the line-drawn head (a background) have the same id in their groups.
+const HEAD: &str = "head";
 /// The groups for the shots with two, three and four people, and their options that the old single frames are read as.
 const GROUPS: [&str; 3] = ["frame2", "frame3", "frame4"];
 const SPEAKER: &str = "speaker";
@@ -502,7 +506,7 @@ impl StyleChoice {
         }
         // A window sits in the middle of the tall frame with black above and under it: the square and portrait frames have no room for that.
         if is_window(&self.frame) && self.size != TALL_SIZE {
-            return conflict("size", "The tall, square and wide close-up windows are made for the tall 9:16 frame.", "Pick 9:16 for the size, or another frame.");
+            return conflict("size", "The window frames are made for the tall 9:16 frame.", "Pick 9:16 for the size, or another frame.");
         }
         // A card shows the whole picture in its window and a sticker goes over the full-frame picture: each decides the frame, and another frame would be quietly dropped.
         if card && self.frame != CENTRED {
@@ -542,6 +546,29 @@ impl StyleChoice {
         // A blurred copy of the video behind the picture is a frame of its own (the Centred and Wide ones): another gaming frame has none, and the choice would be quietly dropped.
         if kind == GAMING && mappings.iter().any(|mapping| mapping.background == Some(Background::Blur)) && frame.is_some_and(|mapping| mapping.layout_with_blur.is_none()) {
             return conflict("bg", "A blurred background goes with the Centred and Wide clip frames only.", "Pick Black for the background, or Centred or Wide clip for the frame.");
+        }
+        // The drawn head has a dark box where the head window's picture and its small word go: behind any other frame the box would be in the wrong place.
+        if self.bg == HEAD && self.frame != HEAD {
+            return conflict("bg", "The line-drawn head is made for the Head window frame.", "Pick Head window for the frame, or another background.");
+        }
+        // A card's picture sits in its window on a page: a line round the speaker would be cut by the window's edge.
+        let lined = mappings.iter().any(|mapping| mapping.cutout.is_some());
+        if card && lined {
+            return conflict("cutout", "A post card or news card shows the picture as filmed.", "Pick None for the speaker, or no card.");
+        }
+        // The speaker is put back over the words (and over their line) as a square piece of the picture: a round window and rounded corners would show
+        // it past their edge.
+        let cut_by = |wanted: crate::clips::Group| mappings.iter().any(|mapping| [mapping.two, mapping.three, mapping.four].contains(&Some(wanted)));
+        if lined && cut_by(crate::clips::Group::Pip) {
+            return conflict("cutout", "A line round the speaker does not go with the round window of picture in picture.", "Pick another frame for two people, or None for the speaker.");
+        }
+        if lined && mappings.iter().any(|mapping| mapping.pad.is_some_and(Pad::is_round)) {
+            return conflict("cutout", "A line round the speaker needs a picture with square corners.", "Pick None or Padding for the edges, or None for the speaker.");
+        }
+        // Words behind the speaker are very big words across one picture: a frame of several pictures (and a card's page) would cut them into pieces.
+        let behind = mappings.iter().any(|mapping| mapping.caption_place == Some(crate::clips::CaptionPlace::Behind)) && !mappings.iter().any(|mapping| mapping.captions_off);
+        if behind && (card || cut_by(crate::clips::Group::Stacked) || cut_by(crate::clips::Group::Grid) || cut_by(crate::clips::Group::Pip)) {
+            return conflict("capPos", "Words behind the speaker need one picture.", "Pick Whole shot or Speaker only for the shots with several people, or another place for the captions.");
         }
         // The glowing line is the captions of the clip's big moments, written over the picture: with no captions, or with a card (whose captions are on its page), there would be none.
         if mappings.iter().any(|mapping| matches!(mapping.emph, Some(Emph::Line | Emph::LineSkull))) {
@@ -608,6 +635,9 @@ impl StyleChoice {
                 next.frame = SOLO.into();
                 all(&mut next, SPEAKER);
             }
+            // The head window and the drawn head go together: its box is made for that window.
+            None if group == "frame" && option == HEAD => (next.size, next.bg) = (TALL_SIZE.into(), HEAD.into()),
+            None if group == "bg" && option == HEAD => (next.size, next.frame) = (TALL_SIZE.into(), HEAD.into()),
             None if group == "frame" && is_window(option) => next.size = TALL_SIZE.into(),
             None if group == "frame2" && option == SIDE => next.cap_pos = BELOW.into(),
             None => {}
@@ -753,6 +783,8 @@ impl StyleChoice {
                 }
                 Some(Behind::Image { file: file.to_string() })
             }
+            // A picture of the app's own, put in the Clipkit home folder the first time it is needed.
+            Background::Head => Some(Behind::Image { file: super::art::file(&crate::paths::home(), super::art::HEAD)?.display().to_string() }),
         })
     }
 
@@ -878,6 +910,7 @@ impl StyleChoice {
             emph: mappings.iter().find_map(|mapping| mapping.emph),
             cuts: mappings.iter().find_map(|mapping| mapping.cuts),
             edits: None,
+            cutout: mappings.iter().find_map(|mapping| mapping.cutout.clone()),
         };
         Ok(Built {
             layout,

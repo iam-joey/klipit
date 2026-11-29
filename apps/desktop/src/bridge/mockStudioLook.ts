@@ -8,14 +8,17 @@ const TEXT =
 
 const band = { picture: { x: 0, y: 576, width: 1080, height: 608 } };
 const zones = { captions: { x: 60, y: 1207, width: 960, height: 301 }, title: { x: 60, y: 332, width: 960, height: 221 } };
-/** The window frames: how tall each window is when it is as wide as the frame (`Framing::window`). */
-const WINDOWS: Record<string, number> = { tall: 1350, square: 1080, close: 608 };
+/** The window frames: how tall each window is here (`Framing::window` for a window as wide as the frame; the head window is narrower, and so less tall). */
+const WINDOWS: Record<string, number> = { tall: 1350, square: 1080, close: 608, head: 480 };
+/** The head window is kept from the sides of the frame (`Framing::inset`). */
+const INSETS: Record<string, number> = { head: 114 };
 /** The full-screen frame's picture fills the frame; a window is the same crop in the middle of it, the captions under it. */
 const placed = (frame: string) => {
   const height = WINDOWS[frame];
   if (!height) return { placement: { picture: { x: 0, y: 0, width: 1080, height: 1920 } }, safe_zones: { captions: { x: 60, y: 1480, width: 960, height: 300 }, title: { x: 60, y: 960, width: 960, height: 221 } } };
   const y = Math.round((1920 - height) / 2);
-  return { placement: { picture: { x: 0, y, width: 1080, height } }, safe_zones: { captions: { x: 60, y: y + height + 24, width: 960, height: 300 }, title: { x: 60, y: Math.max(60, y - 244), width: 960, height: 220 } } };
+  const inset = INSETS[frame] ?? 0;
+  return { placement: { picture: { x: inset, y, width: 1080 - 2 * inset, height } }, safe_zones: { captions: { x: 60, y: y + height + 24, width: 960, height: 300 }, title: { x: 60, y: Math.max(60, y - 244), width: 960, height: 220 } } };
 };
 const planOf = (frame: string): StudioPlan => {
   const layout = frame === "centered" ? "band_on_black" : "speaker_focus";
@@ -34,7 +37,7 @@ const planOf = (frame: string): StudioPlan => {
 /** `title` becomes the headline. Ready for any clip id; the words are the same. */
 export function mockStudioLook(clip: string, title: string): StudioLook {
   const words = TEXT.split(" ").map((text, index) => ({ text, start: 10 + index * 0.42, end: 10 + index * 0.42 + 0.36, confidence: 0.99 }));
-  const frames = ["solo", "tall", "square", "close", "centered"];
+  const frames = ["solo", "tall", "square", "close", "head", "centered"];
   return {
     clip: {
       id: clip,

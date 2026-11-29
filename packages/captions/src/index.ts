@@ -13,6 +13,6 @@ export type { StickerArt, StickerIndex, Stickers } from './effects.ts';
 export { Problem } from './problem.ts';
 export type { Code } from './problem.ts';
 export { createScene } from './scene.ts';
-export type { Scene, SceneOptions, Shown } from './scene.ts';
+export type { Layer, Scene, SceneOptions, Shown } from './scene.ts';
 export { parseStyle, StyleSet } from './styles.ts';
 export type { CaptionStyle, Highlight, Style, SubLine, TitleStyle } from './styles.ts';

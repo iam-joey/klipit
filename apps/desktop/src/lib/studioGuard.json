@@ -14,6 +14,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -42,6 +43,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "the usual choice",
@@ -87,6 +89,7 @@
         "capPos": "below",
         "cardIn": "fade",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "logocard",
@@ -115,6 +118,7 @@
         "titlePos": "middle",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "a logo on the card the picture fades to, a plain title over the middle",
@@ -171,6 +175,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -199,6 +204,7 @@
         "titlePos": "bottom",
         "watermark": "handle"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "the handle as a watermark at the bottom left, the title box over the lower part",
@@ -251,6 +257,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -279,6 +286,7 @@
         "titlePos": "middle",
         "watermark": "logo"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "the logo at the bottom in the middle, a title with a second line over the middle",
@@ -332,6 +340,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -360,6 +369,7 @@
         "titlePos": "top",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "two serif lines moved to the top",
@@ -408,6 +418,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -436,6 +447,7 @@
         "titlePos": "top",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "the title box at the top of a full-screen picture",
@@ -482,6 +494,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -510,6 +523,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "two people stacked, the captions below",
@@ -555,6 +569,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -583,6 +598,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "full screen with the captions below, two people side by side, three stacked, four in a grid",
@@ -628,6 +644,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -656,6 +673,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "full screen following the speaker, picture in picture for two, no captions",
@@ -702,6 +720,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -730,6 +749,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "a square window on a blurred background",
@@ -778,6 +798,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -806,6 +827,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "a post card",
@@ -857,6 +879,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -885,6 +908,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "the news card",
@@ -933,6 +957,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -961,6 +986,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "a poll with its own words",
@@ -1012,6 +1038,7 @@
         "capPos": "over",
         "cardIn": "cut",
         "commentText": "  Is this actually true?  ",
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -1040,6 +1067,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "a comment, the captions over the picture",
@@ -1089,6 +1117,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -1117,6 +1146,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "a hook box sticker",
@@ -1165,6 +1195,7 @@
         "capPos": "middle",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -1193,6 +1224,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "the solo frame with the captions in the middle",
@@ -1238,6 +1270,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "zoom",
         "ending": "handle",
@@ -1266,6 +1299,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [
         {
           "end": 15.26,
@@ -1334,6 +1368,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "follow",
@@ -1362,6 +1397,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "a second line and the follow badge",
@@ -1411,6 +1447,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -1439,6 +1476,7 @@
         "titlePos": "auto",
         "watermark": "logo"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "the logo watermark",
@@ -1489,6 +1527,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -1517,6 +1556,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [
         {
           "end": 10.28,
@@ -1571,6 +1611,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -1599,6 +1640,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "a colour background, 4:5, rounded",
@@ -1650,6 +1692,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -1678,6 +1721,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "a picture of their own behind the clip",
@@ -1727,6 +1771,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -1755,6 +1800,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [
         {
           "end": 16.12,
@@ -1814,6 +1860,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "shake",
         "ending": "stop",
@@ -1842,6 +1889,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [
         {
           "end": 16.12,
@@ -1917,6 +1965,7 @@
         "capPos": "over",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -1945,6 +1994,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "a glowing spoken word over the picture",
@@ -1990,6 +2040,7 @@
         "capPos": "top",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -2018,6 +2069,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "story lines near the top of the picture",
@@ -2063,6 +2115,7 @@
         "capPos": "middle",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -2091,6 +2144,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [
         {
           "end": 16.12,
@@ -2147,6 +2201,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "leak",
         "emph": "pushin",
         "ending": "stop",
@@ -2175,6 +2230,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [
         {
           "end": 16.12,
@@ -2234,6 +2290,7 @@
         "capPos": "below",
         "cardIn": "glow",
         "commentText": null,
+        "cutout": "none",
         "cuts": "dissolve",
         "emph": "none",
         "ending": "handle",
@@ -2262,6 +2319,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "a quick dissolve at the cuts and the glow card",
@@ -2318,6 +2376,7 @@
         "capPos": "below",
         "cardIn": "fade",
         "commentText": null,
+        "cutout": "none",
         "cuts": "slide",
         "emph": "none",
         "ending": "handle",
@@ -2346,6 +2405,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "a quick slide at the cuts and the fade to the card",
@@ -2402,6 +2462,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "dip",
         "emph": "none",
         "ending": "stop",
@@ -2430,6 +2491,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": false,
       "name": "a dip to black at the cuts",
@@ -2476,6 +2538,7 @@
         "capPos": "low",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -2504,6 +2567,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "a tall window with rounded corners, a small yellow word at its bottom, a plain headline with an emoji",
@@ -2552,6 +2616,7 @@
         "capPos": "over",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -2580,6 +2645,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "a square window, slanted glowing captions, small capitals above it",
@@ -2627,6 +2693,7 @@
         "capPos": "chest",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -2655,6 +2722,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "a serif glow line under the face of a full frame",
@@ -2700,6 +2768,7 @@
         "capPos": "beside",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "lineskull",
         "ending": "stop",
@@ -2728,6 +2797,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [
         {
           "end": 16.12,
@@ -2816,6 +2886,7 @@
         "capPos": "middle",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "laugh",
         "ending": "stop",
@@ -2844,6 +2915,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [
         {
           "end": 15.66,
@@ -2917,6 +2989,7 @@
         "capPos": "below",
         "cardIn": "cut",
         "commentText": null,
+        "cutout": "none",
         "cuts": "hard",
         "emph": "none",
         "ending": "stop",
@@ -2945,6 +3018,7 @@
         "titlePos": "auto",
         "watermark": "none"
       },
+      "draws_with_matte": false,
       "effects": [],
       "fills_frame": true,
       "name": "a two-line serif title and no captions",
@@ -2969,6 +3043,230 @@
         "title": {
           "look": "serif_two",
           "mode": "bar"
+        }
+      }
+    },
+    {
+      "blur_fills": true,
+      "captions_style": "giant_caps",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "onebyone",
+        "capLook": "giantcaps",
+        "capPos": "behind",
+        "cardIn": "cut",
+        "commentText": null,
+        "cutout": "none",
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "close",
+        "frame2": "whole",
+        "frame3": "whole",
+        "frame4": "whole",
+        "handle": null,
+        "headline": "off",
+        "logo": null,
+        "look": "natural",
+        "markPos": "tr",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "hard",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none",
+        "titlePos": "auto",
+        "watermark": "none"
+      },
+      "draws_with_matte": true,
+      "effects": [],
+      "fills_frame": true,
+      "name": "giant words behind the speaker",
+      "recipe": {
+        "captions": {
+          "anim": "onebyone",
+          "place": "behind"
+        },
+        "frame": "close",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "several": {
+          "four": "whole",
+          "three": "whole",
+          "two": "whole"
+        },
+        "title": {
+          "mode": "off"
+        }
+      }
+    },
+    {
+      "blur_fills": true,
+      "captions_style": "cream_side",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "fullline",
+        "capLook": "creamside",
+        "capPos": "beside",
+        "cardIn": "cut",
+        "commentText": null,
+        "cutout": "outlinedim",
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "close",
+        "frame2": "whole",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "handle": null,
+        "headline": "off",
+        "logo": null,
+        "look": "natural",
+        "markPos": "tr",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none",
+        "titlePos": "auto",
+        "watermark": "none"
+      },
+      "draws_with_matte": true,
+      "effects": [],
+      "fills_frame": true,
+      "name": "a line round the speaker with a darker room, cream capitals beside them",
+      "recipe": {
+        "captions": {
+          "anim": "fullline",
+          "place": "beside"
+        },
+        "cutout": {
+          "dim": 0.45,
+          "outline": "#ffffff"
+        },
+        "frame": "close",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "whole"
+        },
+        "title": {
+          "mode": "off"
+        }
+      }
+    },
+    {
+      "blur_fills": true,
+      "captions_style": "speaker_colour",
+      "choice": {
+        "bg": "black",
+        "bgColour": null,
+        "bgFrom": null,
+        "bgImage": null,
+        "bgTo": null,
+        "capAnim": "twoatatime",
+        "capLook": "none",
+        "capPos": "behind",
+        "cardIn": "cut",
+        "commentText": null,
+        "cutout": "none",
+        "cuts": "hard",
+        "emph": "none",
+        "ending": "stop",
+        "frame": "close",
+        "frame2": "whole",
+        "frame3": "speaker",
+        "frame4": "speaker",
+        "handle": null,
+        "headline": "off",
+        "logo": null,
+        "look": "natural",
+        "markPos": "tr",
+        "music": "steady",
+        "musicPeak": -1.5,
+        "musicRise": 5.0,
+        "musicVolume": -6.0,
+        "name": null,
+        "opening": "vopen",
+        "pad": "0",
+        "pollA": null,
+        "pollB": null,
+        "pollQuestion": null,
+        "size": "9:16",
+        "subLine": null,
+        "template": "none",
+        "titlePos": "auto",
+        "watermark": "none"
+      },
+      "draws_with_matte": false,
+      "effects": [],
+      "fills_frame": true,
+      "name": "behind the speaker with the captions off",
+      "recipe": {
+        "captions": {
+          "anim": "twoatatime",
+          "off": true,
+          "place": "behind"
+        },
+        "frame": "close",
+        "music": {
+          "family": "slowed-phonk",
+          "level": -6.0,
+          "track": null
+        },
+        "name": "studio",
+        "opening": {
+          "kind": "vertical_open",
+          "lead": 0.033,
+          "seconds": 1.766,
+          "start_height": 0.033
+        },
+        "several": {
+          "four": "speaker",
+          "three": "speaker",
+          "two": "whole"
+        },
+        "title": {
+          "mode": "off"
         }
       }
     }

@@ -1559,6 +1559,7 @@ fn draw_captions(
         content_type: &content_type,
         style,
         fps,
+        cancel: None,
     };
     let done = captions::run(&paths::home(), &folder, &files, &options, &mut |clip| {
         println!(

@@ -555,6 +555,10 @@ fn fingerprint(
             crate::music::Library::open(run.home).and_then(|library| library.file(&music.track))?;
         whole["music"] = json!([music, file_stamp(&file)]);
     }
+    // A clip whose look is drawn with its matte (words behind the speaker, a line round them) is made again when the matte is another.
+    if let Some(matte) = crate::matte::of(run.folder, clip).held() {
+        whole["matte"] = json!(matte.print());
+    }
     // The same for a style preset's recipe (the opening, the end card and what the layout needs of it); a logo is told apart by its size and time.
     if let Some(recipe) = &clip.recipe {
         whole["recipe"] = json!(recipe);
@@ -756,6 +760,7 @@ fn draw_big(run: &Run, clip: &ClipFile, drawn: &CaptionList, pictures: &captions
         content_type: run.content_type(),
         style: drawn.style.as_deref(),
         fps: drawn.fps.map(|fps| fps.round() as u32),
+        cancel: Some(run.cancel),
     };
     captions::run_big(run.home, run.folder, std::slice::from_ref(file), &options, run.size)?;
     Ok(pictures.of(&clip.id))
@@ -847,6 +852,8 @@ fn export_one(
 
     on_event(Event::Mixing);
     let picture = probe(&found.file, source_start)?;
+    let matte = crate::matte::of(folder, clip);
+    let matte = matte.for_picture(clip, &picture);
     // What was downloaded is the biggest picture the original has (a taller one is fetched where there is one), so a picture too
     // small for the size is not turned away: it is enlarged, and the person is told.
     let warning = (!run.size.picture_fills(picture.width, picture.height))
@@ -875,6 +882,7 @@ fn export_one(
             clip,
             picture: &picture,
             captions: Some(drawn_in),
+            matte: matte.map(crate::matte::Held::standing),
             sound: &sound,
             out: target,
             mode: options.mode,

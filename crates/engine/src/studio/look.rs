@@ -97,6 +97,12 @@ pub struct Look {
     /// How round the corners of a picture with rounded corners are, in pixels on the frame: the plan for rounded corners is the plan without them, with this on
     /// each piece that has no roundness of its own (a card's window and a round window keep theirs). The window makes it.
     pub corner_radius: u32,
+    /// The pictures that ship with the app for a background of the list, by the option's id (`head`), as files the window can ask to show.
+    pub art: BTreeMap<String, String>,
+    /// How much of the clip its matte is too poor to draw with (0 to 1), for a clip whose look is drawn with one: all of it when the matte could not be made.
+    /// The window says so in plain words when that is most of the clip.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matte_poor: Option<f64>,
     /// For a gaming clip: its title as the title box draws it, the words and the sticker of the emoji at the end (the hook the model wrote has the emoji as a character, which the box's
     /// font cannot draw). The clip's own recipe has them when it was made as a gaming clip; a style put on it in the studio makes them the same way.
     pub gaming_title: Option<GamingTitle>,
@@ -107,6 +113,15 @@ pub struct Look {
 pub struct GamingTitle {
     pub text: Option<String>,
     pub emoji: Option<String>,
+}
+
+/// One frame of a clip's picture for the stills of the studio screen, and who is a person in it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Frame {
+    pub file: PathBuf,
+    /// The frame's matte, a picture of the same shape that is white where a person is and see-through elsewhere; none when nobody can be cut out of it
+    /// cleanly (a still is then drawn as the look falls back).
+    pub matte: Option<PathBuf>,
 }
 
 /// The key of the plan of a one-person frame (`frame`, an option of the list's first group) with a choice for each group the clip has shots for (`picks`: the
@@ -390,7 +405,12 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str, 
             })
         })
         .collect();
+    // The app's own background pictures, where the window can ask to show them (put in the home folder when they are not there).
+    let art = [("head", super::art::HEAD)].into_iter().filter_map(|(id, name)| Some((id.to_string(), super::art::file(&crate::paths::home(), name).ok()?.display().to_string()))).collect();
+    let matte_poor = crate::matte::of(folder, &clip).poor_share();
     Look {
+        art,
+        matte_poor,
         fps: crate::captions::fps_of(&manifest.info),
         clip,
         found,
@@ -449,14 +469,21 @@ pub fn preview_copy_for_video(key: &str, clip: &str) -> Result<Picture> {
 
 /// One frame of a clip's picture as a small JPEG file, the one shown `at` seconds of the whole video, made now if it is not there: what the small stills
 /// of the studio screen are drawn from. Kept beside the preview copy, and removed with it.
-pub fn frame_for_video(key: &str, clip: &str, at: f64) -> Result<PathBuf> {
+pub fn frame_for_video(key: &str, clip: &str, at: f64) -> Result<Frame> {
     let folder = crate::results::folder_of(key);
     let manifest = intake::open(&folder)?;
     let clip = clips::load(&one_clip(&folder, clip)?)?;
     let span = reach(&clip, manifest.info.duration);
     let found = part_for(&folder, &manifest, span.0, span.1, Size::default().width())?;
     let original = Picture { file: found.file, source_start: found.source_start, playable: false };
-    copy::frame(&folder, &clip.id, &original, at.clamp(span.0, span.1))
+    let frame = copy::frame(&folder, &clip.id, &original, at.clamp(span.0, span.1))?;
+    // The frame's matte goes with it (who is a person in it), for the stills of the looks that put words behind the speaker or a line round them. A frame
+    // that has none (nobody in it, no Vision) is drawn without, and the stills say so by showing the look as it falls back.
+    let matte = crate::matte::still(&frame, (clip.video.width, clip.video.height)).unwrap_or_else(|error| {
+        tracing::debug!(error = format!("{error:#}"), "no matte for a still");
+        None
+    });
+    Ok(Frame { file: frame, matte })
 }
 
 #[cfg(test)]
@@ -506,16 +533,16 @@ mod tests {
     #[test]
     fn the_first_plans_are_the_choice_and_each_option_one_press_away_not_every_mix() {
         let usual = StyleChoice::default();
-        // A clip with one person in every shot: the five frames, and the cards.
-        assert_eq!(first_keys("podcast", &usual, &[]), ["frame:centered", "frame:solo", "frame:tall", "frame:square", "frame:close", "post_card", "news_card"]);
-        // With shots of two people: the choice, the four other frames with its choice for two, and the four other choices for two.
+        // A clip with one person in every shot: the six frames, and the cards.
+        assert_eq!(first_keys("podcast", &usual, &[]), ["frame:centered", "frame:solo", "frame:tall", "frame:square", "frame:close", "frame:head", "post_card", "news_card"]);
+        // With shots of two people: the choice, the five other frames with its choice for two, and the four other choices for two.
         let two = first_keys("podcast", &usual, &[2]);
-        assert_eq!(two.len(), 1 + 4 + 4 + 2);
+        assert_eq!(two.len(), 1 + 5 + 4 + 2);
         assert_eq!(two[0], "frame:centered+2whole");
         assert!(two.contains(&"frame:solo+2whole".to_string()) && two.contains(&"frame:centered+2stacked".to_string()) && !two.contains(&"frame:solo+2stacked".to_string()));
-        // Shots of two, three and four: 1 + 4 + 4 + 2 + 2 + 2 keys, where every mix would be 225.
+        // Shots of two, three and four: 1 + 5 + 4 + 2 + 2 + 2 keys, where every mix would be 270.
         let all = first_keys("podcast", &usual, &[2, 3, 4]);
-        assert_eq!(all.len(), 1 + 4 + 4 + 2 + 2 + 2);
+        assert_eq!(all.len(), 1 + 5 + 4 + 2 + 2 + 2);
         assert_eq!(all[0], "frame:centered+2whole+3speaker+4speaker");
         let mut once = all.clone();
         once.sort();

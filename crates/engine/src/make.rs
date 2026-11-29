@@ -719,10 +719,27 @@ fn run_phases(
         .collect();
     let drawn = stale.len();
     if !stale.is_empty() {
+        // A look that is drawn with the clip's matte (words behind the speaker, a line round them) has it made first, once for the clip: a minute or so
+        // for a minute of clip, said as it goes and stopped when the job is.
+        let cut_out: Vec<&ClipFile> = loaded.iter().filter(|(file, clip)| stale.contains(file) && crate::matte::of(&folder, clip) == crate::matte::State::Missing).map(|(_, clip)| clip).collect();
+        for (n, clip) in cut_out.iter().enumerate() {
+            let which = if cut_out.len() > 1 { format!(" (clip {} of {})", n + 1, cut_out.len()) } else { String::new() };
+            let mut said = -1;
+            let mut tell = |done: i64, of: i64| {
+                let percent = done * 100 / of.max(1);
+                if percent != said {
+                    said = percent;
+                    on_event(Event::Working(format!("Cutting out the speaker{which}: {percent}%")));
+                }
+            };
+            tracing::info!(clip = clip.id, "cutting the speaker out of a clip, for a look that is drawn with its matte");
+            crate::matte::ensure(&folder, &manifest, clip, &mut crate::matte::Watch { cancel: Some(cancel), progress: Some(&mut tell) })?;
+        }
         let caption_options = captions::Options {
             content_type: &content_type,
             style: options.style,
             fps: Some(fps),
+            cancel: Some(cancel),
         };
         let mut done = 0;
         captions::run(&home, &folder, &stale, &caption_options, &mut |clip| {

@@ -257,6 +257,9 @@ pub struct Preset {
     /// A card or sticker the title goes on, in place of the headline.
     #[serde(default)]
     pub template: Option<Template>,
+    /// The speaker cut out of the picture with a line round them (`recipe.cutout`).
+    #[serde(default)]
+    pub cutout: Option<clips::Cutout>,
 }
 
 /// The edit recipes of a preset.
@@ -522,6 +525,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         edit_ending: None,
         emph: preset.emph,
         cuts: preset.cuts,
+        cutout: preset.cutout.clone(),
         template: preset.template.clone(),
     })
 }

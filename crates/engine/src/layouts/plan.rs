@@ -264,7 +264,7 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let size = (f64::from(scan.width), f64::from(scan.height));
     // The zones are those of the clip's shape, with the card's padding when it has one: the layouts read nothing else of either.
     let look = Look::of(clip);
-    let tuning = Tuning { shape: look.shape, room: look.pad.has_room(), whole: fill, window: look.frame.and_then(Framing::window), cutout: false };
+    let tuning = Tuning { shape: look.shape, room: look.pad.has_room(), whole: fill, window: look.frame.and_then(Framing::window), cutout: false, inset: look.frame.and_then(Framing::inset) };
     let tuned = shared.tuned(inputs.settings, tuning);
     let settings = &*tuned;
     // The same with the limits of people cut out of a shot with several in it.
@@ -388,7 +388,7 @@ fn preferred(clip: &ClipFile, inputs: &Inputs, time: f64, has_camera: bool) -> S
 fn single_layout(frame: Framing, blur: bool) -> Option<&'static str> {
     match (frame, blur) {
         // The window frames are the solo crop in a window (`settings::Zones::window_height`).
-        (Framing::Solo | Framing::Tall | Framing::Square | Framing::Close, _) => Some(SpeakerFocus.name()),
+        (Framing::Solo | Framing::Tall | Framing::Square | Framing::Close | Framing::Head, _) => Some(SpeakerFocus.name()),
         (Framing::Centered, false) => Some(BandOnBlack.name()),
         (Framing::Wide, false) => Some(FullFrameOnDark.name()),
         (Framing::Centered | Framing::Wide, true) => Some(FALLBACK),

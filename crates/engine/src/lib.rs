@@ -21,6 +21,7 @@ pub mod library;
 pub mod logging;
 pub mod machine;
 pub mod make;
+pub mod matte;
 pub mod model;
 pub mod moments;
 pub mod music;

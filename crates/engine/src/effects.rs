@@ -310,6 +310,7 @@ pub(crate) fn redraw(
         content_type: &content_type,
         style: None,
         fps: Some(captions::fps_of(&manifest.info)),
+        cancel: None,
     };
     captions::run(home, folder, files, &options, &mut |_| {})?;
     Ok(true)
@@ -549,6 +550,7 @@ mod tests {
                     content_type: "podcast",
                     style: None,
                     fps: Some(25),
+                    cancel: None,
                 },
                 &mut |_| {},
             )
