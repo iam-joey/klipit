@@ -605,6 +605,11 @@ mod tests {
             "Never pad",
             "Under about 25 seconds is right only for one beat that ends on its punch",
             "is unfinished: read on, and end after the thing that was promised has happened",
+            // The end: the eventful stretch, the later of two, never a question or the first line of the next thing.
+            "run on while they do, to the end of that eventful stretch, and not to the first sentence end after the payoff",
+            "Of two sentences that both work as the last, take the later one",
+            "Never end on a question, and never on the first line of the next thing",
+            "lean long",
         ] {
             assert!(gaming.contains(said), "the gaming prompt does not say: {said}");
         }

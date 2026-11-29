@@ -79,6 +79,8 @@ pub struct Card {
     pub layout: String,
     pub style: String,
     pub sounds_on: bool,
+    /// Whether the clip has a song under it.
+    pub music_on: bool,
     /// What the clip does about swear words: "show", "star", "star_mute" or "star_bleep".
     pub swears: SwearMode,
     pub ticked: bool,
@@ -352,6 +354,7 @@ fn card(clip: &ClipFile, row: &ClipRow, folder: &Path) -> Card {
         layout: layout_of(clip),
         style: clip.captions.style.clone(),
         sounds_on: clip.sounds.on,
+        music_on: clip.music.is_some(),
         swears: clip.captions.swears,
         ticked: row.ticked,
         exported: row
@@ -606,12 +609,13 @@ mod tests {
         assert_eq!((card.shown, card.label.as_str()), (9.5, "Banger"));
         assert!(card.ticked && card.preview.is_none());
         // A clip with no music has no song to add; one with a song of the music folder has its card.
-        assert!(card.song.is_none());
+        assert!(card.song.is_none() && !card.music_on);
         with_home("results-card-song", || {
             crate::music::testing::own_songs(&paths::home(), "results-card-songs", &[("one", "Love Me Not", Some("Ann"), "hype")]);
             clip.music = Some(crate::clips::Music::new("one"));
-            let song = super::card(&clip, &row, Path::new("/nowhere")).song.unwrap();
-            assert_eq!(song.song.title, "Love Me Not");
+            let with_song = super::card(&clip, &row, Path::new("/nowhere"));
+            assert!(with_song.music_on);
+            assert_eq!(with_song.song.unwrap().song.title, "Love Me Not");
         });
         assert!(
             card.exported.is_empty(),

@@ -1,20 +1,25 @@
 //! The last checks on a gaming clip's cut, made in code after the model has chosen its start and end.
 //!
-//! The model that cuts a clip and the viewer that judges it both let three faults through in the test runs, each of which a program can
+//! The model that cuts a clip and the viewer that judges it both let four faults through in the test runs, each of which a program can
 //! see without them:
 //!
 //! * the picker's own punch line was outside the final cut (the clip ended six seconds before the line its title was built on);
 //! * a clip ended a fraction of a second before the loudest second of its reaction (a shout or a laugh that the cut then chopped off);
-//! * a clip of 15 to 20 seconds stopped in the middle of its story, where a short clip is right only for one beat that ends on its punch.
+//! * a clip of 15 to 20 seconds stopped in the middle of its story, where a short clip is right only for one beat that ends on its punch;
+//! * a clip ran on past the last sentence of the outcome the picker named and ended on a question or on the first line of the next
+//!   thing ("Okay. Where are the jets?"), which a viewer takes for a clip cut off at the start of something else.
 //!
 //! So: the joke's line is brought inside the cut; an end that falls just before a loud or laughing second is moved past it, to the next
 //! place a line is finished; and a clip under [`super::limits::short_needs_punch`] seconds that does not end on its punch is grown to the
 //! next finished outcome (the end the picker gave it, or the next finished line that makes it long enough), or dropped when there is
-//! none. Nothing here makes a clip longer than the longest a clip may be.
+//! none; and an end on a question or on the line that opens the next thing, after the picker's last sentence of the outcome, goes back
+//! to the last sentence before it that is neither (never into the outcome, and never off a punch line, even one that is a question: "What
+//! am I doing?"). Nothing here makes a clip longer than the longest a clip may be.
 
-use super::limits::{longest, short_needs_punch};
-use super::shape::{end_from, ends_on_its_punch, retarget, start_near, transcribed_until};
+use super::limits::{longest, short_needs_punch, shortest_kept};
+use super::shape::{end_from, ends_on_its_punch, punches, retarget, start_near, transcribed_until};
 use super::windows::Signals;
+use crate::picks::endings::{is_question, starts_the_next_thing};
 use crate::picks::{Adjustment, Pick};
 use crate::speech::Transcript;
 
@@ -49,6 +54,31 @@ fn loud_second_at_the_end(signals: &Signals, end: f64) -> Option<usize> {
     };
     let at = end.max(0.0) as usize;
     (at..=at + 1).find(|second| flagged(*second) && *second as f64 + 1.0 > end + 0.3)
+}
+
+/// Where a cut that ends at `end` goes back to when its last sentence is a question or opens the next thing and comes after the last
+/// sentence of the outcome the picker named (`until`): the end of the last sentence before it that is neither, a breath after it, but
+/// never earlier than the end of the sentence the picker closed on. A sentence that holds a punch line (`punches`: the joke's line and the
+/// marked punchlines) is never cut, whatever it is. `None` when the end is fine, or when going back would leave the clip under the least
+/// a clip may be.
+fn back_to_the_outcome(transcript: &Transcript, start: f64, end: f64, until: f64, punches: &[f64]) -> Option<f64> {
+    let sentences = &transcript.sentences;
+    let closing = sentences.iter().rposition(|sentence| sentence.start < until - 0.05)?;
+    let held = sentences.iter().rposition(|sentence| sentence.start < end - 0.3)?;
+    let holds_a_punch = |at: usize| punches.iter().any(|punch| *punch >= sentences[at].start - 0.05 && *punch <= sentences[at].end + 0.5);
+    let wrong = |at: usize| at > closing && !holds_a_punch(at) && (is_question(&sentences[at].text) || starts_the_next_thing(&sentences[at].text));
+    if held <= closing || !wrong(held) {
+        return None;
+    }
+    let mut last = held;
+    while wrong(last) {
+        last -= 1;
+    }
+    let sentence = &sentences[last];
+    let word = transcript.words.get(sentence.first_word + sentence.word_count.saturating_sub(1)).filter(|word| (word.end - sentence.end).abs() < 1.5)?;
+    let quiet = transcript.words.get(sentence.first_word + sentence.word_count).map_or(9.0, |next| next.start - word.end);
+    let back = word.end + 0.35f64.min((quiet - 0.06).max(0.0));
+    (back < end - 0.05 && back - start >= shortest_kept()).then_some(back)
 }
 
 /// Checks the cut of `pick` (see the module's notes) and mends it. `dead` says whether a second of the stream is a pause screen, a menu
@@ -87,8 +117,22 @@ pub fn check(pick: &mut Pick, transcript: &Transcript, signals: Option<&Signals>
             end = later;
         }
     }
-    // 3. A short clip stays only when it is one beat that ends on its punch; another is grown to the next finished outcome.
-    if end - start < short_needs_punch() && !ends_on_its_punch(pick, start, end, moment) {
+    // 3. The clip does not end on a question or on the first line of the next thing after the picker's last sentence of the outcome:
+    // it goes back to the last sentence that is neither, when what is left is still a clip (22 s, or a beat that ends on its punch). The
+    // end is then the picker's own outcome and is not grown again by the next step.
+    let mut closed_on_the_outcome = false;
+    // (Not when the stand-alone pass chose the end on a question on purpose, because the action had not landed before it.)
+    let on_purpose = pick.adjustments.iter().any(|adjustment| adjustment.reason.contains(super::standalone::QUESTION_END));
+    if let Some(until) = pick.story.as_ref().map(|story| story.until).filter(|until| *until > start && !on_purpose) {
+        let back = back_to_the_outcome(transcript, start, end, until, &punches(pick)).filter(|back| back - start >= short_needs_punch() || ends_on_its_punch(pick, start, *back, moment));
+        if let Some(back) = back {
+            said.push(format!("the clip ended on a question or on the line that begins the next thing, after the outcome the picker closed on ({until:.1} s): the end is {back:.1} s (it was {end:.1})"));
+            end = back;
+            closed_on_the_outcome = true;
+        }
+    }
+    // 4. A short clip stays only when it is one beat that ends on its punch; another is grown to the next finished outcome.
+    if !closed_on_the_outcome && end - start < short_needs_punch() && !ends_on_its_punch(pick, start, end, moment) {
         // Only as far as the stream was written down: what follows a hole in the transcript is not known, and is not grown into.
         let known = (transcribed_until(&transcript.words, (end - 2.0).max(start)) + 0.5).min(duration);
         let until = (end + MOST_GROWN).min(start + longest()).min(known);
@@ -130,9 +174,7 @@ fn note(pick: &mut Pick, text: String) {
 
 /// Checks every pick of `picks` (see [`check`]) and takes out those that are not clips. Returns how many were moved and how many dropped.
 pub fn apply(picks: &mut Vec<Pick>, transcript: &Transcript, signals: Option<&Signals>, duration: f64) -> (usize, usize) {
-    let usual = signals.and_then(|signals| signals.visual.as_ref()).map_or(0.0, super::gate::usual_detail);
-    let off = signals.and_then(|signals| signals.visual.as_ref()).is_some_and(|track| super::gate::mostly_dead(track, usual));
-    let dead = |at: f64| !off && signals.and_then(|signals| signals.visual.as_ref()).is_some_and(|track| super::gate::dead_second(track, usual, at.max(0.0) as usize));
+    let dead = super::gate::dead_seconds(signals.and_then(|signals| signals.visual.as_ref()));
     let (mut moved, before) = (0, picks.len());
     picks.retain_mut(|pick| match check(pick, transcript, signals, &dead, duration) {
         Checked::Fine => true,
@@ -260,6 +302,115 @@ mod tests {
         let mut picks = vec![pick(50.0, 66.0, (60.5, 64.0)), stub];
         assert_eq!(apply(&mut picks, &holed, None, 200.0), (0, 1));
         assert_eq!(picks.len(), 1);
+    }
+
+    /// Sentences given as (text, first second, last second): their words spread evenly between the two, and a transcript of them.
+    fn said(parts: &[(&str, f64, f64)]) -> Transcript {
+        let (mut words, mut sentences) = (Vec::new(), Vec::new());
+        for (text, from, to) in parts {
+            let first = words.len();
+            let each: Vec<&str> = text.split_whitespace().collect();
+            let step = (to - from) / each.len() as f64;
+            for (index, word) in each.iter().enumerate() {
+                let start = from + index as f64 * step;
+                words.push(Word { text: (*word).into(), start, end: start + step * 0.9, confidence: 0.9 });
+            }
+            sentences.push(Sentence { text: (*text).into(), start: *from, end: *to, first_word: first, word_count: each.len() });
+        }
+        Transcript { language: "en".into(), model: "x".into(), words, sentences }
+    }
+
+    /// A pick of `start` to `end` whose outcome the picker closed on at `until`, with its punch line at `line`.
+    fn closed_on(start: f64, end: f64, until: f64, line: (f64, f64)) -> Pick {
+        let mut pick = pick(start, end, line);
+        pick.story = Some(Story { setup: "s".into(), payoff: 2, outcome: "o".into(), from: start, payoff_from: line.0, payoff_to: line.1, until });
+        pick
+    }
+
+    #[test]
+    fn a_clip_that_ran_on_past_the_outcome_to_a_question_or_the_first_line_of_the_next_thing_goes_back_to_the_outcome() {
+        // The aunt clip of a test run: the picker closed on "We are in." (62 s); the stand-alone pass moved the end onto "Okay. Where are
+        // the jets?", the first lines of the next thing.
+        let transcript = said(&[
+            ("I have never invaded the base.", 38.0, 41.0),
+            ("I am just here to visit my aunt.", 50.0, 53.0),
+            ("Here comes the tank.", 55.0, 58.0),
+            ("We are in.", 59.0, 62.0),
+            ("Okay.", 62.8, 63.6),
+            ("Where are the jets?", 64.0, 66.5),
+        ]);
+        let mut aunt = closed_on(38.0, 66.85, 62.0, (50.0, 53.0));
+        assert_eq!(check(&mut aunt, &transcript, None, LIVE, 200.0), Checked::Moved);
+        // The end is a breath after "We are in." and no later; the outcome is whole and the next thing is not in the clip.
+        assert!(aunt.end > 62.0 && aunt.end < 62.5 && aunt.start == 38.0, "{} {}", aunt.start, aunt.end);
+        assert!(aunt.adjustments.last().unwrap().reason.contains("question or on the line that begins the next thing"));
+        // A question that is the only thing after the outcome goes too; a statement after the outcome stays (the aftermath is kept).
+        let questions = said(&[("I have never invaded the base.", 38.0, 41.0), ("We are in.", 59.0, 62.0), ("So where are the jets?", 62.8, 65.0)]);
+        let mut one = closed_on(38.0, 65.35, 62.0, (50.0, 53.0));
+        assert_eq!(check(&mut one, &questions, None, LIVE, 200.0), Checked::Moved);
+        assert!(one.end > 62.0 && one.end < 62.5, "{}", one.end);
+        let reacts = said(&[("I have never invaded the base.", 38.0, 41.0), ("We are in.", 59.0, 62.0), ("That was insane.", 62.8, 65.0)]);
+        let mut kept = closed_on(38.0, 65.35, 62.0, (50.0, 53.0));
+        assert_eq!(check(&mut kept, &reacts, None, LIVE, 200.0), Checked::Fine);
+        assert_eq!(kept.end, 65.35);
+    }
+
+    #[test]
+    fn an_end_on_a_question_the_model_chose_on_purpose_because_the_action_had_not_landed_is_left_alone() {
+        // The aunt clip again: the car is in the air at "We are in." and lands during the questions that follow.
+        let transcript = said(&[
+            ("I have never invaded the base.", 38.0, 41.0),
+            ("Here comes the tank.", 55.0, 58.0),
+            ("We are in.", 59.0, 62.0),
+            ("Where are the jets?", 62.5, 65.4),
+        ]);
+        let mut chosen = closed_on(38.0, 65.75, 58.0, (50.0, 53.0));
+        chosen.adjustments.push(Adjustment { points: 0.0, reason: format!("stand-alone pass: start 38.0 -> 38.0 s; {} ENDS ON A QUESTION: the car lands at 64", super::super::standalone::QUESTION_END) });
+        assert_eq!(check(&mut chosen, &transcript, None, LIVE, 200.0), Checked::Fine);
+        assert_eq!(chosen.end, 65.75);
+        // Without that note the question after the outcome is cut.
+        let mut plain = closed_on(38.0, 65.75, 58.0, (50.0, 53.0));
+        assert_eq!(check(&mut plain, &transcript, None, LIVE, 200.0), Checked::Moved);
+        assert!(plain.end < 62.5, "{}", plain.end);
+    }
+
+    #[test]
+    fn a_punch_line_that_is_itself_a_question_is_never_cut_and_the_outcome_is_never_cut_into() {
+        // "What am I doing?" is the line the clip is built on, said after the sentence the picker closed on: the clip keeps it.
+        let transcript = said(&[
+            ("I am the biggest plane in the sky.", 30.0, 34.0),
+            ("Here I go.", 55.0, 58.0),
+            ("What am I doing?", 59.0, 61.5),
+        ]);
+        let mut plane = closed_on(30.0, 61.85, 58.0, (59.0, 61.5));
+        assert_eq!(check(&mut plane, &transcript, None, LIVE, 200.0), Checked::Fine);
+        assert_eq!(plane.end, 61.85);
+        // With the picker's line elsewhere, the same question is cut, but only back to the sentence the picker closed on, never into it.
+        let mut other = closed_on(30.0, 61.85, 58.0, (31.0, 34.0));
+        assert_eq!(check(&mut other, &transcript, None, LIVE, 200.0), Checked::Moved);
+        assert!(other.end > 58.0 && other.end < 58.5, "{}", other.end);
+        // Nothing the picker named is cut: a clip that ends on the sentence it closed on is as it was, question or not.
+        let ends_on_it = said(&[("I am the biggest plane in the sky.", 30.0, 34.0), ("What am I doing?", 55.0, 58.0)]);
+        let mut same = closed_on(30.0, 58.35, 58.0, (31.0, 34.0));
+        assert_eq!(check(&mut same, &ends_on_it, None, LIVE, 200.0), Checked::Fine);
+        // A cut back that would leave the clip too short is not made.
+        let short = said(&[("I am the biggest plane in the sky.", 38.0, 41.0), ("Here I go.", 41.5, 44.0), ("Okay.", 44.5, 45.0)]);
+        let mut tiny = closed_on(38.0, 45.35, 44.0, (39.0, 41.0));
+        assert_eq!(check(&mut tiny, &short, None, LIVE, 200.0), Checked::Fine);
+        assert_eq!(tiny.end, 45.35);
+    }
+
+    #[test]
+    fn roman_hindi_next_steps_and_questions_after_the_outcome_are_cut_too() {
+        let transcript = said(&[
+            ("Main jet mein ghus gaya.", 30.0, 34.0),
+            ("Dekho hum andar hain.", 55.0, 58.0),
+            ("Chalo.", 58.8, 59.4),
+            ("Ab jet kahan hai?", 60.0, 62.0),
+        ]);
+        let mut hindi = closed_on(30.0, 62.35, 58.0, (31.0, 34.0));
+        assert_eq!(check(&mut hindi, &transcript, None, LIVE, 200.0), Checked::Moved);
+        assert!(hindi.end > 58.0 && hindi.end < 58.5, "{}", hindi.end);
     }
 
     #[test]

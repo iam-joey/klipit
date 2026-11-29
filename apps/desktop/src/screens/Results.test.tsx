@@ -319,6 +319,52 @@ describe("Results with clips", () => {
     await screen.findByText("Changing the look of your clips");
   });
 
+  it("has a Music switch for all clips that starts on when the clips have songs, and sends it alone when it is turned off", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const restyle = vi.spyOn(bridge, "restyle");
+    await screen.findAllByRole("article");
+    const music = screen.getByRole("switch", { name: "Music for all clips" });
+    expect(music.getAttribute("aria-checked")).toBe("true");
+    const apply = screen.getByRole("button", { name: "Apply to all clips" });
+    // Off and on again is where it started: nothing to apply.
+    await user.click(music);
+    await user.click(music);
+    expect(apply.hasAttribute("disabled")).toBe(true);
+    await user.click(music);
+    await user.click(apply);
+    expect(restyle).toHaveBeenCalledWith("youtube-startup", { music: false });
+  });
+
+  it("shows the Music switch off once the songs are taken off, and with no music folder it cannot be turned on until one is chosen", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards", undefined, false);
+    const restyle = vi.spyOn(bridge, "restyle");
+    await screen.findAllByRole("article");
+    const music = () => screen.getByRole("switch", { name: "Music for all clips" });
+    // No music folder is set here, and the line says so; the clips have songs from before, which can still be taken off.
+    expect(await screen.findByText(/No music folder is set, so clips cannot be given a song/)).toBeTruthy();
+    expect(music().hasAttribute("disabled")).toBe(false);
+    const songTabs = () => screen.queryAllByRole("tab", { name: "Song" }).length;
+    expect(songTabs()).toBeGreaterThan(0);
+    await user.click(music());
+    await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
+    await screen.findByText("Changing the look of your clips");
+    // The panel is back when the clips are made again: the switch is off, no clip names a song, and it cannot be turned on.
+    await waitFor(() => expect(music().hasAttribute("disabled")).toBe(true), { timeout: 4000 });
+    expect(music().getAttribute("aria-checked")).toBe("false");
+    expect(songTabs()).toBe(0);
+    await user.click(music());
+    expect(music().getAttribute("aria-checked")).toBe("false");
+    // With a folder chosen the line goes, and music on is sent alone.
+    await user.click(screen.getByRole("button", { name: "Choose music folder…" }));
+    await waitFor(() => expect(music().hasAttribute("disabled")).toBe(false));
+    expect(screen.queryByText(/No music folder is set/)).toBeNull();
+    await user.click(music());
+    await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
+    expect(restyle).toHaveBeenLastCalledWith("youtube-startup", { music: true });
+  });
+
   it("shows more clips, and a clip card has no Edit button (the editor is not in this version)", async () => {
     const user = userEvent.setup();
     const { bridge } = await open("cards");

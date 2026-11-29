@@ -1,7 +1,8 @@
 //! The numbers that bound a gaming clip, as data (`limits.json`), so that they are changed there and not in the code.
 //!
-//! A clip is as long as its moment needs: mostly `shortest` to `normal_longest` seconds, up to `longest` when the setup or the outcome
-//! needs the time (the stand-alone pass says which), and never longer; it is never padded. A clip under `short_needs_punch` seconds stays
+//! A clip is as long as its moment needs, and a gaming clip leans long: it runs on while things keep happening, toward `longest` seconds
+//! (past `normal_longest` the stand-alone pass only notes what keeps happening, which is never a reason to stop sooner), and never
+//! longer; it is never padded, and dead air at its end is trimmed. A clip under `short_needs_punch` seconds stays
 //! only when it is one beat that ends on its punch, and none is left under `shortest_kept`. `context` is how far before and after a pick
 //! the stand-alone pass looks, and the menus hold at most `menu_starts` starts and `menu_ends` ends. `pictures_per_clip` is the most
 //! pictures the pass is shown of one clip and the stretches round it, and `clips_per_request` is how many clips one request to the model

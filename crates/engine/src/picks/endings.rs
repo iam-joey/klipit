@@ -132,6 +132,29 @@ const TAGS: &[&str] = &[
     "eh", "na", "hai na", "hain na", "theek hai", "sahi hai", "samjhe", "samjhe na", "samajh gaye", "samajh rahe ho", "dekha", "hai ki nahi",
 ];
 
+/// Words that, at the start of a sentence, turn to what comes next: "Next, ...", "Chalo", "Ab ...".
+const NEXT_STEPS: &[&str] = &["next", "chalo", "ab"];
+/// "Let's go find a plane" turns to a next step, but "Let's go." (two words or fewer) is a cheer, the streamer's reaction.
+const LETS: &[&str] = &["let's", "lets"];
+/// Words a streamer says when moving on: alone ("Okay.") or before another turn ("Okay, so ...", "Alright, now ..."). A sentence such as
+/// "Okay, that was crazy" is a reaction and is not one of these.
+const MOVES_ON: &[&str] = &["okay", "ok", "alright", "achha", "accha", "so", "now", "toh"];
+
+/// Whether `text` (a sentence) is a question: it ends on a question mark.
+pub fn is_question(text: &str) -> bool {
+    text.trim_end().ends_with('?')
+}
+
+/// Whether `text` (a sentence) opens the next thing and not the end of the one before: it turns to a next step ("Let's go find a plane",
+/// "Chalo"), or it is a moving-on word alone or before another ("Okay.", "Okay, so ..."). A clip should not end on it.
+pub fn starts_the_next_thing(text: &str) -> bool {
+    let said: Vec<String> = text.split_whitespace().map(plain_word).filter(|word| !word.is_empty()).collect();
+    let Some(first) = said.first() else { return false };
+    NEXT_STEPS.contains(&first.as_str())
+        || (LETS.contains(&first.as_str()) && said.len() >= 3)
+        || (MOVES_ON.contains(&first.as_str()) && (said.len() == 1 || said.get(1).is_some_and(|word| NEXT_STEPS.contains(&word.as_str()) || ["so", "now"].contains(&word.as_str()))))
+}
+
 /// How sure it is that a clip which ends here is cut off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cut {
@@ -257,6 +280,19 @@ mod tests {
 
     fn verdict(parts: &[(&str, f64)], last: usize) -> Option<Cut> {
         unfinished(&talk(parts), last).map(|(cut, _)| cut)
+    }
+
+    #[test]
+    fn a_question_and_a_sentence_that_turns_to_the_next_thing_are_known() {
+        assert!(is_question("Okay. Where are the jets?") && is_question("What am I doing? ") && !is_question("We are in."));
+        // A moving-on word alone, or before another turn, and a turn to a next step, in English and Roman Hindi.
+        for text in ["Okay.", "Alright.", "Okay, so we need a plane.", "Let's go find a plane.", "Let's go get the jets.", "Next, the jets.", "Chalo.", "Ab hum jet dhoondte hain.", "Now."] {
+            assert!(starts_the_next_thing(text), "{text}");
+        }
+        // A reaction that happens to begin with such a word is not the next thing.
+        for text in ["Okay, that was crazy!", "So that happened.", "We are in.", "Now that is insane.", "Bingo.", "Let's go.", "Let's go!", ""] {
+            assert!(!starts_the_next_thing(text), "{text}");
+        }
     }
 
     #[test]

@@ -262,6 +262,14 @@ pub fn mostly_dead(track: &Track, usual: f32) -> bool {
     read > 0 && dead as f32 > DEAD_STREAM * read as f32
 }
 
+/// The dead seconds of the picture's reading as a test on a time in the stream (a pause screen, a menu, a map, a mosaic); the rest, what was
+/// not read, and every second of a stream that is [`mostly_dead`] are not.
+pub fn dead_seconds(track: Option<&Track>) -> impl Fn(f64) -> bool + '_ {
+    let usual = track.map_or(0.0, usual_detail);
+    let off = track.is_some_and(|track| mostly_dead(track, usual));
+    move |at: f64| !off && track.is_some_and(|track| dead_second(track, usual, at.max(0.0) as usize))
+}
+
 /// What a second's game picture is: blurred (a pause or photo screen), a menu or map, a mosaic of blocks.
 fn kinds_of_dead(track: &Track, usual: f32, second: usize) -> (bool, bool, bool) {
     let detail = track.detail.get(second).copied().unwrap_or(0.0);
