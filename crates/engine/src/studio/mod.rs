@@ -19,6 +19,7 @@
 //!
 //! To add an option: build it in the engine, then flip it in `catalog.json` (`status` to `ready`, a `maps_to` for it); see the end of this file.
 
+pub mod art;
 mod catalog;
 mod choice;
 pub mod copy;

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::export::plan::{CaptionList, Window};
+use crate::export::plan::{CaptionFrame, CaptionList, Window};
 use crate::export::source::FrameSpan;
 use crate::intake::fnv1a;
 
@@ -172,7 +172,7 @@ pub struct PictureHashes(HashMap<String, u64>);
 impl PictureHashes {
     pub fn read(folder: &Path, list: &CaptionList) -> Result<Self> {
         let mut hashes = HashMap::new();
-        for frame in &list.frames {
+        for frame in list.frames.iter().chain(&list.behind) {
             if !hashes.contains_key(&frame.file) {
                 hashes.insert(
                     frame.file.clone(),
@@ -190,18 +190,16 @@ impl PictureHashes {
     /// The pictures of a window's list and how many frames each is on screen: all a piece takes from them.
     pub fn runs(&self, list: &CaptionList, fps: f64) -> String {
         let ticker = list.ticker.as_ref().map_or_else(String::new, |strip| format!(";ticker{:016x}", self.0.get(&strip.file).copied().unwrap_or_default()));
-        list.frames
-            .iter()
-            .map(|frame| {
-                format!(
-                    "{:016x}x{}",
-                    self.0.get(&frame.file).copied().unwrap_or_default(),
-                    ((frame.end - frame.start) * fps).round() as i64
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(",")
-            + &ticker
+        let run = |frames: &[CaptionFrame]| {
+            frames
+                .iter()
+                .map(|frame| format!("{:016x}x{}", self.0.get(&frame.file).copied().unwrap_or_default(), ((frame.end - frame.start) * fps).round() as i64))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        // The pictures that go behind the speaker are a second list; a clip with none is named as it always was.
+        let behind = if list.behind.is_empty() { String::new() } else { format!(";behind{}", run(&list.behind)) };
+        run(&list.frames) + &ticker + &behind
     }
 }
 
@@ -216,7 +214,6 @@ pub fn key(version: u32, job: &[String], captions: &str, files: &str) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::export::plan::CaptionFrame;
 
     fn span(first: i64, count: i64) -> FrameSpan {
         FrameSpan {

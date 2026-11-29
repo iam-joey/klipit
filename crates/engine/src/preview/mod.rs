@@ -260,11 +260,13 @@ pub fn render_file(
     timings.sound = secs(sound.took);
     cancel.check()?;
 
+    let matte = crate::matte::held(folder, clip);
     let material = Material {
         clip,
         picture: &picture,
         captions: &captions_dir,
         list: &list,
+        matte: matte.as_ref(),
         sound: &sound,
         work: &work,
         settings: &settings,
@@ -334,6 +336,8 @@ struct Job {
     args: Vec<String>,
     /// The text of the list of caption pictures, when the job lays them over the picture.
     listing: Option<String>,
+    /// The same for the pictures that go behind the speaker.
+    behind: Option<String>,
 }
 
 /// What one piece is: where it falls in the clip and the two jobs that make it. The first makes its picture (cut, cropped, scaled and
@@ -353,6 +357,8 @@ struct Material<'a> {
     /// The folder of the caption pictures, and the list of which is on screen when.
     captions: &'a Path,
     list: &'a CaptionList,
+    /// The clip's matte, when its style draws with one and it has one.
+    matte: Option<&'a crate::matte::Held>,
     sound: &'a Sound,
     /// The clip's folder in [`DRAFTS_FOLDER`], where the pieces are kept.
     work: &'a Path,
@@ -370,6 +376,7 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
         picture,
         captions,
         list,
+        matte,
         settings,
         size,
         encoders,
@@ -414,6 +421,7 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
                 clip,
                 picture,
                 captions: Some((captions, list)),
+                matte: matte.map(crate::matte::Held::standing),
                 sound: None,
                 window: Some(window),
                 stage,
@@ -440,6 +448,7 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
                         key,
                         args: job.args,
                         listing: None,
+                        behind: None,
                     },
                 });
             }
@@ -447,7 +456,9 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
             let base_key = pieces::key(VERSION, &made.args, "", &files);
             let job = plan::build(&wanted(Stage::Finish, Some(Path::new(BASE))), settings)?;
             let shown = plan::captions_in(list, fps, window);
-            let key = pieces::key(VERSION, &job.args, &hashes.runs(&shown, fps), &base_key);
+            // (A piece drawn with the clip's matte is another piece when the matte is another.)
+            let drawn_with = format!("{}{}", hashes.runs(&shown, fps), matte.map_or_else(String::new, |matte| format!(";matte{}", matte.print())));
+            let key = pieces::key(VERSION, &job.args, &drawn_with, &base_key);
             Ok(Piece {
                 window,
                 base: Some(Job {
@@ -455,12 +466,14 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
                     key: base_key,
                     args: made.args,
                     listing: None,
+                    behind: None,
                 }),
                 piece: Job {
                     file: material.work.join(format!("{key}.mp4")),
                     key,
                     args: job.args,
                     listing: job.listing,
+                    behind: job.behind,
                 },
             })
         })
@@ -794,12 +807,18 @@ fn make_job(
     if let Some(text) = &job.listing {
         std::fs::write(&listing, text)?;
     }
+    let behind = plan::behind_listing(&listing);
+    if let Some(text) = &job.behind {
+        std::fs::write(&behind, text)?;
+    }
+    let behind_name = plan::behind_listing(Path::new(LISTING)).display().to_string();
     let args: Vec<String> = job
         .args
         .iter()
         .map(|arg| match (arg.as_str(), base) {
             (OUT, _) => partial.display().to_string(),
             (LISTING, _) => listing.display().to_string(),
+            (name, _) if name == behind_name => behind.display().to_string(),
             (BASE, Some(base)) => base.display().to_string(),
             _ => arg.to_string(),
         })
@@ -807,11 +826,13 @@ fn make_job(
     let plan = plan::Plan {
         args,
         listing: None,
+        behind: None,
         frames: window.to - window.from,
         extra_seconds: 0.0,
     };
     let made = encode::run_plan(&plan, cancel, &mut |_| {});
     let _ = std::fs::remove_file(&listing);
+    let _ = std::fs::remove_file(&behind);
     if made.is_err() {
         let _ = std::fs::remove_file(&partial);
     }

@@ -93,6 +93,20 @@ pub enum CaptionPlace {
     Beside,
     /// A tall room for very big words, near the top of the picture and clear of the face (under it where there is no room above).
     Banner,
+    /// Behind the speaker: very big words across the picture at the height of the head, with the person in front of them. It needs the clip's matte
+    /// (`crate::matte`); where that is poor the words are placed as `Banner` places them.
+    Behind,
+}
+
+/// The speaker cut out of the picture with a line round them (`crate::matte` says which pixels are the person; where its matte is poor nothing is drawn).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cutout {
+    /// The colour of the line round the speaker, such as `#ffffff`.
+    pub outline: String,
+    /// How much darker what is behind the speaker is made, from 0 (as filmed) to 0.9.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub dim: f64,
 }
 
 /// How the people sit in the frame (the list's own ids, `studio/catalog.json`). `solo`, `centered` and `wide` show the picture in one
@@ -735,6 +749,9 @@ pub struct Recipe {
     /// A card or sticker the title goes on, in place of the headline (`title` is then not drawn).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<Template>,
+    /// The speaker cut out of the picture with a line round them; as filmed when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutout: Option<Cutout>,
 }
 
 fn plain_ending(ending: &Ending) -> bool {
@@ -779,6 +796,11 @@ impl Recipe {
         }
         if self.captions.words.is_some_and(|words| !(1..=8).contains(&words)) {
             return Some("the number of caption words is not from 1 to 8".into());
+        }
+        if let Some(cutout) = &self.cutout {
+            if !is_colour(&cutout.outline) || !(0.0..=0.9).contains(&cutout.dim) {
+                return Some("the outline round the speaker has a colour that is not one, or a darkening that is not from 0 to 0.9".into());
+            }
         }
         if !(-0.5..=0.5).contains(&self.captions.offset) {
             return Some("the caption offset is not from -0.5 to 0.5".into());

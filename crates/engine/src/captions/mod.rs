@@ -123,7 +123,14 @@ fn style_revision(style: &str) -> Option<u32> {
 
 /// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
 /// are planned after it and change the clip file, which must not make the captions be drawn again.
+#[cfg(test)]
 fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Look) -> String {
+    drawn_with(clip, style, fps, look, None)
+}
+
+/// The same for a clip whose look is drawn with its matte (`matte`: [`crate::matte::stamp`]): words that go behind the speaker go elsewhere where the
+/// matte is poor, so the pictures are drawn again when the matte is another.
+fn drawn_with(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Look, matte: Option<serde_json::Value>) -> String {
     let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
     // A built-in style whose look was changed draws new pictures; the clips of every other style are drawn from what they always were.
     if let Some(revision) = style_revision(style.unwrap_or(&clip.captions.style)) {
@@ -139,7 +146,7 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
         // Every field of the recipe and of its ending is named here, with no `..`, so that a field added later does not compile until someone has said whether it
         // changes the pictures: one left out by mistake would show a stale picture. The ones named `_` are the video's (how it is framed, opened, faded, scored) and
         // not drawn here; the frame and the shape reach the pictures through the clip's layout settings, which are above.
-        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template } = recipe;
+        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, cutout: _ } = recipe;
         let Ending { fade_out: _, card, follow, logo } = ending;
         let card_text = card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
         whole["recipe"] = json!({"captions": captions, "title": title, "card": card_text});
@@ -167,6 +174,9 @@ fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
             whole["zooms"] = json!(clip.zooms);
         }
     }
+    if let Some(matte) = matte {
+        whole["matte"] = matte;
+    }
     // Pictures drawn at another size are not the usual ones, so each has its own print.
     if look.scale != USUAL.scale {
         whole["scale"] = json!(look.scale);
@@ -189,7 +199,7 @@ fn is_current(folder: &Path, look: &Look, clip: &ClipFile, style: Option<&str>, 
     let at = folder.join(&*look.folder).join(&clip.id);
     at.join("list.json").is_file()
         && std::fs::read_to_string(at.join(DRAWN_FROM_FILE))
-            .is_ok_and(|saved| saved.trim() == drawn_from(clip, style, fps, look))
+            .is_ok_and(|saved| saved.trim() == drawn_with(clip, style, fps, look, crate::matte::stamp(folder, clip)))
 }
 
 /// What was drawn for one clip.
@@ -255,10 +265,18 @@ fn draw(
             return Err(Problem::new(Code::NoLayouts, format!("The clip {} has no room planned for its captions: its layout \"{layout}\" has no safe zones.", clip.id)).fix("Plan the layouts first.").about(clip.id).into());
         }
         replace_placeholder(file, &mut clip, options.content_type)?;
-        inputs.push(write_view(home, folder, kind, file, &clip)?);
+        // A clip whose look puts something behind the speaker has its matte made first (once: it is kept), since where the words go depends on it.
+        if crate::matte::needed(&clip) && crate::matte::current(folder, &clip).is_none() {
+            match crate::intake::open(folder) {
+                Ok(manifest) => drop(crate::matte::ensure(folder, &manifest, &clip)),
+                Err(error) => tracing::warn!(clip = clip.id, error = format!("{error:#}"), "the video's record could not be read, so the speaker is not cut out"),
+            }
+        }
+        let matte = crate::matte::told(folder, &clip);
+        inputs.push(write_view(home, folder, kind, file, &clip, matte.as_ref())?);
         prints.push((
             clip.id.clone(),
-            drawn_from(&clip, options.style, options.fps, &look),
+            drawn_with(&clip, options.style, options.fps, &look, crate::matte::stamp(folder, &clip)),
         ));
     }
     let missing = || {
@@ -422,8 +440,13 @@ fn write_view(
     kind: &str,
     file: &Path,
     clip: &ClipFile,
+    matte: Option<&crate::matte::Facts>,
 ) -> Result<PathBuf> {
-    let view = in_roman_letters(Censor::for_clip(home, clip)?.caption_view(clip));
+    let mut view = serde_json::to_value(in_roman_letters(Censor::for_clip(home, clip)?.caption_view(clip)))?;
+    // What the drawing is told of the clip's matte: where it is too poor to put words behind the speaker.
+    if let Some(matte) = matte {
+        view["matte"] = json!({"poor": matte.poor});
+    }
     let path = folder
         .join(kind)
         .join(DRAWN_FROM_FOLDER)
@@ -610,6 +633,7 @@ pub(crate) mod tests {
             CAPTIONS_FOLDER,
             file,
             &clips::load(file).unwrap(),
+            None,
         )
         .unwrap();
         clips::caption(&clips::load(&view).unwrap().words[4])
@@ -657,7 +681,7 @@ pub(crate) mod tests {
         clip.hook.lines = vec!["पैसा कमाना easy है".into()];
         clip.hook.short = Some("पैसा easy है".into());
         clips::save(&file, &clip).unwrap();
-        let view = clips::load(&write_view(&home, &folder, CAPTIONS_FOLDER, &file, &clips::load(&file).unwrap()).unwrap()).unwrap();
+        let view = clips::load(&write_view(&home, &folder, CAPTIONS_FOLDER, &file, &clips::load(&file).unwrap(), None).unwrap()).unwrap();
         assert_eq!(view.words[0].text, "nahi,");
         assert_eq!(clips::caption(&view.words[1]), Some("bahut"));
         assert_eq!(view.captions.keywords, ["paisa", "money"]);
@@ -800,7 +824,7 @@ pub(crate) mod tests {
         // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
         let mut carded = made();
         let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
-        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)) });
+        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), cutout: None });
         let light = drawn_from(&carded, None, Some(25), &USUAL);
         assert_ne!(light, before);
         carded.recipe.as_mut().unwrap().template = Some(post(true));

@@ -237,6 +237,9 @@ pub struct Preset {
     /// A card or sticker the title goes on, in place of the headline.
     #[serde(default)]
     pub template: Option<Template>,
+    /// The speaker cut out of the picture with a line round them (`recipe.cutout`).
+    #[serde(default)]
+    pub cutout: Option<clips::Cutout>,
 }
 
 /// The bed a preset suggests: a level against the voice, and either a track named or a family (`slowed-phonk`, `hip-hop`, `pop-dance`,
@@ -474,6 +477,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         music: preset.music.as_ref().map(serde_json::to_value).transpose()?,
         emph: preset.emph,
         cuts: preset.cuts,
+        cutout: preset.cutout.clone(),
         template: preset.template.clone(),
     })
 }

@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::clips::{CaptionAnim, CaptionPlace, Cuts, Emph, FollowBadge, Framing, Group as Several, MarkPlace, Pad, Shape, Template, Title, TitlePlace};
+use crate::clips::{CaptionAnim, CaptionPlace, Cutout, Cuts, Emph, FollowBadge, Framing, Group as Several, MarkPlace, Pad, Shape, Template, Title, TitlePlace};
 use crate::recipes::{EffectTemplate, PresetMusic};
 
 const BUILT_IN: &str = include_str!("catalog.json");
@@ -46,6 +46,8 @@ pub enum Background {
     Gradient,
     /// A picture of the person's own (`StyleChoice::bg_image`).
     Image,
+    /// A picture that ships with the app, by its name (`super::art`): the line drawing of a head, with a dark window in it for the picture.
+    Head,
 }
 
 /// What is on the card a clip ends on: the person's handle (`StyleChoice::handle`) or their logo (`StyleChoice::logo`).
@@ -172,6 +174,9 @@ pub struct Mapping {
     /// Takes the clip's music away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clear_music: bool,
+    /// The speaker cut out of the picture with a line round them (`recipe.cutout`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutout: Option<Cutout>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

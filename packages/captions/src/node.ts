@@ -10,7 +10,7 @@ import { CANVAS, canvasOf, readClipFile, type ClipFile } from './clipfile.ts';
 import { Problem } from './problem.ts';
 import { missingSticker, stickerNames, type StickerIndex, type Stickers } from './effects.ts';
 import { drawEndCard, endCardText } from './endcard.ts';
-import { createScene, type SceneOptions } from './scene.ts';
+import { createScene, type Layer, type SceneOptions } from './scene.ts';
 import { parseStyle, StyleSet } from './styles.ts';
 
 const here = join(fileURLToPath(import.meta.url), '..', '..');
@@ -106,6 +106,8 @@ export interface Rendered {
   frames: Frame[];
   /** The picture of the end card's text, when the clip has one (laid over black after the last line). */
   endcard?: string;
+  /** The pictures that go behind the speaker, when the clip has any: a list like `frames`, for the whole clip (`frames` then has only the rest). */
+  behind?: Frame[];
   /** The news ticker, when the clip has one: a strip, drawn once, to be slid to the left under the pictures above (see `Ticker`). Sizes are those of the 1080-wide frame; the strip itself is drawn at the pictures' own width. */
   ticker?: { file: string; y: number; height: number; speed: number; period: number; fps: number };
 }
@@ -138,14 +140,21 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
   if (scale !== 1) ctx.scale(scale, scale);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, BLANK), canvas.toBuffer('image/png'));
-  const frames: Frame[] = [];
   const writing = new Set<Promise<void>>();
   let images = 0;
-  for (const { start, end, key } of scene.changes()) {
+  // A clip with something behind the speaker is drawn as two lists of pictures: what goes behind, and the rest. Any other clip is one list, as it always was.
+  const layers: [Layer, string][] = scene.layered ? [['front', ''], ['behind', 'b']] : [['all', '']];
+  const drawn: Frame[][] = [];
+  for (const [layer, prefix] of layers) {
+   const frames: Frame[] = [];
+   drawn.push(frames);
+   let count = 0;
+   for (const { start, end, key } of scene.changes(layer)) {
     let file = BLANK;
     if (key !== '') {
-      file = `${String(images++).padStart(4, '0')}.png`;
-      scene.draw(ctx, start);
+      file = `${prefix}${String(count++).padStart(4, '0')}.png`;
+      images++;
+      scene.draw(ctx, start, layer);
       // The canvas is drawn on again straight away: encoding works from a snapshot of what it held now.
       const path = join(folder, file);
       const job: Promise<void> = canvas
@@ -156,7 +165,9 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
       if (writing.size >= IN_FLIGHT) await Promise.race(writing);
     }
     frames.push({ start, end: Math.min(end, scene.duration), file });
+   }
   }
+  const [frames, behind] = [drawn[0]!, drawn[1]];
   await Promise.all(writing);
   const endcard = endCardText(clip) === null ? undefined : END_CARD;
   if (endcard) {
@@ -174,7 +185,7 @@ export async function renderClip(clip: ClipFile, styles: StyleSet, folder: strin
     await writeFile(join(folder, TICKER), await strip.encode('png', { compressionLevel: 1 }));
     ticker = { file: TICKER, y: scene.ticker.y, height: scene.ticker.height, speed: scene.ticker.speed, period, fps: scene.ticker.fps };
   }
-  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width, height, fps: scene.fps, duration: scene.duration, images, frames, ...(endcard ? { endcard } : {}), ...(ticker ? { ticker } : {}) };
+  const rendered: Rendered = { clip: clip.id, style: scene.style.name, width, height, fps: scene.fps, duration: scene.duration, images, frames, ...(behind ? { behind } : {}), ...(endcard ? { endcard } : {}), ...(ticker ? { ticker } : {}) };
   writeFileSync(join(folder, 'list.json'), JSON.stringify(rendered, null, 1) + '\n');
   return rendered;
 }

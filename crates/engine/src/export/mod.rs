@@ -167,6 +167,8 @@ pub struct Inputs<'a> {
     pub picture: &'a Picture,
     /// The folder `clipkit captions` made for this clip (its `list.json` and pictures). With none, no text is laid over the picture.
     pub captions: Option<&'a Path>,
+    /// The clip's matte, when its style draws with one and it has one (`crate::matte`).
+    pub matte: Option<plan::Standing<'a>>,
     /// The clip's finished sound track, made for [`aligned`] of the clip so that it is as long as the picture.
     pub sound: &'a Path,
     pub out: &'a Path,
@@ -207,6 +209,7 @@ pub fn render(
             clip: inputs.clip,
             picture: inputs.picture,
             captions: list.as_ref().map(|(folder, list)| (*folder, list)),
+            matte: inputs.matte,
             sound: Some(inputs.sound),
             window: None,
             stage: plan::Stage::Whole,
@@ -220,6 +223,9 @@ pub fn render(
         let job = plan::build(&wanted, &settings)?;
         if let Some(text) = &job.listing {
             std::fs::write(&listing, text)?;
+        }
+        if let Some(text) = &job.behind {
+            std::fs::write(plan::behind_listing(&listing), text)?;
         }
         let began = Instant::now();
         encode::run_plan(&job, cancel, &mut |frames| {
@@ -426,7 +432,7 @@ mod tests {
                 &Inputs {
                     clip: &clip,
                     picture: &picture,
-                    captions: Some(&captions),
+                    captions: Some(&captions), matte: None,
                     sound: &sound,
                     out: &out,
                     mode,
@@ -476,7 +482,7 @@ mod tests {
         let out = folder.join("recipe.mp4");
         let made = render(
             &folder.join("home"),
-            &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
+            &Inputs { clip: &clip, picture: &picture, captions: Some(&captions), matte: None, sound: &sound, out: &out, mode: Mode::Preview, size: Size::P1080 },
             &Cancel::default(),
             &mut |_| {},
         )
@@ -528,7 +534,7 @@ mod tests {
                 &Inputs {
                     clip: &clip,
                     picture: &picture,
-                    captions: Some(&captions),
+                    captions: Some(&captions), matte: None,
                     sound: &sound,
                     out: &out,
                     mode: Mode::Final,
@@ -573,7 +579,7 @@ mod tests {
                 &Inputs {
                     clip: &clip,
                     picture: &picture,
-                    captions: Some(&captions),
+                    captions: Some(&captions), matte: None,
                     sound: &sound,
                     out: &out,
                     mode,
@@ -594,7 +600,7 @@ mod tests {
             &Inputs {
                 clip: &clip,
                 picture: &picture,
-                captions: None,
+                captions: None, matte: None,
                 sound: &sound,
                 out: &out,
                 mode: Mode::Preview,
@@ -621,7 +627,7 @@ mod tests {
                 &Inputs {
                     clip: &clip,
                     picture: &picture,
-                    captions: Some(&captions),
+                    captions: Some(&captions), matte: None,
                     sound: &sound,
                     out: &out,
                     mode: Mode::Preview,
@@ -653,7 +659,7 @@ mod tests {
             &Inputs {
                 clip: &clip,
                 picture: &picture,
-                captions: Some(&captions),
+                captions: Some(&captions), matte: None,
                 sound: &sound,
                 out: &out,
                 mode: Mode::Final,
@@ -681,7 +687,7 @@ mod tests {
             &Inputs {
                 clip: &clip,
                 picture: &picture,
-                captions: Some(&empty),
+                captions: Some(&empty), matte: None,
                 sound: &sound,
                 out: &folder.join("x.mp4"),
                 mode: Mode::Preview,

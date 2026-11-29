@@ -148,6 +148,12 @@ export interface ClipFile {
   effects?: Effect[];
   /** Set when a style preset was applied: how the captions, the title and the end card differ from the plain ones. */
   recipe?: Recipe;
+  /**
+   * What is known of the clip's matte (which pixels are a person; the engine makes it, `crates/engine/src/matte`), when the clip's style draws with one:
+   * the stretches of the clip (seconds of the clip, from and to) where it is too poor to put anything behind the speaker. Not in the clip file itself: the
+   * engine says it to whoever draws. With none, nothing goes behind the speaker.
+   */
+  matte?: { poor: [number, number][] };
 }
 
 /** The frame every layout is planned on: 1080 wide, and 1920 tall for 9:16 (see {@link canvasOf} for the other shapes). */

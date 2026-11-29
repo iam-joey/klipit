@@ -45,6 +45,8 @@ pub struct StyleChoice {
     pub title_pos: String,
     pub template: String,
     pub bg: String,
+    /// Whether the speaker is cut out of the picture with a line round them.
+    pub cutout: String,
     pub pad: String,
     pub look: String,
     pub music: String,
@@ -162,7 +164,7 @@ macro_rules! named_fields {
 named_fields! {
     groups {
         "frame" => frame, "frame2" => frame2, "frame3" => frame3, "frame4" => frame4, "size" => size, "capLook" => cap_look, "capAnim" => cap_anim, "capPos" => cap_pos, "headline" => headline, "titlePos" => title_pos, "template" => template,
-        "bg" => bg, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "cuts" => cuts, "ending" => ending,
+        "bg" => bg, "cutout" => cutout, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "cuts" => cuts, "ending" => ending,
         "cardIn" => card_in, "watermark" => watermark, "markPos" => mark_pos,
     }
     numbers { "volume" => music_volume, "peak" => music_peak, "rise" => music_rise }
@@ -713,6 +715,8 @@ impl StyleChoice {
                 }
                 Some(Behind::Image { file: file.to_string() })
             }
+            // A picture of the app's own, put in the Clipkit home folder the first time it is needed.
+            Background::Head => Some(Behind::Image { file: super::art::file(&crate::paths::home(), super::art::HEAD)?.display().to_string() }),
         })
     }
 
@@ -849,6 +853,7 @@ impl StyleChoice {
             template: template.and_then(|mapping| mapping.template.as_ref()).map(|template| self.template(template)),
             emph: mappings.iter().find_map(|mapping| mapping.emph),
             cuts: mappings.iter().find_map(|mapping| mapping.cuts),
+            cutout: mappings.iter().find_map(|mapping| mapping.cutout.clone()),
         };
         Ok(Built {
             layout,

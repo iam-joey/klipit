@@ -8,8 +8,8 @@ import type { Highlight, Pop, SubLine, TitleStyle } from './styles.ts';
  * a line of up to six that builds word by word, a group whose spoken word is lit, a line of up to six shown whole, one word at a time that fades in softly, or a group that builds word by word, each word dim at first and then lit. */
 export type Animation = 'onebyone' | 'twoatatime' | 'popin' | 'popline' | 'buildup' | 'highlight' | 'fullline' | 'softin' | 'lightup';
 
-/** Where the captions sit: where the layout planned them, over the lower part of the picture, in the middle of the picture, near its top, at its bottom edge, just under the face, beside the face, or in a tall room clear of the face for very big words. */
-export type Place = 'below' | 'over' | 'middle' | 'top' | 'low' | 'chest' | 'beside' | 'banner';
+/** Where the captions sit: where the layout planned them, over the lower part of the picture, in the middle of the picture, near its top, at its bottom edge, just under the face, beside the face, in a tall room clear of the face for very big words, or behind the speaker (very big words across the picture at the height of the head, the person in front of them). */
+export type Place = 'below' | 'over' | 'middle' | 'top' | 'low' | 'chest' | 'beside' | 'banner' | 'behind';
 
 export interface Plan {
   /** As the style's `mode`, `words`, and, when not null, `chars`, `wrap` and `reveal`: what the animation sets in place of the style's own. */
@@ -66,6 +66,13 @@ export interface Placing {
   underFaces?: boolean;
   /** The zone is the widest free room level with the faces: at a side of them or between two of them; where none is wide enough for words, the place is as it is without this. */
   beside?: boolean;
+  /**
+   * The words go behind the speaker: the zone is the picture's width (less a margin), `share` of the picture's height tall, its middle level with the
+   * middle of the biggest face (at `at` of the picture when no face is known). It is not moved off the faces or the title: the person is put back over it.
+   */
+  behind?: { share: number; margin: number };
+  /** The place to use where the words cannot go behind the speaker (the clip's matte is poor there, or there is none). */
+  otherwise?: Exclude<Place, 'below'>;
 }
 
 /**
@@ -86,6 +93,7 @@ export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
   chest: { at: 0.62, room: 220, underFaces: true },
   beside: { at: 0.62, room: 300, underFaces: true, beside: true },
   banner: { at: 0.22, fixed: 440, clearOfFaces: true },
+  behind: { at: 0.4, behind: { share: 0.66, margin: 0.04 }, otherwise: 'banner' },
 };
 
 /** Where the line of a big moment sits: low on the picture, and under the face when it would touch one. Not a place a person picks. */

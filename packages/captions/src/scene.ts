@@ -40,7 +40,12 @@ export interface Shown {
   part: number;
   /** Where a sticker that was put clear of the faces is on the frame. */
   box?: Rect;
+  /** It is drawn behind the speaker: the person is put back over it from the clip's matte. */
+  behind?: true;
 }
+
+/** Which of what is on screen: everything (as one picture), only what goes behind the speaker, or only the rest. */
+export type Layer = 'all' | 'behind' | 'front';
 
 export interface Scene {
   style: Style;
@@ -50,13 +55,15 @@ export interface Scene {
   /** The groups of caption words and the pieces of the title, in the order they appear. */
   shown: Shown[];
   /** Says what is on screen at `t` and how: equal for two moments exactly when their pictures are. `''` when nothing is. */
-  keyAt(t: number): string;
+  keyAt(t: number, layer?: Layer): string;
   /** Clears `ctx` and draws what is on screen at `t` (seconds of the clip). Not the ticker, if the clip has one: it is drawn apart, so that this picture does not change with it. */
-  draw(ctx: Canvas2D, t: number): void;
+  draw(ctx: Canvas2D, t: number, layer?: Layer): void;
+  /** Whether anything of the clip goes behind the speaker (and so is drawn as a layer of its own for the export). */
+  layered: boolean;
   /** What moves on its own along the bottom of the frame (the news card's ticker), under what `draw` draws; undefined when the clip has none. */
   ticker?: Ticker;
   /** The stretches of the clip in which the picture does not change, as `[start, end)`, in order. */
-  changes(): { start: number; end: number; key: string }[];
+  changes(layer?: Layer): { start: number; end: number; key: string }[];
 }
 
 /** Floating point noise in times that sit on the frame grid. */
@@ -156,6 +163,15 @@ function captionZone(clip: ClipFile, part: number, where: Place | Placing, given
   const title = givenTitle ?? titleRoom(clip, part);
   const lowest = captions.y + captions.height;
   const placing = typeof where === 'string' ? PLACES[where] : where;
+  if (placing.behind) {
+    // Across the picture at the height of the head: the biggest face of the part, or a share of the picture where no face is known.
+    const faces = clip.parts[part]?.faces ?? [];
+    const face = faces.length ? faces.reduce((best, one) => (one.width * one.height > best.width * best.height ? one : best)) : null;
+    const tall = Math.round(placing.behind.share * picture.height);
+    const middle = face ? face.y + face.height / 2 : picture.y + placing.at * picture.height;
+    const inset = Math.round(placing.behind.margin * picture.width);
+    return { x: picture.x + inset, y: Math.min(Math.max(picture.y, middle - tall / 2), picture.y + picture.height - tall), width: picture.width - 2 * inset, height: tall };
+  }
   let height = placing.fixed ?? Math.min(captions.height, placing.room ?? captions.height);
   const titled = clip.recipe?.template || clip.recipe?.title?.mode !== 'off';
   let y = Math.min(Math.max(0, picture.y + placing.at * picture.height - height / 2), lowest - height);
@@ -245,6 +261,11 @@ function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run
   };
 }
 
+/** Whether the clip's matte can be drawn with all through `start` to `end` (seconds of the clip): it has one, and no poor stretch of it touches them. */
+function stands(clip: ClipFile, start: number, end: number): boolean {
+  return clip.matte !== undefined && !clip.matte.poor.some(([from, to]) => from < end && start < to);
+}
+
 type Snap = (seconds: number) => number;
 type Bounds = { start: number; end: number }[];
 
@@ -311,7 +332,10 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
   const light = litWord(style);
   const wordPeak = moves.wordPop ? Math.max(...moves.wordPop.map(([, scale]) => scale)) : 1;
   return groups.map((group): Item => {
-    const zone = captionZone(clip, group.part, where);
+    // Words that go behind the speaker do so only where the clip's matte can be drawn with: elsewhere they are placed as the place says for that case.
+    const placing = typeof where === 'string' && where !== 'below' ? PLACES[where] : null;
+    const behind = placing?.behind !== undefined && stands(clip, group.start, group.end);
+    const zone = captionZone(clip, group.part, placing?.behind && !behind ? (placing.otherwise ?? 'banner') : where);
     // The lit word stands out instead of the keyword.
     const keyword = style.keyword && (moves.lit ? -1 : group.words.findIndex((word) => keywords.has(norm(word.text))));
     // A word is emphasised when the middle of it is said inside one of the stretches.
@@ -366,7 +390,7 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
     const text = placed(zone, style.anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs, flat), undefined, style.fill, style.column);
     const id = `c${group.at.start.toFixed(3)}`;
     return {
-      shown: { kind: 'caption', start: group.start, end: group.end, text: texts.join(' '), words: texts, zone, part: group.part },
+      shown: { kind: 'caption', start: group.start, end: group.end, text: texts.join(' '), words: texts, zone, part: group.part, ...(behind ? { behind: true as const } : {}) },
       state(t) {
         const after = t - group.start;
         const steps = style.reveal
@@ -817,7 +841,8 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
     ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),
   ];
   const items = [...made, ...moveItems(clip, style, time.duration, snap, where, frame, options.logo, made, flat !== null)];
-  const visible = (t: number) => items.filter((item) => item.shown.start - EPS <= t && t < item.shown.end - EPS);
+  const of = (layer: Layer) => (item: Item) => layer === 'all' || (layer === 'behind') === (item.shown.behind === true);
+  const visible = (t: number, layer: Layer = 'all') => items.filter((item) => item.shown.start - EPS <= t && t < item.shown.end - EPS).filter(of(layer));
 
   const scene: Scene = {
     style,
@@ -825,19 +850,20 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
     duration: time.duration,
     shown: items.map((item) => item.shown),
     ...(card.ticker ? { ticker: card.ticker } : {}),
-    keyAt: (t) =>
-      visible(t)
+    layered: items.some((item) => item.shown.behind),
+    keyAt: (t, layer) =>
+      visible(t, layer)
         .map((item) => item.state(t).key)
         .join(';'),
-    draw(ctx, t) {
+    draw(ctx, t, layer) {
       ctx.clearRect(0, 0, Math.max(CANVAS.width, frame.width), Math.max(CANVAS.height, frame.height));
-      for (const item of visible(t)) item.paint(ctx, item.state(t).view);
+      for (const item of visible(t, layer)) item.paint(ctx, item.state(t).view);
     },
-    changes() {
+    changes(layer) {
       const out: { start: number; end: number; key: string }[] = [];
       const count = Math.ceil(time.duration * fps - EPS);
       for (let frame = 0; frame < count; frame++) {
-        const key = scene.keyAt(frame / fps);
+        const key = scene.keyAt(frame / fps, layer);
         const last = out[out.length - 1];
         if (last && last.key === key) last.end = (frame + 1) / fps;
         else out.push({ start: frame / fps, end: (frame + 1) / fps, key });

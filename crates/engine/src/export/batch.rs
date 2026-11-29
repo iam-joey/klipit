@@ -555,6 +555,10 @@ fn fingerprint(
             crate::music::Library::open(run.home).and_then(|library| library.file(&music.track))?;
         whole["music"] = json!([music, file_stamp(&file)]);
     }
+    // A clip whose look is drawn with its matte (words behind the speaker, a line round them) is made again when the matte is another.
+    if let Some(matte) = crate::matte::held(run.folder, clip) {
+        whole["matte"] = json!(matte.print());
+    }
     // The same for a style preset's recipe (the opening, the end card and what the layout needs of it); a logo is told apart by its size and time.
     if let Some(recipe) = &clip.recipe {
         whole["recipe"] = json!(recipe);
@@ -839,6 +843,7 @@ fn export_one(
     }
 
     on_event(Event::Mixing);
+    let matte = crate::matte::held(folder, clip);
     let picture = probe(&found.file, source_start)?;
     // What was downloaded is the biggest picture the original has (a taller one is fetched where there is one), so a picture too
     // small for the size is not turned away: it is enlarged, and the person is told.
@@ -868,6 +873,7 @@ fn export_one(
             clip,
             picture: &picture,
             captions: Some(drawn_in),
+            matte: matte.as_ref().map(crate::matte::Held::standing),
             sound: &sound,
             out: target,
             mode: options.mode,
