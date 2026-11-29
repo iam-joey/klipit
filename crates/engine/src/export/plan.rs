@@ -1202,7 +1202,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         if let (Some(cutout), Some(_)) = (cutout, stands) {
             // The line round the speaker: the matte made a little fatter, in the line's colour, under the speaker.
             let reach = OUTLINE * wanted.size.scale();
-            graph.push(format!("[mat1]gblur=sigma={:.2},lutyuv=y='clip((val-10)*9,0,255)'[fat]", reach * 0.62));
+            graph.push(format!("[mat1]gblur=sigma={:.2},lutyuv=y='clip((val-14)*14,0,255)'[fat]", reach * 0.55));
             graph.push(format!("color=c=0x{}:s={width}x{height}:r={}:d={:.3},format=yuv420p[ink]", cutout.outline.trim_start_matches('#'), picture.fps_text(), seconds + 1.0));
             graph.push("[ink][fat]alphamerge[line]".into());
             graph.push(format!("[{under}][line]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[lined]"));
@@ -1300,7 +1300,7 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
 }
 
 /// How wide the line round a cut-out speaker is, in pixels of the 1080-wide frame.
-const OUTLINE: f64 = 7.0;
+const OUTLINE: f64 = 6.0;
 /// How much the edge of the matte is softened on the frame (the sigma of a blur, in pixels of the 1080-wide frame): enough that the speaker does not look
 /// cut out with scissors.
 const FEATHER: f64 = 1.4;
@@ -1403,7 +1403,9 @@ fn standing(shown: &[Stretch], offset: i64, wanted: &Wanted, matte: Standing, se
     let poor = poor_in(matte.poor, offset as f64 / fps, seconds);
     let blank = if poor.is_empty() { String::new() } else { format!(",lutyuv=y=0:enable='{poor}'") };
     // (After the softening the faint grey that Vision leaves round dark hair on a dark wall is cut away, so that it does not lie on the words as a haze.)
-    graph.push(format!("{joined}{join}fps={},format=gray,gblur=sigma={:.2},lutyuv=y='clip((val-34)*1.18,0,255)'{blank}[mat]", wanted.picture.fps_text(), FEATHER * wanted.size.scale()));
+    // A speaker with a line round them has a firmer edge: the line is drawn crisp, and soft hair would let it shine through as a fog.
+    let curve = if clip.recipe.as_ref().is_some_and(|recipe| recipe.cutout.is_some()) { "clip((val-84)*3,0,255)" } else { "clip((val-34)*1.18,0,255)" };
+    graph.push(format!("{joined}{join}fps={},format=gray,gblur=sigma={:.2},lutyuv=y='{curve}'{blank}[mat]", wanted.picture.fps_text(), FEATHER * wanted.size.scale()));
     Ok((graph, reading.seek))
 }
 

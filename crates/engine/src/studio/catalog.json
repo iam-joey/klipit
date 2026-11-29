@@ -663,6 +663,18 @@
               "maps_to": {
                 "caption_style": "stack_glow"
               }
+            },
+            {
+              "id": "creamside",
+              "label": "Cream caps, small line",
+              "tip": "Tall cream capitals with a small white line under them.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "cream_side"
+              }
             }
           ]
         },
@@ -692,7 +704,8 @@
               "thinside",
               "scatter",
               "floating",
-              "stackglow"
+              "stackglow",
+              "creamside"
             ]
           },
           "options": [
@@ -827,7 +840,8 @@
               "thinside",
               "scatter",
               "floating",
-              "stackglow"
+              "stackglow",
+              "creamside"
             ]
           },
           "options": [
@@ -2664,6 +2678,26 @@
         "headline": "off",
         "opening": "hard",
         "emph": "lineskull"
+      }
+    },
+    {
+      "id": "outline_caps",
+      "kind": "podcast",
+      "label": "White outline, cream caps",
+      "description": "A wide window on black: the speaker cut out with a white line round them, tall cream capitals beside the head with a small white line under them.",
+      "tags": [
+        "window"
+      ],
+      "set": {
+        "frame": "close",
+        "frame3": "whole",
+        "frame4": "whole",
+        "cutout": "outline",
+        "capLook": "creamside",
+        "capAnim": "fullline",
+        "capPos": "beside",
+        "headline": "off",
+        "opening": "hard"
       }
     }
   ]
