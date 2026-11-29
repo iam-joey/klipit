@@ -5,7 +5,7 @@ import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
 import * as studio from "./studio";
-import { ART, backgroundOf, bigMoments, cutoutNotes, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, labelOf, layoutOf, mappingOf, endingStart, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, unavailableFor, withStarts, type Mapping, type Opening } from "./studio";
+import { ART, backgroundOf, bigMoments, cutoutNotes, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, labelOf, layoutOf, mappingOf, endingStart, leadNotes, leadOfClip, leadSeconds, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, toVideoSource, unavailableFor, videoSeconds, withStarts, type Mapping, type Opening } from "./studio";
 import realClip from "./realClip.fixture.json";
 
 const catalog: StyleCatalog = studioCatalog();
@@ -194,11 +194,59 @@ describe("how a clip starts", () => {
     expect(plain.recipe).not.toHaveProperty("best_first");
     expect(choiceOfClip(catalog, opened, openings).bestFirst).toBe("on");
     expect(choiceOfClip(catalog, plain, openings).bestFirst).toBe("off");
-    // The moment itself is the clip's own, chosen by the engine: the preview does not make one up.
-    expect(opened).not.toHaveProperty("best_moment");
+    // The moment is the clip's own, chosen by the engine; it plays only when the style says so.
+    expect(opened.best_moment).toEqual({ start: 20, end: 22.5, by: "rules" });
+    expect(leadOfClip(opened)).toEqual({ start: 20, end: 22.5 });
+    expect(leadOfClip(plain)).toBeNull();
+    // A clip with no moment of its own is shown with the one the engine says the rules would choose; one with none to choose has none.
+    const { best_moment: _own, ...unmarked } = look.clip as Record<string, unknown>;
+    const old = { ...look, clip: unmarked as typeof look.clip };
+    expect(previewClip(old, catalog, choiceWith({ bestFirst: "on" }), openings).clip.best_moment).toEqual({ start: 20, end: 22.5, by: "rules" });
+    expect(previewClip(old, catalog, choiceWith({ bestFirst: "off" }), openings).clip).not.toHaveProperty("best_moment");
+    expect(previewClip({ ...old, lead: null }, catalog, choiceWith({ bestFirst: "on" }), openings).clip).not.toHaveProperty("best_moment");
     // A new video has it on, and the plain ready-made style has it off.
     expect(defaultChoice(catalog).bestFirst).toBe("on");
     expect(catalog.styles.find((style) => style.id === "raw")!.set.bestFirst).toBe("off");
+  });
+});
+
+describe("the video as the player plays it", () => {
+  const kept = [{ start: 10, end: 14 }, { start: 20, end: 30 }];
+  const clip = { kept, recipe: { name: "studio", best_first: true }, best_moment: { start: 25, end: 27.5 } };
+
+  it("is the lead and then the clip, and the lead is a moment of the clip's own", () => {
+    const lead = leadOfClip(clip);
+    expect(lead).toEqual({ start: 25, end: 27.5 });
+    expect(videoSeconds(clip)).toBe(14 + 2.5);
+    expect(leadSeconds(lead)).toBe(2.5);
+    // A time under the lead's length is a moment of the best moment; after it, the clip's own time counted from the lead's end.
+    expect(toVideoSource(kept, lead, 0)).toBe(25);
+    expect(toVideoSource(kept, lead, 1.5)).toBe(26.5);
+    expect(toVideoSource(kept, lead, 2.5)).toBe(10);
+    expect(toVideoSource(kept, lead, 2.5 + 3)).toBe(13);
+    expect(toVideoSource(kept, lead, 2.5 + 5)).toBe(21);
+    // With no lead the video is the clip, as it always was.
+    expect(toVideoSource(kept, null, 5)).toBe(21);
+    expect(videoSeconds({ ...clip, recipe: { name: "studio" } })).toBe(14);
+  });
+
+  it("leaves a moment that begins in the clip's first seconds, or is too short, where it is: the clip plays from its beginning", () => {
+    expect(leadOfClip({ ...clip, best_moment: { start: 11, end: 13.5 } })).toBeNull();
+    expect(leadOfClip({ ...clip, best_moment: { start: 25, end: 26 } })).toBeNull();
+    expect(leadOfClip({ ...clip, best_moment: { start: 13, end: 21 } })).toBeNull();
+    expect(leadOfClip({ ...clip, kept: [{ start: 10, end: 20 }], best_moment: { start: 16, end: 18.5 } })).toBeNull();
+  });
+
+  it("starts an ending's move from the end of the video, the lead counted", () => {
+    expect(endingStart(clip)).toBe(16.5 - 1.5);
+  });
+
+  it("says why the best moment is not first only when the choice is the best moment first", () => {
+    const why = "This clip's best moment is already at its start, so it plays from the beginning.";
+    expect(leadNotes(choiceWith({ bestFirst: "on" }), { no_lead: why })).toEqual([{ group: "bestFirst", note: why }]);
+    expect(leadNotes(choiceWith({ bestFirst: "off" }), { no_lead: why })).toEqual([]);
+    expect(leadNotes(choiceWith({ bestFirst: "on" }), { no_lead: null })).toEqual([]);
+    expect(leadNotes(choiceWith({ bestFirst: "on" }), undefined)).toEqual([]);
   });
 });
 
@@ -559,6 +607,14 @@ describe("what the screen does not offer", () => {
   it("reads a real never-styled clip's own moves as the options they are", () => {
     const found = choiceOfClip(catalog, real, openings);
     expect([found.opening, found.emph, found.cuts, found.template]).toEqual(["vopen", "none", "hard", "none"]);
+  });
+
+  it("plays a real clip's best moment first when the style says so, and keeps the clip's own opening in its recipe (the player alone leaves the vertical open out)", () => {
+    const opened = previewClip(realLook, catalog, { ...choiceOfClip(catalog, real, openings), bestFirst: "on" }, openings).clip;
+    expect(leadOfClip(opened)).toEqual({ start: 712, end: 714.5 });
+    expect(videoSeconds(opened)).toBeCloseTo(23.29 + 2.5);
+    expect(opened.recipe?.opening?.kind).toBe("vertical_open");
+    expect(leadOfClip(previewClip(realLook, catalog, { ...choiceOfClip(catalog, real, openings), bestFirst: "off" }, openings).clip)).toBeNull();
   });
 
   it("keeps a move the clip has that no option of the list is, instead of reading it as none and taking it away", () => {

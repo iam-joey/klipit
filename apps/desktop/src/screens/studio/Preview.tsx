@@ -1,14 +1,15 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { StudioLook } from "../../bridge/types";
-import { clipSeconds, toClip, toSource, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
-import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookOf, motionAt, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove } from "../../lib/studioFrame";
+import { clipSeconds, leadOfClip, leadSeconds, toClip, toVideoSource, type Behind, type Opening, type PreviewClip } from "../../lib/studio";
+import type { Lead } from "@captions/played.ts";
+import { FRAME, LOOKS, fadeUp, framePlan, blurSource, lookOf, motionAt, STILL, motionTransform, moves, openingBoxes, cardShows, cutMoveAt, cutMoveOf, cutTimes, fadeOutAt, slideArea, type CutMove } from "../../lib/studioFrame";
 import { Button } from "../../ui";
 import type { Scene } from "@captions/scene.ts";
 import { drawEndCard, loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
 import { drawCutMove, drawPicture, onPictureLoaded, scaled, VIGNETTES } from "./draw";
 
 export interface PreviewHandle {
-  /** Plays from this many seconds into the clip (what clicking a move does). */
+  /** Plays from this many seconds into the video as it is played, the best moment shown first counted in (what clicking a move does). */
   playFrom(seconds: number): void;
   /** What the keyboard does: play or pause, move by some seconds (negative for back), sound on or off. Each is a button on the preview too. */
   togglePlay(): void;
@@ -77,7 +78,10 @@ const VIDEO_FRAMES = typeof HTMLVideoElement !== "undefined" && "requestVideoFra
 interface Latest {
   clip: PreviewClip;
   scene: Scene | null;
+  /** The video as it is played: the lead, then the clip, without the card. */
   seconds: number;
+  /** The best moment that plays before the clip (seconds of the whole video), or null when the clip plays from its beginning. */
+  lead: Lead | null;
   cardSeconds: number;
   card: { fade_in?: number; fade_out?: number } | undefined;
   /** The move the style draws on the picture at the clip's cuts (a dissolve, a slide, a dip), and where the cuts are (seconds into the clip). */
@@ -133,7 +137,9 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const stageWidth = useRef(width);
   stageWidth.current = width;
 
-  const seconds = useMemo(() => clipSeconds(clip.kept), [clip.kept]);
+  // The best moment first, when the clip opens with it: the player shows it, then the clip from its own first frame.
+  const lead = useMemo(() => leadOfClip(clip), [clip.kept, clip.recipe?.best_first, clip.best_moment]);
+  const seconds = useMemo(() => leadSeconds(lead) + clipSeconds(clip.kept), [clip.kept, lead]);
   const card = clip.recipe?.ending?.card;
   const cardSeconds = card?.seconds ?? 0;
   const sourceStart = look.picture?.source_start ?? 0;
@@ -155,12 +161,14 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
   const blurPieces = useMemo(() => blurSource(clip.video, frameHeight), [clip.video, frameHeight]);
   const badges = useMemo(() => scene?.shown.filter((one) => one.kind === "badge").map((one) => one.start) ?? [], [scene]);
   const cutMove = cutMoveOf(clip);
-  const cuts = useMemo(() => (cutMove ? cutTimes(clip) : []), [cutMove, clip]);
+  // (The cuts are told in the clip's seconds; in the video they come after the lead, and the join of the lead and the clip is no cut.)
+  const cuts = useMemo(() => (cutMove ? cutTimes(clip).map((at) => at + leadSeconds(lead)) : []), [cutMove, clip, lead]);
 
   // Where the player is, kept out of React state: it changes every frame. `dirty`: the picture must be drawn again whether or not the video has a new frame;
   // `frames` and `painted`: the video frames put up so far, and the count the picture was last drawn at.
-  const live = useRef({ playing: true, t: 0, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, heldFor: null as number | null });
-  const given: Latest = { clip, scene, seconds, cardSeconds, card, cutMove, cuts, fps: look.fps ?? 30, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news" };
+  // `inLead`: the best moment is what the player is showing (the video element is at the moment, not at the clip's start).
+  const live = useRef({ playing: true, t: 0, inLead: false, cardFrom: null as number | null, virtualFrom: 0, sinceKey: "", dirty: true, frames: 0, painted: -1, heldFor: null as number | null });
+  const given: Latest = { clip, scene, seconds, lead, cardSeconds, card, cutMove, cuts, fps: look.fps ?? 30, sourceStart, hasVideo: !!videoUrl, frameHeight, behind, blurPieces, badges, ticker: clip.recipe?.template?.kind === "news" };
   const latest = useRef(given);
   latest.current = given;
   live.current.playing = playing;
@@ -177,15 +185,16 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
     return () => watcher.disconnect();
   }, []);
 
-  /** Puts the player at a moment of the clip. */
+  /** Puts the player at a moment of the video as it is played (the lead first, when there is one). */
   function seekTo(t: number) {
-    const { clip: now, sourceStart: start, hasVideo } = latest.current;
+    const { clip: now, lead: first, sourceStart: start, hasVideo } = latest.current;
     const at = Math.max(0, Math.min(t, latest.current.seconds - 0.01));
     live.current.t = at;
+    live.current.inLead = !!first && at < leadSeconds(first);
     live.current.cardFrom = null;
     live.current.virtualFrom = performance.now() - at * 1000;
     const element = video.current;
-    if (element && hasVideo) element.currentTime = Math.max(0, toSource(now.kept, at) - start);
+    if (element && hasVideo) element.currentTime = Math.max(0, toVideoSource(now.kept, first, at) - start);
     driver.current.request();
   }
 
@@ -228,11 +237,11 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       element.style[property] = value;
     };
     const draw = (nowMs: number): boolean => {
-      const { clip: now, scene: current, seconds: length, cardSeconds: tail, card: ending, cutMove: cutKind, cuts: cutList, fps, sourceStart: start, hasVideo, frameHeight: high, behind: back, blurPieces: blurred, badges: slides, ticker } = latest.current;
+      const { clip: now, scene: current, seconds: length, lead: first, cardSeconds: tail, card: ending, cutMove: cutKind, cuts: cutList, fps, sourceStart: start, hasVideo, frameHeight: high, behind: back, blurPieces: blurred, badges: slides, ticker } = latest.current;
       const element = video.current;
       const kept = now.kept;
 
-      // Where the clip is: the video's own time, skipping what was cut, then the end card, then round again.
+      // Where the video is: the best moment when there is one, then the clip (the video's own time, skipping what was cut), then the end card, then round again.
       if (player.cardFrom !== null) {
         if ((nowMs - player.cardFrom) / 1000 >= tail) {
           player.cardFrom = null;
@@ -240,14 +249,28 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         }
       } else if (hasVideo && element && element.readyState >= 2) {
         const source = element.currentTime + start;
-        const spanIndex = kept.findIndex((span) => source >= span.start - 0.04 && source < span.end);
-        if (player.playing && spanIndex === -1) {
-          const next = kept.find((span) => span.start > source);
-          if (next) element.currentTime = next.start - start;
-          else if (tail > 0) player.cardFrom = nowMs;
-          else seekTo(0);
-        } else if (spanIndex === -1 && source < kept[0]!.start) element.currentTime = kept[0]!.start - start;
-        player.t = Math.min(length, toClip(kept, source));
+        if (player.inLead && !first) {
+          // The style no longer opens with the best moment (it was chosen away while this played): on to the clip's first frame.
+          player.inLead = false;
+          element.currentTime = kept[0]!.start - start;
+          player.t = 0;
+        } else if (player.inLead && first) {
+          // The best moment plays from the video, as far as its end; then the clip starts from its own first frame (a plain cut).
+          if (player.playing && source >= first.end) {
+            player.inLead = false;
+            element.currentTime = kept[0]!.start - start;
+            player.t = leadSeconds(first);
+          } else player.t = Math.min(leadSeconds(first), Math.max(0, source - first.start));
+        } else {
+          const spanIndex = kept.findIndex((span) => source >= span.start - 0.04 && source < span.end);
+          if (player.playing && spanIndex === -1) {
+            const next = kept.find((span) => span.start > source);
+            if (next) element.currentTime = next.start - start;
+            else if (tail > 0) player.cardFrom = nowMs;
+            else seekTo(0);
+          } else if (spanIndex === -1 && source < kept[0]!.start) element.currentTime = kept[0]!.start - start;
+          player.t = Math.min(length, leadSeconds(first) + toClip(kept, source));
+        }
       } else if (!hasVideo && player.playing) {
         player.t = (nowMs - player.virtualFrom) / 1000;
         if (player.t >= length) {
@@ -256,7 +279,7 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
         }
       }
       const t = player.cardFrom !== null ? length : Math.min(player.t, length);
-      const source = toSource(kept, t);
+      const source = toVideoSource(kept, first, t);
       if (slider.current && document.activeElement !== slider.current) slider.current.value = String(Math.round((t / length) * SLIDER_STEPS));
 
       const canvas = picture.current;
@@ -295,8 +318,11 @@ export const StudioPreview = forwardRef<PreviewHandle, { look: StudioLook; clip:
       put("over", over, "opacity", cutting?.black ? "0" : "1");
 
       const plan = framePlan(now, source);
-      const motion = motionAt(now, source, plan.focus);
-      const opening = now.recipe?.opening as Opening | undefined;
+      // (The best moment is shown with the look and the bar of the video, and none of the clip's moves: a zoom or a shake happens once, in the clip.)
+      const motion = first && t < leadSeconds(first) ? { ...STILL, about: plan.focus ?? STILL.about } : motionAt(now, source, plan.focus);
+      // The vertical open takes seconds to uncover the picture and would hide the best moment: it is left out when the moment plays first (the engine does the same).
+      const asked = now.recipe?.opening as Opening | undefined;
+      const opening = first && asked?.kind === "vertical_open" ? undefined : asked;
       const opens = !!opening && t < (opening.lead ?? 0.033) + opening.seconds;
       const moving = moves(motion) || motion.flash > 0;
       // The picture is drawn again when the video has a new frame, when something changed, or while it moves by itself; the captions only when they change.

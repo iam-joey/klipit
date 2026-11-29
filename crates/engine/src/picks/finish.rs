@@ -304,6 +304,7 @@ pub(super) mod tests {
             share_reason: String::new(),
             mood: None,
             punchlines: Vec::new(),
+            best_moment: None,
             joke: None,
             story: None,
             keywords: Vec::new(),

@@ -42,6 +42,10 @@ Today the Results screen plays a rendered MP4 in a `<video>` (`ClipCard.tsx`, `a
 
 The planner change is the only change to the export's path: `Wanted` has an optional `window` and an optional `sound`; with none the job is what it was (the export's tests pass unchanged). Caption lists now carry the width the pictures were drawn at, so the planner does not scale pictures that are already the right size.
 
+### A clip that opens with its best moment
+
+When a clip's style says best moment first and its best moment can play (`ClipFile::lead`), the look is the lead and then the clip. The lead is made from pieces of its own, cut from the lead's frames only (`pieces::split` on the lead's span); the clip's pieces are the pieces it always had, moved by the lead's frames, so their pictures and their names are the same with the switch on and off: turning the switch on makes only the lead's pieces, turning it off again makes nothing. No piece holds both the lead and the clip's first frames (that would ask one job for frames in falling order). The sound's name has the lead in it only when it plays. The Vertical open is left out when a lead plays.
+
 ## Calling it
 
 - **Rust**, for the chat editor: `preview::render(&home, &folder, &manifest, &clip_id, &preview::Options::default(), &Cancel::default())`. It is a drop-in for the chat's `render_preview`, which today calls `batch::run` (8 to 27 s). It returns the file, a `version`, the size, how many pieces there are and how many of them (and of the pictures they are made from) were made now, and timings. One look of a clip is made at a time (the second caller waits); `Cancel` stops the pieces being made.

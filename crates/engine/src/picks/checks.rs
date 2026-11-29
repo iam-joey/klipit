@@ -5,7 +5,7 @@
 use super::chapters::Chapters;
 use super::endings;
 use super::settings::{Lean, Opening, Weights};
-use super::tags::{joke_in, keywords_in, punchlines_in, story_in, Joke, Punchline, Story};
+use super::tags::{best_words_in, joke_in, keywords_in, punchlines_in, story_in, BestWords, Joke, Punchline, Story};
 use super::{Adjustment, Candidate, Category, HookType, LengthKind, Pick, Scores, Settled};
 use crate::music::Mood;
 use crate::speech::{Sentence, Word};
@@ -72,6 +72,8 @@ pub struct Draft {
     pub share_reason: String,
     pub mood: Option<Mood>,
     pub punchlines: Vec<Punchline>,
+    /// The words the model named as the clip's best moment, when they are said in the clip.
+    pub best_moment: Option<BestWords>,
     /// Why a gaming clip is funny, checked against its words.
     pub joke: Option<Joke>,
     /// A gaming clip as the story the picker told, with its times.
@@ -284,6 +286,7 @@ pub fn refine_with(
                 share_reason: clip.share_reason.trim().to_string(),
                 mood: clip.mood,
                 punchlines: punchlines_in(&clip.punchlines, said),
+                best_moment: best_words_in(clip.best_moment.as_deref(), said),
                 joke,
                 story: story_in(clip.story.as_ref(), first, last, sentences),
                 keywords: keywords_in(&clip.keywords, first, last, sentences),
@@ -1242,6 +1245,7 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             early_energy: draft.early_energy,
             peak_at: draft.peak_at,
             punchlines: draft.punchlines,
+            best_moment: draft.best_moment,
             joke: draft.joke,
             story: draft.story,
             keywords: draft.keywords,
@@ -1555,6 +1559,7 @@ mod tests {
             on_topic: None,
             mood: None,
             punchlines: Vec::new(),
+            best_moment: None,
             joke: Some(Joke { kind: crate::picks::JokeKind::Joke, line: "x".into(), why: "it is funny".into(), laugh: 6, on_screen: String::new(), start: 0.0, end: 0.0 }),
             story: None,
             keywords: Vec::new(),
@@ -1643,6 +1648,7 @@ mod tests {
             share_reason: String::new(),
             mood: None,
             punchlines: Vec::new(),
+            best_moment: None,
             joke: None,
             story: None,
             keywords: Vec::new(),
@@ -1903,6 +1909,7 @@ mod tests {
             share_reason: String::new(),
             mood: None,
             punchlines: Vec::new(),
+            best_moment: None,
             joke: None,
             story: None,
             keywords: Vec::new(),

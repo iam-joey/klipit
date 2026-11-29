@@ -41,7 +41,7 @@ pub use curve::{label as score_label, look as score_look};
 pub use settings::{lead_in, lead_in_to_cut, skip_lead_in};
 use chapters::Chapters;
 use settings::{Lean, Opening, Weights};
-pub use tags::{norm, Joke, JokeKind, LineKeywords, Punchline, Story, Tag, TagKind};
+pub use tags::{norm, BestWords, Joke, JokeKind, LineKeywords, Punchline, Story, Tag, TagKind};
 
 pub const PICKS_FILE: &str = "picks.json";
 const KIND_FILE: &str = "pick-type.json";
@@ -285,6 +285,10 @@ pub struct Candidate {
     /// Where the laughs and payoffs land, as the model marked them.
     #[serde(default)]
     pub punchlines: Vec<Tag>,
+    /// The few words of the clip that a stranger would stop scrolling for, copied from the transcript: shown first when the clip opens with its best moment.
+    /// Only asked of a podcast video; not in earlier answers.
+    #[serde(default)]
+    pub best_moment: Option<String>,
     /// Why the clip is funny: the line that carries it and the reason. Only asked of a gaming video.
     #[serde(default)]
     pub joke: Option<Joke>,
@@ -347,6 +351,10 @@ pub struct Pick {
     /// Where the laughs and payoffs land (up to three), each with its kind and time, for the sound effects.
     #[serde(default)]
     pub punchlines: Vec<Punchline>,
+    /// The words the model named as the clip's best moment, with the time they are said (the words are said in the clip, in a row). `None` for picks made before
+    /// it was asked, for a gaming clip, and when the words it named are not in the clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub best_moment: Option<BestWords>,
     /// Why a gaming clip is funny (its line, with the time it is said, and the reason). `None` for a podcast clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joke: Option<Joke>,

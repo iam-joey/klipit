@@ -897,6 +897,10 @@ export interface StudioLook {
   art?: Record<string, string>;
   /** How much of the clip its matte is too poor to draw with (0 to 1), when the clip was made with a look that cuts the speaker out. */
   matte_poor?: number;
+  /** What "Best moment first" would play before this clip (seconds of the whole video): the clip's own best moment, or the one the rules choose for a clip that has none. null when nothing can play. */
+  lead?: { start: number; end: number } | null;
+  /** Why nothing can play first on this clip, in a plain sentence; null when something can. */
+  no_lead?: string | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

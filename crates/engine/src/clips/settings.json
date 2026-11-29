@@ -16,6 +16,8 @@
     "plays_to": 4.0,
     "before_payoff": 0.8,
     "after_payoff": 1.7,
+    "starts_by": 0.1,
+    "holds_after": 1.1,
     "pause": 0.2,
     "silence": 0.6
   }

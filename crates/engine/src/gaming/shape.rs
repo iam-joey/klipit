@@ -724,6 +724,7 @@ pub(crate) mod tests {
             early_energy: None,
             peak_at: None,
             punchlines: Vec::new(),
+            best_moment: None,
             joke: None,
             story: None,
             keywords: Vec::new(),

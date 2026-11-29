@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import openingsFile from "../../../../crates/engine/src/recipes/openings.json";
-import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleBlocked, StyleCatalog, StyleChoice, StyleGroup, StyleKind, StyleSection } from "../bridge/types";
+import type { Card, JobView, Problem, ReadyMadeStyle, StudioLook, StudioPicture, StyleBlocked, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleSection } from "../bridge/types";
 import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { describeError } from "../lib/log";
 import { toProblem } from "../lib/problem";
-import { ART, backgroundOf, carriedTo, cutoutNotes, choiceOfClip, choiceWith, choiceOfStyle, endingStart, frameNotes, groupIsFor, groupMatters, groupMoment, groupsOf, keepingMoves, notPlanned, ownOf, plansNeeded, stepMissing, withPlans, frameHeightOf, inputsFor, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, unavailableFor, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
+import { ART, backgroundOf, carriedTo, cutoutNotes, choiceOfClip, choiceWith, choiceOfStyle, endingStart, frameNotes, groupIsFor, groupMatters, groupMoment, groupsOf, keepingMoves, leadNotes, notPlanned, ownOf, plansNeeded, stepMissing, withPlans, frameHeightOf, inputsFor, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, unavailableFor, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
 import { neighbour } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
@@ -316,7 +316,7 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
   // What is not for this clip (a frame for two people when no shot has two) is switched off with the rest; and what the clip could not be cut for is said.
   // (And what this clip cannot have: a gaming frame with the face in it, when the clip has no camera.)
   const allBlocked = useMemo(() => [...blocked, ...(look?.blocked ?? []), ...(catalog && look ? unavailableFor(catalog, look) : [])], [blocked, look, catalog]);
-  const notes = useMemo(() => new Map([...frameNotes(made?.plan), ...(catalog && seen ? cutoutNotes(catalog, seen, look?.matte_poor) : [])].map((entry) => [entry.group, entry.note])), [made, catalog, seen, look?.matte_poor]);
+  const notes = useMemo(() => new Map([...frameNotes(made?.plan), ...(catalog && seen ? cutoutNotes(catalog, seen, look?.matte_poor) : []), ...(seen ? leadNotes(seen, look) : [])].map((entry) => [entry.group, entry.note])), [made, catalog, seen, look?.matte_poor, look?.no_lead]);
   const summary = useMemo(() => (catalog && picks ? summaryOf(catalog, picks, ["frame", "capLook", "headline", ...(picks.template === "none" ? [] : (["template"] as const)), "music"]) : ""), [catalog, picks]);
   // The stills of this clip: one frame of its picture, at a moment a caption is on screen, drawn again for each choice a tile shows. Made again for another
   // clip or another picture; what is typed (a handle, a colour) or chosen as a picture is part of what tells two stills apart.
@@ -376,7 +376,7 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
   const inputsOfGroup = useMemo(() => new Map<string, TypedInput[]>(catalog && picks ? inputsFor(catalog, picks).map((entry) => [entry.group, entry.inputs]) : []), [catalog, picks]);
 
   /** What the person did: `typing` for a word, a colour or a file, which reaches the preview a moment later. */
-  const change = useLatestCallback((patch: Partial<StyleChoice>, played = false, typing = false) => {
+  const change = useLatestCallback((patch: Partial<StyleChoice>, played: StyleGroupId | false = false, typing = false) => {
     if (!picks || !catalog || !look) return;
     // Built on what was chosen last, even before the screen has drawn again (two presses in one moment both count).
     const next = withStarts(catalog, { ...(latest.current ?? picks), ...patch });
@@ -387,12 +387,12 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
     else setSeen(next);
     setSaidSaved(false);
     setProblem(null);
-    // An ending is played from a little before it, so that it is the first thing seen.
-    if (played) preview.current?.playFrom(endingStart(previewClip(look, catalog, next, OPENINGS).clip));
+    // An ending is played from a little before it, so that it is the first thing seen; how the clip starts is played from the start.
+    if (played) preview.current?.playFrom(played === "bestFirst" ? 0 : endingStart(previewClip(look, catalog, next, OPENINGS).clip));
   });
   // An option brings what it needs of the rest with it (a card, the frame and size it is made for), so that it can be picked from the usual choice.
   // The same formula the option's tile is drawn from (`choiceWith`), so that a press makes what the tile showed.
-  const pick = useLatestCallback((group: StyleGroup, option: string) => catalog && picks && change(choiceWith(catalog, latest.current ?? picks, group.id, option), !!group.play));
+  const pick = useLatestCallback((group: StyleGroup, option: string) => catalog && picks && change(choiceWith(catalog, latest.current ?? picks, group.id, option), group.play ? group.id : false));
   const type = useLatestCallback((patch: Partial<StyleChoice>) => change(patch, false, true));
   const pickImage = useLatestCallback(async (key: TypedInput["key"]) => {
     try {

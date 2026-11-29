@@ -380,6 +380,25 @@ describe("Style Studio", () => {
     expect(apply.mock.calls[0]![2]).toMatchObject({ ending: "logocard", cardIn: "fade", watermark: "handle", markPos: "bc", logo: "/Users/me/logo.png", handle: "@me" });
   });
 
+  it("asks how the clip starts first in the last step, and says in plain words when this clip has no best moment that can play", async () => {
+    const why = "This clip's best moment is already at its start, so it plays from the beginning.";
+    const { user } = await openStudio((bridge) => {
+      const real = bridge.studioLook.bind(bridge);
+      vi.spyOn(bridge, "studioLook").mockImplementation(async (key, clip, keys) => ({ ...(await real(key, clip, keys)), lead: null, no_lead: why }));
+    });
+    toStep("Start, ending and logo");
+    const groups = screen.getAllByRole("group").map((entry) => entry.getAttribute("aria-label"));
+    expect(groups.indexOf("Start")).toBeGreaterThanOrEqual(0);
+    expect(groups.indexOf("Start")).toBeLessThan(groups.indexOf("Ending"));
+    expect(within(screen.getByRole("group", { name: "Start" })).getAllByRole("button").map((button) => button.firstChild?.textContent)).toEqual(["Best moment first", "From the beginning"]);
+    // The clip plays from its beginning to start with (it was never switched on): the reason comes with the choice of the best moment, and goes with it.
+    expect(screen.queryByText(why)).toBeNull();
+    await user.click(option("Start", /Best moment first/));
+    expect(await screen.findByText(why)).toBeTruthy();
+    await user.click(option("Start", /From the beginning/));
+    expect(screen.queryByText(why)).toBeNull();
+  });
+
   it("does not offer the moves, and carries a clip's own through untouched", async () => {
     const { bridge, user } = await openStudio();
     const apply = vi.spyOn(bridge, "applyStyle");

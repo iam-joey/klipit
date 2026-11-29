@@ -137,6 +137,11 @@ fn clip_schema(settled: &Settled) -> Value {
             }
         });
     }
+    // A podcast clip is opened with its best two or three seconds when its style says so: the model names the words. Not asked for by force (a reply
+    // without them is still a reply, and the rules choose the moment), and not asked of a gaming video, whose moment is the payoff its story names.
+    if settled.content_type != "gaming" {
+        properties["best_moment"] = json!({"type": "string", "maxLength": 300});
+    }
     // How well it fits what the person asked for, when they asked for something.
     if topic {
         required.push("on_topic");
@@ -577,7 +582,7 @@ mod tests {
         assert!(crate::model::schema::check(&gaming, &json!({"clips": [clip]})).unwrap_err().contains("joke"));
         // The ranking says nothing of jokes unless a draft has one.
         let words = crate::speech::Transcript { language: "en".into(), model: "x".into(), words: Vec::new(), sentences: vec![crate::speech::Sentence { text: "Hello.".into(), start: 0.0, end: 1.0, first_word: 0, word_count: 1 }] };
-        let draft = |joke: Option<crate::picks::Joke>| Draft { first: 1, last: 1, category: Category::Funny, scores: crate::picks::Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 }, title: "T".into(), short_title: String::new(), reason: "R".into(), hook_type: None, length_kind: None, share_reason: String::new(), mood: None, punchlines: Vec::new(), joke, story: None, keywords: Vec::new(), risky: false, chapter: None, dangling_end: false, opens_on_filler: false, ends_on_reply: false, on_topic: None, nudge: 0.0, adjustments: Vec::new(), early_energy: None, peak_at: None, penalty: 0, note: None };
+        let draft = |joke: Option<crate::picks::Joke>| Draft { first: 1, last: 1, category: Category::Funny, scores: crate::picks::Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 }, title: "T".into(), short_title: String::new(), reason: "R".into(), hook_type: None, length_kind: None, share_reason: String::new(), mood: None, punchlines: Vec::new(), best_moment: None, joke, story: None, keywords: Vec::new(), risky: false, chapter: None, dangling_end: false, opens_on_filler: false, ends_on_reply: false, on_topic: None, nudge: 0.0, adjustments: Vec::new(), early_energy: None, peak_at: None, penalty: 0, note: None };
         assert!(!ranking_prompt(&words, &[draft(None)], None, &Chapters::default()).contains("gaming clips"));
         let joke = crate::picks::Joke { kind: crate::picks::JokeKind::Roast, line: "Hello.".into(), why: "roast".into(), laugh: 8, on_screen: String::new(), start: 0.0, end: 1.0 };
         let text = ranking_prompt(&words, &[draft(Some(joke))], None, &Chapters::default());
@@ -622,6 +627,16 @@ mod tests {
             crate::model::schema::check(&schema, &json!({"clips": [clip.clone()]})),
             Ok(())
         );
+        // The best moment of a podcast clip is named in the reply, but not by force; a gaming reply has no such field.
+        let mut named = clip.clone();
+        named["best_moment"] = json!("you are a different speaker");
+        assert!(crate::model::schema::check(&schema, &json!({"clips": [named.clone()]})).unwrap_err().contains("not an allowed field"), "a gaming reply has no best moment");
+        let mut podcast_clip = named;
+        (podcast_clip.as_object_mut().unwrap().remove("joke"), podcast_clip.as_object_mut().unwrap().remove("story"));
+        let podcast = window_schema(&Settled { content_type: "podcast".into(), ..settled() });
+        assert_eq!(crate::model::schema::check(&podcast, &json!({"clips": [podcast_clip.clone()]})), Ok(()));
+        podcast_clip.as_object_mut().unwrap().remove("best_moment");
+        assert_eq!(crate::model::schema::check(&podcast, &json!({"clips": [podcast_clip]})), Ok(()), "and a podcast reply without one is still a reply");
         let mut too_high = clip.clone();
         too_high["scores"]["hook"] = json!(11);
         assert!(

@@ -3,6 +3,7 @@
 // which choice a clip already has. Nothing here is written for one option: an option the list switches on starts working by itself.
 
 import { heightOf, type MarkPlace, type Recipe as CaptionsRecipe, type RecipeCaptions, type RecipeTemplate, type RecipeTitle, type Shape } from "@captions/clipfile.ts";
+import { leadOf, type Lead } from "@captions/played.ts";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleBlocked, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
 /** How a background picture of the app's own is named until the screen has its file (`art:head`). */
@@ -304,7 +305,7 @@ export function withNumber(choice: StyleChoice, spec: Pick<StyleNumber, "id">, v
 type Recipe = CaptionsRecipe & { cutout?: { outline: string; dim?: number }; pad?: string; frame?: string; several?: { two?: string; three?: string; four?: string }; bg?: Record<string, string>; opening?: Opening; emph?: string };
 type Effect = { kind: string; start: number; end: number; strength?: number; params?: Record<string, unknown>; source?: string };
 /** `scorecard`: what picking marked of the clip that the emphasis reads: its punchlines, and where its strongest line is. */
-export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] }; scorecard?: { punchlines?: { start: number; end: number }[]; peak_at?: number | null } };
+export type PreviewClip = StudioLook["clip"] & { recipe?: Recipe; effects?: Effect[]; zooms: StudioPlan["zooms"]; layout_settings: StudioPlan["layout_settings"]; captions: { style: string; keywords: string[] }; scorecard?: { punchlines?: { start: number; end: number }[]; peak_at?: number | null }; best_moment?: { start: number; end: number; by?: string } };
 
 /** Whether a moment of the whole video is in the clip. */
 const isKept = (kept: { start: number; end: number }[], at: number): boolean => kept.some((span) => span.start <= at && at < span.end);
@@ -332,6 +333,29 @@ export function toClip(kept: { start: number; end: number }[], source: number): 
 }
 
 export const clipSeconds = (kept: { start: number; end: number }[]): number => kept.reduce((sum, span) => sum + span.end - span.start, 0);
+
+/**
+ * The stretch of the whole video that plays before the clip when the clip opens with its best moment (`recipe.best_first` and a `best_moment` that can play),
+ * or null when it plays from its beginning: the captions package's `leadOf`, the twin of the engine's `ClipFile::lead`, so that the picture, the words and the
+ * export all agree on it.
+ */
+export const leadOfClip = (clip: Pick<PreviewClip, "kept" | "recipe" | "best_moment">): Lead | null => leadOf(clip as never);
+
+/** How long the lead is, in seconds: 0 for a clip that plays from its beginning. */
+export const leadSeconds = (lead: Lead | null): number => (lead ? lead.end - lead.start : 0);
+
+/** How long the video is as the player plays it, without the card: the lead, then the clip. */
+export const videoSeconds = (clip: Pick<PreviewClip, "kept" | "recipe" | "best_moment">): number => leadSeconds(leadOfClip(clip)) + clipSeconds(clip.kept);
+
+/**
+ * The moment of the whole video that the picture shows `t` seconds into the video as it is played: a time inside the lead is a moment of the best moment, a
+ * later one is the clip's own time after the lead. (The lead is a copy of a stretch of the clip, so a second of the video has one picture and the source
+ * second can be the same as one of the clip's.)
+ */
+export function toVideoSource(kept: { start: number; end: number }[], lead: Lead | null, t: number): number {
+  const first = leadSeconds(lead);
+  return lead && t < first ? lead.start + Math.max(0, t) : toSource(kept, t - first);
+}
 
 /** A card or sticker with the person's own words in it (the poll's usual ones, the engine's, when none are typed), as `Template` is written in a clip file. */
 function templateWith(template: NonNullable<Mapping["template"]>, choice: StyleChoice, poll: StyleLimits["poll"]): RecipeTemplate {
@@ -492,6 +516,11 @@ export function cutoutNotes(catalog: StyleCatalog, choice: StyleChoice, poor: nu
   return notes;
 }
 
+/** What the group "Start" says when the choice is the best moment first and this clip has none that can play: why it plays from its beginning, as the engine says it. */
+export function leadNotes(choice: StyleChoice, look: Pick<StudioLook, "no_lead"> | null | undefined): { group: StyleGroupId; note: string }[] {
+  return choice.bestFirst === "on" && look?.no_lead ? [{ group: "bestFirst", note: look.no_lead }] : [];
+}
+
 /** Whether the captions are not on the empty canvas under the picture (off, or in any place over the picture): `Recipe::captions_on_picture`, which the engine plans the solo frame with. */
 export const onPicture = (captionsOff: boolean, place: string | undefined): boolean => captionsOff || (place !== undefined && place !== "below");
 
@@ -645,8 +674,11 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(bestFirst ? { best_first: true } : {}),
   };
   const own = (base.effects ?? []).filter((effect) => (effect.source !== "auto" || keptEffects.includes(effect.kind)) && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
+  // A clip with no best moment of its own is shown with the one the rules would choose when the style is put on it (what the restyle does).
+  const moment = bestFirst && !base.best_moment && look.lead ? { best_moment: { start: look.lead.start, end: look.lead.end, by: "rules" } } : {};
   const clip: PreviewClip = {
     ...base,
+    ...moment,
     ...(plan ? { parts: plan.parts, zooms: plan.zooms, layout_settings: { ...base.layout_settings, ...plan.layout_settings } } : {}),
     captions: { ...base.captions, style: mappings.find((mapping) => mapping.caption_style)?.caption_style ?? base.captions.style },
     effects: [...own, ...effectsOf(mappings, base.kept), ...emphasisEffects(emph, base)],
@@ -783,9 +815,9 @@ type StudioPart = StudioLook["clip"]["parts"][number];
 /** How tall the frame the choice makes is (1080 wide): the captions package's table of frame heights, which the engine's `Shape::height` is the table of. */
 export const frameHeightOf = (choice: StyleChoice): number => heightOf(choice.size as Shape);
 
-/** Where in the clip (seconds) to start playing when an ending is clicked, so that it is the first thing seen: a little before the end; the follow badge is on for its own last seconds (and slides up first). */
-export function endingStart(clip: Pick<PreviewClip, "kept" | "recipe">): number {
-  return Math.max(0, clipSeconds(clip.kept) - (clip.recipe?.ending?.follow ? (clip.recipe.ending.follow.seconds ?? 2) + 0.5 : 1.5));
+/** Where in the video as it is played (seconds, the lead counted) to start playing when an ending is clicked, so that it is the first thing seen: a little before the end; the follow badge is on for its own last seconds (and slides up first). */
+export function endingStart(clip: Pick<PreviewClip, "kept" | "recipe" | "best_moment">): number {
+  return Math.max(0, videoSeconds(clip) - (clip.recipe?.ending?.follow ? (clip.recipe.ending.follow.seconds ?? 2) + 0.5 : 1.5));
 }
 
 // ------------------------------------------------------------------------------------------------------------------- the small stills

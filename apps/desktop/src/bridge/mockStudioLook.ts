@@ -43,6 +43,8 @@ export function mockStudioLook(clip: string, title: string): StudioLook {
       id: clip,
       video: { width: 1920, height: 1080 },
       kept: [{ start: 10, end: 10 + words.length * 0.42 }],
+      // Its best two and a half seconds: "you are a different speaker." (ten seconds in, so that the style can play it first).
+      best_moment: { start: 20, end: 22.5, by: "rules" },
       words,
       hook: { lines: [title], highlight: [] },
       parts: planOf("centered").parts,
@@ -53,6 +55,8 @@ export function mockStudioLook(clip: string, title: string): StudioLook {
       recipe: { name: "studio", captions: { anim: "onebyone", place: "below" }, title: { mode: "bar" } },
     } as StudioLook["clip"],
     picture: null,
+    lead: { start: 20, end: 22.5 },
+    no_lead: null,
     picture_missing: "This is a mock-up: there is no picture here, so the frame is drawn plain.",
     plans: { ...Object.fromEntries(frames.map((frame) => [`frame:${frame}`, planOf(frame)])), post_card: planOf("centered"), news_card: planOf("centered") },
     unplanned: {},

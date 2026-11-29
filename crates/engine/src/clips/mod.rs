@@ -666,10 +666,12 @@ pub fn from_pick(
         post: None,
         steps: Vec::new(),
     };
-    // The best moment is chosen for every clip, whether or not its style shows it first. A gaming pick says which sentence its payoff lands in; the
-    // model's own choice of the moment (the words it named, as a stretch of the video) goes where `None` is, once picking asks for it.
+    // The best moment is chosen for every clip, whether or not its style shows it first. A podcast pick may carry the words the model named for it (a stretch
+    // of the video, checked against the clip's words when it was picked), which are used when they still lie in the clip; a gaming pick says which sentence
+    // its payoff lands in. A pick with neither (an older one) has the moment chosen by the rules.
+    let named = pick.best_moment.as_ref().map(|found| Span { start: found.start, end: found.end });
     let payoff = pick.story.as_ref().filter(|story| story.payoff_to > story.payoff_from).map(|story| Span { start: story.payoff_from, end: story.payoff_to });
-    clip.best_moment = best_first::choose(&clip, None, payoff);
+    clip.best_moment = best_first::choose(&clip, named, payoff);
     Ok(Drafted {
         clip,
         uncut_seconds: cleaned.before.seconds(),
@@ -911,6 +913,7 @@ pub(crate) mod tests {
                 start: 12.0,
                 end: 12.5,
             }],
+            best_moment: None,
             joke: None,
             story: None,
             keywords: vec!["wild".into()],
@@ -1118,6 +1121,24 @@ pub(crate) mod tests {
             [CutReason::Filler]
         );
         assert_eq!(clip.kept.len(), 2);
+    }
+
+    #[test]
+    fn the_words_the_model_named_as_the_best_moment_are_the_clip_s_and_a_pick_without_them_or_with_words_not_in_the_clip_has_the_rules_choose() {
+        let said = |start: f64, end: f64| Some(crate::picks::BestWords { words: "that was fucking wild".into(), start, end });
+        // The model's words, as picking found them in the clip: fitted to two seconds on word edges, and it says who chose.
+        let named = from_pick(1, &Pick { best_moment: said(11.0, 12.5), ..pick() }, &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        let moment = named.best_moment.unwrap();
+        assert_eq!(moment.by, MomentBy::Model);
+        assert!(moment.start <= 11.0 && moment.end >= 12.5 && moment.end - moment.start <= 3.0, "{moment:?}");
+        // Words that are not inside the clip (a later cut took them out) are no moment of it: the rules go on from what picking said (its punchline).
+        let lost = from_pick(1, &Pick { best_moment: said(40.0, 41.5), ..pick() }, &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        assert_eq!(lost.best_moment.map(|found| found.by), Some(MomentBy::Rules));
+        // An older pick has none, and gets the rules' as before.
+        let older = from_pick(1, &pick(), &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        assert_eq!(older.best_moment.map(|found| found.by), Some(MomentBy::Rules));
+        // The clip file reads back as it was written, whoever chose the moment.
+        assert_eq!(serde_json::from_value::<ClipFile>(serde_json::to_value(&named).unwrap()).unwrap(), named);
     }
 
     #[test]

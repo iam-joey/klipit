@@ -7,6 +7,8 @@
 //! With `CLIPKIT_REPLAY_ENDINGS=1` the model is asked (one request, as a run does) whether each clip ends where its thought is finished, and
 //! a line (`"endings"`) says what became of each clip. This is the only part that is not free.
 //!
+//! Every line of a clip the checks kept (and of the clips chosen) carries the best moment the model named for it (`best_moment`: its words and where they are said in the clip), or null.
+//!
 //! For a gaming video whose signals are in the folder a line (`"shaped"`) says where the shaping puts the start and end of each clip.
 //!
 //! The video's chapters are read from its `video.json`. `CLIPKIT_REPLAY_INFO=<folder>` reads them from `<folder>/<video id>.json`
@@ -76,6 +78,7 @@ mod tests {
                             "seconds": draft.end(sentences) - draft.start(sentences),
                             "last_text": sentences[draft.last - 1].text, "dangling": draft.dangling_end, "note": draft.note,
                             "chapter": draft.chapter, "first_text": sentences[draft.first - 1].text,
+                            "best_moment": draft.best_moment,
                         }),
                         None => json!({
                             "video": video, "title": clip.title.trim(), "model_first": clip.first, "model_last": clip.last, "kind": clip.length_kind,
@@ -123,7 +126,7 @@ mod tests {
             let best: Vec<Value> = picks
                 .iter()
                 .take(chosen)
-                .map(|pick| json!({"first": pick.first, "last": pick.last, "kind": pick.length_kind, "seconds": pick.end - pick.start, "total": pick.total, "chapter": pick.chapter, "title": pick.title}))
+                .map(|pick| json!({"first": pick.first, "last": pick.last, "kind": pick.length_kind, "seconds": pick.end - pick.start, "total": pick.total, "chapter": pick.chapter, "title": pick.title, "best_moment": pick.best_moment}))
                 .collect();
             writeln!(out, "{}", json!({"video": video, "best": best})).unwrap();
             // A gaming video's clips as the shaping leaves them (its signals are read from the folder): where each starts and ends, and what the shaping said.

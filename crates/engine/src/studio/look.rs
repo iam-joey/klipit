@@ -18,7 +18,7 @@ use serde_json::Value;
 use super::catalog::catalog;
 use super::choice::{resolve, Blocked};
 use super::copy;
-use crate::clips::{self, ClipFile, Framing, Group, Pad, Part, Recipe, Several, Shape, Zoom};
+use crate::clips::{self, ClipFile, Framing, Group, NoLead, Pad, Part, Recipe, Several, Shape, Span, Zoom};
 use crate::export::batch::reach;
 use crate::export::Size;
 use crate::intake::{self, Manifest};
@@ -106,6 +106,13 @@ pub struct Look {
     /// For a gaming clip: its title as the title box draws it, the words and the sticker of the emoji at the end (the hook the model wrote has the emoji as a character, which the box's
     /// font cannot draw). The clip's own recipe has them when it was made as a gaming clip; a style put on it in the studio makes them the same way.
     pub gaming_title: Option<GamingTitle>,
+    /// What "Best moment first" would show before this clip (seconds of the video): the clip's own best moment, or the one the rules would choose for a clip that has none
+    /// (what putting the style on it does). `None` when nothing can play first, and `no_lead` says why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead: Option<Span>,
+    /// Why nothing can play first on this clip, in a plain sentence for the person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_lead: Option<String>,
 }
 
 /// The words of a gaming clip's title box and the sticker at its end (`Title::Bar`'s `text` and `emoji`).
@@ -250,6 +257,32 @@ fn recipe_for(clip: &ClipFile, shape: Shape, pad: Pad, frame: Option<Framing>, s
     recipe.frame = frame;
     recipe.several = several;
     recipe
+}
+
+/// What the switch "Best moment first" would play before `clip`, or why nothing could, in a sentence for the person: the clip as it is with the switch on, and a moment chosen
+/// by the rules when it has none (the restyle does the same, `recipes::apply_recorded`).
+fn lead_of(clip: &ClipFile) -> (Option<Span>, Option<String>) {
+    let mut on = clip.clone();
+    on.lead_framed = None;
+    on.recipe.get_or_insert_with(|| serde_json::from_value(serde_json::json!({"name": "studio"})).expect("a bare recipe reads")).best_first = true;
+    if on.best_moment.is_none() {
+        on.best_moment = clips::choose_best_moment(&on, None, None);
+    }
+    match on.lead_or_why() {
+        Ok(span) => (Some(span), None),
+        Err(why) => (None, Some(no_lead_in_words(why).to_string())),
+    }
+}
+
+/// Why a clip plays from its beginning although its style says best moment first, in a sentence for the person.
+fn no_lead_in_words(why: NoLead) -> &'static str {
+    match why {
+        NoLead::Off | NoLead::NoMoment => "This clip has no best moment that can be shown first, so it plays from the beginning.",
+        NoLead::ShortClip => "This clip is too short to open with its best moment, so it plays from the beginning.",
+        NoLead::Cut => "A cut runs through this clip's best moment, so it plays from the beginning.",
+        NoLead::Length => "This clip's best moment is too short or too long to open on, so it plays from the beginning.",
+        NoLead::AtStart => "This clip's best moment is already at its start, so it plays from the beginning.",
+    }
 }
 
 /// Why a frame that shows the streamer's camera cannot show this clip, in words for the person: the clip has no camera, or the camera is too small or cut
@@ -407,7 +440,10 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str, 
     // The app's own background pictures, where the window can ask to show them (put in the home folder when they are not there).
     let art = [("head", super::art::HEAD)].into_iter().filter_map(|(id, name)| Some((id.to_string(), super::art::file(&crate::paths::home(), name).ok()?.display().to_string()))).collect();
     let matte_poor = crate::matte::of(folder, &clip).poor_share();
+    let (lead, no_lead) = lead_of(&clip);
     Look {
+        lead,
+        no_lead,
         art,
         matte_poor,
         fps: crate::captions::fps_of(&manifest.info),
@@ -489,6 +525,52 @@ pub fn frame_for_video(key: &str, clip: &str, at: f64) -> Result<Frame> {
 mod tests {
     use super::*;
     use crate::studio::StyleChoice;
+
+    #[test]
+    fn the_look_says_what_would_play_first_on_a_clip_or_why_nothing_can() {
+        let mut clip = crate::clips::tests::made();
+        clip.recipe = None;
+        // A clip with a best moment of its own, a few seconds in: it is what plays with the switch on, and the file is as it was.
+        let start = clip.kept[0].start;
+        clip.kept = vec![Span { start, end: start + 30.0 }];
+        clip.cuts.clear();
+        clip.best_moment = Some(clips::BestMoment { start: start + 12.0, end: start + 14.5, by: clips::MomentBy::Model });
+        let (lead, why) = lead_of(&clip);
+        assert_eq!((lead, why), (Some(Span { start: start + 12.0, end: start + 14.5 }), None));
+        assert!(clip.recipe.is_none() && clip.best_moment.is_some());
+        // One that begins at the clip's start, one that is too short, one that is cut away and a clip with none to choose, each in its own words.
+        clip.best_moment = Some(clips::BestMoment { start: start + 1.0, end: start + 3.5, by: clips::MomentBy::Model });
+        assert_eq!(lead_of(&clip).1.as_deref(), Some("This clip's best moment is already at its start, so it plays from the beginning."));
+        clip.best_moment = Some(clips::BestMoment { start: start + 12.0, end: start + 12.5, by: clips::MomentBy::Model });
+        assert!(lead_of(&clip).1.unwrap().contains("too short or too long"));
+        clip.best_moment = Some(clips::BestMoment { start: start + 40.0, end: start + 42.5, by: clips::MomentBy::Model });
+        assert!(lead_of(&clip).1.unwrap().starts_with("A cut runs through"));
+        clip.best_moment = None;
+        clip.words.clear();
+        if let Some(card) = clip.scorecard.as_mut() {
+            (card.punchlines, card.peak_at, card.joke) = (Vec::new(), None, None);
+        }
+        assert!(lead_of(&clip).1.unwrap().contains("no best moment"));
+        // A short clip with a moment of its own is too short for it.
+        clip.best_moment = Some(clips::BestMoment { start: start + 5.5, end: start + 8.0, by: clips::MomentBy::Model });
+        clip.kept = vec![Span { start, end: start + 9.0 }];
+        assert!(lead_of(&clip).1.unwrap().contains("too short to open"));
+    }
+
+    #[test]
+    fn a_clip_with_no_best_moment_is_shown_the_one_the_rules_would_choose_for_it() {
+        let mut clip = crate::clips::tests::made();
+        let start = clip.kept[0].start;
+        clip.kept = vec![Span { start, end: start + 30.0 }];
+        clip.cuts.clear();
+        clip.best_moment = None;
+        clip.scorecard.as_mut().unwrap().peak_at = Some(0.6);
+        clip.scorecard.as_mut().unwrap().punchlines.clear();
+        let (lead, why) = lead_of(&clip);
+        let lead = lead.unwrap_or_else(|| panic!("the rules found no moment: {why:?}"));
+        assert!(lead.start <= start + 18.0 && lead.end >= start + 18.0, "{lead:?} does not hold the peak");
+        assert!(clip.best_moment.is_none(), "the clip is not changed");
+    }
 
     #[test]
     fn a_frame_with_the_camera_in_it_is_switched_off_in_plain_words_when_the_plan_did_not_use_it() {

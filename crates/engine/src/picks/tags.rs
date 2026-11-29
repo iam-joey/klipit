@@ -54,6 +54,18 @@ pub struct Punchline {
     pub end: f64,
 }
 
+/// The words the model named as a clip's best moment, found in the clip: the two to three seconds that are shown before the clip when its style opens
+/// with its best moment. Only the words and where they are said; [`crate::clips::best_first::choose`] fits them to two to three seconds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BestWords {
+    /// The words, as the model copied them from the transcript.
+    pub words: String,
+    /// When the first of them starts and the last ends, in seconds of the source video.
+    pub start: f64,
+    pub end: f64,
+}
+
 /// What kind of funny a gaming clip is: the model must name one, and the line that carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -303,6 +315,21 @@ pub fn joke_in(joke: Option<&Joke>, words: &[Word]) -> Option<Joke> {
     })
 }
 
+/// The fewest words a best moment may be: fewer are not told apart from the same words said elsewhere, and are not asked for (the prompt says 6 to 10).
+const LEAST_BEST_WORDS: usize = 3;
+
+/// The best moment `named` by the model, with the time it is said in `words` (the words of the clip), or `None` when none was named or its words are not
+/// said, one after another, in the clip (a made-up line never reaches a clip file), or it is only a word or two.
+pub fn best_words_in(named: Option<&str>, words: &[Word]) -> Option<BestWords> {
+    let named = named?;
+    if tokens(named.split_whitespace()).len() < LEAST_BEST_WORDS {
+        return None;
+    }
+    let tag = Tag { kind: TagKind::Punchline, words: named.to_string() };
+    let found = punchlines_in(&[tag], words).into_iter().next()?;
+    Some(BestWords { words: found.words, start: found.start, end: found.end })
+}
+
 /// A reaction with no joke in it is kept only when the model rates it this high.
 pub const REACTION_LAUGH: u8 = 7;
 
@@ -494,5 +521,20 @@ mod tests {
             ]
         );
         assert!(punchlines_in(&tags, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_best_moment_stays_only_when_its_words_run_on_in_the_clip_and_is_given_its_time() {
+        let words = [word("Then", 1.0), word("he", 1.5), word("said,", 1.9), word("no", 2.4), word("way!", 2.9), word("Wow", 3.5), word("It", 4.0), word("was", 4.2), word("over.", 4.4)];
+        // As the model copied them (case, punctuation and spaces do not matter), timed from the first word's start to the last word's end.
+        let found = best_words_in(Some(" He said no WAY "), &words).unwrap();
+        assert_eq!((found.words.as_str(), found.start, found.end), ("He said no WAY", 1.5, 2.9 + 0.4));
+        // A line that is not said, or not in a row, or only a word or two, or none at all, is no best moment.
+        assert_eq!(best_words_in(Some("he said yes way"), &words), None);
+        assert_eq!(best_words_in(Some("said way"), &words), None);
+        assert_eq!(best_words_in(Some("wow it"), &words), None);
+        assert_eq!(best_words_in(Some(""), &words), None);
+        assert_eq!(best_words_in(None, &words), None);
+        assert_eq!(best_words_in(Some("he said no way"), &[]), None);
     }
 }

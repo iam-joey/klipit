@@ -6,7 +6,7 @@
 // those in view first, so that the preview keeps playing smoothly; each is kept until the clip changes.
 
 import type { Behind, PreviewClip } from "../../lib/studio";
-import { drawsWithMatte, toSource } from "../../lib/studio";
+import { drawsWithMatte, leadOfClip, leadSeconds, toSource } from "../../lib/studio";
 import { FRAME, blurSource, framePlan, lookOf, motionAt, moves } from "../../lib/studioFrame";
 import { loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
 import { behindReady, drawPicture, scratchCanvas, type PictureSource } from "./draw";
@@ -56,6 +56,8 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
   const tall = Math.round((DRAWN * high) / FRAME.width);
   const source = toSource(clip.kept, t);
   const plan = framePlan(clip, source);
+  // The words are drawn at the moment of the video as it is played: the lead's seconds come first when the clip opens with its best moment (`t` is the clip's own).
+  const at = t + leadSeconds(leadOfClip(clip));
 
   const large = scratchCanvas(DRAWN, tall, 2);
   const ctx = large.getContext("2d");
@@ -96,7 +98,7 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (scene?.layered) {
       oc.setTransform(scale, 0, 0, scale, 0, 0);
-      scene.draw(oc as never, t, "behind");
+      scene.draw(oc as never, at, "behind");
       ctx.drawImage(over, 0, 0);
     }
     if (cutout) {
@@ -129,7 +131,7 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
 
   // The words: the news ticker where the clip has one, then the title and captions of this moment (but for what went behind the speaker above).
   oc.setTransform(scale, 0, 0, scale, 0, 0);
-  if (scene) scene.draw(oc as never, t, scene.layered ? "front" : "all");
+  if (scene) scene.draw(oc as never, at, scene.layered ? "front" : "all");
   else oc.clearRect(0, 0, FRAME.width, high);
   const bar = scene?.ticker;
   let strip: HTMLCanvasElement | null = null;
@@ -138,7 +140,7 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
     const tc = strip.getContext("2d")!;
     tc.setTransform(scale, 0, 0, scale, 0, 0);
     const size = bar.measure(tc as never);
-    tc.translate(-bar.offset(t, size.period), 0);
+    tc.translate(-bar.offset(at, size.period), 0);
     bar.draw(tc as never, size);
   }
 
