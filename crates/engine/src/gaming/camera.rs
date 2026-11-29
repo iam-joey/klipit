@@ -473,12 +473,34 @@ pub fn avoid_text(camera: &Camera, words: &[Words]) -> Option<Camera> {
 const RIM_FRAMES: usize = 6;
 const RIM_SECONDS: f64 = 30.0;
 
-/// The crop of a round camera bubble round `face` (see [`round_bubble`]), looked for in the probes' pictures: `None` when the face is not in
-/// a circle that stays put.
+/// A circle found in one part of the stream: its middle as shares of the picture, and its diameter as a share of the picture's height.
+type Circle = (f64, f64, f64);
+
+/// The circle most of `found` agree on (their mean), when at least two do and they are at least half of the `looked` parts that could be
+/// looked at: the bubble is in the same place all video long, and a part where it is covered, or where the video shows something else
+/// for a while (an intro, a cutaway), says nothing against it. A single part that could be looked at is taken at its word.
+fn agreed_circle(found: &[Circle], looked: usize) -> Option<Circle> {
+    // The same circle: middles within a quarter of the diameter (the picture is 16:9, so a share of its width is 16/9 of the same share
+    // of its height), diameters within a sixth.
+    let same = |a: &Circle, b: &Circle| {
+        let size = a.2.max(b.2);
+        ((a.0 - b.0) * 16.0 / 9.0).abs() < size / 4.0 && (a.1 - b.1).abs() < size / 4.0 && (a.2 - b.2).abs() < size / 6.0
+    };
+    let best = found.iter().max_by_key(|one| found.iter().filter(|other| same(one, other)).count())?;
+    let votes: Vec<&Circle> = found.iter().filter(|other| same(best, other)).collect();
+    if (votes.len() < 2 && looked > 1) || votes.len() * 2 < looked {
+        return None;
+    }
+    let mean = |key: fn(&Circle) -> f64| votes.iter().map(|vote| key(vote)).sum::<f64>() / votes.len() as f64;
+    Some((mean(|c| c.0), mean(|c| c.1), mean(|c| c.2)))
+}
+
+/// The crop of a round camera bubble round `face` (see [`round_bubble`]), looked for in the picture of each of the probes on its own: `None`
+/// when the face is not in a circle that stays put in most of them (see [`agreed_circle`]).
 fn bubble_of(folder: &Path, manifest: &Manifest, windows: &[(f64, f64)], face: FaceShare) -> Result<Option<Camera>> {
     use crate::intake::media;
-    let mut grey: Vec<u8> = Vec::new();
-    let mut geometry: Option<(usize, usize, usize, usize, usize)> = None;
+    let mut circles: Vec<Circle> = Vec::new();
+    let mut looked = 0;
     for &(from, to) in windows {
         let Ok(part) = scan::part_for(folder, manifest, from, to, PROBE_HEIGHT * 16 / 9) else {
             continue;
@@ -493,10 +515,7 @@ fn bubble_of(folder: &Path, manifest: &Manifest, windows: &[(f64, f64)], face: F
         }
         let x0 = ((face.0 * fw as f64 - side as f64 / 2.0).round().max(0.0) as usize).min(fw - side);
         let y0 = ((face.1 * fh as f64 - side as f64 / 2.0).round().max(0.0) as usize).min(fh - side);
-        if geometry.is_some_and(|g| g != (fw, fh, side, x0, y0)) {
-            continue;
-        }
-        geometry = Some((fw, fh, side, x0, y0));
+        let mut grey: Vec<u8> = Vec::new();
         let mut command = std::process::Command::new(media::tool("ffmpeg")?);
         command
             .args(media::OPEN_ONLY)
@@ -507,15 +526,13 @@ fn bubble_of(folder: &Path, manifest: &Manifest, windows: &[(f64, f64)], face: F
             grey.extend_from_slice(chunk);
             Ok(())
         })?;
+        looked += 1;
+        let at = (face.0 * fw as f64 - x0 as f64, face.1 * fh as f64 - y0 as f64);
+        let circle = round_bubble(&grey, side, face_px, at).map(|(cx, cy, diameter)| ((x0 as f64 + cx) / fw as f64, (y0 as f64 + cy) / fh as f64, diameter / fh as f64));
+        tracing::info!(from = from.round(), found = circle.is_some(), "gaming: a round camera looked for in a part of the stream");
+        circles.extend(circle);
     }
-    let Some((fw, fh, side, x0, y0)) = geometry else {
-        return Ok(None);
-    };
-    let face_px = face.2 * fh as f64;
-    let at = (face.0 * fw as f64 - x0 as f64, face.1 * fh as f64 - y0 as f64);
-    Ok(round_bubble(&grey, side, face_px, at).map(|(cx, cy, diameter)| {
-        bubble_camera(((x0 as f64 + cx) / fw as f64, (y0 as f64 + cy) / fh as f64), diameter / fh as f64)
-    }))
+    Ok(agreed_circle(&circles, looked).map(|(x, y, diameter)| bubble_camera((x, y), diameter)))
 }
 
 /// Looks for the camera in each of `windows` (seconds of the stream whose picture is downloaded) and keeps what they agree on.
@@ -652,6 +669,25 @@ mod tests {
             }
         }
         all
+    }
+
+    #[test]
+    fn the_bubble_is_the_circle_most_parts_agree_on_and_parts_that_show_something_else_do_not_hide_it() {
+        let bubble = (0.878, 0.281, 0.316);
+        // Four parts were looked at; the bubble is in two (the others are an intro and a cutaway with no bubble): it is the camera.
+        let found = [bubble, (0.880, 0.279, 0.318)];
+        let agreed = agreed_circle(&found, 4).unwrap();
+        assert!((agreed.0 - 0.879).abs() < 1e-9 && (agreed.1 - 0.280).abs() < 1e-9 && (agreed.2 - 0.317).abs() < 1e-9, "{agreed:?}");
+        // One part of four is not most of them, and two that found circles in other places do not agree.
+        assert_eq!(agreed_circle(&[bubble], 4), None);
+        assert_eq!(agreed_circle(&[bubble, (0.2, 0.7, 0.3)], 2), None);
+        assert_eq!(agreed_circle(&[bubble, (0.878, 0.281, 0.45)], 2), None, "another size is another circle");
+        // Two of five are under half; three of five are the bubble, whatever a fourth found.
+        assert_eq!(agreed_circle(&found, 5), None);
+        assert!(agreed_circle(&[bubble, (0.2, 0.7, 0.3), found[1], bubble], 5).is_some());
+        // A video with one part to look at is taken at its word; none found is none.
+        assert_eq!(agreed_circle(&[bubble], 1), Some(bubble));
+        assert_eq!(agreed_circle(&[], 3), None);
     }
 
     #[test]

@@ -1807,8 +1807,11 @@ impl Tracker {
                 self.send(false);
             }
             make::Event::Working(note) => {
+                // A new line is something that changed, and is shown at once: a step that then says nothing for minutes (a chat replay coming
+                // down) would otherwise go on showing the line before it.
+                let new = self.running().is_some_and(|(_, step)| step.note.as_deref() != Some(note.as_str()));
                 self.note(note.clone());
-                self.send(false);
+                self.send(new);
             }
             make::Event::Video { folder, info } => {
                 tracing::Span::current().record("video", info.key.as_str());

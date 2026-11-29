@@ -112,7 +112,7 @@ impl<'a> Job<'a> {
 
 /// The stretches whose picture the pass reads for the first `count` picks and those that may take the place of one that is dropped: each
 /// pick with the context each side of it. A cut never reaches outside the stretch it started in.
-pub fn spans_round(picks: &[Pick], count: usize, duration: f64) -> Vec<(f64, f64)> {
+fn spans_round(picks: &[Pick], count: usize, duration: f64) -> Vec<(f64, f64)> {
     let context = Limits::built_in().context;
     picks.iter().take(count * 2).map(|pick| ((pick.start - context).max(0.0), (pick.end + context).min(duration))).collect()
 }
@@ -609,6 +609,10 @@ pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize, on_step: &mut dyn Fn
         None
     };
     let cut = |at: &[f64], out: &Path, tag: &str| -> Result<Vec<(f64, PathBuf)>> {
+        // (Once the job is stopped no more pictures are cut: every request that is left ends here, at once.)
+        if job.stopped() {
+            return Err(crate::problem::Problem::cancelled().into());
+        }
         match (job.frames, manifest.as_ref()) {
             (Some(frames), _) => frames(at, out, tag),
             (None, Some(manifest)) => blind::frames_at(job.folder, manifest, at, out, tag),

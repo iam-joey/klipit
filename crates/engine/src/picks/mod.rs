@@ -727,6 +727,7 @@ pub fn pick_reporting(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pick_with(
     folder: &Path,
     info: &VideoInfo,

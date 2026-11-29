@@ -91,6 +91,8 @@ pub fn tidy(folder: &Path, kept: &[(f64, f64)]) -> u64 {
 pub enum Looking {
     /// The picture of the windows is coming down.
     Download(intake::Progress),
+    /// The streamer's camera is being looked for.
+    Camera,
     /// So many of the windows are read, of so many.
     Window { done: usize, of: usize },
 }
@@ -116,13 +118,13 @@ fn check(cancel: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
-/// The signals saved for the video in `folder`.
 /// Whether a clip is a gaming clip: it was made with a gaming style, or styled since with the captions and title of one (every caption look of a
 /// gaming video is a style whose name says so, also when the captions are off).
 pub fn is_gaming_clip(clip: &crate::clips::ClipFile) -> bool {
     clip.recipe.as_ref().is_some_and(|recipe| recipe.name.starts_with("gaming")) || clip.captions.style.starts_with("gaming")
 }
 
+/// The signals saved for the video in `folder`.
 pub fn saved(folder: &Path) -> Option<Signals> {
     paths::read_json::<Signals>(&folder.join(SIGNALS_FILE))
         .filter(|signals| signals.version == VERSION)
@@ -199,6 +201,7 @@ pub fn look(
     );
     let manifest = intake::fetch_sections(folder, &ranges, LOOK_WIDTH, cancel, &mut |progress| on_step(Looking::Download(progress)))?;
     check(cancel)?;
+    on_step(Looking::Camera);
     // The camera is looked for in parts spread over the stream.
     let mut by_time: Vec<&Window> = windows.iter().collect();
     by_time.sort_by(|a, b| a.peak.total_cmp(&b.peak));
@@ -236,6 +239,7 @@ pub fn look(
 }
 
 /// Reads the picture of `windows` (whose parts are downloaded) into the signals and saves them.
+#[allow(clippy::too_many_arguments)]
 fn read_windows(
     folder: &Path,
     manifest: &intake::Manifest,
@@ -264,7 +268,8 @@ fn read_windows(
         match part_for(folder, manifest, from, to, LOOK_WIDTH) {
             Ok(part) => {
                 visual::measure(&part.file, part.file_from, to - from, from, camera, &mut track)?;
-                read_more(&part, from, to, camera, &mut faces, settings, &mut track);
+                check(cancel)?;
+                read_more(&part, from, to, camera, &mut faces, settings, &mut track, cancel);
             }
             Err(error) => {
                 tracing::warn!("the picture of {from:.0} to {to:.0} s is not there: {error:#}")
@@ -317,6 +322,7 @@ pub fn see(home: &Path, folder: &Path, spans: &[(f64, f64)], cancel: &AtomicBool
 
 /// Reads the streamer's face on the camera and the writing on the game panel in the part of the stream from `from` to `to`, which `part`
 /// holds, and puts both into `track`. What cannot be read is left unread (the gate then says nothing about it).
+#[allow(clippy::too_many_arguments)]
 fn read_more(
     part: &crate::layouts::scan::Part,
     from: f64,
@@ -325,6 +331,7 @@ fn read_more(
     faces: &mut crate::layouts::faces::Faces,
     settings: &Settings,
     track: &mut visual::Track,
+    cancel: &AtomicBool,
 ) {
     let (first, last) = (from.round() as usize, (to.round() as usize).min(track.covered.len()));
     if first >= last {
@@ -344,6 +351,10 @@ fn read_more(
                 Err(error) => tracing::warn!("the camera of {from:.0} to {to:.0} s was not read: {error:#}"),
             }
         }
+    }
+    // (A stop is told by the caller, at the next window: what is left of this one is not read.)
+    if cancel.load(Ordering::Relaxed) {
+        return;
     }
     if (first..last).all(|s| track.lines[s] == 0.0) {
         match gate::lines_of_text(&part.file, part.file_from, to - from, camera, faces) {
@@ -445,6 +456,7 @@ pub fn measure(home: &Path, folder: &Path, info: &intake::VideoInfo, cancel: &At
         let result = look(folder, &mut signals, &windows, &settings, cancel, &mut |step| {
             let note = match step {
                 Looking::Download(progress) => progress.parts_note().map(|note| note.replace("the video", "the best moments of the stream")),
+                Looking::Camera => Some("Finding where the streamer's camera is".into()),
                 Looking::Window { done, of } => Some(format!("Looking at the stream's best moments: {} of {of}", done + 1)),
             };
             if let Some(note) = note.filter(|note| *note != said) {

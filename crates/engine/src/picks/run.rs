@@ -185,10 +185,9 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         crate::gaming::funny::apply(&mut picks, signals);
         crate::gaming::shape::apply(&mut picks, job.transcript, signals, job.info.duration);
         // A clip that is not the streamer playing (a friend on the camera, a blurred pause screen, a menu) is dropped or marked down.
-        // The ones that were not looked at (a stretch outside the windows whose picture was read) are looked at first: each with the
-        // stretch round it that the stand-alone pass reads later, so that the picture is fetched and read once.
+        // The ones that were not looked at (a stretch outside the windows whose picture was read) are looked at first.
         on_progress(Progress::Step("Looking at the picture of the moments that were picked"));
-        let spans = crate::gaming::standalone::spans_round(&picks, job.settled.count, job.info.duration);
+        let spans: Vec<(f64, f64)> = picks.iter().take(job.settled.count * 3 / 2).map(|pick| (pick.start, pick.end)).collect();
         let seen = match crate::gaming::see(job.home, job.folder, &spans, job.cancel.flag()) {
             Ok(seen) => seen,
             Err(error) if Problem::is_cancelled(&error) => return Err(error),

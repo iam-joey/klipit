@@ -414,11 +414,12 @@ fn run_phases(
                                 )));
                             }
                         };
-                        let transcript = match &heard {
-                            Some(regions) => gaming::regions::transcribe(&folder, model.as_ref(), options.language, regions, &mut tell).map_err(gaming::in_gaming_words)?,
-                            None if options.content_type == Some("gaming") => speech::transcribe(&folder, model.as_ref(), options.language, &mut tell).map_err(gaming::in_gaming_words)?.1,
-                            None => speech::transcribe(&folder, model.as_ref(), options.language, &mut tell)?.1,
+                        let written = match &heard {
+                            Some(regions) => gaming::regions::transcribe(&folder, model.as_ref(), options.language, regions, &mut tell),
+                            None => speech::transcribe(&folder, model.as_ref(), options.language, &mut tell).map(|(_, transcript)| transcript),
                         };
+                        // (A stream in which nobody talks is said in a stream's words.)
+                        let transcript = if options.content_type == Some("gaming") { written.map_err(gaming::in_gaming_words)? } else { written? };
                         (transcript, false, None)
                     }
                 }
