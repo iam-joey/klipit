@@ -632,7 +632,7 @@ describe("a gaming video", () => {
     // The same frames on a podcast video are what they were.
     expect(layoutOf(catalog, choiceWith({ frame: "solo" }))).toBe("speaker_focus");
     // The templates: a plain "None" first, then one for each reel.
-    expect(stylesOfKind(gaming).styles.map((style) => [style.id, style.label])).toEqual([["graw", "None"], ["game", "Face on top"], ["gcap", "Face on top + captions"], ["gyellow", "Yellow title, camera in the corner"], ["gplain", "Plain title on black"], ["goutline", "Big capitals on the seam"], ["gboxes", "Boxes on black"], ["gx", "Post card"]]);
+    expect(stylesOfKind(gaming).styles.map((style) => [style.id, style.label])).toEqual([["graw", "None"], ["game", "Face on top"], ["gcap", "Face on top + captions"], ["gyellow", "Yellow title, camera in the corner"], ["gplain", "Plain title on black"], ["goutline", "Big capitals on the seam"], ["gboxes", "Boxes on black"]]);
     // A blurred background on a frame with a layout of its own for it is a plan of its own; a podcast's blur changes no plan.
     expect(planKeyOf(gaming, gchoice({ frame: "wide", bg: "blur" }), {})).toBe("frame:wide~blur");
     expect(planKeyOf(gaming, gchoice({ frame: "split", bg: "blur" }), {})).toBe("frame:split");
@@ -648,6 +648,10 @@ describe("a gaming video", () => {
     expect(previewClip(withTitle, gaming, gchoice({}), openings).clip.captions.style).toBe("gaming");
     // A title look of a reel keeps the same words and emoji.
     expect(previewClip(withTitle, gaming, gchoice({ headline: "yellow" }), openings).clip.recipe?.title).toEqual({ mode: "bar", look: "yellow_box", text: "Speed screams at the ending", emoji: "crying" });
+    // A clip whose title the box cannot draw (the engine says so) has no title bar, whichever look is chosen.
+    const untitled = { ...look, gaming_title: { text: null, emoji: null, off: true } };
+    expect(previewClip(untitled, gaming, gchoice({}), openings).clip.recipe?.title).toEqual({ mode: "off" });
+    expect(previewClip(untitled, gaming, gchoice({ headline: "yellow" }), openings).clip.recipe?.title).toEqual({ mode: "off" });
   });
 
   it("switches off the frames with the face in them for a clip the engine could not plan them for, and does so for gaming only", () => {

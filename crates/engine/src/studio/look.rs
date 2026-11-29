@@ -113,6 +113,9 @@ pub struct Look {
 pub struct GamingTitle {
     pub text: Option<String>,
     pub emoji: Option<String>,
+    /// The clip has no title the box can draw (it is in letters the box has no font for): no title is drawn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 /// One frame of a clip's picture for the stills of the studio screen, and who is a person in it.
@@ -389,7 +392,7 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str, 
         let own = crate::gaming::style::for_clip("", &clip).1;
         // As the title box draws it: its swear words starred when the clip's are.
         let censor = crate::clips::Censor::for_clip(&crate::paths::home(), &clip).ok();
-        GamingTitle { text: own.title.map(|text| censor.as_ref().map_or_else(|| text.clone(), |censor| censor.shown(&text))), emoji: own.emoji }
+        GamingTitle { text: own.title.map(|text| censor.as_ref().map_or_else(|| text.clone(), |censor| censor.shown(&text))), emoji: own.emoji, off: own.untitled }
     });
     // The choice the clip was styled with is handed over as the list has it now (a choice from before the frames by shot reads as the one that looks the same).
     if let Some(read) = own.and_then(|read| serde_json::to_value(read).ok()) {

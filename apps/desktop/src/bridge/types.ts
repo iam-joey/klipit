@@ -876,7 +876,7 @@ export interface StudioLook {
   /** Layouts that cannot be planned for this clip, with the reason in plain words. */
   unplanned: Record<string, string>;
   /** For a gaming clip: its title as the title box draws it (the hook has its emoji as a character, which the box cannot draw). */
-  gaming_title?: { text: string | null; emoji: string | null } | null;
+  gaming_title?: { text: string | null; emoji: string | null; off?: boolean } | null;
   /** The shots of the clip with two, three and four people on screen together, by the group of the list that says how they are shown (`frame2`, `frame3`, `frame4`).
    * A group that is not here has no such shot in this clip, and is not offered. */
   groups?: Record<string, { shots: number; uncut: number }>;

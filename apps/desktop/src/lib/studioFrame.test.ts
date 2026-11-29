@@ -27,6 +27,9 @@ describe("where the picture goes on the frame", () => {
     // The camera above the game is the face the zoom grows toward on the other frames.
     const above = { ...clip, parts: [{ ...clip.parts[0]!, layout: "facecam_above_gameplay", crop: { face: { x: 0, y: 470, width: 390, height: 220 }, game: { x: 390, y: 0, width: 1216, height: 1080 } } }], layout_settings: { facecam_above_gameplay: { placement: { face: { x: 0, y: 0, width: 1080, height: 710 }, game: { x: 0, y: 710, width: 1080, height: 1000 } } } } } as unknown as PreviewClip;
     expect(framePlan(above, 12).focus).toEqual({ x: 540, y: 355 });
+    // The game is drawn first whatever the pieces are called: a camera in the corner named "face" (an older gaming clip's frame) lies over it, not under.
+    const inset = { ...clip, parts: [{ ...clip.parts[0]!, layout: "game_with_inset", crop: { face: { x: 0, y: 470, width: 390, height: 220 }, game: { x: 480, y: 0, width: 844, height: 1080 } } }], layout_settings: { game_with_inset: { placement: { face: { x: 24, y: 1420, width: 420, height: 236 }, game: { x: 0, y: 330, width: 1080, height: 1380 } } } } } as unknown as PreviewClip;
+    expect(framePlan(inset, 12).pieces.map((piece) => piece.key)).toEqual(["game", "face"]);
   });
 
   it("puts the whole picture in the band the planner placed for the centred frame", () => {

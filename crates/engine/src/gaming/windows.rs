@@ -396,6 +396,16 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_in_which_nobody_talks_is_said_in_its_own_words_and_other_problems_are_left_as_they_are() {
+        use crate::problem::{Code, Problem};
+        let said = Problem::of(&super::super::in_gaming_words(Problem::no_speech("No speech was found in this video.").into()));
+        assert_eq!(said.code, Code::NoSpeech);
+        assert!(said.message.contains("Nobody was heard talking in this stream") && said.fix.as_deref().is_some_and(|fix| fix.contains("streamer")), "{said:?}");
+        let other = Problem::of(&super::super::in_gaming_words(Problem::cancelled().into()));
+        assert_eq!(other.code, Code::Cancelled);
+    }
+
+    #[test]
     fn windows_sit_on_the_peaks_with_the_setup_before_and_a_little_after_and_stay_apart() {
         let mut signals = quiet(600);
         for second in [100usize, 101, 102] {

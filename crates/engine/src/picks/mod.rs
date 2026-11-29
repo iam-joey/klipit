@@ -738,7 +738,8 @@ fn pick_with(
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<(PathBuf, Picks)> {
     if transcript.sentences.is_empty() {
-        return Err(Problem::no_speech("There is nothing said in this video to pick from.").into());
+        let gaming = options.content_type.as_deref() == Some("gaming");
+        return Err(if gaming { crate::gaming::no_speech() } else { Problem::no_speech("There is nothing said in this video to pick from.") }.into());
     }
     options.check(info.duration)?;
     let home = paths::home();

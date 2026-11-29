@@ -196,7 +196,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
     assert_eq!(
         ids,
         [
-            "raw", "punch", "dark", "over", "blur", "x", "xdark", "news", "hook", "poll", "comment", "graw", "game", "gcap", "gyellow", "gplain", "goutline", "gboxes", "gx", "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band",
+            "raw", "punch", "dark", "over", "blur", "x", "xdark", "news", "hook", "poll", "comment", "graw", "game", "gcap", "gyellow", "gplain", "goutline", "gboxes", "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band",
             "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak", "red_word_title", "serif_glow_line",
             "big_light_word", "giant_wall", "red_wall_caps", "thin_side", "serif_title", "stack_glow", "outline_caps", "head_window"
         ]
@@ -211,7 +211,7 @@ fn the_ready_made_styles_are_ready_when_every_option_in_them_is() {
     assert_eq!(
         ready,
         [
-            "raw", "punch", "dark", "over", "blur", "x", "xdark", "news", "hook", "poll", "comment", "graw", "game", "gcap", "gyellow", "gplain", "goutline", "gboxes", "gx",
+            "raw", "punch", "dark", "over", "blur", "x", "xdark", "news", "hook", "poll", "comment", "graw", "game", "gcap", "gyellow", "gplain", "goutline", "gboxes",
             "hi_glow_window", "hi_glow_full", "hi_caps_full", "hi_title_band", "hi_soft_window", "hi_title_only", "story_top", "glow_film", "slow_leak", "red_word_title", "serif_glow_line",
             "big_light_word", "giant_wall", "red_wall_caps", "thin_side", "serif_title", "stack_glow", "outline_caps", "head_window"
         ]
@@ -1957,15 +1957,16 @@ fn gaming_choice(style: &str) -> StyleChoice {
 #[test]
 fn every_gaming_style_can_be_made_and_means_the_layout_the_mock_up_says() {
     // Each is one reel's picture: the frame and the title's look.
-    let layouts = [("graw", "facecam_above_gameplay"), ("game", "facecam_above_gameplay"), ("gcap", "facecam_above_gameplay"), ("gyellow", "game_box_with_camera"), ("gplain", "camera_band"), ("goutline", "facecam_above_gameplay"), ("gboxes", "band_on_black"), ("gx", "post_card")];
+    let layouts = [("graw", "facecam_above_gameplay"), ("game", "facecam_above_gameplay"), ("gcap", "facecam_above_gameplay"), ("gyellow", "game_box_with_camera"), ("gplain", "camera_band"), ("goutline", "facecam_above_gameplay"), ("gboxes", "band_on_black")];
     assert_eq!(catalog().styles.iter().filter(|style| style.kind == "gaming").map(|style| style.id.as_str()).collect::<Vec<_>>(), layouts.map(|(style, _)| style), "the plain one first");
     let look = |style: &str| match gaming_choice(style).build("gaming").unwrap().preset.title {
         Some(Title::Bar { look, .. }) => look,
         _ => None,
     };
     assert_eq!([look("game"), look("gyellow"), look("gplain"), look("goutline"), look("gboxes")], [None, Some(TitleLook::YellowBox), Some(TitleLook::WhitePlain), Some(TitleLook::OutlineCaps), Some(TitleLook::CapsBox)]);
-    // The post card is the light one, as the reel's is, and none of them has captions but the one that says so.
-    assert!(matches!(gaming_choice("gx").build("gaming").unwrap().preset.template, Some(crate::clips::Template::Post { dark: false, .. })));
+    // There is no post card among them: the reel's is a flat white page with the clip edge to edge, which is not built, and one that does not look
+    // like its reel is not offered. None of them has captions but the one that says so.
+    assert!(catalog().styles.iter().filter(|style| style.kind == "gaming").all(|style| gaming_choice(&style.id).build("gaming").unwrap().preset.template.is_none()));
     assert!(["gyellow", "gplain", "goutline", "gboxes"].iter().all(|style| gaming_choice(style).build("gaming").unwrap().preset.captions.off));
     for (style, layout) in layouts {
         let choice = gaming_choice(style);

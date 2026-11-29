@@ -112,6 +112,8 @@ export interface TitleStyle extends Text {
   sub?: SubLine;
   /** Another size for the title in a part of the clip with that layout (the seam title of a gaming clip, `facecam_above_gameplay`). */
   sizeIn?: Record<string, number>;
+  /** The most lines the title has: a longer one is written smaller, on as many (the title box of a gaming clip). As many as it takes when not given. */
+  lines?: number;
 }
 
 export interface Style {
@@ -220,7 +222,7 @@ const rules = shape({
       align: oneOf('left'),
     },
   ),
-  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }), slant: num(-30, 30), sizeIn: sizes }),
+  title: shape({ ...text, highlight: orNull(colour), start: num(0), until: num(0) }, { sub: shape({ size: num(0.1, 1), colour: orNull(colour) }), slant: num(-30, 30), sizeIn: sizes, lines: num(1, 6) }),
 });
 
 /** A style from parsed JSON, checked. `source` names the file, for the message. */

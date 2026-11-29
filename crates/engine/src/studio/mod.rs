@@ -121,7 +121,7 @@ impl Styler {
         // A gaming clip's title box is made of the words of its title and a sticker for its emoji, as the clip was made.
         if self.built.gaming && matches!(self.built.preset.title, Some(clips::Title::Bar { .. })) {
             let own = crate::gaming::style::for_clip("", clip).1;
-            (custom.title, custom.emoji) = (own.title, own.emoji);
+            (custom.title, custom.emoji, custom.untitled) = (own.title, own.emoji, own.untitled);
         }
         // What the choice leaves alone is each clip's own: its opening, what happens at its big moments, what its cuts do.
         let recipe = self.built.keep.on(recipes::recipe_of(&self.built.preset, &self.openings, &custom)?, clip.recipe.as_ref());

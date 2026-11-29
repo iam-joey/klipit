@@ -2517,18 +2517,6 @@
       }
     },
     {
-      "id": "gx",
-      "kind": "gaming",
-      "label": "Post card",
-      "description": "The clip inside a light post card with your name and handle, the title as the post.",
-      "tags": [],
-      "set": {
-        "template": "xlight",
-        "frame": "centered",
-        "capPos": "below"
-      }
-    },
-    {
       "id": "hi_glow_window",
       "kind": "podcast",
       "label": "Glow word, in a window",

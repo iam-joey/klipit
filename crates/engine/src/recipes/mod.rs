@@ -311,6 +311,8 @@ pub struct Customise {
     pub title: Option<String>,
     /// The emoji (a sticker's name) at the end of the title bar.
     pub emoji: Option<String>,
+    /// The clip has no title that can be drawn (a gaming clip's is in letters the title box has no font for): a title bar is left off.
+    pub untitled: bool,
     /// The full path of the person's logo, for a style with a logo watermark.
     pub watermark: Option<PathBuf>,
     /// The person's handle, for a style with a handle watermark.
@@ -428,7 +430,9 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         Some(OpeningChoice::Written(opening)) => Some(opening.clone()),
     };
     let mut title = preset.title.clone();
-    if custom.title.is_some() || custom.emoji.is_some() {
+    if custom.untitled && matches!(title, Some(Title::Bar { .. })) {
+        title = Some(Title::Off);
+    } else if custom.title.is_some() || custom.emoji.is_some() {
         match &mut title {
             Some(Title::Bar { text, emoji, .. }) => {
                 if let Some(own) = &custom.title {

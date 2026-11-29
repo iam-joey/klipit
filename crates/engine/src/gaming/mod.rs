@@ -49,7 +49,7 @@ use crate::intake::{self, media};
 use crate::layouts::scan::part_for;
 use crate::layouts::settings::Settings;
 use crate::paths;
-use crate::problem::Problem;
+use crate::problem::{Code, Problem};
 pub use windows::{Signals, Window};
 
 pub const SIGNALS_FILE: &str = "gaming-signals.json";
@@ -93,6 +93,20 @@ pub enum Looking {
     Download(intake::Progress),
     /// So many of the windows are read, of so many.
     Window { done: usize, of: usize },
+}
+
+/// What to say when nobody is heard talking in a gaming video: its moments are picked from what is said round the shouts and the laughs.
+pub fn no_speech() -> Problem {
+    Problem::new(Code::NoSpeech, "Nobody was heard talking in this stream, so there is nothing to pick its moments from.")
+        .fix("Clipkit finds a stream's moments from what the streamer says round the shouts and laughs. Try a stream where the streamer talks, or check that the language chosen is the one they speak.")
+}
+
+/// `error` in a gaming video's own words, when it says that nothing is said in it.
+pub fn in_gaming_words(error: anyhow::Error) -> anyhow::Error {
+    if Problem::of(&error).code == Code::NoSpeech {
+        return no_speech().into();
+    }
+    error
 }
 
 fn check(cancel: &AtomicBool) -> Result<()> {

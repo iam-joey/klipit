@@ -72,3 +72,56 @@ test('the emoji of a title in a white box is a row above the box, and at the end
   const { data } = yellow.getImageData(0, 0, 1080, first - 4);
   assert.ok(first > 0 && data.every((value, index) => index % 4 !== 3 || value === 0));
 });
+
+test('the row of emoji over a white box stays inside the frame when the title is at its top, and inside the title\'s room when the title is over the picture', async () => {
+  const stickers = await loadStickers(['crying']);
+  // The topmost row of the frame's first `rows` that has something drawn in it.
+  const first = (ctx: ReturnType<typeof canvas>['ctx'], rows: number) => {
+    const { data } = ctx.getImageData(0, 0, 1080, rows);
+    for (let at = 3; at < data.length; at += 4) if (data[at]! > 60) return Math.floor(at / 4 / 1080);
+    return -1;
+  };
+  // A title whose room starts at the top of the frame: without the check the row would be drawn some 90 px above the box, off the frame.
+  const high = changed(titled({ mode: 'bar', look: 'caps_box', emoji: 'crying' }), (copy) => {
+    copy.layout_settings.speaker_focus!.safe_zones!.title = { x: 60, y: 10, width: 960, height: 200 };
+  });
+  const { ctx } = canvas();
+  createScene(high, styles, { stickers }).draw(ctx, 1);
+  const top = first(ctx, 400);
+  assert.ok(top >= 20 && top <= 60, `the row starts at ${top}`);
+  // The box is under the row, and still above the picture.
+  assert.equal(count(ctx, 656, 1920, [255, 255, 255]), 0);
+  assert.ok(count(ctx, 100, 656, [255, 255, 255]) > 20000);
+  // A title moved over the picture: nothing of it or of its row is above the room it was given.
+  const moved = changed(titled({ mode: 'bar', look: 'caps_box', emoji: 'crying', place: 'middle' }), (copy) => {
+    copy.layout_settings.speaker_focus!.placement = { picture: { x: 0, y: 0, width: 1080, height: 1920 } };
+  });
+  const scene = createScene(moved, styles, { stickers });
+  const zone = scene.shown.find((one) => one.kind === 'title')!.zone;
+  const over = canvas();
+  scene.draw(over.ctx, 1);
+  const reach = first(over.ctx, 1920);
+  assert.ok(reach >= zone.y - 1, `drawn from ${reach}, the room starts at ${zone.y}`);
+});
+
+test('the white title box of a gaming clip has three lines at most: a longer title is written smaller', () => {
+  const long = changed(fixture('gaming'), (copy) => {
+    copy.captions.style = 'gaming';
+    copy.recipe = { name: 'gaming_seam', captions: { off: true }, title: { mode: 'bar', text: 'Speed loses his whole mind when the police car he just stole drives itself into the river and the mission fails for the ninth time tonight' } };
+  });
+  assert.equal(styles.get('gaming').title.lines, 3);
+  // Laid out on three lines it is as wide as its room and made smaller to fit it; on as many lines as the words take at their own size (seven) it would
+  // be made smaller to fit the room's height instead, a narrow box of tiny letters.
+  const scene = createScene(long, styles);
+  const zone = scene.shown.find((one) => one.kind === 'title')!.zone;
+  const { ctx } = canvas();
+  scene.draw(ctx, 1);
+  let [rows, widest] = [0, 0];
+  for (let y = 0; y < 700; y++) {
+    const white = count(ctx, y, y + 1, [255, 255, 255]);
+    if (white > 300) rows++;
+    widest = Math.max(widest, white);
+  }
+  assert.ok(widest > 0.85 * zone.width, `the box is ${widest} px wide in a room of ${zone.width}`);
+  assert.ok(rows > 60 && rows <= zone.height + 2, `${rows} rows of box`);
+});

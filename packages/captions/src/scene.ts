@@ -239,7 +239,7 @@ const lookOf = (style: CaptionStyle | TitleStyle): block.Look => ({
  * Text that is laid out the first time it is drawn: wrapped to its zone, shrunk if it is still too
  * big for the zone, and placed in it as the style says (0 at the top, 1 at the bottom).
  */
-function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run[][], look: block.Look, mostLines?: number, fill = false, column = Infinity) {
+function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run[][], look: block.Look, mostLines?: number, fill = false, column = Infinity, above?: { room: (ctx: Canvas2D) => number; top: number }) {
   let made: { laid: block.Laid; scale: number; cx: number; cy: number; height: number } | null = null;
   return {
     /** Where the top edge of the block is, once it is laid out (it is when it has been painted). */
@@ -252,11 +252,21 @@ function placed(zone: Rect, anchor: number, wrap: boolean, paragraphs: block.Run
           laid = block.layout(ctx, paragraphs, look, (zone.width - 2 * block.reachOf(look)) * wider);
         }
         const ink = block.inkSize(laid);
-        // A block that fills its room is made bigger to its width too, not only smaller.
-        const fit = Math.min(fill ? Infinity : 1, zone.width / ink.width, zone.height / ink.height);
-        // Lines that start at the left start at the left of the room.
-        const cx = look.align === 'left' ? zone.x + (ink.width * fit) / 2 : zone.x + zone.width / 2;
-        made = { laid, scale: fit, cx, cy: zone.y + anchor * (zone.height - ink.height * fit) + (ink.height * fit) / 2, height: ink.height * fit };
+        const within = (room: { y: number; height: number }) => {
+          // A block that fills its room is made bigger to its width too, not only smaller.
+          const fit = Math.min(fill ? Infinity : 1, zone.width / ink.width, room.height / ink.height);
+          // Lines that start at the left start at the left of the room.
+          const cx = look.align === 'left' ? zone.x + (ink.width * fit) / 2 : zone.x + zone.width / 2;
+          return { laid, scale: fit, cx, cy: room.y + anchor * (room.height - ink.height * fit) + (ink.height * fit) / 2, height: ink.height * fit };
+        };
+        made = within(zone);
+        // What is drawn over the block (a row of emoji) has to stay under `above.top`: a block that would push it higher is placed again in the
+        // room that is left under it.
+        const room = above?.room(ctx) ?? 0;
+        if (above && made.cy - made.height / 2 - room < above.top) {
+          const y = above.top + room;
+          made = within({ y, height: Math.max(1, zone.y + zone.height - y) });
+        }
       }
       block.draw(ctx, made.laid, look, made.cx, made.cy, made.scale * scale, opacity, emphasis);
     },
@@ -574,7 +584,12 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
     if (art !== undefined && !crown) paragraphs[paragraphs.length - 1]!.push({ text: '', font: style.font, size, colour: style.colour, glows: false, image: art });
     // A title that was moved over the picture is in the middle of its room; one in the room the layout planned sits in it as its style says.
     const moved = zone !== zonesOf(clip, part).title && setting?.place !== undefined;
-    const text = placed(zone, moved ? 0.5 : style.anchor, true, paragraphs, lookOf(style), look?.lines);
+    // The row of emoji over the title stays inside the title's room when the title is over the picture (the room is clear of the faces, the picture
+    // above it is not), and inside the frame when the title is where the layout planned it (what is above it there is the background).
+    let row: block.Laid | null = null;
+    const rowOf = (ctx: Canvas2D) => (row ??= block.layout(ctx, [Array.from({ length: crown }, (): block.Run => ({ text: '', font: style.font, size: CROWN_SIZE, colour: style.colour, glows: false, image: art }))], CROWN_LOOK, null));
+    const over = crown ? { room: (ctx: Canvas2D) => CROWN_GAP + block.inkSize(rowOf(ctx)).height, top: moved ? zone.y : Math.min(zone.y, CROWN_EDGE) } : undefined;
+    const text = placed(zone, moved ? 0.5 : style.anchor, true, paragraphs, lookOf(style), look?.lines ?? style.lines, false, Infinity, over);
     const pop = bar ? null : style.pop;
     items.push({
       shown: { kind: 'title', start: from, end: to, text: words.join(' '), words, zone, part },
@@ -587,8 +602,7 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
         const top = text.top();
         if (!crown || top === null) return;
         // The row of emoji sits on the title, a little clear of it, in the middle of its room.
-        const row = Array.from({ length: crown }, (): block.Run => ({ text: '', font: style.font, size: CROWN_SIZE, colour: style.colour, glows: false, image: art }));
-        const laid = block.layout(ctx, [row], CROWN_LOOK, null);
+        const laid = rowOf(ctx);
         block.draw(ctx, laid, CROWN_LOOK, zone.x + zone.width / 2, top - CROWN_GAP - block.inkSize(laid).height / 2, view.scale, () => 1);
       },
     });
@@ -599,6 +613,8 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
 /** The row of emoji above a title whose look has one (`TitleLook.crown`): how big each is, how far above the title, and that nothing is round them. */
 const CROWN_SIZE = 84;
 const CROWN_GAP = 6;
+/** The nearest the row comes to the top of the frame. */
+const CROWN_EDGE = 24;
 const CROWN_LOOK: block.Look = { outline: null, shadow: null, box: null, glow: null, lineGap: 0 };
 
 function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stickers | undefined, where: Place): Item[] {

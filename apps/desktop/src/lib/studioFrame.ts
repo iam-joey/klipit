@@ -44,6 +44,9 @@ export interface FramePlan {
 
 const rect = (x: number, y: number, width: number, height: number): StudioRect => ({ x, y, width, height });
 
+/** The pieces that lie under the others where two overlap: the game (or the one picture) is drawn first, and the streamer's camera or window over it. */
+const UNDER = new Set(["game", "picture"]);
+
 /** The part of the clip that holds at a moment of the whole video. */
 export function partAt(parts: StudioPlan["parts"], source: number): number {
   let found = 0;
@@ -86,6 +89,8 @@ export function framePlan(clip: PreviewClip, source: number): FramePlan {
     if (zoom > 1 && key === "picture" && crops.focus) from = zoomed(from, crops.focus, zoom, clip.video);
     pieces.push({ key, from, to, radius: settings?.corners?.[key] ?? 0, ring: settings?.rings?.[key] ?? 0 });
   }
+  // (The engine hands the pieces over by name; they are drawn in this order.)
+  pieces.sort((a, b) => Number(UNDER.has(b.key)) - Number(UNDER.has(a.key)));
   const area = pieces.length === 0 ? null : union(pieces.map((piece) => piece.to));
   const picture = pieces.find((piece) => piece.key === "picture");
   // The gaming frames with the streamer in them zoom toward the streamer's piece, as the export does (`effects::focus`): its middle.

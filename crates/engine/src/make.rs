@@ -415,7 +415,8 @@ fn run_phases(
                             }
                         };
                         let transcript = match &heard {
-                            Some(regions) => gaming::regions::transcribe(&folder, model.as_ref(), options.language, regions, &mut tell)?,
+                            Some(regions) => gaming::regions::transcribe(&folder, model.as_ref(), options.language, regions, &mut tell).map_err(gaming::in_gaming_words)?,
+                            None if options.content_type == Some("gaming") => speech::transcribe(&folder, model.as_ref(), options.language, &mut tell).map_err(gaming::in_gaming_words)?.1,
                             None => speech::transcribe(&folder, model.as_ref(), options.language, &mut tell)?.1,
                         };
                         (transcript, false, None)
