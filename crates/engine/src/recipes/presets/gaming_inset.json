@@ -17,5 +17,6 @@
   },
   "effects": [],
   "music": null,
-  "quiet": true
+  "quiet": true,
+  "best_first": true
 }

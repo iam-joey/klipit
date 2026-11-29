@@ -31,6 +31,19 @@ struct SettingsFile {
     shortest_clip: f64,
     /// By content type: "podcast", "gaming".
     types: BTreeMap<String, TypeSettings>,
+    /// The numbers of "best moment first" (`best_first::Numbers`). Only the built-in file's are used (see [`best_first`]); a person's own file may leave them out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    best_first: Option<super::best_first::Numbers>,
+}
+
+/// The numbers of "best moment first", as the engine ships them. A settings file in the home folder does not replace these: the caption drawing decides with
+/// the same numbers whether a clip opens with its best moment (`packages/captions/src/played.ts`), and it reads no file.
+pub(super) fn best_first() -> &'static super::best_first::Numbers {
+    static NUMBERS: std::sync::OnceLock<super::best_first::Numbers> = std::sync::OnceLock::new();
+    NUMBERS.get_or_init(|| {
+        let file: SettingsFile = serde_json::from_str(BUILT_IN_SETTINGS).expect("the built-in clip settings are valid JSON");
+        file.best_first.expect("the built-in clip settings have the numbers of best moment first")
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

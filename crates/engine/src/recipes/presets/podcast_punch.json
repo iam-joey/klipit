@@ -9,5 +9,6 @@
   "opening": "novxy",
   "ending": { "card": { "seconds": 1.85, "fade_in": 0.333 } },
   "effects": [],
-  "music": { "family": "slowed-phonk", "level": -6 }
+  "music": { "family": "slowed-phonk", "level": -6 },
+  "best_first": true
 }

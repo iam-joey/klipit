@@ -320,7 +320,7 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str, 
     let mut moments: BTreeMap<String, f64> = BTreeMap::new();
     let mut corner_radius = 0;
     // The choice the clip has, as the list has it now.
-    let own = clip.studio_choice.as_ref().and_then(|choice| serde_json::from_value::<super::StyleChoice>(choice.clone()).ok());
+    let own = clip.studio_choice.as_ref().and_then(|choice| serde_json::from_value::<super::StyleChoice>(choice.clone()).ok()).map(|choice| choice.as_on(&clip));
     match Replanner::new(&home, folder, manifest, &clip) {
         Ok(planner) => {
             // Which shots the clip has (with two, three, four people together) is the same whatever the frame.
@@ -394,7 +394,8 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str, 
         let censor = crate::clips::Censor::for_clip(&crate::paths::home(), &clip).ok();
         GamingTitle { text: own.title.map(|text| censor.as_ref().map_or_else(|| text.clone(), |censor| censor.shown(&text))), emoji: own.emoji, off: own.untitled }
     });
-    // The choice the clip was styled with is handed over as the list has it now (a choice from before the frames by shot reads as the one that looks the same).
+    // The choice the clip was styled with is handed over as the list has it now (a choice from before the frames by shot reads as the one that looks the same,
+    // and how the clip starts is what the clip itself has).
     if let Some(read) = own.and_then(|read| serde_json::to_value(read).ok()) {
         clip.studio_choice = Some(read);
     }

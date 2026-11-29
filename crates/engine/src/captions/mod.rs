@@ -154,7 +154,8 @@ fn drawn_with(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
         // Every field of the recipe and of its ending is named here, with no `..`, so that a field added later does not compile until someone has said whether it
         // changes the pictures: one left out by mistake would show a stale picture. The ones named `_` are the video's (how it is framed, opened, faded, scored) and
         // not drawn here; the frame and the shape reach the pictures through the clip's layout settings, which are above.
-        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, cutout: _, edit: _, edit_ending: _ } = recipe;
+        // (Whether the clip opens with its best moment is not the switch alone: the lead that really plays is below.)
+        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, cutout: _, best_first: _, edit: _, edit_ending: _ } = recipe;
         let Ending { fade_out: _, card, follow, logo, audio_fade: _ } = ending;
         let card_text = card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
         whole["recipe"] = json!({"captions": captions, "title": title, "card": card_text});
@@ -184,6 +185,11 @@ fn drawn_with(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
     }
     if let Some(matte) = matte {
         whole["matte"] = matte;
+    }
+    // A clip that opens with its best moment has the moment's words and its title drawn first, and everything else that much later; a clip that plays from its
+    // beginning is drawn from what it always was.
+    if let Some(lead) = clip.lead() {
+        whole["lead"] = json!(lead);
     }
     // Pictures drawn at another size are not the usual ones, so each has its own print.
     if look.scale != USUAL.scale {
@@ -819,6 +825,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_clip_that_opens_with_its_best_moment_has_other_pictures_and_one_that_does_not_has_the_ones_it_always_had() {
+        // A clip long enough, with a moment well past its first seconds.
+        let mut clip = made();
+        clip.kept = vec![clips::Span { start: 9.0, end: 40.0 }];
+        clip.cuts.clear();
+        clip.parts[0].start = 9.0;
+        clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 22.5, by: clips::MomentBy::Manual });
+        let styled = |best_first: bool| Some(serde_json::from_value::<clips::Recipe>(serde_json::json!({"name": "studio", "best_first": best_first})).unwrap());
+        // The same clip with no moment: the pictures a clip had before there was one.
+        let mut none = clip.clone();
+        none.best_moment = None;
+        let always = drawn_from(&none, None, Some(25), &USUAL);
+        // A moment that is named but not shown first (the style does not say so, or it has no style) changes nothing.
+        clip.recipe = styled(false);
+        assert_eq!(drawn_from(&clip, None, Some(25), &USUAL), drawn_from(&{ let mut off = none.clone(); off.recipe = styled(false); off }, None, Some(25), &USUAL));
+        clip.recipe = None;
+        assert_eq!(drawn_from(&clip, None, Some(25), &USUAL), always);
+        // Shown first, the words and the title are drawn first and the rest later: other pictures, and each moment has its own.
+        clip.recipe = styled(true);
+        assert!(clip.lead().is_some());
+        let opened = drawn_from(&clip, None, Some(25), &USUAL);
+        assert_ne!(opened, drawn_from(&{ let mut off = clip.clone(); off.recipe = styled(false); off }, None, Some(25), &USUAL));
+        clip.best_moment = Some(clips::BestMoment { start: 21.0, end: 23.5, by: clips::MomentBy::Manual });
+        assert_ne!(drawn_from(&clip, None, Some(25), &USUAL), opened);
+        // A switch that cannot show (a moment in the clip's first seconds) is drawn as a clip with no moment is.
+        clip.best_moment = Some(clips::BestMoment { start: 10.0, end: 12.5, by: clips::MomentBy::Manual });
+        assert_eq!(clip.lead(), None);
+        let mut plain = none.clone();
+        plain.recipe = styled(true);
+        assert_eq!(drawn_from(&clip, None, Some(25), &USUAL), drawn_from(&plain, None, Some(25), &USUAL));
+    }
+
+    #[test]
     fn captions_are_drawn_again_only_when_what_they_are_drawn_from_changes() {
         let mut clip = made();
         let before = drawn_from(&clip, None, Some(25), &USUAL);
@@ -833,7 +872,7 @@ pub(crate) mod tests {
         // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
         let mut carded = made();
         let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
-        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), cutout: None, edit: None, edit_ending: None });
+        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), cutout: None, best_first: false, edit: None, edit_ending: None });
         let light = drawn_from(&carded, None, Some(25), &USUAL);
         assert_ne!(light, before);
         carded.recipe.as_mut().unwrap().template = Some(post(true));

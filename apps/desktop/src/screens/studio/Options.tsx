@@ -16,6 +16,7 @@ const QUESTIONS: Record<string, string> = {
   pad: "Edges of the picture",
   look: "Colours",
   music: "Music",
+  bestFirst: "How should it start?",
   ending: "How should it end?",
   cardIn: "How the card comes in",
   watermark: "Watermark",

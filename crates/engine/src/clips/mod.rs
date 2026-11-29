@@ -12,6 +12,7 @@
 //! not change the format. The caption style starts as the one that suits the
 //! kind of video ([`default_style`]). All times are seconds of the source video.
 
+mod best_first;
 mod check;
 pub mod cleanup;
 mod edit;
@@ -38,6 +39,7 @@ use crate::paths;
 use crate::picks::{Category, HookType, LengthKind, Pick, Punchline, Scores};
 use crate::problem::{Code, Problem};
 use crate::speech::{in_order, plain, Transcript, Word};
+pub use best_first::{choose as choose_best_moment, BestMoment, MomentBy, NoLead};
 pub use check::{check, is_plain_name, POST_MOST};
 pub use edit::{Change, Session, Step, STUDIO_CHOICE};
 pub use extend::{around, around_sentences, Around, Extended, Near, LONGEST as EXTEND_LONGEST, MOST_PER_EDGE as EXTEND_MOST};
@@ -449,6 +451,10 @@ pub struct ClipFile {
     pub music: Option<Music>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scorecard: Option<Scorecard>,
+    /// The two to three seconds of the clip that are shown before it when its style says so (`recipe.best_first`): none for a clip made before this was
+    /// chosen, or one with no moment that stands out. In no place that says how the clip looks: choosing the moment is not a restyle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub best_moment: Option<BestMoment>,
     /// The Instagram post caption (see [`crate::post`]): none until the model has written one or a person has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post: Option<String>,
@@ -582,7 +588,7 @@ pub fn from_pick(
     let said = &transcript.words[first_word..last.first_word + last.word_count];
     let words = clip_words(said, &BTreeMap::new());
     let seconds = cleaned.kept_seconds();
-    let clip = ClipFile {
+    let mut clip = ClipFile {
         version: VERSION,
         id: format!("{rank}-{}", slug(&pick.title)),
         video: Video::new(info, transcript),
@@ -650,9 +656,14 @@ pub fn from_pick(
                 )
             }),
         }),
+        best_moment: None,
         post: None,
         steps: Vec::new(),
     };
+    // The best moment is chosen for every clip, whether or not its style shows it first. A gaming pick says which sentence its payoff lands in; the
+    // model's own choice of the moment (the words it named, as a stretch of the video) goes where `None` is, once picking asks for it.
+    let payoff = pick.story.as_ref().filter(|story| story.payoff_to > story.payoff_from).map(|story| Span { start: story.payoff_from, end: story.payoff_to });
+    clip.best_moment = best_first::choose(&clip, None, payoff);
     Ok(Drafted {
         clip,
         uncut_seconds: cleaned.before.seconds(),

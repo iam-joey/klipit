@@ -262,6 +262,9 @@ pub struct Preset {
     /// The speaker cut out of the picture with a line round them (`recipe.cutout`).
     #[serde(default)]
     pub cutout: Option<clips::Cutout>,
+    /// The clip opens with its best moment, then starts from its beginning (`recipe.best_first`). A preset that does not say so has it off.
+    #[serde(default)]
+    pub best_first: bool,
 }
 
 /// The bed a preset suggests: a level against the voice, and either a track named or a family (`slowed-phonk`, `hip-hop`, `pop-dance`,
@@ -508,6 +511,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         cuts: preset.cuts,
         cutout: preset.cutout.clone(),
         template: preset.template.clone(),
+        best_first: preset.best_first,
     })
 }
 
@@ -675,6 +679,13 @@ pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan
         places.push(("/sounds/auto".into(), Some(json!(false))));
     }
     places.push(clip.effects_place(effects_with(clip, effects_of(clip, preset)?, kept))?);
+    // A style that opens with the best moment needs one: a clip made before the moment was chosen gets it here by the rules, in the same edit, so that
+    // undoing the style takes it back too. A moment the clip has is kept, whoever chose it.
+    if recipe.best_first && clip.best_moment.is_none() {
+        if let Some(moment) = clips::choose_best_moment(clip, None, None) {
+            places.push(("/best_moment".into(), Some(serde_json::to_value(moment)?)));
+        }
+    }
     // The bed that goes with the style, unless the clip has music of its own.
     if let (Some(choice), None) = (&preset.music, &clip.music) {
         let home = crate::paths::home();

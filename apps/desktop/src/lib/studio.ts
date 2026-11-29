@@ -47,6 +47,8 @@ export interface Mapping {
   cutout?: { outline: string; dim?: number };
   /** What the picture does at a cut: `leak`, a warm flare over it (drawn with the captions); `dissolve`, `slide` and `dip`, drawn on the picture. */
   cuts?: string;
+  /** The clip opens with its best moment, then starts from its beginning (`recipe.best_first`). */
+  best_first?: boolean;
   follow?: Record<string, unknown>;
   /** The person's mark on the picture for the whole clip: their logo (the choice's `logo`) or their handle. */
   watermark?: "handle" | "logo";
@@ -609,6 +611,7 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const template = mappings.find((mapping) => mapping.template)?.template;
   const emph = mappings.find((mapping) => mapping.emph)?.emph;
   const cuts = mappings.find((mapping) => mapping.cuts)?.cuts;
+  const bestFirst = mappings.some((mapping) => mapping.best_first);
   const cutout = mappings.find((mapping) => mapping.cutout)?.cutout;
   const follow = mappings.find((mapping) => mapping.follow)?.follow;
   const logoFile = choice.logo?.trim();
@@ -636,6 +639,8 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
     ...(kept.includes("emph") ? (had?.emph ? { emph: had.emph } : {}) : emph ? { emph } : {}),
     ...(kept.includes("cuts") ? (had?.cuts ? { cuts: had.cuts } : {}) : cuts ? { cuts: cuts as CaptionsRecipe["cuts"] } : {}),
     ...(cutout ? { cutout } : {}),
+    // (Whether it plays is up to the clip's own best moment: `leadOf` of the captions package.)
+    ...(bestFirst ? { best_first: true } : {}),
   };
   const own = (base.effects ?? []).filter((effect) => (effect.source !== "auto" || keptEffects.includes(effect.kind)) && !(mappings.some((mapping) => mapping.look) && effect.kind === "look"));
   const clip: PreviewClip = {
@@ -657,7 +662,9 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
  */
 export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], openings: Record<string, Opening>): StyleChoice {
   // A clip the studio styled has the choice recorded as it was made: nothing to guess.
-  if (clip.studio_choice) return { ...defaultChoice(catalog), ...fromBeforeMarks(clip.studio_choice) };
+  // (How the clip starts is what the clip's own recipe says, not what was recorded: a choice recorded before it could be chosen would read as the default.)
+  const starts = (clip as unknown as { recipe?: Recipe }).recipe?.best_first ? "on" : "off";
+  if (clip.studio_choice) return { ...defaultChoice(catalog), ...fromBeforeMarks(clip.studio_choice), bestFirst: starts };
   const kind = kindOf(catalog);
   const choice = defaultChoice(catalog);
   const file = clip as unknown as { recipe?: Recipe; captions?: { style?: string }; effects?: Effect[]; music?: unknown; parts: StudioPart[] };
@@ -704,6 +711,7 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     if (mapping.template) checks.push(recipe?.template?.kind === mapping.template.kind && (mapping.template.dark === undefined || (recipe.template.kind === "post" && recipe.template.dark === mapping.template.dark)));
     if (mapping.emph) checks.push(recipe?.emph === mapping.emph);
     if (mapping.cuts) checks.push(recipe?.cuts === mapping.cuts);
+    if (mapping.best_first) checks.push(recipe?.best_first === true);
     // A card is told from the others by the look of its text and by whether it fades away and the picture fades before it, never by its numbers: a clip made
     // before a card's lengths were tuned, or by a preset with a card of another length, still reads as the card it is. (Two of a kind: the nearest length, below.)
     // (The look is of the handle's letters: a card with a logo on it is told by its fades alone.)

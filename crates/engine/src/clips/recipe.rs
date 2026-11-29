@@ -778,6 +778,9 @@ pub struct Recipe {
     /// The speaker cut out of the picture with a line round them; as filmed when not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutout: Option<Cutout>,
+    /// The clip opens with its best moment (the clip file's `best_moment`), then starts from its beginning. Whether it really does is `ClipFile::lead`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub best_first: bool,
 }
 
 fn plain_ending(ending: &Ending) -> bool {

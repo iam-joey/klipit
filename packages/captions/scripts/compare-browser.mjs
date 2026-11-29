@@ -139,9 +139,12 @@ const withRecipe = (clip, recipe) => ({ ...clip, recipe: { name: 'compare', ...r
 
 const LOGO_ART = await loadImage(join(root, 'test/fixtures/logo.png'));
 
+/** The one file of the fixtures that is not a clip: the cases of whether a clip opens with its best moment (`test/played.test.ts`, and the engine's). */
+const LEAD_CASES = 'lead.json';
+
 export function moments(styles) {
   const out = [];
-  for (const file of readdirSync(join(root, 'test/fixtures')).filter((name) => name.endsWith('.json'))) {
+  for (const file of readdirSync(join(root, 'test/fixtures')).filter((name) => name.endsWith('.json') && name !== LEAD_CASES)) {
     const clip = readClipFile(JSON.parse(readFileSync(join(root, 'test/fixtures', file), 'utf8')));
     for (const style of styles.names()) {
       const scene = createScene(clip, styles, { style });

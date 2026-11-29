@@ -12,7 +12,7 @@ use crate::recipes::{self, Customise, OpeningChoice};
 /// The audit: what the engine really has today, option by option (the mock-up's guesses, corrected from the code). Moving an option from one
 /// list to the other is how a later job says it built it.
 #[rustfmt::skip]
-const READY: [&str; 145] = [
+const READY: [&str; 147] = [
     "frame:solo", "frame:split", "frame:flip", "frame:pip", "frame:boxcam", "frame:faceband", "frame:centered", "frame:wide", "frame:tall", "frame:square", "frame:close", "frame:head",
     "frame2:speaker", "frame2:stacked", "frame2:side", "frame2:pip", "frame2:whole", "frame3:speaker", "frame3:stacked", "frame3:whole", "frame4:speaker", "frame4:grid", "frame4:whole", "size:9:16", "size:1:1", "size:4:5",
     "capLook:bold", "capLook:clean", "capLook:box", "capLook:serif", "capLook:story", "capLook:neon", "capLook:glowphrase", "capLook:glowslant", "capLook:glowone", "capLook:glowcaps", "capLook:smallcaps", "capLook:soft", "capLook:softyellow", "capLook:serifglow", "capLook:scriptaccent", "capLook:redwall", "capLook:bigword", "capLook:giantcaps", "capLook:thinside", "capLook:scatter", "capLook:floating", "capLook:stackglow", "capLook:creamside", "capLook:tinyword", "capLook:none", "capAnim:onebyone", "capAnim:twoatatime", "capAnim:popin", "capAnim:popline", "capAnim:buildup", "capAnim:highlight", "capAnim:fullline", "capAnim:softin", "capAnim:lightup",
@@ -20,7 +20,7 @@ const READY: [&str; 145] = [
     "template:none", "template:xlight", "template:xdark", "template:tiktok", "template:news", "template:poll", "template:comment",
     "bg:black", "bg:blur", "bg:color", "bg:gradient", "bg:image", "bg:head", "cutout:none", "cutout:outline", "cutout:outlinedim", "pad:0", "pad:p", "pad:r", "pad:c", "look:natural", "look:dark", "look:bw", "look:warm", "look:film", "look:teal",
     "music:none", "music:steady", "music:rise",
-    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "emph:pushin", "emph:laugh", "emph:skull", "emph:line", "emph:lineskull", "cuts:hard", "cuts:leak", "cuts:dissolve", "cuts:slide", "cuts:dip", "ending:stop", "ending:handle", "ending:logocard", "ending:follow", "cardIn:cut", "cardIn:fade", "cardIn:glow", "watermark:none", "watermark:logo", "watermark:handle", "markPos:tl", "markPos:tr", "markPos:bl", "markPos:br", "markPos:bc",
+    "opening:hard", "opening:vopen", "opening:fade", "opening:flash", "emph:none", "emph:zoom", "emph:shake", "emph:pushin", "emph:laugh", "emph:skull", "emph:line", "emph:lineskull", "cuts:hard", "cuts:leak", "cuts:dissolve", "cuts:slide", "cuts:dip", "bestFirst:on", "bestFirst:off", "ending:stop", "ending:handle", "ending:logocard", "ending:follow", "cardIn:cut", "cardIn:fade", "cardIn:glow", "watermark:none", "watermark:logo", "watermark:handle", "markPos:tl", "markPos:tr", "markPos:bl", "markPos:br", "markPos:bc",
 ];
 /// Nothing is left to build: every option of the list is ready. An option added later goes here until it is built.
 #[rustfmt::skip]
@@ -103,7 +103,7 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
             "Title",
             "Background and colour",
             "Music",
-            "Ending and logo",
+            "Start, ending and logo",
             "Templates",
             "Moves"
         ]
@@ -116,7 +116,7 @@ fn the_list_reads_and_is_in_the_mock_ups_six_sections() {
         groups,
         [
             "frame", "frame2", "frame3", "frame4", "size", "capLook", "capPos", "capAnim", "headline", "titlePos", "bg", "cutout", "pad",
-            "look", "music", "ending", "cardIn", "watermark", "markPos", "template", "opening", "emph", "cuts"
+            "look", "music", "bestFirst", "ending", "cardIn", "watermark", "markPos", "template", "opening", "emph", "cuts"
         ]
     );
     assert_eq!(
@@ -1397,6 +1397,55 @@ fn the_choice_is_recorded_on_the_clip_in_the_same_edit_and_goes_with_it_and_not_
     let old = serde_json::to_string(&made()).unwrap();
     assert!(!old.contains("studio_choice"));
     assert_eq!(serde_json::from_str::<ClipFile>(&old).unwrap().studio_choice, None);
+}
+
+#[test]
+fn best_moment_first_is_put_on_an_old_clip_with_its_moment_in_one_edit_and_undo_takes_both_back() {
+    let home = Path::new("/no/such/home");
+    let styled = |choice: &StyleChoice, clip: &mut ClipFile| Styler::new(home, choice.build("podcast").unwrap(), choice).unwrap().put_on(clip).unwrap();
+    let mut on = StyleChoice::default();
+    on.set("music", "none");
+    assert_eq!(on.best_first, "on");
+    // A clip made before the moment was chosen has none; the style that shows it first chooses it by the rules, in the same edit and with no model request.
+    let mut old = made();
+    old.best_moment = None;
+    assert!(styled(&on, &mut old));
+    assert_eq!(old.steps.len(), 1);
+    assert!(old.recipe.as_ref().unwrap().best_first);
+    assert_eq!(old.best_moment.map(|moment| moment.by), Some(crate::clips::MomentBy::Rules));
+    // Undoing the style takes the switch and the moment back, in one step.
+    let mut undone = old.clone();
+    assert!(undone.undo().unwrap().is_some());
+    assert_eq!((undone.recipe, undone.best_moment), (None, None));
+    // The other way round: the moment a clip has is kept whoever chose it, and "from the beginning" leaves it where it is with nothing shown first.
+    let mut off = on.clone();
+    off.set("bestFirst", "off");
+    let mut own = made();
+    own.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 22.5, by: crate::clips::MomentBy::Manual });
+    assert!(styled(&on, &mut own));
+    assert_eq!(own.best_moment.map(|moment| (moment.start, moment.by)), Some((20.0, crate::clips::MomentBy::Manual)));
+    assert!(styled(&off, &mut own));
+    assert!(!own.recipe.as_ref().unwrap().best_first);
+    assert_eq!(own.best_moment.map(|moment| moment.start), Some(20.0));
+    assert_eq!(own.lead(), None);
+    assert_eq!(own.steps.len(), 2);
+}
+
+#[test]
+fn how_a_clip_starts_is_the_default_for_a_style_saved_before_and_what_the_clip_has_for_a_clip() {
+    // A choice saved before the group existed has no line for it: it reads as the default, on, which is right for a person's own style.
+    let mut saved = serde_json::to_value(StyleChoice::default()).unwrap();
+    saved.as_object_mut().unwrap().remove("bestFirst");
+    let read: StyleChoice = serde_json::from_value(saved).unwrap();
+    assert_eq!(read.best_first, "on");
+    // The choice recorded on a clip that plays from its beginning says what the clip has, not the default.
+    let mut clip = made();
+    assert_eq!(read.clone().as_on(&clip).best_first, "off");
+    clip.recipe = Some(serde_json::from_value(json!({"name": "studio", "best_first": true})).unwrap());
+    assert_eq!(read.clone().as_on(&clip).best_first, "on");
+    // The plain ready-made style has it off, and the others the kind's default.
+    assert_eq!(StyleChoice::of_style("raw").unwrap().best_first, "off");
+    assert_eq!(StyleChoice::defaults("gaming").best_first, "on");
 }
 
 /// The list as the engine serves it to the window (`style_catalog`): the file the mock engine in the window reads, so that the mock has no copy of what the

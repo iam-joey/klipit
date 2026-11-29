@@ -258,7 +258,7 @@ describe("Style Studio", () => {
     const apply = vi.spyOn(bridge, "applyStyle");
     const steps = () => within(screen.getByRole("list", { name: "Steps" })).getAllByRole("button");
     const titles = STEPS;
-    expect(titles).toEqual(["Frame", "Captions", "Title", "Background and colour", "Music", "Ending and logo"]);
+    expect(titles).toEqual(["Frame", "Captions", "Title", "Background and colour", "Music", "Start, ending and logo"]);
     expect(steps().map((step) => step.textContent)).toEqual(titles.map((title, index) => `${index + 1}${title}`));
     // It opens on the first step: only its groups are on screen, and there is no way back from it.
     expect(steps()[0]!.getAttribute("aria-current")).toBe("step");
@@ -355,7 +355,7 @@ describe("Style Studio", () => {
     HTMLImageElement.prototype.decode = () => Promise.resolve();
     const { bridge, user } = await openStudio();
     vi.spyOn(bridge, "chooseImage").mockResolvedValue("/Users/me/logo.png");
-    toStep("Ending and logo");
+    toStep("Start, ending and logo");
     expect(within(screen.getByRole("group", { name: "Ending" })).getAllByRole("button").map((button) => button.firstChild?.textContent)).toEqual(["None", "Your handle", "Your logo", "Follow badge"]);
     // How the card comes in is asked only when the clip ends on a card; where the watermark is, only when there is one.
     expect(screen.queryByRole("group", { name: "How the card comes in" })).toBeNull();
@@ -453,7 +453,7 @@ describe("Style Studio", () => {
     toTemplates();
     await user.click(screen.getByRole("button", { name: "Apply to this clip" }));
     expect(await screen.findByText("The logo card needs your logo.")).toBeTruthy();
-    await waitFor(() => expect(within(screen.getByRole("list", { name: "Steps" })).getByRole("button", { name: /Ending and logo/ }).getAttribute("aria-current")).toBe("step"));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Steps" })).getByRole("button", { name: /Start, ending and logo/ }).getAttribute("aria-current")).toBe("step"));
     expect(screen.getByRole("button", { name: "Choose logo…" })).toBeTruthy();
     await waitFor(() => expect(document.activeElement?.id).toBe("studio-section-ending"));
     // A change of mode from inside the panel leaves the keyboard on the panel that is shown, not on the page.

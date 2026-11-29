@@ -4,5 +4,19 @@
   "types": {
     "podcast": { "longest_pause": 1.2, "trim_lead_in": true },
     "gaming": { "longest_pause": null }
+  },
+  "best_first": {
+    "shortest": 2.0,
+    "longest": 3.0,
+    "skip_within": 5.0,
+    "shortest_clip": 12.0,
+    "lead_in": 0.05,
+    "lead_out": 0.12,
+    "plays_from": 1.5,
+    "plays_to": 4.0,
+    "before_payoff": 0.8,
+    "after_payoff": 1.7,
+    "pause": 0.2,
+    "silence": 0.6
   }
 }

@@ -14,6 +14,7 @@
   ],
   "defaults": {
     "gaming": {
+      "bestFirst": "on",
       "bg": "black",
       "capAnim": "onebyone",
       "capLook": "none",
@@ -39,6 +40,7 @@
       "watermark": "none"
     },
     "podcast": {
+      "bestFirst": "on",
       "bg": "black",
       "capAnim": "twoatatime",
       "capLook": "bold",
@@ -1664,10 +1666,42 @@
     {
       "id": "ending",
       "number": "06",
-      "title": "Ending and logo",
-      "sub": "What the clip ends on, and your own mark on the picture.",
+      "title": "Start, ending and logo",
+      "sub": "How the clip starts, what it ends on, and your own mark on the picture.",
       "offered": true,
       "groups": [
+        {
+          "id": "bestFirst",
+          "label": "Start",
+          "hint": "Shows the clip's best two or three seconds first, then starts from the beginning. Left out for a clip whose best moment is already at its start.",
+          "play": true,
+          "options": [
+            {
+              "id": "on",
+              "label": "Best moment first",
+              "tip": "The clip's best two or three seconds play first, then it starts from its beginning.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {
+                "best_first": true
+              }
+            },
+            {
+              "id": "off",
+              "label": "From the beginning",
+              "tip": "The clip starts at its beginning.",
+              "status": "ready",
+              "applies": [
+                "podcast",
+                "gaming"
+              ],
+              "maps_to": {}
+            }
+          ]
+        },
         {
           "id": "ending",
           "label": "Ending",
@@ -2271,6 +2305,7 @@
         "full"
       ],
       "set": {
+        "bestFirst": "off",
         "capLook": "none",
         "frame": "solo",
         "frame2": "speaker",
@@ -2474,6 +2509,7 @@
       "description": "The clip as it is: the streamer on top, the game below, no title and no captions.",
       "tags": [],
       "set": {
+        "bestFirst": "off",
         "headline": "off"
       },
       "status": "ready"

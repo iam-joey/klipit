@@ -177,6 +177,9 @@ pub struct Mapping {
     /// The speaker cut out of the picture with a line round them (`recipe.cutout`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutout: Option<Cutout>,
+    /// The clip opens with its best moment, then starts from its beginning (`recipe.best_first`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub best_first: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

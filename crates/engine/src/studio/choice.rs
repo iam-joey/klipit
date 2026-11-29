@@ -30,6 +30,9 @@ fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
 ///
 /// `frame` is how a shot with one person is shown; `frame2`, `frame3` and `frame4` how the shots with two, three and four people are. A choice saved before
 /// those existed has one frame for everything: it is read as the choices that look the same (see `StyleChoice::from_before_groups`).
+///
+/// `bestFirst` is how the clip starts: with its best moment, or from its beginning. A choice saved before it existed reads as the default, on, which is right
+/// for a person's own style; the choice recorded on a clip says what the clip itself has (see `StyleChoice::as_on`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct StyleChoice {
@@ -53,6 +56,7 @@ pub struct StyleChoice {
     pub opening: String,
     pub emph: String,
     pub cuts: String,
+    pub best_first: String,
     pub ending: String,
     pub card_in: String,
     pub watermark: String,
@@ -164,7 +168,7 @@ macro_rules! named_fields {
 named_fields! {
     groups {
         "frame" => frame, "frame2" => frame2, "frame3" => frame3, "frame4" => frame4, "size" => size, "capLook" => cap_look, "capAnim" => cap_anim, "capPos" => cap_pos, "headline" => headline, "titlePos" => title_pos, "template" => template,
-        "bg" => bg, "cutout" => cutout, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "cuts" => cuts, "ending" => ending,
+        "bg" => bg, "cutout" => cutout, "pad" => pad, "look" => look, "music" => music, "opening" => opening, "emph" => emph, "cuts" => cuts, "bestFirst" => best_first, "ending" => ending,
         "cardIn" => card_in, "watermark" => watermark, "markPos" => mark_pos,
     }
     numbers { "volume" => music_volume, "peak" => music_peak, "rise" => music_rise }
@@ -212,6 +216,10 @@ const HANDLE: &str = "handle";
 pub const KEEP: &str = "keep";
 /// The groups that can be kept.
 const KEPT_GROUPS: [&str; 3] = ["opening", "emph", "cuts"];
+
+/// The options of how a clip starts: with its best moment, or from its beginning.
+const BEST_FIRST: &str = "on";
+const FROM_START: &str = "off";
 
 /// The kind of video whose frames are layouts of their own (see [`StyleChoice::conflict_in`]).
 const GAMING: &str = "gaming";
@@ -345,6 +353,14 @@ impl StyleChoice {
             "fadecard" => (self.ending, self.card_in) = (HANDLE.into(), "fade".into()),
             _ => {}
         }
+        self
+    }
+
+    /// The choice as it is on `clip`, which was styled with it: how the clip starts is read from the clip's own recipe, not from the record. A record made
+    /// before that could be chosen does not say, and would read as the default (the best moment first) for a clip that plays from its beginning.
+    pub fn as_on(mut self, clip: &crate::clips::ClipFile) -> Self {
+        let on = clip.recipe.as_ref().is_some_and(|recipe| recipe.best_first);
+        self.best_first = if on { BEST_FIRST } else { FROM_START }.into();
         self
     }
 
@@ -915,6 +931,7 @@ impl StyleChoice {
             cuts: mappings.iter().find_map(|mapping| mapping.cuts),
             quiet: kind == GAMING,
             cutout: mappings.iter().find_map(|mapping| mapping.cutout.clone()),
+            best_first: mappings.iter().find_map(|mapping| mapping.best_first).unwrap_or(false),
         };
         Ok(Built {
             layout,

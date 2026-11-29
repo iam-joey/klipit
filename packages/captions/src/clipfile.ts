@@ -131,6 +131,15 @@ export interface Recipe {
    * picture, and the studio's window as it plays), and nothing is drawn for them here. Hard cuts when not given.
    */
   cuts?: 'leak' | 'dissolve' | 'slide' | 'dip';
+  /** The clip opens with its best moment (`best_moment` of the clip file), then starts from its beginning, when the moment can be shown first (`leadOf`). */
+  best_first?: boolean;
+}
+
+/** The two to three seconds of the clip that are shown before it when its style says so (seconds of the source video, inside the clip). */
+export interface BestMoment {
+  start: number;
+  end: number;
+  by?: 'model' | 'rules' | 'manual';
 }
 
 export interface ClipFile {
@@ -148,6 +157,10 @@ export interface ClipFile {
   effects?: Effect[];
   /** Set when a style preset was applied: how the captions, the title and the end card differ from the plain ones. */
   recipe?: Recipe;
+  /** The moment shown first when the style says so; see `played.ts` for the one rule of whether it plays. */
+  best_moment?: BestMoment;
+  /** How long the lead is, in seconds. Not in the clip file: only `played` sets it, on the copy of the clip it makes. */
+  lead?: number;
   /**
    * What is known of the clip's matte (which pixels are a person; the engine makes it, `crates/engine/src/matte`), when the clip's style draws with one:
    * the stretches of the clip (seconds of the clip, from and to) where it is too poor to put anything behind the speaker. Not in the clip file itself: the

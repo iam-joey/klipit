@@ -72,7 +72,7 @@ export const SHORTCUTS: Shortcut[] = [
   section(3, "Title"),
   section(4, "Background and colour"),
   section(5, "Music"),
-  section(6, "Ending and logo"),
+  section(6, "Start, ending and logo"),
   { id: "mode", keys: [{ key: "t" }], label: "Templates or Manual", screens: ["studio"], group: "Style Studio" },
   { id: "applyToClip", keys: [{ key: "Enter", mod: true }], label: "Apply to this clip", screens: ["studio"], group: "Style Studio" },
   { id: "saveAsMine", keys: [{ key: "s", mod: true }], label: "Save as my style", screens: ["studio"], group: "Style Studio" },

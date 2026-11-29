@@ -34,7 +34,9 @@ function cutsOf(clip: ClipFile, time: Timeline): number[] {
     const zoomed = Math.abs(zoomAt(clip.zooms, part.start) - zoomAt(clip.zooms, part.start - 0.05)) >= ZOOM_STEP;
     if (before.layout !== part.layout || moved || zoomed) found.push(time.outTime(part.start));
   }
-  return found.filter((at) => at > EDGE && at < time.duration - EDGE).sort((a, b) => a - b);
+  // (The join of a best moment and the clip is a plain cut, not one the picture jumps at.)
+  const join = clip.lead;
+  return found.filter((at) => at > EDGE && at < time.duration - EDGE && (join === undefined || Math.abs(at - join) > 1e-6)).sort((a, b) => a - b);
 }
 
 /** Where the flares start, as seconds of the clip: a little before each cut that is far enough from the last one, the first few; a clip with no cut, one at its start. */

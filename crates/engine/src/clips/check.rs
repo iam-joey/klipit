@@ -53,6 +53,7 @@ pub(super) fn broken(clip: &ClipFile) -> Option<String> {
         .or_else(|| hook_fault(clip))
         .or_else(|| parts_fault(clip))
         .or_else(|| post_fault(clip))
+        .or_else(|| best_moment_fault(clip))
         .or_else(|| extras_fault(clip))
         .or_else(|| steps_fault(clip))
 }
@@ -162,6 +163,15 @@ fn post_fault(clip: &ClipFile) -> Option<String> {
         return Some("the post caption is empty, which is no caption at all".into());
     }
     (post.chars().count() > POST_MOST).then(|| format!("the post caption is over {POST_MOST} characters, which Instagram does not take"))
+}
+
+/// A best moment that is no stretch of the video. One that a later cut ran through is not broken: it is only not shown first (`ClipFile::lead`).
+fn best_moment_fault(clip: &ClipFile) -> Option<String> {
+    let moment = clip.best_moment.as_ref()?;
+    if moment.end <= moment.start {
+        return Some("its best moment ends before it starts".into());
+    }
+    (moment.start < 0.0 || moment.end > clip.video.duration).then(|| "its best moment reaches outside the video".into())
 }
 
 fn parts_fault(clip: &ClipFile) -> Option<String> {

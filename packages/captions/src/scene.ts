@@ -6,6 +6,7 @@ import type { Canvas2D } from './canvas.ts';
 import { canvasOf, CANVAS, pictureOf, type ClipFile, type RecipeCaptions, type Rect, type Zones } from './clipfile.ts';
 import { colourOf, effectsOf, missingSticker, peakOf, popScale as emphasisScale, stickerLook, type StickerArt, type Stickers } from './effects.ts';
 import { groupWords, type Group } from './group.ts';
+import { played as playedClip } from './played.ts';
 import { drawLeak, LEAK_SECONDS, leakStarts } from './leak.ts';
 import { backdropBehind, contrast, guard, parseColour, READABLE } from './contrast.ts';
 import { BADGE_GAP, badgeBox, badgeHeight, badgeLook, badgeSpot, badgeSeconds, drawBadge, drawLogo, drawMarkText, FOLLOW_TEXT, logoSize, markSpot, markTextSize, touchesFace, type Frame } from './moves.ts';
@@ -546,7 +547,8 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
   const art = emoji ? stickers?.get(emoji) : undefined;
   if (emoji && art === undefined) throw missingSticker(emoji, stickers?.keys() ?? []);
   const start = bar ? 0 : snap(style.start);
-  const end = bar ? duration : Math.min(duration, snap(style.until));
+  // (A title that is not a bar stays up as long as it would have on the clip: the lead comes before.)
+  const end = bar ? duration : Math.min(duration, snap(style.until) + (clip.lead ?? 0));
   const items: Item[] = [];
   for (const [part, bounds] of parts.entries()) {
     const from = Math.max(start, bounds.start);
@@ -816,7 +818,9 @@ function templateItems(clip: ClipFile, parts: Bounds, duration: number, fps: num
   return { items, ticker };
 }
 
-export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOptions = {}): Scene {
+export function createScene(played: ClipFile, styles: StyleSet, options: SceneOptions = {}): Scene {
+  // A clip that opens with its best moment is drawn as the longer clip it plays as (`played.ts`); any other clip is drawn as it always was.
+  const clip = playedClip(played);
   const style = styles.get(options.style ?? clip.captions.style);
   const fps = options.fps ?? 30;
   const snap: Snap = (seconds) => Math.round(seconds * fps) / fps;

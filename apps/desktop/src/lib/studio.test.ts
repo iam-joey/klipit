@@ -185,12 +185,32 @@ describe("cards and stickers", () => {
   });
 });
 
+describe("how a clip starts", () => {
+  it("is written into the recipe when the choice is the best moment first, and read back from a clip that has it", () => {
+    const opened = previewClip(look, catalog, choiceWith({ bestFirst: "on" }), openings).clip;
+    expect(opened.recipe?.best_first).toBe(true);
+    // From the beginning leaves the line out, as the engine does (a clip file without it is one that plays from its beginning).
+    const plain = previewClip(look, catalog, choiceWith({ bestFirst: "off" }), openings).clip;
+    expect(plain.recipe).not.toHaveProperty("best_first");
+    expect(choiceOfClip(catalog, opened, openings).bestFirst).toBe("on");
+    expect(choiceOfClip(catalog, plain, openings).bestFirst).toBe("off");
+    // The moment itself is the clip's own, chosen by the engine: the preview does not make one up.
+    expect(opened).not.toHaveProperty("best_moment");
+    // A new video has it on, and the plain ready-made style has it off.
+    expect(defaultChoice(catalog).bestFirst).toBe("on");
+    expect(catalog.styles.find((style) => style.id === "raw")!.set.bestFirst).toBe("off");
+  });
+});
+
 describe("the choice a clip has", () => {
   it("is the one recorded on the clip file when the studio styled it, whatever else the file shows", () => {
     const chosen = choiceWith({ frame: "solo", capLook: "serif", look: "warm", handle: "@me", musicVolume: -9 });
     // The file shows the usual podcast look, but it says what was chosen: nothing is guessed.
     const styled = { ...look.clip, studio_choice: chosen } as typeof look.clip;
-    expect(choiceOfClip(catalog, styled, openings)).toEqual(chosen);
+    // (Except how it starts, which is what the clip's own recipe says: a clip that plays from its beginning is "from the beginning" whatever was recorded.)
+    expect(choiceOfClip(catalog, styled, openings)).toEqual({ ...chosen, bestFirst: "off" });
+    const opened = { ...styled, recipe: { ...(styled as { recipe?: object }).recipe, name: "studio", best_first: true } } as typeof look.clip;
+    expect(choiceOfClip(catalog, opened, openings)).toEqual({ ...chosen, bestFirst: "on" });
     // A record from before a group existed is filled in with the list's usual for it.
     const { capAnim: _left, ...older } = chosen;
     expect(choiceOfClip(catalog, { ...look.clip, studio_choice: older } as unknown as typeof look.clip, openings).capAnim).toBe(defaultChoice(catalog).capAnim);
