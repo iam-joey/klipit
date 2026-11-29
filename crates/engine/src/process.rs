@@ -421,8 +421,13 @@ impl Ran {
     fn exited(&self, status: ExitStatus, stderr: &str) {
         let secs = logging::secs(self.began.elapsed());
         let (program, args) = (&self.program, &self.args);
+        // Which signal ended it says what happened: 9 is the system taking it away (out of memory), 11 or 6 a crash of its own.
+        #[cfg(unix)]
+        let signal = std::os::unix::process::ExitStatusExt::signal(&status).map_or_else(String::new, |signal| format!(" {signal}"));
+        #[cfg(not(unix))]
+        let signal = String::new();
         let code = status.code().map_or_else(
-            || "none (ended by a signal)".to_string(),
+            || format!("none (ended by a signal{signal})"),
             |code| code.to_string(),
         );
         if status.success() {

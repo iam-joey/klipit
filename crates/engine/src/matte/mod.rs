@@ -29,6 +29,7 @@ use crate::export::source::{frame_spans, probe, total_frames, FrameSpan, Picture
 use crate::export::{encode, Cancel};
 use crate::intake::media::{guard_inputs, tool};
 use crate::intake::{fnv1a, Manifest};
+use crate::layouts::cuts;
 use crate::layouts::scan::part_for;
 use crate::paths;
 use crate::process::stream_chunks;
@@ -36,7 +37,7 @@ use crate::process::stream_chunks;
 /// The folder of a video's work folder that holds the mattes of its clips.
 pub const FOLDER: &str = "mattes";
 /// Raised when a matte made before would not be the one made now.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// The widest a matte is (pixels): enough for the edge of a head that fills the frame, and a quarter of the work of the full picture.
 const WIDEST: u32 = 960;
 /// A long clip takes a couple of minutes; this is only for a program that hangs.
@@ -46,11 +47,7 @@ const NOBODY: f64 = 0.012;
 /// A frame where more than this share of what Vision found is neither clearly a person nor clearly not is one it is unsure of.
 const UNSURE: f64 = 0.45;
 /// And so is one where this much of the whole picture is neither: people far from the camera that it half sees, however sure it is of someone near.
-const UNSURE_AREA: f64 = 0.03;
-/// Two frames whose small grey pictures differ by more than this on average (of 255) are two camera shots.
-const CUT: f64 = 26.0;
-/// The small grey picture of a frame that shots are told apart by: this many points across and down.
-const GRID: (usize, usize) = (16, 9);
+const UNSURE_AREA: f64 = 0.08;
 /// How often the one who waits is told how far the matte has got, in frames.
 const TELL_EVERY: i64 = 12;
 
@@ -267,23 +264,15 @@ fn judge(matte: &[u8]) -> (f64, f64, f64) {
     (sum as f64 / 255.0 / all, if found == 0 { 0.0 } else { unsure as f64 / found as f64 }, unsure as f64 / all)
 }
 
-/// A small grey picture of a frame (blue, green, red and a spare byte for each pixel), by which two camera shots are told apart.
-fn glance(bgra: &[u8], width: usize, height: usize) -> [u8; GRID.0 * GRID.1] {
-    let mut small = [0u8; GRID.0 * GRID.1];
-    for row in 0..GRID.1 {
-        for column in 0..GRID.0 {
-            let (x, y) = ((column * 2 + 1) * width / (GRID.0 * 2), (row * 2 + 1) * height / (GRID.1 * 2));
+/// The small grey picture of a frame (blue, green, red and a spare byte for each pixel) that the camera-cut finder reads ([`cuts::find`]), added to `thumbs`.
+fn glance(bgra: &[u8], width: usize, height: usize, thumbs: &mut Vec<u8>) {
+    for row in 0..cuts::THUMB_HEIGHT {
+        for column in 0..cuts::THUMB_WIDTH {
+            let (x, y) = ((column * 2 + 1) * width / (cuts::THUMB_WIDTH * 2), (row * 2 + 1) * height / (cuts::THUMB_HEIGHT * 2));
             let at = (y.min(height - 1) * width + x.min(width - 1)) * 4;
-            small[row * GRID.0 + column] = ((u32::from(bgra[at]) + 2 * u32::from(bgra[at + 1]) + u32::from(bgra[at + 2])) / 4) as u8;
+            thumbs.push(((u32::from(bgra[at]) + 2 * u32::from(bgra[at + 1]) + u32::from(bgra[at + 2])) / 4) as u8);
         }
     }
-    small
-}
-
-/// Whether two frames that follow each other are two camera shots, by their small grey pictures.
-fn is_cut(before: &[u8], after: &[u8]) -> bool {
-    let differ: u32 = before.iter().zip(after).map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
-    f64::from(differ) / before.len().max(1) as f64 > CUT
 }
 
 /// The poor stretches of a clip, in seconds: each camera shot (`starts`: the frame each begins on) is poor as a whole when most of its frames are, so that a
@@ -375,8 +364,11 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     let mut poor: Vec<bool> = Vec::with_capacity(frames as usize);
     // Where each camera shot begins: where the clip jumps over something cut out of it, and where the picture changes from one frame to the next.
     let mut starts: Vec<usize> = spans.iter().scan(0usize, |before, span| { let at = *before; *before += span.count as usize; Some(at) }).collect();
-    let mut last_glance: Option<[u8; GRID.0 * GRID.1]> = None;
+    // (Found by the finder the layouts use, from a small grey picture of each frame.)
+    let mut thumbs: Vec<u8> = Vec::with_capacity(frames as usize * cuts::THUMB_LEN);
     let mut covered = 0.0;
+    // How much of each frame Vision half sees, for the log: what the judgement of far people rests on.
+    let mut greys: Vec<f64> = Vec::with_capacity(frames as usize);
     watch.tell(0, frames);
     let read = stream_chunks(&mut reader, width * height * 4, LIMIT, |frame| {
         if poor.len() as i64 >= frames {
@@ -385,13 +377,11 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
         if let Some(cancel) = watch.cancel {
             cancel.check()?;
         }
-        let seen = glance(frame, width, height);
-        if last_glance.is_some_and(|before| is_cut(&before, &seen)) {
-            starts.push(poor.len());
-        }
-        last_glance = Some(seen);
+        glance(frame, width, height, &mut thumbs);
         segmenter.matte(frame, &mut matte)?;
-        covered += judge(&matte).0;
+        let (share, _, grey) = judge(&matte);
+        covered += share;
+        greys.push(grey);
         poor.push(poor_frame(&matte));
         sink.write_all(&matte)?;
         if poor.len() as i64 % TELL_EVERY == 0 || poor.len() as i64 == frames {
@@ -422,6 +412,9 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     if !written.is_ok_and(|status| status.success()) {
         return Err(failed(anyhow!("the matte could not be written")));
     }
+    let times: Vec<f64> = (0..poor.len()).map(|frame| frame as f64 / fps).collect();
+    let rules = crate::layouts::settings::Settings::load(&paths::home())?.scan;
+    starts.extend(cuts::find(&thumbs, &times, &rules).into_iter().map(|at| (at * fps).round() as usize));
     starts.sort_unstable();
     starts.dedup();
     let facts = Facts {
@@ -437,7 +430,7 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     // The video under its name, then its facts: a matte is only taken for one when both are there and the facts name the clip as it is.
     std::fs::rename(&partial, &out).map_err(|error| failed(error.into()))?;
     paths::write_atomic(&facts_file(folder, &clip.id), &serde_json::to_string_pretty(&facts)?)?;
-    tracing::info!(clip = clip.id, frames, shots = starts.len(), secs = crate::logging::secs(began.elapsed()), vision_secs = crate::logging::secs(segmenter.asked()), poor = facts.poor_share(), "the speaker cut out of a clip");
+    tracing::info!(clip = clip.id, frames, shots = starts.len(), secs = crate::logging::secs(began.elapsed()), vision_secs = crate::logging::secs(segmenter.asked()), poor = facts.poor_share(), half_seen = crate::layouts::frames::median(&mut greys), half_seen_most = greys.iter().copied().fold(0.0, f64::max), "the speaker cut out of a clip");
     Ok(facts)
 }
 

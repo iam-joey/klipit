@@ -38,17 +38,18 @@ fn a_frame_is_poor_with_nobody_in_it_or_when_much_of_it_is_neither_a_person_nor_
     assert!((share - 0.3).abs() < 1e-9 && unsure == 0.0 && grey == 0.0);
     assert!(!poor_frame(&matte));
     // A person far from the camera that Vision half sees, beside one it is sure of: a small share of what was found, but enough of the picture.
-    matte[300..340].fill(120);
+    matte[300..400].fill(120);
     assert!(judge(&matte).1 < UNSURE && judge(&matte).2 > UNSURE_AREA);
     assert!(poor_frame(&matte));
 }
 
 #[test]
-fn two_frames_are_two_shots_when_their_small_pictures_differ_a_lot() {
-    let frame = |grey: u8| vec![grey; 64 * 36 * 4];
-    let (dark, same, bright) = (glance(&frame(40), 64, 36), glance(&frame(44), 64, 36), glance(&frame(200), 64, 36));
-    assert!(!is_cut(&dark, &same));
-    assert!(is_cut(&dark, &bright));
+fn the_small_grey_picture_of_a_frame_is_the_size_the_cut_finder_reads() {
+    let mut thumbs = Vec::new();
+    glance(&vec![40u8; 640 * 360 * 4], 640, 360, &mut thumbs);
+    glance(&vec![200u8; 640 * 360 * 4], 640, 360, &mut thumbs);
+    assert_eq!(thumbs.len(), 2 * cuts::THUMB_LEN);
+    assert!(thumbs[..cuts::THUMB_LEN].iter().all(|grey| *grey == 40) && thumbs[cuts::THUMB_LEN..].iter().all(|grey| *grey == 200));
 }
 
 #[test]
