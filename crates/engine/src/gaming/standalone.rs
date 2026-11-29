@@ -237,13 +237,6 @@ pub struct Menu {
     pub ends: Vec<Cut>,
 }
 
-/// Seconds that are a dead screen (a pause screen, a menu, a map, a mosaic) in the picture's reading; the rest, and what was not read, are not.
-fn dead_seconds(track: Option<&Track>) -> impl Fn(f64) -> bool + '_ {
-    let usual = track.map_or(0.0, gate::usual_detail);
-    let off = track.is_some_and(|track| gate::mostly_dead(track, usual));
-    move |at: f64| !off && track.is_some_and(|track| gate::dead_second(track, usual, at.max(0.0) as usize))
-}
-
 fn clip_text(words: &[Word], from: usize, count: usize, forward: bool) -> String {
     let slice: Vec<&str> = if forward {
         words.iter().skip(from).take(count).map(|w| w.text.trim()).collect()
@@ -261,7 +254,7 @@ pub fn menu(pick: &Pick, pay: f64, transcript: &Transcript, track: Option<&Track
     let words = &transcript.words;
     let sentence_starts: HashSet<usize> = transcript.sentences.iter().map(|s| s.first_word).collect();
     let sentence_ends: HashSet<usize> = transcript.sentences.iter().map(|s| (s.first_word + s.word_count).saturating_sub(1)).collect();
-    let dead = dead_seconds(track);
+    let dead = gate::dead_seconds(track);
     let mut starts: Vec<Cut> = Vec::new();
     let (low, high) = ((pick.start - limits.context).max(0.0).max(reach.0), pay - 1.5);
     for (index, word) in words.iter().enumerate() {
@@ -1005,7 +998,7 @@ fn second_look(
 /// line inside the cut, no end just before a shout or a laugh, and a short clip only when it ends on its punch. One that fails the last
 /// and cannot be grown is dropped, for the next candidate.
 fn check_cuts(job: &Job, picks: &mut Vec<Pick>, count: usize, signals: Option<&Signals>, report: &mut Report) {
-    let dead = dead_seconds(signals.and_then(|signals| signals.visual.as_ref()));
+    let dead = gate::dead_seconds(signals.and_then(|signals| signals.visual.as_ref()));
     let mut drop: Vec<usize> = Vec::new();
     let todo: Vec<usize> = (0..picks.len().min(count)).filter(|i| has(&picks[*i], MARK) && !has(&picks[*i], BLIND_MARK)).collect();
     for index in todo {

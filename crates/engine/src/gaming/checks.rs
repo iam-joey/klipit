@@ -174,9 +174,7 @@ fn note(pick: &mut Pick, text: String) {
 
 /// Checks every pick of `picks` (see [`check`]) and takes out those that are not clips. Returns how many were moved and how many dropped.
 pub fn apply(picks: &mut Vec<Pick>, transcript: &Transcript, signals: Option<&Signals>, duration: f64) -> (usize, usize) {
-    let usual = signals.and_then(|signals| signals.visual.as_ref()).map_or(0.0, super::gate::usual_detail);
-    let off = signals.and_then(|signals| signals.visual.as_ref()).is_some_and(|track| super::gate::mostly_dead(track, usual));
-    let dead = |at: f64| !off && signals.and_then(|signals| signals.visual.as_ref()).is_some_and(|track| super::gate::dead_second(track, usual, at.max(0.0) as usize));
+    let dead = super::gate::dead_seconds(signals.and_then(|signals| signals.visual.as_ref()));
     let (mut moved, before) = (0, picks.len());
     picks.retain_mut(|pick| match check(pick, transcript, signals, &dead, duration) {
         Checked::Fine => true,
