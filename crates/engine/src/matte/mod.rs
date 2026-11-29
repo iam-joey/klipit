@@ -323,7 +323,7 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> Result<Facts> {
         took: began.elapsed().as_secs_f64(),
     };
     paths::write_atomic(&facts_file(folder, &clip.id), &serde_json::to_string_pretty(&facts)?)?;
-    tracing::info!(clip = clip.id, frames, secs = crate::logging::secs(began.elapsed()), poor = facts.poor_share(), "the speaker cut out of a clip");
+    tracing::info!(clip = clip.id, frames, secs = crate::logging::secs(began.elapsed()), vision_secs = crate::logging::secs(segmenter.asked()), poor = facts.poor_share(), "the speaker cut out of a clip");
     Ok(facts)
 }
 

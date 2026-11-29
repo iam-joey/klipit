@@ -93,7 +93,7 @@ export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
   chest: { at: 0.62, room: 220, underFaces: true },
   beside: { at: 0.62, room: 300, underFaces: true, beside: true },
   banner: { at: 0.22, fixed: 440, clearOfFaces: true },
-  behind: { at: 0.4, behind: { share: 0.66, margin: 0.04 }, otherwise: 'banner' },
+  behind: { at: 0.45, behind: { share: 0.94, margin: 0.03 }, otherwise: 'banner' },
 };
 
 /** Where the line of a big moment sits: low on the picture, and under the face when it would touch one. Not a place a person picks. */

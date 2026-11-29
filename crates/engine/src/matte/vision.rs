@@ -25,6 +25,8 @@ pub struct Segmenter {
     buffer: CFRetained<CVPixelBuffer>,
     width: usize,
     height: usize,
+    /// How long Vision itself has taken so far, of all the time a matte takes.
+    asked: std::cell::Cell<std::time::Duration>,
 }
 
 impl Segmenter {
@@ -39,7 +41,7 @@ impl Segmenter {
         let Some(made) = NonNull::new(made).filter(|_| status == kCVReturnSuccess) else {
             return Err(anyhow!("a picture for Vision could not be made ({status})"));
         };
-        Ok(Self { request, buffer: unsafe { CFRetained::from_raw(made) }, width, height })
+        Ok(Self { request, buffer: unsafe { CFRetained::from_raw(made) }, width, height, asked: Default::default() })
     }
 
     /// How much of each pixel of `bgra` (blue, green, red and an unused byte for each pixel) is a person, 0 to 255, written into `out`, which is as
@@ -62,7 +64,9 @@ impl Segmenter {
         autoreleasepool(|_| {
             let handler = unsafe { VNImageRequestHandler::initWithCVPixelBuffer_options(VNImageRequestHandler::alloc(), &self.buffer, &NSDictionary::new()) };
             let request: Retained<VNRequest> = Retained::into_super(Retained::into_super(Retained::into_super(self.request.clone())));
+            let began = std::time::Instant::now();
             handler.performRequests_error(&NSArray::from_retained_slice(&[request])).map_err(|error| anyhow!("Vision could not cut the person out: {error:?}"))?;
+            self.asked.set(self.asked.get() + began.elapsed());
             let Some(found) = (unsafe { self.request.results() }).and_then(|all| all.firstObject()) else {
                 out.fill(0);
                 return Ok(());
@@ -79,6 +83,13 @@ impl Segmenter {
             unsafe { CVPixelBufferUnlockBaseAddress(&mask, read) };
             Ok(())
         })
+    }
+}
+
+impl Segmenter {
+    /// How long Vision itself has taken for the pictures so far.
+    pub fn asked(&self) -> std::time::Duration {
+        self.asked.get()
     }
 }
 

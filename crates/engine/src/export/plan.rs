@@ -1402,7 +1402,8 @@ fn standing(shown: &[Stretch], offset: i64, wanted: &Wanted, matte: Standing, se
     let join = if count > 1 { format!("concat=n={count}:v=1:a=0,") } else { String::new() };
     let poor = poor_in(matte.poor, offset as f64 / fps, seconds);
     let blank = if poor.is_empty() { String::new() } else { format!(",lutyuv=y=0:enable='{poor}'") };
-    graph.push(format!("{joined}{join}fps={},format=gray,gblur=sigma={:.2}{blank}[mat]", wanted.picture.fps_text(), FEATHER * wanted.size.scale()));
+    // (After the softening the faint grey that Vision leaves round dark hair on a dark wall is cut away, so that it does not lie on the words as a haze.)
+    graph.push(format!("{joined}{join}fps={},format=gray,gblur=sigma={:.2},lutyuv=y='clip((val-34)*1.18,0,255)'{blank}[mat]", wanted.picture.fps_text(), FEATHER * wanted.size.scale()));
     Ok((graph, reading.seek))
 }
 
