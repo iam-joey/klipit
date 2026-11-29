@@ -658,23 +658,21 @@ fn sound_for(
             Ok::<_, anyhow::Error>(json!([music, file_stamp(&file), clip.end_card_seconds()]))
         })
         .transpose()?;
-    let key = format!(
-        "{:016x}",
-        fnv1a(
-            json!({
-                "v": VERSION,
-                "voice_only": voice_only,
-                "kept": moved.kept,
-                "sounds": sounds_fingerprint(&library, clip)?,
-                "effects": clip.effect_cues(),
-                "covered": censor.fingerprint(clip),
-                "music": music,
-                "audio": file_stamp(audio),
-            })
-            .to_string()
-            .as_bytes()
-        )
-    );
+    let mut made_from = json!({
+        "v": VERSION,
+        "voice_only": voice_only,
+        "kept": moved.kept,
+        "sounds": sounds_fingerprint(&library, clip)?,
+        "effects": clip.effect_cues(),
+        "covered": censor.fingerprint(clip),
+        "music": music,
+        "audio": file_stamp(audio),
+    });
+    // How long the sound fades out at the end is the style's to say (a gaming clip's soft landing): a track made with another is another track.
+    if let Some(fade) = clip.recipe.as_ref().and_then(|recipe| recipe.ending.audio_fade) {
+        made_from["closing"] = json!(fade);
+    }
+    let key = format!("{:016x}", fnv1a(made_from.to_string().as_bytes()));
     let file = work.join(format!("{key}.m4a"));
     if file.is_file() {
         return Ok(Sound {

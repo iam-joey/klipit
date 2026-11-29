@@ -498,7 +498,7 @@ mod tests {
             probes: 3,
             none: true,
             cutout: false,
-            refined: false,
+            face: None,
             round: false,
         };
         crate::gaming::camera::save(&folder, &none).unwrap();

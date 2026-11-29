@@ -264,7 +264,7 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let size = (f64::from(scan.width), f64::from(scan.height));
     // The zones are those of the clip's shape, with the card's padding when it has one: the layouts read nothing else of either.
     let look = Look::of(clip);
-    let tuning = Tuning { shape: look.shape, room: look.pad.has_room(), whole: fill, window: look.frame.and_then(Framing::window), cutout: false, inset: look.frame.and_then(Framing::inset) };
+    let tuning = Tuning { shape: look.shape, room: look.pad.has_room(), whole: fill, window: look.frame.and_then(Framing::window), cutout: false, inset: look.frame.and_then(Framing::inset), bare: fill && inputs.content_type == "gaming" };
     let tuned = shared.tuned(inputs.settings, tuning);
     let settings = &*tuned;
     // The same with the limits of people cut out of a shot with several in it.
@@ -2119,6 +2119,24 @@ mod tests {
         assert_eq!(without.report.asks.len(), 1);
         assert_eq!(without.report.asks[0].code, Code::NoFacecam);
         assert!(without.report.asks[0].message.contains(&clip().id));
+    }
+
+    #[test]
+    fn a_gaming_picture_with_no_captions_is_in_the_middle_of_the_frame_with_the_title_above_it_and_a_podcast_one_keeps_its_room_for_them() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| Vec::new()));
+        let mut quiet = clip();
+        quiet.recipe = Some(serde_json::from_value(json!({"name": "gaming_nocam", "captions": {"off": true}})).unwrap());
+        let on_blur = |content_type| {
+            let made = plan(&quiet, &Inputs { layout: Some("full_frame_on_blur"), ..inputs(&scan, &settings, content_type) });
+            let entry = &made.layout_settings["full_frame_on_blur"];
+            (entry["placement"]["picture"].clone(), entry["safe_zones"]["title"].clone())
+        };
+        let (picture, title) = on_blur("gaming");
+        // 1080 x 608 in a frame 1920 tall: 656 above it and 656 below, and the title box (220 tall, a gap of 24 above the picture) ends before it starts.
+        assert_eq!((picture["y"].clone(), picture["height"].clone()), (json!(656), json!(608)));
+        assert!(title["y"].as_u64().unwrap() + title["height"].as_u64().unwrap() <= 656, "{title}");
+        // The same clip as a podcast: the picture is above the middle, with room under it for two lines of captions.
+        assert_eq!(on_blur("podcast").0["y"], json!(576));
     }
 
     #[test]

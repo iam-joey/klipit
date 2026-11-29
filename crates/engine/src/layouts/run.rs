@@ -532,7 +532,7 @@ fn known_camera(folder: &Path, clip: &ClipFile, scan: &scan::Scan) -> Option<Opt
     // (A round bubble is cropped to the bubble itself: there is no room round it to move to.)
     if stream.cutout && !stream.round {
         let words = text_in(scan);
-        if let Some(clear) = crate::gaming::camera::avoid_text(&shares, &words) {
+        if let Some(clear) = crate::gaming::camera::avoid_text(&shares, stream.face, &words) {
             shares = clear;
         }
     }

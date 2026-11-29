@@ -298,7 +298,7 @@ fn ask(
 pub(crate) fn for_gaming(folder: &Path, clips: &[&ClipFile]) -> bool {
     match crate::picks::saved_kind(folder) {
         Some(kind) => kind == "gaming",
-        None => clips.iter().any(|clip| crate::gaming::cover::is_gaming(clip)),
+        None => clips.iter().any(|clip| crate::gaming::is_gaming_clip(clip)),
     }
 }
 

@@ -217,7 +217,8 @@ pub struct Menu {
 /// Seconds that are a dead screen (a pause screen, a menu, a map, a mosaic) in the picture's reading; the rest, and what was not read, are not.
 fn dead_seconds(track: Option<&Track>) -> impl Fn(f64) -> bool + '_ {
     let usual = track.map_or(0.0, gate::usual_detail);
-    move |at: f64| track.is_some_and(|track| gate::dead_second(track, usual, at.max(0.0) as usize))
+    let off = track.is_some_and(|track| gate::mostly_dead(track, usual));
+    move |at: f64| !off && track.is_some_and(|track| gate::dead_second(track, usual, at.max(0.0) as usize))
 }
 
 fn clip_text(words: &[Word], from: usize, count: usize, forward: bool) -> String {

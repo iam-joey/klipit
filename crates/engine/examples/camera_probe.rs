@@ -28,7 +28,7 @@ fn main() -> anyhow::Result<()> {
     println!("{} windows; the parts the camera is looked for in: {probes:?}", windows.len());
     let chosen: Vec<(f64, f64)> = probes.iter().enumerate().filter(|(n, _)| only.is_empty() || only.contains(n)).map(|(_, part)| *part).collect();
     let manifest = intake::open(&folder)?;
-    let found = camera::find(&folder, &manifest, &chosen, &Settings::load(&paths::home())?)?;
+    let found = camera::find(&folder, &manifest, &chosen, &Settings::load(&paths::home())?, &std::sync::atomic::AtomicBool::new(false))?;
     println!("in {chosen:?}: {}", serde_json::to_string(&found)?);
     Ok(())
 }

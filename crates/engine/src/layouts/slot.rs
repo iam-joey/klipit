@@ -376,7 +376,11 @@ pub fn whole_picture(view: &View) -> (Area, Area, f64) {
     let scale = (picture_width(zones) / picture.width).min((room - stack_extras(zones)) / picture.height);
     let (width, height) = (picture.width * scale, picture.height * scale);
     let stack = height + stack_extras(zones);
-    let top = f64::from(zones.top) + (room - stack) / 2.0 + f64::from(zones.title_height) + f64::from(zones.gap);
+    let mut top = f64::from(zones.top) + (room - stack) / 2.0 + f64::from(zones.title_height) + f64::from(zones.gap);
+    if zones.bare {
+        // Nothing is kept under the picture: it is in the middle of the frame, and the title sits above it where the blur is.
+        top = ((canvas_height(zones) - height) / 2.0).max(f64::from(zones.top) + f64::from(zones.title_height) + f64::from(zones.gap));
+    }
     (
         picture,
         Area::new((CANVAS_WIDTH - width) / 2.0, top, width, height),

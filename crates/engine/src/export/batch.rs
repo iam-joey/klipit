@@ -678,20 +678,23 @@ pub fn run(
         let record = record.filter(|record| options.mode != Mode::Final || in_video_folder(&out, &record.file));
         let exported = export_one(&run, &posting(&songs.heard(&clip), options.mode, options.songs()), record, &target, on_event)?;
         if options.mode == Mode::Final {
+            // A gaming clip's cover is a frame of the finished reel (the camera, the game and the title box as they are), not the source
+            // picture with the hook over a face. It is made in the video's folder and copied next to the export, and the first is not kept.
+            let reel_cover = crate::gaming::is_gaming_clip(&clip).then(|| run.folder.join(format!("{}-reel-cover.jpg", clip.id)));
             let sides = write_sides(
                 &exported.file,
                 before.as_ref(),
                 clip.post.as_deref().map(str::trim),
                 card::for_clip(run.home, &clip).map(|card| card.text).as_deref(),
-                // A gaming clip's cover is a frame of the finished reel (the camera, the game and the title box as they are), not the source
-                // picture with the hook over a face.
-                if crate::gaming::cover::is_gaming(&clip) {
-                    let made = run.folder.join(format!("{}-reel-cover.jpg", clip.id));
-                    crate::gaming::cover::from_reel(&exported.file, &clip, &made).map(|()| made)
-                } else {
-                    cover::ensure(run.home, run.folder, run.manifest, &clip)
+                match &reel_cover {
+                    Some(made) => crate::gaming::cover::from_reel(&exported.file, &clip, made).map(|()| made.clone()),
+                    None => cover::ensure(run.home, run.folder, run.manifest, &clip),
                 },
-            )?;
+            );
+            if let Some(made) = &reel_cover {
+                let _ = std::fs::remove_file(made);
+            }
+            let sides = sides?;
             note_sides(&record_path(folder, &clip.id, (options.mode, options.songs(), size)), sides, exported.file.parent().map(Path::to_path_buf))?;
             // Last, when the new files are written and noted.
             if let Some(old) = &before {

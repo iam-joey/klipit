@@ -180,7 +180,7 @@ pub struct Layouts {
 impl Layouts {
     /// The settings for a clip of `shape` whose picture has `pad` round it: the same, with the zones of that shape (the usual ones for
     /// 9:16) and the room the card leaves. The layouts read only `zones`, so they plan for the shape without knowing it.
-    pub fn for_look(&self, Tuning { shape, room, whole, window, cutout, inset }: Tuning) -> Layouts {
+    pub fn for_look(&self, Tuning { shape, room, whole, window, cutout, inset, bare }: Tuning) -> Layouts {
         let mut made = self.clone();
         made.zones = match shape {
             Shape::Tall => self.zones.clone(),
@@ -196,6 +196,7 @@ impl Layouts {
             made.zones.inset = inset;
         }
         made.zones.whole_frame = whole;
+        made.zones.bare = bare;
         made.zones.window_height = window.map_or(0, |height| height.min(shape.height()));
         // A picture that fills the whole frame is there to show the speaker: in a wide shot the crop goes closer, as far as the usual close crop may, so that
         // the person is not a small figure in a tall strip.
@@ -229,12 +230,14 @@ pub struct Tuning {
     pub cutout: bool,
     /// The room the frame keeps at each side of the picture, when the frame has its own (`Framing::inset`).
     pub inset: Option<u32>,
+    /// A gaming clip whose captions are off or over the picture: the whole picture is in the middle of the frame with nothing kept under it (`Zones::bare`).
+    pub bare: bool,
 }
 
 impl Tuning {
     /// The usual zones of a shape: the picture edge to edge, room under it for the captions, no window.
     pub fn of(shape: Shape) -> Self {
-        Self { shape, room: false, whole: false, window: None, cutout: false, inset: None }
+        Self { shape, room: false, whole: false, window: None, cutout: false, inset: None, bare: false }
     }
 }
 
@@ -388,6 +391,10 @@ pub struct Zones {
     /// The solo picture fills the frame, with no strip kept under it for captions (set by `Layouts::for_look` when the clip's captions are off or over the picture).
     #[serde(default)]
     pub whole_frame: bool,
+    /// The whole picture of a gaming clip with no captions under it is in the middle of the frame, with the title above it and nothing kept under it
+    /// (set by `Layouts::for_look` for a gaming clip whose captions are off or over the picture).
+    #[serde(default)]
+    pub bare: bool,
     /// The solo picture is a window this tall when it is as wide as the frame (1350 for 4:5, 1080 for a square), in the middle of the frame, with the headline
     /// above it; 0 for the usual picture from the top of the frame (set by `Layouts::for_look` for the window frames).
     #[serde(default)]

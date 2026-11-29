@@ -317,7 +317,13 @@ pub struct Customise {
     pub watermark: Option<PathBuf>,
     /// The person's handle, for a style with a handle watermark.
     pub mark_text: Option<String>,
+    /// The clip lands softly: its last half second of picture and sound fades out ([`SOFT_LANDING`]). Only for a gaming style, whose usual end is the
+    /// sound fading for a fifth of a second and the picture stopping dead.
+    pub soft_landing: bool,
 }
+
+/// How long the last of a clip fades out, picture and sound, when it lands softly (`clipkit style ... apply --soft-landing`), in seconds.
+pub const SOFT_LANDING: f64 = 0.5;
 
 fn unreadable(file: &Path, reason: String) -> anyhow::Error {
     Problem::new(Code::BadInput, format!("The style preset {} could not be read.", file.display()))
@@ -463,6 +469,10 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
             (made.has_content() || !card.needs_content).then_some(made)
         }
     };
+    if custom.soft_landing && !preset.name.starts_with("gaming") {
+        return Err(bad(format!("The style {} is not a gaming style, so it has no soft landing to turn on.", preset.name)));
+    }
+    let soft = custom.soft_landing.then_some(SOFT_LANDING);
     let place = preset.ending.watermark_place.filter(|place| *place != clips::MarkPlace::default());
     let logo = match (preset.ending.watermark, &custom.watermark) {
         (true, Some(path)) => Some(Watermark { image: Some(path.display().to_string()), text: None, place }),
@@ -490,9 +500,9 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         title,
         opening,
         ending: Ending {
-            fade_out: preset.ending.fade_out,
+            fade_out: soft.or(preset.ending.fade_out),
             card,
-            audio_fade: preset.ending.audio_fade,
+            audio_fade: soft.or(preset.ending.audio_fade),
             follow: preset.ending.follow.clone(),
             logo,
         },
@@ -993,6 +1003,31 @@ mod tests {
         let chosen = built_in("podcast_punch");
         let made = recipe("podcast_punch", &Customise { handle: Some("@me".into()), ..Customise::default() }).unwrap();
         apply(clip, &chosen, made, Some(plan("band_on_black")), &[]).unwrap()
+    }
+
+    #[test]
+    fn a_gaming_clip_can_land_softly_with_its_last_half_second_of_picture_and_sound_fading_out_and_nothing_else_has_it() {
+        let soft = Customise { soft_landing: true, emoji: Some("laughing".into()), ..Customise::default() };
+        for name in ["gaming_seam", "gaming_game_top", "gaming_inset", "gaming_nocam"] {
+            let landed = recipe(name, &soft).unwrap();
+            assert_eq!((landed.ending.fade_out, landed.ending.audio_fade), (Some(SOFT_LANDING), Some(SOFT_LANDING)), "{name}");
+            assert_eq!(SOFT_LANDING, 0.5);
+            // Without it the end is as it was: the sound's fifth of a second, and the picture stopping dead.
+            let usual = recipe(name, &Customise { emoji: Some("laughing".into()), ..Customise::default() }).unwrap();
+            assert_eq!((usual.ending.fade_out, usual.ending.audio_fade), (None, Some(0.2)), "{name}");
+        }
+        // The same clip with and without it differs in its ending alone.
+        let (chosen, mut with, mut without) = (built_in("gaming_seam"), made(), made());
+        let known = openings(Path::new("/no/such/home")).unwrap();
+        assert!(apply(&mut with, &chosen, recipe_of(&chosen, &known, &soft).unwrap(), None, &[]).unwrap());
+        apply(&mut without, &chosen, recipe_of(&chosen, &known, &Customise { soft_landing: false, ..soft.clone() }).unwrap(), None, &[]).unwrap();
+        let (mut a, mut b) = (with.recipe.clone().unwrap(), without.recipe.clone().unwrap());
+        assert_ne!(a.ending, b.ending);
+        (a.ending, b.ending) = (Ending::default(), Ending::default());
+        assert_eq!(a, b);
+        // A podcast style has no soft landing, and says so rather than ignoring it.
+        let error = recipe("podcast_punch", &Customise { soft_landing: true, handle: Some("@me".into()), ..Customise::default() }).unwrap_err();
+        assert!(error.to_string().contains("not a gaming style"), "{error}");
     }
 
     #[test]

@@ -212,7 +212,7 @@ pub fn look(
         .map(|w| (w.peak - 20.0, w.peak + 8.0))
         .filter(|(from, to)| *from >= 0.0 && *to <= duration)
         .collect();
-    let mut stream_camera = camera::find(folder, &manifest, &probes, settings)?;
+    let mut stream_camera = camera::find(folder, &manifest, &probes, settings, cancel)?;
     // A bordered camera is moved onto its picture: the finder's rectangle can hold a strip of the overlay (see `camera::refine`).
     if !stream_camera.none && !stream_camera.cutout {
         let parts: Vec<(PathBuf, f64)> = probes
@@ -221,13 +221,16 @@ pub fn look(
             .map(|part| (part.file, part.file_from + 4.0))
             .take(3)
             .collect();
-        match camera::refine(&parts, stream_camera.camera) {
+        match camera::refine(&parts, stream_camera.camera, cancel) {
             Ok(refined) => {
                 stream_camera.camera = refined;
-                stream_camera.refined = true;
                 camera::save(folder, &stream_camera)?;
             }
-            Err(error) => tracing::warn!("the camera's edges were not looked for: {error:#}"),
+            Err(error) => {
+                // A stop is not a camera that could not be refined.
+                check(cancel)?;
+                tracing::warn!("the camera's edges were not looked for: {error:#}");
+            }
         }
     }
     tracing::info!(

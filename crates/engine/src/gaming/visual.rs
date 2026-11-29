@@ -2,8 +2,8 @@
 //! in, a jump back, hands going up), and what the game does (hard cuts of a cutscene, black bars of a cinematic).
 //!
 //! The picture is read at four looks a second from a small grey copy, so it costs seconds, not minutes, for each part. The faces
-//! themselves (smile, surprise, a laugh) are read later, for the clips that are made, by the engine's own expression networks (see
-//! `clip-moments`); here a face is only "moving hard".
+//! themselves (who it is, mouth, eyes, brows) are read in the same look, three times a second, by the engine's own face finder and expression
+//! networks (see [`super::face`]); here a face is only "moving hard".
 
 use std::path::Path;
 use std::time::Duration;
@@ -67,11 +67,9 @@ pub struct Track {
     pub streamer: Vec<f32>,
     #[serde(default)]
     pub faced: Vec<f32>,
-    /// The face that is on the camera most of the stream (a print), and how close a print has to be to count as it.
+    /// The face that is on the camera most of the stream (a print).
     #[serde(default)]
     pub usual: Option<super::face::Print>,
-    #[serde(default)]
-    pub same: f32,
     /// Which version of the face reading the looks are from; looks of another are read again.
     #[serde(default)]
     pub reading: u32,
@@ -104,7 +102,6 @@ impl Track {
             streamer: vec![-1.0; seconds],
             faced: vec![-1.0; seconds],
             usual: None,
-            same: 0.0,
             reading: super::face::READING,
         }
     }
@@ -181,10 +178,10 @@ impl Track {
     }
 }
 
-/// The numbers of `length` seconds of `file`, from `file_from` on, written into `track` from second `source_start + file_from`.
+/// The numbers of `length` seconds of `file`, from `file_from` on, written into `track` from second `source_from`.
 ///
-/// `camera` is where the streamer's camera is (shares of the picture), or `None` when it is not known: then the whole picture is
-/// both. The game picture is everything outside the camera.
+/// `camera` is where the streamer's camera is (shares of the picture), or `None` when it is not known: then the camera's movement is 0 (there is
+/// nothing to measure it in) and the whole picture is the game's. The game picture is everything outside the camera.
 pub fn measure(
     file: &Path,
     file_from: f64,

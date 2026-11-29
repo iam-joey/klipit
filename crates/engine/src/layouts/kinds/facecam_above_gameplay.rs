@@ -425,7 +425,7 @@ mod tests {
                 .unwrap_err(),
             Reason::NoCamera
         );
-        // 200 pixels wide would be shown 5.4 times over, past the limit of 3.
+        // 200 pixels wide would be shown 5.4 times over, past the limit of 4.
         let tiny = FacecamAboveGameplay
             .fit(&view(
                 &settings,
@@ -433,6 +433,16 @@ mod tests {
             ))
             .unwrap_err();
         assert!(matches!(tiny, Reason::TooBig { .. }));
+    }
+
+    #[test]
+    fn a_small_box_of_a_camera_345_pixels_wide_is_shown_enlarged_3_1_times_and_one_under_270_is_refused() {
+        let settings = settings();
+        // The Kai Cenat stream: a camera 0.18 of a 1920 picture wide, at the left edge. Its pixels are the video's own, so the enlargement is real: 1080 / 345.
+        let small = FacecamAboveGameplay.fit(&view(&settings, Some(camera(Area::new(0.0, 428.0, 345.0, 191.0))))).unwrap();
+        assert!((small.enlargement - 1080.0 / 345.0).abs() < 1e-9, "{}", small.enlargement);
+        let smaller = FacecamAboveGameplay.fit(&view(&settings, Some(camera(Area::new(0.0, 428.0, 269.0, 150.0))))).unwrap_err();
+        assert!(matches!(smaller, Reason::TooBig { most, .. } if most == 4.0), "{smaller:?}");
     }
 
     #[test]

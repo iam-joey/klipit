@@ -7,25 +7,18 @@
 //! pictures is asked (`ModelProvider::sees_pictures`); with another, the titles are checked from the words alone as before.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::title;
-use crate::intake::{media, Manifest};
-use crate::layouts::scan::part_for;
+use crate::intake::Manifest;
 use crate::picks::{Adjustment, Pick};
-use crate::process::run_bytes;
 
 /// One frame every this many seconds, at most [`MOST_FRAMES`] of them.
 pub const EVERY: f64 = 2.0;
 pub const MOST_FRAMES: usize = 15;
-/// The frames are this wide, in pixels.
-const WIDTH: u32 = 640;
-/// The frames are read from a part of the stream at this width (720p).
-const SOURCE_WIDTH: u32 = super::LOOK_WIDTH;
 
 /// A clip on a dead screen (a menu, a map, a blur) is kept only for a spoken joke rated at least this.
 pub const DEAD_SCREEN_LAUGH: u8 = 8;
@@ -60,31 +53,12 @@ pub fn times(length: f64) -> Vec<f64> {
     (0..count).map(|i| (i as f64 * step).min((length - 0.3).max(0.0))).collect()
 }
 
-/// Cuts the frames of `start`..`end` of the stream out of the downloaded part that holds them, into `out`, and returns each with the second
-/// of the clip it is at.
+/// Cuts the frames of `start`..`end` of the stream out of the downloaded parts, into `out`, and returns each with the second of the clip it is at
+/// (the cutting is [`super::blind::frames_at`]'s, which the blind viewer's pictures are made by too).
 pub fn frames(folder: &Path, manifest: &Manifest, start: f64, end: f64, out: &Path, tag: &str) -> Result<Vec<(f64, PathBuf)>> {
-    let part = part_for(folder, manifest, start, end, SOURCE_WIDTH)?;
-    std::fs::create_dir_all(out)?;
-    let mut found = Vec::new();
-    for (index, at) in times(end - start).into_iter().enumerate() {
-        let file = out.join(format!("{tag}-{index:02}.jpg"));
-        let mut command = std::process::Command::new(media::tool("ffmpeg")?);
-        command
-            .args(media::OPEN_ONLY)
-            .args(["-v", "error", "-y", "-ss"])
-            .arg(format!("{:.3}", part.file_from + at))
-            .arg("-i")
-            .arg(&part.file)
-            .args(["-frames:v", "1", "-vf"])
-            .arg(format!("scale={WIDTH}:-2"))
-            .args(["-q:v", "5"])
-            .arg(&file);
-        let (ok, _, _) = run_bytes(&mut command, None, Duration::from_secs(60))?;
-        if ok && file.is_file() {
-            found.push((at, file));
-        }
-    }
-    Ok(found)
+    let at: Vec<f64> = times(end - start).into_iter().map(|second| start + second).collect();
+    let found = super::blind::frames_at(folder, manifest, &at, out, tag)?;
+    Ok(found.into_iter().map(|(second, file)| (second - start, file)).collect())
 }
 
 /// What the model is told about one clip.
