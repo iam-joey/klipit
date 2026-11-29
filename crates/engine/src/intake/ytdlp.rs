@@ -17,7 +17,7 @@ use super::{
     not_a_video, private, rate_limited, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo, Want,
 };
 use crate::problem::{Code, Problem};
-use crate::process::{is_stall, run, run_watched, stall, Output};
+use crate::process::{is_stall, run, run_cancellable, run_watched, stall, Output};
 use crate::tools;
 use crate::{download, paths};
 
@@ -331,13 +331,21 @@ pub fn details(url: &str) -> Result<Value> {
     Ok(value)
 }
 
+/// The longest the chat replay of a stream is waited for: a long stream's comes in many small requests, one after another.
+const CHAT_TIMEOUT: Duration = Duration::from_secs(600);
+/// Left beside the video when the site said it has no chat replay, so that it is not asked again each time the video is made.
+const NO_CHAT: &str = "live_chat.none";
+
 /// The chat replay of a YouTube live that has ended, saved as `live_chat.json` in `folder` (one JSON object a line, each with the
-/// second of the stream it was written at). `None` when the video has no replay.
-pub fn live_chat(url: &str, folder: &Path) -> Result<Option<PathBuf>> {
+/// second of the stream it was written at). `None` when the video has no replay, which is remembered. Setting `cancel` stops the wait.
+pub fn live_chat(url: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option<PathBuf>> {
     ensure_link(url)?;
     let kept = folder.join("live_chat.json");
     if kept.is_file() {
         return Ok(Some(kept));
+    }
+    if folder.join(NO_CHAT).is_file() {
+        return Ok(None);
     }
     let mut command = base_command()?;
     command
@@ -345,11 +353,15 @@ pub fn live_chat(url: &str, folder: &Path) -> Result<Option<PathBuf>> {
         .arg(folder.join("chat"))
         .args(["--"])
         .arg(url);
-    let out = run(&mut command, None, Duration::from_secs(1800))?;
+    let out = run_cancellable(&mut command, CHAT_TIMEOUT, cancel, |_| {})?;
     let got = folder.join("chat.live_chat.json");
     if !got.is_file() {
         // No replay is not a failure; a refusal from the site is.
-        return if out.success { Ok(None) } else { Err(classify(&out.stderr).into()) };
+        if !out.success {
+            return Err(classify(&out.stderr).into());
+        }
+        let _ = std::fs::write(folder.join(NO_CHAT), "");
+        return Ok(None);
     }
     std::fs::rename(&got, &kept)?;
     Ok(Some(kept))
@@ -828,6 +840,20 @@ mod tests {
     use crate::process::scratch;
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_chat_replay_that_is_kept_is_given_back_and_a_video_known_to_have_none_is_not_asked_again() {
+        let folder = scratch("ytdlp-live-chat");
+        let never = AtomicBool::new(false);
+        // The site said this video has no chat replay: nothing is run, there is none.
+        std::fs::write(folder.join(NO_CHAT), "").unwrap();
+        assert_eq!(live_chat("https://youtu.be/x", &folder, &never).unwrap(), None);
+        // A replay on disk is the replay, whatever was noted before.
+        std::fs::write(folder.join("live_chat.json"), "{}").unwrap();
+        assert_eq!(live_chat("https://youtu.be/x", &folder, &never).unwrap(), Some(folder.join("live_chat.json")));
+        // What is not a link is refused before anything else.
+        assert!(live_chat("/Users/you/video.mp4", &folder, &never).is_err());
+    }
 
     /// A zip laid out like the release's `yt-dlp_macos.zip`: the program and an `_internal` folder of libraries.
     fn release_zip(at: &Path) {

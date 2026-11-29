@@ -291,6 +291,16 @@ fn ask(
         .collect())
 }
 
+/// Whether the clips of the video in `folder` get the gaming caption: the kind the clips were picked as says, and with no picks to say, a
+/// clip styled as a gaming clip does. (What was once measured of the video's sound does not: a podcast first taken for a stream, run once
+/// and then put right, still has those files.)
+pub(crate) fn for_gaming(folder: &Path, clips: &[&ClipFile]) -> bool {
+    match crate::picks::saved_kind(folder) {
+        Some(kind) => kind == "gaming",
+        None => clips.iter().any(|clip| crate::gaming::cover::is_gaming(clip)),
+    }
+}
+
 /// Writes the caption of every clip of the video in `folder` that has none (or of every clip when `all`), and saves it on the clip. Returns how
 /// many clips now have a new one. The model is asked once for up to a dozen clips; a request that fails is an error and nothing is lost.
 pub fn fill(
@@ -308,8 +318,7 @@ pub fn fill(
             todo.push((file, clip));
         }
     }
-    // A gaming stream (its signals were measured, or its clips were styled as gaming) gets the gaming caption.
-    let gaming = crate::gaming::saved(folder).is_some() || todo.iter().any(|(_, clip)| crate::gaming::cover::is_gaming(clip));
+    let gaming = for_gaming(folder, &todo.iter().map(|(_, clip)| clip).collect::<Vec<_>>());
     let meter = Meter::default();
     let mut made = 0;
     let mut failure = None;

@@ -21,6 +21,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use anyhow::Result;
@@ -75,6 +76,8 @@ pub struct Job<'a> {
     /// How pictures are cut; `None` downloads what is needed and cuts from it.
     pub frames: Option<&'a Frames<'a>>,
     pub ask: &'a Ask<'a>,
+    /// Set to stop the pass: its downloads end, and no round is begun (what is asked of the model is stopped by `ask` itself).
+    pub cancel: Option<&'a AtomicBool>,
 }
 
 impl<'a> Job<'a> {
@@ -86,6 +89,7 @@ impl<'a> Job<'a> {
         transcript: &'a Transcript,
         signals: &'a Signals,
         ask: &'a Ask<'a>,
+        cancel: &'a AtomicBool,
     ) -> Self {
         Self {
             folder,
@@ -97,8 +101,20 @@ impl<'a> Job<'a> {
             hinglish: transcript.language == crate::speech::hindi::HINDI,
             frames: None,
             ask,
+            cancel: Some(cancel),
         }
     }
+
+    fn stopped(&self) -> bool {
+        self.cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed))
+    }
+}
+
+/// The stretches whose picture the pass reads for the first `count` picks and those that may take the place of one that is dropped: each
+/// pick with the context each side of it. A cut never reaches outside the stretch it started in.
+pub fn spans_round(picks: &[Pick], count: usize, duration: f64) -> Vec<(f64, f64)> {
+    let context = Limits::built_in().context;
+    picks.iter().take(count * 2).map(|pick| ((pick.start - context).max(0.0), (pick.end + context).min(duration))).collect()
 }
 
 /// What the pass did, saved beside the video (`gaming-standalone-report.json`).
@@ -556,17 +572,19 @@ type Cutter<'a> = dyn Fn(&[f64], &Path, &str) -> Result<Vec<(f64, PathBuf)>> + S
 /// [`MOST_ROUNDS`] rounds. In each round: the model cuts each pick; the blind viewer sees each cut; for a clip the viewer found unclear at the
 /// start or unfinished at the end, the model is told what the viewer said and cuts it again, and the new cut is kept only when the viewer
 /// likes it better; then a clip with no clear moment is dropped and a title the clip does not deliver is rewritten. Fail-soft: it never
-/// fails; what could not be asked leaves the pick as it was. Saves its report.
-pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize) -> Report {
+/// fails; what could not be asked leaves the pick as it was. Saves its report. `on_step` is told each step in words for a person.
+pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize, on_step: &mut dyn FnMut(&str)) -> Report {
     let limits = Limits::built_in();
     let mut report = Report::default();
     let name = streamer_name(picks);
     let wide = (count * 2).min(picks.len());
     // The stretches whose pictures are fetched: a cut never reaches outside the one it started in.
-    let spans: Vec<(f64, f64)> = picks[..wide].iter().map(|pick| ((pick.start - limits.context).max(0.0), (pick.end + limits.context).min(job.duration))).collect();
+    let spans = spans_round(picks, count, job.duration);
+    let never = AtomicBool::new(false);
+    let cancel = job.cancel.unwrap_or(&never);
     // The picture round the picks is read (what is read already costs nothing), so that the menus know which seconds are dead screens.
     let seen: Option<Signals> = match (job.home, job.signals) {
-        (Some(home), Some(_)) => match super::see(home, job.folder, &spans) {
+        (Some(home), Some(_)) => match super::see(home, job.folder, &spans, cancel) {
             Ok(seen) => seen,
             Err(error) => {
                 tracing::warn!("the picture round the picked clips was not read: {error:#}");
@@ -578,7 +596,7 @@ pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize) -> Report {
     let track: Option<&Track> = seen.as_ref().or(job.signals).and_then(|signals| signals.visual.as_ref());
     let manifest = if job.frames.is_none() {
         let wanted: Vec<(f64, f64)> = picks[..wide].iter().map(|pick| (pick.start, pick.end)).collect();
-        match blind::fetch(job.folder, &wanted, limits.context + 1.0, job.duration) {
+        match blind::fetch(job.folder, &wanted, limits.context + 1.0, job.duration, cancel) {
             Ok(manifest) => Some(manifest),
             Err(error) => {
                 tracing::warn!("the picture round the picked clips could not be downloaded: {error:#}");
@@ -603,9 +621,10 @@ pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize) -> Report {
     };
     for _ in 0..MOST_ROUNDS {
         let todo: Vec<usize> = (0..picks.len().min(count)).filter(|i| !has(&picks[*i], MARK)).collect();
-        if todo.is_empty() {
+        if todo.is_empty() || job.stopped() {
             break;
         }
+        on_step(&format!("Cutting {} so that {} on its own", if todo.len() == 1 { "a clip".to_string() } else { format!("{} clips", todo.len()) }, if todo.len() == 1 { "it makes sense" } else { "each makes sense" }));
         report.candidates_looked_at += todo.len();
         let requests: Vec<(usize, Option<String>)> = todo.iter().map(|i| (*i, None)).collect();
         let mut drop: Vec<usize> = Vec::new();
@@ -644,6 +663,7 @@ pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize) -> Report {
         let before = picks.len();
         super::shape::without_repeats(picks);
         report.dropped_repeat += before - picks.len();
+        on_step("Showing each clip to a viewer who has seen nothing else of the stream");
         for _ in 0..LOOKS {
             second_look(job, limits, picks, count, track, &cut, &reach, &mut report);
         }
@@ -1154,8 +1174,41 @@ mod tests {
         let transcript = talk();
         let ask = |step: &str, prompt: &str, _: &Value, _: &AskOptions| model.answer(step, prompt);
         // The menu's first start and first end are what the "model" picks: the earliest start and the earliest end.
-        let job = Job { folder, home: None, duration: 400.0, transcript: &transcript, signals: None, hint: String::new(), hinglish: false, frames: Some(&fake_frames), ask: &ask };
-        pass(&job, picks, count)
+        let job = Job { folder, home: None, duration: 400.0, transcript: &transcript, signals: None, hint: String::new(), hinglish: false, frames: Some(&fake_frames), ask: &ask, cancel: None };
+        pass(&job, picks, count, &mut |_| {})
+    }
+
+    #[test]
+    fn the_pass_says_each_step_in_plain_words_and_one_that_was_stopped_asks_nothing_and_leaves_the_picks_alone() {
+        let folder = crate::process::scratch("standalone-steps");
+        let transcript = talk();
+        let model = Model::new();
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let ask = |step: &str, prompt: &str, _: &Value, _: &AskOptions| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            model.answer(step, prompt)
+        };
+        let stop = AtomicBool::new(false);
+        let job = Job { folder: &folder, home: None, duration: 400.0, transcript: &transcript, signals: None, hint: String::new(), hinglish: false, frames: Some(&fake_frames), ask: &ask, cancel: Some(&stop) };
+        let mut picks = vec![pick(40.0, 62.0, 0.5), pick(150.0, 172.0, 0.5)];
+        let mut steps: Vec<String> = Vec::new();
+        pass(&job, &mut picks, 2, &mut |step| steps.push(step.to_string()));
+        assert_eq!(steps[0], "Cutting 2 clips so that each makes sense on its own");
+        assert!(steps.iter().any(|step| step.starts_with("Showing each clip to a viewer")), "{steps:?}");
+        assert!(asked.load(Ordering::SeqCst) > 0);
+        // Stopped before it begins: no step, no request, the picks as they were.
+        stop.store(true, Ordering::Relaxed);
+        asked.store(0, Ordering::SeqCst);
+        let mut picks = vec![pick(40.0, 62.0, 0.5), pick(150.0, 172.0, 0.5)];
+        let before = picks.clone();
+        let mut steps: Vec<String> = Vec::new();
+        pass(&job, &mut picks, 2, &mut |step| steps.push(step.to_string()));
+        assert!(steps.is_empty() && asked.load(Ordering::SeqCst) == 0, "{steps:?}");
+        assert_eq!(picks, before);
+        // The stretches read round the picks are each pick with the context each side, for twice the clips asked for, inside the video.
+        assert_eq!(spans_round(&before, 1, 400.0), [(10.0, 92.0), (120.0, 202.0)]);
+        assert_eq!(spans_round(&before, 1, 180.0)[1], (120.0, 180.0));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -1252,7 +1305,7 @@ mod tests {
         let subject = Subject { id: 1, pick: &one, pay: 51.0, menu: &menu, lines: vec![(38.0, 40.0, "so I jump".into())], frames: vec![30.0, 33.0], complaint: None };
         let ask = |_: &str, _: &str, _: &Value, _: &AskOptions| -> Result<Value> { Ok(Value::Null) };
         let folder = Path::new("/nonexistent");
-        let job = Job { folder, home: None, duration: 100.0, transcript: &transcript, signals: None, hint: " \"GTA\"".into(), hinglish: true, frames: None, ask: &ask };
+        let job = Job { folder, home: None, duration: 100.0, transcript: &transcript, signals: None, hint: " \"GTA\"".into(), hinglish: true, frames: None, ask: &ask, cancel: None };
         let text = prompt(&job, limits(), &[subject]);
         assert!(text.contains("S1 = ") && text.contains("E1 = ") && text.contains("2 pictures, at stream seconds: 30, 33"));
         assert!(text.contains("18 to 30 seconds") && text.contains("up to 45 seconds") && text.contains("never take an earlier start just to be safe"));

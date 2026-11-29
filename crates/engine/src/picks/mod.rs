@@ -28,6 +28,7 @@ use std::time::Instant;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::export::Cancel;
 use crate::intake::VideoInfo;
 use crate::model::{self, AskOptions, ModelProvider};
 use crate::moments::{self, Moment};
@@ -498,7 +499,9 @@ impl Options {
                 (true, _) => FEWEST_CLIPS.max(((to - from) / SECONDS_PER_ALL).ceil() as usize),
                 (false, Some(count)) => count,
                 (false, None) => FEWEST_CLIPS.max(((to - from) / SECONDS_PER_CLIP).ceil() as usize),
-            },
+            }
+            // Every clip of a gaming video is looked at by the model with its pictures and cut again: a find gives so many, however long the stream.
+            .min(if content_type == "gaming" { crate::gaming::limits::most_clips() } else { usize::MAX }),
             from,
             to,
             content_type: content_type.to_string(),
@@ -649,6 +652,11 @@ pub fn saved(folder: &Path, transcript: &Transcript) -> Result<Picks> {
     Ok(picks)
 }
 
+/// The kind of video the picks saved in `folder` were made for ("podcast", "gaming"); `None` when it has none.
+pub fn saved_kind(folder: &Path) -> Option<String> {
+    paths::read_json::<Picks>(&folder.join(PICKS_FILE)).map(|picks| picks.content_type().to_string())
+}
+
 /// The model that most recently answered a request for the video in `folder`, by name.
 pub fn last_model(folder: &Path) -> Option<String> {
     usage::last_model(folder)
@@ -671,17 +679,27 @@ pub fn pick(
     provider: &dyn ModelProvider,
     options: &Options,
 ) -> Result<Finished> {
-    pick_reporting(folder, info, transcript, provider, options, &mut |_, _| {})
+    pick_reporting(folder, info, transcript, provider, options, &Cancel::default(), &mut |_| {})
 }
 
-/// Like [`pick`], and `on_progress` is told how many parts of the video are read of how many as each one is answered.
+/// How picking is going.
+pub enum Progress<'a> {
+    /// So many parts of the video are read, of so many: told as each one is answered.
+    Read(usize, usize),
+    /// A step after the reading has begun (a gaming video's clips are looked at and cut again): a line for a person.
+    Step(&'a str),
+}
+
+/// Like [`pick`], and `on_progress` is told how it is going. `cancel` stops the steps a gaming video has after the reading (their
+/// downloads, and their requests to the model), which comes back as a stop.
 pub fn pick_reporting(
     folder: &Path,
     info: &VideoInfo,
     transcript: &Transcript,
     provider: &dyn ModelProvider,
     options: &Options,
-    on_progress: &mut dyn FnMut(usize, usize),
+    cancel: &Cancel,
+    on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Finished> {
     let started = Instant::now();
     let meter = usage::Meter::default();
@@ -692,6 +710,7 @@ pub fn pick_reporting(
         provider,
         options,
         &meter,
+        cancel,
         on_progress,
     );
     // Every request counts, also those of a run that did not finish.
@@ -715,7 +734,8 @@ fn pick_with(
     provider: &dyn ModelProvider,
     options: &Options,
     meter: &usage::Meter,
-    on_progress: &mut dyn FnMut(usize, usize),
+    cancel: &Cancel,
+    on_progress: &mut dyn FnMut(Progress),
 ) -> Result<(PathBuf, Picks)> {
     if transcript.sentences.is_empty() {
         return Err(Problem::no_speech("There is nothing said in this video to pick from.").into());
@@ -740,6 +760,8 @@ fn pick_with(
         settled,
         provider,
         meter,
+        cancel,
+        gaming: Default::default(),
     };
     make(&job, on_progress)
 }
@@ -793,7 +815,7 @@ fn kind_of_video(
     Ok(content_type)
 }
 
-fn make(job: &run::Job, on_progress: &mut dyn FnMut(usize, usize)) -> Result<(PathBuf, Picks)> {
+fn make(job: &run::Job, on_progress: &mut dyn FnMut(Progress)) -> Result<(PathBuf, Picks)> {
     let basis = Basis {
         model: ModelBasis {
             method: METHOD,
@@ -805,9 +827,7 @@ fn make(job: &run::Job, on_progress: &mut dyn FnMut(usize, usize)) -> Result<(Pa
                 .collect(),
             settled: job.settled.clone(),
             prompt: settings::prompt(job.home, &job.settled.content_type)?
-                + &crate::gaming::context(job.folder, &job.settled.content_type)
-                    .map(|(signals, _)| crate::gaming::prompt::fingerprint(&signals))
-                    .unwrap_or_default(),
+                + &job.gaming().map(|(signals, _)| crate::gaming::prompt::fingerprint(signals)).unwrap_or_default(),
             chapters: job.chapters.basis(),
         },
         weights: settings::weights(job.home, &job.settled.content_type)?,
@@ -986,8 +1006,10 @@ mod tests {
             settled,
             provider,
             meter: &meter,
+            cancel: &Cancel::default(),
+            gaming: Default::default(),
         };
-        let (_, picks) = make(&job, &mut |_, _| {})?;
+        let (_, picks) = make(&job, &mut |_| {})?;
         Ok((picks, meter.this_run().0))
     }
 
@@ -1012,10 +1034,116 @@ mod tests {
             settled,
             provider: &model,
             meter: &meter,
+            cancel: &Cancel::default(),
+            gaming: Default::default(),
         };
         let mut seen = Vec::new();
-        make(&job, &mut |read, of| seen.push((read, of))).unwrap();
+        make(&job, &mut |progress| {
+            if let Progress::Read(read, of) = progress {
+                seen.push((read, of));
+            }
+        })
+        .unwrap();
         assert_eq!(seen, [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)]);
+    }
+
+    #[test]
+    fn a_gaming_video_with_signals_says_its_steps_after_the_reading_and_one_that_is_stopped_ends_as_stopped() {
+        let (home, folder) = (scratch("picks-home-gaming-steps"), scratch("picks-folder-gaming-steps"));
+        let (info, transcript) = (info(40), talk(40));
+        let seconds = info.duration as usize;
+        let quiet = crate::gaming::audio::Track {
+            level: vec![-30.0; seconds],
+            jump: vec![0.0; seconds],
+            loud: vec![0.0; seconds],
+            scream: vec![0.0; seconds],
+            laugh: vec![0.0; seconds],
+            burst: vec![0.0; seconds],
+        };
+        crate::gaming::save(&folder, &crate::gaming::Signals { version: 1, seconds, audio: quiet, chat: None, visual: None, lag: None }).unwrap();
+        /// The fake model, which answers only what it knows (the reading and the ranking): the check of the titles is refused.
+        struct Reader(Fake);
+        impl ModelProvider for Reader {
+            fn id(&self) -> &str {
+                self.0.id()
+            }
+            fn label(&self) -> &str {
+                self.0.label()
+            }
+            fn status(&self) -> ProviderStatus {
+                self.0.status()
+            }
+            fn ask_json(&self, prompt: &str, schema: &Value, options: &AskOptions) -> Result<Value> {
+                if prompt.starts_with("Below are") || prompt.contains("Transcript:\n") {
+                    return self.0.ask_json(prompt, schema, options);
+                }
+                Err(Problem::busy("The fake model", "fake").into())
+            }
+        }
+        let run = |cancel: &Cancel, steps: &mut Vec<String>| {
+            let (model, meter) = (Reader(Fake::default()), usage::Meter::default());
+            let job = run::Job {
+                chapters: &Chapters::default(),
+                folder: &folder,
+                home: &home,
+                info: &info,
+                transcript: &transcript,
+                moments: &[],
+                scores: &[],
+                settled: old_range(&Options::default()).settle(info.duration, "gaming").unwrap(),
+                provider: &model,
+                meter: &meter,
+                cancel,
+                gaming: Default::default(),
+            };
+            make(&job, &mut |progress| {
+                if let Progress::Step(step) = progress {
+                    steps.push(step.to_string());
+                }
+            })
+            .map(|_| ())
+        };
+        // The signals are there: the steps after the reading are said in words (the model here sees no pictures, so its titles are checked instead).
+        let mut steps = Vec::new();
+        run(&Cancel::default(), &mut steps).unwrap();
+        assert_eq!(steps, ["Looking at the picture of the moments that were picked", "Checking each title against its clip"]);
+        // Stopped: the windows that were read are kept, and the find ends as stopped before any of those steps.
+        let _ = std::fs::remove_file(folder.join(PICKS_FILE));
+        let stop = Cancel::default();
+        stop.cancel();
+        let mut steps = Vec::new();
+        let error = run(&stop, &mut steps).unwrap_err();
+        assert!(Problem::is_cancelled(&error) && steps.is_empty(), "{error:#} {steps:?}");
+    }
+
+    #[test]
+    fn the_kind_of_post_caption_follows_the_kind_the_clips_were_picked_as_and_not_what_was_once_measured() {
+        let (home, folder) = (scratch("picks-home-kind"), scratch("picks-folder-kind"));
+        let no_clips: [&crate::clips::ClipFile; 0] = [];
+        // No picks, no gaming clip: a podcast, also when the video was once measured as a stream (a wrong guess that was run and put right).
+        let seconds = 360;
+        let quiet = crate::gaming::audio::Track { level: vec![-30.0; seconds], jump: vec![0.0; seconds], loud: vec![0.0; seconds], scream: vec![0.0; seconds], laugh: vec![0.0; seconds], burst: vec![0.0; seconds] };
+        let signals = crate::gaming::Signals { version: 1, seconds, audio: quiet, chat: None, visual: None, lag: None };
+        crate::gaming::save(&folder, &signals).unwrap();
+        assert_eq!(saved_kind(&folder), None);
+        assert!(!crate::post::for_gaming(&folder, &no_clips));
+        // With no picks to say, a clip styled as a gaming clip does.
+        let mut styled = crate::clips::tests::made();
+        styled.captions.style = "gaming".into();
+        assert!(crate::post::for_gaming(&folder, &[&styled]));
+        // Picked as gaming: the gaming caption. (The fake model reads and ranks only, so the signals are out of the way while it picks.)
+        std::fs::remove_file(folder.join(crate::gaming::SIGNALS_FILE)).unwrap();
+        picked(&folder, &home, 6, &Fake::default(), &Options::default()).unwrap();
+        crate::gaming::save(&folder, &signals).unwrap();
+        assert_eq!(saved_kind(&folder).as_deref(), Some("gaming"));
+        assert!(crate::post::for_gaming(&folder, &no_clips));
+        // Picked again as a podcast: the podcast caption, whatever the clips or the signals in the folder say.
+        let file = folder.join(PICKS_FILE);
+        let mut saved: Value = paths::read_json(&file).unwrap();
+        saved["made_from"]["model"]["settled"]["content_type"] = json!("podcast");
+        paths::write_atomic(&file, &saved.to_string()).unwrap();
+        assert_eq!(saved_kind(&folder).as_deref(), Some("podcast"));
+        assert!(!crate::post::for_gaming(&folder, &[&styled]));
     }
 
     #[test]
@@ -1200,7 +1328,8 @@ mod tests {
     #[test]
     fn the_options_are_filled_in_and_checked() {
         let settled = Options::default().settle(7545.0, "gaming").unwrap();
-        // One clip for every five minutes, from 10 to 30 seconds (a gaming reel's length), over the whole video.
+        // One clip for every five minutes would be 26: a gaming find gives 18 at most (each is looked at with its pictures and cut again), from
+        // 10 to 30 seconds (a gaming reel's length), over the whole video.
         assert_eq!(
             (
                 settled.count,
@@ -1209,8 +1338,13 @@ mod tests {
                 settled.from,
                 settled.to
             ),
-            (26, 10.0, 30.0, 0.0, 7545.0)
+            (18, 10.0, 30.0, 0.0, 7545.0)
         );
+        // A six-hour stream, and all of its clips asked for, give no more; a number under it is the number; a podcast is not held to it.
+        assert_eq!(Options::default().settle(21_600.0, "gaming").unwrap().count, 18);
+        assert_eq!(Options { all: true, ..Options::default() }.settle(21_600.0, "gaming").unwrap().count, 18);
+        assert_eq!(Options { count: Some(5), ..Options::default() }.settle(21_600.0, "gaming").unwrap().count, 5);
+        assert_eq!(Options::default().settle(7545.0, "podcast").unwrap().count, 26);
         assert_eq!(settled.categories.len(), 6);
         assert_eq!(
             Options::default().settle(360.0, "podcast").unwrap().count,
@@ -1305,8 +1439,10 @@ mod tests {
             settled,
             provider: &model,
             meter: &meter,
+            cancel: &Cancel::default(),
+            gaming: Default::default(),
         };
-        assert!(make(&job, &mut |_, _| {}).is_err());
+        assert!(make(&job, &mut |_| {}).is_err());
         meter.save(&folder).unwrap();
         let (calls, seconds) = total_usage(&folder);
         assert!(calls >= 2 && seconds >= 0.0);

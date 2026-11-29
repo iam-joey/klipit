@@ -370,6 +370,32 @@ mod tests {
     }
 
     #[test]
+    fn of_a_long_stream_only_what_is_said_round_its_windows_is_written_down_and_a_video_that_is_mostly_windows_is_written_down_whole() {
+        let shout = |signals: &mut Signals, second: usize| {
+            signals.audio.scream[second] = 0.9;
+            signals.audio.jump[second] = 14.0;
+            signals.audio.loud[second] = 1.0;
+        };
+        // Four hours with five shouts: the regions round them, a few minutes in all.
+        let mut long = quiet(14_400);
+        for second in [600usize, 3000, 6000, 9000, 12_000] {
+            shout(&mut long, second);
+        }
+        let regions = super::super::regions_to_hear(&long).expect("only the regions");
+        assert_eq!(regions.len(), 5, "{regions:?}");
+        assert!(regions.iter().all(|(from, to)| to - from < 120.0) && regions[0].0 < 600.0 && regions[0].1 > 600.0, "{regions:?}");
+        assert!(super::super::regions::total_seconds(&regions) < 600.0);
+        // Ten minutes with a shout every half a minute: nearly all of it is round a window, so it is written down whole.
+        let mut dense = quiet(600);
+        for second in (20..600).step_by(30) {
+            shout(&mut dense, second);
+        }
+        assert_eq!(super::super::regions_to_hear(&dense), None);
+        // A stream with no windows at all has nothing to leave out either.
+        assert_eq!(super::super::regions_to_hear(&quiet(3000)), None);
+    }
+
+    #[test]
     fn windows_sit_on_the_peaks_with_the_setup_before_and_a_little_after_and_stay_apart() {
         let mut signals = quiet(600);
         for second in [100usize, 101, 102] {

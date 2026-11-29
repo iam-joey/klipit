@@ -182,10 +182,9 @@ pub fn frames_at(folder: &Path, manifest: &Manifest, at: &[f64], out: &Path, tag
 }
 
 /// The stretches of the stream the clips (and `around` seconds each side) need, downloaded when they are not on disk already.
-pub fn fetch(folder: &Path, spans: &[(f64, f64)], around: f64, duration: f64) -> Result<Manifest> {
+pub fn fetch(folder: &Path, spans: &[(f64, f64)], around: f64, duration: f64, cancel: &std::sync::atomic::AtomicBool) -> Result<Manifest> {
     let ranges: Vec<(f64, f64)> = spans.iter().map(|(from, to)| ((from - around).max(0.0), (to + around).min(duration))).collect();
-    let cancel = std::sync::atomic::AtomicBool::new(false);
-    crate::intake::fetch_sections(folder, &ranges, super::LOOK_WIDTH, &cancel, &mut |_| {})
+    crate::intake::fetch_sections(folder, &ranges, super::LOOK_WIDTH, cancel, &mut |_| {})
 }
 
 fn key(test: &Test, words: &[Word]) -> String {

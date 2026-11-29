@@ -233,6 +233,9 @@ pub struct AskOptions {
     /// JPEG or PNG files the model is shown with the request (only for a provider that [`ModelProvider::sees_pictures`]; the others
     /// are never given any). Nothing else about the request changes: no tools, no files read by the model.
     pub images: Vec<PathBuf>,
+    /// The switch of the job the request is made for: a request to a program on this Mac (Claude Code, Codex) is stopped when it is set,
+    /// and none is started once it is.
+    pub stop: Option<crate::export::Cancel>,
 }
 
 impl Default for AskOptions {
@@ -242,6 +245,7 @@ impl Default for AskOptions {
             model: None,
             timeout: Duration::from_secs(600),
             images: Vec::new(),
+            stop: None,
         }
     }
 }
@@ -353,6 +357,9 @@ pub fn ask_json(
 ) -> Result<Value> {
     let mut problem = String::new();
     for attempt in 0..2 {
+        if let Some(stop) = &options.stop {
+            stop.check()?;
+        }
         let reply = if attempt == 0 {
             ask_logged(provider, prompt, schema, options, attempt)?
         } else {
@@ -468,6 +475,18 @@ mod tests {
 
     fn schema() -> Value {
         json!({"type": "object", "properties": {"line": {"type": "integer"}}, "required": ["line"]})
+    }
+
+    #[test]
+    fn a_request_for_a_job_that_was_stopped_is_not_made() {
+        let provider = Scripted::new(vec![json!({"line": 1}), json!({"line": 2})]);
+        let stop = crate::export::Cancel::default();
+        let options = AskOptions { stop: Some(stop.clone()), ..AskOptions::default() };
+        assert_eq!(ask_json(&provider, "first", &schema(), &options).unwrap(), json!({"line": 1}));
+        stop.cancel();
+        let error = ask_json(&provider, "second", &schema(), &options).unwrap_err();
+        assert!(Problem::is_cancelled(&error), "{error:#}");
+        assert_eq!(*provider.prompts.lock().unwrap(), ["first"], "nothing was sent after the stop");
     }
 
     #[test]

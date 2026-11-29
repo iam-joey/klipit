@@ -243,6 +243,10 @@ fn freeable(folder: &Path) -> Vec<PathBuf> {
         folder.join(crate::preview::DRAFTS_FOLDER),
         // The small copies the studio screen plays: made again when a clip is opened in it.
         folder.join(crate::studio::copy::FOLDER),
+        // What a gaming find that was stopped left behind: the pictures cut for the model, the chat replay, the joined sound of its windows.
+        folder.join(crate::gaming::FRAMES_FOLDER),
+        folder.join(crate::gaming::CHAT_FILE),
+        folder.join("gaming-regions").join(intake::SPEECH_FILE),
     ];
     // What the chat editor made to show its edits: a look is made again when it is asked for.
     if let Ok(chats) = std::fs::read_dir(folder.join(crate::chat::session::CHATS_FOLDER)) {

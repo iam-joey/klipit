@@ -11,7 +11,7 @@ use super::prices::{self, Usage};
 use super::{AskOptions, ModelProvider, ProviderStatus};
 use crate::paths;
 use crate::problem::{Code, Problem};
-use crate::process::{find_binary, run};
+use crate::process::{find_binary, run, run_stoppable};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -102,8 +102,7 @@ fn ask_json(
         };
         let mut command = command(&path, workdir, &schema_path, &answer_path, model.as_deref());
 
-        let out =
-            run(&mut command, Some(&prompt), options.timeout).context("Codex did not answer")?;
+        let out = run_stoppable(&mut command, Some(&prompt), options.timeout, options.stop.as_ref().map(crate::export::Cancel::flag)).context("Codex did not answer")?;
         // Codex's own price is not known here, so only the tokens are kept, and only when it says them in JSON.
         if let Some(usage) = parse_usage(&format!("{}\n{}", out.stdout, out.stderr)) {
             prices::report_usage(usage);

@@ -1038,6 +1038,32 @@ pub fn forget_sections(folder: &Path) -> Result<()> {
     save(folder, &manifest)
 }
 
+/// Gives back the downloaded parts of a link's picture that hold nothing of `keep` (stretches of the source, in seconds): their files are
+/// removed and the video's record no longer lists them, so that a job that needs one fetches it again. A local file's picture is the
+/// person's own file and is left alone. Returns how many bytes were given back.
+pub fn keep_sections_of(folder: &Path, keep: &[(f64, f64)]) -> Result<u64> {
+    let Some(mut manifest) = load(folder) else {
+        return Ok(0);
+    };
+    if manifest.info.kind == Kind::File {
+        return Ok(0);
+    }
+    let (mut freed, before) = (0, manifest.sections.len());
+    manifest.sections.retain(|section| {
+        if keep.iter().any(|(from, to)| section.start < *to && section.end > *from) {
+            return true;
+        }
+        let file = folder.join(&section.file);
+        freed += std::fs::metadata(&file).map_or(0, |meta| meta.len());
+        let _ = std::fs::remove_file(&file);
+        false
+    });
+    if manifest.sections.len() != before {
+        save(folder, &manifest)?;
+    }
+    Ok(freed)
+}
+
 /// Takes a video's link out of the list of links seen, so that its folder is not looked for.
 pub fn forget_links_to(key: &str) -> Result<()> {
     let mut all = links();
@@ -1497,6 +1523,18 @@ mod tests {
         };
         save(&folder, &manifest).unwrap();
         assert_eq!(load(&folder), Some(manifest.clone()));
+        // The parts that hold nothing of what is kept are given back, file and record; the one that holds some of it stays.
+        let mut more = manifest.clone();
+        more.sections.push(Section { start: 100.0, end: 140.0, file: "sections/b.mp4".into(), ..manifest.sections[0].clone() });
+        std::fs::create_dir_all(folder.join("sections")).unwrap();
+        std::fs::write(folder.join("sections/a.mp4"), vec![0u8; 300]).unwrap();
+        std::fs::write(folder.join("sections/b.mp4"), vec![0u8; 500]).unwrap();
+        save(&folder, &more).unwrap();
+        assert_eq!(keep_sections_of(&folder, &[(20.0, 50.0)]).unwrap(), 500);
+        assert!(folder.join("sections/a.mp4").is_file() && !folder.join("sections/b.mp4").exists());
+        assert_eq!(load(&folder), Some(manifest.clone()));
+        assert_eq!(keep_sections_of(&folder, &[(20.0, 50.0)]).unwrap(), 0, "nothing more to give back");
+        std::fs::remove_file(folder.join("sections/a.mp4")).unwrap();
         // The sound files are not there, so the folder does not count as fetched.
         assert_eq!(load_complete(&folder), None);
         std::fs::write(folder.join("audio.m4a"), "").unwrap();

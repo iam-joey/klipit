@@ -41,7 +41,7 @@ pub mod visual;
 pub mod windows;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 
@@ -49,6 +49,7 @@ use crate::intake::{self, media};
 use crate::layouts::scan::part_for;
 use crate::layouts::settings::Settings;
 use crate::paths;
+use crate::problem::Problem;
 pub use windows::{Signals, Window};
 
 pub const SIGNALS_FILE: &str = "gaming-signals.json";
@@ -58,6 +59,48 @@ pub const LOOK_BEFORE: f64 = 30.0;
 pub const LOOK_AFTER: f64 = 12.0;
 /// The picture is downloaded at this width (720p).
 pub const LOOK_WIDTH: u32 = 1280;
+/// How many of a stream's best windows have their picture read before the clips are picked.
+pub const LOOK_WINDOWS: usize = 80;
+/// How many windows the stream's best moments come to: about one in every three minutes would be too many to read; the model is shown
+/// these and picks the clips from them. What is said round them is written down, and the rest of the stream is not.
+pub const HEARD_WINDOWS: usize = 120;
+/// The most the speech service is asked to listen to, in hours.
+pub const HEARD_HOURS: f64 = 2.5;
+/// A video whose windows come to this much of it is written down whole: there is nothing worth leaving out.
+const WHOLE_SHARE: f64 = 0.8;
+/// The chat replay as it is fetched: big, and not kept once it is measured.
+pub const CHAT_FILE: &str = "live_chat.json";
+/// The folder of the pictures cut for the model to look at, in the video's folder: not kept once the clips are picked.
+pub const FRAMES_FOLDER: &str = "vision";
+
+/// Gives back what was fetched and cut only to find and look at a stream's moments, once its clips are picked: the picture of every
+/// stretch but those of the clips chosen (`kept`, which the layouts go on to use), and the pictures cut for the model. All of it can be
+/// had again. Returns the bytes of picture given back.
+pub fn tidy(folder: &Path, kept: &[(f64, f64)]) -> u64 {
+    let _ = std::fs::remove_dir_all(folder.join(FRAMES_FOLDER));
+    match intake::keep_sections_of(folder, kept) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!("the picture fetched to find the moments was not given back: {error:#}");
+            0
+        }
+    }
+}
+
+/// How a long look at a stream's picture is going.
+pub enum Looking {
+    /// The picture of the windows is coming down.
+    Download(intake::Progress),
+    /// So many of the windows are read, of so many.
+    Window { done: usize, of: usize },
+}
+
+fn check(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Problem::cancelled().into());
+    }
+    Ok(())
+}
 
 /// The signals saved for the video in `folder`.
 /// Whether a clip is a gaming clip: it was made with a gaming style, or styled since with the captions and title of one (every caption look of a
@@ -81,7 +124,7 @@ pub fn save(folder: &Path, signals: &Signals) -> Result<()> {
 pub fn analyse(folder: &Path, duration: f64, chat_file: Option<&Path>) -> Result<Signals> {
     let chat_file = chat_file
         .map(Path::to_path_buf)
-        .or_else(|| Some(folder.join("live_chat.json")).filter(|file| file.is_file()));
+        .or_else(|| Some(folder.join(CHAT_FILE)).filter(|file| file.is_file()));
     let chat_len = chat_file
         .as_ref()
         .and_then(|file| std::fs::metadata(file).ok())
@@ -127,6 +170,7 @@ pub fn look(
     windows: &[Window],
     settings: &Settings,
     cancel: &AtomicBool,
+    on_step: &mut dyn FnMut(Looking),
 ) -> Result<()> {
     let duration = signals.seconds as f64;
     let ranges: Vec<(f64, f64)> = windows::merged(
@@ -139,7 +183,8 @@ pub fn look(
         parts = ranges.len(),
         "gaming: downloading the picture of the windows"
     );
-    let manifest = intake::fetch_sections(folder, &ranges, LOOK_WIDTH, cancel, &mut |_| {})?;
+    let manifest = intake::fetch_sections(folder, &ranges, LOOK_WIDTH, cancel, &mut |progress| on_step(Looking::Download(progress)))?;
+    check(cancel)?;
     // The camera is looked for in parts spread over the stream.
     let mut by_time: Vec<&Window> = windows.iter().collect();
     by_time.sort_by(|a, b| a.peak.total_cmp(&b.peak));
@@ -173,7 +218,7 @@ pub fn look(
         "gaming: the camera"
     );
     let camera = (!stream_camera.none).then_some(stream_camera.camera);
-    read_windows(folder, &manifest, signals, windows, camera, settings)
+    read_windows(folder, &manifest, signals, windows, camera, settings, cancel, on_step)
 }
 
 /// Reads the picture of `windows` (whose parts are downloaded) into the signals and saves them.
@@ -184,6 +229,8 @@ fn read_windows(
     windows: &[Window],
     camera: Option<visual::Camera>,
     settings: &Settings,
+    cancel: &AtomicBool,
+    on_step: &mut dyn FnMut(Looking),
 ) -> Result<()> {
     let duration = signals.seconds as f64;
     let mut track = signals
@@ -192,7 +239,10 @@ fn read_windows(
         .unwrap_or_else(|| visual::Track::new(signals.seconds));
     track.fit(signals.seconds);
     let mut faces = crate::layouts::faces::Faces::new(settings.scan.face_finder);
-    for window in windows {
+    for (done, window) in windows.iter().enumerate() {
+        // A stop keeps nothing of a look that is half made: the windows read so far are read again (their picture is on disk).
+        check(cancel)?;
+        on_step(Looking::Window { done, of: windows.len() });
         let (from, to) = (
             (window.peak - LOOK_BEFORE).max(0.0),
             (window.peak + LOOK_AFTER).min(duration),
@@ -216,7 +266,7 @@ fn read_windows(
 /// The stretches `spans` (picked clips) whose picture was not read yet are downloaded and read, so that the gate can say what they show;
 /// the signals with that picture in. Spans that are read already cost nothing. The stream's camera is the one that was found by
 /// [`look`]; without one, only the game panel is read.
-pub fn see(home: &Path, folder: &Path, spans: &[(f64, f64)]) -> Result<Option<Signals>> {
+pub fn see(home: &Path, folder: &Path, spans: &[(f64, f64)], cancel: &AtomicBool) -> Result<Option<Signals>> {
     let Some(mut signals) = saved(folder) else {
         return Ok(None);
     };
@@ -245,10 +295,9 @@ pub fn see(home: &Path, folder: &Path, spans: &[(f64, f64)]) -> Result<Option<Si
     let duration = signals.seconds as f64;
     let ranges = windows::merged(&windows, LOOK_BEFORE - windows::SETUP, LOOK_AFTER - windows::AFTER, duration);
     tracing::info!(parts = ranges.len(), "gaming: reading the picture of picked clips that were not looked at");
-    let cancel = AtomicBool::new(false);
-    let manifest = intake::fetch_sections(folder, &ranges, LOOK_WIDTH, &cancel, &mut |_| {})?;
+    let manifest = intake::fetch_sections(folder, &ranges, LOOK_WIDTH, cancel, &mut |_| {})?;
     let camera = camera::saved(folder).filter(|found| !found.none).map(|found| found.camera);
-    read_windows(folder, &manifest, &mut signals, &windows, camera, &settings)?;
+    read_windows(folder, &manifest, &mut signals, &windows, camera, &settings, cancel, &mut |_| {})?;
     Ok(saved(folder))
 }
 
@@ -328,9 +377,82 @@ pub fn describe(window: &Window) -> String {
     )
 }
 
-/// Where the chat replay of a link is kept, fetched when it is not there; `None` when the video has none.
-pub fn chat_for(origin: &str, folder: &Path) -> Result<Option<PathBuf>> {
-    intake::ytdlp::live_chat(origin, folder)
+/// Where the chat replay of a link is kept, fetched when it is not there; `None` when the video has none. `cancel` stops the wait.
+pub fn chat_for(origin: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option<PathBuf>> {
+    intake::ytdlp::live_chat(origin, folder, cancel)
+}
+
+/// Whether the picture of the stream was looked at: its camera is known (or known not to be there) and the windows' picture is in the signals.
+pub fn looked(folder: &Path, signals: &Signals) -> bool {
+    camera::saved(folder).is_some() && signals.visual.is_some()
+}
+
+/// What is done for a gaming video before its words are written down, the way the steps are run by hand (`clipkit gaming signals`, then
+/// `gaming look`): its sound and its chat replay are measured, and the picture of its best windows is read (the streamer's camera, how it
+/// moves, how the game cuts). Each step keeps what it made, so a video that was measured is not measured again. `tell` is given a line
+/// for a person as each step begins and as it goes; `cancel` stops it, which is the only failure: a step that cannot be done is left out,
+/// and the signals there are come back (`None` when the sound itself could not be measured; the clips are then picked from the words).
+pub fn measure(home: &Path, folder: &Path, info: &intake::VideoInfo, cancel: &AtomicBool, tell: &mut dyn FnMut(String)) -> Result<Option<Signals>> {
+    let stopped = |error: anyhow::Error, what: &str| {
+        if Problem::is_cancelled(&error) {
+            return Err(error);
+        }
+        tracing::warn!("{what}: {error:#}");
+        Ok(())
+    };
+    let has_chat = saved(folder).is_some_and(|signals| signals.chat.is_some());
+    let mut chat = None;
+    if info.kind == intake::Kind::Link && !has_chat {
+        tell("Fetching the chat of the stream, to see where it went wild".into());
+        match chat_for(&info.origin, folder, cancel) {
+            Ok(file) => chat = file,
+            Err(error) => stopped(error, "the chat replay was not fetched")?,
+        }
+    }
+    check(cancel)?;
+    tell("Listening for the shouts, laughs and chat bursts of the stream".into());
+    let mut signals = match analyse(folder, info.duration, chat.as_deref()) {
+        Ok(signals) => signals,
+        Err(error) => {
+            stopped(error, "the stream's sound and chat could not be measured")?;
+            return Ok(None);
+        }
+    };
+    // The chat replay is tens of megabytes and what it says is in the signals now.
+    if signals.chat.is_some() {
+        let _ = std::fs::remove_file(folder.join(CHAT_FILE));
+    }
+    check(cancel)?;
+    if !looked(folder, &signals) {
+        tell("Looking at the picture of the stream's best moments".into());
+        let windows = signals.balanced(LOOK_WINDOWS, 0.0, signals.seconds as f64);
+        let settings = Settings::load(home)?;
+        let mut said = String::new();
+        let result = look(folder, &mut signals, &windows, &settings, cancel, &mut |step| {
+            let note = match step {
+                Looking::Download(progress) => progress.parts_note().map(|note| note.replace("the video", "the best moments of the stream")),
+                Looking::Window { done, of } => Some(format!("Looking at the stream's best moments: {} of {of}", done + 1)),
+            };
+            if let Some(note) = note.filter(|note| *note != said) {
+                said.clone_from(&note);
+                tell(note);
+            }
+        });
+        if let Err(error) = result {
+            stopped(error, "the picture of the stream was not looked at")?;
+            // What a look that failed part of the way left in the signals is not kept: the saved ones are as they were.
+            return Ok(saved(folder));
+        }
+    }
+    Ok(Some(signals))
+}
+
+/// The parts of a gaming video to write down, when that is less than the whole of it: the regions round its best windows, within the
+/// hours the speech service is asked for. `None` when the windows come to most of the video (a short or a dense one), which is then
+/// written down whole.
+pub fn regions_to_hear(signals: &Signals) -> Option<Vec<(f64, f64)>> {
+    let (_, regions) = regions_for(signals, HEARD_WINDOWS, HEARD_HOURS * 3600.0);
+    (!regions.is_empty() && regions::total_seconds(&regions) < WHOLE_SHARE * signals.seconds as f64).then_some(regions)
 }
 
 /// The signals of a gaming video's picks, with the windows listed to the model: `None` for a podcast, or when the signals were not made.

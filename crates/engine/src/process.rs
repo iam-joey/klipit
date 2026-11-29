@@ -74,7 +74,12 @@ fn is_executable(path: &Path) -> bool {
 
 /// Run a program to completion, feeding it `stdin` and stopping it after `timeout`.
 pub fn run(command: &mut Command, stdin: Option<&str>, timeout: Duration) -> Result<Output> {
-    let (success, stdout, stderr) = run_bytes(command, stdin, timeout)?;
+    run_stoppable(command, stdin, timeout, None)
+}
+
+/// Like [`run`], and the program is stopped as soon as `cancel` is set, which comes back as [`Code::Cancelled`].
+pub fn run_stoppable(command: &mut Command, stdin: Option<&str>, timeout: Duration, cancel: Option<&AtomicBool>) -> Result<Output> {
+    let (success, stdout, stderr) = run_bytes_until(command, stdin, timeout, cancel)?;
     Ok(Output {
         success,
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
@@ -88,6 +93,15 @@ pub fn run_bytes(
     command: &mut Command,
     stdin: Option<&str>,
     timeout: Duration,
+) -> Result<(bool, Vec<u8>, String)> {
+    run_bytes_until(command, stdin, timeout, None)
+}
+
+fn run_bytes_until(
+    command: &mut Command,
+    stdin: Option<&str>,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(bool, Vec<u8>, String)> {
     let ran = Ran::begin(command);
     let mut child = ran.started(spawn(
@@ -116,6 +130,10 @@ pub fn run_bytes(
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
+        }
+        if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
+            kill(&mut child, command, false);
+            return Err(ran.ended_by(Problem::cancelled().into()));
         }
         if Instant::now() >= deadline {
             return Err(ran.ended_by(stop(&mut child, command, timeout, false)));
@@ -782,6 +800,23 @@ mod tests {
         assert!(Problem::is_cancelled(&error), "{error:#}");
         assert!(!is_stall(&error));
         assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_program_run_with_a_switch_is_stopped_when_the_switch_is_set_and_says_that_it_was_stopped() {
+        let cancel = AtomicBool::new(false);
+        let began = Instant::now();
+        let error = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(150));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            run_stoppable(Command::new("/bin/sleep").arg("20"), None, Duration::from_secs(20), Some(&cancel)).unwrap_err()
+        });
+        assert!(Problem::is_cancelled(&error), "{error:#}");
+        assert!(began.elapsed() < Duration::from_secs(5));
+        // With no switch, or one that is never set, it runs to its end.
+        assert!(run_stoppable(&mut Command::new("/usr/bin/true"), None, Duration::from_secs(5), Some(&AtomicBool::new(false))).unwrap().success);
     }
 
     #[test]

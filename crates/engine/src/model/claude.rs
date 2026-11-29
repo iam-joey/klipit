@@ -14,7 +14,7 @@ use super::prices::{self, Usage};
 use super::{AskOptions, ModelProvider, ProviderStatus, CLAUDE_CHECK_MODEL, CLAUDE_MODELS};
 use crate::paths;
 use crate::problem::{Code, Problem};
-use crate::process::{find_binary, run};
+use crate::process::{find_binary, run, run_stoppable};
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -136,7 +136,7 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> 
     } else {
         (prompt, false)
     };
-    let out = run(&mut command, Some(input), options.timeout).map_err(|error| {
+    let out = run_stoppable(&mut command, Some(input), options.timeout, options.stop.as_ref().map(crate::export::Cancel::flag)).map_err(|error| {
         match error.downcast_ref::<Problem>() {
             Some(stopped) if stopped.code == Code::TookTooLong => {
                 Problem::took_too_long("Claude Code", ID).detail(&stopped.message).into()

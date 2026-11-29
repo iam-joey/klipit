@@ -203,6 +203,19 @@ pub fn merge(saved: &Transcript, fresh: &Transcript, spans: &[(f64, f64)]) -> Tr
     }
 }
 
+/// Whether the transcript saved for the video in `folder` holds only the regions round its windows, and not the whole video.
+pub fn partial(folder: &Path) -> bool {
+    folder.join(LISTED).is_file() || folder.join(FOLDER).join("regions.json").is_file()
+}
+
+/// Forgets a transcript of regions, so that the video is written down whole the next time: for a video that is not made as a gaming
+/// video any more (words outside the regions are not in it, and a podcast is picked from all of its words).
+pub fn forget(folder: &Path) {
+    let _ = std::fs::remove_file(folder.join(LISTED));
+    let _ = std::fs::remove_dir_all(folder.join(FOLDER));
+    let _ = std::fs::remove_file(folder.join(speech::TRANSCRIPT_FILE));
+}
+
 /// Writes down the stream's `regions` (seconds of the stream, in order and apart) and saves the result as the video's transcript in
 /// `folder`. Returns it. What is already written down by the same model is kept and paid for once: only the regions that are not in the
 /// saved transcript are sent to the speech service, and their sentences are put in with the saved ones.
@@ -289,6 +302,24 @@ mod tests {
             end,
             confidence: 0.9,
         }
+    }
+
+    #[test]
+    fn a_transcript_of_regions_is_known_as_one_and_forgetting_it_takes_the_transcript_with_it() {
+        let folder = crate::process::scratch("regions-partial");
+        let transcript = folder.join(speech::TRANSCRIPT_FILE);
+        std::fs::write(&transcript, "{}").unwrap();
+        assert!(!partial(&folder), "a whole transcript");
+        std::fs::write(folder.join(LISTED), "[[10.0, 40.0]]").unwrap();
+        assert!(partial(&folder));
+        forget(&folder);
+        assert!(!partial(&folder) && !transcript.exists());
+        // The marker beside the joined sound says the same.
+        std::fs::create_dir_all(folder.join(FOLDER)).unwrap();
+        std::fs::write(folder.join(FOLDER).join("regions.json"), "[]").unwrap();
+        assert!(partial(&folder));
+        forget(&folder);
+        assert!(!partial(&folder));
     }
 
     #[test]

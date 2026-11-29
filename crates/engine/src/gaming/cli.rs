@@ -11,19 +11,13 @@ use crate::layouts::settings::Settings;
 use crate::paths;
 use crate::speech::{self, sources};
 
-/// How many windows the stream's best moments come to by default: about one in every three minutes would be too many to read; the
-/// model is shown these and picks the clips from them.
-pub const DEFAULT_WINDOWS: usize = 120;
-/// The most the speech service is asked to listen to, in hours.
-pub const DEFAULT_HOURS: f64 = 2.5;
-
 /// Measures the sound and reads the chat replay, and says which windows they find.
 pub fn signals(input: &str, chat: Option<PathBuf>, count: usize) -> Result<()> {
     let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
     let chat = match chat {
         Some(file) => Some(file),
         None if manifest.info.kind == intake::Kind::Link => {
-            super::chat_for(&manifest.info.origin, &folder)?
+            super::chat_for(&manifest.info.origin, &folder, &AtomicBool::new(false))?
         }
         None => None,
     };
@@ -133,7 +127,7 @@ pub fn look_at(input: &str, count: usize) -> Result<()> {
     let windows = signals.balanced(count, 0.0, signals.seconds as f64);
     let settings = Settings::load(&paths::home())?;
     let cancel = AtomicBool::new(false);
-    look(&folder, &mut signals, &windows, &settings, &cancel)?;
+    look(&folder, &mut signals, &windows, &settings, &cancel, &mut |_| {})?;
     if let Some(found) = super::camera::saved(&folder) {
         if found.none {
             eprintln!(
@@ -238,7 +232,7 @@ pub fn blind(input: &str, top: Option<usize>, fresh: bool, out: Option<PathBuf>)
         loaded.push((clip.id.clone(), Test { start, end, title: clip.hook.lines.join(" ") }));
     }
     let spans: Vec<(f64, f64)> = loaded.iter().map(|(_, test)| (test.start, test.end)).collect();
-    let fetched = blind::fetch(&folder, &spans, 1.0, manifest.info.duration)?;
+    let fetched = blind::fetch(&folder, &spans, 1.0, manifest.info.duration, &AtomicBool::new(false))?;
     let provider = crate::model::default_provider()?;
     let ask = |_: &str, prompt: &str, schema: &serde_json::Value, options: &crate::model::AskOptions| crate::model::ask_json(provider.as_ref(), prompt, schema, options);
     let cut = |at: &[f64], out: &std::path::Path, tag: &str| blind::frames_at(&folder, &fetched, at, out, tag);

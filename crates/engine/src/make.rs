@@ -344,16 +344,16 @@ fn run_phases(
     });
     cancel.check()?;
 
-    // A gaming stream's moments are looked for in its sound and its chat as well as in its words (see `gaming`): measured now, so that the
-    // picks have them. Not being able to is no reason to stop; the picks are then made from the words alone.
-    if options.saved_only.is_none() && options.content_type == Some("gaming") {
-        on_event(Event::Working("Listening for the shouts, laughs and chat bursts of the stream".into()));
-        let has_chat = gaming::saved(&folder).is_some_and(|saved| saved.chat.is_some());
-        let chat = if manifest.info.kind == intake::Kind::Link && !has_chat { gaming::chat_for(&manifest.info.origin, &folder).unwrap_or(None) } else { None };
-        if let Err(error) = gaming::analyse(&folder, manifest.info.duration, chat.as_deref()) {
-            tracing::warn!("the stream's sound and chat could not be measured: {error:#}");
-        }
-    }
+    // A gaming stream's moments are looked for in its sound, its chat and its picture as well as in its words (see `gaming`): measured now, so
+    // that the picks have them and the clips are laid out with the streamer's camera. Not being able to is no reason to stop; the picks are
+    // then made from the words alone. Of a long stream only what is said round its best windows is written down.
+    let heard = if options.saved_only.is_none() && options.content_type == Some("gaming") {
+        gaming::measure(&home, &folder, &manifest.info, cancel.flag(), &mut |note| on_event(Event::Working(note)))?
+            .as_ref()
+            .and_then(gaming::regions_to_hear)
+    } else {
+        None
+    };
 
     // 2 to 5. transcript, moments, pick, clips. A video whose look is being changed has all of this saved already, in its clip files (the words, the title, the
     // Instagram caption, the layout scan): nothing of it is read again, let alone made again, and no model is asked.
@@ -370,6 +370,10 @@ fn run_phases(
     } else {
         // 2. transcript
         on_event(Event::Starting { number: 2 });
+        // A transcript of a stream's windows alone is not the words of the whole video: a video made as another kind now is listened to whole.
+        if options.content_type.is_some_and(|kind| kind != "gaming") && options.subtitles.is_none() && gaming::regions::partial(&folder) {
+            gaming::regions::forget(&folder);
+        }
         // The person's own subtitles, when given, are the words of the video: nothing is listened to, and nothing saved before stands in their way. Without
         // them, a transcript saved from subtitles earlier is not the video's words any more: the video is listened to.
         let (transcript, reused, warning) = match options.subtitles {
@@ -397,7 +401,7 @@ fn run_phases(
                             cloud: speech::services::find(id).is_some(),
                         });
                         let mut shown = None;
-                        let (_, transcript) = speech::transcribe(&folder, model.as_ref(), options.language, &mut |done| {
+                        let mut tell = |done: f64| {
                             on_event(Event::Progress {
                                 number: 2,
                                 fraction: done,
@@ -409,7 +413,11 @@ fn run_phases(
                                     "Writing down what is said: {percent}%"
                                 )));
                             }
-                        })?;
+                        };
+                        let transcript = match &heard {
+                            Some(regions) => gaming::regions::transcribe(&folder, model.as_ref(), options.language, regions, &mut tell)?,
+                            None => speech::transcribe(&folder, model.as_ref(), options.language, &mut tell)?.1,
+                        };
                         (transcript, false, None)
                     }
                 }
@@ -486,21 +494,25 @@ fn run_phases(
                     &transcript,
                     provider.as_ref(),
                     &pick_options,
-                    &mut |read, of| {
-                        // Reading the parts is most of picking; the model then ranks the clips of all of them together, which
-                        // takes a while of its own, so the bar does not say "all done" before that is.
-                        on_event(Event::Progress {
-                            number: 4,
-                            fraction: READ_SHARE * read as f64 / of.max(1) as f64,
-                        });
-                        on_event(Event::Working(if read < of {
-                            format!(
-                                "Reading the video to find the best moments: part {} of {of}",
-                                read + 1
-                            )
-                        } else {
-                            "Choosing the best clips from the moments found".into()
-                        }));
+                    cancel,
+                    &mut |progress| match progress {
+                        picks::Progress::Read(read, of) => {
+                            // Reading the parts is most of picking; the model then ranks the clips of all of them together, which
+                            // takes a while of its own, so the bar does not say "all done" before that is.
+                            on_event(Event::Progress {
+                                number: 4,
+                                fraction: READ_SHARE * read as f64 / of.max(1) as f64,
+                            });
+                            on_event(Event::Working(if read < of {
+                                format!(
+                                    "Reading the video to find the best moments: part {} of {of}",
+                                    read + 1
+                                )
+                            } else {
+                                "Choosing the best clips from the moments found".into()
+                            }));
+                        }
+                        picks::Progress::Step(note) => on_event(Event::Working(note.to_string())),
                     },
                 )?;
                 on_event(Event::Finished {

@@ -387,7 +387,9 @@ pub fn look(folder: &Path, manifest: &Manifest, mut clip: ClipFile, kind: &str, 
     }
     let gaming_title = (kind == "gaming").then(|| {
         let own = crate::gaming::style::for_clip("", &clip).1;
-        GamingTitle { text: own.title, emoji: own.emoji }
+        // As the title box draws it: its swear words starred when the clip's are.
+        let censor = crate::clips::Censor::for_clip(&crate::paths::home(), &clip).ok();
+        GamingTitle { text: own.title.map(|text| censor.as_ref().map_or_else(|| text.clone(), |censor| censor.shown(&text))), emoji: own.emoji }
     });
     // The choice the clip was styled with is handed over as the list has it now (a choice from before the frames by shot reads as the one that looks the same).
     if let Some(read) = own.and_then(|read| serde_json::to_value(read).ok()) {

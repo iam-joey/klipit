@@ -465,10 +465,10 @@ enum GamingAction {
         #[arg(long)]
         language: Option<String>,
         /// How many windows to write down the setup of.
-        #[arg(long, default_value_t = clipkit_engine::gaming::cli::DEFAULT_WINDOWS)]
+        #[arg(long, default_value_t = clipkit_engine::gaming::HEARD_WINDOWS)]
         windows: usize,
         /// The most hours of sound the speech service is sent.
-        #[arg(long, default_value_t = clipkit_engine::gaming::cli::DEFAULT_HOURS)]
+        #[arg(long, default_value_t = clipkit_engine::gaming::HEARD_HOURS)]
         hours: f64,
     },
     /// For each clip made from the stream: where it is, why it was picked and which signals fire in it, as JSON.
@@ -478,7 +478,7 @@ enum GamingAction {
     /// Download the picture of the best windows and read it: where the streamer's camera is, how it moves, how the game cuts.
     Look {
         input: String,
-        #[arg(long, default_value_t = 80)]
+        #[arg(long, default_value_t = clipkit_engine::gaming::LOOK_WINDOWS)]
         windows: usize,
     },
 }
