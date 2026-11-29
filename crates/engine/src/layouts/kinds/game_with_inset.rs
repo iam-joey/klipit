@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use super::super::settings::Layouts;
 use super::super::slot::{made_for, picture_width, Area, Camera, Fit, Layout, Reason, View, Zones, CANVAS_WIDTH};
-use super::facecam_above_gameplay::game_crop_and_panel;
+use super::facecam_above_gameplay::{game_crop_and_panel, trimmed};
 use crate::clips::Shape;
 
 pub struct GameWithInset;
@@ -22,8 +22,9 @@ pub struct GameWithWindow;
 /// The game starts under the title, and ends where the app's own buttons begin.
 const GAME_TOP: f64 = 330.0;
 const GAME_BOTTOM: f64 = 1710.0;
-/// The inset is this wide.
+/// The inset is this wide, and as tall as the camera's own shape makes it, up to this: a taller camera is cut to a band across it.
 const INSET_WIDTH: f64 = 440.0;
+const INSET_TALLEST: f64 = 330.0;
 /// The inset's edge is this far in from the game's.
 const INSET_MARGIN: f64 = 24.0;
 /// Where the middle of the face sits in the round window, from the top: a little above the middle.
@@ -48,14 +49,17 @@ fn fit_inset(view: &View, layout: &dyn Layout, inset: Inset) -> Result<Fit, Reas
     let (game_crop, game_panel) = game_crop_and_panel(&camera, view, Area::new(left, GAME_TOP, wide, GAME_BOTTOM - GAME_TOP));
     // What of the camera is shown, and how big it is on the frame.
     let (crop, size) = match inset {
-        Inset::Box => (border, (INSET_WIDTH, (INSET_WIDTH * border.height / border.width).round())),
+        Inset::Box => {
+            let height = (INSET_WIDTH * border.height / border.width).min(INSET_TALLEST).round();
+            (trimmed(&camera, height * border.width / INSET_WIDTH), (INSET_WIDTH, height))
+        }
         Inset::Window => {
             let diameter = f64::from(view.settings.shapes.window.diameter);
             (window_crop(&camera, view.settings.shapes.window.face_share), (diameter, diameter))
         }
     };
-    // On the side of the frame the camera is on in the source, at the bottom of the game, where the game's own subtitles are not: they are at the bottom, so the
-    // window goes to the top corner when the clip has some.
+    // On the side of the frame the camera is on in the source, in the bottom corner of the game; the game's own subtitles are at the bottom, so the
+    // inset goes to the top corner instead when the clip has some.
     let at_left = border.centre().0 < view.width / 2.0;
     let place = Area::new(
         if at_left { game_panel.x + INSET_MARGIN } else { game_panel.right() - size.0 - INSET_MARGIN },
@@ -119,6 +123,11 @@ impl Layout for GameWithInset {
         "game_with_inset"
     }
 
+    /// It comes with the studio's gaming frames, not as a layout of the plain menu.
+    fn listed(&self) -> bool {
+        false
+    }
+
     /// Its places are numbers on the 1080 x 1920 frame.
     fn shapes(&self) -> &'static [Shape] {
         &[Shape::Tall]
@@ -178,6 +187,18 @@ mod tests {
             allow_zoom: false,
             settings,
         }
+    }
+
+    #[test]
+    fn a_camera_taller_than_it_is_wide_is_cut_to_a_band_so_that_the_inset_stays_inside_the_frame() {
+        let settings = settings();
+        let tall = Camera { border: Area::new(0.0, 0.0, 200.0, 1000.0), face: Some(Area::new(40.0, 500.0, 100.0, 120.0)), subtitles: None, cutout: false };
+        let fit = GameWithInset.fit(&view(&settings, Some(tall))).unwrap();
+        let (inset, crop) = (fit.placement["face"], fit.crops["face"]);
+        assert_eq!((inset.width, inset.height), (440.0, 330.0));
+        assert!(inset.y >= fit.placement["game"].y, "{inset:?}");
+        assert!(crop.height < tall.border.height && crop.y <= 500.0 && crop.bottom() >= 620.0, "the band holds the face: {crop:?}");
+        assert!((crop.width / crop.height - 440.0 / 330.0).abs() < 0.01, "{crop:?}");
     }
 
     #[test]

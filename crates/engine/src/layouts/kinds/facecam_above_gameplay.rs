@@ -316,7 +316,7 @@ mod tests {
         cam.cutout = true;
         let fit = FacecamAboveGameplay.fit(&view(&settings, Some(cam))).unwrap();
         let game = fit.crops["game"];
-        let (middle, cutout_right) = (960.0, 834.0);
+        let cutout_right = 834.0;
         // The middle of the picture, and a character's width either side of it, are in the crop: not cut off at its edge.
         assert!(game.x < 960.0 - 200.0 && game.right() > 960.0 + 200.0, "{game:?}");
         // No more than a quarter of the cut-out's width (129 px) is in the crop.
@@ -332,7 +332,6 @@ mod tests {
         right.cutout = true;
         let mirrored = FacecamAboveGameplay.fit(&view(&settings, Some(right))).unwrap().crops["game"];
         assert!(mirrored.x < 960.0 - 200.0 && mirrored.right() > 960.0 + 200.0 && mirrored.right() - 1086.0 <= 129.0 + 2.0, "{mirrored:?}");
-        let _ = middle;
     }
 
     #[test]
@@ -425,7 +424,7 @@ mod tests {
                 .unwrap_err(),
             Reason::NoCamera
         );
-        // 200 pixels wide would be shown 5.4 times over, past the limit of 3.
+        // 200 pixels wide would be shown 5.4 times over, past the limit of 4.
         let tiny = FacecamAboveGameplay
             .fit(&view(
                 &settings,
@@ -433,6 +432,16 @@ mod tests {
             ))
             .unwrap_err();
         assert!(matches!(tiny, Reason::TooBig { .. }));
+    }
+
+    #[test]
+    fn a_small_box_of_a_camera_345_pixels_wide_is_shown_enlarged_3_1_times_and_one_under_270_is_refused() {
+        let settings = settings();
+        // The Kai Cenat stream: a camera 0.18 of a 1920 picture wide, at the left edge. Its pixels are the video's own, so the enlargement is real: 1080 / 345.
+        let small = FacecamAboveGameplay.fit(&view(&settings, Some(camera(Area::new(0.0, 428.0, 345.0, 191.0))))).unwrap();
+        assert!((small.enlargement - 1080.0 / 345.0).abs() < 1e-9, "{}", small.enlargement);
+        let smaller = FacecamAboveGameplay.fit(&view(&settings, Some(camera(Area::new(0.0, 428.0, 269.0, 150.0))))).unwrap_err();
+        assert!(matches!(smaller, Reason::TooBig { most, .. } if most == 4.0), "{smaller:?}");
     }
 
     #[test]

@@ -593,15 +593,17 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
 }
 
 /// Whether a piece of `layout` cut from `crop` (pixels of the video) and shown at `at` is enlarged enough to be sharpened (`stage::SHARPEN_FROM`): the people
-/// cut out of a wide shot. Never the gaming layout, whose pictures stay as they are.
+/// cut out of a wide shot. Never a gaming layout, whose pictures stay as they are.
 fn sharpens(layout: &str, crop: Rect, at: (u32, u32, u32, u32), size: Size) -> bool {
-    layout != FACECAM_ABOVE_GAMEPLAY && f64::from(at.2) / size.scale() / f64::from(crop.width.max(1)) > stage::SHARPEN_FROM
+    layout != FACECAM_ABOVE_GAMEPLAY && !crate::layouts::slot::GAMING_FRAMES.contains(&layout) && f64::from(at.2) / size.scale() / f64::from(crop.width.max(1)) > stage::SHARPEN_FROM
 }
 
 /// Whether a blurred copy of the picture fills the whole frame behind everything: when the clip's style says how it is framed or that its background is
-/// blurred. A clip with no such style (the engine's own fallback, a gaming clip) keeps the plain black under the picture that it always had.
+/// blurred, and always for a gaming clip (its picture is not given a strip of black under it). A podcast clip with no such style (the engine's own fallback)
+/// keeps the plain black under the picture that it always had.
 pub fn blur_fills(clip: &ClipFile) -> bool {
-    clip.recipe.as_ref().is_some_and(|recipe| recipe.bg == Some(Background::Blur) || recipe.frame.is_some() || !recipe.several.is_empty())
+    crate::gaming::is_gaming_clip(clip)
+        || clip.recipe.as_ref().is_some_and(|recipe| recipe.bg == Some(Background::Blur) || recipe.frame.is_some() || !recipe.several.is_empty())
 }
 
 /// Whether a layout is drawn by [`stage`]: one that has a background or corners the plain filters cannot make (a background of the clip's
@@ -2757,12 +2759,18 @@ mod tests {
 
     #[test]
     fn a_blurred_background_fills_the_frame_for_a_clip_whose_style_says_how_it_is_framed_and_cut_outs_are_sharpened() {
-        // The engine's own fallback (no style): black under the picture, as it always was. A gaming clip is this.
+        // The engine's own fallback (no style): black under the picture, as it always was.
         let mut clip = made();
         assert!(!blur_fills(&clip));
         let recipe = |value: serde_json::Value| Some(serde_json::from_value::<crate::clips::Recipe>(value).unwrap());
         clip.recipe = recipe(serde_json::json!({"name": "x"}));
         assert!(!blur_fills(&clip));
+        // A gaming clip has no black under its picture, whatever its captions do: the blur is behind everything.
+        for name in ["gaming_nocam", "gaming_seam"] {
+            clip.recipe = recipe(serde_json::json!({"name": name}));
+            assert!(blur_fills(&clip), "{name}");
+        }
+        clip.recipe = recipe(serde_json::json!({"name": "x"}));
         // A style that says the background is blurred, or how the clip is framed: the blur is behind everything.
         for style in [serde_json::json!({"name": "x", "bg": {"kind": "blur"}}), serde_json::json!({"name": "x", "frame": "solo"}), serde_json::json!({"name": "x", "several": {"two": "stacked"}})] {
             clip.recipe = recipe(style);
@@ -2775,6 +2783,9 @@ mod tests {
         assert!(sharpens(TWO_UP, crop(270), (0, 0, 1080, 954), Size::default()));
         assert!(!sharpens(SPEAKER_FOCUS, crop(608), (0, 0, 1080, 1920), Size::default()));
         assert!(!sharpens(FACECAM_ABOVE_GAMEPLAY, crop(270), (0, 0, 1080, 954), Size::default()));
+        for layout in crate::layouts::slot::GAMING_FRAMES {
+            assert!(!sharpens(layout, crop(270), (0, 0, 1080, 954), Size::default()), "{layout} is sharpened");
+        }
         // The filter that places a piece says so itself: scaled, sharpened, then put on black.
         assert_eq!(place_filter((0, 100, 1080, 600), "lanczos", Size::default(), 1920, true), format!("scale=1080:600:flags=lanczos,{},pad=1080:1920:0:100:color=black", stage::SHARPEN));
         assert_eq!(place_filter((0, 0, 1080, 1920), "lanczos", Size::default(), 1920, true), format!("scale=1080:1920:flags=lanczos,{}", stage::SHARPEN));

@@ -343,7 +343,7 @@ mod tests {
     }
 
     fn joke(kind: JokeKind, start: f64, end: f64) -> Joke {
-        Joke { kind, line: "x".into(), why: "x".into(), laugh: 5, pop: String::new(), on_screen: String::new(), start, end }
+        Joke { kind, line: "x".into(), why: "x".into(), laugh: 5, on_screen: String::new(), start, end }
     }
 
     fn close(found: Option<BestMoment>, start: f64, end: f64) {

@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::catalog::catalog;
-use super::choice::Blocked;
+use super::choice::{resolve, Blocked};
 use super::copy;
 use crate::clips::{self, ClipFile, Framing, Group, Pad, Part, Recipe, Several, Shape, Zoom};
 use crate::export::batch::reach;
@@ -152,14 +152,6 @@ struct Wanted {
     several: Several,
 }
 
-/// What an option of a kind of video does: its mapping, or the part that says what it is for podcasts.
-fn mapping_for<'a>(kind: &str, mapping: &'a super::catalog::Mapping) -> &'a super::catalog::Mapping {
-    match (kind, &mapping.podcast) {
-        ("podcast", Some(own)) => own,
-        _ => mapping,
-    }
-}
-
 /// The ready options of a group for a kind of video, each with what it does.
 fn ready<'a>(kind: &'a str, group: &str) -> impl Iterator<Item = (&'static str, &'static super::catalog::Mapping)> + 'a {
     catalog()
@@ -167,7 +159,7 @@ fn ready<'a>(kind: &'a str, group: &str) -> impl Iterator<Item = (&'static str, 
         .into_iter()
         .flat_map(|group| group.options.iter())
         .filter(move |option| option.is_ready() && option.applies.iter().any(|applies| applies == kind))
-        .filter_map(move |option| Some((option.id.as_str(), mapping_for(kind, option.maps_to.as_ref()?))))
+        .filter_map(move |option| Some((option.id.as_str(), resolve(option.maps_to.as_ref()?, kind))))
 }
 
 /// The card layouts of the templates of the list, which show every shot whole in their window.
@@ -175,7 +167,7 @@ fn card_layouts(kind: &str) -> Vec<&'static str> {
     let mut names = Vec::new();
     for group in catalog().groups() {
         for option in group.options.iter().filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == kind)) {
-            let card = option.maps_to.as_ref().and_then(|mapping| mapping_for(kind, mapping).template.as_ref()).and_then(clips::Template::layout);
+            let card = option.maps_to.as_ref().and_then(|mapping| resolve(mapping, kind).template.as_ref()).and_then(clips::Template::layout);
             if let Some(name) = card.filter(|name| !names.contains(name)) {
                 names.push(name);
             }
@@ -232,10 +224,12 @@ fn first_keys(kind: &str, choice: &super::StyleChoice, people: &[usize]) -> Vec<
     let key_with = |changed: Option<(&str, &str)>| {
         let pick = |group: &str| changed.filter(|(name, _)| *name == group).map(|(_, option)| option.to_string()).or_else(|| choice.get(group).map(str::to_string)).unwrap_or_default();
         let picks: Vec<(usize, String)> = groups.iter().map(|(count, group)| (*count, pick(group))).collect();
-        frame_key(&frame_name(kind, &pick("frame"), choice.get("bg").unwrap_or_default()), &picks.iter().map(|(count, option)| (*count, option.as_str())).collect::<Vec<_>>())
+        frame_key(&frame_name(kind, &pick("frame"), &pick("bg")), &picks.iter().map(|(count, option)| (*count, option.as_str())).collect::<Vec<_>>())
     };
     let mut keys = vec![key_with(None)];
-    for group in std::iter::once("frame".to_string()).chain(groups.iter().map(|(_, group)| group.clone())) {
+    // (On a gaming video the background is part of a frame's plan: the tiles of the background step need the key of the other background too.)
+    let background = (kind != "podcast").then(|| "bg".to_string());
+    for group in std::iter::once("frame".to_string()).chain(background).chain(groups.iter().map(|(_, group)| group.clone())) {
         for (option, _) in ready(kind, &group) {
             let key = key_with(Some((&group, option)));
             if !keys.contains(&key) {
@@ -258,15 +252,14 @@ fn recipe_for(clip: &ClipFile, shape: Shape, pad: Pad, frame: Option<Framing>, s
     recipe
 }
 
-/// Why a frame that shows the streamer's camera cannot show this clip, in words for the person: the clip has no camera, or the picture would have to be
-/// blown up too far, or the like (what the planner said when it showed the whole picture instead). `None` for another frame, or one that was used.
+/// Why a frame that shows the streamer's camera cannot show this clip, in words for the person: the clip has no camera, or the camera is too small or cut
+/// in it to fill the frame (the planner's own reasons are written for the log and say nothing to a person). `None` for another frame, or one that was used.
 fn camera_missing(layout: &str, report: &crate::layouts::plan::Report, has_camera: bool) -> Option<String> {
     if !CAMERA_LAYOUTS.contains(&layout) || report.seconds.contains_key(layout) {
         return None;
     }
     Some(if has_camera {
-        let why = report.fallbacks.first().map(|fallback| fallback.reason.as_str()).unwrap_or("it does not fit");
-        format!("This frame cannot show this clip: {why}.")
+        "The streamer's camera is too small, or cut off, in this clip to fill this frame. Pick another frame.".to_string()
     } else {
         "There is no streamer camera in this clip, so a frame with the face in it is not possible for it. Pick another frame.".to_string()
     })
@@ -498,6 +491,21 @@ mod tests {
     use crate::studio::StyleChoice;
 
     #[test]
+    fn a_frame_with_the_camera_in_it_is_switched_off_in_plain_words_when_the_plan_did_not_use_it() {
+        let mut report = crate::layouts::plan::Report::default();
+        report.seconds.insert("full_frame_on_blur".into(), 20.0);
+        report.fallbacks.push(crate::layouts::plan::Fallback { at: 3.0, wanted: "facecam_above_gameplay".into(), reason: "the crop would be enlarged 3.42 times, more than the 3.00 allowed".into() });
+        let without = camera_missing("facecam_above_gameplay", &report, false).unwrap();
+        assert!(without.contains("no streamer camera"), "{without}");
+        let small = camera_missing("game_box_with_camera", &report, true).unwrap();
+        assert!(small.contains("too small") && !small.contains("3.42"), "{small}");
+        // A frame that was used, and one that has no camera in it, say nothing.
+        report.seconds.insert("facecam_above_gameplay".into(), 20.0);
+        assert_eq!(camera_missing("facecam_above_gameplay", &report, true), None);
+        assert_eq!(camera_missing("full_frame_on_blur", &report, false), None);
+    }
+
+    #[test]
     fn a_key_names_a_one_person_frame_and_the_choice_for_each_number_of_people() {
         let stacked = wanted_of("podcast", "frame:solo+2stacked").unwrap();
         assert_eq!((stacked.layout.as_str(), stacked.frame, stacked.several.two, stacked.several.three), ("speaker_focus", Some(Framing::Solo), Some(Group::Stacked), None));
@@ -534,6 +542,14 @@ mod tests {
         assert_eq!(first[0], "frame:wide~blur");
         assert!(first.contains(&"frame:centered~blur".to_string()) && first.contains(&"frame:split".to_string()), "{first:?}");
         assert_eq!(frame_name("podcast", "centered", "blur"), "centered");
+        // With a black background chosen, the tiles of the background step still need the plan of a blurred one for the frame in use, and the other way round.
+        (blurred.frame, blurred.bg) = ("wide".into(), "black".into());
+        let first = first_keys("gaming", &blurred, &[]);
+        assert!(first[0] == "frame:wide" && first.contains(&"frame:wide~blur".to_string()), "{first:?}");
+        (blurred.frame, blurred.bg) = ("centered".into(), "blur".into());
+        assert!(first_keys("gaming", &blurred, &[]).contains(&"frame:centered".to_string()));
+        // A podcast's blur is behind every frame and asks for no plan of its own.
+        assert!(!first_keys("podcast", &StyleChoice::defaults("podcast"), &[]).iter().any(|key| key.contains("~blur")));
     }
 
     #[test]

@@ -532,7 +532,7 @@ fn known_camera(folder: &Path, clip: &ClipFile, scan: &scan::Scan) -> Option<Opt
     // (A round bubble is cropped to the bubble itself: there is no room round it to move to.)
     if stream.cutout && !stream.round {
         let words = text_in(scan);
-        if let Some(clear) = crate::gaming::camera::avoid_text(&shares, &words) {
+        if let Some(clear) = crate::gaming::camera::avoid_text(&shares, stream.face, &words) {
             shares = clear;
         }
     }
@@ -663,6 +663,66 @@ mod tests {
                 height: 218
             })
         );
+    }
+
+    fn an_empty_scan() -> scan::Scan {
+        scan::Scan {
+            key: scan::Key { version: 1, file: "video.mp4".into(), from: 0.0, to: 1.0, settings: 0 },
+            from: 0.0,
+            to: 1.0,
+            width: 1920,
+            height: 1080,
+            cuts: Vec::new(),
+            samples: Vec::new(),
+            overlays: Vec::new(),
+        }
+    }
+
+    fn a_stream_camera(none: bool, cutout: bool) -> crate::gaming::camera::StreamCamera {
+        crate::gaming::camera::StreamCamera {
+            camera: crate::gaming::visual::Camera { x: 0.0, y: 0.5, width: 0.25, height: 0.25 },
+            votes: 4,
+            probes: 5,
+            none,
+            cutout,
+            face: None,
+            round: false,
+        }
+    }
+
+    #[test]
+    fn a_known_camera_is_the_confirmed_one_else_the_streams_and_a_stream_with_no_camera_has_none() {
+        let folder = scratch("layouts-run-known-camera");
+        let mut clip = made();
+        clip.video.width = 1920;
+        clip.video.height = 1080;
+        let scan = an_empty_scan();
+        // Nothing saved for the stream and nothing confirmed: not known, so the clip's own picture is looked at.
+        assert!(known_camera(&folder, &clip, &scan).is_none());
+        // The stream's camera, in pixels of the video; the flag for a cut-out comes from the stream.
+        crate::gaming::camera::save(&folder, &a_stream_camera(false, true)).unwrap();
+        let known = known_camera(&folder, &clip, &scan).unwrap().unwrap();
+        assert_eq!((known.rect, known.confirmed, known.cutout), (Rect { x: 0, y: 540, width: 480, height: 270 }, false, true));
+        // A stream with no camera: known to have none, with no search of the clip.
+        crate::gaming::camera::save(&folder, &a_stream_camera(true, false)).unwrap();
+        assert_eq!(known_camera(&folder, &clip, &scan), Some(None));
+        // A camera a person confirmed wins over the stream's answer, even over "none".
+        let facecam = json!({"x": 10, "y": 20, "width": 300, "height": 200});
+        clip.layout_settings.entry(FACECAM_LAYOUT.into()).or_default().extend([("facecam".to_string(), facecam), ("confirmed".to_string(), json!(true))]);
+        let known = known_camera(&folder, &clip, &scan).unwrap().unwrap();
+        assert_eq!((known.rect, known.confirmed), (Rect { x: 10, y: 20, width: 300, height: 200 }, true));
+    }
+
+    #[test]
+    fn a_camera_is_looked_for_by_the_layouts_that_use_one_and_asked_for_only_by_those_that_need_it() {
+        let options = |content_type, layout| Options { content_type, layout, quality: 1080 };
+        // A gaming video with no layout chosen looks for a camera and asks for one; a podcast does neither.
+        assert!(looks_for_camera(&options("gaming", None)) && wants_camera(&options("gaming", None)));
+        assert!(!looks_for_camera(&options("podcast", None)) && !wants_camera(&options("podcast", None)));
+        // The game alone looks for the camera, to keep it out of the game's picture, and does as well without one.
+        assert!(looks_for_camera(&options("podcast", Some("game_only"))) && !wants_camera(&options("podcast", Some("game_only"))));
+        assert!(looks_for_camera(&options("gaming", Some("camera_band"))) && wants_camera(&options("gaming", Some("camera_band"))));
+        assert!(!looks_for_camera(&options("gaming", Some("speaker_focus"))) && !wants_camera(&options("gaming", Some("speaker_focus"))));
     }
 
     #[test]

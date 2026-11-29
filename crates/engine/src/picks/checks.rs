@@ -1525,6 +1525,21 @@ mod tests {
         assert_eq!(start_that_fits(2, 12, Some(10), &sentences, 60.0), None);
     }
 
+    #[test]
+    fn a_gaming_clip_whose_joke_the_model_could_not_name_is_dropped_and_a_podcast_clip_needs_none() {
+        let sentences = said(&["x."; 20]);
+        let nameless = [Candidate { joke: None, ..clip(2, 8) }, Candidate { joke: Some(Joke { kind: crate::picks::JokeKind::None, ..clip(2, 8).joke.unwrap() }), ..clip(10, 16) }];
+        let mut dropped = Dropped::default();
+        assert!(refine(&nameless, 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped).is_empty());
+        assert_eq!((dropped.no_joke, dropped.length), (2, 0));
+        // With its joke named it is kept; and a podcast clip is not asked for one.
+        let mut dropped = Dropped::default();
+        assert_eq!(refine(&[clip(2, 8)], 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped).len(), 1);
+        let podcast = Settled { content_type: "podcast".into(), ..settled(10.0, 60.0) };
+        assert_eq!(refine(&nameless[..1], 1..=20, &sentences, &[], &podcast, None, &mut dropped).len(), 1);
+        assert_eq!(dropped.no_joke, 0);
+    }
+
     fn clip(first: usize, last: usize) -> Candidate {
         Candidate {
             first,
@@ -1540,7 +1555,7 @@ mod tests {
             on_topic: None,
             mood: None,
             punchlines: Vec::new(),
-            joke: Some(Joke { kind: crate::picks::JokeKind::Joke, line: "x".into(), why: "it is funny".into(), laugh: 6, pop: String::new(), on_screen: String::new(), start: 0.0, end: 0.0 }),
+            joke: Some(Joke { kind: crate::picks::JokeKind::Joke, line: "x".into(), why: "it is funny".into(), laugh: 6, on_screen: String::new(), start: 0.0, end: 0.0 }),
             story: None,
             keywords: Vec::new(),
             sponsor_or_intro: false,

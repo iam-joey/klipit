@@ -498,7 +498,7 @@ mod tests {
             probes: 3,
             none: true,
             cutout: false,
-            refined: false,
+            face: None,
             round: false,
         };
         crate::gaming::camera::save(&folder, &none).unwrap();
@@ -836,5 +836,13 @@ mod tests {
             .iter()
             .any(|choice| choice.id == "facecam_above_gameplay"
                 && choice.label == "Facecam above gameplay"));
+    }
+
+    #[test]
+    fn the_layout_menu_leaves_out_the_frames_of_a_gaming_video() {
+        let choices = layout_choices();
+        for name in crate::layouts::slot::GAMING_FRAMES {
+            assert!(!choices.iter().any(|choice| choice.id == name), "{name} is in the plain menu of layouts");
+        }
     }
 }

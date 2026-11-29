@@ -7,10 +7,13 @@
 
 use std::io::BufRead;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::problem::Problem;
 
 /// The messages of this many seconds are counted together.
 const WINDOW: usize = 5;
@@ -122,16 +125,24 @@ fn text_of(renderer: &Value) -> String {
         .to_lowercase()
 }
 
-/// The messages of the chat replay saved by yt-dlp (`--write-subs --sub-langs live_chat`): one JSON object a line.
-pub fn read(file: &Path) -> Result<Vec<Message>> {
-    let reader = std::io::BufReader::new(
+/// The messages of the chat replay saved by yt-dlp (`--write-subs --sub-langs live_chat`): one JSON object a line. A line that is not JSON (or not
+/// text) is skipped. `cancel` stops it every so many lines.
+pub fn read(file: &Path, cancel: &AtomicBool) -> Result<Vec<Message>> {
+    let mut reader = std::io::BufReader::new(
         std::fs::File::open(file)
             .with_context(|| format!("the chat replay {} is not there", file.display()))?,
     );
     let mut messages = Vec::new();
-    for line in reader.lines() {
-        let line = line?;
-        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
+    let mut line = Vec::new();
+    for number in 0usize.. {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        if number % 20_000 == 0 && cancel.load(Ordering::Relaxed) {
+            return Err(Problem::cancelled().into());
+        }
+        let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
         let Some(replay) = entry.get("replayChatItemAction") else {
@@ -171,10 +182,22 @@ fn collapsed(word: &str) -> String {
     out
 }
 
+/// The words of a message: runs of letters, numbers and the emoji that count, with an apostrophe inside a word ("he'll" is one word, not a groan "l").
+fn words_of(text: &str) -> impl Iterator<Item = &str> {
+    let is_emoji = |c: char| "💀😂🤣😭🔥😱🤯🤡💔😆😹".contains(c);
+    text.split(move |c: char| !c.is_alphanumeric() && !is_emoji(c) && c != '\'' && c != '’')
+        .filter(|word| !word.is_empty())
+}
+
+/// Whether a word is a laugh by its shape: "haha", "hahah", "ahahah", "hahahahaha" (four or more letters, "h" and "a" taking turns).
+fn laughs_in_shape(word: &str) -> bool {
+    let letters: Vec<char> = word.chars().collect();
+    letters.len() >= 4 && letters.iter().all(|c| matches!(c, 'h' | 'a')) && letters.windows(2).all(|pair| pair[0] != pair[1])
+}
+
 fn has_any(text: &str, words: &[&str]) -> bool {
     let is_emoji = |c: char| "💀😂🤣😭🔥😱🤯🤡💔😆😹".contains(c);
-    text.split(|c: char| !c.is_alphanumeric() && !is_emoji(c))
-        .filter(|word| !word.is_empty())
+    words_of(text)
         .any(|word| words.contains(&word) || words.contains(&collapsed(word).as_str()))
         || words
             .iter()
@@ -198,7 +221,7 @@ pub fn track(messages: &[Message], seconds: usize) -> Track {
             continue;
         }
         out.messages[second] += 1.0;
-        out.laugh[second] += f32::from(u8::from(has_any(&message.text, &LAUGH)));
+        out.laugh[second] += f32::from(u8::from(has_any(&message.text, &LAUGH) || words_of(&message.text).any(laughs_in_shape)));
         out.cheer[second] += f32::from(u8::from(has_any(&message.text, &CHEER)));
         out.groan[second] += f32::from(u8::from(has_any(&message.text, &GROAN)));
     }
@@ -276,10 +299,11 @@ mod tests {
             line("-3000", json!([{"text": "before the stream"}])),
             line("90000", json!([{"emoji": {"emojiId": "UCabc/xyz", "shortcuts": [":yt-bonk:"]}}])),
             "not json".to_string(),
+            "\u{ff}\u{ff} not text".to_string(),
             json!({"replayChatItemAction": {"videoOffsetTimeMsec": "5000", "actions": [{"addChatItemAction": {"item": {"liveChatViewerEngagementMessageRenderer": {}}}}]}}).to_string(),
         ];
         std::fs::write(&file, lines.join("\n")).unwrap();
-        let messages = read(&file).unwrap();
+        let messages = read(&file, &AtomicBool::new(false)).unwrap();
         std::fs::remove_file(&file).ok();
         assert_eq!(messages.len(), 2);
         assert_eq!(
@@ -331,6 +355,15 @@ mod tests {
         assert!(found.describe(50, 60).is_none());
         // Nothing said, nothing hot.
         assert!(track(&[], 100).heat.iter().all(|h| *h == 0.0));
+    }
+
+    #[test]
+    fn a_contraction_is_not_a_groan_and_a_laugh_is_known_by_its_shape() {
+        assert!(!has_any("he'll win", &GROAN) && !has_any("i'll clip that", &GROAN));
+        assert!(has_any("lll", &GROAN) && has_any("l", &GROAN), "a groan that is a letter said more than once still is one");
+        let laughed = |text: &str| track(&[Message { at: 0.0, text: text.into() }], 5).laugh[0] > 0.0;
+        assert!(laughed("hahahahaha") && laughed("hahah") && laughed("ahahah") && laughed("so haha funny"));
+        assert!(!laughed("ha") && !laughed("hahh") && !laughed("haaah") && !laughed("hello"));
     }
 
     #[test]

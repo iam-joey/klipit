@@ -896,6 +896,13 @@ fn a_style_is_looked_at_as_the_export_makes_it(opening: &serde_json::Value) {
             .key,
         with.key
     );
+    // How long the sound fades out at the end is in its name too: a clip that lands softly is not given the track of one that does not.
+    let mut softly = clip.clone();
+    softly.recipe.as_mut().unwrap().ending.audio_fade = Some(0.5);
+    let faded = sound_for(home, &voice, &softly, &picture, &work).unwrap();
+    assert_ne!(faded.key, with.key);
+    softly.recipe.as_mut().unwrap().ending.audio_fade = Some(0.2);
+    assert_ne!(sound_for(home, &voice, &softly, &picture, &work).unwrap().key, faded.key);
 
     let settings = settings();
     let material = Material {

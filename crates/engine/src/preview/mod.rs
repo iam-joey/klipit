@@ -686,6 +686,10 @@ fn sound_for(
     if let Some(lead) = moved.lead() {
         made_from["lead"] = json!([lead.start, lead.end]);
     }
+    // How long the sound fades out at the end is the style's to say (a gaming clip's soft landing): a track made with another is another track.
+    if let Some(fade) = clip.recipe.as_ref().and_then(|recipe| recipe.ending.audio_fade) {
+        made_from["closing"] = json!(fade);
+    }
     let key = format!("{:016x}", fnv1a(made_from.to_string().as_bytes()));
     let file = work.join(format!("{key}.m4a"));
     if file.is_file() {

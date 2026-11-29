@@ -58,6 +58,14 @@ describe("where the picture goes on the frame", () => {
     expect(framePlan(own, 12).blurredTo).toBe(576 + 608);
   });
 
+  it("fills the whole frame with the blur behind a gaming clip on the blurred layout, as the export does", () => {
+    const base = clipFor({});
+    const part = { ...base.parts[0]!, layout: BLUR_LAYOUT };
+    const gaming = { ...base, recipe: { name: "gaming_nocam" }, parts: [part], layout_settings: { [BLUR_LAYOUT]: base.layout_settings.band_on_black } } as unknown as PreviewClip;
+    expect(blurFills(gaming)).toBe(true);
+    expect(framePlan(gaming, 12).blurredTo).toBe(1920);
+  });
+
   it("follows the part of the clip that holds, and zooms in on the face after a jump cut", () => {
     const clip = clipFor({ frame: "solo" });
     expect(framePlan(clip, 12).pieces[0]!.from).toEqual({ x: 669, y: 0, width: 800, height: 1080 });

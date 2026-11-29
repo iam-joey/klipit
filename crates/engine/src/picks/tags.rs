@@ -121,9 +121,6 @@ pub struct Joke {
     pub why: String,
     /// 0 to 10: how likely a viewer is to laugh, replay or send it.
     pub laugh: u8,
-    /// One to three short words in capitals that name the beat, for the pop on the screen ("HITS WALL", "WHO DID THAT?!").
-    #[serde(default)]
-    pub pop: String,
     /// What is on the screen at the beat, from the frames, when the model looked at them. Empty when it did not.
     #[serde(default)]
     pub on_screen: String,
@@ -290,7 +287,7 @@ pub fn joke_in(joke: Option<&Joke>, words: &[Word]) -> Option<Joke> {
     }
     // With no words to check the line against (a transcript that has none) it is taken as it is, untimed.
     if words.is_empty() {
-        return Some(Joke { line: joke.line.trim().to_string(), why: joke.why.trim().to_string(), pop: tidy_pop(&joke.pop), ..joke.clone() });
+        return Some(Joke { line: joke.line.trim().to_string(), why: joke.why.trim().to_string(), ..joke.clone() });
     }
     let tag = Tag {
         kind: TagKind::Punchline,
@@ -300,7 +297,6 @@ pub fn joke_in(joke: Option<&Joke>, words: &[Word]) -> Option<Joke> {
     Some(Joke {
         line: joke.line.trim().to_string(),
         why: joke.why.trim().to_string(),
-        pop: tidy_pop(&joke.pop),
         start: found.start,
         end: found.end,
         ..joke.clone()
@@ -309,18 +305,6 @@ pub fn joke_in(joke: Option<&Joke>, words: &[Word]) -> Option<Joke> {
 
 /// A reaction with no joke in it is kept only when the model rates it this high.
 pub const REACTION_LAUGH: u8 = 7;
-
-/// The words of a pop on the screen: one to three, in capitals, with only the marks a caption has.
-fn tidy_pop(text: &str) -> String {
-    let words: Vec<String> = text
-        .split_whitespace()
-        .map(|word| word.chars().filter(|c| c.is_alphanumeric() || "?!'.-$%".contains(*c)).collect::<String>())
-        .filter(|word| !word.is_empty())
-        .take(3)
-        .map(|word| word.to_uppercase())
-        .collect();
-    words.join(" ")
-}
 
 #[cfg(test)]
 mod tests {
@@ -343,6 +327,38 @@ mod tests {
             end: start + 0.4,
             confidence: 0.9,
         }
+    }
+
+    fn a_joke(kind: JokeKind, line: &str, why: &str, laugh: u8) -> Joke {
+        Joke { kind, line: line.into(), why: why.into(), laugh, on_screen: String::new(), start: 0.0, end: 0.0 }
+    }
+
+    #[test]
+    fn a_joke_is_kept_with_the_times_of_its_line_only_when_it_is_named_has_a_reason_and_is_said_in_the_clip() {
+        let words: Vec<Word> = ["Bro", "I", "didn't", "even", "click", "that!"].iter().enumerate().map(|(i, text)| word(text, 10.0 + i as f64)).collect();
+        // Named, with a reason, and said word for word (capitals and marks apart): kept, tidied, with the times of the line.
+        let kept = joke_in(Some(&a_joke(JokeKind::Fail, " i didn't even click that ", " he fell out by accident ", 8)), &words).unwrap();
+        assert_eq!((kept.line.as_str(), kept.why.as_str(), kept.start, kept.end), ("i didn't even click that", "he fell out by accident", 11.0, 15.4));
+        // No joke at all, the kind "none", or a reason of under six letters: not a funny clip.
+        assert_eq!(joke_in(None, &words), None);
+        assert_eq!(joke_in(Some(&a_joke(JokeKind::None, "click that", "he fell out by accident", 8)), &words), None);
+        assert_eq!(joke_in(Some(&a_joke(JokeKind::Fail, "click that", "funny", 8)), &words), None);
+        assert!(joke_in(Some(&a_joke(JokeKind::Fail, "click that", "funny!", 8)), &words).is_some());
+        // A line that is not said in the clip.
+        assert_eq!(joke_in(Some(&a_joke(JokeKind::Fail, "I clicked that", "he fell out by accident", 8)), &words), None);
+    }
+
+    #[test]
+    fn a_reaction_with_no_joke_in_it_has_to_be_strong_and_a_clip_with_no_words_keeps_its_joke_untimed() {
+        let words = [word("no", 3.0), word("way", 3.5)];
+        let reaction = |laugh: u8| a_joke(JokeKind::Reaction, "no way", "he screams at the reveal", laugh);
+        assert_eq!(joke_in(Some(&reaction(REACTION_LAUGH - 1)), &words), None);
+        assert!(joke_in(Some(&reaction(REACTION_LAUGH)), &words).is_some());
+        // Another kind of joke is not held to that: the model's laugh score only ranks it.
+        assert!(joke_in(Some(&a_joke(JokeKind::Roast, "no way", "he roasts the game", 3)), &words).is_some());
+        // Nothing to check the line against: it is taken as it is, with no times.
+        let untimed = joke_in(Some(&a_joke(JokeKind::Absurd, " the car flies ", "a car flies off", 7)), &[]).unwrap();
+        assert_eq!((untimed.line.as_str(), untimed.start, untimed.end), ("the car flies", 0.0, 0.0));
     }
 
     #[test]

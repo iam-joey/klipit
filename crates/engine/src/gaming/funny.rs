@@ -123,7 +123,6 @@ mod tests {
             line: "tum toh gaadi se bhi slow ho".into(),
             why: "roasts chat's speed".into(),
             laugh,
-            pop: String::new(),
             on_screen: String::new(),
             start: end - 3.0,
             end,
@@ -150,6 +149,7 @@ mod tests {
             chat: None,
             visual: None,
             lag: None,
+            looked: None,
         }
     }
 

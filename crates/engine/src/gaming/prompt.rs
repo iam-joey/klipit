@@ -12,9 +12,9 @@ use crate::speech::Transcript;
 /// The most windows listed before a part of the transcript.
 const MOST_LISTED: usize = 60;
 
-/// The text that goes before the transcript, and the transcript lines with tags: for the sentences `numbers` (counted from 1).
+/// The text that goes before the transcript: the windows whose payoff falls between `from` and `until` seconds, each with the sentences
+/// near it and why it is one. Empty when there are none.
 pub fn part(
-    signals: &Signals,
     transcript: &Transcript,
     from: f64,
     until: f64,
@@ -28,7 +28,6 @@ pub fn part(
     if inside.is_empty() {
         return String::new();
     }
-    let _ = signals;
     let mut text = String::from("Signals that are not words (measured from the stream's sound, its chat and its picture). Each marks a stretch where something probably happened, with the second of the likely payoff. A sentence in one is tagged ⟦…⟧ below. Read these as evidence of a reaction, not as a clip: check what is said and what it means.\n");
     for window in inside {
         let sentences = sentences_in(transcript, window.peak - 4.0, window.peak + 4.0);
@@ -99,7 +98,7 @@ pub fn decorate(
     }
     format!(
         "{head}{}Transcript:\n{tagged}",
-        part(signals, transcript, from, until, windows)
+        part(transcript, from, until, windows)
     )
 }
 
@@ -132,7 +131,9 @@ pub fn ranking_note(
     text
 }
 
-/// A short text that changes when the signals do, so that picks made from other signals are made again.
+/// A short text that changes when the signals the picking is made from do, so that picks made from other signals are made again: the
+/// sound, the chat, and the picture as it was when the look at the windows was finished (`Signals::looked`). The picture that the
+/// picking itself reads afterwards, for the clips it chose, is not in it: a second find of the same video finds its picks as it left them.
 pub fn fingerprint(signals: &Signals) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
@@ -142,11 +143,9 @@ pub fn fingerprint(signals: &Signals) -> String {
     if let Some(chat) = &signals.chat {
         hash.update(chat.total.to_le_bytes());
     }
-    if let Some(visual) = &signals.visual {
-        hash.update(visual.covered.iter().filter(|c| **c).count().to_le_bytes());
-        // What the picture said (the gate and the face's expression) changes which clips are good.
-        hash.update(signals.factors().iter().sum::<f32>().to_le_bytes());
-        hash.update(visual.expr.iter().sum::<f32>().to_le_bytes());
+    // What the picture said (the gate and the face's expression) changes which clips are good.
+    if let Some(looked) = signals.looked {
+        hash.update(looked.to_le_bytes());
     }
     // Picks that did not go through the stand-alone pass (see `standalone`), or through another version of it, are made again.
     hash.update(super::standalone::VERSION.to_le_bytes());
@@ -203,6 +202,7 @@ mod tests {
             chat: None,
             visual: None,
             lag: None,
+            looked: None,
         }
     }
 
@@ -234,6 +234,29 @@ mod tests {
             ),
             prompt
         );
+    }
+
+    #[test]
+    fn the_fingerprint_follows_the_look_at_the_windows_and_not_the_picture_read_later_for_the_picked_clips() {
+        let mut signals = signals();
+        let unlooked = fingerprint(&signals);
+        // The look at the windows is finished: the picture is in the fingerprint as it is then.
+        let mut track = crate::gaming::visual::Track::new(signals.seconds);
+        track.covered[40..80].fill(true);
+        signals.visual = Some(track);
+        signals.looked = signals.picture_stamp();
+        let looked = fingerprint(&signals);
+        assert_ne!(looked, unlooked);
+        // The picking reads the picture of the clips it chose (more seconds are covered, a face is read): the fingerprint is the same,
+        // so the picks it then saves are found again by the next find.
+        let track = signals.visual.as_mut().unwrap();
+        track.covered[100..140].fill(true);
+        track.expr[120] = 0.9;
+        assert_ne!(signals.picture_stamp(), signals.looked);
+        assert_eq!(fingerprint(&signals), looked);
+        // Another look at the windows is another picture.
+        signals.looked = signals.picture_stamp();
+        assert_ne!(fingerprint(&signals), looked);
     }
 
     #[test]

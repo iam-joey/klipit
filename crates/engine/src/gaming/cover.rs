@@ -12,19 +12,16 @@ use crate::clips::ClipFile;
 use crate::intake::media;
 use crate::process::run;
 
-/// Whether the clip was styled as a gaming clip.
-pub fn is_gaming(clip: &ClipFile) -> bool {
-    super::is_gaming_clip(clip)
-}
-
 /// The second of the reel to take the cover from: its payoff when the pick knew where it was, else a third of the way in.
 pub fn cover_second(peak_at: Option<f32>, seconds: f64) -> f64 {
     let at = peak_at.map_or(0.35, f64::from).clamp(0.0, 1.0);
     (at * seconds).clamp(0.5, (seconds - 0.5).max(0.5))
 }
 
-/// Writes the cover of the reel `video` to `dest`.
+/// Writes the cover of the reel `video` to `dest`. A cover already at `dest` is taken away first: ffmpeg run past the end of a reel exits well and
+/// writes nothing, and the old one would be taken for the new.
 pub fn from_reel(video: &Path, clip: &ClipFile, dest: &Path) -> Result<()> {
+    let _ = std::fs::remove_file(dest);
     let second = cover_second(
         clip.scorecard.as_ref().and_then(|card| card.peak_at),
         clip.seconds(),

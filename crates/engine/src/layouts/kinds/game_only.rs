@@ -3,8 +3,8 @@
 //!
 //! The game is cut from the part of the picture that leaves the streamer's camera out when there is one (and from the middle of it when there is none),
 //! as tall as the frame is: the whole frame when the captions are off or over the picture, else down to where the strip kept for them begins. The
-//! title is a white box over the top of the picture, clear of the face when there is one in it; nothing here shows the streamer, so a clip with no
-//! camera is shown just the same.
+//! title is a white box over the top of the picture (the layout reports no face for it to keep clear of); nothing here shows the streamer, so a clip
+//! with no camera is shown just the same.
 
 use std::collections::BTreeMap;
 

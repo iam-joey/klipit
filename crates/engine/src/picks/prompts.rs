@@ -116,13 +116,12 @@ fn clip_schema(settled: &Settled) -> Value {
         properties["joke"] = json!({
             "type": "object",
             "additionalProperties": false,
-            "required": ["kind", "line", "why", "laugh", "pop"],
+            "required": ["kind", "line", "why", "laugh"],
             "properties": {
                 "kind": {"enum": jokes},
                 "line": {"type": "string", "minLength": 1, "maxLength": 240},
                 "why": {"type": "string", "minLength": 1, "maxLength": 240},
-                "laugh": score,
-                "pop": {"type": "string", "maxLength": 30}
+                "laugh": score
             }
         });
         // And where the moment's small story starts, lands and ends: the clip is cut to it, so the model has to say it.
@@ -234,6 +233,11 @@ pub fn window_prompt(
             )
         }
     };
+    // The Hindi note gives a podcast title's length; a gaming title has its own, which the gaming instructions give.
+    let note = match language_note(&transcript.language) {
+        note if !note.is_empty() && settled.content_type == "gaming" => format!("{}\n- This is a gaming video: its titles keep the length the instructions give (5 to 8 words, at most 48 characters), not 70 characters.\n\n", note.trim_end()),
+        note => note.to_string(),
+    };
     format!(
         "Video: \"{title}\"{who}.\n\
          You are reading the part of it from {from} to {until}.\n\n\
@@ -247,7 +251,7 @@ pub fn window_prompt(
          Lines marked >> fall in a stretch that a program found loud or lively, so someone is often reacting there even when the words are few (game noise, shouting, laughter). Look closely at those stretches. They are only a hint, though: read all of the transcript, because a good quiet moment is as welcome as a loud one, and a loud moment with nothing behind it is not a clip.\n\n{note}\
          Transcript:\n{lines}",
         title = info.title,
-        note = language_note(&transcript.language),
+        note = note,
         from = moments::clock(window.from),
         until = moments::clock(window.until),
     )
@@ -494,8 +498,12 @@ mod tests {
         let window = Window { numbers: 2..=3, from: 3725.0, until: 3741.0 };
         let mut hindi = transcript();
         hindi.language = "hi".into();
-        let prompt = window_prompt(&info(), &hindi, &[], &settled(), &window, &[(None, 4)], &Chapters::default());
+        let podcast = Settled { content_type: "podcast".into(), ..settled() };
+        let prompt = window_prompt(&info(), &hindi, &[], &podcast, &window, &[(None, 4)], &Chapters::default());
         assert!(prompt.contains(note) && prompt.contains(&format!("{note}Transcript:\n2 [")), "{prompt}");
+        // A gaming video is told the same, and that its titles keep their own length, not the podcast's 70 characters.
+        let gaming = window_prompt(&info(), &hindi, &[], &settled(), &window, &[(None, 4)], &Chapters::default());
+        assert!(gaming.contains(note.trim_end()) && gaming.contains("5 to 8 words, at most 48 characters), not 70 characters.\n\nTranscript:\n2 ["), "{gaming}");
         let english = window_prompt(&info(), &transcript(), &[], &settled(), &window, &[(None, 4)], &Chapters::default());
         assert!(!english.contains("Hinglish"));
         // The ranking that follows is told the same.
@@ -571,7 +579,7 @@ mod tests {
         let words = crate::speech::Transcript { language: "en".into(), model: "x".into(), words: Vec::new(), sentences: vec![crate::speech::Sentence { text: "Hello.".into(), start: 0.0, end: 1.0, first_word: 0, word_count: 1 }] };
         let draft = |joke: Option<crate::picks::Joke>| Draft { first: 1, last: 1, category: Category::Funny, scores: crate::picks::Scores { hook: 5, moment: 5, stands_alone: 5, energy: 5, share: 5 }, title: "T".into(), short_title: String::new(), reason: "R".into(), hook_type: None, length_kind: None, share_reason: String::new(), mood: None, punchlines: Vec::new(), joke, story: None, keywords: Vec::new(), risky: false, chapter: None, dangling_end: false, opens_on_filler: false, ends_on_reply: false, on_topic: None, nudge: 0.0, adjustments: Vec::new(), early_energy: None, peak_at: None, penalty: 0, note: None };
         assert!(!ranking_prompt(&words, &[draft(None)], None, &Chapters::default()).contains("gaming clips"));
-        let joke = crate::picks::Joke { kind: crate::picks::JokeKind::Roast, line: "Hello.".into(), why: "roast".into(), laugh: 8, pop: String::new(), on_screen: String::new(), start: 0.0, end: 1.0 };
+        let joke = crate::picks::Joke { kind: crate::picks::JokeKind::Roast, line: "Hello.".into(), why: "roast".into(), laugh: 8, on_screen: String::new(), start: 0.0, end: 1.0 };
         let text = ranking_prompt(&words, &[draft(Some(joke))], None, &Chapters::default());
         assert!(text.contains("picked to be funny") && text.contains("joke (roast, the picker's laugh score 8)"));
     }
@@ -579,6 +587,9 @@ mod tests {
     #[test]
     fn the_gaming_picker_is_asked_for_a_story_of_any_length_up_to_a_minute_and_the_podcast_prompt_is_as_it_was() {
         let gaming = include_str!("prompts/gaming.md");
+        // A title is one event in 5 to 8 words on two lines, and the word for a pop on the screen, which nothing draws, is not asked for.
+        assert!(gaming.contains("ONE event in 5 to 8 words, never more than 8, and at most 48 characters including the emoji") && gaming.contains("no \"then\", \"after which\", \"while\""));
+        assert!(!gaming.contains("8 to 12") && !gaming.contains("78 characters") && !gaming.contains("\"pop\""));
         // The three places of the story, and the founder's rules for its length, its start and its end.
         for said in [
             "\"first\"), where the payoff lands (\"story.payoff\") and where it is over (\"last\")",
@@ -605,7 +616,7 @@ mod tests {
 
     #[test]
     fn replies_are_checked_against_the_schema() {
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "short_title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [{"kind": "bust", "words": "no way"}], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "story": {"setup": "He wants the thing.", "payoff": 2, "outcome": "He gets it and laughs."}, "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "short_title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [{"kind": "bust", "words": "no way"}], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6}, "story": {"setup": "He wants the thing.", "payoff": 2, "outcome": "He gets it and laughs."}, "keywords": [{"sentence": 1, "words": ["way"]}], "sponsor_or_intro": false, "risky": false});
         let schema = window_schema(&settled());
         assert_eq!(
             crate::model::schema::check(&schema, &json!({"clips": [clip.clone()]})),
@@ -718,7 +729,7 @@ mod tests {
             .unwrap()
             .contains(&json!("on_topic")));
         // Without the topic score a reply is refused, with it the reply is read.
-        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "short_title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6, "pop": ""}, "story": {"setup": "He wants the thing.", "payoff": 2, "outcome": "He gets it and laughs."}, "keywords": [], "sponsor_or_intro": false, "risky": false});
+        let clip = json!({"first": 1, "last": 3, "category": "funny", "scores": {"hook": 9, "moment": 8, "stands_alone": 7, "energy": 6, "share": 5}, "title": "T", "short_title": "T", "reason": "R", "hook_type": "question", "share_reason": "S", "mood": "hype", "punchlines": [], "joke": {"kind": "joke", "line": "thing", "why": "it is a funny thing", "laugh": 6}, "story": {"setup": "He wants the thing.", "payoff": 2, "outcome": "He gets it and laughs."}, "keywords": [], "sponsor_or_intro": false, "risky": false});
         let reply = |clip: &Value| {
             crate::model::schema::check(&window_schema(&settled), &json!({"clips": [clip]}))
         };

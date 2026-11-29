@@ -8,6 +8,7 @@
 //! Shares of the picture are kept, not pixels, so the answer holds for any size of the same stream.
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -32,15 +33,16 @@ pub struct StreamCamera {
     /// How many of the parts that were looked at found this camera, and how many were looked at.
     pub votes: usize,
     pub probes: usize,
-    /// Which part of the stream says there is no camera at all, when most parts found none.
+    /// The stream has no camera: most of the parts that were looked at found none.
     pub none: bool,
     /// The streamer is cut out and laid over the game with no border round the camera (a green screen): there is no rectangle with
     /// edges to find, so the camera is the part of the picture round the face that is in the same place all stream long.
     #[serde(default)]
     pub cutout: bool,
-    /// The rectangle was moved onto the camera picture itself (see [`refine`]).
-    #[serde(default)]
-    pub refined: bool,
+    /// The face of a cut-out streamer, as shares of the picture (see [`FaceShare`]): the crop is made round it and kept inside the picture, so where the
+    /// face is cannot be worked out from the crop afterwards. Not there for a stream looked at before it was kept, or one with no cut-out streamer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<FaceShare>,
     /// The camera is a round bubble in a corner of the game (see [`round_bubble`]); `camera` is the tight crop of it.
     #[serde(default)]
     pub round: bool,
@@ -107,7 +109,7 @@ pub fn consensus(answers: &[Option<Camera>]) -> StreamCamera {
                 probes,
                 none: false,
                 cutout: false,
-                refined: false,
+                face: None,
                 round: false,
             }
         }
@@ -122,7 +124,7 @@ pub fn consensus(answers: &[Option<Camera>]) -> StreamCamera {
             probes,
             none: true,
             cutout: false,
-            refined: false,
+            face: None,
             round: false,
         },
     }
@@ -131,14 +133,8 @@ pub fn consensus(answers: &[Option<Camera>]) -> StreamCamera {
 /// A face as shares of the picture: its middle and its height.
 pub type FaceShare = (f64, f64, f64);
 
-/// The camera of a streamer who is cut out and laid over the game: a face that is in about the same place in most of the parts that
-/// were looked at (`faces` has the faces seen in each part, as shares of the picture). The camera is the area round it: three times
-/// the face's width, about two and a half times its height, with the face in the upper middle of it, kept inside the picture.
-pub fn cutout_camera(faces: &[Vec<FaceShare>]) -> Option<Camera> {
-    cutout_face(faces).map(|face| camera_round(face))
-}
-
-/// The face of a streamer who is cut out and laid over the game: the one that is in about the same place in most parts.
+/// The face of a streamer who is cut out and laid over the game: a face that is in about the same place in most of the parts that were looked at
+/// (`faces` has the faces seen in each part, as shares of the picture). The camera is the area round it (see [`camera_round`]).
 pub fn cutout_face(faces: &[Vec<FaceShare>]) -> Option<FaceShare> {
     // Each part's steadiest big face: the one most others in the part are near.
     let mut found: Vec<FaceShare> = Vec::new();
@@ -337,12 +333,14 @@ pub fn snap_to_edges(frames: &[u8], width: usize, height: usize, camera: Pixels)
     }
     column.iter_mut().for_each(|v| *v /= count as f32);
     row.iter_mut().for_each(|v| *v /= count as f32);
-    // The strongest static line within `reach` of `at`, or `None`.
+    // The static line nearest `at` within `reach` of it, or `None`: the camera's border is the line next to where the finder put the side, and a
+    // line further in (the room behind the streamer has edges that stay still too) is not the border however strong it is. Of two lines
+    // equally near the stronger one.
     let nearest = |profile: &[f32], at: usize, reach: usize| -> Option<usize> {
         let (low, high) = (at.saturating_sub(reach), (at + reach).min(profile.len() - 1));
         (low..=high)
             .filter(|i| profile[*i] >= EDGE_SHARE)
-            .max_by(|a, b| profile[*a].total_cmp(&profile[*b]).then(b.abs_diff(at).cmp(&a.abs_diff(at))))
+            .min_by(|a, b| a.abs_diff(at).cmp(&b.abs_diff(at)).then(profile[*b].total_cmp(&profile[*a])))
     };
     let (reach_x, reach_y) = (
         ((w as f64 * EDGE_REACH) as usize).max(EDGE_LEAST),
@@ -360,13 +358,14 @@ pub fn snap_to_edges(frames: &[u8], width: usize, height: usize, camera: Pixels)
 
 /// The camera of the stream moved onto its picture, from frames of `parts` (the stream's downloaded parts, each as the file and the second
 /// in it to read from): `camera` itself when a part cannot be read. Frames are read at full size, a few from each part.
-pub fn refine(parts: &[(std::path::PathBuf, f64)], camera: Camera) -> Result<Camera> {
+pub fn refine(parts: &[(std::path::PathBuf, f64)], camera: Camera, cancel: &AtomicBool) -> Result<Camera> {
     use crate::intake::media;
     // The crop of the frame the edges are looked for in: the camera and a margin round it, and where the camera is inside it.
     type Crop = (usize, usize, usize, usize, Pixels, (usize, usize));
     let mut grey: Vec<u8> = Vec::new();
     let mut geometry: Option<Crop> = None;
     for (file, from) in parts {
+        super::check(cancel)?;
         let probe = media::probe(file)?;
         let (fw, fh) = (probe.width as usize, probe.height as usize);
         let pixels = (
@@ -430,14 +429,14 @@ fn covered(crop: &Camera, words: &[Words]) -> f64 {
 /// a HUD) that run behind them are not in the crop where that can be helped. The face (middle and height, as shares of the picture) stays in
 /// it with room for the hair above and the neck below; among the crops that hold it the one with the least text in it wins, the largest
 /// of the equal ones, so that a clip with no text behind the streamer keeps the crop it had. `None` when `camera` is already clear.
-pub fn avoid_text(camera: &Camera, words: &[Words]) -> Option<Camera> {
+pub fn avoid_text(camera: &Camera, face: Option<FaceShare>, words: &[Words]) -> Option<Camera> {
     if covered(camera, words) < 0.003 {
         return None;
     }
-    // The face this cutout camera was made round (see `cutout_camera`): three times the face's width, 2.7 faces tall, the face a third
-    // of the way down.
-    let face_height = camera.height / 2.7;
-    let (cx, cy) = (camera.x + camera.width / 2.0, camera.y + camera.height * 0.36);
+    // The face this cut-out camera was made round (see `camera_round`): three times the face's width, 2.7 faces tall, the face a third of the way down.
+    // The crop was kept inside the picture, so where the face is can be told from it only when it was not moved or cut to fit; a stream looked at
+    // before the face was kept, and a crop against an edge, are left as they are rather than moved by a face that is not there.
+    let (cx, cy, face_height) = face.or_else(|| face_in(camera))?;
     let mut best: Option<(f64, f64, Camera)> = None;
     for faces_tall in [2.7, 2.4, 2.1, 1.9] {
         for above in [0.36, 0.42, 0.48] {
@@ -469,6 +468,15 @@ pub fn avoid_text(camera: &Camera, words: &[Words]) -> Option<Camera> {
     best.filter(|(text, _, _)| *text < covered(camera, words) - 0.003).map(|(_, _, crop)| crop)
 }
 
+/// The face a crop of [`camera_round`] was made round, when the crop was not moved or cut to fit the picture (it touches no edge of it and has
+/// neither the least nor the most height): `None` otherwise.
+fn face_in(camera: &Camera) -> Option<FaceShare> {
+    const EDGE: f64 = 1e-6;
+    let loose = camera.x > EDGE && camera.y > EDGE && camera.x + camera.width < 1.0 - EDGE && camera.y + camera.height < 1.0 - EDGE;
+    let sized = camera.height > 0.2 + EDGE && camera.height < 0.7 - EDGE;
+    (loose && sized).then(|| (camera.x + camera.width / 2.0, camera.y + camera.height * 0.36, camera.height / 2.7))
+}
+
 /// Frames taken from each probe for the rim of a round camera, and how long a stretch of it they are spread over.
 const RIM_FRAMES: usize = 6;
 const RIM_SECONDS: f64 = 30.0;
@@ -497,11 +505,12 @@ fn agreed_circle(found: &[Circle], looked: usize) -> Option<Circle> {
 
 /// The crop of a round camera bubble round `face` (see [`round_bubble`]), looked for in the picture of each of the probes on its own: `None`
 /// when the face is not in a circle that stays put in most of them (see [`agreed_circle`]).
-fn bubble_of(folder: &Path, manifest: &Manifest, windows: &[(f64, f64)], face: FaceShare) -> Result<Option<Camera>> {
+fn bubble_of(folder: &Path, manifest: &Manifest, windows: &[(f64, f64)], face: FaceShare, cancel: &AtomicBool) -> Result<Option<Camera>> {
     use crate::intake::media;
     let mut circles: Vec<Circle> = Vec::new();
     let mut looked = 0;
     for &(from, to) in windows {
+        super::check(cancel)?;
         let Ok(part) = scan::part_for(folder, manifest, from, to, PROBE_HEIGHT * 16 / 9) else {
             continue;
         };
@@ -541,11 +550,13 @@ pub fn find(
     manifest: &Manifest,
     windows: &[(f64, f64)],
     settings: &Settings,
+    cancel: &AtomicBool,
 ) -> Result<StreamCamera> {
     let mut faces = Faces::new(settings.scan.face_finder);
     let mut answers = Vec::new();
     let mut seen: Vec<Vec<FaceShare>> = Vec::new();
     for (index, &(from, to)) in windows.iter().enumerate() {
+        super::check(cancel)?;
         let name = format!("gaming-probe-{index}");
         let probe = scan::scan(
             folder,
@@ -601,11 +612,17 @@ pub fn find(
         }
     }
     let mut found = consensus(&answers);
+    // No part could be looked at (a short stream, windows too near its ends, every scan failed): that says nothing about a camera, so nothing is
+    // saved and each clip looks for its own.
+    if answers.is_empty() {
+        tracing::warn!("no part of the stream could be looked at for the camera");
+        return Ok(found);
+    }
     if found.none {
         if let Some(face) = cutout_face(&seen) {
             // A face in a round bubble (a corner of the game, cut to a circle) is cropped to the bubble; any other cut-out streamer to the
             // area round the face.
-            let round = match bubble_of(folder, manifest, windows, face) {
+            let round = match bubble_of(folder, manifest, windows, face, cancel) {
                 Ok(bubble) => bubble,
                 Err(error) => {
                     tracing::warn!("a round camera was not looked for: {error:#}");
@@ -618,12 +635,13 @@ pub fn find(
                 probes: found.probes,
                 none: false,
                 cutout: true,
-                refined: false,
+                face: Some(face),
                 round: round.is_some(),
             };
         }
     }
-    paths::write_atomic(&folder.join(FILE), &serde_json::to_string(&found)?)?;
+    super::check(cancel)?;
+    save(folder, &found)?;
     Ok(found)
 }
 
@@ -694,7 +712,7 @@ mod tests {
     fn a_round_bubble_is_found_by_its_rim_that_stays_put_and_a_game_alone_has_none() {
         let size = 240;
         let frames = frames_with_bubble(size, 6, Some((130.0, 110.0, 60.0)));
-        // The face is where the bubble is, about 40 pixels tall.
+        // The face is where the bubble is, 70 pixels tall.
         let (cx, cy, diameter) = round_bubble(&frames, size, 70.0, (124.0, 110.0)).expect("the bubble");
         assert!((cx - 130.0).abs() <= 4.0 && (cy - 110.0).abs() <= 4.0 && (diameter - 120.0).abs() <= 6.0, "{cx} {cy} {diameter}");
         assert!(round_bubble(&frames_with_bubble(size, 6, None), size, 70.0, (124.0, 110.0)).is_none());
@@ -755,7 +773,7 @@ mod tests {
             part((0.4, 0.2, 0.09)),
             part((0.7, 0.6, 0.1)),
         ];
-        let camera = cutout_camera(&parts).unwrap();
+        let camera = camera_round(cutout_face(&parts).unwrap());
         // Round the face, kept inside the picture, at the left and the bottom.
         assert!(
             camera.x < 0.1 && camera.y + camera.height <= 1.0 + 1e-9,
@@ -772,15 +790,16 @@ mod tests {
             vec![(0.7, 0.4, 0.1); 5],
             vec![(0.5, 0.8, 0.1); 5],
         ];
-        assert!(cutout_camera(&moving).is_none());
-        assert!(cutout_camera(&[vec![(0.15, 0.82, 0.14)], vec![(0.15, 0.82, 0.14)]]).is_none());
+        assert!(cutout_face(&moving).is_none());
+        assert!(cutout_face(&[vec![(0.15, 0.82, 0.14)], vec![(0.15, 0.82, 0.14)]]).is_none());
         // Small faces (characters in the game, far away) are not a camera.
-        assert!(cutout_camera(&[vec![(0.3, 0.3, 0.03); 6], vec![(0.3, 0.3, 0.03); 6]]).is_none());
+        assert!(cutout_face(&[vec![(0.3, 0.3, 0.03); 6], vec![(0.3, 0.3, 0.03); 6]]).is_none());
     }
 
     /// Grey frames of 120 x 90: a camera picture at (20, 15) to (100, 75) whose content changes from frame to frame, with a static
-    /// overlay border of 3 pixels round it that is a little off from where the finder put its rectangle.
-    fn frames_with_border() -> Vec<u8> {
+    /// overlay border of 3 pixels round it of brightness `border` that is a little off from where the finder put its rectangle, and
+    /// when `stripe` is a column, a bright line that stays still inside the picture there (a door frame in the room behind the streamer).
+    fn frames_with_border(border: u8, stripe: Option<usize>) -> Vec<u8> {
         let (w, h) = (120usize, 90usize);
         let mut out = Vec::new();
         for look in 0..12usize {
@@ -788,12 +807,14 @@ mod tests {
             for y in 0..h {
                 for x in 0..w {
                     let inside = x >= 20 && x < 100 && y >= 15 && y < 75;
-                    let border = x >= 17 && x < 103 && y >= 12 && y < 78;
-                    frame[y * w + x] = if inside {
+                    let outline = x >= 17 && x < 103 && y >= 12 && y < 78;
+                    frame[y * w + x] = if inside && stripe.is_some_and(|at| x == at || x == at + 1) {
+                        255
+                    } else if inside {
                         // A picture that is different in every look.
                         (((x * 7 + y * 13 + look * 61) % 97) as u8) + 80
-                    } else if border {
-                        230
+                    } else if outline {
+                        border
                     } else {
                         // The game outside: also moving.
                         (((x * 11 + y * 3 + look * 29) % 53) as u8) + 20
@@ -807,7 +828,7 @@ mod tests {
 
     #[test]
     fn a_camera_rectangle_a_few_pixels_off_is_moved_onto_the_picture_inside_the_static_border() {
-        let frames = frames_with_border();
+        let frames = frames_with_border(230, None);
         // The finder's rectangle: a pixel or two above and to the left of the border, and short at the bottom.
         let found = snap_to_edges(&frames, 120, 90, (15, 10, 88, 66));
         // The border's own lines are the static edges; the picture is inside them (a pixel is lost to the line itself).
@@ -830,16 +851,64 @@ mod tests {
         let width = height * PANEL;
         let camera = Camera { x: cx - width / 2.0, y: cy - height * 0.36, width, height };
         // No text: nothing to do. A subtitle line along the bottom right of the crop and into it: avoided.
-        assert!(avoid_text(&camera, &[]).is_none());
+        assert!(avoid_text(&camera, None, &[]).is_none());
         let line: Words = (cx + 0.02, cy + 0.10, cx + 0.40, cy + 0.14);
-        let moved = avoid_text(&camera, &[line]).expect("the line is in the crop");
+        let moved = avoid_text(&camera, None, &[line]).expect("the line is in the crop");
         assert!(covered(&moved, &[line]) < covered(&camera, &[line]) * 0.8, "{moved:?}");
         // Still holds the face with room for the hair, and is the panel's shape.
         assert!(moved.y <= cy - face_height * 0.85 && moved.y + moved.height >= cy + face_height * 0.8);
         assert!(moved.x <= cx && moved.x + moved.width >= cx);
         assert!((moved.width / moved.height - PANEL).abs() < 1e-6);
         // Text far away from the crop is no reason to change it.
-        assert!(avoid_text(&camera, &[(0.7, 0.1, 0.9, 0.15)]).is_none());
+        assert!(avoid_text(&camera, None, &[(0.7, 0.1, 0.9, 0.15)]).is_none());
+    }
+
+    #[test]
+    fn a_line_inside_the_camera_picture_is_not_taken_for_its_border_however_strong_it_is() {
+        // A faint border (a static edge in about half the looks against the game) and a sharp stripe 5 pixels inside it: the border is the line next to
+        // where the finder put the side, so the camera keeps its picture.
+        let frames = frames_with_border(90, Some(24));
+        let (x, ..) = snap_to_edges(&frames, 120, 90, (15, 10, 88, 66));
+        assert!(x <= 20, "the left side moved to {x}, onto the stripe");
+    }
+
+    #[test]
+    fn a_crop_that_was_moved_to_fit_the_picture_keeps_the_real_face_when_text_is_avoided() {
+        // A streamer low in the picture and one at its left side: `camera_round` moves the crop up and right, so the face is not where the crop's
+        // proportions say. The subtitle line runs through the bottom of each crop.
+        for (face, line) in [((0.5, 0.86, 0.18), (0.2, 0.90, 0.8, 0.95)), ((0.15, 0.82, 0.14), (0.0, 0.88, 0.6, 0.93))] {
+            let camera = camera_round(face);
+            let moved = avoid_text(&camera, Some(face), &[line]);
+            // The head, as the function means it: half a face above the middle to four fifths of a face below, as wide as the crop of a face is.
+            let (top, bottom) = (face.1 - face.2 * 0.85, face.1 + face.2 * 0.8);
+            if let Some(moved) = moved {
+                assert!(moved.y <= top && moved.y + moved.height >= bottom.min(1.0), "{face:?}: {moved:?} cuts the face");
+            }
+            // Told only by the crop, which touches the picture's edge, there is nothing it can be trusted to move by.
+            assert_eq!(avoid_text(&camera, None, &[line]), None, "{face:?}");
+        }
+    }
+
+    #[test]
+    fn a_stream_none_of_whose_parts_could_be_looked_at_is_not_saved_as_having_no_camera_and_a_stop_ends_the_look() {
+        let folder = crate::process::scratch("camera-no-probes");
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "info": {"key": "x", "kind": "link", "origin": "https://example.com/x", "title": "x", "channel": null, "duration": 20.0,
+                     "width": 1920, "height": 1080, "fps": 25.0, "chapters": [], "has_captions": false, "language": null},
+            "audio": null, "speech": "speech.wav", "sections": []
+        }))
+        .unwrap();
+        let settings = Settings::load(&folder.join("no-settings-here")).unwrap();
+        let go = AtomicBool::new(false);
+        let found = find(&folder, &manifest, &[], &settings, &go).unwrap();
+        // The answer of nothing looked at is "none" for this call, but it is not written down, so the clips look for their own camera.
+        assert!(found.none && found.probes == 0);
+        assert!(saved(&folder).is_none());
+        // Stopped: the first part is not looked at.
+        let stopped = AtomicBool::new(true);
+        let error = find(&folder, &manifest, &[(0.0, 10.0)], &settings, &stopped).unwrap_err();
+        assert_eq!(crate::problem::Problem::of(&error).code, crate::problem::Code::Cancelled, "{error:#}");
+        assert!(saved(&folder).is_none());
     }
 
     #[test]

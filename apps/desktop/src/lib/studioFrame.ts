@@ -101,11 +101,12 @@ export function framePlan(clip: PreviewClip, source: number): FramePlan {
 
 /**
  * Whether a blurred copy of the video fills the whole frame behind everything (`export::plan::blur_fills`): when the clip's style says how it is framed, or that
- * its background is blurred. A clip with no such style keeps plain black under the picture.
+ * its background is blurred, and always for a gaming clip (`gaming::is_gaming_clip`: a style or captions look whose name starts with "gaming"). A podcast clip
+ * with no such style keeps plain black under the picture.
  */
-export function blurFills(clip: Pick<PreviewClip, "recipe">): boolean {
-  const recipe = clip.recipe as { bg?: { kind?: string }; frame?: string; several?: Record<string, string | undefined> } | undefined;
-  return recipe?.bg?.kind === "blur" || !!recipe?.frame || Object.values(recipe?.several ?? {}).some(Boolean);
+export function blurFills(clip: Pick<PreviewClip, "recipe"> & { captions?: { style?: string } }): boolean {
+  const recipe = clip.recipe as { name?: string; bg?: { kind?: string }; frame?: string; several?: Record<string, string | undefined> } | undefined;
+  return !!recipe?.name?.startsWith("gaming") || !!clip.captions?.style?.startsWith("gaming") || recipe?.bg?.kind === "blur" || !!recipe?.frame || Object.values(recipe?.several ?? {}).some(Boolean);
 }
 
 /** How far down the frame the blurred copy reaches: all of it, or to the bottom of the picture; null when there is none (`export::plan`: the blur layout, and a blurred background). */

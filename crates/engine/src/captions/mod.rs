@@ -116,8 +116,8 @@ pub fn fps_of(info: &VideoInfo) -> u32 {
 
 /// The built-in caption styles whose look has changed since clips were first drawn in them, by each name a clip file may say, and how many times: the fingerprint
 /// holds a style's name and not what is in its file, so without this a clip already drawn would keep its old pictures. Raise the number (or add the style) when a
-/// built-in style file is changed. `bold`: its title went from 86 to 62.
-const STYLE_REVISIONS: [(&str, u32); 3] = [("bold", 1), ("bold_keyword", 1), ("gaming_bold", 1)];
+/// built-in style file is changed. `bold`: its title went from 86 to 62. `gaming`: its title box went from three lines to two.
+const STYLE_REVISIONS: [(&str, u32); 5] = [("bold", 1), ("bold_keyword", 1), ("gaming_bold", 1), ("gaming", 1), ("gaming_seam", 1)];
 
 fn style_revision(style: &str) -> Option<u32> {
     STYLE_REVISIONS.iter().find(|(name, _)| *name == style).map(|(_, revision)| *revision)
@@ -155,7 +155,7 @@ fn drawn_with(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Loo
         // changes the pictures: one left out by mistake would show a stale picture. The ones named `_` are the video's (how it is framed, opened, faded, scored) and
         // not drawn here; the frame and the shape reach the pictures through the clip's layout settings, which are above.
         // (Whether the clip opens with its best moment is not the switch alone: the lead that really plays is below.)
-        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, cutout: _, best_first: _, edit: _, edit_ending: _ } = recipe;
+        let Recipe { name: _, captions, title, opening: _, ending, frame: _, several: _, size: _, bg: _, pad: _, music: _, emph: _, cuts, template, cutout: _, best_first: _ } = recipe;
         let Ending { fade_out: _, card, follow, logo, audio_fade: _ } = ending;
         let card_text = card.as_ref().map(|card| (&card.text, &card.image, &card.colour));
         whole["recipe"] = json!({"captions": captions, "title": title, "card": card_text});
@@ -872,7 +872,7 @@ pub(crate) mod tests {
         // A card or sticker the title goes on is drawn with the captions: choosing another, or other words on it, draws them again.
         let mut carded = made();
         let post = |dark: bool| clips::Template::Post { dark, name: "Sam".into(), handle: "@sam".into() };
-        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), cutout: None, best_first: false, edit: None, edit_ending: None });
+        carded.recipe = Some(clips::Recipe { name: "x".into(), captions: Default::default(), title: None, opening: None, ending: Default::default(), frame: None, several: Default::default(), size: None, bg: None, pad: None, music: None, emph: None, cuts: None, template: Some(post(false)), cutout: None, best_first: false });
         let light = drawn_from(&carded, None, Some(25), &USUAL);
         assert_ne!(light, before);
         carded.recipe.as_mut().unwrap().template = Some(post(true));

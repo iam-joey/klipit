@@ -130,11 +130,11 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> 
     // With pictures the request is one message with the pictures in it (still no tools), and the program answers in lines of JSON, the
     // last of which is the result in the shape `--output-format json` prints.
     let message;
-    let (input, sent) = if pictures {
+    let input = if pictures {
         message = picture_message(prompt, &options.images)?;
-        (message.as_str(), true)
+        message.as_str()
     } else {
-        (prompt, false)
+        prompt
     };
     let out = run_stoppable(&mut command, Some(input), options.timeout, options.stop.as_ref().map(crate::export::Cancel::flag)).map_err(|error| {
         match error.downcast_ref::<Problem>() {
@@ -144,7 +144,7 @@ fn ask_json(prompt: &str, schema: &Value, options: &AskOptions, model: &str) -> 
             _ => error.context("Claude Code did not answer"),
         }
     })?;
-    let stdout = if sent { result_line(&out.stdout) } else { out.stdout.clone() };
+    let stdout = if pictures { std::borrow::Cow::Owned(result_line(&out.stdout)) } else { std::borrow::Cow::Borrowed(out.stdout.as_str()) };
     log_limit_hints(&stdout);
     // A request costs what it used, whether or not the answer is any good.
     if let Some(usage) = parse_usage(&stdout, model, on_plan()) {
@@ -514,6 +514,14 @@ mod tests {
         assert!(args.windows(2).any(|pair| pair == ["--tools", ""]) && args.contains(&"stream-json".to_string()));
         let out = "{\"type\":\"system\"}\n{\"type\":\"result\",\"result\":\"{}\",\"structured_output\":{\"a\":1}}\n";
         assert_eq!(parse_envelope(&result_line(out)).unwrap()["a"], 1);
+        // The last result wins, a stream that ends with no result is what was printed (and fails as a reply that cannot be read), and one with no
+        // line at all is nothing.
+        let twice = "{\"type\":\"result\",\"result\":\"{}\",\"structured_output\":{\"a\":1}}\n{\"type\":\"result\",\"result\":\"{}\",\"structured_output\":{\"a\":2}}\n{\"type\":\"system\"}\n";
+        assert_eq!(parse_envelope(&result_line(twice)).unwrap()["a"], 2);
+        let cut_off = "{\"type\":\"system\"}\n{\"type\":\"assistant\"}\n";
+        assert_eq!(result_line(cut_off), cut_off);
+        assert!(parse_envelope(&result_line(cut_off)).is_err());
+        assert_eq!(result_line(""), "");
     }
 
     #[test]

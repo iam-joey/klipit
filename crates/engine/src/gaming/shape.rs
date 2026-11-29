@@ -45,7 +45,7 @@ const LINE_GRACE: f64 = 1.0;
 const RUN_ON: f64 = 4.0;
 /// A real pause is worth waiting this much longer for than the aftermath window.
 const EXTRA_FOR_A_PAUSE: f64 = 3.0;
-/// The breath kept after the last word of a clip: room for a held last frame or a fade (see `gaming::edit`'s finish) that does not run over the word.
+/// The breath kept after the last word of a clip: room for a held last frame or a fade that does not run over the word.
 const BREATH: f64 = 0.35;
 pub const FINISH_WORD: f64 = 0.5;
 /// The most seconds a kept part is stretched to reach the times of a pick.
@@ -863,7 +863,7 @@ pub(crate) mod tests {
         assert!(ends_on_its_punch(&pick, 100.0, 118.0, Some(113.0)));
         assert!(!ends_on_its_punch(&pick, 100.0, 118.0, Some(106.0)));
         // The joke's line ends 3 s before the end: it does, and not when the cut stops before the line.
-        pick.joke = Some(crate::picks::Joke { kind: crate::picks::JokeKind::Joke, line: "x".into(), why: "it is funny".into(), laugh: 7, pop: String::new(), on_screen: String::new(), start: 112.0, end: 115.0 });
+        pick.joke = Some(crate::picks::Joke { kind: crate::picks::JokeKind::Joke, line: "x".into(), why: "it is funny".into(), laugh: 7, on_screen: String::new(), start: 112.0, end: 115.0 });
         assert!(ends_on_its_punch(&pick, 100.0, 118.0, None));
         assert!(!ends_on_its_punch(&pick, 100.0, 110.0, None));
     }
@@ -1047,6 +1047,7 @@ pub(crate) mod tests {
             chat: None,
             visual: None,
             lag: None,
+            looked: None,
         };
         // The pick stops on the payoff: it is given its aftermath, and keeps its start.
         let mut picks = vec![a_pick(8.0, 40.5, 2, 6)];

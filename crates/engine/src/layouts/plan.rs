@@ -264,7 +264,7 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     let size = (f64::from(scan.width), f64::from(scan.height));
     // The zones are those of the clip's shape, with the card's padding when it has one: the layouts read nothing else of either.
     let look = Look::of(clip);
-    let tuning = Tuning { shape: look.shape, room: look.pad.has_room(), whole: fill, window: look.frame.and_then(Framing::window), cutout: false, inset: look.frame.and_then(Framing::inset) };
+    let tuning = Tuning { shape: look.shape, room: look.pad.has_room(), whole: fill, window: look.frame.and_then(Framing::window), cutout: false, inset: look.frame.and_then(Framing::inset), bare: fill && inputs.content_type == "gaming" };
     let tuned = shared.tuned(inputs.settings, tuning);
     let settings = &*tuned;
     // The same with the limits of people cut out of a shot with several in it.
@@ -284,7 +284,7 @@ fn plan_once(clip: &ClipFile, inputs: &Inputs, shared: &Shared, lean: bool, fill
     for atom in atoms(clip, scan) {
         let people = people.get(&atom.shot).map_or(&[][..], Vec::as_slice);
         let wanted = preferred(clip, inputs, atom.start, camera.is_some());
-        let ground = Ground { atom: &atom, people, said, size, camera, settings };
+        let ground = Ground { atom: &atom, people, said, size, camera, settings, groups: inputs.content_type != "gaming" };
         // A shot with several people in it is shown the way the style says for that many; a shot with one person, and any shot of a clip with no such
         // choice, in the clip's usual frame. Who is in a camera shot is worked out once for the whole shot, so that the pieces a jump cut makes of it
         // are all shown the same way.
@@ -578,6 +578,8 @@ struct Ground<'a> {
     size: (f64, f64),
     camera: Option<Camera>,
     settings: &'a Settings,
+    /// Whether a shot with a group of people in it is framed by who talks. Not in a gaming video: its faces are the game's characters.
+    groups: bool,
 }
 
 impl Ground<'_> {
@@ -620,7 +622,7 @@ impl Ground<'_> {
 /// The stretches `layout` makes of the shot, or why it cannot. Where several people are in the shot, who is shown (one, two, the whole
 /// group) is decided beat by beat ([`active::beats`]); a beat that cannot be shown as wanted is shown wide, and noted in `notes`.
 fn stretches_of(layout: &'static dyn Layout, ground: &Ground, notes: &mut Vec<Fallback>) -> Result<Vec<Stretch>, String> {
-    let Ground { atom, people, said, size, camera, settings } = *ground;
+    let Ground { atom, people, said, size, camera, settings, groups } = *ground;
     let show = |layout: &'static dyn Layout,
                 start: f64,
                 end: f64,
@@ -638,7 +640,7 @@ fn stretches_of(layout: &'static dyn Layout, ground: &Ground, notes: &mut Vec<Fa
     } else if layout.follows_person() {
         people.len() >= 2
     } else {
-        layout.frames_groups() && people.len() >= GROUP_FROM
+        groups && layout.frames_groups() && people.len() >= GROUP_FROM
     };
     // A window stays a window through the clip: a shot with nobody in it, or one it cannot show close, is the middle of the picture in the window.
     let windowed = layout.follows_person() && settings.layouts.zones.windowed();
@@ -955,7 +957,7 @@ fn whole_shot(ground: &Ground, layout: &'static dyn Layout) -> Result<Stretch, R
 /// Only whoever is talking, in the clip's one-person frame, beat by beat: the picture moves when another of the people talks. With crosstalk, or nobody to
 /// be told, it stays on whoever talked last (the person most in the shot, at its start).
 fn speaker_only(ground: &Ground, here: &[usize], layout: &'static dyn Layout) -> Result<Vec<Stretch>, Reason> {
-    let Ground { atom, people, said, size, camera, settings } = *ground;
+    let Ground { atom, people, said, size, camera, settings, .. } = *ground;
     let mut talker = here[0];
     let mut made = Vec::new();
     for beat in active::beats(people, said, (atom.start, atom.end), &settings.speaker) {
@@ -2119,6 +2121,41 @@ mod tests {
         assert_eq!(without.report.asks.len(), 1);
         assert_eq!(without.report.asks[0].code, Code::NoFacecam);
         assert!(without.report.asks[0].message.contains(&clip().id));
+    }
+
+    #[test]
+    fn three_faces_in_the_game_of_a_gaming_clip_with_no_camera_leave_the_whole_game_shown_and_a_podcast_clip_frames_them() {
+        let settings = settings();
+        // Three faces of which the one at the left talks first and the one at the right after, with words all through the clip.
+        let scan = scan(Vec::new(), |t| {
+            let right_talks = t >= 13.0;
+            vec![face(100.0, 200.0, if right_talks { 0.1 } else { 0.9 }), face(700.0, 200.0, 0.1), face(1300.0, 200.0, if right_talks { 0.9 } else { 0.1 })]
+        });
+        let mut clip = clip();
+        let said: Vec<f64> = clip.kept.iter().flat_map(|span| (0..).map(move |index| span.start + 0.05 + index as f64 * 0.2).take_while(move |&at| at + 0.15 < span.end)).collect();
+        clip.words = said.iter().map(|&start| crate::clips::ClipWord { text: "w".into(), start, end: start + 0.15, confidence: 0.9, fix: None }).collect();
+        let game = plan(&clip, &inputs(&scan, &settings, "gaming"));
+        assert!(game.parts.iter().all(|part| part.layout == "full_frame_on_dark" && part.crop["picture"].width == 1920), "the whole game, not a band round a character's face: {:?}", game.parts);
+        let podcast = plan(&clip, &Inputs { layout: Some("full_frame_on_dark"), ..inputs(&scan, &settings, "podcast") });
+        assert!(podcast.parts.iter().any(|part| part.crop["picture"].width < 1920), "a podcast clip on this layout still frames the group: {:?}", podcast.parts);
+    }
+
+    #[test]
+    fn a_gaming_picture_with_no_captions_is_in_the_middle_of_the_frame_with_the_title_above_it_and_a_podcast_one_keeps_its_room_for_them() {
+        let (settings, scan) = (settings(), scan(Vec::new(), |_| Vec::new()));
+        let mut quiet = clip();
+        quiet.recipe = Some(serde_json::from_value(json!({"name": "gaming_nocam", "captions": {"off": true}})).unwrap());
+        let on_blur = |content_type| {
+            let made = plan(&quiet, &Inputs { layout: Some("full_frame_on_blur"), ..inputs(&scan, &settings, content_type) });
+            let entry = &made.layout_settings["full_frame_on_blur"];
+            (entry["placement"]["picture"].clone(), entry["safe_zones"]["title"].clone())
+        };
+        let (picture, title) = on_blur("gaming");
+        // 1080 x 608 in a frame 1920 tall: 656 above it and 656 below, and the title box (220 tall, a gap of 24 above the picture) ends before it starts.
+        assert_eq!((picture["y"].clone(), picture["height"].clone()), (json!(656), json!(608)));
+        assert!(title["y"].as_u64().unwrap() + title["height"].as_u64().unwrap() <= 656, "{title}");
+        // The same clip as a podcast: the picture is above the middle, with room under it for two lines of captions.
+        assert_eq!(on_blur("podcast").0["y"], json!(576));
     }
 
     #[test]

@@ -24,6 +24,11 @@ pub struct Signals {
     /// How late the chat answers this stream and how far its sound is trusted (measured from the two tracks; see [`lag`]).
     #[serde(default)]
     pub lag: Option<lag::Lag>,
+    /// What the picture said when the look at the stream's best windows was finished (see `gaming::look`), as one number: it stands for
+    /// the picture in the fingerprint the picks are made from. The picture read later, for the clips that were picked (`gaming::see`),
+    /// does not change it, so that picking a video does not make its own picks stale. `None` until the picture was looked at.
+    #[serde(default)]
+    pub looked: Option<u64>,
 }
 
 /// Why a window is a candidate: the signals that fired and how strongly (0 to 1).
@@ -101,6 +106,17 @@ impl Signals {
                 sound.max(0.8 * face)
             })
             .collect()
+    }
+
+    /// The picture as it is now, as one number (see `looked`): how much of it was read, what the gate makes of it and what the face shows.
+    pub fn picture_stamp(&self) -> Option<u64> {
+        use sha2::{Digest, Sha256};
+        let visual = self.visual.as_ref()?;
+        let mut hash = Sha256::new();
+        hash.update(visual.covered.iter().filter(|c| **c).count().to_le_bytes());
+        hash.update(self.factors().iter().sum::<f32>().to_le_bytes());
+        hash.update(visual.expr.iter().sum::<f32>().to_le_bytes());
+        Some(hash.finalize().iter().take(8).fold(0u64, |acc, byte| acc << 8 | u64::from(*byte)))
     }
 
     /// What the picture showed round each second (the stretch from [`SETUP`] before it to [`AFTER`] after): a second whose stretch is
@@ -264,7 +280,7 @@ impl Signals {
                 format!(
                     "quiet, then an explosion ({:.0} dB up out of near silence)",
                     a.level[at]
-                        - a.level[at.saturating_sub(BEFORE)..at]
+                        - a.level[at.saturating_sub(audio::BEFORE)..at]
                             .iter()
                             .copied()
                             .fold(f32::MAX, f32::min)
@@ -327,9 +343,6 @@ fn centre_of(raw: &[f32], near: usize) -> usize {
     tied[tied.len() / 2]
 }
 
-/// Seconds before a burst that its quietest second is looked for in (the same as the sound's own).
-const BEFORE: usize = 3;
-
 /// The windows' stretches joined where they touch, so that nothing is read or heard twice: `(start, end)`, in order.
 pub fn merged(windows: &[Window], before: f64, after: f64, duration: f64) -> Vec<(f64, f64)> {
     let mut spans: Vec<(f64, f64)> = windows
@@ -366,6 +379,7 @@ mod tests {
             chat: None,
             visual: None,
             lag: None,
+            looked: None,
         }
     }
 
@@ -450,6 +464,41 @@ mod tests {
             windows[0].peak
         );
         assert_eq!(windows[0].kinds, ["chat"]);
+    }
+
+    #[test]
+    fn a_third_of_the_balanced_windows_come_from_the_chat_each_a_delay_before_its_spike_and_apart_from_the_rest() {
+        let mut signals = quiet(700);
+        let mut chat = chat::Track {
+            heat: vec![0.0; 700],
+            messages: vec![10.0; 700],
+            laugh: vec![5.0; 700],
+            cheer: vec![0.0; 700],
+            groan: vec![0.0; 700],
+            speed: vec![3.0; 700],
+            total: 3000,
+        };
+        // A shout, and three spikes of the chat (one of them 8 s after the shout's own moment: the same one).
+        signals.audio.scream[100] = 0.9;
+        signals.audio.jump[100] = 14.0;
+        signals.audio.loud[100] = 1.0;
+        for (second, heat) in [(154usize, 1.0f32), (350, 0.9), (520, 0.8), (108, 0.7)] {
+            chat.heat[second] = heat;
+        }
+        signals.chat = Some(chat.clone());
+        signals.lag = Some(lag::Lag { seconds: 4.0, ..lag::Lag::default() });
+        let found = signals.balanced(6, 0.0, 700.0);
+        let mut peaks: Vec<f64> = found.iter().map(|window| window.peak).collect();
+        peaks.sort_by(f64::total_cmp);
+        assert!(peaks.iter().any(|peak| (peak - 150.0).abs() <= 1.0), "the spike at 154 s is a moment at 150: {peaks:?}");
+        assert!(peaks.iter().any(|peak| (peak - 346.0).abs() <= 1.0) && peaks.iter().any(|peak| (peak - 516.0).abs() <= 1.0), "{peaks:?}");
+        assert!(peaks.windows(2).all(|pair| pair[1] - pair[0] >= SPACING), "no two windows on one moment: {peaks:?}");
+        // The spike next to the shout is not a window of its own.
+        assert_eq!(peaks.len(), 4, "{peaks:?}");
+        // A chat of 200 messages or fewer is not a crowd: the windows are the plain ones.
+        chat.total = 150;
+        signals.chat = Some(chat);
+        assert_eq!(signals.balanced(6, 0.0, 700.0), signals.windows(6, 0.0, 700.0));
     }
 
     #[test]

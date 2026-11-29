@@ -38,6 +38,9 @@ const MOSAIC: f32 = 0.72;
 /// A clip with this share of dead seconds fails, and loses points above the lower one.
 const DEAD_FAIL: f32 = 0.5;
 const DEAD_WEAK: f32 = 0.3;
+/// A stream whose read seconds are dead for more than this share is one the dead-screen tests do not fit (a game whose picture holds still, a stream with
+/// a chat box or a HUD of many lines all through): the picture has nothing to say about its clips, and the gate says nothing.
+const DEAD_STREAM: f32 = 0.5;
 /// A clip whose camera has the streamer's face for less than this share of its looks fails, and loses points under the higher one.
 const STREAMER_FAIL: f32 = 0.30;
 const STREAMER_WEAK: f32 = 0.60;
@@ -87,6 +90,9 @@ impl Gate {
 /// stretch round it is weak and 0 where it fails. Seconds the picture was not read for count fully.
 pub fn factors(track: &Track, before: usize, after: usize) -> Vec<f32> {
     let usual = usual_detail(track);
+    if mostly_dead(track, usual) {
+        return vec![1.0; track.covered.len()];
+    }
     (0..track.covered.len())
         .map(|second| {
             if !track.covered[second] {
@@ -112,20 +118,25 @@ pub struct Passed {
 }
 
 /// Puts every pick through the gate for the stretch it was shaped to: a failing pick is dropped, a weak one loses [`Gate::penalty`] points
-/// (and says why in its adjustments), and the rest stay. The picks are left best first.
+/// (and says why in its adjustments), and the rest stay. The picks are left best first. When every pick fails, none is dropped: that says more
+/// about the tests than about the picks, and a find that gives no clips at all is worse than one that gives weak ones; they lose the points of
+/// a failing clip instead.
 pub fn apply(picks: &mut Vec<crate::picks::Pick>, signals: &super::windows::Signals) -> Passed {
+    let gates: Vec<Option<Gate>> = picks.iter().map(|pick| signals.gate(pick.start.floor() as usize, pick.end.ceil() as usize)).collect();
+    let all_fail = !picks.is_empty() && gates.iter().all(|gate| gate.as_ref().is_some_and(|gate| gate.verdict == Verdict::Fail));
     let mut passed = Passed::default();
+    let mut gates = gates.into_iter();
     picks.retain_mut(|pick| {
-        let Some(gate) = signals.gate(pick.start.floor() as usize, pick.end.ceil() as usize) else {
+        let Some(gate) = gates.next().flatten() else {
             return true;
         };
         match gate.verdict {
             Verdict::Good => true,
-            Verdict::Fail => {
+            Verdict::Fail if !all_fail => {
                 passed.dropped += 1;
                 false
             }
-            Verdict::Weak => {
+            Verdict::Weak | Verdict::Fail => {
                 passed.weakened += 1;
                 pick.total -= gate.penalty();
                 pick.adjustments.push(crate::picks::Adjustment {
@@ -233,9 +244,22 @@ pub fn lines_of_text(
     Ok(counts)
 }
 
-/// What the picture says about the seconds `from` to `to`; `None` when it was not read for most of them.
+/// What the picture says about the seconds `from` to `to`; `None` when it was not read for most of them, and for a stream that is mostly dead
+/// screens (see [`DEAD_STREAM`]).
 pub fn check(track: &Track, from: usize, to: usize) -> Option<Gate> {
-    check_with(track, usual_detail(track), from, to)
+    let usual = usual_detail(track);
+    if mostly_dead(track, usual) {
+        return None;
+    }
+    check_with(track, usual, from, to)
+}
+
+/// Whether more of the stream's read seconds are dead screens than [`DEAD_STREAM`] allows, given its `usual` sharpness: the dead-screen tests do not fit
+/// such a stream, and what they say of its clips is left out.
+pub fn mostly_dead(track: &Track, usual: f32) -> bool {
+    let read = (0..track.covered.len()).filter(|second| track.covered[*second]).count();
+    let dead = (0..track.covered.len()).filter(|second| dead_second(track, usual, *second)).count();
+    read > 0 && dead as f32 > DEAD_STREAM * read as f32
 }
 
 /// What a second's game picture is: blurred (a pause or photo screen), a menu or map, a mosaic of blocks.
@@ -261,6 +285,9 @@ pub fn dead_second(track: &Track, usual: f32, second: usize) -> bool {
 /// seconds long: the first second of it. `None` when the clip ends on play, or the picture was not read.
 pub fn dead_tail(track: &Track, from: usize, to: usize, least: usize) -> Option<usize> {
     let usual = usual_detail(track);
+    if mostly_dead(track, usual) {
+        return None;
+    }
     let to = to.min(track.covered.len());
     let mut start = to;
     while start > from && track.covered[start - 1] && {
@@ -423,7 +450,6 @@ pub fn finish(track: &mut Track) {
         .collect();
     let usual = usual_print(&prints);
     track.usual = usual.map(|(print, _)| print);
-    track.same = usual.map_or(SAME, |(_, radius)| radius);
     let is_streamer = |seen: &Seen| {
         usual.is_some_and(|(print, radius)| face::distance(&seen.print, &print) <= radius)
     };
@@ -491,7 +517,7 @@ mod tests {
     use crate::gaming::face::Looks;
 
     fn seen_with(print: Print, jaw: f32) -> Seen {
-        Seen { x: 0.5, y: 0.5, h: 0.4, jaw, eyes: 0.1, brows: 0.1, smile: 0.0, lean: 0.02, print }
+        Seen { x: 0.5, y: 0.5, h: 0.4, jaw, eyes: 0.1, brows: 0.1, lean: 0.02, print }
     }
 
     const SPEED: Print = [0.40, 0.31, 0.55, 0.30, 0.30, 0.12, 0.86, 0.45, 0.50, 1.30, 0.80, 0.52, 0.45, 0.45, 0.42];
@@ -652,6 +678,81 @@ mod tests {
         assert!((weak.total - 7.5).abs() < 1e-4 && weak.adjustments.last().unwrap().points < 0.0);
         // Best first again: 8, 8, 7.5.
         assert!(picks.windows(2).all(|w| w[0].total >= w[1].total));
+    }
+
+    #[test]
+    fn a_sharp_picture_that_does_not_move_at_all_is_dead_and_a_busy_one_that_moves_a_little_is_not_a_menu() {
+        let mut track = stream(100, 0..0);
+        // A sharp second (as sharp as the usual) that is frozen, or black: dead whatever it shows. The same second moving a little is alive.
+        track.still[10] = 0.3;
+        track.still[11] = 1.0;
+        // A HUD or a chat box of nine lines: a menu when the picture holds still, play when it moves more than a held picture does.
+        track.lines[20] = 9.0;
+        track.still[20] = 1.5;
+        track.lines[21] = 9.0;
+        track.still[21] = 2.5;
+        let usual = usual_detail(&track);
+        assert!(dead_second(&track, usual, 10) && !dead_second(&track, usual, 11));
+        assert!(dead_second(&track, usual, 20) && !dead_second(&track, usual, 21));
+    }
+
+    #[test]
+    fn a_second_counts_for_all_in_a_ranking_a_weak_stretch_for_less_and_a_failing_one_for_nothing() {
+        let mut track = stream(300, 0..0);
+        // 100..130 is a pause screen, 200..204 a short dead stretch.
+        for s in (100..130).chain(200..204) {
+            track.detail[s] = 2.0;
+            track.still[s] = 0.3;
+        }
+        finish(&mut track);
+        // Each second counts for the ten seconds from it on.
+        let factors = factors(&track, 0, 10);
+        assert_eq!((factors[50], factors[100], factors[195]), (1.0, 0.0, WEAK_FACTOR));
+        // A second the picture was not read for counts fully.
+        let mut unread = track.clone();
+        unread.covered[100] = false;
+        assert_eq!(super::factors(&unread, 0, 10)[100], 1.0);
+    }
+
+    #[test]
+    fn a_stream_whose_screens_are_mostly_dead_is_not_judged_by_them_and_a_find_never_loses_every_pick_to_the_gate() {
+        use crate::gaming::windows::Signals;
+        // A game whose picture holds still (cards, chess): seven seconds of ten are dead, so no clip of it is judged by that.
+        let mut held = stream(300, 0..0);
+        for s in 0..300 {
+            if s % 10 < 7 {
+                held.detail[s] = 2.0;
+                held.still[s] = 0.3;
+            }
+        }
+        finish(&mut held);
+        assert!(mostly_dead(&held, usual_detail(&held)));
+        assert!(check(&held, 100, 130).is_none());
+        assert!(factors(&held, 0, 10).iter().all(|f| *f == 1.0));
+        assert_eq!(dead_tail(&held, 100, 107, 2), None);
+        let signals = Signals { visual: Some(held), seconds: 300, ..Signals::default() };
+        let pick = |start: f64, total: f32| crate::gaming::shape::tests::a_pick_scored(start, start + 15.0, total);
+        let mut picks = vec![pick(100.0, 8.0), pick(200.0, 7.0)];
+        assert_eq!(apply(&mut picks, &signals), Passed::default());
+        assert_eq!((picks[0].total, picks[1].total), (8.0, 7.0));
+        // A normal stream with a few dead stretches in which every pick lands: the picks stay, with the points of a failing clip off.
+        let mut track = stream(600, 0..0);
+        for s in (100..130).chain(300..330) {
+            track.detail[s] = 2.0;
+            track.still[s] = 0.3;
+        }
+        finish(&mut track);
+        assert!(!mostly_dead(&track, usual_detail(&track)));
+        let signals = Signals { visual: Some(track), seconds: 600, ..Signals::default() };
+        let mut every = vec![pick(105.0, 9.0), pick(305.0, 8.0)];
+        let passed = apply(&mut every, &signals);
+        assert_eq!(passed, Passed { dropped: 0, weakened: 2 });
+        assert_eq!(every.len(), 2);
+        assert!((every[0].total - 5.0).abs() < 1e-4 && (every[1].total - 4.0).abs() < 1e-4, "{:?}", every.iter().map(|p| p.total).collect::<Vec<_>>());
+        // One pick that does not fail is a reason to drop the ones that do, as before.
+        let mut some = vec![pick(105.0, 9.0), pick(400.0, 8.0)];
+        assert_eq!(apply(&mut some, &signals), Passed { dropped: 1, weakened: 0 });
+        assert_eq!(some.len(), 1);
     }
 
     #[test]

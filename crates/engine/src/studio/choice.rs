@@ -224,7 +224,7 @@ const FROM_START: &str = "off";
 /// The kind of video whose frames are layouts of their own (see [`StyleChoice::conflict_in`]).
 const GAMING: &str = "gaming";
 /// How long the sound of a gaming clip fades out at its end, in seconds (the gaming presets' own).
-const GAMING_FADE: f64 = 0.2;
+pub(super) const GAMING_FADE: f64 = 0.2;
 
 /// What an option is on a video of `kind`: its mapping, or the part of it that says what it is for podcasts.
 pub(super) fn resolve<'a>(mapping: &'a Mapping, kind: &str) -> &'a Mapping {

@@ -131,7 +131,8 @@ fn note(pick: &mut Pick, text: String) {
 /// Checks every pick of `picks` (see [`check`]) and takes out those that are not clips. Returns how many were moved and how many dropped.
 pub fn apply(picks: &mut Vec<Pick>, transcript: &Transcript, signals: Option<&Signals>, duration: f64) -> (usize, usize) {
     let usual = signals.and_then(|signals| signals.visual.as_ref()).map_or(0.0, super::gate::usual_detail);
-    let dead = |at: f64| signals.and_then(|signals| signals.visual.as_ref()).is_some_and(|track| super::gate::dead_second(track, usual, at.max(0.0) as usize));
+    let off = signals.and_then(|signals| signals.visual.as_ref()).is_some_and(|track| super::gate::mostly_dead(track, usual));
+    let dead = |at: f64| !off && signals.and_then(|signals| signals.visual.as_ref()).is_some_and(|track| super::gate::dead_second(track, usual, at.max(0.0) as usize));
     let (mut moved, before) = (0, picks.len());
     picks.retain_mut(|pick| match check(pick, transcript, signals, &dead, duration) {
         Checked::Fine => true,
@@ -167,7 +168,7 @@ mod tests {
     }
 
     fn joke(start: f64, end: f64) -> Joke {
-        Joke { kind: JokeKind::Fail, line: "I didn't even click that".into(), why: "he fell out by accident".into(), laugh: 8, pop: String::new(), on_screen: String::new(), start, end }
+        Joke { kind: JokeKind::Fail, line: "I didn't even click that".into(), why: "he fell out by accident".into(), laugh: 8, on_screen: String::new(), start, end }
     }
 
     fn pick(start: f64, end: f64, line: (f64, f64)) -> Pick {
@@ -179,7 +180,7 @@ mod tests {
 
     fn quiet(seconds: usize) -> Signals {
         let audio = audio::Track { level: vec![-30.0; seconds], jump: vec![0.0; seconds], loud: vec![0.0; seconds], scream: vec![0.0; seconds], laugh: vec![0.0; seconds], burst: vec![0.0; seconds] };
-        Signals { version: 1, seconds, audio, chat: None, visual: None, lag: None }
+        Signals { version: 1, seconds, audio, chat: None, visual: None, lag: None, looked: None }
     }
 
     const LIVE: &dyn Fn(f64) -> bool = &|_| false;

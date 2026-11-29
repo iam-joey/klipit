@@ -4,8 +4,8 @@
 //! Vision for the face and its outline, MediaPipe's blendshape networks for how wide the mouth and the eyes are open, how high the
 //! brows are). For each look the biggest face gives:
 //!
-//! * a **print** of who it is: the colour of the cheeks, of the hair above the head and of the shirt below it, which is what tells the
-//!   streamer from a friend who sits down in front of the same camera;
+//! * a **print** of who it is: the colour of the cheeks and of the hair above the head, and the shape of the face, which is what tells the
+//!   streamer from a friend who sits down in front of the same camera (the shirt is left out, see [`Print`]);
 //! * what it **shows**: mouth open, eyes wide, brows up, how fast it leaned in (its size and place changing) and whether it
 //!   disappeared behind hands or out of the frame.
 //!
@@ -53,11 +53,10 @@ pub struct Seen {
     pub x: f32,
     pub y: f32,
     pub h: f32,
-    /// The mouth open, the eyes wide, the brows up (the higher of the two ends), the smile; each from 0 to 1.
+    /// The mouth open, the eyes wide, the brows up (the higher of the two ends); each from 0 to 1.
     pub jaw: f32,
     pub eyes: f32,
     pub brows: f32,
-    pub smile: f32,
     /// How fast the face moved at this look against the one before it: its height changing (a lean in or back) and its middle moving,
     /// both in face heights. 0 at the first look.
     pub lean: f32,
@@ -239,7 +238,6 @@ pub fn read(
                         jaw: 0.0,
                         eyes: 0.0,
                         brows: 0.0,
-                        smile: 0.0,
                         lean: 0.0,
                         print: print_of(&picture, &face),
                     };
@@ -280,7 +278,6 @@ fn apply(face: &mut Seen, blend: &Blend, shape: &[f32; SHAPE]) {
     face.jaw = blend.jaw_open;
     face.eyes = blend.eye_wide;
     face.brows = blend.brow_inner.max(blend.brow_outer);
-    face.smile = blend.smile;
 }
 
 /// How far a face moved between two looks, in face heights: its size changing (a lean in or back) and its middle moving.
@@ -343,7 +340,7 @@ mod tests {
         let (w, h) = (100, 100);
         let data = flat(w, h, [180, 140, 110]);
         let picture = Rgb { width: w, height: h, data: &data };
-        // The head touches the top of the frame: no hair patch; the shirt is below the frame too.
+        // The head touches the top of the frame: no hair patch.
         let top = print_of(&picture, &face_at(20.0, 2.0, 40.0, 40.0));
         assert!(top[3] < 0.0 && top[0] >= 0.0);
         let mut full = print_of(&picture, &face_at(20.0, 20.0, 20.0, 20.0));
@@ -355,7 +352,7 @@ mod tests {
     }
 
     fn seen(x: f32, y: f32, h: f32) -> Seen {
-        Seen { x, y, h, jaw: 0.0, eyes: 0.0, brows: 0.0, smile: 0.0, lean: 0.0, print: [0.3; PRINT] }
+        Seen { x, y, h, jaw: 0.0, eyes: 0.0, brows: 0.0, lean: 0.0, print: [0.3; PRINT] }
     }
 
     #[test]

@@ -581,6 +581,9 @@ enum StyleAction {
         /// The emoji at the end of the title bar, by the name of its sticker (skull, fire, eyes...).
         #[arg(long)]
         emoji: Option<String>,
+        /// A gaming style only: the last half second of the clip's picture and sound fades out, instead of the sound fading for a fifth of a second and the picture stopping dead.
+        #[arg(long)]
+        soft_landing: bool,
     },
 }
 
@@ -2059,6 +2062,7 @@ fn apply_style(input: &str, clip: &str, lazy_captions: bool, action: StyleAction
             logo,
             title,
             emoji,
+            soft_landing,
         } => {
             custom = recipes::Customise {
                 handle: handle.clone(),
@@ -2070,6 +2074,7 @@ fn apply_style(input: &str, clip: &str, lazy_captions: bool, action: StyleAction
                 untitled: false,
                 watermark: None,
                 mark_text: None,
+                soft_landing: *soft_landing,
             };
             recipes::Action::Apply { preset, custom: &custom }
         }

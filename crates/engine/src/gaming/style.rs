@@ -13,11 +13,7 @@ pub fn for_clip(name: &'static str, clip: &ClipFile) -> (&'static str, Customise
             .parts
             .iter()
             .all(|part| matches!(part.layout.as_str(), "full_frame_on_dark" | "full_frame_on_blur"));
-    let name = if without_camera && name != "gaming_nocam" {
-        "gaming_nocam"
-    } else {
-        name
-    };
+    let name = if without_camera { "gaming_nocam" } else { name };
     let hook = clip.hook.lines.join(" ");
     let custom = match title::parse(&hook) {
         Some(found) => Customise {

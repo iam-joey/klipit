@@ -657,6 +657,9 @@ describe("a gaming video", () => {
     expect(planKeyOf(gaming, gchoice({ frame: "wide", bg: "blur" }), {})).toBe("frame:wide~blur");
     expect(planKeyOf(gaming, gchoice({ frame: "split", bg: "blur" }), {})).toBe("frame:split");
     expect(planKeyOf(catalog, choiceWith({ frame: "centered", bg: "blur" }), {})).toBe("frame:centered");
+    // The background step's tiles are drawn from the plan of the other background: asked for with the first ones.
+    expect(plansNeeded(gaming, gchoice({ frame: "wide", bg: "black" }), {})).toEqual(expect.arrayContaining(["frame:wide", "frame:wide~blur"]));
+    expect(plansNeeded(gaming, gchoice({ frame: "centered", bg: "blur" }), {})).toEqual(expect.arrayContaining(["frame:centered~blur", "frame:centered"]));
   });
 
   it("keeps the gaming title box in the preview, with the words and emoji the engine made of the hook, and the captions' look is the gaming one", () => {
@@ -684,6 +687,12 @@ describe("a gaming video", () => {
   it("knows the choice of a gaming clip made before the studio: face on top, no captions, a title box", () => {
     const clip = { ...look.clip, recipe: { name: "gaming_seam", captions: { off: true }, title: { mode: "bar" } }, captions: { style: "gaming", keywords: [] }, effects: [], parts: look.clip.parts.map((part) => ({ ...part, layout: "facecam_above_gameplay" })) } as unknown as typeof look.clip;
     expect(choiceOfClip(gaming, clip, openings)).toMatchObject({ frame: "split", capLook: "none", headline: "on" });
+  });
+
+  it("reads a gaming clip all on the blur layout as the whole picture on a blurred background, and one all on the dark layout as the wide clip, never as the camera frame", () => {
+    const on = (layout: string) => ({ ...look.clip, recipe: { name: "gaming_nocam", captions: { off: true }, title: { mode: "bar" } }, captions: { style: "gaming", keywords: [] }, effects: [], parts: look.clip.parts.map((part) => ({ ...part, layout })) }) as unknown as typeof look.clip;
+    expect(choiceOfClip(gaming, on("full_frame_on_blur"), openings)).toMatchObject({ frame: "centered", bg: "blur" });
+    expect(choiceOfClip(gaming, on("full_frame_on_dark"), openings)).toMatchObject({ frame: "wide", bg: "black" });
   });
 });
 

@@ -238,13 +238,13 @@ test('gaming: one white rounded box round all the lines of the title, black text
   const middle = Math.round((box.x0 + box.x1) / 2);
   const whites = Array.from({ length: box.y1 - box.y0 - 80 }, (_, i) => at(box.x0 + 12, box.y0 + 40 + i));
   assert.ok(whites.every((pixel) => pixel[0] === 255 && pixel[1] === 255 && pixel[2] === 255 && pixel[3] === 255), 'one white box with no gap between lines');
-  // The text is dark: some pixel in the middle row of the box is nearly black.
+  // The text is dark: some pixel in the middle row of the upper line (the title has two) is nearly black.
   let dark = 0;
-  for (let x = box.x0; x < box.x1; x++) if (at(x, Math.round((box.y0 + box.y1) / 2))[0]! < 60) dark++;
-  assert.ok(dark > 10, `${dark} dark pixels in the middle of the box (x ${middle})`);
+  for (let x = box.x0; x < box.x1; x++) if (at(x, Math.round(box.y0 + (box.y1 - box.y0) / 4 + 8))[0]! < 60) dark++;
+  assert.ok(dark > 10, `${dark} dark pixels in the upper line of the box (x ${middle})`);
 });
 
-test('gaming: the title has two or three lines for a title of about eight words, and an emoji sticker stays in the box', async () => {
+test('gaming: the title has two lines for a title of six to eight words, and an emoji sticker stays in the box', async () => {
   const clip = changed(seamClip(), (copy) => {
     copy.recipe!.title = { mode: 'bar', text: 'Speed shocked after seeing the ending', emoji: 'crying' };
   });
