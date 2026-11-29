@@ -127,11 +127,7 @@ fn bed_to_set(chat: &ClipChat, args: &Map<String, Value>) -> Result<Music> {
     let mood = asked
         .or(old.as_ref().and_then(|old| old.mood))
         .unwrap_or_else(|| select::mood_of(chat.clip()));
-    let mut music =
-        select::bed_for(&home, &library, chat.clip(), mood, &current).ok_or_else(|| {
-            Problem::new(Code::BadInput, "There is no song to choose from: no music folder is set, or it has no songs.")
-                .fix("Choose a music folder with songs in Settings.")
-        })?;
+    let mut music = select::bed_for(&home, &library, chat.clip(), mood, &current).ok_or_else(select::no_song)?;
     if current.iter().any(|used| *used == music.track) {
         return Err(bad(format!(
             "That is the only song for the mood {}: try another mood, or name a song.",

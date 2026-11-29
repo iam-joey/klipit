@@ -112,12 +112,13 @@ export function sizeNote(size: SizeOption): string {
 }
 
 /** The changes in a restyle bar, without what is as it was. Empty when nothing changed. */
-export function restyleChanges(now: { layout: string; style: string; soundsOn: boolean; volume: number; swears: SwearMode }, was: { soundsOn: boolean; volume: number; swears: SwearMode }): RestyleOptions {
+export function restyleChanges(now: { layout: string; style: string; soundsOn: boolean; volume: number; musicOn: boolean; swears: SwearMode }, was: { soundsOn: boolean; volume: number; musicOn: boolean; swears: SwearMode }): RestyleOptions {
   const changes: RestyleOptions = {};
   if (now.layout) changes.layout = now.layout;
   if (now.style) changes.style = now.style;
   if (now.soundsOn !== was.soundsOn) changes.sounds_on = now.soundsOn;
   if (now.volume !== was.volume) changes.sounds_volume = now.volume;
+  if (now.musicOn !== was.musicOn) changes.music = now.musicOn;
   if (now.swears !== was.swears) changes.swears = now.swears;
   return changes;
 }

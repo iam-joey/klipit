@@ -12,12 +12,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::captions;
-use crate::clips::{self, Cleanup, ClipFile, Part, Rect, SwearMode};
+use crate::clips::{self, Cleanup, ClipFile, Music, Part, Rect, SwearMode};
 use crate::layouts::plan::FACECAM_LAYOUT;
 use crate::layouts::run::{clip_files, confirmed_camera};
 use crate::layouts::slot;
+use crate::music::{self, select};
 use crate::picks;
 use crate::problem::{Code, Problem};
+use crate::recipes::PresetMusic;
 use crate::results;
 use crate::speech;
 use crate::studio::{self, StyleChoice};
@@ -129,6 +131,10 @@ pub struct Restyle {
     /// A look from Style Studio for the clips (see `studio`): the layout, captions, effects and music it chooses. Refused together with
     /// `layout` or `style`, which it would only contradict.
     pub studio: Option<StyleChoice>,
+    /// Whether the clips have a song: `false` takes the song off every clip, `true` gives each clip that has none a song of the person's music
+    /// folder, chosen as for a new video (see [`songs_for`]). A clip that is so already is not touched. Refused together with `studio`, which says
+    /// what the music is itself.
+    pub music: Option<bool>,
     /// Only this clip, by its id, instead of every clip of the video.
     pub clip: Option<String>,
 }
@@ -163,6 +169,12 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Resu
             "Change those in Style Studio, or leave them out.",
         ));
     }
+    if built.is_some() && change.music.is_some() {
+        return Err(bad(
+            "A look from Style Studio already says whether the clips have music.",
+            "Change the music in Style Studio, or leave it out.",
+        ));
+    }
     let mut styler = built
         .clone()
         .zip(change.studio.as_ref())
@@ -178,6 +190,11 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Resu
             ));
         }
     }
+    // The songs are chosen before any clip is written, so that with no song to choose from every clip is left as it was.
+    let mut songs = match change.music {
+        Some(true) => songs_for(home, folder, &files)?,
+        _ => BTreeMap::new(),
+    };
     for file in files {
         let mut clip = clips::load(&file)?;
         let before = clip.clone();
@@ -193,6 +210,12 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Resu
         if let Some(styler) = &mut styler {
             styler.put_on(&mut clip)?;
         }
+        if change.music == Some(false) {
+            clip.clear_music()?;
+        }
+        if let Some(song) = songs.remove(&file) {
+            clip.set_music(song)?;
+        }
         if clip != before {
             clips::save(&file, &clip)?;
         }
@@ -200,6 +223,38 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Resu
     Ok(layout
         .map(str::to_string)
         .or_else(|| built.and_then(|built| built.layout)))
+}
+
+/// A song for each clip of `files` that has none, by its file, for turning the music on: the song `clipkit music auto` would choose (by the
+/// clip's mood, another than the songs the video's clips have while one is left), and as loud and with the rise the clip's style gave it when
+/// the clip was made, when its style says (a style keeps that on the recipe). Refused when a clip needs a song and there is none to choose from.
+/// Nothing is written here.
+fn songs_for(home: &Path, folder: &Path, files: &[PathBuf]) -> Result<BTreeMap<PathBuf, Music>> {
+    let library = music::Library::open(home)?;
+    let mut used = Vec::new();
+    for file in clip_files(folder)? {
+        used.extend(clips::load(&file)?.music.iter().flat_map(Music::used));
+    }
+    let mut songs = BTreeMap::new();
+    for file in files {
+        let clip = clips::load(file)?;
+        if clip.music.is_some() {
+            continue;
+        }
+        let styled: Option<PresetMusic> = clip
+            .recipe
+            .as_ref()
+            .and_then(|recipe| recipe.music.clone())
+            .and_then(|kept| serde_json::from_value(kept).ok());
+        let song = match styled {
+            Some(styled) => styled.bed(home, &library, &clip, &used),
+            None => select::bed_for(home, &library, &clip, select::mood_of(&clip), &used),
+        }
+        .ok_or_else(select::no_song)?;
+        used.extend(song.used());
+        songs.insert(file.clone(), song);
+    }
+    Ok(songs)
 }
 
 /// Puts a clip back to "not planned yet", so that planning chooses its layout again. A layout a person picked is not touched
@@ -710,6 +765,131 @@ mod tests {
             .unwrap_err(),
         );
         assert_eq!(problem.code, Code::BadInput);
+    }
+
+    /// A video's work folder with two clips and no music, and the two clip files.
+    fn folder_with_two_clips(label: &str) -> (PathBuf, [PathBuf; 2]) {
+        let (folder, file) = folder_with_clip(label);
+        let other = folder.join(clips::CLIPS_FOLDER).join("2-other.json");
+        let mut second = clips::load(&file).unwrap();
+        second.id = "2-other".into();
+        clips::save(&other, &second).unwrap();
+        (folder, [file, other])
+    }
+
+    /// The change the Music switch asks for.
+    fn music_switch(on: bool) -> Restyle {
+        Restyle {
+            music: Some(on),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn music_on_gives_each_clip_with_none_a_song_of_the_folder_and_music_off_takes_them_off_and_the_same_again_changes_nothing() {
+        let (folder, files) = folder_with_two_clips("adjust-music");
+        let home = scratch("adjust-music-home");
+        crate::music::testing::own_songs(&home, "adjust-music-songs", &[("one", "One", Some("Ann"), "funny"), ("two", "Two", Some("Bo"), "funny")]);
+        let beds = || files.clone().map(|file| clips::load(&file).unwrap().music);
+        let written = || files.clone().map(|file| std::fs::read_to_string(file).unwrap());
+        // Off for clips that have no song: nothing is written.
+        let bare = written();
+        restyle(&folder, &home, &music_switch(false), "podcast").unwrap();
+        assert_eq!(written(), bare);
+        // On for one clip: it gets a song for its mood, at the mood's level; the other is not touched.
+        let one = Restyle {
+            clip: Some("2-other".into()),
+            ..music_switch(true)
+        };
+        assert_eq!(restyle(&folder, &home, &one, "podcast").unwrap(), None, "the layouts stay as they are");
+        let [first, second] = beds();
+        let second = second.unwrap();
+        assert_eq!((first, second.mood, second.level), (None, Some(music::Mood::Funny), music::Mood::Funny.level()));
+        // On for all: the clip that has a song keeps it, the other gets the song the video has not used yet.
+        restyle(&folder, &home, &music_switch(true), "podcast").unwrap();
+        let [first, kept] = beds();
+        assert_eq!(kept.as_ref(), Some(&second));
+        assert_ne!(first.unwrap().track, second.track);
+        // On again: every clip has a song, so nothing is written.
+        let with_songs = written();
+        restyle(&folder, &home, &music_switch(true), "podcast").unwrap();
+        assert_eq!(written(), with_songs);
+        // Off: no clip has a song, as an edit that can be undone; off again writes nothing.
+        restyle(&folder, &home, &music_switch(false), "podcast").unwrap();
+        assert_eq!(beds(), [None, None]);
+        let mut undone = clips::load(&files[1]).unwrap();
+        undone.undo().unwrap();
+        assert_eq!(undone.music, Some(second));
+        let without = written();
+        restyle(&folder, &home, &music_switch(false), "podcast").unwrap();
+        assert_eq!(written(), without);
+    }
+
+    #[test]
+    fn music_on_with_no_song_to_choose_from_is_refused_before_anything_changes() {
+        let (folder, files) = folder_with_two_clips("adjust-music-none");
+        // No music folder is set in this home.
+        let home = scratch("adjust-music-none-home");
+        // The first clip has a song from before, the second has none and would need one.
+        let mut first = clips::load(&files[0]).unwrap();
+        first.set_music(Music::new("old-song")).unwrap();
+        clips::save(&files[0], &first).unwrap();
+        let written = || files.clone().map(|file| std::fs::read_to_string(file).unwrap());
+        let before = written();
+        let with_swears = Restyle {
+            swears: Some(SwearMode::StarBleep),
+            ..music_switch(true)
+        };
+        let problem = Problem::of(&restyle(&folder, &home, &with_swears, "podcast").unwrap_err());
+        assert_eq!(problem.code, Code::BadInput);
+        assert_eq!(problem.message, "There is no song to choose from: no music folder is set, or it has no songs.");
+        assert_eq!(written(), before, "the swear words are not changed either");
+        // The clip that has its song already asks for none: on for it alone is done, and changes nothing.
+        let one = Restyle {
+            clip: Some("1-kai".into()),
+            ..music_switch(true)
+        };
+        restyle(&folder, &home, &one, "podcast").unwrap();
+        assert_eq!(written(), before);
+        // Off needs no song.
+        restyle(&folder, &home, &music_switch(false), "podcast").unwrap();
+        assert!(clips::load(&files[0]).unwrap().music.is_none());
+    }
+
+    #[test]
+    fn a_song_given_back_is_as_the_clips_look_had_it_and_a_look_and_the_music_switch_together_are_refused() {
+        // A look is put on with the songs of the home in use.
+        crate::process::with_home("adjust-music-look", || {
+            let home = crate::paths::home();
+            crate::music::testing::own_songs(&home, "adjust-music-look-songs", &[("one", "One", Some("Ann"), "funny")]);
+            let (folder, file) = folder_with_clip("adjust-music-look-video");
+            let mut choice = StyleChoice::default();
+            choice.set("music", "rise");
+            let look = Restyle {
+                studio: Some(choice),
+                ..Default::default()
+            };
+            restyle(&folder, &home, &look, "podcast").unwrap();
+            let styled = clips::load(&file).unwrap();
+            let bed = styled.music.clone().unwrap();
+            assert!(bed.rise.is_some(), "the look's song rises at the end");
+            // Off takes the song off and leaves the rest of the look; on gives the song back as the look had it.
+            restyle(&folder, &home, &music_switch(false), "podcast").unwrap();
+            let off = clips::load(&file).unwrap();
+            assert!(off.music.is_none());
+            assert_eq!((&off.recipe, &off.effects, &off.captions), (&styled.recipe, &styled.effects, &styled.captions));
+            restyle(&folder, &home, &music_switch(true), "podcast").unwrap();
+            assert_eq!(clips::load(&file).unwrap().music, Some(bed));
+            // Both in one change: the look says the music itself, so it is refused and nothing is written.
+            let before = std::fs::read_to_string(&file).unwrap();
+            let both = Restyle {
+                music: Some(false),
+                ..look
+            };
+            let problem = Problem::of(&restyle(&folder, &home, &both, "podcast").unwrap_err());
+            assert_eq!(problem.message, "A look from Style Studio already says whether the clips have music.");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        });
     }
 
     #[test]

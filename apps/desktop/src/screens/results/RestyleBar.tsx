@@ -4,16 +4,21 @@ import { restyleChanges } from "../../lib/results";
 import { SwearSelect } from "../../lib/swears";
 import { Button, Card as Panel, Switch } from "../../ui";
 
-/** Changes the look of every clip at once. The clips are drawn again; the model is not asked again. */
-export function RestyleBar({ cards, choices, onApply }: { cards: Card[]; choices: Choices | null; onApply: (changes: RestyleOptions) => void }) {
-  // The clips of a video all do the same about swear words, so the first says.
-  const was = { soundsOn: cards.length > 0 && cards.every((card) => card.sounds_on), volume: 1, swears: cards[0]?.swears ?? "show" };
+/**
+ * Changes the look of every clip at once, and whether they have music. The clips are drawn again; the model is not asked again.
+ *
+ * Songs come only from the person's music folder, so with none set (`hasMusicFolder`) the music cannot be turned on, only off.
+ */
+export function RestyleBar({ cards, choices, hasMusicFolder, onChooseMusicFolder, onApply }: { cards: Card[]; choices: Choices | null; hasMusicFolder: boolean; onChooseMusicFolder: () => void; onApply: (changes: RestyleOptions) => void }) {
+  // The clips of a video all do the same about swear words, so the first says. The music is on when any clip has a song, so that off takes them all off.
+  const was = { soundsOn: cards.length > 0 && cards.every((card) => card.sounds_on), volume: 1, musicOn: cards.some((card) => card.music_on), swears: cards[0]?.swears ?? "show" };
   const [layout, setLayout] = useState("");
   const [style, setStyle] = useState("");
   const [soundsOn, setSoundsOn] = useState(was.soundsOn);
   const [volume, setVolume] = useState(was.volume);
+  const [musicOn, setMusicOn] = useState(was.musicOn);
   const [swears, setSwears] = useState<SwearMode>(was.swears);
-  const changes = restyleChanges({ layout, style, soundsOn, volume, swears }, was);
+  const changes = restyleChanges({ layout, style, soundsOn, volume, musicOn, swears }, was);
   const changed = Object.keys(changes).length > 0;
 
   return (
@@ -54,10 +59,22 @@ export function RestyleBar({ cards, choices, onApply }: { cards: Card[]; choices
               <input type="range" min={0} max={2} step={0.1} style={{ width: 110 }} value={volume} disabled={!soundsOn} onChange={(e) => setVolume(Number(e.target.value))} aria-label="Sound effects volume for all clips" />
             </div>
           </div>
+          <div className="labelled">
+            <span>Music</span>
+            <div className="row">
+              <Switch checked={musicOn} onChange={setMusicOn} disabled={!hasMusicFolder && !was.musicOn} label="Music for all clips" />
+            </div>
+          </div>
           <Button variant="primary" disabled={!changed} onClick={() => onApply(changes)} style={{ alignSelf: "flex-end" }}>
             Apply to all clips
           </Button>
         </div>
+        {!hasMusicFolder ? (
+          <div className="row spread">
+            <p className="muted small">No music folder is set, so clips cannot be given a song. Choose a folder of your songs to turn music on.</p>
+            <Button onClick={onChooseMusicFolder}>Choose music folder…</Button>
+          </div>
+        ) : null}
       </div>
     </Panel>
   );
