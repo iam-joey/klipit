@@ -133,10 +133,13 @@ pub enum Framing {
     Square,
     /// The same in a wide window (16:9): a close-up of whoever is in the shot, head and shoulders, and the whole wide shot where two or more people are in it.
     Close,
+    /// The wide window made narrower, with room at both sides: the picture of the "head window" look, which sits in the dark box of a drawn background
+    /// (`studio::art`) with one small word under it.
+    Head,
 }
 
 impl Framing {
-    pub const ALL: [Framing; 9] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio, Framing::Tall, Framing::Square, Framing::Close];
+    pub const ALL: [Framing; 10] = [Framing::Solo, Framing::Centered, Framing::Wide, Framing::Split, Framing::Pip, Framing::Trio, Framing::Tall, Framing::Square, Framing::Close, Framing::Head];
 
     /// The list's own id of the frame (how it is written in a clip file and in `catalog.json`).
     pub fn name(self) -> &'static str {
@@ -150,6 +153,7 @@ impl Framing {
             Framing::Tall => "tall",
             Framing::Square => "square",
             Framing::Close => "close",
+            Framing::Head => "head",
         }
     }
 
@@ -168,9 +172,14 @@ impl Framing {
         match self {
             Framing::Tall => Some(1350),
             Framing::Square => Some(1080),
-            Framing::Close => Some(608),
+            Framing::Close | Framing::Head => Some(608),
             _ => None,
         }
+    }
+
+    /// How far the window of the frame is kept from the sides of the 1080-wide frame, when that is the frame's own (not the padding of the style).
+    pub fn inset(self) -> Option<u32> {
+        (self == Framing::Head).then_some(114)
     }
 }
 

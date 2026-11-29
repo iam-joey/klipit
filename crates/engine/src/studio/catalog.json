@@ -135,6 +135,19 @@
               }
             },
             {
+              "id": "head",
+              "label": "Head window",
+              "tip": "A small wide window with room round it, for the line-drawn head background.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "layout": "speaker_focus",
+                "frame": "head"
+              }
+            },
+            {
               "id": "centered",
               "label": "Whole shot",
               "gaming_label": "Game centred",
@@ -675,6 +688,18 @@
               "maps_to": {
                 "caption_style": "cream_side"
               }
+            },
+            {
+              "id": "tinyword",
+              "label": "Tiny word",
+              "tip": "One very small white word in capitals at a time.",
+              "status": "ready",
+              "applies": [
+                "podcast"
+              ],
+              "maps_to": {
+                "caption_style": "tiny_word"
+              }
             }
           ]
         },
@@ -705,7 +730,8 @@
               "scatter",
               "floating",
               "stackglow",
-              "creamside"
+              "creamside",
+              "tinyword"
             ]
           },
           "options": [
@@ -841,7 +867,8 @@
               "scatter",
               "floating",
               "stackglow",
-              "creamside"
+              "creamside",
+              "tinyword"
             ]
           },
           "options": [
@@ -2696,6 +2723,26 @@
         "capLook": "creamside",
         "capAnim": "fullline",
         "capPos": "beside",
+        "headline": "off",
+        "opening": "hard"
+      }
+    },
+    {
+      "id": "head_window",
+      "kind": "podcast",
+      "label": "Head window, tiny word",
+      "description": "A head drawn in thin lines on black with a dark box in it: the speaker in a small wide window in the box, and one tiny white word under the picture.",
+      "tags": [
+        "window"
+      ],
+      "set": {
+        "frame": "head",
+        "frame3": "whole",
+        "frame4": "whole",
+        "bg": "head",
+        "capLook": "tinyword",
+        "capAnim": "onebyone",
+        "capPos": "below",
         "headline": "off",
         "opening": "hard"
       }

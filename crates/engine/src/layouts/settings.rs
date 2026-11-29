@@ -180,7 +180,7 @@ pub struct Layouts {
 impl Layouts {
     /// The settings for a clip of `shape` whose picture has `pad` round it: the same, with the zones of that shape (the usual ones for
     /// 9:16) and the room the card leaves. The layouts read only `zones`, so they plan for the shape without knowing it.
-    pub fn for_look(&self, Tuning { shape, room, whole, window, cutout }: Tuning) -> Layouts {
+    pub fn for_look(&self, Tuning { shape, room, whole, window, cutout, inset }: Tuning) -> Layouts {
         let mut made = self.clone();
         made.zones = match shape {
             Shape::Tall => self.zones.clone(),
@@ -190,6 +190,10 @@ impl Layouts {
         made.zones.canvas_height = shape.height();
         if room {
             made.zones.inset = self.shapes.card.inset;
+        }
+        // A frame with room of its own at the sides (the head window) has that, whatever the padding.
+        if let Some(inset) = inset {
+            made.zones.inset = inset;
         }
         made.zones.whole_frame = whole;
         made.zones.window_height = window.map_or(0, |height| height.min(shape.height()));
@@ -223,12 +227,14 @@ pub struct Tuning {
     pub window: Option<u32>,
     /// For people cut out of a shot with several in it (`Layouts::several`).
     pub cutout: bool,
+    /// The room the frame keeps at each side of the picture, when the frame has its own (`Framing::inset`).
+    pub inset: Option<u32>,
 }
 
 impl Tuning {
     /// The usual zones of a shape: the picture edge to edge, room under it for the captions, no window.
     pub fn of(shape: Shape) -> Self {
-        Self { shape, room: false, whole: false, window: None, cutout: false }
+        Self { shape, room: false, whole: false, window: None, cutout: false, inset: None }
     }
 }
 

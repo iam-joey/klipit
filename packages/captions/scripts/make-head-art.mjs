@@ -5,7 +5,7 @@ import { createCanvas } from '@napi-rs/canvas';
 
 const [W, H] = [1080, 1920];
 /** The dark box the picture and its one small word sit in (the layout's own numbers: `layouts/settings.json`, `head`). */
-const BOX = { x: 114, y: 640, width: 852, height: 644 };
+const BOX = { x: 114, y: 690, width: 852, height: 650 };
 
 // A small generator of the same "random" numbers every run.
 let seed = 20261129;
@@ -14,10 +14,10 @@ const jitter = (amount) => (rand() - 0.5) * 2 * amount;
 
 // The outline of a head facing right, from the back of the neck up over the skull and down the face to the chest: shares of the frame.
 const OUTLINE = [
-  [0.02, 1.0], [0.05, 0.9], [0.12, 0.8], [0.2, 0.72], [0.21, 0.66], [0.13, 0.6], [0.07, 0.52], [0.05, 0.44], [0.08, 0.37], [0.16, 0.315], [0.28, 0.285], [0.42, 0.28],
-  [0.55, 0.295], [0.66, 0.33], [0.73, 0.38], [0.765, 0.43], [0.77, 0.47], [0.8, 0.5], [0.845, 0.535], [0.835, 0.555], [0.8, 0.562], [0.805, 0.585], [0.79, 0.6],
-  [0.8, 0.618], [0.775, 0.64], [0.77, 0.67], [0.73, 0.695], [0.64, 0.7], [0.58, 0.72], [0.56, 0.78], [0.6, 0.86], [0.7, 0.93], [0.86, 1.0],
-].map(([x, y]) => [(0.02 + (x - 0.02) * 1.17) * W, y * H]);
+  [0, 1920], [40, 1700], [110, 1520], [200, 1400], [180, 1330], [90, 1240], [40, 1100], [25, 950], [45, 800], [110, 690], [230, 615], [400, 580], [580, 575], [760, 600],
+  [900, 650], [985, 720], [1010, 800], [1005, 860], [1040, 930], [1068, 1000], [1045, 1020], [1015, 1035], [1030, 1070], [1012, 1090], [1028, 1115], [1000, 1150],
+  [995, 1210], [960, 1265], [900, 1300], [780, 1330], [700, 1360], [680, 1450], [720, 1560], [830, 1680], [1000, 1800], [1080, 1840],
+];
 
 /** A smooth line through points, each moved a little. */
 function strand(ctx, points, wobble) {
@@ -33,7 +33,7 @@ function strand(ctx, points, wobble) {
 }
 
 /** The outline pulled toward a point inside the head by `by` (0 is the outline itself). */
-const pulled = (by, [cx, cy] = [0.42 * W, 0.56 * H]) => OUTLINE.map(([x, y]) => [x + (cx - x) * by, y + (cy - y) * by]);
+const pulled = (by, [cx, cy] = [0.5 * W, 0.52 * H]) => OUTLINE.map(([x, y]) => [x + (cx - x) * by, y + (cy - y) * by]);
 
 const canvas = createCanvas(W, H);
 const ctx = canvas.getContext('2d');
@@ -41,7 +41,7 @@ ctx.fillStyle = '#000';
 ctx.fillRect(0, 0, W, H);
 
 // The glow at the back of the skull: violet into blue.
-const glow = ctx.createRadialGradient(0.13 * W, 0.44 * H, 10, 0.13 * W, 0.44 * H, 0.2 * W);
+const glow = ctx.createRadialGradient(0.07 * W, 0.5 * H, 10, 0.07 * W, 0.5 * H, 0.22 * W);
 glow.addColorStop(0, 'rgba(70,60,255,0.95)');
 glow.addColorStop(0.45, 'rgba(120,40,200,0.5)');
 glow.addColorStop(1, 'rgba(0,0,0,0)');
@@ -58,21 +58,21 @@ ctx.restore();
 ctx.lineCap = 'round';
 ctx.lineJoin = 'round';
 // The outline itself, many times over, each a little off the last.
-for (let n = 0; n < 40; n++) {
-  ctx.strokeStyle = `rgba(${200 + Math.round(rand() * 40)},${210 + Math.round(rand() * 35)},255,${0.22 + rand() * 0.38})`;
-  ctx.lineWidth = 0.8 + rand() * 1.1;
-  strand(ctx, pulled(rand() * 0.06 - 0.01), 9);
+for (let n = 0; n < 70; n++) {
+  ctx.strokeStyle = `rgba(${200 + Math.round(rand() * 40)},${210 + Math.round(rand() * 35)},255,${0.16 + rand() * 0.3})`;
+  ctx.lineWidth = 0.7 + rand() * 0.8;
+  strand(ctx, pulled(rand() * 0.11 - 0.02), 16);
 }
 // Lines that run inside the head and the neck, thinner as they go in.
-for (let n = 0; n < 60; n++) {
-  const by = 0.04 + rand() * 0.42;
+for (let n = 0; n < 90; n++) {
+  const by = 0.02 + rand() * 0.3;
   ctx.strokeStyle = `rgba(190,205,255,${0.1 + rand() * 0.22})`;
   ctx.lineWidth = 0.6 + rand() * 0.7;
   strand(ctx, pulled(by, [(0.3 + rand() * 0.25) * W, (0.5 + rand() * 0.35) * H]), 9);
 }
 // The tangle of the neck and the chest.
-for (let n = 0; n < 70; n++) {
-  const from = [(0.08 + rand() * 0.6) * W, (0.7 + rand() * 0.3) * H];
+for (let n = 0; n < 170; n++) {
+  const from = [(0.1 + rand() * 0.65) * W, (0.68 + rand() * 0.3) * H];
   const points = [from];
   for (let k = 0; k < 5; k++) points.push([points.at(-1)[0] + jitter(150), points.at(-1)[1] + 30 + rand() * 90]);
   ctx.strokeStyle = `rgba(200,212,255,${0.12 + rand() * 0.25})`;
