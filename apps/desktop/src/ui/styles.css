@@ -532,6 +532,10 @@ select.field {
   box-shadow: var(--focus);
 }
 
+.switch:disabled {
+  opacity: 0.45;
+}
+
 input[type="range"] {
   accent-color: var(--accent);
   width: 100%;

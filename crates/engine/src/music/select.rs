@@ -8,6 +8,7 @@ use std::path::Path;
 use super::beats::LISTEN_SECONDS;
 use super::{analysis, levels, Analysis, Library, Listed, Mood};
 use crate::clips::{ClipFile, Music};
+use crate::problem::{Code, Problem};
 
 /// Where in a clip the peak is taken to be when picking found none: the study's reels peak about 30% in.
 const USUAL_PEAK: f64 = 0.3;
@@ -148,6 +149,12 @@ pub fn bed_for(
 ) -> Option<Music> {
     let listed = choose(home, library, clip, mood, used)?;
     Some(bed_with(home, listed, clip, mood))
+}
+
+/// What is said when a clip is to be given a song and there is none: no music folder, or one with no songs.
+pub fn no_song() -> Problem {
+    Problem::new(Code::BadInput, "There is no song to choose from: no music folder is set, or it has no songs.")
+        .fix("Choose a music folder with songs in Settings.")
 }
 
 /// The bed for `clip` with this song: started where its drop meets the clip's peak, at the mood's level for the clip's language.

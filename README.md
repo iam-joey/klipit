@@ -301,7 +301,7 @@ the camera the engine found, and an answer re-plans and re-renders them. As each
 the video's `previews` folder) its card appears, best first: playable preview, hook title, score, kind, one-line reason, the five
 scores on click, a tick (clips at 7 or above start ticked, later choices are kept), "Check captions" when words in it are doubtful,
 and nothing to edit (the editor is not in this version). Filters by kind and lowest score, "Show more clips" (makes the next five of the
-picks that were not clips), and "Change the look of all clips" (layout, caption style, sounds on/off and volume) which draws and renders
+picks that were not clips), and "Change the look of all clips" (layout, caption style, sounds on/off and volume, music on/off) which draws and renders
 again without asking the model. **Export selected** asks for a size (only those the video can do, 1080p unless it cannot) and makes the
 finished files in the export folder from Settings, in a folder named for the video. Finding a video again with other picks (another kind of video, instruction or length) replaces its clips: the old clip files, caption
 pictures, previews and records are removed (`adjust::drop_clips_except`), never the finished videos in the export folder.

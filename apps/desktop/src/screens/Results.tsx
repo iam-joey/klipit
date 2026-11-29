@@ -58,6 +58,17 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   useEffect(() => void bridge.choices().then(setChoices, () => {}), [bridge]);
   const [hasMusicFolder, setHasMusicFolder] = useState(true);
   useEffect(() => void bridge.getSettings().then((saved) => { setSongs(saved.export_songs); setHasMusicFolder(saved.music_folder !== null); }, () => {}), [bridge]);
+  /** Asks for a folder of songs and keeps it as the music folder; the export window and the Music switch both offer it when none is set. */
+  const chooseMusicFolder = () => void (async () => {
+    try {
+      const chosen = await bridge.chooseFolder(null);
+      if (!chosen) return;
+      await bridge.saveSettings({ ...(await bridge.getSettings()), music_folder: chosen });
+      setHasMusicFolder(true);
+    } catch (thrown) {
+      setProblem(toProblem(thrown));
+    }
+  })();
 
   // A card that arrives is ticked or not as the engine says; after that the person's own choice stands.
   useEffect(() => {
@@ -302,7 +313,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
             ) : null}
           </div>
           {shown.length === 0 ? <p className="muted">No clips match these filters.</p> : null}
-          {!active ? <RestyleBar key={cards.map((c) => `${c.layout}${c.style}${c.sounds_on}`).join()} cards={cards} choices={choices} onApply={(changes: RestyleOptions) => key && void start(() => bridge.restyle(key, changes))} /> : null}
+          {!active ? <RestyleBar key={cards.map((c) => `${c.layout}${c.style}${c.sounds_on}${c.music_on}`).join()} cards={cards} choices={choices} hasMusicFolder={hasMusicFolder} onChooseMusicFolder={chooseMusicFolder} onApply={(changes: RestyleOptions) => key && void start(() => bridge.restyle(key, changes))} /> : null}
           <div className="export-bar">
             <span>
               <strong>{chosen.length}</strong> of {plural(shown.length, "clip")} ticked
@@ -340,16 +351,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
           folder={results.export_folder}
           songs={songs}
           hasMusicFolder={hasMusicFolder}
-          onChooseMusicFolder={() => void (async () => {
-            try {
-              const chosen = await bridge.chooseFolder(null);
-              if (!chosen) return;
-              await bridge.saveSettings({ ...(await bridge.getSettings()), music_folder: chosen });
-              setHasMusicFolder(true);
-            } catch (thrown) {
-              setProblem(toProblem(thrown));
-            }
-          })()}
+          onChooseMusicFolder={chooseMusicFolder}
           onClose={() => setExporting(false)}
           onExport={(size, choice) => {
             setExporting(false);

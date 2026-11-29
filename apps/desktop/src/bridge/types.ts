@@ -545,6 +545,8 @@ export interface Card {
   layout: string;
   style: string;
   sounds_on: boolean;
+  /** Whether the clip has a song under it. */
+  music_on: boolean;
   swears: SwearMode;
   ticked: boolean;
   exported: ExportedFile[];
@@ -624,7 +626,9 @@ export interface RestyleOptions {
   sounds_volume?: number;
   /** The clip files keep the words as said, so this can be changed back. */
   swears?: SwearMode;
-  /** A look from Style Studio (see `applyStyle`). Not together with `layout` or `style`. */
+  /** false takes the song off every clip; true gives each clip that has none a song from the music folder (refused when there is no song to choose from). */
+  music?: boolean;
+  /** A look from Style Studio (see `applyStyle`). Not together with `layout`, `style` or `music`. */
   studio?: StyleChoice;
   /** Only this clip, by its id; every clip of the video when left out. */
   clip?: string;
