@@ -285,6 +285,12 @@ fn saved_missing(what: &str) -> anyhow::Error {
         .into()
 }
 
+/// Whether a transcript of a stream's regions alone is thrown away before the transcript step: when the video is made as a kind that is not
+/// gaming (or as none given, which cannot be taken to be gaming), and the person gave no subtitles of their own.
+fn forgets_regions(content_type: Option<&str>, own_subtitles: bool) -> bool {
+    content_type != Some("gaming") && !own_subtitles
+}
+
 fn run_phases(
     input: &str,
     options: &Options,
@@ -370,8 +376,8 @@ fn run_phases(
     } else {
         // 2. transcript
         on_event(Event::Starting { number: 2 });
-        // A transcript of a stream's windows alone is not the words of the whole video: a video made as another kind now is listened to whole.
-        if options.content_type.is_some_and(|kind| kind != "gaming") && options.subtitles.is_none() && gaming::regions::partial(&folder) {
+        // A transcript of a stream's windows alone is not the words of the whole video: a video made as another kind now, or as none given, is listened to whole.
+        if forgets_regions(options.content_type, options.subtitles.is_some()) && gaming::regions::partial(&folder) {
             gaming::regions::forget(&folder);
         }
         // The person's own subtitles, when given, are the words of the video: nothing is listened to, and nothing saved before stands in their way. Without
@@ -379,6 +385,8 @@ fn run_phases(
         let (transcript, reused, warning) = match options.subtitles {
             Some(file) => {
                 let (transcript, warning) = speech::use_subtitles(&folder, file, options.language, &manifest.info)?;
+                // Their words are the whole video's.
+                gaming::regions::unmark(&folder);
                 (transcript, false, warning)
             }
             None => {
@@ -415,8 +423,12 @@ fn run_phases(
                             }
                         };
                         let written = match &heard {
-                            Some(regions) => gaming::regions::transcribe(&folder, model.as_ref(), options.language, regions, &mut tell),
-                            None => speech::transcribe(&folder, model.as_ref(), options.language, &mut tell).map(|(_, transcript)| transcript),
+                            Some(regions) => gaming::regions::transcribe(&folder, model.as_ref(), options.language, regions, cancel.flag(), &mut tell),
+                            None => speech::transcribe(&folder, model.as_ref(), options.language, &mut tell).map(|(_, transcript)| {
+                                // Written down whole over what may have been a stream's regions alone.
+                                gaming::regions::unmark(&folder);
+                                transcript
+                            }),
                         };
                         // (A stream in which nobody talks is said in a stream's words.)
                         let transcript = if options.content_type == Some("gaming") { written.map_err(gaming::in_gaming_words)? } else { written? };
@@ -981,6 +993,44 @@ mod tests {
             "{log}"
         );
         assert!(!log.contains("My Secret Title"), "{log}");
+    }
+
+    #[test]
+    fn a_transcript_of_a_streams_regions_is_forgotten_unless_the_video_is_made_as_gaming_or_has_subtitles_of_its_own() {
+        assert!(forgets_regions(Some("podcast"), false) && forgets_regions(None, false));
+        assert!(!forgets_regions(Some("gaming"), false) && !forgets_regions(Some("podcast"), true) && !forgets_regions(None, true));
+    }
+
+    #[test]
+    fn a_video_made_with_no_kind_given_is_listened_to_whole_and_subtitles_say_the_words_are_the_whole_videos() {
+        crate::process::with_home("make-regions-forgotten", || {
+            let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+            let folder = crate::process::scratch("make-regions-forgotten-files");
+            let video = folder.join("stream.mp4");
+            let made = std::process::Command::new(ffmpeg)
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=24", "-f", "lavfi", "-i", "sine=frequency=300:duration=24"])
+                .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-shortest"])
+                .arg(&video)
+                .status();
+            if !made.is_ok_and(|status| status.success()) {
+                return;
+            }
+            let good = folder.join("good.srt");
+            std::fs::write(&good, "1\n00:00:01,000 --> 00:00:05,000\nThis is what is said first.\n\n2\n00:00:06,000 --> 00:00:22,000\nAnd this is the rest of it, all the way to the end.\n").unwrap();
+            let input = video.display().to_string();
+            // Own subtitles: their transcript is the whole video's, so a mark of regions left before is taken away and the transcript stays.
+            let options = Options { subtitles: Some(&good), speech_model: Some("there-is-no-such-model"), stop_after: Some(2), ..Default::default() };
+            let work = run_phases(&input, &options, &Cancel::default(), &mut |_| {}).unwrap().folder;
+            std::fs::write(work.join("gaming-regions.json"), "[[1.0, 9.0]]").unwrap();
+            run_phases(&input, &options, &Cancel::default(), &mut |_| {}).unwrap();
+            assert!(!gaming::regions::partial(&work) && work.join(speech::TRANSCRIPT_FILE).is_file());
+            // No kind given: what was saved of regions is not the video's words; the video is listened to (here the missing model is opened).
+            std::fs::write(work.join("gaming-regions.json"), "[[1.0, 9.0]]").unwrap();
+            let again = Options { speech_model: Some("there-is-no-such-model"), stop_after: Some(2), ..Default::default() };
+            let problem = run_phases(&input, &again, &Cancel::default(), &mut |_| {}).map(|_| ()).unwrap_err();
+            assert!(Problem::of(&problem).message.contains("there-is-no-such-model"), "{problem:#}");
+            assert!(!gaming::regions::partial(&work) && !work.join(speech::TRANSCRIPT_FILE).exists());
+        });
     }
 
     #[test]

@@ -7,6 +7,7 @@
 
 use std::f64::consts::PI;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,7 @@ const LAUGH_WINDOW: usize = 150;
 /// What is usual is the middle value of this many seconds each side.
 const USUAL: usize = 30;
 /// A burst is measured against the quietest second of this many before it.
-const BEFORE: usize = 3;
+pub const BEFORE: usize = 3;
 
 /// For every second of the stream, from 0 to 1 unless it says dB.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -79,11 +80,14 @@ impl Track {
     }
 }
 
-/// Reads the mono 16 kHz sound at `speech`, `duration` seconds long.
-pub fn measure(speech: &Path, duration: f64) -> Result<Track> {
+/// Reads the mono 16 kHz sound at `speech`, `duration` seconds long. `cancel` stops it between pieces.
+pub fn measure(speech: &Path, duration: f64, cancel: &AtomicBool) -> Result<Track> {
     let mut meter = Meter::new();
     let mut start = 0.0;
     while start < duration {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Problem::cancelled().into());
+        }
         let length = PIECE_SECONDS.min(duration - start);
         let samples = media::decode_mono(speech, start, length, RATE).map_err(|error| {
             Problem::new(Code::BadFile, "The sound of this video could not be read.")

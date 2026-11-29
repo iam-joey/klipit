@@ -316,7 +316,7 @@ mod tests {
         cam.cutout = true;
         let fit = FacecamAboveGameplay.fit(&view(&settings, Some(cam))).unwrap();
         let game = fit.crops["game"];
-        let (middle, cutout_right) = (960.0, 834.0);
+        let cutout_right = 834.0;
         // The middle of the picture, and a character's width either side of it, are in the crop: not cut off at its edge.
         assert!(game.x < 960.0 - 200.0 && game.right() > 960.0 + 200.0, "{game:?}");
         // No more than a quarter of the cut-out's width (129 px) is in the crop.
@@ -332,7 +332,6 @@ mod tests {
         right.cutout = true;
         let mirrored = FacecamAboveGameplay.fit(&view(&settings, Some(right))).unwrap().crops["game"];
         assert!(mirrored.x < 960.0 - 200.0 && mirrored.right() > 960.0 + 200.0 && mirrored.right() - 1086.0 <= 129.0 + 2.0, "{mirrored:?}");
-        let _ = middle;
     }
 
     #[test]

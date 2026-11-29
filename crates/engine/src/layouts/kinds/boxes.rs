@@ -80,7 +80,9 @@ impl Layout for GameBoxWithCamera {
         let crop = trimmed(&camera, height * border.width / CAMERA_WIDTH);
         // On the side of the frame the camera is on in the video.
         let at_left = border.centre().0 < view.width / 2.0;
-        let place = Area::new(if at_left { game.x } else { game.right() - CAMERA_WIDTH }, game.bottom() - CAMERA_OVER_GAME, CAMERA_WIDTH, height);
+        // The game's own subtitles are at the bottom of its picture: a camera over that corner would cover them, so with a line to keep it starts under the game.
+        let over = if camera.subtitles.is_some() { 0.0 } else { CAMERA_OVER_GAME };
+        let place = Area::new(if at_left { game.x } else { game.right() - CAMERA_WIDTH }, game.bottom() - over, CAMERA_WIDTH, height);
         let enlargement = (CAMERA_WIDTH / crop.width).max(wide / game_crop.width);
         let most = view.settings.facecam_above_gameplay.max_enlargement;
         if enlargement > most {
@@ -184,6 +186,17 @@ mod tests {
         let zones = GameBoxWithCamera.zones(&[&fit], &settings).unwrap();
         assert_eq!(zones.title.bottom(), 490.0);
         assert!(zones.captions.y >= inset.bottom());
+    }
+
+    #[test]
+    fn the_camera_box_starts_under_the_game_when_the_game_has_a_subtitle_line_to_keep() {
+        let settings = settings();
+        let with_line = Camera { subtitles: Some((384.0, 1536.0)), ..boxed() };
+        let fit = GameBoxWithCamera.fit(&view(&settings, Some(with_line))).unwrap();
+        let (game, inset) = (fit.placement["game"], fit.placement["inset"]);
+        assert!(inset.y >= game.bottom(), "the camera covers the game's bottom, where the subtitles are: {game:?} {inset:?}");
+        let without = GameBoxWithCamera.fit(&view(&settings, Some(boxed()))).unwrap();
+        assert!(without.placement["inset"].y < without.placement["game"].bottom(), "no line to keep: the camera still reaches over the game");
     }
 
     #[test]

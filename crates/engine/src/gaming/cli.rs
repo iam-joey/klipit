@@ -11,6 +11,11 @@ use crate::layouts::settings::Settings;
 use crate::paths;
 use crate::speech::{self, sources};
 
+/// Where a clip starts and ends in the stream; `None` for a clip file with no kept part.
+fn span_of(clip: &crate::clips::ClipFile) -> Option<(f64, f64)> {
+    Some((clip.kept.first()?.start, clip.kept.last()?.end))
+}
+
 /// Measures the sound and reads the chat replay, and says which windows they find.
 pub fn signals(input: &str, chat: Option<PathBuf>, count: usize) -> Result<()> {
     let (folder, manifest) = intake::fetch(input, &mut |_| {})?;
@@ -22,7 +27,7 @@ pub fn signals(input: &str, chat: Option<PathBuf>, count: usize) -> Result<()> {
         None => None,
     };
     let started = std::time::Instant::now();
-    let signals = analyse(&folder, manifest.info.duration, chat.as_deref())?;
+    let signals = analyse(&folder, manifest.info.duration, chat.as_deref(), &AtomicBool::new(false))?;
     eprintln!(
         "{} s of stream measured in {:.0} s; chat: {}",
         signals.seconds,
@@ -93,7 +98,7 @@ pub fn transcribe(
         regions_found.len(),
         seconds / 60.0,
         signals.seconds as f64 / 60.0,
-        100.0 * seconds / signals.seconds as f64
+        100.0 * seconds / (signals.seconds as f64).max(1.0)
     );
     let mut shown = None;
     let transcript = regions::transcribe(
@@ -101,6 +106,7 @@ pub fn transcribe(
         model.as_ref(),
         language,
         &regions_found,
+        &AtomicBool::new(false),
         &mut |done| {
             let percent = (done * 100.0) as u32 / 10 * 10;
             if shown != Some(percent) {
@@ -170,7 +176,10 @@ pub fn explain(input: &str) -> Result<()> {
     let mut out = Vec::new();
     for file in clip_files(&folder)? {
         let clip = clips::load(&file)?;
-        let (start, end) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+        let Some((start, end)) = span_of(&clip) else {
+            eprintln!("{} has no kept part and is left out", clip.id);
+            continue;
+        };
         let (kinds, mut reasons) = signals.reasons(start as usize, end as usize + 1);
         let first = super::shape::payoff(&strengths, start, end).map(|(at, _)| at);
         // The reaction's peak is the payoff the clip is shaped round; the first of the strongest seconds is where the signals begin.
@@ -183,7 +192,8 @@ pub fn explain(input: &str) -> Result<()> {
         let expr = signals.visual.as_ref().map_or(0.0, |v| {
             (start as usize..(end as usize + 1).min(v.expr.len())).map(|s| v.expr[s]).fold(0.0f32, f32::max)
         });
-        let burst = rates[start as usize..(end as usize).min(rates.len())]
+        let from = (start as usize).min(rates.len());
+        let burst = rates[from..(end as usize).clamp(from, rates.len())]
             .iter()
             .copied()
             .fold(0.0f32, f32::max);
@@ -228,7 +238,10 @@ pub fn blind(input: &str, top: Option<usize>, fresh: bool, out: Option<PathBuf>)
     let mut loaded = Vec::new();
     for file in &files {
         let clip = clips::load(file)?;
-        let (start, end) = (clip.kept[0].start, clip.kept[clip.kept.len() - 1].end);
+        let Some((start, end)) = span_of(&clip) else {
+            eprintln!("{} has no kept part and is left out", clip.id);
+            continue;
+        };
         loaded.push((clip.id.clone(), Test { start, end, title: clip.hook.lines.join(" ") }));
     }
     let spans: Vec<(f64, f64)> = loaded.iter().map(|(_, test)| (test.start, test.end)).collect();

@@ -104,6 +104,24 @@ test('the row of emoji over a white box stays inside the frame when the title is
   assert.ok(reach >= zone.y - 1, `drawn from ${reach}, the room starts at ${zone.y}`);
 });
 
+test('the row of emoji over a white box on the seam stays inside the title\'s room, with the camera above it', async () => {
+  const stickers = await loadStickers(['crying']);
+  const clip = changed(fixture('gaming'), (copy) => {
+    copy.captions.style = 'gaming';
+    copy.recipe = { name: 'gaming_seam', captions: { off: true }, title: { mode: 'bar', look: 'caps_box', emoji: 'crying', text: 'Kai loses his car' } };
+    // The room of the title is on the seam: the camera's panel (y 290 to 898) is above it.
+    copy.layout_settings.facecam_above_gameplay!.safe_zones!.title = { x: 60, y: 760, width: 960, height: 206 };
+  });
+  const scene = createScene(clip, styles, { stickers });
+  const zone = scene.shown.find((one) => one.kind === 'title')!.zone;
+  const placement = clip.layout_settings[clip.parts[0]!.layout]!.placement!;
+  assert.ok(Object.values(placement).some((piece) => piece.y < zone.y), 'the fixture has a picture above the title room');
+  const { ctx } = canvas();
+  scene.draw(ctx, 1);
+  const { data } = ctx.getImageData(0, 0, 1080, Math.max(1, Math.floor(zone.y)));
+  assert.ok(data.every((value, index) => index % 4 !== 3 || value === 0), `something is drawn above the room, which starts at ${zone.y}`);
+});
+
 /** A gaming clip with the white title box on its seam and `text` in it. */
 const seam = (text: string): ClipFile =>
   changed(fixture('gaming'), (copy) => {

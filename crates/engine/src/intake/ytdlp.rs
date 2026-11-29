@@ -335,16 +335,26 @@ pub fn details(url: &str) -> Result<Value> {
 const CHAT_TIMEOUT: Duration = Duration::from_secs(600);
 /// Left beside the video when the site said it has no chat replay, so that it is not asked again each time the video is made.
 const NO_CHAT: &str = "live_chat.none";
+/// Left beside the video when fetching its chat replay failed (a refusal, a replay that did not come down in time): it is tried again after a day, not on
+/// every make of the video.
+const CHAT_FAILED: &str = "live_chat.failed";
+const CHAT_RETRY_AFTER: Duration = Duration::from_secs(24 * 3600);
+
+/// Whether fetching the chat replay of the video in `folder` failed in the last day.
+fn chat_failed_lately(folder: &Path) -> bool {
+    age(&folder.join(CHAT_FAILED)).is_some_and(|age| age < CHAT_RETRY_AFTER)
+}
 
 /// The chat replay of a YouTube live that has ended, saved as `live_chat.json` in `folder` (one JSON object a line, each with the
-/// second of the stream it was written at). `None` when the video has no replay, which is remembered. Setting `cancel` stops the wait.
+/// second of the stream it was written at). `None` when the video has no replay, which is remembered, and when fetching it failed less than a day ago.
+/// Setting `cancel` stops the wait.
 pub fn live_chat(url: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option<PathBuf>> {
     ensure_link(url)?;
     let kept = folder.join("live_chat.json");
     if kept.is_file() {
         return Ok(Some(kept));
     }
-    if folder.join(NO_CHAT).is_file() {
+    if folder.join(NO_CHAT).is_file() || chat_failed_lately(folder) {
         return Ok(None);
     }
     let mut command = base_command()?;
@@ -353,11 +363,20 @@ pub fn live_chat(url: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option
         .arg(folder.join("chat"))
         .args(["--"])
         .arg(url);
-    let out = run_cancellable(&mut command, CHAT_TIMEOUT, cancel, |_| {})?;
+    let failed = || {
+        let _ = std::fs::write(folder.join(CHAT_FAILED), "");
+    };
+    let out = run_cancellable(&mut command, CHAT_TIMEOUT, cancel, |_| {}).inspect_err(|error| {
+        // A stop is not a failure of the fetch.
+        if !Problem::is_cancelled(error) {
+            failed();
+        }
+    })?;
     let got = folder.join("chat.live_chat.json");
     if !got.is_file() {
         // No replay is not a failure; a refusal from the site is.
         if !out.success {
+            failed();
             return Err(classify(&out.stderr).into());
         }
         let _ = std::fs::write(folder.join(NO_CHAT), "");
@@ -853,6 +872,21 @@ mod tests {
         assert_eq!(live_chat("https://youtu.be/x", &folder, &never).unwrap(), Some(folder.join("live_chat.json")));
         // What is not a link is refused before anything else.
         assert!(live_chat("/Users/you/video.mp4", &folder, &never).is_err());
+    }
+
+    #[test]
+    fn a_chat_replay_that_failed_to_come_down_is_not_asked_for_again_until_a_day_has_passed() {
+        let folder = scratch("ytdlp-live-chat-failed");
+        let never = AtomicBool::new(false);
+        assert!(!chat_failed_lately(&folder));
+        std::fs::write(folder.join(CHAT_FAILED), "").unwrap();
+        assert!(chat_failed_lately(&folder));
+        // Nothing is run: there is no replay for now, and no error either.
+        assert_eq!(live_chat("https://youtu.be/x", &folder, &never).unwrap(), None);
+        // A note from two days ago is old.
+        let old = SystemTime::now() - Duration::from_secs(2 * 24 * 3600);
+        std::fs::File::options().write(true).open(folder.join(CHAT_FAILED)).unwrap().set_modified(old).unwrap();
+        assert!(!chat_failed_lately(&folder));
     }
 
     /// A zip laid out like the release's `yt-dlp_macos.zip`: the program and an `_internal` folder of libraries.

@@ -2047,6 +2047,16 @@ fn the_gaming_title_box_is_made_of_the_words_and_the_sticker_of_the_hook() {
 }
 
 #[test]
+fn a_gaming_title_the_box_cannot_draw_is_left_off_under_a_studio_choice_and_nothing_is_made_up() {
+    let mut clip = made();
+    clip.hook.lines = vec!["स्पीड चीखता है".into()];
+    let choice = StyleChoice::defaults("gaming");
+    let home = scratch("studio-gaming-untitled");
+    Styler::new(&home, choice.build("gaming").unwrap(), &choice).unwrap().put_on(&mut clip).unwrap();
+    assert_eq!(clip.recipe.unwrap().title, Some(Title::Off));
+}
+
+#[test]
 fn a_gaming_style_put_on_in_the_studio_keeps_the_clip_raw_takes_off_the_rules_sounds_and_keeps_the_end_fade() {
     let mut clip = made();
     clip.sounds.cues = vec![clips::SoundCue::new(1.0, "boom", clips::CueSource::Auto), clips::SoundCue::new(2.0, "mine", clips::CueSource::Manual)];
@@ -2062,7 +2072,27 @@ fn a_gaming_style_put_on_in_the_studio_keeps_the_clip_raw_takes_off_the_rules_so
         assert_eq!(clip.recipe.as_ref().unwrap().ending.audio_fade, Some(0.2), "{style}");
         assert!(crate::gaming::is_gaming_clip(&clip), "{style}: still known as a gaming clip");
     }
+    // The fade is the one of the gaming presets: changing it there changes it here.
+    let home = scratch("studio-gaming-fade");
+    for name in ["gaming_seam", "gaming_game_top", "gaming_inset", "gaming_nocam"] {
+        assert_eq!(recipes::preset(&home, name).unwrap().ending.audio_fade, Some(super::choice::GAMING_FADE), "{name}");
+    }
     // A podcast style has no such fade and leaves the sounds alone.
     let podcast = StyleChoice::default().build("podcast").unwrap();
     assert!(!podcast.preset.quiet && podcast.preset.ending.audio_fade.is_none());
+}
+
+#[test]
+fn a_clip_styled_with_any_caption_look_a_gaming_video_offers_is_still_a_gaming_clip() {
+    let catalog = catalog();
+    let looks: Vec<String> = catalog.group("capLook").unwrap().options.iter().filter(|option| option.is_ready() && option.applies.iter().any(|applies| applies == "gaming")).map(|option| option.id.clone()).collect();
+    assert!(looks.len() >= 3, "{looks:?}");
+    for look in looks {
+        let mut choice = StyleChoice::defaults("gaming");
+        choice.cap_look = look.clone();
+        let mut clip = made();
+        let home = scratch("studio-gaming-looks");
+        Styler::new(&home, choice.build("gaming").unwrap(), &choice).unwrap().put_on(&mut clip).unwrap();
+        assert!(crate::gaming::is_gaming_clip(&clip), "{look}: the caption style is {:?}, so the cover and the sounds would be made the podcast way", clip.captions.style);
+    }
 }

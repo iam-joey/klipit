@@ -537,7 +537,9 @@ export function roundedPlan(plan: StudioPlan, radius: number): StudioPlan {
 export function plansNeeded(catalog: StyleCatalog, choice: StyleChoice, look: Pick<StudioLook, "groups">, also: StyleChoice[] = []): string[] {
   const keys = new Set<string>([planKeyOf(catalog, choice, look)]);
   for (const group of groupsOf(catalog)) {
-    if (group.id !== "frame" && !(PEOPLE_GROUPS.some(([id]) => id === group.id) && look.groups?.[group.id])) continue;
+    // (On a gaming video the background is part of a frame's plan, so the background step's tiles need the other background's key too.)
+    const background = group.id === "bg" && kindOf(catalog) !== "podcast";
+    if (group.id !== "frame" && !background && !(PEOPLE_GROUPS.some(([id]) => id === group.id) && look.groups?.[group.id])) continue;
     for (const option of optionsFor(group, kindOf(catalog)).filter((one) => isPickable(one, kindOf(catalog)))) keys.add(planKeyOf(catalog, choiceWith(catalog, choice, group.id, option.id), look));
   }
   for (const other of also) keys.add(planKeyOf(catalog, other, look));
@@ -740,8 +742,9 @@ export function choiceOfClip(catalog: StyleCatalog, clip: StudioLook["clip"], op
     // recipe to name them) is not "none": it is kept as it is, so that changing something else does not take it away.
     if (!best && has[group.id as (typeof KEPT_GROUPS)[number]]) choice[group.id as StyleGroupId] = KEEP;
   }
-  // A clip all on the blur layout is the whole shot on a blurred background.
-  if (blurred && !recipe?.frame) choice.frame = catalog.defaults[kind].frame;
+  // A clip all on the blur layout is the whole shot on a blurred background. (A gaming video has no such default frame: its first frame is the camera one, which a
+  // blurred background is never with; the loop above matched Game centred, which is the whole shot on a blur there.)
+  if (blurred && !recipe?.frame) choice.frame = kind === "podcast" ? catalog.defaults[kind].frame : "centered";
   // A clip whose style never said how a shot with several people is shown: a frame that follows the speaker did so in those shots too, the others showed them whole.
   // (`StyleChoice::from_before_groups`: the whole shot followed the talker in a group of three or more.)
   // (A gaming video has one frame for every shot.)

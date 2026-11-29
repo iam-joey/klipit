@@ -28,6 +28,11 @@ impl Layout for GameplayAboveFacecam {
         "gameplay_above_facecam"
     }
 
+    /// It comes with the studio's gaming frames, not as a layout of the plain menu.
+    fn listed(&self) -> bool {
+        false
+    }
+
     /// Its places are numbers on the 1080 x 1920 frame.
     fn shapes(&self) -> &'static [Shape] {
         &[Shape::Tall]

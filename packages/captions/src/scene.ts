@@ -585,10 +585,12 @@ function titleItems(clip: ClipFile, own: TitleStyle, parts: Bounds, duration: nu
     // A title that was moved over the picture is in the middle of its room; one in the room the layout planned sits in it as its style says.
     const moved = zone !== zonesOf(clip, part).title && setting?.place !== undefined;
     // The row of emoji over the title stays inside the title's room when the title is over the picture (the room is clear of the faces, the picture
-    // above it is not), and inside the frame when the title is where the layout planned it (what is above it there is the background).
+    // above it is not) or has a picture above its room (the camera over the seam), and inside the frame when the title is where the layout planned
+    // it on the background.
+    const covered = moved || Object.values(clip.layout_settings[clip.parts[part]?.layout ?? 'auto']?.placement ?? {}).some((piece) => piece.y < zone.y);
     let row: block.Laid | null = null;
     const rowOf = (ctx: Canvas2D) => (row ??= block.layout(ctx, [Array.from({ length: crown }, (): block.Run => ({ text: '', font: style.font, size: CROWN_SIZE, colour: style.colour, glows: false, image: art }))], CROWN_LOOK, null));
-    const over = crown ? { room: (ctx: Canvas2D) => CROWN_GAP + block.inkSize(rowOf(ctx)).height, top: moved ? zone.y : Math.min(zone.y, CROWN_EDGE) } : undefined;
+    const over = crown ? { room: (ctx: Canvas2D) => CROWN_GAP + block.inkSize(rowOf(ctx)).height, top: covered ? zone.y : Math.min(zone.y, CROWN_EDGE) } : undefined;
     const text = placed(zone, moved ? 0.5 : style.anchor, true, paragraphs, lookOf(style), look?.lines ?? style.lines, false, Infinity, over);
     const pop = bar ? null : style.pop;
     items.push({

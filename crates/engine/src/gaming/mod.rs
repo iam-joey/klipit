@@ -136,33 +136,42 @@ pub fn save(folder: &Path, signals: &Signals) -> Result<()> {
     paths::write_atomic(&folder.join(SIGNALS_FILE), &serde_json::to_string(signals)?)
 }
 
+/// Whether signals made earlier are still good for the video: they were made with a chat when there is one now (signals with a chat are kept when
+/// the replay is gone, for it is big and not kept; signals made with none are made again when a replay is there), and for the sound as long as it
+/// is now. The sound is the length of the speech file when it is still there (the video's stated length can differ from it by a few seconds), else
+/// the video's stated `duration`.
+fn keep_saved(done: &Signals, chat_there: bool, duration: f64, speech_seconds: Option<f64>) -> bool {
+    (done.chat.is_some() || !chat_there) && (done.seconds as f64 - speech_seconds.unwrap_or(duration)).abs() < 3.0
+}
+
 /// Measures the sound of the video in `folder` and reads its chat replay (`chat`, or the one saved with the video), and saves what
-/// they say. A saved result is kept when it was made from the same chat.
-pub fn analyse(folder: &Path, duration: f64, chat_file: Option<&Path>) -> Result<Signals> {
+/// they say. A saved result is kept while it is good (see [`keep_saved`]). `cancel` stops it between the pieces of sound and of chat.
+pub fn analyse(folder: &Path, duration: f64, chat_file: Option<&Path>, cancel: &AtomicBool) -> Result<Signals> {
     let chat_file = chat_file
         .map(Path::to_path_buf)
         .or_else(|| Some(folder.join(CHAT_FILE)).filter(|file| file.is_file()));
-    let chat_len = chat_file
-        .as_ref()
-        .and_then(|file| std::fs::metadata(file).ok())
-        .map(|meta| meta.len());
+    let speech = intake::speech_file(folder);
     if let Some(done) = saved(folder) {
-        // The chat replay is big and is not kept: signals made from one stay good when it is gone.
-        let chat_same = done.chat.is_some() == chat_len.is_some() || (done.chat.is_some() && chat_len.is_none());
-        if chat_same && (done.seconds as f64 - duration).abs() < 3.0 {
+        let speech_seconds = speech.as_ref().ok().and_then(|file| media::probe(file).ok()).map(|info| info.duration);
+        if keep_saved(&done, chat_file.is_some(), duration, speech_seconds) {
             return Ok(done);
         }
     }
-    let speech = intake::speech_file(folder)?;
+    let speech = speech?;
     let seconds = media::probe(&speech)?.duration;
     tracing::info!(seconds = seconds.round(), "gaming: measuring the sound");
-    let audio = audio::measure(&speech, seconds)?;
+    let audio = audio::measure(&speech, seconds, cancel)?;
     let length = audio.seconds();
-    let chat = match &chat_file {
-        Some(file) => {
-            let messages = chat::read(file)?;
+    // A chat that cannot be read is no chat: what the sound says is still worth having.
+    let chat = match chat_file.as_deref().map(|file| chat::read(file, cancel)) {
+        Some(Ok(messages)) => {
             tracing::info!(messages = messages.len(), "gaming: the chat replay is read");
             Some(chat::track(&messages, length))
+        }
+        Some(Err(error)) if Problem::is_cancelled(&error) => return Err(error),
+        Some(Err(error)) => {
+            tracing::warn!("the chat replay could not be read: {error:#}");
+            None
         }
         None => None,
     };
@@ -204,14 +213,7 @@ pub fn look(
     let manifest = intake::fetch_sections(folder, &ranges, LOOK_WIDTH, cancel, &mut |progress| on_step(Looking::Download(progress)))?;
     check(cancel)?;
     on_step(Looking::Camera);
-    // The camera is looked for in parts spread over the stream.
-    let mut by_time: Vec<&Window> = windows.iter().collect();
-    by_time.sort_by(|a, b| a.peak.total_cmp(&b.peak));
-    let probes: Vec<(f64, f64)> = (0..4.min(by_time.len()))
-        .map(|i| by_time[i * by_time.len() / 4.min(by_time.len())])
-        .map(|w| (w.peak - 20.0, w.peak + 8.0))
-        .filter(|(from, to)| *from >= 0.0 && *to <= duration)
-        .collect();
+    let probes = camera_probes(windows, duration);
     let mut stream_camera = camera::find(folder, &manifest, &probes, settings, cancel)?;
     // A bordered camera is moved onto its picture: the finder's rectangle can hold a strip of the overlay (see `camera::refine`).
     if !stream_camera.none && !stream_camera.cutout {
@@ -246,6 +248,18 @@ pub fn look(
     save(folder, signals)
 }
 
+/// The parts of the stream the camera is looked for in: four, spread over the stream by the time of the windows' peaks, each from 20 s before a peak to 8 s
+/// after it and inside the stream (`duration` seconds).
+pub fn camera_probes(windows: &[Window], duration: f64) -> Vec<(f64, f64)> {
+    let mut by_time: Vec<&Window> = windows.iter().collect();
+    by_time.sort_by(|a, b| a.peak.total_cmp(&b.peak));
+    (0..4.min(by_time.len()))
+        .map(|i| by_time[i * by_time.len() / 4.min(by_time.len())])
+        .map(|w| (w.peak - 20.0, w.peak + 8.0))
+        .filter(|(from, to)| *from >= 0.0 && *to <= duration)
+        .collect()
+}
+
 /// Reads the picture of `windows` (whose parts are downloaded) into the signals and saves them.
 #[allow(clippy::too_many_arguments)]
 fn read_windows(
@@ -275,9 +289,11 @@ fn read_windows(
         );
         match part_for(folder, manifest, from, to, LOOK_WIDTH) {
             Ok(part) => {
+                // Measuring marks the seconds of the look as read, so what is new in this look is told first.
+                let text = has_unread(&track, from, to);
                 visual::measure(&part.file, part.file_from, to - from, from, camera, &mut track)?;
                 check(cancel)?;
-                read_more(&part, from, to, camera, &mut faces, settings, &mut track, cancel);
+                read_more(&part, from, to, camera, &mut faces, settings, &mut track, text, cancel);
             }
             Err(error) => {
                 tracing::warn!("the picture of {from:.0} to {to:.0} s is not there: {error:#}")
@@ -336,8 +352,16 @@ fn look_peaks(from: f64, to: f64) -> Vec<usize> {
     peaks
 }
 
+/// Whether any second from `from` to `to` was not read by an earlier look. (A second with no lines of text in it and one that was never read both have
+/// 0 lines, so the picture's own mark of what was read is the one to ask.)
+fn has_unread(track: &visual::Track, from: f64, to: f64) -> bool {
+    let (first, last) = (from.round() as usize, (to.round() as usize).min(track.covered.len()));
+    (first..last).any(|second| !track.covered[second])
+}
+
 /// Reads the streamer's face on the camera and the writing on the game panel in the part of the stream from `from` to `to`, which `part`
-/// holds, and puts both into `track`. What cannot be read is left unread (the gate then says nothing about it).
+/// holds, and puts both into `track`; the writing only when `text` (the look has seconds that no earlier look read). What cannot be read is
+/// left unread (the gate then says nothing about it).
 #[allow(clippy::too_many_arguments)]
 fn read_more(
     part: &crate::layouts::scan::Part,
@@ -347,6 +371,7 @@ fn read_more(
     faces: &mut crate::layouts::faces::Faces,
     settings: &Settings,
     track: &mut visual::Track,
+    text: bool,
     cancel: &AtomicBool,
 ) {
     let (first, last) = (from.round() as usize, (to.round() as usize).min(track.covered.len()));
@@ -372,7 +397,7 @@ fn read_more(
     if cancel.load(Ordering::Relaxed) {
         return;
     }
-    if (first..last).all(|s| track.lines[s] == 0.0) {
+    if text {
         match gate::lines_of_text(&part.file, part.file_from, to - from, camera, faces) {
             Ok(lines) => {
                 for (at, count) in lines.into_iter().enumerate() {
@@ -454,7 +479,7 @@ pub fn measure(home: &Path, folder: &Path, info: &intake::VideoInfo, cancel: &At
     }
     check(cancel)?;
     tell("Listening for the shouts, laughs and chat bursts of the stream".into());
-    let mut signals = match analyse(folder, info.duration, chat.as_deref()) {
+    let mut signals = match analyse(folder, info.duration, chat.as_deref(), cancel) {
         Ok(signals) => signals,
         Err(error) => {
             stopped(error, "the stream's sound and chat could not be measured")?;
@@ -531,6 +556,40 @@ mod tests {
         assert_eq!(covers(100.0, 230.0), [130, 172, 214, 218]);
         // A stretch at the very start of the stream.
         assert_eq!(covers(0.0, 30.0), [18]);
+    }
+
+    #[test]
+    fn a_look_that_overlaps_earlier_ones_reads_the_text_of_its_new_seconds() {
+        let mut track = visual::Track::new(200);
+        // Seconds 70 to 112 were read, with a line of text (a HUD) on all of them.
+        for second in 70..112 {
+            track.covered[second] = true;
+            track.lines[second] = 1.0;
+        }
+        // The next look, 93 to 135, overlaps them and has new seconds: its text is read (the old rule needed every second of it to have no lines).
+        assert!(has_unread(&track, 93.0, 135.0));
+        // One that is read through is not read again, with text on it or none.
+        assert!(!has_unread(&track, 80.0, 100.0));
+        track.lines[80] = 0.0;
+        assert!(!has_unread(&track, 70.0, 112.0));
+        // A look past the end of the stream's track is judged by the seconds there are.
+        assert!(!has_unread(&visual::Track { covered: vec![true; 10], ..visual::Track::new(10) }, 5.0, 40.0));
+    }
+
+    #[test]
+    fn saved_signals_are_kept_for_the_same_sound_and_chat_and_made_again_when_a_chat_has_come() {
+        let made = |seconds, chat: bool| Signals { seconds, chat: chat.then(chat::Track::default), ..Signals::default() };
+        // The same length, no chat before and none now; with a chat before and none now (the replay is not kept).
+        assert!(keep_saved(&made(3600, false), false, 3601.0, None));
+        assert!(keep_saved(&made(3600, true), false, 3601.0, None));
+        // Made with no chat, and a replay is there now.
+        assert!(!keep_saved(&made(3600, false), true, 3600.0, None));
+        assert!(keep_saved(&made(3600, true), true, 3600.0, None));
+        // A stated length 4 s off the sound's own is no reason to measure again every time: the speech file's length is the one that counts.
+        assert!(keep_saved(&made(3600, false), false, 3604.0, Some(3599.5)));
+        assert!(!keep_saved(&made(3600, false), false, 3600.0, Some(3000.0)), "the sound is another one");
+        // With no speech file left, the stated length is all there is.
+        assert!(!keep_saved(&made(3600, false), false, 3700.0, None));
     }
 
     #[test]

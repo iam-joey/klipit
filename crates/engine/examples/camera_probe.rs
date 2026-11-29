@@ -18,14 +18,12 @@ fn main() -> anyhow::Result<()> {
     let signals = gaming::saved(&folder).ok_or_else(|| anyhow::anyhow!("the video has no signals"))?;
     let duration = signals.seconds as f64;
     let windows = signals.balanced(gaming::LOOK_WINDOWS, 0.0, duration);
-    let mut by_time: Vec<&gaming::Window> = windows.iter().collect();
-    by_time.sort_by(|a, b| a.peak.total_cmp(&b.peak));
-    let probes: Vec<(f64, f64)> = (0..4.min(by_time.len()))
-        .map(|i| by_time[i * by_time.len() / 4.min(by_time.len())])
-        .map(|w| (w.peak - 20.0, w.peak + 8.0))
-        .filter(|(from, to)| *from >= 0.0 && *to <= duration)
-        .collect();
+    let probes = gaming::camera_probes(&windows, duration);
     println!("{} windows; the parts the camera is looked for in: {probes:?}", windows.len());
+    // A part that is not listed would leave nothing to look in, which is saved as "this stream has no camera" over the real answer.
+    if let Some(number) = only.iter().find(|number| **number >= probes.len()) {
+        anyhow::bail!("there is no part {number}: the parts are numbered from 0 to {}", probes.len().saturating_sub(1));
+    }
     let chosen: Vec<(f64, f64)> = probes.iter().enumerate().filter(|(n, _)| only.is_empty() || only.contains(n)).map(|(_, part)| *part).collect();
     let manifest = intake::open(&folder)?;
     let found = camera::find(&folder, &manifest, &chosen, &Settings::load(&paths::home())?, &std::sync::atomic::AtomicBool::new(false))?;

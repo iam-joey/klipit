@@ -49,7 +49,7 @@ pub enum EditStyle {
 impl EditStyle {
     pub const NAMES: [&'static str; 7] = ["mix", "punch", "title_bar", "dark_one_word", "gaming", "gaming_game_top", "gaming_inset"];
 
-    /// A style as a person writes it: "mix", "punch", "title_bar" or "dark_one_word".
+    /// A style as a person writes it: one of [`Self::NAMES`].
     pub fn parse(text: &str) -> Result<Self> {
         match text.trim().to_lowercase().replace('-', "_").as_str() {
             "mix" => Ok(Self::Mix),
@@ -512,8 +512,6 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         bg: preset.bg.clone(),
         pad: preset.pad,
         music: preset.music.as_ref().map(serde_json::to_value).transpose()?,
-        edit: None,
-        edit_ending: None,
         emph: preset.emph,
         cuts: preset.cuts,
         cutout: preset.cutout.clone(),
@@ -1050,7 +1048,7 @@ mod tests {
                 assert_eq!(names, ["pop"], "{name}: only the person's own sound stays");
                 assert!(!clip.sounds.auto && !clip.sounds.on && clip.effects.is_empty() && clip.music.is_none(), "{name}");
                 let has = clip.recipe.as_ref().unwrap();
-                assert_eq!((has.ending.audio_fade, has.edit.as_deref()), (Some(0.2), None), "{name}");
+                assert_eq!(has.ending.audio_fade, Some(0.2), "{name}");
                 // Planning the sounds again puts none on it, even for the punchlines the picking marked.
                 let library = crate::sounds::Library::starter().unwrap();
                 assert_eq!(crate::sounds::plan(&clip, &library, &crate::sounds::Rules::built_in()), clip.sounds.cues, "{name}");

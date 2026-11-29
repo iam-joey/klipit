@@ -34,6 +34,7 @@ fn main() -> anyhow::Result<()> {
     let (mut said, mut stopped) = (String::new(), None);
     let end = loop {
         std::thread::sleep(Duration::from_millis(100));
+        anyhow::ensure!(began.elapsed() < Duration::from_secs(4 * 3600), "the find took too long");
         let Some(view) = runner.job(job.id) else { continue };
         // What the screen shows: the step that is being worked on and its line, or that the job waits for its turn.
         let line = match view.steps.iter().rev().find(|step| step.note.is_some()) {
@@ -53,7 +54,6 @@ fn main() -> anyhow::Result<()> {
         if view.state.is_finished() {
             break view;
         }
-        anyhow::ensure!(began.elapsed() < Duration::from_secs(4 * 3600), "the find took too long");
     };
     println!("{:7.1} s  ended: {:?}, {} clips", began.elapsed().as_secs_f64(), end.state, end.clips_done);
     if let Some(at) = stopped {

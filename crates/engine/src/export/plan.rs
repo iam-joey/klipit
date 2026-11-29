@@ -593,9 +593,9 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
 }
 
 /// Whether a piece of `layout` cut from `crop` (pixels of the video) and shown at `at` is enlarged enough to be sharpened (`stage::SHARPEN_FROM`): the people
-/// cut out of a wide shot. Never the gaming layout, whose pictures stay as they are.
+/// cut out of a wide shot. Never a gaming layout, whose pictures stay as they are.
 fn sharpens(layout: &str, crop: Rect, at: (u32, u32, u32, u32), size: Size) -> bool {
-    layout != FACECAM_ABOVE_GAMEPLAY && f64::from(at.2) / size.scale() / f64::from(crop.width.max(1)) > stage::SHARPEN_FROM
+    layout != FACECAM_ABOVE_GAMEPLAY && !crate::layouts::slot::GAMING_FRAMES.contains(&layout) && f64::from(at.2) / size.scale() / f64::from(crop.width.max(1)) > stage::SHARPEN_FROM
 }
 
 /// Whether a blurred copy of the picture fills the whole frame behind everything: when the clip's style says how it is framed or that its background is
@@ -2688,6 +2688,9 @@ mod tests {
         assert!(sharpens(TWO_UP, crop(270), (0, 0, 1080, 954), Size::default()));
         assert!(!sharpens(SPEAKER_FOCUS, crop(608), (0, 0, 1080, 1920), Size::default()));
         assert!(!sharpens(FACECAM_ABOVE_GAMEPLAY, crop(270), (0, 0, 1080, 954), Size::default()));
+        for layout in crate::layouts::slot::GAMING_FRAMES {
+            assert!(!sharpens(layout, crop(270), (0, 0, 1080, 954), Size::default()), "{layout} is sharpened");
+        }
         // The filter that places a piece says so itself: scaled, sharpened, then put on black.
         assert_eq!(place_filter((0, 100, 1080, 600), "lanczos", Size::default(), 1920, true), format!("scale=1080:600:flags=lanczos,{},pad=1080:1920:0:100:color=black", stage::SHARPEN));
         assert_eq!(place_filter((0, 0, 1080, 1920), "lanczos", Size::default(), 1920, true), format!("scale=1080:1920:flags=lanczos,{}", stage::SHARPEN));

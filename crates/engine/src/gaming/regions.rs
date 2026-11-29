@@ -6,19 +6,23 @@
 //! down a whole video (all its Hindi and Hinglish care included). The times are then put back to where each word was said in the
 //! stream. The result is saved as the video's transcript: words outside the regions are simply not there.
 
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
 
 use crate::intake::{self, media};
 use crate::paths;
+use crate::problem::Problem;
 use crate::speech::{self, Sentence, SpeechModel, Transcript, Word};
 
 const RATE: u32 = 16_000;
 /// Silence between two regions: longer than the pause that ends a sentence.
 pub const GAP: f64 = 3.0;
-const FOLDER: &str = "gaming-regions";
-/// The list of what was written down, kept with the video.
+/// The folder of the joined sound of the regions, in the video's folder.
+pub const FOLDER: &str = "gaming-regions";
+/// The list of the regions that were written down, kept with the video: its being there says that the transcript holds only them.
 const LISTED: &str = "gaming-regions.json";
 
 /// Where a region of the stream sits in the joined sound.
@@ -55,17 +59,16 @@ pub fn source_time(layout: &[Joined], time: f64) -> Option<f64> {
         .then(|| region.start + (time - region.at))
 }
 
-/// How many seconds of sound the regions come to, with the gaps.
+/// How many seconds of the stream the regions come to (the gaps between them in the joined sound are not counted).
 pub fn total_seconds(regions: &[(f64, f64)]) -> f64 {
     regions.iter().map(|(start, end)| end - start).sum()
 }
 
-/// A mono 16-bit WAV of the samples.
-fn wav(samples: &[f32]) -> Vec<u8> {
-    let bytes = samples.len() * 2;
-    let mut out = Vec::with_capacity(44 + bytes);
+/// The 44 bytes that begin a mono 16-bit WAV of `bytes` bytes of samples.
+fn wav_header(bytes: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(44);
     out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + bytes as u32).to_le_bytes());
+    out.extend_from_slice(&(36 + bytes).to_le_bytes());
     out.extend_from_slice(b"WAVEfmt ");
     out.extend_from_slice(&16u32.to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes());
@@ -75,11 +78,13 @@ fn wav(samples: &[f32]) -> Vec<u8> {
     out.extend_from_slice(&2u16.to_le_bytes());
     out.extend_from_slice(&16u16.to_le_bytes());
     out.extend_from_slice(b"data");
-    out.extend_from_slice(&(bytes as u32).to_le_bytes());
-    for sample in samples {
-        out.extend_from_slice(&((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-    }
+    out.extend_from_slice(&bytes.to_le_bytes());
     out
+}
+
+/// The samples as 16-bit little-endian bytes.
+fn pcm(samples: &[f32]) -> Vec<u8> {
+    samples.iter().flat_map(|sample| ((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect()
 }
 
 /// Puts a transcript of the joined sound back on the stream's clock: each word and sentence where it was said.
@@ -87,10 +92,11 @@ pub fn restore(joined: &Transcript, layout: &[Joined]) -> Transcript {
     let mut words: Vec<Word> = Vec::new();
     let mut kept: Vec<Option<usize>> = Vec::with_capacity(joined.words.len());
     for word in &joined.words {
-        match (
-            source_time(layout, word.start),
-            source_time(layout, word.end.max(word.start)),
-        ) {
+        // A word is where it starts. One that ends a little past its region (a region is cut at a whole second, often in the middle of a word, and the
+        // service may hear its end in the silence after it) ends where the region does.
+        let region = layout.iter().rev().find(|region| region.at <= word.start + 1e-6);
+        let end = source_time(layout, word.end.max(word.start)).or_else(|| region.map(|region| region.end));
+        match (source_time(layout, word.start), end) {
             (Some(start), Some(end)) if end >= start => {
                 kept.push(Some(words.len()));
                 words.push(Word {
@@ -205,32 +211,35 @@ pub fn merge(saved: &Transcript, fresh: &Transcript, spans: &[(f64, f64)]) -> Tr
 
 /// Whether the transcript saved for the video in `folder` holds only the regions round its windows, and not the whole video.
 pub fn partial(folder: &Path) -> bool {
-    folder.join(LISTED).is_file() || folder.join(FOLDER).join("regions.json").is_file()
+    folder.join(LISTED).is_file()
+}
+
+/// Says that the transcript saved for the video in `folder` is the whole video's: to be called wherever one is written down whole.
+pub fn unmark(folder: &Path) {
+    let _ = std::fs::remove_file(folder.join(LISTED));
 }
 
 /// Forgets a transcript of regions, so that the video is written down whole the next time: for a video that is not made as a gaming
 /// video any more (words outside the regions are not in it, and a podcast is picked from all of its words).
 pub fn forget(folder: &Path) {
-    let _ = std::fs::remove_file(folder.join(LISTED));
+    unmark(folder);
     let _ = std::fs::remove_dir_all(folder.join(FOLDER));
     let _ = std::fs::remove_file(folder.join(speech::TRANSCRIPT_FILE));
 }
 
 /// Writes down the stream's `regions` (seconds of the stream, in order and apart) and saves the result as the video's transcript in
 /// `folder`. Returns it. What is already written down by the same model is kept and paid for once: only the regions that are not in the
-/// saved transcript are sent to the speech service, and their sentences are put in with the saved ones.
+/// saved transcript are sent to the speech service, and their sentences are put in with the saved ones. `cancel` stops it between regions.
 pub fn transcribe(
     folder: &Path,
     model: &dyn SpeechModel,
     language: Option<&str>,
     regions: &[(f64, f64)],
+    cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(f64),
 ) -> Result<Transcript> {
-    let marker = folder.join(FOLDER).join("regions.json");
-    std::fs::create_dir_all(folder.join(FOLDER))?;
     let listed = folder.join(LISTED);
-    // What was written down: the marker beside the joined sound, or the list kept with the video (the sound is deleted to save room).
-    let known = paths::read_json::<Vec<(f64, f64)>>(&marker).or_else(|| paths::read_json::<Vec<(f64, f64)>>(&listed));
+    let known = paths::read_json::<Vec<(f64, f64)>>(&listed);
     if let (Some(have), Ok(done)) = (known, speech::saved(folder)) {
         if done.model == model.id() && language.is_none_or(|language| language == done.language) {
             let more = missing(regions, &have);
@@ -238,19 +247,16 @@ pub fn transcribe(
                 return Ok(done);
             }
             if more.iter().map(|(a, b)| b - a).sum::<f64>() < total_seconds(&have) {
-                let fresh = transcribe_all(folder, model, language, &more, on_progress)?;
+                let fresh = transcribe_all(folder, model, language, &more, cancel, on_progress)?;
                 let merged = merge(&done, &fresh, &more);
                 paths::write_atomic(&folder.join(speech::TRANSCRIPT_FILE), &serde_json::to_string(&merged)?)?;
-                let all = united(&have, &more);
-                paths::write_atomic(&marker, &serde_json::to_string(&all)?)?;
-                paths::write_atomic(&listed, &serde_json::to_string(&all)?)?;
+                paths::write_atomic(&listed, &serde_json::to_string(&united(&have, &more))?)?;
                 return Ok(merged);
             }
         }
     }
-    let written = transcribe_all(folder, model, language, regions, on_progress)?;
+    let written = transcribe_all(folder, model, language, regions, cancel, on_progress)?;
     paths::write_atomic(&folder.join(speech::TRANSCRIPT_FILE), &serde_json::to_string(&written)?)?;
-    paths::write_atomic(&marker, &serde_json::to_string(&regions)?)?;
     paths::write_atomic(&listed, &serde_json::to_string(&regions)?)?;
     Ok(written)
 }
@@ -261,34 +267,45 @@ fn transcribe_all(
     model: &dyn SpeechModel,
     language: Option<&str>,
     regions: &[(f64, f64)],
+    cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(f64),
 ) -> Result<Transcript> {
     let layout = lay_out(regions);
-    let seconds = total_seconds(regions);
     let work = folder.join(FOLDER);
     std::fs::create_dir_all(&work)?;
     let source = intake::speech_file(folder)?;
-    let mut samples: Vec<f32> =
-        Vec::with_capacity(((seconds + GAP * regions.len() as f64) * f64::from(RATE)) as usize);
-    for (start, end) in regions {
-        samples.extend(
-            media::decode_mono(&source, *start, end - start, RATE).with_context(|| {
-                format!("could not read {start:.0} to {end:.0} s of the stream's sound")
-            })?,
-        );
-        samples.extend(std::iter::repeat_n(
-            0.0f32,
-            (GAP * f64::from(RATE)) as usize,
-        ));
-    }
-    std::fs::write(work.join(intake::SPEECH_FILE), wav(&samples))?;
-    drop(samples);
+    join_sound(&source, regions, &work.join(intake::SPEECH_FILE), cancel)?;
     // The joined sound is its own small video folder, so that the whole transcription code runs on it as it is.
     let _ = std::fs::remove_file(work.join(speech::TRANSCRIPT_FILE));
-    let (_, joined) = speech::transcribe(&work, model, language, on_progress)?;
-    let restored = restore(&joined, &layout);
+    let written = speech::transcribe(&work, model, language, on_progress);
+    // Neither the joined sound nor its transcript is kept: what was said is restored onto the stream's clock and saved by the caller.
     let _ = std::fs::remove_file(work.join(intake::SPEECH_FILE));
-    Ok(restored)
+    let _ = std::fs::remove_file(work.join(speech::TRANSCRIPT_FILE));
+    Ok(restore(&written?.1, &layout))
+}
+
+/// Writes the sound of `regions` of `source`, each followed by a gap of silence, as one WAV at `to`: one region in memory at a time.
+fn join_sound(source: &Path, regions: &[(f64, f64)], to: &Path, cancel: &AtomicBool) -> Result<()> {
+    let mut file = std::io::BufWriter::new(std::fs::File::create(to)?);
+    file.write_all(&wav_header(0))?;
+    let gap = vec![0u8; (GAP * f64::from(RATE)) as usize * 2];
+    let mut bytes: u64 = 0;
+    for (start, end) in regions {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Problem::cancelled().into());
+        }
+        let samples = media::decode_mono(source, *start, end - start, RATE)
+            .with_context(|| format!("could not read {start:.0} to {end:.0} s of the stream's sound"))?;
+        let sound = pcm(&samples);
+        file.write_all(&sound)?;
+        file.write_all(&gap)?;
+        bytes += (sound.len() + gap.len()) as u64;
+    }
+    // The size of the sound is known only now.
+    let mut file = file.into_inner().map_err(|error| error.into_error())?;
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(&wav_header(u32::try_from(bytes).context("the joined sound is too long for a WAV")?))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -314,12 +331,11 @@ mod tests {
         assert!(partial(&folder));
         forget(&folder);
         assert!(!partial(&folder) && !transcript.exists());
-        // The marker beside the joined sound says the same.
-        std::fs::create_dir_all(folder.join(FOLDER)).unwrap();
-        std::fs::write(folder.join(FOLDER).join("regions.json"), "[]").unwrap();
-        assert!(partial(&folder));
-        forget(&folder);
-        assert!(!partial(&folder));
+        // Writing a whole transcript over a partial one takes the mark away and leaves the transcript.
+        std::fs::write(&transcript, "{}").unwrap();
+        std::fs::write(folder.join(LISTED), "[[10.0, 40.0]]").unwrap();
+        unmark(&folder);
+        assert!(!partial(&folder) && transcript.exists());
     }
 
     #[test]
@@ -438,9 +454,49 @@ mod tests {
 
     #[test]
     fn the_wav_has_a_header_and_two_bytes_a_sample() {
-        let bytes = wav(&[0.0, 0.5, -1.0]);
+        let samples = pcm(&[0.0, 0.5, -1.0]);
+        let bytes = [wav_header(samples.len() as u32), samples].concat();
         assert_eq!(&bytes[..4], b"RIFF");
         assert_eq!(bytes.len(), 44 + 6);
+        assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 6);
         assert_eq!(i16::from_le_bytes([bytes[46], bytes[47]]), 16383);
+    }
+
+    #[test]
+    fn a_word_that_ends_a_little_past_its_region_stays_and_ends_where_the_region_does() {
+        let layout = lay_out(&[(100.0, 130.0), (500.0, 520.0)]);
+        let joined = Transcript {
+            language: "en".into(),
+            model: "deepgram".into(),
+            words: vec![word("wait", 29.2, 29.7), word("what", 29.80, 30.04), word("hmm", 30.5, 31.0)],
+            sentences: vec![Sentence { text: "wait what hmm".into(), start: 29.2, end: 31.0, first_word: 0, word_count: 3 }],
+        };
+        let back = restore(&joined, &layout);
+        assert_eq!(back.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["wait", "what"], "the one in the gap goes, the one that starts inside stays");
+        assert_eq!((back.words[1].start, back.words[1].end), (129.8, 130.0));
+        assert_eq!((back.sentences[0].word_count, back.sentences[0].end), (2, 130.0));
+    }
+
+    #[test]
+    fn the_joined_sound_is_written_region_by_region_with_its_size_in_the_header_and_a_stop_ends_it() {
+        let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+        let folder = crate::process::scratch("regions-join");
+        let source = folder.join("speech.wav");
+        let made = std::process::Command::new(ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=300:duration=20", "-ar", "16000", "-ac", "1"])
+            .arg(&source)
+            .status();
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let joined = folder.join("joined.wav");
+        join_sound(&source, &[(1.0, 3.0), (10.0, 12.0)], &joined, &AtomicBool::new(false)).unwrap();
+        let bytes = std::fs::read(&joined).unwrap();
+        let sound = u32::from_le_bytes(bytes[40..44].try_into().unwrap()) as usize;
+        assert_eq!(bytes.len(), 44 + sound);
+        // Two regions of 2 s and two gaps of 3 s, to the sample or nearly.
+        let seconds = sound as f64 / 2.0 / f64::from(RATE);
+        assert!((seconds - 10.0).abs() < 0.1, "{seconds}");
+        assert!(join_sound(&source, &[(1.0, 3.0)], &joined, &AtomicBool::new(true)).is_err());
     }
 }
