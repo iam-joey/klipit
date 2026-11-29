@@ -718,6 +718,7 @@ fn run_phases(
                     on_event(Event::Working(format!("Cutting out the speaker{which}: {percent}%")));
                 }
             };
+            tracing::info!(clip = clip.id, "cutting the speaker out of a clip, for a look that is drawn with its matte");
             crate::matte::ensure(&folder, &manifest, clip, &mut crate::matte::Watch { cancel: Some(cancel), progress: Some(&mut tell) })?;
         }
         let caption_options = captions::Options {
