@@ -317,6 +317,10 @@ pub fn made_for(layout: &dyn Layout, zones: &settings::Zones) -> Result<(), Reas
     }
 }
 
+/// The layouts that are frames of a gaming video in Style Studio and nothing else: the chat is not told their names (its list of tools is what it
+/// is for a podcast, and is held to a size), and they are not in the plain menu of layouts.
+pub const GAMING_FRAMES: [&str; 6] = ["gameplay_above_facecam", "game_with_inset", "game_with_window", "game_only", "game_box_with_camera", "camera_band"];
+
 /// Every layout the engine has.
 pub fn all() -> [&'static dyn Layout; 18] {
     use super::kinds::{

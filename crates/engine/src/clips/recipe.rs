@@ -761,10 +761,10 @@ pub struct Recipe {
     /// The music bed the preset suggested (a track or family and a level), kept as it was given; the bed itself is the clip's `music`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<Value>,
-    /// The edit (`gaming::edit`) the style gave the clip: the name of its recipe (raw, sting, freeze-hit...), and how it ends (hold, fade).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Read from clip files made while edit recipes were tried on gaming clips, so that those files still open; never written, and nothing reads them.
+    #[serde(default, skip_serializing)]
     pub edit: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     pub edit_ending: Option<String>,
     /// What is done at the clip's big moments; the effects that make it are the clip's own `effects` (put there by the style).
     #[serde(default, skip_serializing_if = "Option::is_none")]

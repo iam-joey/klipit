@@ -14,9 +14,7 @@ use crate::process::run;
 
 /// Whether the clip was styled as a gaming clip.
 pub fn is_gaming(clip: &ClipFile) -> bool {
-    clip.recipe
-        .as_ref()
-        .is_some_and(|recipe| recipe.name.starts_with("gaming"))
+    super::is_gaming_clip(clip)
 }
 
 /// The second of the reel to take the cover from: its payoff when the pick knew where it was, else a third of the way in.

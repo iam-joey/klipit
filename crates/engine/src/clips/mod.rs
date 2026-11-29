@@ -260,8 +260,6 @@ pub enum CueSource {
     Auto,
     /// The rules put it on a punchline the model marked.
     Tagged,
-    /// A style's edit recipe put it there (`gaming::edit`). Planning the sounds again keeps these, and puts no others: the recipe is the plan.
-    Recipe,
 }
 
 impl CueSource {
@@ -270,7 +268,6 @@ impl CueSource {
             CueSource::Manual => "manual",
             CueSource::Auto => "auto",
             CueSource::Tagged => "tagged",
-            CueSource::Recipe => "recipe",
         }
     }
 
@@ -345,8 +342,7 @@ pub struct Scorecard {
     /// Every punchline the model marked, in the order they are said.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub punchlines: Vec<Punchline>,
-    /// Why a gaming clip is funny: the kind of joke, its line and when it is said, why it is funny and what is on the screen then. The
-    /// style's edit (`gaming::edit`) is built on it.
+    /// Why a gaming clip is funny: the kind of joke, its line and when it is said, why it is funny and what is on the screen then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joke: Option<crate::picks::Joke>,
     /// A person should look before posting: a slur, or something a platform could take down.

@@ -37,9 +37,6 @@ pub struct Settings {
     /// The folder of the person's own songs (audio files, and a `tracks.json` that says what each is). The clips' music is chosen
     /// from it and only from it; `None` is no music at all.
     pub music_folder: Option<PathBuf>,
-    /// The folder of the person's own sound effects (audio files, and a `sounds.json` or `labels.json` that names each, with its kind,
-    /// loudness and peak). The clips' sounds come from it; `None`, or a folder with none in it, is the sounds that come with the app.
-    pub sounds_folder: Option<PathBuf>,
     /// What an export is made with: the clip's song under the voice, or the voice alone with the song's card.
     pub export_songs: Songs,
     /// Sound effects on the clips: off until the person turns them on.
@@ -62,7 +59,6 @@ impl Default for Settings {
             chat_model: None,
             export_folder: None,
             music_folder: None,
-            sounds_folder: None,
             export_songs: Songs::default(),
             sounds_on: false,
             sounds_volume: 1.0,
@@ -163,24 +159,8 @@ impl Settings {
                     .into(),
             );
         }
-        if self
-            .sounds_folder
-            .as_ref()
-            .is_some_and(|folder| !folder.is_absolute())
-        {
-            return Err(
-                Problem::new(Code::BadInput, "The sounds folder must be a full path.")
-                    .fix("Pick the folder with the Choose button.")
-                    .into(),
-            );
-        }
         Ok(())
     }
-}
-
-/// The sounds folder chosen in the settings kept in `home`, if any.
-pub fn sounds_folder(home: &std::path::Path) -> Option<PathBuf> {
-    paths::read_json::<Settings>(&home.join(FILE))?.sounds_folder
 }
 
 /// The music folder chosen in the settings kept in `home`, if any.

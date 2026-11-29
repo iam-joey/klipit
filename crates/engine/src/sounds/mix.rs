@@ -152,7 +152,7 @@ fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span]) -> String {
             if index + 1 < parts { JOIN / 2.0 } else { 0.0 },
         );
         // The clip opens and closes with a short fade, so that it does not click against the silence round it. A style may ask for a longer
-        // one at the end (a finish for the cut: see `gaming::edit`).
+        // one at the end (a gaming clip's sound fades out over a fifth of a second).
         let closing = clip.recipe.as_ref().and_then(|recipe| recipe.ending.audio_fade).unwrap_or(0.012).min(span.seconds() + lead);
         let fades = format!(
             "{}{}",
@@ -295,13 +295,7 @@ fn sound_track(clip: &ClipFile, library: &Library) -> Result<(Vec<f32>, usize)> 
     // The sounds the clip's effects bring (a whoosh with a whip) play even with the sounds turned off: the effect asked for them.
     for cue in clip.sounds.cues.iter().cloned().chain(clip.effect_cues()) {
         let cue = &cue;
-        // A sound a style's recipe asked for that this library has not (another folder of sounds was chosen since) is left out; a person's own
-        // choice that is missing is an error that names the sounds there are.
-        let sound = match library.find(&cue.name) {
-            Some(sound) => sound,
-            None if cue.by == crate::clips::CueSource::Manual => library.get(&cue.name)?,
-            None => continue,
-        };
+        let sound = library.get(&cue.name)?;
         let Some(start) = starts(cue, library, &timeline) else {
             continue;
         };

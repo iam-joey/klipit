@@ -17,9 +17,6 @@ use crate::clips::Shape;
 pub struct GameBoxWithCamera;
 pub struct CameraBand;
 
-/// The two are frames of Style Studio only: the chat is not told their names (its list of tools is held to a size).
-pub const STUDIO_ONLY: [&str; 2] = ["game_box_with_camera", "camera_band"];
-
 /// The game's box: from under the title down to a little under the middle of the frame.
 const GAME_TOP: f64 = 510.0;
 const GAME_BOTTOM: f64 = 1410.0;

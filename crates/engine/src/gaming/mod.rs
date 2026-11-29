@@ -25,7 +25,6 @@ pub mod camera;
 pub mod chat;
 pub mod cli;
 pub mod cover;
-pub mod edit;
 pub mod face;
 pub mod funny;
 pub mod gate;
@@ -61,6 +60,12 @@ pub const LOOK_AFTER: f64 = 12.0;
 pub const LOOK_WIDTH: u32 = 1280;
 
 /// The signals saved for the video in `folder`.
+/// Whether a clip is a gaming clip: it was made with a gaming style, or styled since with the captions and title of one (every caption look of a
+/// gaming video is a style whose name says so, also when the captions are off).
+pub fn is_gaming_clip(clip: &crate::clips::ClipFile) -> bool {
+    clip.recipe.as_ref().is_some_and(|recipe| recipe.name.starts_with("gaming")) || clip.captions.style.starts_with("gaming")
+}
+
 pub fn saved(folder: &Path) -> Option<Signals> {
     paths::read_json::<Signals>(&folder.join(SIGNALS_FILE))
         .filter(|signals| signals.version == VERSION)

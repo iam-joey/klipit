@@ -17,8 +17,8 @@ use super::session::ClipChat;
 use crate::clips::{EffectKind, LOOKS};
 use crate::problem::Problem;
 
-/// The most characters the tool list may take (about 4 a token; 100 more than it was for the names of the two layouts of the gaming frames). A test holds the list to it.
-pub const LIST_BUDGET: usize = 7700;
+/// The most characters the tool list may take (about 4 a token). A test holds the list to it.
+pub const LIST_BUDGET: usize = 7600;
 
 /// What a tool does with the arguments it was called with (already checked against its schema).
 pub type Run = fn(&mut ClipChat, &Map<String, Value>) -> Result<String>;
@@ -188,7 +188,7 @@ fn core() -> Vec<Tool> {
             name: "set_layout",
             description: "Lay the whole clip out in one of the layouts and plan the crops again. Slow (a few seconds).",
             schema: object(
-                json!({"layout": {"type": "string", "enum": crate::layouts::slot::all().iter().map(|layout| layout.name()).filter(|name| !crate::layouts::kinds::boxes::STUDIO_ONLY.contains(name)).collect::<Vec<_>>()}}),
+                json!({"layout": {"type": "string", "enum": crate::layouts::slot::all().iter().map(|layout| layout.name()).filter(|name| !crate::layouts::slot::GAMING_FRAMES.contains(name)).collect::<Vec<_>>()}}),
                 &["layout"],
             ),
             read_only: false,

@@ -1,14 +1,21 @@
 {
   "name": "gaming_nocam",
   "label": "Gaming: no camera",
-  "description": "A stream with no camera: the whole game picture with the white rounded title box above it for the whole clip. No captions (the game's own subtitles stay readable) and no music bed. The clip is edited by the recipe its moment calls for (raw, sting, freeze-hit, punch-shake, reveal): sounds on the punchline, a freeze, a punch-in, word pops, and a finish on the cut; with no sound library of your own, the sounds that come with the app.",
+  "description": "A stream with no camera: the whole game picture with the white rounded title box above it for the whole clip. No captions (the game's own subtitles stay readable) and no music bed. The clip is raw: the stream's own sound, no sounds added, no moves; the sound fades out over a fifth of a second at the end.",
   "layout": null,
-  "captions": { "style": "gaming", "off": true },
-  "title": { "mode": "bar" },
+  "captions": {
+    "style": "gaming",
+    "off": true
+  },
+  "title": {
+    "mode": "bar"
+  },
   "look": null,
   "opening": null,
-  "ending": {},
+  "ending": {
+    "audio_fade": 0.2
+  },
   "effects": [],
   "music": null,
-  "edits": "gaming"
+  "quiet": true
 }

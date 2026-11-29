@@ -215,6 +215,8 @@ const KEPT_GROUPS: [&str; 3] = ["opening", "emph", "cuts"];
 
 /// The kind of video whose frames are layouts of their own (see [`StyleChoice::conflict_in`]).
 const GAMING: &str = "gaming";
+/// How long the sound of a gaming clip fades out at its end, in seconds (the gaming presets' own).
+const GAMING_FADE: f64 = 0.2;
 
 /// What an option is on a video of `kind`: its mapping, or the part of it that says what it is for podcasts.
 pub(super) fn resolve<'a>(mapping: &'a Mapping, kind: &str) -> &'a Mapping {
@@ -877,6 +879,8 @@ impl StyleChoice {
             opening: first(|mapping| mapping.opening.as_ref()).map(OpeningChoice::Named),
             ending: PresetEnding {
                 fade_out: end_card.map(|card| card.picture_fade).filter(|seconds| *seconds > 0.0),
+                // A gaming clip's own sound fades out over a fifth of a second at the end, as the clip was made.
+                audio_fade: (kind == GAMING).then_some(GAMING_FADE),
                 card: end_card.map(|card| Card {
                     seconds: card.seconds,
                     fade_in: card.fade_in,
@@ -909,7 +913,7 @@ impl StyleChoice {
             template: template.and_then(|mapping| mapping.template.as_ref()).map(|template| self.template(template)),
             emph: mappings.iter().find_map(|mapping| mapping.emph),
             cuts: mappings.iter().find_map(|mapping| mapping.cuts),
-            edits: None,
+            quiet: kind == GAMING,
             cutout: mappings.iter().find_map(|mapping| mapping.cutout.clone()),
         };
         Ok(Built {

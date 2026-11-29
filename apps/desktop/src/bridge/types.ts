@@ -47,8 +47,6 @@ export interface Settings {
   export_folder: string | null;
   /** The folder of your own songs the clips' music is chosen from; null: no music. */
   music_folder: string | null;
-  /** The folder of your own sound effects (audio files and a sounds.json naming each) the clips' sounds are taken from; null, or a folder with none in it: the sounds that come with the app. */
-  sounds_folder: string | null;
   /** What an export has: the clip's song under the voice, or the voice alone with a card naming the song to add in Instagram. */
   export_songs: ExportSongs;
   sounds_on: boolean;

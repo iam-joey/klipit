@@ -144,7 +144,7 @@ export interface ClipFile {
   zooms?: { at: number; zoom: number }[];
   layout_settings: Record<string, { safe_zones?: Zones; placement?: Record<string, Rect>; corners?: Record<string, number>; measures?: Record<string, number> } | undefined>;
   captions: { style: string; keywords: string[] };
-  /** Only the emphasis, sticker and pop effects are drawn here; the rest is the video's. */
+  /** Only the emphasis and sticker effects are drawn here; the rest is the video's. */
   effects?: Effect[];
   /** Set when a style preset was applied: how the captions, the title and the end card differ from the plain ones. */
   recipe?: Recipe;

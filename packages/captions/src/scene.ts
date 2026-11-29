@@ -29,7 +29,7 @@ export interface SceneOptions {
 
 /** Something on screen from `start` to `end` (seconds of the clip), and where it may sit. */
 export interface Shown {
-  kind: 'caption' | 'title' | 'sticker' | 'pop' | 'badge' | 'logo' | 'leak';
+  kind: 'caption' | 'title' | 'sticker' | 'badge' | 'logo' | 'leak';
   start: number;
   end: number;
   /** The words as they are written on screen. */
@@ -660,58 +660,6 @@ function stickerItems(clip: ClipFile, time: Timeline, snap: Snap, stickers: Stic
   });
 }
 
-/**
- * Words that pop onto the picture ("HITS WALL", "WHO DID THAT?!") for the stretch of a `pop` effect: in the caption font of the style, in capitals,
- * with its outline and shadow, in the keyword colour (or the effect's own), slapped on like a sticker and gone. They sit where the effect says
- * (`at`, the middle of them as a share of the frame; the middle of the frame when not given), no wider than `size` of the frame.
- */
-function popItems(clip: ClipFile, time: Timeline, snap: Snap, style: CaptionStyle): Item[] {
-  return effectsOf(clip, 'pop').flatMap((effect, index) => {
-    const words = String(effect.params?.text ?? '')
-      .toUpperCase()
-      .split(/\s+/)
-      .filter(Boolean);
-    const kept = time.keptSpan(effect.start, effect.end);
-    if (words.length === 0 || !kept) return [];
-    const start = snap(kept.start);
-    const end = snap(kept.end);
-    if (end - start <= EPS) return [];
-    const part = partAt(clip, effect.start);
-    const zone = zonesOf(clip, part).captions;
-    const at = Array.isArray(effect.params?.at) ? (effect.params.at as number[]) : [0.5, 0.5];
-    const wide = (typeof effect.params?.size === 'number' ? effect.params.size : 0.84) * CANVAS.width;
-    const turn = (typeof effect.params?.turn === 'number' ? effect.params.turn : 0) * (Math.PI / 180);
-    const colour = typeof effect.params?.colour === 'string' ? effect.params.colour : style.keyword?.colour ?? '#ffe23d';
-    const size = Math.round(style.size * 1.3);
-    const runs: block.Run[] = words.map((text) => ({ text, font: style.font, size, colour, glows: false }));
-    const look = lookOf(style);
-    let made: { laid: block.Laid; fit: number } | null = null;
-    return [
-      {
-        shown: { kind: 'pop' as const, start, end, text: words.join(' '), words, zone, part },
-        state(t: number) {
-          const look = stickerLook(t - start, end - start);
-          return { key: `p${index}|${look.scale.toFixed(3)}|${look.opacity.toFixed(2)}`, view: { scale: look.scale, steps: [], turn, opacity: look.opacity } };
-        },
-        paint(ctx: Canvas2D, view: View) {
-          if (view.scale <= 0.001) return;
-          if (!made) {
-            const laid = block.layout(ctx, [runs], look, wide - 2 * block.reachOf(look));
-            const ink = block.inkSize(laid);
-            made = { laid, fit: Math.min(1, wide / ink.width) };
-          }
-          ctx.save();
-          ctx.translate(at[0]! * CANVAS.width, at[1]! * CANVAS.height);
-          ctx.rotate(view.turn ?? 0);
-          ctx.globalAlpha = view.opacity ?? 1;
-          block.draw(ctx, made.laid, look, 0, 0, made.fit * view.scale, () => 1);
-          ctx.restore();
-        },
-      },
-    ];
-  });
-}
-
 /** The light leaks over the cuts of the clip, when its style says so: drawn under the captions, a flare from one side and then the other. */
 function leakItems(clip: ClipFile, time: Timeline, parts: Bounds, snap: Snap): Item[] {
   if (clip.recipe?.cuts !== 'leak') return [];
@@ -907,7 +855,6 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
   const made = [
     ...card.items,
     ...stickers,
-    ...popItems(clip, time, snap, style.caption),
     ...leakItems(clip, time, parts, snap),
     ...captions.filter((item) => item.shown.end - item.shown.start > EPS),
     ...(template ? [] : titleItems(clip, style.title, parts, time.duration, snap, options.stickers)),

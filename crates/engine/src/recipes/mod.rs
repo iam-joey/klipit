@@ -169,6 +169,9 @@ pub struct Card {
 pub struct PresetEnding {
     #[serde(default)]
     pub fade_out: Option<f64>,
+    /// The sound alone fades out over this long at the end (`Ending::audio_fade`).
+    #[serde(default)]
+    pub audio_fade: Option<f64>,
     #[serde(default)]
     pub card: Option<Card>,
     /// A "Follow for more" badge over the last seconds of the picture.
@@ -241,10 +244,9 @@ pub struct Preset {
     /// The music bed that goes with the style; none when not given.
     #[serde(default)]
     pub music: Option<PresetMusic>,
-    /// The edit recipes the style chooses from, per clip, by what kind of moment it is: the name of a built-in set (`"gaming"`), or the
-    /// recipes written out (see `gaming::edit`). None: the clip is not edited beyond what `effects` says.
+    /// The clip keeps the video's own sound alone (a gaming clip): the sounds the rules put on it are taken off, and none are planned for it.
     #[serde(default)]
-    pub edits: Option<Edits>,
+    pub quiet: bool,
     /// The bed stays under the voice for the whole clip: a bed the clip has that rises is made steady. (A style that says nothing leaves a clip's bed as it is.)
     #[serde(default)]
     pub steady_music: bool,
@@ -260,25 +262,6 @@ pub struct Preset {
     /// The speaker cut out of the picture with a line round them (`recipe.cutout`).
     #[serde(default)]
     pub cutout: Option<clips::Cutout>,
-}
-
-/// The edit recipes of a preset.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Edits {
-    Named(String),
-    Written(crate::gaming::edit::Set),
-}
-
-impl Edits {
-    /// The recipes: a named set must be one that is built in.
-    pub fn set(&self) -> Result<crate::gaming::edit::Set> {
-        match self {
-            Edits::Written(set) => Ok(set.clone()),
-            Edits::Named(name) if name == crate::gaming::edit::GAMING => Ok(crate::gaming::edit::built_in()),
-            Edits::Named(name) => Err(bad(format!("There is no set of edit recipes called \"{name}\" (the set there is: {}).", crate::gaming::edit::GAMING))),
-        }
-    }
 }
 
 /// The bed a preset suggests: a level against the voice, and either a track named or a family (`slowed-phonk`, `hip-hop`, `pop-dance`,
@@ -328,8 +311,6 @@ pub struct Customise {
     pub title: Option<String>,
     /// The emoji (a sticker's name) at the end of the title bar.
     pub emoji: Option<String>,
-    /// The edit recipe to give the clip instead of the one its moment calls for ("raw", "sting", "freeze-hit"...).
-    pub edit: Option<String>,
     /// The full path of the person's logo, for a style with a logo watermark.
     pub watermark: Option<PathBuf>,
     /// The person's handle, for a style with a handle watermark.
@@ -416,9 +397,6 @@ impl Preset {
         }
         for effect in &self.effects {
             EffectKind::parse(&effect.kind).map_err(|error| wrong(Problem::of(&error).message))?;
-        }
-        if let Some(edits) = &self.edits {
-            edits.set().map_err(|error| wrong(Problem::of(&error).message))?;
         }
         if let Some(fault) = self.template.as_ref().and_then(Template::fault) {
             return Err(wrong(fault));
@@ -510,7 +488,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         ending: Ending {
             fade_out: preset.ending.fade_out,
             card,
-            audio_fade: None,
+            audio_fade: preset.ending.audio_fade,
             follow: preset.ending.follow.clone(),
             logo,
         },
@@ -520,8 +498,7 @@ pub fn recipe_of(preset: &Preset, openings: &BTreeMap<String, Opening>, custom: 
         bg: preset.bg.clone(),
         pad: preset.pad,
         music: preset.music.as_ref().map(serde_json::to_value).transpose()?,
-        // The recipe asked for, if any: `apply` puts the one the clip gets in its place.
-        edit: custom.edit.clone().filter(|_| preset.edits.is_some()),
+        edit: None,
         edit_ending: None,
         emph: preset.emph,
         cuts: preset.cuts,
@@ -670,16 +647,14 @@ pub fn apply(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<
 
 /// As [`apply`], recording `choice` (the Style Studio choice the preset was built from) on the clip in the same edit. `kept`: the kinds of effect the
 /// rules put on the clip before that stay (see `effects_with`).
-pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, mut recipe: Recipe, plan: Option<Plan>, used: &[String], choice: Option<Value>, kept: &[EffectKind]) -> Result<bool> {
-    let mut places: Vec<(String, Option<Value>)> = Vec::new();
+pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan: Option<Plan>, used: &[String], choice: Option<Value>, kept: &[EffectKind]) -> Result<bool> {
+    let mut places: Vec<(String, Option<Value>)> = vec![("/recipe".into(), Some(serde_json::to_value(&recipe)?))];
     if choice.is_some() {
         places.push((clips::STUDIO_CHOICE.to_string(), choice));
     }
     if let Some(style) = &preset.captions.style {
         places.push(("/captions/style".into(), Some(json!(style))));
     }
-    // The clip as it will be once the layout is planned, which the edit is made on (a pop goes in the game panel the layout places).
-    let mut view = clip.clone();
     if let Some(plan) = plan {
         // What the plan says about a layout replaces what the clip had for it; layouts it did not plan keep their settings.
         let mut settings = clip.layout_settings.clone();
@@ -688,40 +663,14 @@ pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, mut recipe: Recipe, 
         places.push(("/zooms".into(), Some(serde_json::to_value(&plan.zooms)?)));
         places.push(("/layout_settings".into(), Some(serde_json::to_value(&settings)?)));
         places.push(("/planned_for".into(), Some(serde_json::to_value(plan.planned_for)?)));
-        view.parts = plan.parts;
-        view.layout_settings = settings;
     }
-    let mut made = effects_of(clip, preset)?;
-    // The edit recipe the clip's moment calls for (or the one asked for): its effects join the preset's, its sounds are the clip's sounds.
-    if let Some(edits) = &preset.edits {
-        let set = edits.set()?;
-        let home = crate::paths::home();
-        let library = crate::sounds::Library::open(&home)?;
-        let emoji = match &recipe.title {
-            Some(Title::Bar { emoji, .. }) => emoji.clone(),
-            _ => None,
-        };
-        let planned = crate::gaming::edit::plan(&view, &library, &set, recipe.edit.as_deref(), emoji.as_deref());
-        if !planned.name.is_empty() {
-            let cues: Vec<clips::SoundCue> = clip.sounds.cues.iter().filter(|cue| cue.by == clips::CueSource::Manual).cloned().chain(planned.cues.iter().cloned()).collect();
-            places.push(("/sounds/cues".into(), Some(serde_json::to_value(&cues)?)));
-            places.push(("/sounds/auto".into(), Some(json!(false))));
-            if !planned.cues.is_empty() {
-                places.push(("/sounds/on".into(), Some(json!(true))));
-            }
-            made.extend(planned.effects);
-            recipe.edit = Some(planned.name);
-            recipe.edit_ending = planned.ending.map(str::to_string);
-            recipe.ending.audio_fade = planned.audio_fade;
-        }
+    // A style that keeps the video's own sound alone takes off the sounds the rules put on the clip (a person's own stay), and none are planned again.
+    if preset.quiet && (clip.sounds.auto || clip.sounds.cues.iter().any(|cue| cue.by != clips::CueSource::Manual)) {
+        let own: Vec<&clips::SoundCue> = clip.sounds.cues.iter().filter(|cue| cue.by == clips::CueSource::Manual).collect();
+        places.push(("/sounds/cues".into(), Some(serde_json::to_value(&own)?)));
+        places.push(("/sounds/auto".into(), Some(json!(false))));
     }
-    // A style with no edit recipes takes off what the recipe the clip had put there: its sounds (its effects are the rules' own, and `effects_with` replaces those).
-    if preset.edits.is_none() && clip.recipe.as_ref().is_some_and(|old| old.edit.is_some()) {
-        let kept: Vec<clips::SoundCue> = clip.sounds.cues.iter().filter(|cue| cue.by != clips::CueSource::Recipe).cloned().collect();
-        places.push(("/sounds/cues".into(), Some(serde_json::to_value(&kept)?)));
-    }
-    places.insert(0, ("/recipe".into(), Some(serde_json::to_value(&recipe)?)));
-    places.push(clip.effects_place(effects_with(clip, made, kept))?);
+    places.push(clip.effects_place(effects_with(clip, effects_of(clip, preset)?, kept))?);
     // The bed that goes with the style, unless the clip has music of its own.
     if let (Some(choice), None) = (&preset.music, &clip.music) {
         let home = crate::paths::home();
@@ -1042,71 +991,39 @@ mod tests {
         apply(clip, &chosen, made, Some(plan("band_on_black")), &[]).unwrap()
     }
 
-    /// A 24 s gaming clip with a joke, as `gaming::edit`'s own tests make one.
-    fn gaming_clip(kind: crate::picks::JokeKind) -> ClipFile {
-        use crate::clips::{ClipWord, Span};
-        let mut clip = made();
-        clip.id = "5-test".into();
-        clip.kept = vec![Span { start: 10.0, end: 34.0 }];
-        clip.cuts.clear();
-        clip.video.duration = 100.0;
-        clip.words = ["so", "he", "drove", "into", "the", "wall", "again"]
-            .iter()
-            .enumerate()
-            .map(|(i, text)| ClipWord { text: (*text).into(), start: 18.0 + i as f64 * 0.4, end: 18.35 + i as f64 * 0.4, confidence: 1.0, fix: None })
-            .collect();
-        let card = clip.scorecard.as_mut().unwrap();
-        card.category = Some(crate::picks::Category::Funny);
-        card.peak_at = Some(0.5);
-        card.joke = Some(crate::picks::Joke { kind, line: "drove into the wall again".into(), why: "the same wall".into(), laugh: 8, pop: "HITS WALL".into(), on_screen: String::new(), start: 18.8, end: 20.75 });
-        clip
-    }
-
     #[test]
-    fn a_gaming_preset_edits_the_clip_by_its_moment_in_one_undoable_step_and_the_sounds_planning_keeps_what_the_recipe_put() {
-        crate::process::with_home("preset-edit", || {
-            let chosen = built_in("gaming_seam");
-            let custom = Customise { emoji: Some("laughing".into()), ..Customise::default() };
-            let made = recipe_of(&chosen, &openings(Path::new("/no/such/home")).unwrap(), &custom).unwrap();
-            let mut clip = gaming_clip(crate::picks::JokeKind::Roast);
-            let before = clip.clone();
-            assert!(apply(&mut clip, &chosen, made.clone(), None, &[]).unwrap());
-            assert_eq!(clip.steps.len(), 1, "one edit, so one undo");
-            let recipe = clip.recipe.as_ref().unwrap();
-            assert_eq!((recipe.edit.as_deref(), recipe.edit_ending.as_deref()), (Some("sting"), Some("fade")));
-            assert_eq!(recipe.ending.audio_fade, Some(0.2));
-            // Its sounds are on, they are the recipe's, and the rules' own (a hit to open, whooshes) are off.
-            assert!(clip.sounds.on && !clip.sounds.auto && !clip.sounds.cues.is_empty());
-            assert!(clip.sounds.cues.iter().all(|cue| cue.by == clips::CueSource::Recipe));
-            assert!(clip.effects.iter().any(|effect| effect.kind == EffectKind::Pop && effect.source == EffectSource::Auto));
-            assert!(clip.effects.iter().any(|effect| effect.kind == EffectKind::Sticker));
-            // Planning the sounds again changes nothing, and adds a cue of a person's own beside the recipe's.
-            let library = crate::sounds::Library::starter().unwrap();
-            let planned = crate::sounds::plan(&clip, &library, &crate::sounds::Rules::built_in());
-            assert_eq!(planned, clip.sounds.cues);
-            // Applying it again as it is changes nothing; a forced recipe replaces the edit: raw has no sounds and no effects of the recipe's.
-            assert!(!apply(&mut clip, &chosen, made.clone(), None, &[]).unwrap());
-            let raw = recipe_of(&chosen, &openings(Path::new("/no/such/home")).unwrap(), &Customise { edit: Some("raw".into()), ..custom.clone() }).unwrap();
-            assert!(apply(&mut clip, &chosen, raw, None, &[]).unwrap());
-            assert_eq!(clip.recipe.as_ref().unwrap().edit.as_deref(), Some("raw"));
-            assert!(clip.sounds.cues.is_empty() && clip.effects.is_empty() && clip.recipe.as_ref().unwrap().ending.audio_fade == Some(0.2));
-            // Undo gives back the clip as it was.
-            clip.undo().unwrap();
-            clip.undo().unwrap();
-            assert_eq!(clip.effects, before.effects);
-            // A rage clip is a punch-shake, a fail a freeze-hit with a held last frame when it ends in a quiet moment.
-            let mut rage = gaming_clip(crate::picks::JokeKind::Rage);
-            assert!(apply(&mut rage, &chosen, made.clone(), None, &[]).unwrap());
-            assert_eq!(rage.recipe.as_ref().unwrap().edit.as_deref(), Some("punch-shake"));
-            let mut fail = gaming_clip(crate::picks::JokeKind::Fail);
-            assert!(apply(&mut fail, &chosen, made, None, &[]).unwrap());
-            assert_eq!(fail.recipe.as_ref().unwrap().edit_ending.as_deref(), Some("hold"));
-            assert!(fail.effects.iter().filter(|effect| effect.kind == EffectKind::Freeze).count() == 2, "{:?}", fail.effects);
-            assert!(fail.effects.iter().all(|effect| effect.fault(100.0).is_none()));
-            assert!(fail.sounds.cues.len() <= crate::gaming::edit::MOST_SOUNDS + 1);
-            // The clip file passes its own checks with all of it on.
-            clips::save(&crate::paths::home().join("clip.json"), &fail).unwrap();
-            assert!(clips::load(&crate::paths::home().join("clip.json")).is_ok());
+    fn a_gaming_preset_leaves_the_clip_raw_with_no_sounds_and_no_effects_and_only_a_short_fade_of_the_sound_at_the_end() {
+        crate::process::with_home("preset-gaming-raw", || {
+            for name in ["gaming_seam", "gaming_game_top", "gaming_inset", "gaming_nocam"] {
+                let chosen = built_in(name);
+                assert!(chosen.quiet && chosen.effects.is_empty() && chosen.music.is_none(), "{name}");
+                let recipe = recipe_of(&chosen, &openings(Path::new("/no/such/home")).unwrap(), &Customise { emoji: Some("laughing".into()), ..Customise::default() }).unwrap();
+                // A clip the rules have dressed: sounds of the rules' and one of the person's own, a zoom of the rules'.
+                let mut clip = made();
+                clip.sounds.auto = true;
+                clip.sounds.cues = vec![clips::SoundCue::new(11.0, "impact", clips::CueSource::Auto), clips::SoundCue::new(12.0, "ding", clips::CueSource::Tagged), clips::SoundCue::new(13.0, "pop", clips::CueSource::Manual)];
+                let mut zoom = clips::Effect::new(EffectKind::Zoom, 11.0, 11.5);
+                zoom.source = EffectSource::Auto;
+                clip.effects = vec![zoom];
+                assert!(apply(&mut clip, &chosen, recipe.clone(), None, &[]).unwrap());
+                assert_eq!(clip.steps.len(), 1, "one edit, so one undo");
+                let names: Vec<&str> = clip.sounds.cues.iter().map(|cue| cue.name.as_str()).collect();
+                assert_eq!(names, ["pop"], "{name}: only the person's own sound stays");
+                assert!(!clip.sounds.auto && !clip.sounds.on && clip.effects.is_empty() && clip.music.is_none(), "{name}");
+                let has = clip.recipe.as_ref().unwrap();
+                assert_eq!((has.ending.audio_fade, has.edit.as_deref()), (Some(0.2), None), "{name}");
+                // Planning the sounds again puts none on it, even for the punchlines the picking marked.
+                let library = crate::sounds::Library::starter().unwrap();
+                assert_eq!(crate::sounds::plan(&clip, &library, &crate::sounds::Rules::built_in()), clip.sounds.cues, "{name}");
+                assert!(!apply(&mut clip, &chosen, recipe, None, &[]).unwrap(), "{name}: applying it again changes nothing");
+            }
+            // A podcast style leaves a clip's sounds as the rules made them.
+            let mut clip = made();
+            clip.sounds.cues = vec![clips::SoundCue::new(11.0, "impact", clips::CueSource::Auto)];
+            let chosen = built_in("podcast_punch");
+            let punch = recipe_of(&chosen, &openings(Path::new("/no/such/home")).unwrap(), &Customise { handle: Some("@me".into()), ..Customise::default() }).unwrap();
+            apply(&mut clip, &chosen, punch, None, &[]).unwrap();
+            assert!(clip.sounds.auto && clip.sounds.cues.len() == 1);
         });
     }
 

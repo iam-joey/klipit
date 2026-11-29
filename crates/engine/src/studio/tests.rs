@@ -2046,16 +2046,22 @@ fn the_gaming_title_box_is_made_of_the_words_and_the_sticker_of_the_hook() {
 }
 
 #[test]
-fn a_style_with_no_edit_recipe_takes_off_the_sounds_the_recipe_the_clip_had_put_on() {
+fn a_gaming_style_put_on_in_the_studio_keeps_the_clip_raw_takes_off_the_rules_sounds_and_keeps_the_end_fade() {
     let mut clip = made();
-    let mut recipe = recipes::recipe_of(&StyleChoice::defaults("gaming").build("gaming").unwrap().preset, &openings(), &Customise::default()).unwrap();
-    recipe.edit = Some("sting".into());
-    clip.recipe = Some(recipe);
-    clip.sounds.cues = vec![clips::SoundCue::new(1.0, "boom", clips::CueSource::Recipe), clips::SoundCue::new(2.0, "mine", clips::CueSource::Manual)];
-    let choice = StyleChoice::defaults("gaming");
-    let home = scratch("studio-gaming-cues");
-    Styler::new(&home, choice.build("gaming").unwrap(), &choice).unwrap().put_on(&mut clip).unwrap();
-    let names: Vec<&str> = clip.sounds.cues.iter().map(|cue| cue.name.as_str()).collect();
-    assert_eq!(names, ["mine"], "the recipe's sound goes, the person's own stays");
-    assert_eq!(clip.recipe.unwrap().edit, None);
+    clip.sounds.cues = vec![clips::SoundCue::new(1.0, "boom", clips::CueSource::Auto), clips::SoundCue::new(2.0, "mine", clips::CueSource::Manual)];
+    for style in ["graw", "game", "gyellow", "gplain", "goutline", "gboxes"] {
+        let choice = StyleChoice::of_style(style).unwrap();
+        let built = choice.build("gaming").unwrap();
+        assert!(built.preset.quiet && built.preset.effects.is_empty() && built.preset.music.is_none(), "{style}");
+        let home = scratch("studio-gaming-cues");
+        Styler::new(&home, built, &choice).unwrap().put_on(&mut clip).unwrap();
+        let names: Vec<&str> = clip.sounds.cues.iter().map(|cue| cue.name.as_str()).collect();
+        assert_eq!(names, ["mine"], "{style}: the rules' sound goes, the person's own stays");
+        assert!(!clip.sounds.auto && clip.effects.is_empty() && clip.music.is_none(), "{style}");
+        assert_eq!(clip.recipe.as_ref().unwrap().ending.audio_fade, Some(0.2), "{style}");
+        assert!(crate::gaming::is_gaming_clip(&clip), "{style}: still known as a gaming clip");
+    }
+    // A podcast style has no such fade and leaves the sounds alone.
+    let podcast = StyleChoice::default().build("podcast").unwrap();
+    assert!(!podcast.preset.quiet && podcast.preset.ending.audio_fade.is_none());
 }

@@ -14,12 +14,16 @@ use super::rules::{Edge, Rules};
 use crate::clips::{caption, ClipFile, CueSource, SoundCue, Timeline};
 use crate::picks::norm;
 
-/// When `cue` starts playing, in seconds into the clip. A sound starts as early as its own peak (a riser's is its end), so that
-/// its moment lands on the cue's. `None` when the library has no such sound or the moment was cut out.
+/// When `cue` starts playing, in seconds into the clip. A riser starts early, so that it ends on its moment.
+/// `None` when the library has no such sound or the moment was cut out.
 pub fn starts(cue: &SoundCue, library: &Library, timeline: &Timeline) -> Option<f64> {
     let sound = library.find(&cue.name)?;
     let moment = timeline.clip_time(cue.at)?;
-    Some((moment - sound.peak).max(0.0))
+    Some(if sound.kind == Kind::Riser {
+        (moment - sound.seconds()).max(0.0)
+    } else {
+        moment
+    })
 }
 
 struct Candidate {
@@ -30,16 +34,9 @@ struct Candidate {
 
 /// The cues for `clip` by `rules`, in the order they play. Cues a person added stay as they are.
 pub fn plan(clip: &ClipFile, library: &Library, rules: &Rules) -> Vec<SoundCue> {
-    // A clip with a style's edit recipe has its sounds from the recipe (which puts them where the clip's own beats are): planning keeps those
-    // and a person's own, and adds none of the rules'.
-    if clip.recipe.as_ref().is_some_and(|recipe| recipe.edit.is_some()) {
-        return clip
-            .sounds
-            .cues
-            .iter()
-            .filter(|cue| matches!(cue.by, CueSource::Manual | CueSource::Recipe))
-            .cloned()
-            .collect();
+    // A gaming clip keeps the stream's own sound alone: only what a person put on it themselves.
+    if crate::gaming::is_gaming_clip(clip) {
+        return clip.sounds.cues.iter().filter(|cue| cue.by == CueSource::Manual).cloned().collect();
     }
     let timeline = Timeline::new(clip);
     let mut found: Vec<Candidate> = Vec::new();
