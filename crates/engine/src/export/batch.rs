@@ -565,7 +565,12 @@ fn fingerprint(
     }
     // The same for a style preset's recipe (the opening, the end card and what the layout needs of it); a logo is told apart by its size and time.
     if let Some(recipe) = &clip.recipe {
-        whole["recipe"] = json!(recipe);
+        // A switch that plays nothing (a short clip, a moment at the start or cut) makes the video the style off makes: it is not told as on.
+        whole["recipe"] = if recipe.best_first && clip.lead().is_none() {
+            json!(crate::clips::Recipe { best_first: false, ..recipe.clone() })
+        } else {
+            json!(recipe)
+        };
         if let Some(name) = &list.endcard {
             whole["endcard"] = json!(file_stamp(&captions.join(name)));
         }
@@ -1681,13 +1686,12 @@ mod tests {
         clip.best_moment = None;
         clip.recipe.as_mut().unwrap().best_first = true;
         assert!(clip.lead().is_none());
-        // (The recipe is in the print, and says the switch is on.)
-        let switched = print(&clip);
+        assert_eq!(print(&clip), plain);
         // Playing, it is another export; a moved moment is another again; and the switch off again gives the first.
         clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 22.5, by: clips::MomentBy::Manual });
         assert!(clip.lead().is_some());
         let leading = print(&clip);
-        assert_ne!(leading, switched);
+        assert_ne!(leading, plain);
         clip.best_moment = Some(clips::BestMoment { start: 21.0, end: 23.5, by: clips::MomentBy::Manual });
         assert_ne!(print(&clip), leading);
         clip.recipe.as_mut().unwrap().best_first = false;

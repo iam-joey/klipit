@@ -1485,21 +1485,24 @@ fn standing(shown: &[Stretch], lead: Option<MatteLead>, offset: i64, wanted: &Wa
     let (width, height) = (wanted.size.width(), wanted.size.frame_height(clip.shape()));
     let (lead_shown, lead_at, lead_frames) = lead.map_or((0, 0, 0), |lead| (lead.shown, lead.at, lead.frames));
     // The stretches as frames of the matte. One of a single frame goes with the stretch before it (`concat` cannot hold it: see `build`): its matte is laid
-    // out as its neighbour's for that one frame.
+    // out as its neighbour's for that one frame. The clip's first stretch has none before it in its own reading (the lead's last is read from the matte
+    // elsewhere), so it goes with the one after it, as the first stretch of any job does.
     let mut runs: Vec<Run> = Vec::new();
     let mut at = offset;
     for (n, stretch) in shown.iter().enumerate() {
         let in_lead = n < lead_shown;
         match runs.last_mut() {
-            Some(last) if stretch.frames == 1 => last.frames += 1,
+            Some(last) if stretch.frames == 1 && last.in_lead == in_lead => last.frames += 1,
             _ => runs.push(Run { matte: if in_lead { lead_at + at } else { at - lead_frames }, video: at, frames: stretch.frames, stretch, in_lead }),
         }
         at += stretch.frames;
     }
-    if let [first, second, ..] = &mut runs[..] {
-        if first.frames == 1 && first.in_lead == second.in_lead {
-            (second.matte, second.video, second.frames) = (first.matte, first.video, second.frames + 1);
-            runs.remove(0);
+    if let Some(alone) = runs.iter().position(|run| run.frames == 1) {
+        if runs.get(alone + 1).is_some_and(|next| next.in_lead == runs[alone].in_lead) {
+            let (matte, video) = (runs[alone].matte, runs[alone].video);
+            let next = &mut runs[alone + 1];
+            (next.matte, next.video, next.frames) = (matte, video, next.frames + 1);
+            runs.remove(alone);
         }
     }
     let scale = (f64::from(matte.width) / f64::from(clip.video.width.max(1)), f64::from(matte.height) / f64::from(clip.video.height.max(1)));
@@ -2998,6 +3001,26 @@ mod tests {
         // Where the matte is poor: the clip's 10 to 11 s is the lead's first second (the lead starts 10 s into the clip), and is 2.48 s later in the video
         // too; the clip's 19 to 21 s is only there.
         assert!(graph.contains("lutyuv=y=0:enable='between(t,0.000,0.980)+between(t,12.460,13.460)+between(t,21.460,23.460)'"), "{graph}");
+    }
+
+    #[test]
+    fn a_one_frame_stretch_at_the_start_of_the_clip_reads_the_clips_first_matte_frame_and_not_the_one_after_the_lead() {
+        let picture = picture();
+        let mut clip = leading();
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true, "cutout": {"outline": "#ffffff", "dim": 0.45}})).unwrap());
+        // A zoom that is on for the clip's first frame only (frame 25 of the picture).
+        clip.zooms = vec![Zoom { at: 10.0, zoom: 1.12 }, Zoom { at: 10.03, zoom: 1.0 }];
+        let shown = stretches(&clip, &frame_spans(&clip, &picture), 25.0);
+        assert_eq!(shown.iter().map(|stretch| (stretch.first, stretch.frames)).collect::<Vec<_>>(), [(25, 1), (26, 499)]);
+        let standing = Standing { file: Path::new("/v/mattes/a.mp4"), width: 960, height: 540, poor: &[] };
+        let mut job = wanted(&clip, &picture, Mode::Final);
+        job.matte = Some(standing);
+        let graph = graph_of(&build(&job, &settings()).unwrap()).to_string();
+        // The clip's matte is read from its first frame to its last (the one-frame stretch goes with the stretch after it), and the lead's is as it was:
+        // the lead's last run takes no frame of the clip.
+        assert!(graph.contains("[mv1]trim=start=0.000000:end=19.980000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
+        assert!(graph.contains("[mv0]trim=start=9.980000:end=12.460000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
+        assert!(graph.contains("[ms0][ms1]concat=n=2:v=1:a=0"), "{graph}");
     }
 
     #[test]

@@ -61,7 +61,7 @@ pub struct Done {
     pub on: bool,
     pub volume: f64,
     pub cues: Vec<Listed>,
-    /// How long the clip is, in seconds.
+    /// How long the clip is, in seconds: its own, as its cues' places are. A track mixed for a clip that opens with its best moment is that moment's length longer.
     pub seconds: f64,
     /// The sound track that was written, and how loud it came out.
     pub mixed: Option<(PathBuf, Mixed)>,

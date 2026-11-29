@@ -62,7 +62,7 @@ const LEAD_FADE: f64 = 0.01;
 
 /// The lead of `clip` as the sound has it: where it starts on the clip's own clock and how long it is, in seconds; `None` for a clip that starts with itself.
 /// (The sound is made for the clip moved onto the picture's frames, whose lead is the one the picture plays.)
-fn lead_of(clip: &ClipFile) -> Option<(f64, f64)> {
+fn lead_place(clip: &ClipFile) -> Option<(f64, f64)> {
     let lead = clip.lead()?;
     let at = Timeline::new(clip).clip_time(lead.start)?;
     Some((at, lead.seconds()))
@@ -150,13 +150,20 @@ fn silencer(covered: &[Span]) -> String {
     format!("aeval='val(ch)*{}':c=same,", gains.join("*"))
 }
 
+/// How long the clip's voice fades out at its end, in seconds: a short fade, so that it does not click against the silence after it, or the longer one a
+/// style asks for (a gaming clip's sound fades out over a fifth of a second).
+fn closing_fade(clip: &ClipFile) -> f64 {
+    clip.recipe.as_ref().and_then(|recipe| recipe.ending.audio_fade).unwrap_or(0.012)
+}
+
 /// The voice of the clip, as `voice` in a filter graph that reads the source sound from its start at the first kept part:
-/// joined from the kept parts, with the `covered` stretches silenced, and then passed through `level`, a loudnorm filter. With a `lead` (see [`lead_of`])
+/// joined from the kept parts, with the `covered` stretches silenced, and then passed through `level`, a loudnorm filter. With a `lead` (see [`lead_place`])
 /// the voice of the video has a copy of that stretch of the levelled voice in front, faded in and out a little; the level is the clip's, so the lead is
 /// as loud as the same words are in the clip.
 fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span], lead: Option<(f64, f64)>) -> String {
     let origin = clip.kept[0].start;
     let parts = clip.kept.len();
+    let leading = lead.is_some();
     let mut graph = Vec::new();
     if parts > 1 {
         graph.push(format!(
@@ -180,11 +187,12 @@ fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span], lead: Option<(f6
         );
         // The clip opens and closes with a short fade, so that it does not click against the silence round it. A style may ask for a longer
         // one at the end (a gaming clip's sound fades out over a fifth of a second).
-        let closing = clip.recipe.as_ref().and_then(|recipe| recipe.ending.audio_fade).unwrap_or(0.012).min(span.seconds() + lead);
+        let closing = closing_fade(clip).min(span.seconds() + lead);
+        // (With a lead the closing fade is put on the clip's voice after the lead is cut from it: see below.)
         let fades = format!(
             "{}{}",
             if index == 0 { ",afade=t=in:d=0.01" } else { "" },
-            if index + 1 == parts {
+            if index + 1 == parts && !leading {
                 format!(
                     ",afade=t=out:st={:.3}:d={closing:.3}",
                     (span.seconds() + lead - closing).max(0.0)
@@ -213,13 +221,17 @@ fn voice_filter(clip: &ClipFile, level: &str, covered: &[Span], lead: Option<(f6
         silencer(covered)
     ));
     if let Some((at, seconds)) = lead {
+        // The lead's slice is of the voice as it is before its ending: a moment that reaches the clip's end must not fade out as if the clip were ending
+        // there. The ending's fade is put on the clip's own copy, at the end of the clip.
         graph.push("[clip]asplit=2[whole][copy]".to_string());
         graph.push(format!(
             "[copy]atrim=start={at:.6}:end={:.6},asetpts=PTS-STARTPTS,afade=t=in:d={LEAD_FADE},afade=t=out:st={:.6}:d={LEAD_FADE}[lead]",
             at + seconds,
             (seconds - LEAD_FADE).max(0.0)
         ));
-        graph.push("[lead][whole]concat=n=2:v=0:a=1[voice]".to_string());
+        let closing = closing_fade(clip).min(clip.seconds());
+        graph.push(format!("[whole]afade=t=out:st={:.3}:d={closing:.3}[closed]", (clip.seconds() - closing).max(0.0)));
+        graph.push("[lead][closed]concat=n=2:v=0:a=1[voice]".to_string());
     }
     graph.join(";")
 }
@@ -519,7 +531,7 @@ fn mix_inner(
     );
     let (mut track, sounds) = sound_track(clip, library)?;
     let covered = censor.covered(clip);
-    let lead = lead_of(clip);
+    let lead = lead_place(clip);
     let bleeping = censor.cover() == Some(Cover::Bleep) && !covered.is_empty();
     if bleeping {
         add_bleeps(&mut track, &on_video(&covered, lead));
@@ -698,7 +710,7 @@ pub fn mix_voice(
         Some(known) => known.to_string(),
         None => leveller(clip, audio, voice_start, span, &covered)?,
     };
-    let lead = lead_of(clip);
+    let lead = lead_place(clip);
     let mut args: Vec<String> = [
         "-ss".to_string(),
         format!("{voice_start:.3}"),
@@ -1538,6 +1550,37 @@ mod tests {
     }
 
     #[test]
+    fn a_moment_that_reaches_the_end_of_the_clip_is_not_faded_out_in_the_lead_but_the_clip_still_ends_on_its_fade() {
+        let folder = scratch("sounds-lead-ending");
+        let Some(source) = voice_file(&folder) else {
+            return;
+        };
+        // The moment is the clip's last 2.5 s (13.5 to 16.0 s of the source), and the style fades the sound out over 0.2 s at the end, as a gaming clip's does.
+        let (mut clip, library) = (leading(), Library::starter().unwrap());
+        clip.sounds.cues.clear();
+        clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true, "ending": {"audio_fade": 0.2}})).unwrap());
+        clip.best_moment = Some(crate::clips::BestMoment { start: 13.5, end: 16.0, by: crate::clips::MomentBy::Manual });
+        assert_eq!(lead_place(&clip), Some((12.5, 2.5)));
+        let (with, plain) = (folder.join("with.wav"), folder.join("plain.wav"));
+        mix(&clip, &library, &source, &with, &Censor::none()).unwrap();
+        // The same clip with no fade to speak of and no lead: what the voice is there when nothing fades it.
+        clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x"})).unwrap());
+        mix(&clip, &library, &source, &plain, &Censor::none()).unwrap();
+        let (with, plain) = (samples_of(&with), samples_of(&plain));
+        let rate = 48000.0;
+        let shift = (2.5 * rate) as usize;
+        // The lead's last stretch before its own short fade (2.32 to 2.40 s) is as loud as the clip is at the same place, the 12.5 + 2.32 s of the clip.
+        let loud = |samples: &[i16], from: f64, to: f64| samples[(from * rate) as usize..(to * rate) as usize].iter().map(|s| f64::from(*s).powi(2)).sum::<f64>().sqrt();
+        let (in_lead, in_clip) = (loud(&with, 2.32, 2.40), loud(&plain, 12.5 + 2.32, 12.5 + 2.40));
+        assert!(in_lead > 0.0 && in_lead > in_clip * 0.9 && in_lead < in_clip * 1.1, "{in_lead} against {in_clip}");
+        // The clip itself ends on the fade: its last 0.1 s is a fraction of what it is without one.
+        let end = with.len();
+        let (closed, open) = (loud(&with, end as f64 / rate - 0.1, end as f64 / rate - 0.02), loud(&plain, plain.len() as f64 / rate - 0.1, plain.len() as f64 / rate - 0.02));
+        assert!(closed < open * 0.5, "{closed} against {open}");
+        assert!(with.len() > shift);
+    }
+
+    #[test]
     fn the_cues_are_heard_after_the_lead_and_a_swear_in_the_moment_is_beeped_in_both_places() {
         let library = Library::starter().unwrap();
         // A cue 3 s into the clip is heard at 5.5 s of the video, and not in the lead.
@@ -1549,7 +1592,7 @@ mod tests {
         assert!(track[frame(5.5)..frame(5.8)].iter().any(|sample| *sample != 0.0));
         assert_eq!(track.len() / 2, (17.5 * f64::from(RATE)).ceil() as usize + 1);
         // The covered stretches of the clip, on the video's clock: those of the moment are in the lead too.
-        let (at, seconds) = lead_of(&clip).unwrap();
+        let (at, seconds) = lead_place(&clip).unwrap();
         assert_eq!((at, seconds), (7.0, 2.5));
         let covered = [Span { start: 6.0, end: 6.5 }, Span { start: 7.5, end: 8.0 }, Span { start: 9.0, end: 9.8 }];
         let moved: Vec<(f64, f64)> = on_video(&covered, Some((at, seconds))).iter().map(|span| (span.start, span.end)).collect();
