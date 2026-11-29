@@ -920,6 +920,13 @@ impl Recipe {
         self.captions.off || self.captions.place.is_some_and(|place| place != CaptionPlace::Below)
     }
 
+    /// Whether the look is drawn with the clip's matte (`crate::matte`: which pixels are the speaker): the speaker has a line round them, or the captions
+    /// are on and go behind the speaker. The one place that says so: a look that needs the matte is added here (and to `drawsWithMatte` in
+    /// `apps/desktop/src/lib/studio.ts`, which the guard file holds to this).
+    pub fn draws_with_matte(&self) -> bool {
+        self.cutout.is_some() || (!self.captions.off && self.captions.place == Some(CaptionPlace::Behind))
+    }
+
     /// Whether the one-person picture fills the whole frame: the full-screen frame always does (its captions are on the picture, under the face), and a
     /// window's captions are over it when they are not under the picture.
     pub fn fills_frame(&self) -> bool {

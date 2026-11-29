@@ -690,6 +690,24 @@ fn a_ready_option_is_what_its_existing_setting_makes() {
     let mut carded = StyleChoice::default().with_pick("template", "xlight");
     carded.set("cutout", "outline");
     assert!(carded.check("podcast").unwrap_err().to_string().contains("as filmed"));
+    // The speaker is put back as a square piece of one picture: no line with a round window or rounded corners, no words behind with several pictures.
+    let refused = |sets: &[(&str, &str)]| {
+        let mut choice = StyleChoice::default();
+        for (group, value) in sets {
+            assert!(choice.set(group, value));
+        }
+        choice.check("podcast").err().map(|error| error.to_string())
+    };
+    assert!(refused(&[("cutout", "outline"), ("frame2", "pip")]).unwrap().contains("round window"));
+    assert!(refused(&[("cutout", "outline"), ("pad", "r")]).unwrap().contains("square corners"));
+    assert!(refused(&[("cutout", "outline"), ("pad", "c")]).unwrap().contains("square corners"));
+    assert_eq!(refused(&[("cutout", "outline"), ("pad", "p"), ("frame2", "stacked")]), None);
+    for (group, value) in [("frame2", "stacked"), ("frame2", "pip"), ("frame3", "stacked"), ("frame4", "grid")] {
+        assert!(refused(&[("capLook", "giantcaps"), ("capPos", "behind"), (group, value)]).unwrap().contains("Words behind the speaker need one picture."), "{group} {value}");
+    }
+    assert_eq!(refused(&[("capLook", "giantcaps"), ("capPos", "behind"), ("frame2", "whole"), ("frame3", "speaker")]), None);
+    // With the captions off there are no words to cut into pieces.
+    assert_eq!(refused(&[("capLook", "none"), ("capPos", "behind"), ("frame2", "stacked")]), None);
     assert_eq!(built("capPos", "beside").preset.captions.place, Some(CaptionPlace::Beside));
     assert_eq!(built("capPos", "banner").preset.captions.place, Some(CaptionPlace::Banner));
     assert_eq!(built("headline", "seriftwo").preset.title, bar(TitleLook::SerifTwo, None));
@@ -1506,6 +1524,10 @@ fn guard_choices() -> Vec<(&'static str, StyleChoice)> {
         ("a glowing stack in the free space by the faces, the big moments as glowing lines and a skull", StyleChoice::of_style("stack_glow").unwrap()),
         ("a big light word that fades in, an emoji at the big moments", with(&[("frame", "solo"), ("capLook", "bigword"), ("capAnim", "softin"), ("capPos", "middle"), ("headline", "off"), ("emph", "laugh")])),
         ("a two-line serif title and no captions", StyleChoice::of_style("serif_title").unwrap()),
+        // The looks drawn with the clip's matte, and one that only seems to be: words behind the speaker with the captions off.
+        ("giant words behind the speaker", StyleChoice::of_style("giant_wall").unwrap()),
+        ("a line round the speaker with a darker room, cream capitals beside them", with(&[("frame", "close"), ("cutout", "outlinedim"), ("capLook", "creamside"), ("capAnim", "fullline"), ("capPos", "beside"), ("headline", "off")])),
+        ("behind the speaker with the captions off", with(&[("frame", "close"), ("capLook", "none"), ("capPos", "behind"), ("headline", "off")])),
     ]
 }
 
@@ -1564,6 +1586,8 @@ fn what_the_engine_writes_into_a_clip_for_a_choice_is_the_file_the_previews_own_
             // video fills the frame behind everything.
             "fills_frame": clip.recipe.as_ref().is_some_and(|recipe| recipe.fills_frame()),
             "blur_fills": crate::export::blur_fills(&clip),
+            // And whether the look is drawn with the clip's matte: the window's notes and stills ask the same question (`drawsWithMatte`).
+            "draws_with_matte": clip.recipe.as_ref().is_some_and(|recipe| recipe.draws_with_matte()),
         }));
     }
     let written = serde_json::to_string_pretty(&json!({ "clip": base, "cases": cases, "cuts": guard_cuts() })).unwrap().replace(&real_logo.display().to_string(), GUARD_LOGO) + "\n";

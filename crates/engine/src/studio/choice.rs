@@ -519,8 +519,23 @@ impl StyleChoice {
             return conflict("bg", "The line-drawn head is made for the Head window frame.", "Pick Head window for the frame, or another background.");
         }
         // A card's picture sits in its window on a page: a line round the speaker would be cut by the window's edge.
-        if card && mappings.iter().any(|mapping| mapping.cutout.is_some()) {
+        let lined = mappings.iter().any(|mapping| mapping.cutout.is_some());
+        if card && lined {
             return conflict("cutout", "A post card or news card shows the picture as filmed.", "Pick None for the speaker, or no card.");
+        }
+        // The speaker is put back over the words (and over their line) as a square piece of the picture: a round window and rounded corners would show
+        // it past their edge.
+        let cut_by = |wanted: crate::clips::Group| mappings.iter().any(|mapping| [mapping.two, mapping.three, mapping.four].contains(&Some(wanted)));
+        if lined && cut_by(crate::clips::Group::Pip) {
+            return conflict("cutout", "A line round the speaker does not go with the round window of picture in picture.", "Pick another frame for two people, or None for the speaker.");
+        }
+        if lined && mappings.iter().any(|mapping| mapping.pad.is_some_and(Pad::is_round)) {
+            return conflict("cutout", "A line round the speaker needs a picture with square corners.", "Pick None or Padding for the edges, or None for the speaker.");
+        }
+        // Words behind the speaker are very big words across one picture: a frame of several pictures (and a card's page) would cut them into pieces.
+        let behind = mappings.iter().any(|mapping| mapping.caption_place == Some(crate::clips::CaptionPlace::Behind)) && !mappings.iter().any(|mapping| mapping.captions_off);
+        if behind && (card || cut_by(crate::clips::Group::Stacked) || cut_by(crate::clips::Group::Grid) || cut_by(crate::clips::Group::Pip)) {
+            return conflict("capPos", "Words behind the speaker need one picture.", "Pick Whole shot or Speaker only for the shots with several people, or another place for the captions.");
         }
         // The glowing line is the captions of the clip's big moments, written over the picture: with no captions, or with a card (whose captions are on its page), there would be none.
         if mappings.iter().any(|mapping| matches!(mapping.emph, Some(Emph::Line | Emph::LineSkull))) {

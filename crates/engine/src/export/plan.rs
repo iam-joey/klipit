@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use super::bound::looped_still;
+use super::bound::{self, looped_still};
 use super::cuts;
 use super::effects;
 use super::reveal;
@@ -635,29 +635,16 @@ fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings
         f64::from(picture.width) / f64::from(clip.video.width),
         f64::from(picture.height) / f64::from(clip.video.height),
     );
-    let names = pieces_of(layout).ok_or_else(|| bad_layout(clip, layout))?;
-    let mut pieces = Vec::new();
-    for name in names {
-        let mut crop = crop_of(part, clip, name)?;
-        if layout == SPEAKER_FOCUS && *name == "picture" && stretch.zoom > 1.0 {
-            let video = (f64::from(clip.video.width), f64::from(clip.video.height));
-            let closer = zoomed(&Area::from(crop), &Area::from(crop_of(part, clip, "focus")?), stretch.zoom, video);
-            crop = Rect {
-                x: closer.x as u32,
-                y: closer.y as u32,
-                width: closer.width as u32,
-                height: closer.height as u32,
-            };
-        }
-        let at = placement(clip, layout, name, size)?;
-        pieces.push(Piece {
+    let pieces: Vec<Piece> = crops_at(stretch, wanted)?
+        .into_iter()
+        .map(|(name, crop, at)| Piece {
             sharpen: sharpens(layout, crop, at, size),
             crop: crop_filter(pixels(crop, scale, picture)),
             at,
             radius: pixels_of(clip, layout, "corners", name, size),
             ring: pixels_of(clip, layout, "rings", name, size),
-        });
-    }
+        })
+        .collect();
     let lowest = pieces.iter().map(|piece| piece.at.1 + piece.at.3).max().unwrap_or(0);
     let blur = Blur { shrink: settings.blur.shrink, radius: settings.blur.radius, plain_from: (!blur_fills(clip)).then_some(lowest) };
     let behind = clip.recipe.as_ref().and_then(|recipe| recipe.bg.clone()).unwrap_or(if layout == FULL_FRAME_ON_BLUR { Background::Blur } else { Background::Black });
@@ -693,13 +680,13 @@ fn matrix(colour: &Colour) -> &'static str {
 
 /// `-ss` and `-t` for the picture input and the time of a frame inside it: it is read from just before the first frame it
 /// needs, and the time of a frame after that point is not the same as the time of the frame in the whole file.
-struct Reading {
-    seek: Option<f64>,
+pub(crate) struct Reading {
+    pub(crate) seek: Option<f64>,
     base: i64,
 }
 
 impl Reading {
-    fn new(first: i64, fps: f64) -> Self {
+    pub(crate) fn new(first: i64, fps: f64) -> Self {
         if first > 0 {
             Self {
                 seek: Some((first as f64 - 0.5) / fps),
@@ -714,7 +701,7 @@ impl Reading {
     }
 
     /// Where the frame `frame` of the file begins, in the time the filters see: halfway between it and the one before.
-    fn edge(&self, frame: i64, fps: f64) -> f64 {
+    pub(crate) fn edge(&self, frame: i64, fps: f64) -> f64 {
         let past = (frame - self.base) as f64;
         (if self.seek.is_some() {
             past
@@ -1110,9 +1097,10 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
     };
     // What goes between the speaker and what is behind them: the pictures drawn for there (captions behind the speaker) and the line round the speaker,
     // with the speaker put back over them from the clip's matte. It is done on the picture as it was laid out, before its effects, so that a zoom or a shake
-    // moves the words with the room they stand in.
+    // moves the words with the room they stand in. With pictures for behind the speaker and no matte to stand them behind (it has gone since they were
+    // drawn), they are laid on the picture all the same, under the others, and nobody is put back over them.
     let behind = captions.filter(|(_, list)| !list.behind.is_empty());
-    let cutout = clip.recipe.as_ref().and_then(|recipe| recipe.cutout.as_ref()).filter(|_| stage != Stage::Base);
+    let cutout = clip.recipe.as_ref().and_then(|recipe| recipe.cutout.as_ref());
     let stands = wanted.matte.filter(|_| stage != Stage::Base && (cutout.is_some() || behind.is_some()));
     let composed = stands.is_some() || behind.is_some();
     graph.push(format!(
@@ -1175,19 +1163,23 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
         let (width, height) = (wanted.size.width(), wanted.size.frame_height(clip.shape()));
         let mut under = "laid".to_string();
         if let Some(matte) = stands {
-            let (lines, seek) = standing(&shown, offset, wanted, matte, seconds, matte_input)?;
+            // The matte laid out as the picture is: the speaker, and for a line round them the speaker made fatter, and for a darker room the pictures' own area.
+            let dim = cutout.map_or(0.0, |cutout| cutout.dim);
+            let mut wanted_of = vec![Laid::Person];
+            wanted_of.extend(cutout.map(|_| Laid::Line));
+            wanted_of.extend((dim > 0.0).then_some(Laid::Area));
+            let (lines, seek) = standing(&shown, offset, wanted, matte, seconds, matte_input, &wanted_of)?;
             graph.extend(lines);
             matte_seek = seek;
-            // The matte is used once for the person and once more for the line round them.
-            graph.push(format!("[mat]split={}[mat0]{}", 1 + usize::from(cutout.is_some()), if cutout.is_some() { "[mat1]" } else { "" }));
             graph.push("[laid]split=2[lb][lp]".into());
-            graph.push("[lp][mat0]alphamerge[person]".into());
+            graph.push(format!("[lp][{}]alphamerge[person]", Laid::Person.label()));
             under = "lb".into();
-            // What is behind the speaker is made darker, where there is a speaker to stand out from it.
-            if let Some(dim) = cutout.map(|cutout| cutout.dim).filter(|dim| *dim > 0.0) {
-                let good = poor_in(matte.poor, offset as f64 / fps, seconds);
-                let enable = if good.is_empty() { String::new() } else { format!(":enable='not({good})'") };
-                graph.push(format!("[lb]lutyuv=y=val*{:.3}{enable}[dimmed]", 1.0 - dim));
+            // What is behind the speaker is made darker: the pictures only (not the background round them), and only where there is a speaker to stand out.
+            if dim > 0.0 {
+                graph.push(format!("color=c=black:s={width}x{height}:r={},format=yuv420p,{}[shade]", picture.fps_text(), bound::end_frames(frames)));
+                graph.push(format!("[{}]lutyuv=y=val*{dim:.3}[shaded]", Laid::Area.label()));
+                graph.push("[shade][shaded]alphamerge[dark]".into());
+                graph.push("[lb][dark]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[dimmed]".into());
                 under = "dimmed".into();
             }
         }
@@ -1200,11 +1192,9 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
             behind_text = Some(caption_listing(folder, &list.behind)?);
         }
         if let (Some(cutout), Some(_)) = (cutout, stands) {
-            // The line round the speaker: the matte made a little fatter, in the line's colour, under the speaker.
-            let reach = OUTLINE * wanted.size.scale();
-            graph.push(format!("[mat1]gblur=sigma={:.2},lutyuv=y='clip((val-14)*14,0,255)'[fat]", reach * 0.55));
-            graph.push(format!("color=c=0x{}:s={width}x{height}:r={}:d={:.3},format=yuv420p[ink]", cutout.outline.trim_start_matches('#'), picture.fps_text(), seconds + 1.0));
-            graph.push("[ink][fat]alphamerge[line]".into());
+            // The line round the speaker: their shape made a little fatter, in the line's colour, under the speaker.
+            graph.push(format!("color=c=0x{}:s={width}x{height}:r={},format=yuv420p,{}[ink]", cutout.outline.trim_start_matches('#'), picture.fps_text(), bound::end_frames(frames)));
+            graph.push(format!("[ink][{}]alphamerge[line]", Laid::Line.label()));
             graph.push(format!("[{under}][line]overlay=0:0:eof_action=pass:format=yuv420,format=yuv420p[lined]"));
             under = "lined".into();
         }
@@ -1301,27 +1291,72 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
 
 /// How wide the line round a cut-out speaker is, in pixels of the 1080-wide frame.
 const OUTLINE: f64 = 6.0;
+/// The line is the speaker's shape blurred by this share of its width and cut off low and steep (`grey - LOW` times `STEEP`), which makes it that much fatter
+/// with a crisp edge.
+const OUTLINE_BLUR: f64 = 0.55;
+const OUTLINE_CURVE: (u32, u32) = (14, 14);
 /// How much the edge of the matte is softened on the frame (the sigma of a blur, in pixels of the 1080-wide frame): enough that the speaker does not look
 /// cut out with scissors.
 const FEATHER: f64 = 1.4;
+/// What the softened matte is put through (`grey - LOW` times `STEEP`, kept from 0 to 255): everything drawn with it is drawn against the speaker's edge
+/// (words behind them, a line round them), so what Vision half sees (a person far from the camera, soft dark hair on a dark wall) is in or out, never a
+/// ghost that the words show through.
+const CURVE: (u32, u32) = (84, 3);
+
+/// What of a clip's matte is laid out on the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Laid {
+    /// The speaker: what is put back over the words.
+    Person,
+    /// The speaker made fatter by the width of the line round them, inside each picture's own edges.
+    Line,
+    /// The pictures themselves, white where the frame shows the video (where the matte is not poor).
+    Area,
+}
+
+impl Laid {
+    fn label(self) -> &'static str {
+        match self {
+            Laid::Person => "mat",
+            Laid::Line => "fat",
+            Laid::Area => "area",
+        }
+    }
+
+    /// What a piece of the matte is put through once it is the size it has on the frame, before it is put in its place: so nothing of it reaches past the
+    /// piece's own edges (a line round a speaker ends where the picture ends).
+    fn filter(self, scale: f64) -> String {
+        let (low, steep) = CURVE;
+        let person = format!("gblur=sigma={:.2},lutyuv=y='clip((val-{low})*{steep},0,255)'", FEATHER * scale);
+        match self {
+            Laid::Person => person,
+            Laid::Line => format!("{person},gblur=sigma={:.2},lutyuv=y='clip((val-{})*{},0,255)'", OUTLINE * OUTLINE_BLUR * scale, OUTLINE_CURVE.0, OUTLINE_CURVE.1),
+            Laid::Area => "lutyuv=y=255".into(),
+        }
+    }
+}
 
 /// The poor stretches of a matte that fall in a window `seconds` long that starts `shift` seconds into the clip, as an expression of the filters' time that
-/// is true inside them; empty when none does.
-fn poor_in(poor: &[(f64, f64)], shift: f64, seconds: f64) -> String {
+/// is true on their frames; empty when none does. A stretch is frames from its start up to, not including, its end: `between` takes both ends in, so each
+/// is moved half a frame earlier.
+fn poor_in(poor: &[(f64, f64)], shift: f64, seconds: f64, fps: f64) -> String {
+    let half = 0.5 / fps;
     poor.iter()
         .map(|(from, to)| (from - shift, to - shift))
-        .filter(|(from, to)| *to > 0.0 && *from < seconds)
-        .map(|(from, to)| format!("between(t,{:.3},{:.3})", from.max(0.0), to))
+        .filter(|(from, to)| *to > half && *from < seconds)
+        .map(|(from, to)| format!("between(t,{:.3},{:.3})", (from - half).max(0.0), to - half))
         .collect::<Vec<_>>()
         .join("+")
 }
 
-/// Where each piece of a stretch's layout is cut from (pixels of the video) and where it goes on the frame, in the order they are laid on it.
-fn pieces_at(stretch: &Stretch, wanted: &Wanted) -> Result<Vec<(Rect, (u32, u32, u32, u32))>> {
+/// Each piece of a stretch's layout, by its name: where it is cut from (pixels of the video, closer for a zoom) and where it goes on the frame, in the order
+/// they are laid on it. The one place that says so: the picture and the clip's matte are both laid out from it, so they cannot drift apart.
+fn crops_at(stretch: &Stretch, wanted: &Wanted) -> Result<Vec<(&'static str, Rect, (u32, u32, u32, u32))>> {
     let clip = wanted.clip;
     let part = &clip.parts[stretch.part];
     let layout = part.layout.as_str();
     let names: &[&str] = match layout {
+        // (A card's picture is not staged, and the list never puts a cut-out on a card: this is for a recipe written by hand.)
         POST_CARD | NEWS_CARD => &["picture"],
         other => pieces_of(other).ok_or_else(|| bad_layout(clip, other))?,
     };
@@ -1334,15 +1369,15 @@ fn pieces_at(stretch: &Stretch, wanted: &Wanted) -> Result<Vec<(Rect, (u32, u32,
                 let closer = zoomed(&Area::from(crop), &Area::from(crop_of(part, clip, "focus")?), stretch.zoom, video);
                 crop = Rect { x: closer.x as u32, y: closer.y as u32, width: closer.width as u32, height: closer.height as u32 };
             }
-            Ok((crop, placement(clip, layout, name, wanted.size)?))
+            Ok((*name, crop, placement(clip, layout, name, wanted.size)?))
         })
         .collect()
 }
 
-/// The filters that lay the clip's matte out as the picture is laid out, from the matte's input to `[mat]`: for each stretch the same crops in the same
-/// places on a black frame, softened a little at the edge, and black through the stretches where the matte is poor. Also where the matte's file is to be
-/// read from (`-ss`), when that is not its start. `shown` are the stretches being made, the first of them `offset` frames into the clip.
-fn standing(shown: &[Stretch], offset: i64, wanted: &Wanted, matte: Standing, seconds: f64, input: usize) -> Result<(Vec<String>, Option<f64>)> {
+/// The filters that lay the clip's matte out as the picture is laid out, from the matte's input to a label for each of `kinds` ([`Laid::label`]): for each
+/// stretch the same crops in the same places on a black frame, and black through the stretches where the matte is poor. Also where the matte's file is to
+/// be read from (`-ss`), when that is not its start. `shown` are the stretches being made, the first of them `offset` frames into the clip.
+fn standing(shown: &[Stretch], offset: i64, wanted: &Wanted, matte: Standing, seconds: f64, input: usize, kinds: &[Laid]) -> Result<(Vec<String>, Option<f64>)> {
     let clip = wanted.clip;
     let fps = wanted.picture.fps_value();
     let (width, height) = (wanted.size.width(), wanted.size.frame_height(clip.shape()));
@@ -1374,38 +1409,41 @@ fn standing(shown: &[Stretch], offset: i64, wanted: &Wanted, matte: Standing, se
     };
     let mut graph = Vec::new();
     let count = runs.len();
-    if count > 1 {
-        graph.push(format!("[{input}:v]split={count}{}", (0..count).map(|n| format!("[mv{n}]")).collect::<String>()));
+    // Every stretch of every kind reads the matte's input.
+    let reads = count * kinds.len();
+    if reads > 1 {
+        graph.push(format!("[{input}:v]split={reads}{}", (0..reads).map(|n| format!("[mv{n}]")).collect::<String>()));
     }
-    for (n, (from, frames, stretch)) in runs.iter().enumerate() {
-        let source = if count > 1 { format!("[mv{n}]") } else { format!("[{input}:v]") };
-        let trim = format!("trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS,format=gray", reading.edge(*from, fps), reading.edge(from + frames, fps));
-        let pieces = pieces_at(stretch, wanted)?;
-        let on_frame = |(x, y, w, h): (u32, u32, u32, u32)| format!("scale={w}:{h}:flags=bilinear,pad={width}:{height}:{x}:{y}:color=black");
-        match &pieces[..] {
-            [(crop, at)] => graph.push(format!("{source}{trim},{},{},setsar=1[ms{n}]", cut(*crop), on_frame(*at))),
-            pieces => {
-                graph.push(format!("{source}{trim},split={}{}", pieces.len(), (0..pieces.len()).map(|k| format!("[mp{n}_{k}]")).collect::<String>()));
-                for (k, (crop, at)) in pieces.iter().enumerate() {
-                    if k == 0 {
-                        graph.push(format!("[mp{n}_0]{},{}[mq{n}_0]", cut(*crop), on_frame(*at)));
-                    } else {
-                        graph.push(format!("[mp{n}_{k}]{},scale={}:{}:flags=bilinear[mr{n}_{k}]", cut(*crop), at.2, at.3));
-                        let out = if k + 1 == pieces.len() { format!(",setsar=1[ms{n}]") } else { format!("[mq{n}_{k}]") };
-                        graph.push(format!("[mq{n}_{}][mr{n}_{k}]overlay={}:{}{out}", k - 1, at.0, at.1));
+    for (k, kind) in kinds.iter().enumerate() {
+        let made = kind.filter(wanted.size.scale());
+        for (n, (from, frames, stretch)) in runs.iter().enumerate() {
+            let source = if reads > 1 { format!("[mv{}]", k * count + n) } else { format!("[{input}:v]") };
+            let trim = format!("trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS,format=gray", reading.edge(*from, fps), reading.edge(from + frames, fps));
+            let pieces = crops_at(stretch, wanted)?;
+            let sized = |(_, _, w, h): (u32, u32, u32, u32)| format!("scale={w}:{h}:flags=bilinear,{made}");
+            let on_frame = |(x, y, _, _): (u32, u32, u32, u32)| format!("pad={width}:{height}:{x}:{y}:color=black");
+            match &pieces[..] {
+                [(_, crop, at)] => graph.push(format!("{source}{trim},{},{},{},setsar=1[ms{k}_{n}]", cut(*crop), sized(*at), on_frame(*at))),
+                pieces => {
+                    graph.push(format!("{source}{trim},split={}{}", pieces.len(), (0..pieces.len()).map(|p| format!("[mp{k}_{n}_{p}]")).collect::<String>()));
+                    for (p, (_, crop, at)) in pieces.iter().enumerate() {
+                        if p == 0 {
+                            graph.push(format!("[mp{k}_{n}_0]{},{},{}[mq{k}_{n}_0]", cut(*crop), sized(*at), on_frame(*at)));
+                        } else {
+                            graph.push(format!("[mp{k}_{n}_{p}]{},{}[mr{k}_{n}_{p}]", cut(*crop), sized(*at)));
+                            let out = if p + 1 == pieces.len() { format!(",setsar=1[ms{k}_{n}]") } else { format!("[mq{k}_{n}_{p}]") };
+                            graph.push(format!("[mq{k}_{n}_{}][mr{k}_{n}_{p}]overlay={}:{}{out}", p - 1, at.0, at.1));
+                        }
                     }
                 }
             }
         }
+        let joined: String = (0..count).map(|n| format!("[ms{k}_{n}]")).collect();
+        let join = if count > 1 { format!("concat=n={count}:v=1:a=0,") } else { String::new() };
+        let poor = poor_in(matte.poor, offset as f64 / fps, seconds, fps);
+        let blank = if poor.is_empty() { String::new() } else { format!(",lutyuv=y=0:enable='{poor}'") };
+        graph.push(format!("{joined}{join}fps={},format=gray{blank}[{}]", wanted.picture.fps_text(), kind.label()));
     }
-    let joined: String = (0..count).map(|n| format!("[ms{n}]")).collect();
-    let join = if count > 1 { format!("concat=n={count}:v=1:a=0,") } else { String::new() };
-    let poor = poor_in(matte.poor, offset as f64 / fps, seconds);
-    let blank = if poor.is_empty() { String::new() } else { format!(",lutyuv=y=0:enable='{poor}'") };
-    // (After the softening the faint grey that Vision leaves round dark hair on a dark wall is cut away, so that it does not lie on the words as a haze.)
-    // A speaker with a line round them has a firmer edge: the line is drawn crisp, and soft hair would let it shine through as a fog.
-    let curve = if clip.recipe.as_ref().is_some_and(|recipe| recipe.cutout.is_some()) { "clip((val-84)*3,0,255)" } else { "clip((val-34)*1.18,0,255)" };
-    graph.push(format!("{joined}{join}fps={},format=gray,gblur=sigma={:.2},lutyuv=y='{curve}'{blank}[mat]", wanted.picture.fps_text(), FEATHER * wanted.size.scale()));
     Ok((graph, reading.seek))
 }
 
@@ -2429,7 +2467,10 @@ mod tests {
             json!({"name": "x", "cuts": "slide", "ending": {"fade_out": 0.166, "card": {"seconds": 2.55, "fade_in": 0.47, "fade_out": 0.5, "look": "mark", "text": "@me"}}}),
             json!({"name": "x", "cuts": "dissolve"}),
             json!({"name": "x", "cuts": "dip"}),
+            // A line round the speaker with a darker room, and words behind the speaker: the line's colour and the shade are generated.
+            json!({"name": "x", "cutout": {"outline": "#ffffff", "dim": 0.45}, "captions": {"place": "behind"}}),
         ];
+        let standing = Standing { file: Path::new("/v/mattes/a.mp4"), width: 960, height: 540, poor: &[] };
         let folder = crate::process::scratch("plan-bounded");
         std::fs::write(folder.join("endcard.png"), b"x").unwrap();
         std::fs::write(folder.join("0000.png"), b"x").unwrap();
@@ -2443,8 +2484,9 @@ mod tests {
                 if (n == 3 || n == 4) && !with_captions {
                     continue;
                 }
-                let list = CaptionList { width: None, frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], endcard: Some("endcard.png".into()), ticker: Some(strip.clone()), ..Default::default() };
+                let list = CaptionList { width: None, frames: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], behind: vec![CaptionFrame { start: 0.0, end: 1.0, file: "0000.png".into() }], endcard: Some("endcard.png".into()), ticker: Some(strip.clone()), ..Default::default() };
                 let mut job = wanted(&clip, &pic, Mode::Final);
+                job.matte = Some(standing);
                 if with_captions {
                     job.captions = Some((&folder, &list));
                 }
@@ -2476,12 +2518,14 @@ mod tests {
         let plan = build(&job, &settings()).unwrap();
         let graph = graph_of(&plan);
         assert!(plan.behind.as_deref().is_some_and(|listing| listing.contains("file '/c/b0000.png'")), "{:?}", plan.behind);
-        for part in ["format=yuv420p[laid]", "[laid]split=2[lb][lp]", "[mat]split=1[mat0]", "[lp][mat0]alphamerge[person]", "[lb][capb]overlay=0:0:eof_action=pass", "[worded][person]overlay=0:0:eof_action=pass"] {
+        for part in ["format=yuv420p[laid]", "[laid]split=2[lb][lp]", "[lp][mat]alphamerge[person]", "[lb][capb]overlay=0:0:eof_action=pass", "[worded][person]overlay=0:0:eof_action=pass"] {
             assert!(graph.contains(part), "{part} is not in {graph}");
         }
-        // The matte is laid out as the picture is, softened, and black through the stretch where it is poor.
-        assert!(graph.contains("fps=25/1,format=gray,gblur=sigma=1.40,lutyuv=y='clip((val-34)*1.18,0,255)',lutyuv=y=0:enable='between(t,1.000,2.000)'[mat]"), "{graph}");
-        assert!(graph.contains(":v]split=3[mv0][mv1][mv2]") && graph.contains("[ms0][ms1][ms2]concat=n=3:v=1:a=0"), "{graph}");
+        // The matte is laid out as the picture is, each piece softened and made firm before it is put in its place, and black through the stretch where it
+        // is poor: the frames from 1 s up to, not including, 2 s.
+        assert!(graph.contains("gblur=sigma=1.40,lutyuv=y='clip((val-84)*3,0,255)',pad=1080:1920:"), "{graph}");
+        assert!(graph.contains("fps=25/1,format=gray,lutyuv=y=0:enable='between(t,0.980,1.980)'[mat]"), "{graph}");
+        assert!(graph.contains(":v]split=3[mv0][mv1][mv2]") && graph.contains("[ms0_0][ms0_1][ms0_2]concat=n=3:v=1:a=0"), "{graph}");
         // The list of the pictures behind and the matte are the last things read.
         let args = plan.args.join(" ");
         assert!(args.contains("-i /tmp/list.txt.behind") && args.contains("-i /v/mattes/a.mp4 -filter_complex"), "{args}");
@@ -2496,7 +2540,7 @@ mod tests {
         (job.matte, job.window, job.sound) = (Some(standing), Some(Window { from: 25, to: 60 }), None);
         let piece = build(&job, &settings()).unwrap();
         assert!(piece.args.join(" ").contains("-ss 0.980000 -protocol_whitelist file,crypto,data,pipe -i /v/mattes/a.mp4"), "{}", piece.args.join(" "));
-        assert!(graph_of(&piece).contains("lutyuv=y=0:enable='between(t,0.000,1.000)'[mat]"), "{}", graph_of(&piece));
+        assert!(graph_of(&piece).contains("lutyuv=y=0:enable='between(t,0.000,0.980)'[mat]"), "{}", graph_of(&piece));
         // The picture alone (the first half of a draft's piece) has none of it.
         (job.stage, job.window) = (Stage::Base, Some(Window { from: 25, to: 60 }));
         assert!(!graph_of(&build(&job, &settings()).unwrap()).contains("[mat]"));
@@ -2507,7 +2551,7 @@ mod tests {
         job.matte = Some(standing);
         let plan = build(&job, &settings()).unwrap();
         let graph = graph_of(&plan);
-        for part in ["[mat]split=2[mat0][mat1]", "[lb]lutyuv=y=val*0.550:enable='not(between(t,1.000,2.000))'[dimmed]", "color=c=0xffffff:s=1080x1920:r=25/1", "[ink][fat]alphamerge[line]", "[dimmed][line]overlay", "[lined][person]overlay", "lutyuv=y='clip((val-84)*3,0,255)'"] {
+        for part in ["[area]lutyuv=y=val*0.450[shaded]", "[shade][shaded]alphamerge[dark]", "[lb][dark]overlay", "color=c=0xffffff:s=1080x1920:r=25/1,format=yuv420p,trim=end_frame=88[ink]", "[ink][fat]alphamerge[line]", "[dimmed][line]overlay", "[lined][person]overlay", "lutyuv=y='clip((val-84)*3,0,255)',gblur=sigma=3.30,lutyuv=y='clip((val-14)*14,0,255)',pad=", "lutyuv=y=255,pad=", "lutyuv=y=0:enable='between(t,0.980,1.980)'[area]"] {
             assert!(graph.contains(part), "{part} is not in {graph}");
         }
         assert_eq!(plan.behind, None);
@@ -2518,10 +2562,11 @@ mod tests {
 
     #[test]
     fn the_poor_stretches_of_a_matte_are_told_on_the_clock_of_what_is_being_made() {
-        assert_eq!(poor_in(&[], 0.0, 10.0), "");
-        assert_eq!(poor_in(&[(1.0, 2.0), (8.0, 12.0)], 0.0, 10.0), "between(t,1.000,2.000)+between(t,8.000,12.000)");
+        assert_eq!(poor_in(&[], 0.0, 10.0, 25.0), "");
+        // The frames from 1 s up to, not including, 2 s: at 25 frames a second the last of them is at 1.96 s, and the frame at 2 s is good again.
+        assert_eq!(poor_in(&[(1.0, 2.0), (8.0, 12.0)], 0.0, 10.0, 25.0), "between(t,0.980,1.980)+between(t,7.980,11.980)");
         // A stretch that starts 5 seconds in and is 2 seconds long: only what falls in it, from its own zero.
-        assert_eq!(poor_in(&[(1.0, 2.0), (4.0, 5.5), (9.0, 12.0)], 5.0, 2.0), "between(t,0.000,0.500)");
+        assert_eq!(poor_in(&[(1.0, 2.0), (4.0, 5.5), (9.0, 12.0)], 5.0, 2.0, 25.0), "between(t,0.000,0.480)");
     }
 
     #[test]

@@ -247,7 +247,7 @@ pub fn render_file(
             sound_for(home, &source_audio(folder, manifest), clip, picture_ref, work_ref)
         });
         let began = Instant::now();
-        let (captions_dir, redrawn) = ensure_captions(home, folder, file, clip, size, fps_whole)?;
+        let (captions_dir, redrawn) = ensure_captions(home, folder, file, clip, size, fps_whole, cancel)?;
         if redrawn {
             timings.captions = secs(began.elapsed());
         }
@@ -260,13 +260,13 @@ pub fn render_file(
     timings.sound = secs(sound.took);
     cancel.check()?;
 
-    let matte = crate::matte::held(folder, clip);
+    let matte = crate::matte::of(folder, clip);
     let material = Material {
         clip,
         picture: &picture,
         captions: &captions_dir,
         list: &list,
-        matte: matte.as_ref(),
+        matte: matte.for_picture(clip, &picture),
         sound: &sound,
         work: &work,
         settings: &settings,
@@ -591,6 +591,7 @@ fn ensure_captions(
     clip: &ClipFile,
     size: Size,
     fps: u32,
+    cancel: &Cancel,
 ) -> Result<(PathBuf, bool)> {
     let draft = size == Size::P540;
     let kind = if draft {
@@ -612,6 +613,8 @@ fn ensure_captions(
         content_type: &content_type,
         style: None,
         fps: Some(fps),
+        // (A look drawn with the clip's matte has it made here the first time, which can be stopped.)
+        cancel: Some(cancel),
     };
     let files = [file.to_path_buf()];
     if draft {

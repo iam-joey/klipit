@@ -105,6 +105,8 @@ pub struct Options<'a> {
     pub style: Option<&'a str>,
     /// Frames per second of the picture the text goes over; the program's own when `None`.
     pub fps: Option<u32>,
+    /// What stops the making of a clip's matte, for a look that is drawn with one (it can take a minute or two), when the caller can be stopped.
+    pub cancel: Option<&'a crate::export::Cancel>,
 }
 
 /// The frame rate the captions of a video are drawn at: that of its picture.
@@ -123,12 +125,18 @@ fn style_revision(style: &str) -> Option<u32> {
 
 /// A fingerprint of what the captions of a clip are drawn from, kept in the clip's captions folder: the sounds of a clip
 /// are planned after it and change the clip file, which must not make the captions be drawn again.
+/// What the caption pictures of a clip hold of its matte, for their fingerprint: which matte it is (its poor stretches say where the words go). `None` for
+/// a clip that draws with no matte.
+fn stamp_of(matte: &crate::matte::State, clip: &ClipFile) -> Option<serde_json::Value> {
+    matte.poor(clip).map(|poor| json!([matte.held().map(crate::matte::Held::print), poor]))
+}
+
 #[cfg(test)]
 fn drawn_from(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Look) -> String {
     drawn_with(clip, style, fps, look, None)
 }
 
-/// The same for a clip whose look is drawn with its matte (`matte`: [`crate::matte::stamp`]): words that go behind the speaker go elsewhere where the
+/// The same for a clip whose look is drawn with its matte (`matte`: [`stamp_of`]): words that go behind the speaker go elsewhere where the
 /// matte is poor, so the pictures are drawn again when the matte is another.
 fn drawn_with(clip: &ClipFile, style: Option<&str>, fps: Option<u32>, look: &Look, matte: Option<serde_json::Value>) -> String {
     let mut whole = json!({"kept": clip.kept, "words": clip.words, "hook": clip.hook, "parts": clip.parts, "layout_settings": clip.layout_settings, "captions": [&clip.captions.style, &clip.captions.keywords], "stars": clip.captions.swears.stars(), "style": style, "fps": fps, "v": 2});
@@ -199,7 +207,11 @@ fn is_current(folder: &Path, look: &Look, clip: &ClipFile, style: Option<&str>, 
     let at = folder.join(&*look.folder).join(&clip.id);
     at.join("list.json").is_file()
         && std::fs::read_to_string(at.join(DRAWN_FROM_FILE))
-            .is_ok_and(|saved| saved.trim() == drawn_with(clip, style, fps, look, crate::matte::stamp(folder, clip)))
+            .is_ok_and(|saved| {
+                // A clip whose look is drawn with a matte it does not have is not as it should be: it is drawn again, which tries to make the matte again.
+                let matte = crate::matte::of(folder, clip);
+                matte != crate::matte::State::Missing && saved.trim() == drawn_with(clip, style, fps, look, stamp_of(&matte, clip))
+            })
 }
 
 /// What was drawn for one clip.
@@ -265,19 +277,14 @@ fn draw(
             return Err(Problem::new(Code::NoLayouts, format!("The clip {} has no room planned for its captions: its layout \"{layout}\" has no safe zones.", clip.id)).fix("Plan the layouts first.").about(clip.id).into());
         }
         replace_placeholder(file, &mut clip, options.content_type)?;
-        // A clip whose look puts something behind the speaker has its matte made first (once: it is kept), since where the words go depends on it.
-        if crate::matte::needed(&clip) && crate::matte::current(folder, &clip).is_none() {
-            match crate::intake::open(folder) {
-                Ok(manifest) => drop(crate::matte::ensure(folder, &manifest, &clip)),
-                Err(error) => tracing::warn!(clip = clip.id, error = format!("{error:#}"), "the video's record could not be read, so the speaker is not cut out"),
-            }
-        }
-        let matte = crate::matte::told(folder, &clip);
-        inputs.push(write_view(home, folder, kind, file, &clip, matte.as_ref())?);
-        prints.push((
-            clip.id.clone(),
-            drawn_with(&clip, options.style, options.fps, &look, crate::matte::stamp(folder, &clip)),
-        ));
+        // A clip whose look is drawn with its matte has it made first (once: it is kept), since where the words go depends on it. Whoever called has
+        // usually made it already, with a way to stop it and to say how far it is ([`crate::matte::ensure`]): this is for the callers that have neither.
+        let matte = match crate::intake::open(folder) {
+            Ok(manifest) => crate::matte::ensure(folder, &manifest, &clip, &mut crate::matte::Watch { cancel: options.cancel, progress: None })?,
+            Err(_) => crate::matte::of(folder, &clip),
+        };
+        inputs.push(write_view(home, folder, kind, file, &clip, matte.poor(&clip))?);
+        prints.push((clip.id.clone(), drawn_with(&clip, options.style, options.fps, &look, stamp_of(&matte, &clip))));
     }
     let missing = || {
         Problem::new(
@@ -440,12 +447,12 @@ fn write_view(
     kind: &str,
     file: &Path,
     clip: &ClipFile,
-    matte: Option<&crate::matte::Facts>,
+    poor: Option<Vec<(f64, f64)>>,
 ) -> Result<PathBuf> {
     let mut view = serde_json::to_value(in_roman_letters(Censor::for_clip(home, clip)?.caption_view(clip)))?;
     // What the drawing is told of the clip's matte: where it is too poor to put words behind the speaker.
-    if let Some(matte) = matte {
-        view["matte"] = json!({"poor": matte.poor});
+    if let Some(poor) = poor {
+        view["matte"] = json!({"poor": poor});
     }
     let path = folder
         .join(kind)
@@ -590,6 +597,7 @@ pub(crate) mod tests {
                 content_type: "podcast",
                 style: None,
                 fps: None,
+                cancel: None,
             },
             &mut |_| {},
         )
@@ -616,6 +624,7 @@ pub(crate) mod tests {
                     content_type: "podcast",
                     style: None,
                     fps: None,
+                    cancel: None,
                 },
                 &mut |_| {},
             )
@@ -921,4 +930,28 @@ pub(crate) mod tests {
         assert!(!big.exists() && folder.join(CAPTIONS_FOLDER).is_dir());
     }
 
+    #[test]
+    fn a_clip_whose_look_needs_a_matte_it_does_not_have_is_drawn_again_until_it_has_one() {
+        let folder = crate::process::scratch("captions-matte-missing");
+        let mut clip = made();
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"place": "behind"}})).unwrap());
+        let drawn = folder.join(CAPTIONS_FOLDER).join(&clip.id);
+        std::fs::create_dir_all(&drawn).unwrap();
+        std::fs::write(drawn.join("list.json"), "{}").unwrap();
+        // Drawn while the matte could not be made (every stretch poor): the pictures match the clip, and still they are not kept as current.
+        let missing = crate::matte::of(&folder, &clip);
+        assert_eq!(missing, crate::matte::State::Missing);
+        std::fs::write(drawn.join(DRAWN_FROM_FILE), drawn_with(&clip, None, Some(25), &USUAL, stamp_of(&missing, &clip))).unwrap();
+        assert!(!current(&folder, &clip, None, Some(25)));
+        // The same pictures of the same clip in a look that needs no matte are current.
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"place": "banner"}})).unwrap());
+        std::fs::write(drawn.join(DRAWN_FROM_FILE), drawn_with(&clip, None, Some(25), &USUAL, None)).unwrap();
+        assert!(current(&folder, &clip, None, Some(25)));
+        // And the matte is in the fingerprint: another matte, other pictures.
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "captions": {"place": "behind"}})).unwrap());
+        let facts = |poor: Vec<(f64, f64)>| crate::matte::State::Held(crate::matte::Held { file: folder.join("a.mp4"), facts: crate::matte::Facts { made_from: "a".into(), frames: 88, fps: 25.0, width: 960, height: 540, poor, covered: 0.2, took: 1.0 } });
+        let print = |state: &crate::matte::State| drawn_with(&clip, None, Some(25), &USUAL, stamp_of(state, &clip));
+        assert_ne!(print(&facts(vec![])), print(&facts(vec![(1.0, 2.0)])));
+        assert_ne!(print(&facts(vec![])), print(&missing));
+    }
 }

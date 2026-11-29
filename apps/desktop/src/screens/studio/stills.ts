@@ -6,7 +6,7 @@
 // those in view first, so that the preview keeps playing smoothly; each is kept until the clip changes.
 
 import type { Behind, PreviewClip } from "../../lib/studio";
-import { toSource } from "../../lib/studio";
+import { drawsWithMatte, toSource } from "../../lib/studio";
 import { FRAME, blurSource, framePlan, lookOf, motionAt, moves } from "../../lib/studioFrame";
 import { loadCaptionFonts, loadLogo, sceneOf } from "./captionsKit";
 import { behindReady, drawPicture, scratchCanvas, type PictureSource } from "./draw";
@@ -68,7 +68,7 @@ export function drawStill(input: StillInput, frame: PictureSource | null, t: num
   const over = scratchCanvas(DRAWN, tall, 4);
   const oc = over.getContext("2d")!;
   const cutout = clip.recipe?.cutout;
-  if (stands && (cutout || scene?.layered)) {
+  if (stands && drawsWithMatte(clip.recipe)) {
     // The matte laid out as the picture is, piece by piece: `fill` is what it is filled with where a person is (the picture itself, or the line's colour).
     const cut = (slot: number, fill: (made: CanvasRenderingContext2D) => void) => {
       const canvas = scratchCanvas(DRAWN, tall, slot);
@@ -172,12 +172,10 @@ export function pictureFrame(url: string, matteUrl?: string): Promise<PictureSou
       image.onerror = () => resolve(null);
       image.src = address;
     });
-  // The frame's matte goes with it when the engine made one (a frame with nobody in it has none, and is drawn without).
+  // The frame's matte goes with it when the engine says it has one (a frame with nobody to cut out has none, and is drawn as the look falls back).
   return Promise.all([load(url), matteUrl ? load(matteUrl) : null]).then(([frame, matte]) => (frame && matte ? { ...frame, matte } : frame));
 }
 
-/** Where the matte of the engine's picture of a moment is: beside it, under the same name (`matte::still_file` in the engine). */
-export const matteFileOf = (frame: string): string => frame.replace(/\.[^./\\]+$/, ".matte.png");
 
 /** Whether nothing at all was drawn on a canvas (every pixel looked at is see-through). A canvas that may not be read has a video's picture on it. */
 function isBlank(ctx: CanvasRenderingContext2D, width: number, height: number): boolean {

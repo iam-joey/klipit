@@ -327,7 +327,8 @@ interface Moves {
 /** Captions that do nothing as they come. */
 const STILL: Moves = { lit: false, wordPop: null, fade: 0 };
 
-function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place | Placing, moves: Moves, flat: Page | null): Item[] {
+/** `named`: the name of the caption style the clip is drawn in (a place can sit a style's words in its own way). */
+function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap: Snap, marks: Mark[], where: Place | Placing, moves: Moves, flat: Page | null, named: string): Item[] {
   const keywords = new Set(clip.captions.keywords.map(norm));
   const light = litWord(style);
   const wordPeak = moves.wordPop ? Math.max(...moves.wordPop.map(([, scale]) => scale)) : 1;
@@ -335,7 +336,8 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
     // Words that go behind the speaker do so only where the clip's matte can be drawn with: elsewhere they are placed as the place says for that case.
     const placing = typeof where === 'string' && where !== 'below' ? PLACES[where] : null;
     const behind = placing?.behind !== undefined && stands(clip, group.start, group.end);
-    const zone = captionZone(clip, group.part, placing?.behind && !behind ? (placing.otherwise ?? 'banner') : where);
+    const zone = captionZone(clip, group.part, placing?.behind && !behind ? placing.behind.otherwise : where);
+    const anchor = (behind ? placing?.behind?.anchors?.[named] : undefined) ?? style.anchor;
     // The lit word stands out instead of the keyword.
     const keyword = style.keyword && (moves.lit ? -1 : group.words.findIndex((word) => keywords.has(norm(word.text))));
     // A word is emphasised when the middle of it is said inside one of the stretches.
@@ -387,7 +389,7 @@ function captionItems(clip: ClipFile, style: CaptionStyle, groups: Group[], snap
       }
     }
     const reveal = group.words.map((word, index) => (index === 0 ? 0 : snap(word.start) - group.start));
-    const text = placed(zone, style.anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs, flat), undefined, style.fill, style.column);
+    const text = placed(zone, anchor, style.wrap, paragraphs, readable(clip, group, zone, style, runs, flat), undefined, style.fill, style.column);
     const id = `c${group.at.start.toFixed(3)}`;
     return {
       shown: { kind: 'caption', start: group.start, end: group.end, text: texts.join(' '), words: texts, zone, part: group.part, ...(behind ? { behind: true as const } : {}) },
@@ -821,7 +823,7 @@ export function createScene(clip: ClipFile, styles: StyleSet, options: SceneOpti
   const plain = marks.filter((mark) => !mark.line);
   const captions = grouped.flatMap((stretch) => {
     const groups = stretch.groups.filter((group) => group.end - group.start > EPS);
-    return stretch.line ? captionItems(clip, stretch.style, groups, snap, [], LINE_PLACE, STILL, flat) : captionItems(clip, stretch.style, groups, snap, plain, where, moves, flat);
+    return stretch.line ? captionItems(clip, stretch.style, groups, snap, [], LINE_PLACE, STILL, flat, style.name) : captionItems(clip, stretch.style, groups, snap, plain, where, moves, flat, style.name);
   });
   const frame = options.frame ?? canvasOf(clip);
   const card = templateItems(clip, parts, time.duration, fps);

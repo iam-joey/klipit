@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { Stills, matteFileOf, type Still, type StillResult } from "./stills";
+import { Stills, type Still, type StillResult } from "./stills";
 
 type Choice = { id: string; bad?: boolean };
 
@@ -125,11 +125,5 @@ describe("the stills of a clip", () => {
     stills.want({ id: "a" }, 240, false, () => {});
     await step();
     expect(drawn).toEqual(["a", "a"]);
-  });
-});
-
-describe("the matte of a still's frame", () => {
-  it("is beside the frame under the same name, as the engine keeps it", () => {
-    expect(matteFileOf("/v/studio-preview/one/frame-12500.jpg")).toBe("/v/studio-preview/one/frame-12500.matte.png");
   });
 });

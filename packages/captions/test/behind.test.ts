@@ -65,3 +65,25 @@ test('the export is given the pictures behind the speaker as a list of their own
   assert.equal(plain.behind, undefined);
   assert.equal('behind' in JSON.parse(readFileSync(join(out, 'b', 'list.json'), 'utf8')), false);
 });
+
+test('the red wall starts at the top of the picture behind the speaker, and is where it always was in every other place', () => {
+  const wall = (place: 'behind' | 'banner', matte: ClipFile['matte']) =>
+    changed(behind(matte, { captions: { place, anim: 'fullline' } }), (copy) => {
+      copy.captions.style = 'red_wall';
+    });
+  const { ctx } = canvas();
+  const inkOf = (clip: ClipFile) => {
+    const scene = createScene(clip, styles);
+    const shown = scene.shown.find((one) => one.kind === 'caption')!;
+    scene.draw(ctx, shown.start + 0.01);
+    return { ink: inkBox(ctx)!, zone: shown.zone };
+  };
+  // Behind the speaker: the block hangs from the top of its room (the picture), not from its middle.
+  const top = inkOf(wall('behind', { poor: [] }));
+  assert.ok(top.ink.y0 - top.zone.y < 0.2 * top.zone.height, `the wall starts ${top.ink.y0 - top.zone.y} into a room ${top.zone.height} tall`);
+  // The style file itself still says the middle, which is what every other place draws with: a clip made in it before looks as it did.
+  assert.equal(styles.get('red_wall').caption.anchor, 0.5);
+  // (And with no matte the words are in the banner's room, clear of the face, as they were before there was a place behind the speaker.)
+  const banner = inkOf(wall('banner', undefined));
+  assert.deepEqual(banner.zone, inkOf(wall('behind', undefined)).zone);
+});

@@ -80,6 +80,11 @@ describe("the looks that cut the speaker out", () => {
     expect((await b.styleBlocked(head)).find((entry) => entry.group === "frame" && entry.option === "solo")?.reason).toBe("The line-drawn head is made for the Head window frame.");
     const lined = { ...usual, cutout: "outline" };
     expect((await b.styleBlocked(lined)).find((entry) => entry.group === "template" && entry.option === "xlight")?.reason).toBe("A post card or news card shows the picture as filmed.");
+    expect((await b.styleBlocked(lined)).find((entry) => entry.group === "pad" && entry.option === "r")?.reason).toBe("A line round the speaker needs a picture with square corners.");
+    // Words behind the speaker need one picture: the frames that cut a shot into several are switched off.
+    const behind = { ...usual, capLook: "giantcaps", capPos: "behind" };
+    expect((await b.styleBlocked(behind)).filter((entry) => entry.reason === "Words behind the speaker need one picture.").map((entry) => `${entry.group}:${entry.option}`).sort()).toEqual(["frame2:pip", "frame2:stacked", "frame3:stacked", "frame4:grid"]);
+    // (A card brings the captions under its picture along, so it is not switched off: picking it moves the words.)
     // Nothing of the usual choice is switched off by them.
     expect((await b.styleBlocked(usual)).filter((entry) => ["cutout", "bg"].includes(entry.group) && entry.option !== "head")).toEqual([]);
   });

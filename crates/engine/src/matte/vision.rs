@@ -41,7 +41,13 @@ impl Segmenter {
         let Some(made) = NonNull::new(made).filter(|_| status == kCVReturnSuccess) else {
             return Err(anyhow!("a picture for Vision could not be made ({status})"));
         };
+        // SAFETY: `CVPixelBufferCreate` follows the Create rule: the buffer comes with one reference, which is this one's to give back.
         Ok(Self { request, buffer: unsafe { CFRetained::from_raw(made) }, width, height, asked: Default::default() })
+    }
+
+    /// How long Vision itself has taken for the pictures so far.
+    pub fn asked(&self) -> std::time::Duration {
+        self.asked.get()
     }
 
     /// How much of each pixel of `bgra` (blue, green, red and an unused byte for each pixel) is a person, 0 to 255, written into `out`, which is as
@@ -71,6 +77,7 @@ impl Segmenter {
                 out.fill(0);
                 return Ok(());
             };
+            // (The mask belongs to the result, which the pool keeps until this closure ends: it is read here and nowhere later.)
             let mask = unsafe { found.pixelBuffer() };
             let read = CVPixelBufferLockFlags::ReadOnly;
             if unsafe { CVPixelBufferLockBaseAddress(&mask, read) } != kCVReturnSuccess {
@@ -83,13 +90,6 @@ impl Segmenter {
             unsafe { CVPixelBufferUnlockBaseAddress(&mask, read) };
             Ok(())
         })
-    }
-}
-
-impl Segmenter {
-    /// How long Vision itself has taken for the pictures so far.
-    pub fn asked(&self) -> std::time::Duration {
-        self.asked.get()
     }
 }
 

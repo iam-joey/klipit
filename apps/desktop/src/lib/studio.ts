@@ -5,6 +5,9 @@
 import { heightOf, type MarkPlace, type Recipe as CaptionsRecipe, type RecipeCaptions, type RecipeTemplate, type RecipeTitle, type Shape } from "@captions/clipfile.ts";
 import type { ReadyMadeStyle, StudioLook, StudioPlan, StyleCatalog, StyleChoice, StyleGroup, StyleGroupId, StyleKind, StyleLimits, StyleNumber, StyleOption, StylePick, StyleSection } from "../bridge/types";
 
+/** How a background picture of the app's own is named until the screen has its file (`art:head`). */
+export const ART = "art:";
+
 /** What an option says it does in the engine (`Mapping` in crates/engine/src/studio/catalog.rs). */
 export interface Mapping {
   layout?: string;
@@ -262,9 +265,6 @@ export function withStarts(catalog: StyleCatalog, choice: StyleChoice): StyleCho
 export type Behind = { kind: "colour"; colour: string } | { kind: "gradient"; from: string; to: string } | { kind: "image"; file: string };
 
 /** What is behind the picture when the choice says a colour, a gradient or a picture of the person's own; null for black or blur (the layout says). */
-/** How a background picture of the app's own is named until the screen has its file (`art:head`). */
-export const ART = "art:";
-
 export function backgroundOf(catalog: StyleCatalog, choice: StyleChoice): Behind | null {
   const kind = mappingsOf(catalog, choice).find((mapping) => mapping.background)?.background;
   if (kind === "colour" && choice.bgColour) return { kind, colour: choice.bgColour };
@@ -470,8 +470,10 @@ export function frameNotes(plan: Pick<StudioPlan, "uncut"> | null | undefined): 
  */
 export function cutoutNotes(catalog: StyleCatalog, choice: StyleChoice, poor: number | undefined): { group: StyleGroupId; note: string }[] {
   const mappings = mappingsOf(catalog, choice);
-  const behind = mappings.some((mapping) => mapping.caption_place === "behind") && !mappings.some((mapping) => mapping.captions_off);
-  const line = mappings.some((mapping) => mapping.cutout);
+  const line = mappings.find((mapping) => mapping.cutout)?.cutout;
+  const captions = { place: mappings.find((mapping) => mapping.caption_place)?.caption_place, off: mappings.some((mapping) => mapping.captions_off) };
+  // Each half of the look by itself, asked the one question.
+  const behind = drawsWithMatte({ captions });
   const weak = poor !== undefined && poor > 0.5;
   const notes: { group: StyleGroupId; note: string }[] = [];
   if (behind) notes.push({ group: "capPos", note: weak ? "In most of this clip nobody could be cut out cleanly, so there the words sit clear of the face instead of behind the speaker." : "The small pictures and the finished clip have the words behind the speaker. The moving preview shows them clear of the face." });
@@ -481,6 +483,12 @@ export function cutoutNotes(catalog: StyleCatalog, choice: StyleChoice, poor: nu
 
 /** Whether the captions are not on the empty canvas under the picture (off, or in any place over the picture): `Recipe::captions_on_picture`, which the engine plans the solo frame with. */
 export const onPicture = (captionsOff: boolean, place: string | undefined): boolean => captionsOff || (place !== undefined && place !== "below");
+
+/**
+ * Whether a look is drawn with the clip's matte, which says who is a person in the picture (`Recipe::draws_with_matte` in the engine, which the guard file
+ * holds this to): the speaker has a line round them, or the captions are on and go behind the speaker. The notes of the screen and its stills ask this.
+ */
+export const drawsWithMatte = (recipe: { cutout?: unknown; captions?: { off?: boolean; place?: string } } | undefined): boolean => !!recipe && (!!recipe.cutout || (!recipe.captions?.off && recipe.captions?.place === "behind"));
 
 /** Whether the one-person picture fills the whole frame (`Recipe::fills_frame`): the full-screen frame always does, and any frame when the captions are off or over the picture. */
 export const fillsFrame = (frame: string | undefined, captionsOff: boolean, place: string | undefined): boolean => frame === "solo" || onPicture(captionsOff, place);

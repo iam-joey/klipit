@@ -8,7 +8,7 @@ const TEXT =
 
 const band = { picture: { x: 0, y: 576, width: 1080, height: 608 } };
 const zones = { captions: { x: 60, y: 1207, width: 960, height: 301 }, title: { x: 60, y: 332, width: 960, height: 221 } };
-/** The window frames: how tall each window is when it is as wide as the frame (`Framing::window`). */
+/** The window frames: how tall each window is here (`Framing::window` for a window as wide as the frame; the head window is narrower, and so less tall). */
 const WINDOWS: Record<string, number> = { tall: 1350, square: 1080, close: 608, head: 480 };
 /** The head window is kept from the sides of the frame (`Framing::inset`). */
 const INSETS: Record<string, number> = { head: 114 };

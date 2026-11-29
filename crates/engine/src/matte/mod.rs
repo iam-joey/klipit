@@ -22,10 +22,11 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::clips::{CaptionPlace, ClipFile};
+use crate::clips::ClipFile;
 use crate::export::batch::reach;
-use crate::export::encode;
+use crate::export::plan::{Reading, Standing};
 use crate::export::source::{frame_spans, probe, total_frames, FrameSpan, Picture};
+use crate::export::{encode, Cancel};
 use crate::intake::media::{guard_inputs, tool};
 use crate::intake::{fnv1a, Manifest};
 use crate::layouts::scan::part_for;
@@ -35,7 +36,7 @@ use crate::process::stream_chunks;
 /// The folder of a video's work folder that holds the mattes of its clips.
 pub const FOLDER: &str = "mattes";
 /// Raised when a matte made before would not be the one made now.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// The widest a matte is (pixels): enough for the edge of a head that fills the frame, and a quarter of the work of the full picture.
 const WIDEST: u32 = 960;
 /// A long clip takes a couple of minutes; this is only for a program that hangs.
@@ -44,10 +45,14 @@ const LIMIT: Duration = Duration::from_secs(1800);
 const NOBODY: f64 = 0.012;
 /// A frame where more than this share of what Vision found is neither clearly a person nor clearly not is one it is unsure of.
 const UNSURE: f64 = 0.45;
-/// A stretch of poor frames shorter than this is left as it is (a hand over the lens, a flash): the looks do not jump for it.
-const SHORTEST_POOR: f64 = 0.35;
-/// Good frames between two poor stretches for less than this are poor too, so that the look does not flick back and forth.
-const SHORTEST_GOOD: f64 = 0.6;
+/// And so is one where this much of the whole picture is neither: people far from the camera that it half sees, however sure it is of someone near.
+const UNSURE_AREA: f64 = 0.03;
+/// Two frames whose small grey pictures differ by more than this on average (of 255) are two camera shots.
+const CUT: f64 = 26.0;
+/// The small grey picture of a frame that shots are told apart by: this many points across and down.
+const GRID: (usize, usize) = (16, 9);
+/// How often the one who waits is told how far the matte has got, in frames.
+const TELL_EVERY: i64 = 12;
 
 /// What is known of a clip's matte.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,7 +63,7 @@ pub struct Facts {
     pub fps: f64,
     pub width: u32,
     pub height: u32,
-    /// The stretches of the clip (seconds on its own clock, from and to) where the matte is not good enough to draw with.
+    /// The stretches of the clip (seconds on its own clock, from and to) where the matte is not good enough to draw with: whole camera shots.
     pub poor: Vec<(f64, f64)>,
     /// How much of the picture is a person, on average over the clip.
     pub covered: f64,
@@ -75,16 +80,80 @@ impl Facts {
         }
         (self.poor.iter().map(|(from, to)| to - from).sum::<f64>() / seconds).clamp(0.0, 1.0)
     }
+}
 
-    /// The facts of a clip that has no matte at all: all of it is poor.
-    fn none(clip: &ClipFile) -> Self {
-        Self { made_from: String::new(), frames: 0, fps: 0.0, width: 0, height: 0, poor: vec![(0.0, clip.seconds().max(0.0) + 1.0)], covered: 0.0, took: 0.0 }
+/// A clip's matte as the export reads it: the grey video and the facts about it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held {
+    pub file: PathBuf,
+    pub facts: Facts,
+}
+
+impl Held {
+    pub fn standing(&self) -> Standing<'_> {
+        Standing { file: &self.file, width: self.facts.width, height: self.facts.height, poor: &self.facts.poor }
+    }
+
+    /// What tells this matte from another, for whatever keeps something made with it: the caption pictures (where the words go depends on its poor
+    /// stretches), an exported file, a piece of a draft.
+    pub fn print(&self) -> String {
+        format!("{}|{}", self.facts.made_from, crate::export::batch::file_stamp(&self.file))
+    }
+
+    /// Whether the matte has a frame for each frame of the clip as `picture` gives them. A picture of another frame rate (a 4K download, a low fallback) has
+    /// other frames, and a matte even one frame off would put the words on the speaker's face: such a matte is not drawn with.
+    pub fn fits(&self, clip: &ClipFile, picture: &Picture) -> bool {
+        (self.facts.fps - picture.fps_value()).abs() < 0.01 && self.facts.frames == total_frames(&frame_spans(clip, picture))
     }
 }
 
-/// Whether the clip's style draws with a matte: its captions go behind the speaker, or the speaker is outlined.
-pub fn needed(clip: &ClipFile) -> bool {
-    clip.recipe.as_ref().is_some_and(|recipe| recipe.captions.place == Some(CaptionPlace::Behind) || recipe.cutout.is_some())
+/// Where a clip stands with its matte.
+#[derive(Debug, Clone, PartialEq)]
+pub enum State {
+    /// The clip's style draws with no matte.
+    NotNeeded,
+    /// Its style draws with one and it has none that was made from the clip as it is: every look falls back, as if all of the clip were poor.
+    Missing,
+    Held(Held),
+}
+
+impl State {
+    pub fn held(&self) -> Option<&Held> {
+        match self {
+            State::Held(held) => Some(held),
+            _ => None,
+        }
+    }
+
+    /// The matte to draw with from `picture`: the clip's, when it has one and it fits that picture's frames.
+    pub fn for_picture(&self, clip: &ClipFile, picture: &Picture) -> Option<&Held> {
+        self.held().filter(|held| {
+            let fits = held.fits(clip, picture);
+            if !fits {
+                tracing::warn!(clip = clip.id, "the clip's matte was made from other frames than this picture has, so the look is drawn without it");
+            }
+            fits
+        })
+    }
+
+    /// The stretches of the clip (seconds) where nothing can be put behind the speaker, for a clip whose style draws with a matte: its matte's poor ones, or
+    /// all of the clip when it has none. `None` for a clip that draws with no matte.
+    pub fn poor(&self, clip: &ClipFile) -> Option<Vec<(f64, f64)>> {
+        match self {
+            State::NotNeeded => None,
+            State::Missing => Some(vec![(0.0, clip.seconds().max(0.0) + 1.0)]),
+            State::Held(held) => Some(held.facts.poor.clone()),
+        }
+    }
+
+    /// How much of the clip that is, from 0 to 1.
+    pub fn poor_share(&self) -> Option<f64> {
+        match self {
+            State::NotNeeded => None,
+            State::Missing => Some(1.0),
+            State::Held(held) => Some(held.facts.poor_share()),
+        }
+    }
 }
 
 /// The matte video of the clip `id` in the video's work folder `folder`.
@@ -96,70 +165,59 @@ fn facts_file(folder: &Path, id: &str) -> PathBuf {
     folder.join(FOLDER).join(format!("{id}.json"))
 }
 
+/// Takes away the matte of the clip `id`, with the clip.
+pub fn remove(folder: &Path, id: &str) {
+    let _ = std::fs::remove_file(file(folder, id));
+    let _ = std::fs::remove_file(facts_file(folder, id));
+}
+
 /// What a matte is made from, boiled down: the video and the stretches of it the clip keeps. Not the clip's look, and not which download of the picture
-/// it was read from (they all show the same frames).
+/// it was read from (one with other frames is found out when it is drawn with: [`Held::fits`]).
 fn made_from(clip: &ClipFile) -> String {
     let kept: Vec<(i64, i64)> = clip.kept.iter().map(|span| ((span.start * 1000.0).round() as i64, (span.end * 1000.0).round() as i64)).collect();
     format!("{:016x}", fnv1a(json!({"v": VERSION, "video": clip.video.key, "kept": kept}).to_string().as_bytes()))
 }
 
-/// The facts of the clip's matte, when it has one that was made from the clip as it is now.
-pub fn current(folder: &Path, clip: &ClipFile) -> Option<Facts> {
-    let facts: Facts = paths::read_json(&facts_file(folder, &clip.id))?;
-    (facts.made_from == made_from(clip) && file(folder, &clip.id).metadata().is_ok_and(|found| found.len() > 0)).then_some(facts)
-}
-
-/// What the looks are told of the clip's matte: its facts, or (with no matte that is current) that all of the clip is poor. `None` for a clip whose
-/// style draws with no matte.
-pub fn told(folder: &Path, clip: &ClipFile) -> Option<Facts> {
-    needed(clip).then(|| current(folder, clip).unwrap_or_else(|| Facts::none(clip)))
-}
-
-/// A stamp of the clip's matte for whatever keeps what was drawn with it: it changes when the matte does. Empty for a clip that draws with none.
-pub fn stamp(folder: &Path, clip: &ClipFile) -> Option<serde_json::Value> {
-    told(folder, clip).map(|facts| json!([facts.made_from, facts.frames, facts.poor]))
-}
-
-/// A clip's matte as the export reads it: the grey video and the facts about it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Held {
-    pub file: PathBuf,
-    pub facts: Facts,
-}
-
-impl Held {
-    pub fn standing(&self) -> crate::export::plan::Standing<'_> {
-        crate::export::plan::Standing { file: &self.file, width: self.facts.width, height: self.facts.height, poor: &self.facts.poor }
+/// Where `clip` stands with its matte: the one place that says whether its style draws with one ([`crate::clips::Recipe::draws_with_matte`]) and reads what is kept.
+pub fn of(folder: &Path, clip: &ClipFile) -> State {
+    if !clip.recipe.as_ref().is_some_and(crate::clips::Recipe::draws_with_matte) {
+        return State::NotNeeded;
     }
+    let made = file(folder, &clip.id);
+    paths::read_json::<Facts>(&facts_file(folder, &clip.id))
+        .filter(|facts| facts.made_from == made_from(clip) && made.metadata().is_ok_and(|found| found.len() > 0))
+        .map_or(State::Missing, |facts| State::Held(Held { file: made, facts }))
+}
 
-    /// What tells this matte from another, for whatever keeps a video made with it.
-    pub fn print(&self) -> String {
-        format!("{}|{}", self.facts.made_from, crate::export::batch::file_stamp(&self.file))
+/// Who waits for a matte: they can stop it, and are told how many of the clip's frames are done.
+#[derive(Default)]
+pub struct Watch<'a> {
+    pub cancel: Option<&'a Cancel>,
+    pub progress: Option<&'a mut dyn FnMut(i64, i64)>,
+}
+
+impl Watch<'_> {
+    fn tell(&mut self, done: i64, of: i64) {
+        if let Some(progress) = &mut self.progress {
+            progress(done, of);
+        }
     }
 }
 
-/// The matte the clip's look is drawn with: there when the clip's style needs one and it has one that is current.
-pub fn held(folder: &Path, clip: &ClipFile) -> Option<Held> {
-    if !needed(clip) {
-        return None;
+/// The matte of `clip`, made now when the clip's style draws with one and it has none. A matte that cannot be made (no Vision, the picture is not on this
+/// Mac) is no reason to stop: the looks fall back, the reason is logged, and it is tried again the next time the clip is drawn. Only being stopped by
+/// the one who waits is an error.
+pub fn ensure(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) -> Result<State> {
+    let state = of(folder, clip);
+    if state != State::Missing {
+        return Ok(state);
     }
-    current(folder, clip).map(|facts| Held { file: file(folder, &clip.id), facts })
-}
-
-/// The matte of `clip`, made now when the clip's style needs one and there is none that is current. `Ok(None)` for a clip that needs none. A matte that
-/// cannot be made (no Vision, the picture is not on this Mac) is no reason to stop: the looks fall back, and the reason is logged.
-pub fn ensure(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> Option<Facts> {
-    if !needed(clip) {
-        return None;
-    }
-    if let Some(facts) = current(folder, clip) {
-        return Some(facts);
-    }
-    match make(folder, manifest, clip) {
-        Ok(facts) => Some(facts),
+    match make(folder, manifest, clip, watch) {
+        Ok(facts) => Ok(State::Held(Held { file: file(folder, &clip.id), facts })),
+        Err(error) if crate::problem::Problem::is_cancelled(&error) => Err(error),
         Err(error) => {
             tracing::warn!(clip = clip.id, error = format!("{error:#}"), "the speaker could not be cut out of this clip, so its look is drawn without");
-            None
+            Ok(State::Missing)
         }
     }
 }
@@ -169,18 +227,16 @@ fn size_for(width: u32, height: u32) -> (usize, usize) {
     crate::layouts::frames::even_grid(WIDEST, width, height)
 }
 
-/// The filter that brings the frames of `spans` out of the picture, one after the other, at `width` x `height`.
-fn frames_filter(spans: &[FrameSpan], base: i64, seeks: bool, picture: &Picture, (width, height): (usize, usize), format: &str) -> String {
+/// The filter that brings the frames of `spans` out of the picture, one after the other, at `width` x `height`, cut where the export cuts them (`reading`).
+fn frames_filter(spans: &[FrameSpan], reading: &Reading, picture: &Picture, (width, height): (usize, usize), format: &str) -> String {
     let fps = picture.fps_value();
-    // Where a frame of the file begins in the time the filters see: halfway between it and the one before (as the export cuts).
-    let edge = |frame: i64| ((frame - base) as f64 - if seeks { 0.0 } else { 0.5 }) / fps;
     let mut graph = Vec::new();
     if spans.len() > 1 {
         graph.push(format!("[0:v]split={}{}", spans.len(), (0..spans.len()).map(|n| format!("[v{n}]")).collect::<String>()));
     }
     for (n, span) in spans.iter().enumerate() {
         let from = if spans.len() > 1 { format!("[v{n}]") } else { "[0:v]".to_string() };
-        graph.push(format!("{from}trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS[t{n}]", edge(span.first), edge(span.first + span.count)));
+        graph.push(format!("{from}trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS[t{n}]", reading.edge(span.first, fps), reading.edge(span.first + span.count, fps)));
     }
     let joined: String = (0..spans.len()).map(|n| format!("[t{n}]")).collect();
     let join = if spans.len() > 1 { format!("concat=n={}:v=1:a=0,", spans.len()) } else { String::new() };
@@ -188,8 +244,15 @@ fn frames_filter(spans: &[FrameSpan], base: i64, seeks: bool, picture: &Picture,
     graph.join(";")
 }
 
-/// How much of a matte frame is a person, and how much of what was found Vision is unsure of.
-fn judge(matte: &[u8]) -> (f64, f64) {
+/// Whether a matte frame is too poor to draw with: nobody is in it, or Vision is unsure of much of what it found, or of a good part of the whole picture
+/// (people far from the camera that it half sees).
+fn poor_frame(matte: &[u8]) -> bool {
+    let (share, unsure, grey) = judge(matte);
+    share < NOBODY || unsure > UNSURE || grey > UNSURE_AREA
+}
+
+/// How much of a matte frame is a person, how much of what was found Vision is unsure of, and how much of the whole frame that is.
+fn judge(matte: &[u8]) -> (f64, f64, f64) {
     let (mut sum, mut found, mut unsure) = (0u64, 0u64, 0u64);
     for &value in matte {
         sum += u64::from(value);
@@ -200,24 +263,49 @@ fn judge(matte: &[u8]) -> (f64, f64) {
             }
         }
     }
-    (sum as f64 / 255.0 / matte.len().max(1) as f64, if found == 0 { 0.0 } else { unsure as f64 / found as f64 })
+    let all = matte.len().max(1) as f64;
+    (sum as f64 / 255.0 / all, if found == 0 { 0.0 } else { unsure as f64 / found as f64 }, unsure as f64 / all)
 }
 
-/// The poor stretches of a clip, in seconds, from which of its frames are poor: short poor stretches are let be, and short good ones between two poor
-/// ones are poor with them.
-fn poor_stretches(poor: &[bool], fps: f64) -> Vec<(f64, f64)> {
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    for (at, _) in poor.iter().enumerate().filter(|(_, poor)| **poor) {
-        match runs.last_mut() {
-            Some(last) if (at - last.1) as f64 / fps < SHORTEST_GOOD => last.1 = at + 1,
-            _ => runs.push((at, at + 1)),
+/// A small grey picture of a frame (blue, green, red and a spare byte for each pixel), by which two camera shots are told apart.
+fn glance(bgra: &[u8], width: usize, height: usize) -> [u8; GRID.0 * GRID.1] {
+    let mut small = [0u8; GRID.0 * GRID.1];
+    for row in 0..GRID.1 {
+        for column in 0..GRID.0 {
+            let (x, y) = ((column * 2 + 1) * width / (GRID.0 * 2), (row * 2 + 1) * height / (GRID.1 * 2));
+            let at = (y.min(height - 1) * width + x.min(width - 1)) * 4;
+            small[row * GRID.0 + column] = ((u32::from(bgra[at]) + 2 * u32::from(bgra[at + 1]) + u32::from(bgra[at + 2])) / 4) as u8;
         }
     }
-    runs.into_iter()
-        // (How many of its frames are really poor, so that two blinks far apart inside the joining distance do not make a stretch.)
-        .filter(|&(from, to)| poor[from..to].iter().filter(|poor| **poor).count() as f64 / fps >= SHORTEST_POOR)
-        .map(|(from, to)| (from as f64 / fps, to as f64 / fps))
-        .collect()
+    small
+}
+
+/// Whether two frames that follow each other are two camera shots, by their small grey pictures.
+fn is_cut(before: &[u8], after: &[u8]) -> bool {
+    let differ: u32 = before.iter().zip(after).map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
+    f64::from(differ) / before.len().max(1) as f64 > CUT
+}
+
+/// The poor stretches of a clip, in seconds: each camera shot (`starts`: the frame each begins on) is poor as a whole when most of its frames are, so that a
+/// look never changes in the middle of a shot. Poor shots that follow each other are one stretch.
+fn poor_stretches(poor: &[bool], starts: &[usize], fps: f64) -> Vec<(f64, f64)> {
+    let mut found: Vec<(f64, f64)> = Vec::new();
+    let mut edges: Vec<usize> = starts.iter().copied().filter(|at| *at > 0 && *at < poor.len()).collect();
+    edges.insert(0, 0);
+    edges.push(poor.len());
+    edges.dedup();
+    for pair in edges.windows(2) {
+        let shot = &poor[pair[0]..pair[1]];
+        if shot.iter().filter(|poor| **poor).count() * 2 <= shot.len() {
+            continue;
+        }
+        let (from, to) = (pair[0] as f64 / fps, pair[1] as f64 / fps);
+        match found.last_mut() {
+            Some(last) if (last.1 - from).abs() < 1e-9 => last.1 = to,
+            _ => found.push((from, to)),
+        }
+    }
+    found
 }
 
 /// The encoder a matte is written with: x264 where this ffmpeg has it, the Mac's own otherwise. A matte is soft shapes in grey, a few hundred kilobits.
@@ -229,14 +317,21 @@ fn encoder_args() -> Result<Vec<&'static str>> {
     })
 }
 
+/// A name for a file being written that no other call has: two may make the same thing at once (a draft and an export of one clip), and each finishes its
+/// own before it is given its name.
+fn part_name(file: &Path, extension: &str) -> PathBuf {
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    file.with_extension(format!("{}-{}.part.{extension}", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
+}
+
 #[cfg(not(target_os = "macos"))]
-fn make(_folder: &Path, _manifest: &Manifest, _clip: &ClipFile) -> Result<Facts> {
+fn make(_folder: &Path, _manifest: &Manifest, _clip: &ClipFile, _watch: &mut Watch) -> Result<Facts> {
     Err(anyhow!("people can be cut out of the picture on a Mac only"))
 }
 
 /// Makes the matte of `clip`: reads the frames it keeps, asks Vision about each, and writes the grey video and its facts.
 #[cfg(target_os = "macos")]
-fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> Result<Facts> {
+fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) -> Result<Facts> {
     let began = Instant::now();
     let (from, to) = reach(clip, manifest.info.duration);
     let part = part_for(folder, manifest, from, to, crate::export::Size::default().width())?;
@@ -248,21 +343,23 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> Result<Facts> {
     }
     let fps = picture.fps_value();
     let (width, height) = size_for(picture.width, picture.height);
+    // Vision first: when it cannot start, nothing has been started that would have to be stopped.
+    let segmenter = vision::Segmenter::new(width, height)?;
     let (first, last) = (spans[0].first, spans.iter().map(|span| span.first + span.count).max().unwrap_or(0));
-    let seeks = first > 0;
+    let reading = Reading::new(first, fps);
     let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"].map(String::from).to_vec();
-    if seeks {
-        args.extend(["-ss".into(), format!("{:.6}", (first as f64 - 0.5) / fps)]);
+    if let Some(seek) = reading.seek {
+        args.extend(["-ss".into(), format!("{seek:.6}")]);
     }
     args.extend(["-t".into(), format!("{:.6}", (last - first + 2) as f64 / fps), "-i".into(), picture.file.display().to_string()]);
     let mut args = guard_inputs(&args);
-    args.extend(["-filter_complex".into(), frames_filter(&spans, first, seeks, &picture, (width, height), "bgra"), "-map".into(), "[out]".into(), "-f".into(), "rawvideo".into(), "pipe:1".into()]);
+    args.extend(["-filter_complex".into(), frames_filter(&spans, &reading, &picture, (width, height), "bgra"), "-map".into(), "[out]".into(), "-f".into(), "rawvideo".into(), "pipe:1".into()]);
     let mut reader = Command::new(tool("ffmpeg")?);
     reader.args(&args);
 
     let out = file(folder, &clip.id);
     std::fs::create_dir_all(folder.join(FOLDER))?;
-    let partial = out.with_extension("part.mp4");
+    let partial = part_name(&out, "mp4");
     let mut writer = Command::new(tool("ffmpeg")?)
         .args(["-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", &format!("{width}x{height}"), "-r", &picture.fps_text(), "-i", "pipe:0"])
         .args(encoder_args()?)
@@ -274,19 +371,32 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> Result<Facts> {
         .spawn()?;
     let mut sink = writer.stdin.take().expect("stdin is piped");
 
-    let segmenter = vision::Segmenter::new(width, height)?;
     let mut matte = vec![0u8; width * height];
     let mut poor: Vec<bool> = Vec::with_capacity(frames as usize);
+    // Where each camera shot begins: where the clip jumps over something cut out of it, and where the picture changes from one frame to the next.
+    let mut starts: Vec<usize> = spans.iter().scan(0usize, |before, span| { let at = *before; *before += span.count as usize; Some(at) }).collect();
+    let mut last_glance: Option<[u8; GRID.0 * GRID.1]> = None;
     let mut covered = 0.0;
+    watch.tell(0, frames);
     let read = stream_chunks(&mut reader, width * height * 4, LIMIT, |frame| {
         if poor.len() as i64 >= frames {
             return Ok(());
         }
+        if let Some(cancel) = watch.cancel {
+            cancel.check()?;
+        }
+        let seen = glance(frame, width, height);
+        if last_glance.is_some_and(|before| is_cut(&before, &seen)) {
+            starts.push(poor.len());
+        }
+        last_glance = Some(seen);
         segmenter.matte(frame, &mut matte)?;
-        let (share, unsure) = judge(&matte);
-        covered += share;
-        poor.push(share < NOBODY || unsure > UNSURE);
+        covered += judge(&matte).0;
+        poor.push(poor_frame(&matte));
         sink.write_all(&matte)?;
+        if poor.len() as i64 % TELL_EVERY == 0 || poor.len() as i64 == frames {
+            watch.tell(poor.len() as i64, frames);
+        }
         Ok(())
     });
     // A picture that ends a frame or two before the clip does (the last frames of a file): the last matte is held.
@@ -299,51 +409,59 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile) -> Result<Facts> {
         }
     }
     drop(sink);
-    let written = writer.wait()?;
-    let failed = |why: String| {
+    // The writer is always waited for, and what it wrote is taken away when the matte is not whole.
+    let written = writer.wait();
+    let failed = |why: anyhow::Error| {
         let _ = std::fs::remove_file(&partial);
-        anyhow!(why)
+        why
     };
-    let read = read.map_err(|error| failed(format!("{error:#}")))?;
+    let read = read.map_err(failed)?;
     if !read.success || !held {
-        return Err(failed(format!("the picture gave {} of the clip's {frames} frames: {}", poor.len() as i64 - short.max(0), read.last_error_line())));
+        return Err(failed(anyhow!("the picture gave {} of the clip's {frames} frames: {}", poor.len() as i64 - short.max(0), read.last_error_line())));
     }
-    if !written.success() {
-        return Err(failed("the matte could not be written".into()));
+    if !written.is_ok_and(|status| status.success()) {
+        return Err(failed(anyhow!("the matte could not be written")));
     }
-    std::fs::rename(&partial, &out)?;
+    starts.sort_unstable();
+    starts.dedup();
     let facts = Facts {
         made_from: made_from(clip),
         frames,
         fps,
         width: width as u32,
         height: height as u32,
-        poor: poor_stretches(&poor, fps),
+        poor: poor_stretches(&poor, &starts, fps),
         covered: covered / frames as f64,
         took: began.elapsed().as_secs_f64(),
     };
+    // The video under its name, then its facts: a matte is only taken for one when both are there and the facts name the clip as it is.
+    std::fs::rename(&partial, &out).map_err(|error| failed(error.into()))?;
     paths::write_atomic(&facts_file(folder, &clip.id), &serde_json::to_string_pretty(&facts)?)?;
-    tracing::info!(clip = clip.id, frames, secs = crate::logging::secs(began.elapsed()), vision_secs = crate::logging::secs(segmenter.asked()), poor = facts.poor_share(), "the speaker cut out of a clip");
+    tracing::info!(clip = clip.id, frames, shots = starts.len(), secs = crate::logging::secs(began.elapsed()), vision_secs = crate::logging::secs(segmenter.asked()), poor = facts.poor_share(), "the speaker cut out of a clip");
     Ok(facts)
 }
 
-/// The matte of one still picture (a JPEG or PNG file), written as a white PNG of the same shape at `out` that is see-through where nobody is: for the small pictures of the studio screen,
-/// which show a look on one frame of the clip. Made if it is not there yet.
-///
-/// [`still_file`] says where the matte of a frame is kept: beside it, under the same name.
-pub fn still(picture: &Path, out: &Path) -> Result<()> {
+/// The matte of one still picture (a JPEG or PNG file), as a white PNG of the same shape that is see-through where nobody is, kept beside the picture
+/// ([`still_file`]): for the small pictures of the studio screen, which show a look on one frame of the clip. `shape` is the width and height of the video the picture is a frame of. Made if it is not there yet. `None` when
+/// the picture has no matte to draw with (nobody is in it, or Vision is unsure of it): the screen then draws the look as it falls back, and a small file
+/// beside the picture says so, so that it is not asked again.
+pub fn still(picture: &Path, shape: (u32, u32)) -> Result<Option<PathBuf>> {
+    let out = still_file(picture);
+    let none = out.with_extension("none");
     if out.metadata().is_ok_and(|have| have.len() > 0) {
-        return Ok(());
+        return Ok(Some(out));
+    }
+    if none.is_file() {
+        return Ok(None);
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = picture;
+        let _ = shape;
         Err(anyhow!("people can be cut out of the picture on a Mac only"))
     }
     #[cfg(target_os = "macos")]
     {
-        let size = crate::intake::media::probe(picture)?;
-        let (width, height) = size_for(size.width, size.height);
+        let (width, height) = size_for(shape.0, shape.1);
         let mut reader = Command::new(tool("ffmpeg")?);
         reader.args(["-hide_banner", "-nostdin", "-v", "error", "-i"]).arg(picture).args(["-frames:v", "1", "-vf", &format!("scale={width}:{height}:flags=bicubic,format=bgra"), "-f", "rawvideo", "pipe:1"]);
         let mut matte = vec![0u8; width * height];
@@ -358,16 +476,11 @@ pub fn still(picture: &Path, out: &Path) -> Result<()> {
         if !read.success || !seen {
             return Err(anyhow!("the still could not be read: {}", read.last_error_line()));
         }
-        // A frame with nobody in it, or one Vision is unsure of, has no matte: the still is drawn without.
-        let (share, unsure) = judge(&matte);
-        if share < NOBODY || unsure > UNSURE {
-            matte.fill(0);
+        if poor_frame(&matte) {
+            std::fs::write(&none, b"")?;
+            return Ok(None);
         }
-        if let Some(parent) = out.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let partial = out.with_extension(format!("{}-{}.part.png", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let partial = part_name(&out, "png");
         let mut writer = Command::new(tool("ffmpeg")?)
             // White, see-through where there is nobody: a window can lay it on a picture without reading its pixels.
             .args(["-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", &format!("{width}x{height}"), "-i", "pipe:0"])
@@ -377,22 +490,22 @@ pub fn still(picture: &Path, out: &Path) -> Result<()> {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
-        writer.stdin.take().expect("stdin is piped").write_all(&matte)?;
-        if !writer.wait()?.success() {
+        let fed = writer.stdin.take().expect("stdin is piped").write_all(&matte);
+        if !writer.wait().is_ok_and(|status| status.success()) || fed.is_err() {
             let _ = std::fs::remove_file(&partial);
             return Err(anyhow!("the still's matte could not be written"));
         }
-        if let Err(error) = std::fs::rename(&partial, out) {
+        if let Err(error) = std::fs::rename(&partial, &out) {
             let _ = std::fs::remove_file(&partial);
             if !out.metadata().is_ok_and(|have| have.len() > 0) {
                 return Err(error.into());
             }
         }
-        Ok(())
+        Ok(Some(out))
     }
 }
 
-/// Where the matte of the still picture `frame` is kept (`frame-1200.jpg` has `frame-1200.matte.png`). The window finds it by the same rule.
+/// Where the matte of the still picture `frame` is kept (`frame-1200.jpg` has `frame-1200.matte.png`).
 pub fn still_file(frame: &Path) -> PathBuf {
     frame.with_extension("matte.png")
 }

@@ -14,7 +14,7 @@ import { Numbers, OptionGroup, SongSource, Typed } from "./studio/Options";
 import { StudioPreview, type PreviewHandle } from "./studio/Preview";
 import { StillsContext, Tile } from "./studio/Still";
 import type { PictureSource } from "./studio/draw";
-import { Stills, captureFrame, matteFileOf, pictureFrame } from "./studio/stills";
+import { Stills, captureFrame, pictureFrame } from "./studio/stills";
 
 const OPENINGS = openingsFile as Record<string, Opening>;
 const COMPACT_BELOW = 760;
@@ -336,12 +336,14 @@ export function StyleStudio({ videoKey, cards, clipId, onClose, onStarted }: { v
             const why: string[] = [];
             // The engine has a moment to make the picture; a call that never answers must not hold every still up.
             const late = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), FRAME_MS));
-            const file = await Promise.race([bridge.studioFrame(videoKey, clip, at).catch((thrown) => `!${describeError(thrown)}`), late.then(() => "!no answer in time")]);
-            const refused = typeof file === "string" && file.startsWith("!") ? file.slice(1) : null;
+            const answer = await Promise.race([bridge.studioFrame(videoKey, clip, at).catch((thrown) => `!${describeError(thrown)}`), late.then(() => "!no answer in time")]);
+            const refused = typeof answer === "string" ? answer.slice(1) : null;
             if (refused) why.push(`the engine made no picture (${refused})`);
-            const made = file && !refused ? await pictureFrame(bridge.assetUrl(file), bridge.assetUrl(matteFileOf(file))) : null;
+            const frame = typeof answer === "string" ? null : answer;
+            // The frame's matte comes with it when somebody can be cut out of it; with none, the stills are drawn as the look falls back.
+            const made = frame ? await pictureFrame(bridge.assetUrl(frame.file), frame.matte ? bridge.assetUrl(frame.matte) : undefined) : null;
             if (made) return made;
-            if (file && !refused) why.push("the window could not show the engine's picture");
+            if (frame) why.push("the window could not show the engine's picture");
             const taken = videoUrl ? await captureFrame(videoUrl, Math.max(0, at - start), (problem) => why.push(`the video gave no frame (${problem})`)) : null;
             // Said only where the engine was asked and the stills are worse for it: the mock-up has no engine picture and says nothing.
             if (why.length > 0) void bridge.logFromWindow(taken ? "info" : "warn", "studio", `Stills: ${taken ? "frame taken from the video" : "drawn without the clip's picture"}: ${why.join("; ")}`);

@@ -56,7 +56,11 @@ export function createStudioMock({ restyle, lookFile }: { restyle: Bridge["resty
     if (card && choice.pad !== "0") return { message: "A post card or news card has a page of its own, so padding round the picture would not show.", fix: "Pick Edge to edge for the video card, or no card." };
     if (card && choice.bg !== "black") return { message: "A post card or news card has a page of its own, so a background behind the picture would not show.", fix: "Pick Black for the background, or no card." };
     if (choice.bg === "head" && choice.frame !== "head") return { message: "The line-drawn head is made for the Head window frame.", fix: "Pick Head window for the frame, or another background." };
-    if (card && choice.cutout !== "none") return { message: "A post card or news card shows the picture as filmed.", fix: "Pick None for the speaker, or no card." };
+    const lined = choice.cutout !== "none";
+    if (card && lined) return { message: "A post card or news card shows the picture as filmed.", fix: "Pick None for the speaker, or no card." };
+    if (lined && several.some((group) => choice[group] === "pip")) return { message: "A line round the speaker does not go with the round window of picture in picture.", fix: "Pick another frame for two people, or None for the speaker." };
+    if (lined && ["r", "c"].includes(choice.pad)) return { message: "A line round the speaker needs a picture with square corners.", fix: "Pick None or Padding for the edges, or None for the speaker." };
+    if (choice.capPos === "behind" && choice.capLook !== "none" && (card || several.some((group) => ["stacked", "grid", "pip"].includes(choice[group])))) return { message: "Words behind the speaker need one picture.", fix: "Pick Whole shot or Speaker only for the shots with several people, or another place for the captions." };
     if (choice.frame2 === "side" && choice.capPos !== "below" && choice.capLook !== "none") return { message: "Side by side keeps the captions under the two pictures.", fix: "Pick Below for the captions, or another frame for two people." };
     const markAtTop = choice.watermark !== "none" && ["tl", "tr"].includes(choice.markPos);
     if (markAtTop && kind === "news") return { message: "The news card has its banner where the watermark would go.", fix: "Pick a place at the bottom for the watermark, or another card." };

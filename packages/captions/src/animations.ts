@@ -70,9 +70,17 @@ export interface Placing {
    * The words go behind the speaker: the zone is the picture's width (less a margin), `share` of the picture's height tall, its middle level with the
    * middle of the biggest face (at `at` of the picture when no face is known). It is not moved off the faces or the title: the person is put back over it.
    */
-  behind?: { share: number; margin: number };
-  /** The place to use where the words cannot go behind the speaker (the clip's matte is poor there, or there is none). */
-  otherwise?: Exclude<Place, 'below'>;
+  behind?: {
+    share: number;
+    margin: number;
+    /** The place to use where the words cannot go behind the speaker (the clip's matte is poor there, or there is none). */
+    otherwise: Exclude<Place, 'below' | 'behind'>;
+    /**
+     * Where the block of words sits in the zone (0 at its top, 1 at its bottom) for a caption style that is not in the middle of it there, by the style's
+     * name: the style's own `anchor` is for every other place, and is not changed for this one.
+     */
+    anchors?: Record<string, number>;
+  };
 }
 
 /**
@@ -93,7 +101,8 @@ export const PLACES: Record<Exclude<Place, 'below'>, Placing> = {
   chest: { at: 0.62, room: 220, underFaces: true },
   beside: { at: 0.62, room: 300, underFaces: true, beside: true },
   banner: { at: 0.22, fixed: 440, clearOfFaces: true },
-  behind: { at: 0.45, behind: { share: 0.94, margin: 0.03 }, otherwise: 'banner' },
+  // (The red wall starts at the top of the picture, so that the head cuts into the letters from below, as its reel has it.)
+  behind: { at: 0.45, behind: { share: 0.94, margin: 0.03, otherwise: 'banner', anchors: { red_wall: 0.08 } } },
 };
 
 /** Where the line of a big moment sits: low on the picture, and under the face when it would touch one. Not a place a person picks. */
