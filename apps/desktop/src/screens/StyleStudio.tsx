@@ -25,6 +25,8 @@ type Music = Pick<StyleChoice, "musicVolume" | "musicPeak" | "musicRise">;
 const musicOf = ({ musicVolume, musicPeak, musicRise }: StyleChoice): Music => ({ musicVolume, musicPeak, musicRise });
 /** What the preview's clip is made from besides the picks of the groups. */
 const CLIP_FIELDS = ["handle", "subLine", "logo", "name", "pollQuestion", "pollA", "pollB", "commentText"] as const;
+/** The shortcuts a gaming video has no use for: a saved style is the one new podcasts get. */
+const NOT_FOR_GAMING = ["saveAsMine"] as const;
 /** How long after a step change the button that was "Next" does not apply (milliseconds): a second click or a held Return meant for "Next" lands on it. */
 const JUST_STEPPED_MS = 500;
 /** How long the engine may take to hand over a frame for the stills (milliseconds) before the video the window plays is tried instead. */
@@ -527,7 +529,7 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
         </Button>
         <h1>Style Studio</h1>
         <ShortcutsLink onClick={() => setHelp(true)} />
-        {mine ? (
+        {mine && kind === "podcast" ? (
           <p className="small">
             You are using your own style for new videos. <StopUsingIt onClick={stopMine} />
           </p>
@@ -658,7 +660,7 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
           </div>
         </div>
       </div>
-      {help ? <ShortcutsDialog screen="studio" onClose={() => setHelp(false)} /> : null}
+      {help ? <ShortcutsDialog screen="studio" without={kind === "podcast" ? undefined : NOT_FOR_GAMING} onClose={() => setHelp(false)} /> : null}
     </div>
   );
 }

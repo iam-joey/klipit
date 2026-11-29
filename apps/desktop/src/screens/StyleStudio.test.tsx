@@ -145,6 +145,27 @@ describe("Style Studio", () => {
     expect(asked).toHaveBeenCalledWith("gaming");
     // There is no style to save as the one new videos get: that is for podcasts.
     expect(screen.queryByRole("button", { name: "Save as my style" })).toBeNull();
+    // And the list of shortcuts leaves that one out.
+    await user.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    const list = within(await screen.findByRole("dialog", { name: "Keyboard shortcuts" }));
+    expect(list.getByText("Apply to this clip")).toBeTruthy();
+    expect(list.queryByText("Save as my style")).toBeNull();
+  });
+
+  it("does not offer to stop using the person's podcast style from a gaming video", async () => {
+    const bridge = createMockBridge("cards", { fast: true, freeze: true });
+    await bridge.saveMyStyle((await bridge.styleCatalog()).defaults.podcast as never);
+    const user = userEvent.setup();
+    render(
+      <BridgeProvider bridge={bridge}>
+        <Results target={{ key: "youtube-speed", jobId: null }} onBack={() => {}} onRestart={() => {}} />
+      </BridgeProvider>,
+    );
+    await user.click((await screen.findAllByRole("button", { name: /^Change the style of/ }))[0]!);
+    await screen.findByRole("heading", { name: "Style Studio" });
+    await screen.findByRole("group", { name: "Templates" });
+    expect(screen.queryByRole("button", { name: "Stop using it" })).toBeNull();
+    expect(await bridge.myStyle()).not.toBeNull();
   });
 
   it("selects the default look and shows what is not built yet switched off, marked Coming soon", async () => {

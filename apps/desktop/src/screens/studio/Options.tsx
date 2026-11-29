@@ -40,7 +40,7 @@ export const OptionGroup = memo(function OptionGroup({ group, kind, choice, bloc
   if (options.length === 0) return null;
   // An option that does not go with the rest of the choice is switched off, and the group says why (once for each reason).
   const mine = blocked.filter((entry) => entry.group === group.id);
-  const reasons = [...new Set(mine.map((entry) => `${entry.reason} ${entry.fix}`))].map((reason) => ({ reason, names: mine.filter((entry) => `${entry.reason} ${entry.fix}` === reason).map((entry) => { const found = options.find((option) => option.id === entry.option); return found ? labelOf(found, kind) : entry.option; }) }));
+  const reasons = [...new Set(mine.map((entry) => `${entry.reason} ${entry.fix}`.trim()))].map((reason) => ({ reason, names: mine.filter((entry) => `${entry.reason} ${entry.fix}`.trim() === reason).map((entry) => { const found = options.find((option) => option.id === entry.option); return found ? labelOf(found, kind) : entry.option; }) }));
   const pictured = stills && showsInStill(group, kind) ? stills : null;
   return (
     <div className="studio-group">

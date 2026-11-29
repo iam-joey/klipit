@@ -16,9 +16,9 @@ function Keys({ shortcut }: { shortcut: Shortcut }) {
   );
 }
 
-/** The keyboard shortcuts of a screen, read from the table they are handled from. Every one can also be done with the mouse. */
-export function ShortcutsDialog({ screen, onClose }: { screen: Screen; onClose: () => void }) {
-  const all = shortcutsFor(screen);
+/** The keyboard shortcuts of a screen, read from the table they are handled from, but for those the screen does not have now (`without`, by their ids). Every one can also be done with the mouse. */
+export function ShortcutsDialog({ screen, without, onClose }: { screen: Screen; without?: readonly string[]; onClose: () => void }) {
+  const all = shortcutsFor(screen).filter((shortcut) => !without?.includes(shortcut.id));
   const groups = [...new Set(all.map((shortcut) => shortcut.group))];
   return (
     <Dialog title="Keyboard shortcuts" onClose={onClose}>
