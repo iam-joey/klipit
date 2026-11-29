@@ -224,7 +224,7 @@ pub fn tail(
         fade_out: card.fade_out,
         content,
     });
-    let chain = fades(fade_up, fade_out, 0.0, seconds, seconds);
+    let chain = fades(fade_up, fade_out, 0.0, 0.0, seconds, seconds);
     (!chain.is_empty() || card.is_some()).then(|| Tail {
         chain,
         card,
@@ -234,20 +234,23 @@ pub fn tail(
 }
 
 /// The fades on a stretch of a clip that is `clip_seconds` long: the stretch starts `shift` seconds into it and is `length` long, and the
-/// filters are on the stretch's own clock. Only a fade that reaches the stretch is in them.
+/// filters are on the stretch's own clock. Only a fade that reaches the stretch is in them. A video that starts with a lead has `lead` seconds before
+/// the clip: the fade up is at the start of the video, the fade to black at the end of the clip.
 fn fades(
     fade_up: Option<f64>,
     fade_out: Option<f64>,
     shift: f64,
+    lead: f64,
     length: f64,
     clip_seconds: f64,
 ) -> String {
     let mut chain = Vec::new();
-    if let Some(d) = fade_up.filter(|d| shift < *d) {
-        let st = if shift == 0.0 {
+    let from_start = shift + lead;
+    if let Some(d) = fade_up.filter(|d| from_start < *d) {
+        let st = if from_start == 0.0 {
             "0".to_string()
         } else {
-            format!("{:.4}", 0.0 - shift)
+            format!("{:.4}", 0.0 - from_start)
         };
         chain.push(format!("fade=t=in:st={st}:d={d:.4}:color=black"));
     }
@@ -264,10 +267,11 @@ fn fades(
 }
 
 impl Tail {
-    /// The fades of the stretch that starts `shift` seconds into the clip and is `length` long, on its own clock, with no card.
-    pub fn within(&self, shift: f64, length: f64, clip_seconds: f64) -> Tail {
+    /// The fades of the stretch that starts `shift` seconds into the clip (before 0 for one of the lead, which is `lead` seconds long) and is `length`
+    /// long, on its own clock, with no card.
+    pub fn within(&self, shift: f64, lead: f64, length: f64, clip_seconds: f64) -> Tail {
         Tail {
-            chain: fades(self.fade_up, self.fade_out, shift, length, clip_seconds),
+            chain: fades(self.fade_up, self.fade_out, shift, lead, length, clip_seconds),
             card: None,
             fade_up: self.fade_up,
             fade_out: self.fade_out,

@@ -344,13 +344,18 @@ fn psnr(a: &Path, b: &Path, filter: &str) -> Option<f64> {
 
 /// A 3.6 second tone as loud as the sound mix makes every clip, as AAC.
 fn tone(folder: &Path, out: &Path) -> bool {
+    tone_of(folder, out, 3.6)
+}
+
+/// The same tone, `seconds` long.
+fn tone_of(folder: &Path, out: &Path, seconds: f64) -> bool {
     let wav = folder.join("tone.wav");
     let make = |volume: f64, to: &Path| {
         ffmpeg_ok(&[
             "-f",
             "lavfi",
             "-i",
-            "sine=frequency=300:duration=3.6",
+            &format!("sine=frequency=300:duration={seconds}"),
             "-af",
             &format!("volume={volume}dB,aformat=channel_layouts=stereo"),
             "-ar",
@@ -979,5 +984,162 @@ fn a_style_is_looked_at_as_the_export_makes_it(opening: &serde_json::Value) {
             db > least,
             "at {at} s the look and the one pass differ: {db} dB"
         );
+    }
+}
+
+/// A clip of 14 seconds (10 to 24 s of the source, frames 25 to 375 of a picture that starts at 9 s) that opens with its best moment, 18.00 to 20.52 s of the
+/// source: a lead of 63 frames, from frame 225.
+fn leading() -> ClipFile {
+    let mut clip = clip();
+    clip.kept = vec![clips::Span { start: 10.0, end: 24.0 }];
+    clip.cuts.clear();
+    clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true})).unwrap());
+    clip.best_moment = Some(clips::BestMoment { start: 18.0, end: 20.52, by: clips::MomentBy::Manual });
+    clip
+}
+
+fn pieces_of(clip: &ClipFile, folder: &Path, list: &CaptionList) -> Vec<(Window, String, String)> {
+    let picture = picture(Path::new("/none/section.mp4"));
+    plan_pieces(&Material {
+        clip,
+        picture: &picture,
+        captions: folder,
+        list,
+        matte: None,
+        sound: &sound(),
+        work: folder,
+        settings: &settings(),
+        size: Size::P540,
+        keyframes: &[0],
+        encoders: Encoders { x264: true, videotoolbox: true, hevc_videotoolbox: true },
+    })
+    .unwrap()
+    .into_iter()
+    .map(|piece| (piece.window, piece.base.unwrap().key, piece.piece.key))
+    .collect()
+}
+
+#[test]
+fn the_pieces_of_a_look_with_a_lead_are_the_lead_cut_alone_and_then_the_clip_and_none_holds_both() {
+    let folder = scratch("preview-lead-pieces");
+    let list = captions(&folder, 540);
+    let on = pieces_of(&leading(), &folder, &list);
+    // The lead is its own pieces, from frame 0 to 63; the clip's follow from there to the end, without a gap.
+    let (lead, clip): (Vec<_>, Vec<_>) = on.iter().partition(|(window, _, _)| window.from < 63);
+    assert!(lead.len() >= 2 && lead[0].0.from == 0 && lead.last().unwrap().0.to == 63, "{:?}", lead.iter().map(|piece| piece.0).collect::<Vec<_>>());
+    assert!(clip[0].0.from == 63 && clip.last().unwrap().0.to == 63 + 350);
+    assert!(on.windows(2).all(|pair| pair[0].0.to == pair[1].0.from));
+    // The pictures of the clip's pieces are those they were without the lead (the same grid, the same crops, the same file), and the lead's are new:
+    // turning the switch on makes only the lead's pictures, and turning it off again makes none.
+    let mut off = leading();
+    off.recipe.as_mut().unwrap().best_first = false;
+    let before = pieces_of(&off, &folder, &list);
+    assert_eq!(clip.iter().map(|piece| piece.1.clone()).collect::<Vec<_>>(), before.iter().map(|piece| piece.1.clone()).collect::<Vec<_>>());
+    assert_eq!(pieces_of(&off, &folder, &list), before);
+    // The video is the lead's frames longer.
+    assert_eq!(video_frames(&leading(), &picture(Path::new("/none/section.mp4"))), 63 + 350);
+    assert_eq!(video_frames(&off, &picture(Path::new("/none/section.mp4"))), 350);
+}
+
+#[test]
+fn the_opening_is_held_by_the_lead_and_a_vertical_open_is_left_out_of_a_look_with_one() {
+    let folder = scratch("preview-lead-opening");
+    let list = captions(&folder, 540);
+    let opened = |kind: serde_json::Value| {
+        let mut clip = leading();
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true, "opening": kind})).unwrap());
+        pieces_of(&clip, &folder, &list)
+    };
+    // A fade up (21 frames) is drawn on the lead's first piece; the clip's first piece does not hold it.
+    let fade = opened(json!({"kind": "fade_up", "seconds": 0.8, "lead": 0.0}));
+    assert!(fade[0].0.to >= 21 && fade[0].0.to <= 63);
+    // A vertical open of a few seconds would need two pieces of the lead (or all of it) held: it is left out, so the pieces are the plain ones.
+    let vertical = opened(json!({"kind": "vertical_open", "seconds": 2.0, "start_height": 0.05}));
+    let plain = pieces_of(&leading(), &folder, &list);
+    assert_eq!(vertical.iter().map(|piece| piece.0).collect::<Vec<_>>(), plain.iter().map(|piece| piece.0).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_look_with_a_lead_is_the_lead_and_the_clip_and_matches_the_same_video_rendered_in_one_pass() {
+    let folder = scratch("preview-lead-match");
+    let video = folder.join("section.mp4");
+    let sound_file = folder.join("sound.m4a");
+    // 18 seconds of picture (9 to 27 s of the source), and 16.52 seconds of sound for the video: the lead (2.52 s) and the clip (14 s).
+    if !ffmpeg_ok(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=18", "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-pix_fmt", "yuv420p", video.to_str().unwrap()])
+        || !tone_of(&folder, &sound_file, 16.52)
+    {
+        return;
+    }
+    let captions_folder = folder.join("captions");
+    let list = captions(&captions_folder, 540);
+    // Real (transparent) pictures, so that overlaying them is real: a bar of colour in the lower third and a clear one.
+    for n in 0..8 {
+        let colour = if n % 2 == 0 { "red@0.6" } else { "black@0.0" };
+        assert!(ffmpeg_ok(&["-f", "lavfi", "-i", &format!("color=c={colour}:s=540x120,format=rgba,pad=540:960:0:700:color=black@0.0"), "-frames:v", "1", captions_folder.join(format!("{n}.png")).to_str().unwrap()]));
+    }
+    let listed = json!({"width": 540, "frames": list.frames.iter().map(|frame| json!({"start": frame.start, "end": frame.end, "file": frame.file})).collect::<Vec<_>>()});
+    std::fs::write(captions_folder.join("list.json"), listed.to_string()).unwrap();
+    let mut clip = leading();
+    clip.add_effect(Effect::new(EffectKind::ProgressBar, 10.0, 24.0)).unwrap();
+    let picture = probe(&video, 9.0).unwrap();
+    let (settings, work) = (settings(), folder.join("work"));
+    std::fs::create_dir_all(&work).unwrap();
+    let sound = Sound { file: sound_file.clone(), key: "sound".into(), kept: true, took: Duration::ZERO };
+    let material = Material {
+        clip: &clip,
+        picture: &picture,
+        captions: &captions_folder,
+        list: &list,
+        matte: None,
+        sound: &sound,
+        work: &work,
+        settings: &settings,
+        size: Size::P540,
+        keyframes: &[0, 30],
+        encoders: encode::encoders().unwrap(),
+    };
+    let first = make_look(&material, &Cancel::default()).unwrap();
+    let counted = |file: &Path| {
+        let out = Command::new(crate::intake::media::tool("ffprobe").unwrap())
+            .args(["-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames,width,height", "-of", "csv=p=0"])
+            .arg(file)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(counted(&first.file), "540,960,413", "the lead's 63 frames and the clip's 350");
+    let one_pass = folder.join("one-pass.mp4");
+    crate::export::render(
+        Path::new("/no/such/home"),
+        &crate::export::Inputs { clip: &clip, picture: &picture, captions: Some(&captions_folder), matte: None, sound: &sound_file, out: &one_pass, mode: Mode::Draft, size: Size::P540 },
+        &Cancel::default(),
+        &mut |_| {},
+    )
+    .expect("the one pass renders (two readings of the picture) and passes its checks");
+    assert_eq!(counted(&one_pass), "540,960,413");
+    // The pieces against the one pass, in the lead, either side of the join and in the clip.
+    for at in [0.1, 0.6, 1.3, 2.0, 2.4, 2.6, 3.0, 5.0, 9.0, 12.0, 15.5] {
+        let trim = format!("[0:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[a];[1:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[b];[a][b]");
+        let db = psnr(&first.file, &one_pass, &trim).expect("ffmpeg measures the two");
+        eprintln!("lead: pieces against one pass at {at} s: {db:.1} dB");
+        assert!(db > 40.0, "at {at} s the pieces and the one pass differ: {db} dB");
+    }
+    // The lead shows what the clip shows at the moment: with the captions and the bar off (they are over the picture and are not the same there), the
+    // frames at 0.3 s and at the moment, 8 s into the clip and 2.52 s into the video, are the same picture.
+    let bare = folder.join("bare.mp4");
+    let plain = leading();
+    crate::export::render(
+        Path::new("/no/such/home"),
+        &crate::export::Inputs { clip: &plain, picture: &picture, captions: None, matte: None, sound: &sound_file, out: &bare, mode: Mode::Draft, size: Size::P540 },
+        &Cancel::default(),
+        &mut |_| {},
+    )
+    .expect("the video with no captions renders");
+    for at in [0.3, 1.1, 2.2] {
+        let moment = 2.52 + 8.0 + at;
+        let trim = format!("[0:v]trim=start={at}:duration=0.04,setpts=PTS-STARTPTS[a];[1:v]trim=start={moment}:duration=0.04,setpts=PTS-STARTPTS[b];[a][b]");
+        let db = psnr(&bare, &bare, &trim).expect("ffmpeg measures the two");
+        eprintln!("lead against the clip at the moment, {at} s in: {db:.1} dB");
+        assert!(db > 40.0, "the lead is not the moment of the clip at {at} s: {db} dB");
     }
 }

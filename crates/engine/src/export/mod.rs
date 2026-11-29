@@ -243,7 +243,7 @@ pub fn render(
                 shape: inputs.clip.shape(),
                 fps: inputs.picture.fps_value(),
                 frames: job.frames,
-                seconds: inputs.clip.seconds() + job.extra_seconds,
+                seconds: inputs.clip.video_seconds() + job.extra_seconds,
             },
             &settings.checks,
         )

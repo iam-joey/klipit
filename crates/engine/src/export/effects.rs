@@ -106,9 +106,15 @@ impl Frame {
 /// which starts at 0 where the stretch starts, and only those that reach it are drawn at all.
 #[derive(Clone, Copy)]
 pub struct Window {
-    /// Where the stretch starts on the whole clip's clock, in seconds.
+    /// Where the stretch starts on the clip's own clock, in seconds: before 0 for a stretch of the lead, which is shown before the clip starts.
     pub shift: f64,
     pub seconds: f64,
+}
+
+/// Whether an effect of this kind that is on for the whole clip is on for the lead too, when the clip opens with its best moment: the colour look and the
+/// progress bar are the video's, and so run from its first frame. The others (a zoom, a shake, a flash) happen once, in the clip, and are not shown again.
+fn covers_lead(kind: EffectKind) -> bool {
+    matches!(kind, EffectKind::Look | EffectKind::ProgressBar)
 }
 
 /// How long after its end an effect can still change the picture, in seconds: a push-in lets go; the others stop at their end.
@@ -458,7 +464,8 @@ fn progress_bar(placed: &Placed, frame: Frame, fx: &Effects, matrix: &str, secon
     }
 }
 
-/// The filters for the clip's effects. `matrix` is the colour matrix of the picture, for the progress bar's colour.
+/// The filters for the clip's effects. `matrix` is the colour matrix of the picture, for the progress bar's colour. `lead` is how long the video's lead is,
+/// in seconds (0 for a clip that starts with itself): the effects stay on the clip's own clock, and the video starts that long before it.
 pub fn build(
     clip: &ClipFile,
     clock: &Clock,
@@ -466,9 +473,10 @@ pub fn build(
     fx: &Effects,
     matrix: &str,
     window: Option<Window>,
+    lead: f64,
 ) -> Built {
     let timeline = Timeline::new(clip);
-    let shift = window.map_or(0.0, |window| window.shift);
+    let shift = window.map_or(-lead, |window| window.shift);
     let placed: Vec<Placed> = clip
         .effects
         .iter()
@@ -476,11 +484,13 @@ pub fn build(
         .filter(|effect| timeline.clip_span(effect.start, effect.end).is_some())
         .map(|effect| {
             let (start, end) = (clock.at(effect.start), clock.at(effect.end));
+            let whole_clip = start <= 0.05 && end >= clock.seconds - 0.05;
+            let start = if lead > 0.0 && whole_clip && covers_lead(effect.kind) { -lead } else { start };
             Placed {
                 effect,
                 start: start - shift,
                 end: end - shift,
-                whole_clip: start <= 0.05 && end >= clock.seconds - 0.05,
+                whole_clip,
             }
         })
         .filter(|placed| placed.seconds() >= 0.5 / frame.fps)
@@ -527,7 +537,7 @@ pub fn build(
         bar: placed
             .iter()
             .find(|p| p.effect.kind == EffectKind::ProgressBar)
-            .map(|p| progress_bar(p, frame, fx, matrix, clock.seconds)),
+            .map(|p| progress_bar(p, frame, fx, matrix, clock.seconds + lead)),
     }
 }
 
@@ -565,7 +575,7 @@ mod tests {
     fn built(effects: Vec<Effect>) -> Built {
         let mut clip = made();
         clip.effects = effects;
-        build(&clip, &clock(), frame(), &fx(), "bt709", None)
+        build(&clip, &clock(), frame(), &fx(), "bt709", None, 0.0)
     }
 
     #[test]
@@ -579,6 +589,29 @@ mod tests {
         assert!((clock.at(15.88) - (0.52 + 1.72 + 1.0)).abs() < 1e-9);
         assert!((clock.seconds - 3.48).abs() < 1e-9);
         assert_eq!(clock.at(99.0), clock.seconds);
+    }
+
+    #[test]
+    fn with_a_lead_the_bar_and_a_look_start_with_the_video_and_an_effect_of_the_clip_is_that_much_later() {
+        let mut clip = made();
+        clip.effects = vec![
+            Effect::new(EffectKind::ProgressBar, 9.88, 16.12),
+            Effect::new(EffectKind::Look, 9.88, 16.12).with("name", json!("warm")),
+            Effect::new(EffectKind::Zoom, 11.0, 11.8),
+        ];
+        let with = |window: Option<Window>, lead: f64| build(&clip, &clock(), frame(), &fx(), "bt709", window, lead);
+        // The clip is 3.48 s; the bar runs over the lead (2.5 s) and the clip, 5.98 s, and the zoom, 0.64 s into the clip, is at 3.14 s of the video.
+        let whole = with(None, 2.5);
+        assert!(whole.bar.as_ref().unwrap().overlay.contains("clip((t-0.00000)/5.98000,0,1)"), "{:?}", whole.bar);
+        assert!(whole.chain.contains("enable='between(t,3.1400,3.9400)'"), "{}", whole.chain);
+        // A stretch of the lead has the bar and no zoom; one of the clip, which starts 0.5 s into it, has the zoom 0.14 s in.
+        let lead = with(Some(Window { shift: -2.5, seconds: 2.5 }), 2.5);
+        assert!(lead.bar.is_some() && !lead.chain.contains("perspective"));
+        let later = with(Some(Window { shift: 0.5, seconds: 1.0 }), 2.5);
+        assert!(later.chain.contains("enable='between(t,0.1400,0.9400)'"), "{}", later.chain);
+        // With no lead the same stretch is as it was.
+        assert_eq!(with(Some(Window { shift: 0.5, seconds: 1.0 }), 0.0).chain, later.chain);
+        assert!(with(None, 0.0).bar.as_ref().unwrap().overlay.contains("clip((t-0.00000)/3.48000,0,1)"));
     }
 
     #[test]
@@ -822,13 +855,13 @@ mod tests {
             });
         let clock = Clock::new(&spans, 25.0);
         assert_eq!(
-            build(&clip, &clock, frame(), &fx(), "bt709", None).chain,
+            build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0).chain,
             ""
         );
         clip.effects.clear();
         clip.add_effect(Effect::new(EffectKind::Look, 11.0, 13.0).with("name", json!("cool")))
             .unwrap();
-        let out = build(&clip, &clock, frame(), &fx(), "bt709", None);
+        let out = build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0);
         // 11.0 is 0.64 in; 13.0 is where 12.62 ends, 0.52 + 0.32 + 0.64 = 1.48 in.
         assert!(
             out.chain.contains("between(t,0.6400,1.4800)"),
@@ -841,13 +874,13 @@ mod tests {
         clip.add_effect(Effect::new(EffectKind::Look, 12.4, 14.0).with("name", json!("cool")))
             .unwrap();
         assert_eq!(
-            build(&clip, &clock, frame(), &fx(), "bt709", None).chain,
+            build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0).chain,
             ""
         );
         clip.effects.clear();
         clip.add_effect(Effect::new(EffectKind::Look, 12.0, 14.0).with("name", json!("cool")))
             .unwrap();
-        let out = build(&clip, &clock, frame(), &fx(), "bt709", None);
+        let out = build(&clip, &clock, frame(), &fx(), "bt709", None, 0.0);
         // 12.0 is 0.84 in, and the end of that stretch is 0.84 + 0.64 = 1.48.
         assert!(
             out.chain.contains("between(t,0.8400,1.4800)"),

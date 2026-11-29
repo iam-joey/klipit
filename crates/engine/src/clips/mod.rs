@@ -455,6 +455,11 @@ pub struct ClipFile {
     /// chosen, or one with no moment that stands out. In no place that says how the clip looks: choosing the moment is not a restyle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub best_moment: Option<BestMoment>,
+    /// The lead as the picture plays it, on whole frames. Never in a file: only `export::source::aligned` sets it, on its copy of the clip that the sound is
+    /// made for, so that [`ClipFile::lead`] there gives the lead the picture was cut with and does not decide again on the moved parts (a moment half a
+    /// frame from a limit could be on one side of it before the move and on the other after).
+    #[serde(skip)]
+    pub lead_framed: Option<Span>,
     /// The Instagram post caption (see [`crate::post`]): none until the model has written one or a person has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post: Option<String>,
@@ -657,6 +662,7 @@ pub fn from_pick(
             }),
         }),
         best_moment: None,
+        lead_framed: None,
         post: None,
         steps: Vec::new(),
     };

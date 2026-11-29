@@ -401,6 +401,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         music: None,
         scorecard,
         best_moment: None,
+        lead_framed: None,
         post: None,
         steps: Vec::new(),
         kept,

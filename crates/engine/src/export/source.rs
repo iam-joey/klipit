@@ -169,7 +169,43 @@ pub fn frame_spans(clip: &ClipFile, picture: &Picture) -> Vec<FrameSpan> {
     spans
 }
 
-/// The clip file with its kept parts moved onto the frames of the picture, so that sound cut from them is as long as the picture.
+/// The lead of a clip that opens with its best moment, as frames: the frames of the picture file it is cut from, and where it falls on the clip's own
+/// clock.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeadSpan {
+    /// The frames of the lead in the picture file. `from` is the moment of the source video the first of them stands for (as for a kept part).
+    pub span: FrameSpan,
+    /// The frame of the clip's own clock (0 at its first frame) that shows the same picture as the lead's first frame.
+    pub at: i64,
+}
+
+/// The frames of the lead, when the clip plays one ([`ClipFile::lead`] decides: this only puts it on frames). It lies inside one kept part's frames, so
+/// that the picture of the lead is a picture of the clip, and its sound a slice of the clip's sound.
+pub fn lead_span(clip: &ClipFile, picture: &Picture) -> Option<LeadSpan> {
+    let lead = clip.lead()?;
+    let fps = picture.fps_value();
+    let frame_of = |at: f64| ((at - picture.source_start - picture.first_frame_at) * fps).round() as i64;
+    let (mut clock, mut so_far) = (0.0, 0);
+    for part in &clip.kept {
+        clock += part.seconds();
+        let up_to = (clock * fps).round() as i64;
+        let (count, at) = (up_to - so_far, so_far);
+        so_far = up_to;
+        if count <= 0 || lead.start < part.start - 1e-9 || lead.end > part.end + 1e-9 {
+            continue;
+        }
+        let first = frame_of(part.start);
+        let (from, to) = (frame_of(lead.start).max(first), frame_of(lead.end).min(first + count));
+        return (to > from).then_some(LeadSpan {
+            span: FrameSpan { first: from, count: to - from, from: lead.start },
+            at: at + (from - first),
+        });
+    }
+    None
+}
+
+/// The clip file with its kept parts moved onto the frames of the picture, so that sound cut from them is as long as the picture. A lead moves onto
+/// its frames too (and says so in [`ClipFile::lead_framed`]), so that the sound's lead is as long as the picture's; a clip with no lead gets none.
 pub fn aligned(clip: &ClipFile, picture: &Picture) -> ClipFile {
     let fps = picture.fps_value();
     let mut moved = clip.clone();
@@ -183,6 +219,20 @@ pub fn aligned(clip: &ClipFile, picture: &Picture) -> ClipFile {
             }
         })
         .collect();
+    match (lead_span(clip, picture), &mut moved.best_moment) {
+        (Some(lead), Some(moment)) => {
+            let start = picture.source_start + picture.first_frame_at + lead.span.first as f64 / fps;
+            let end = start + lead.span.count as f64 / fps;
+            (moment.start, moment.end) = (start, end);
+            moved.lead_framed = Some(Span { start, end });
+        }
+        // (Nothing in the moved clip may play a lead that the picture does not.)
+        _ => {
+            if let Some(recipe) = moved.recipe.as_mut() {
+                recipe.best_first = false;
+            }
+        }
+    }
     moved
 }
 
@@ -236,6 +286,55 @@ mod tests {
             assert!((before.start - after.start).abs() <= 0.02 + 1e-9);
         }
         assert!((moved.seconds() - total as f64 / 25.0).abs() < 1e-9);
+    }
+
+    /// A clip of 20 seconds, 10 to 30 s of the source, that opens with its best moment, 20.00 to 22.48 s.
+    fn leading() -> ClipFile {
+        let mut clip = made();
+        clip.kept = vec![Span { start: 10.0, end: 30.0 }];
+        clip.cuts.clear();
+        clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap());
+        clip.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 22.48, by: crate::clips::MomentBy::Manual });
+        clip
+    }
+
+    #[test]
+    fn the_lead_is_the_frames_of_the_best_moment_and_the_frame_of_the_clip_that_shows_the_same_picture() {
+        let picture = picture((25, 1), 9.0);
+        let lead = lead_span(&leading(), &picture).unwrap();
+        // 20.00 s is the picture's frame 275, 22.48 s its frame 337; the clip's own frame 0 is the picture's frame 25.
+        assert_eq!((lead.span.first, lead.span.count, lead.at), (275, 62, 250));
+        assert_eq!(lead.span.from, 20.0);
+        // In the second of two kept parts, the clip's frames before it are counted.
+        let mut clip = leading();
+        clip.kept = vec![Span { start: 10.0, end: 20.0 }, Span { start: 22.0, end: 32.0 }];
+        clip.best_moment = Some(crate::clips::BestMoment { start: 26.0, end: 28.48, by: crate::clips::MomentBy::Manual });
+        let lead = lead_span(&clip, &picture).unwrap();
+        assert_eq!((lead.span.first, lead.span.count, lead.at), (425, 62, 250 + 100));
+        // A clip that does not play its moment has no lead.
+        clip.recipe.as_mut().unwrap().best_first = false;
+        assert_eq!(lead_span(&clip, &picture), None);
+    }
+
+    #[test]
+    fn a_lead_is_on_whole_frames_in_the_aligned_clip_and_a_clip_with_none_has_none_there_either() {
+        // 29.97 frames a second: the moment is not a whole number of frames, the aligned one is.
+        let picture = picture((30000, 1001), 9.0);
+        let clip = leading();
+        let moved = aligned(&clip, &picture);
+        let (lead, framed) = (moved.lead().unwrap(), lead_span(&clip, &picture).unwrap());
+        assert!((lead.seconds() * picture.fps_value() - framed.span.count as f64).abs() < 1e-6, "{lead:?}");
+        assert!((lead.start - (9.0 + framed.span.first as f64 / picture.fps_value())).abs() < 1e-9);
+        assert_eq!(moved.lead_seconds(), lead.seconds());
+        // The clip's own parts are on their frames as they always were.
+        assert_eq!(moved.kept, aligned(&{ let mut plain = clip.clone(); plain.best_moment = None; plain }, &picture).kept);
+        // A moment 4.99 s into the clip is too early for the lead, and the aligned clip does not play it either, whatever the move of the parts does to it.
+        let mut early = leading();
+        early.best_moment = Some(crate::clips::BestMoment { start: 14.99, end: 17.49, by: crate::clips::MomentBy::Manual });
+        assert!(early.lead().is_none() && aligned(&early, &picture).lead().is_none());
+        // One on the edge the other way: at 5.00 s it plays, and so it does in the aligned clip, which has been moved by up to a frame.
+        early.best_moment = Some(crate::clips::BestMoment { start: 15.0, end: 17.5, by: crate::clips::MomentBy::Manual });
+        assert!(early.lead().is_some() && aligned(&early, &picture).lead().is_some());
     }
 
     #[test]

@@ -545,6 +545,10 @@ fn fingerprint(
     if let Some(width) = captions_drawn_at(run.options.mode, run.size) {
         whole["captions_drawn_at"] = json!(width);
     }
+    // Only a clip that opens with its best moment says so (and which), so that no other clip is made again; the switch itself is in its recipe.
+    if let Some(lead) = clip.lead() {
+        whole["lead"] = json!([lead.start, lead.end]);
+    }
     // Only a clip that has effects says so, so that the clips exported before there were any are not made again.
     if !clip.effects.is_empty() {
         whole["effects"] = json!(clip.effects);
@@ -1641,4 +1645,49 @@ mod tests {
         assert!(!big.exists());
     }
 
+
+    #[test]
+    fn an_export_is_made_again_for_a_lead_or_a_moved_one_and_never_for_a_moment_that_does_not_play() {
+        let (home, folder, clip, manifest) = big_export("lead-print", "minimal");
+        let options = Options { mode: Mode::Final, songs: Songs::With, size: None, out: None, clip: None, only: &[], force: false };
+        let cancel = Cancel::default();
+        let run = Run {
+            home: &home,
+            folder: &folder,
+            manifest: &manifest,
+            size: Size::P1080,
+            files: HashMap::new(),
+            library: Library::open(&home).unwrap(),
+            audio: PathBuf::new(),
+            settings: String::new(),
+            options: &options,
+            cancel: &cancel,
+            content_type: Default::default(),
+        };
+        let usual = folder.join(CAPTIONS_FOLDER).join(&clip.id);
+        let listed = (read_captions(&usual).unwrap(), 0);
+        let print = |clip: &ClipFile| fingerprint(&run, clip, &Censor::none(), (Path::new("/none/picture.mp4"), 0.0), &usual, &listed).unwrap();
+        let mut clip = clip;
+        clip.kept = vec![clips::Span { start: 10.0, end: 30.0 }];
+        clip.cuts.clear();
+        clip.recipe = Some(serde_json::from_value(json!({"name": "x"})).unwrap());
+        let plain = print(&clip);
+        // A moment the style does not play, and a style that plays nothing for lack of a moment, make the export it was.
+        clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 22.5, by: clips::MomentBy::Manual });
+        assert_eq!(print(&clip), plain);
+        clip.best_moment = None;
+        clip.recipe.as_mut().unwrap().best_first = true;
+        assert!(clip.lead().is_none());
+        // (The recipe is in the print, and says the switch is on.)
+        let switched = print(&clip);
+        // Playing, it is another export; a moved moment is another again; and the switch off again gives the first.
+        clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 22.5, by: clips::MomentBy::Manual });
+        assert!(clip.lead().is_some());
+        let leading = print(&clip);
+        assert_ne!(leading, switched);
+        clip.best_moment = Some(clips::BestMoment { start: 21.0, end: 23.5, by: clips::MomentBy::Manual });
+        assert_ne!(print(&clip), leading);
+        clip.recipe.as_mut().unwrap().best_first = false;
+        assert_eq!(print(&clip), plain);
+    }
 }

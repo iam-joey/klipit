@@ -38,7 +38,7 @@ use crate::captions;
 use crate::clips::{self, Censor, ClipFile};
 use crate::export::batch::{file_stamp, reach, sounds_fingerprint};
 use crate::export::plan::{self, CaptionList, Stage, Window};
-use crate::export::source::{aligned, frame_spans, probe, total_frames, Picture};
+use crate::export::source::{aligned, frame_spans, lead_span, probe, total_frames, Picture};
 use crate::export::{encode, read_captions, Cancel, Mode, Settings, Size};
 use crate::intake::media::{guard_inputs, tool, OPEN_ONLY};
 use crate::intake::{fnv1a, Manifest};
@@ -112,6 +112,12 @@ pub struct Preview {
     /// Nothing about the clip had changed since the last look, so the file is as it was.
     pub unchanged: bool,
     pub timings: Timings,
+}
+
+/// How many frames the finished look has: the lead when the clip opens with its best moment, the clip, and its end card.
+fn video_frames(clip: &ClipFile, picture: &Picture) -> i64 {
+    let lead = lead_span(clip, picture).map_or(0, |lead| lead.span.count);
+    total_frames(&frame_spans(clip, picture)) + lead + plan::recipe_frames(clip, picture.fps_value()).card
 }
 
 /// One look of a clip is made at a time: two made side by side (the chat and a button, say) would write the same files.
@@ -223,8 +229,7 @@ pub fn render_file(
     let found = part_for(folder, manifest, from, to, Size::default().width())?;
     let picture = picture_of(&found.file, found.source_start)?;
     let fps = picture.fps_value();
-    let spans = frame_spans(clip, &picture);
-    let frames = total_frames(&spans) + plan::recipe_frames(clip, fps).card;
+    let frames = video_frames(clip, &picture);
     if frames == 0 {
         return Err(
             Problem::new(Code::BadFile, "The clip has nothing left in it.")
@@ -395,23 +400,33 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
         picture.source_start.to_bits()
     );
     let spans = frame_spans(clip, picture);
-    let clip_frames = total_frames(&spans);
+    let lead = lead_span(clip, picture);
+    let lead_frames = lead.map_or(0, |lead| lead.span.count);
+    let video_frames = lead_frames + total_frames(&spans);
     let held = plan::recipe_frames(clip, fps);
-    // The opening and the fade to black are drawn on the pieces at the ends of the clip, which must hold all of each; the end card is a
+    // The opening and the fade to black are drawn on the pieces at the ends of the video, which must hold all of each; the end card is a
     // piece of its own.
     // A dissolve or a slide at a cut is drawn from the frames on both sides of it: the piece before such a cut runs on until the move is over.
     let (cut_frames, cut_reach) = plan::held_cuts(clip, &spans, fps);
-    let mut windows = pieces::hold_end(
-        pieces::hold_start(
-            pieces::hold_cuts(pieces::split(&spans, lengths, material.keyframes), &cut_frames, cut_reach),
-            held.opening,
-        ),
-        held.closing,
-    );
+    let clip_windows = pieces::hold_cuts(pieces::split(&spans, lengths, material.keyframes), &cut_frames, cut_reach);
+    // With a lead the video's first frames are the lead's, and its pieces are cut from the lead alone: no piece holds both the lead and the clip's start,
+    // which are far apart in the picture file. The opening is drawn on the lead's first piece; the clip's pieces are as they would be without a lead,
+    // moved by its length (so what a piece shows, and its name, do not depend on it).
+    let mut windows = match lead {
+        None => pieces::hold_end(pieces::hold_start(clip_windows, held.opening), held.closing),
+        Some(lead) => pieces::hold_start(pieces::split(&[lead.span], lengths, material.keyframes), held.opening)
+            .into_iter()
+            .chain(
+                pieces::hold_end(clip_windows, held.closing)
+                    .into_iter()
+                    .map(|window| Window { from: window.from + lead_frames, to: window.to + lead_frames }),
+            )
+            .collect(),
+    };
     if held.card > 0 {
         windows.push(Window {
-            from: clip_frames,
-            to: clip_frames + held.card,
+            from: video_frames,
+            to: video_frames + held.card,
         });
     }
     windows
@@ -432,7 +447,7 @@ fn plan_pieces(material: &Material) -> Result<Vec<Piece>> {
                 size,
                 encoders,
             };
-            if window.from >= clip_frames {
+            if window.from >= video_frames {
                 let job = plan::build(&wanted(Stage::Whole, None), settings)?;
                 let key = pieces::key(
                     VERSION,
@@ -548,8 +563,7 @@ fn make_look(material: &Material, cancel: &Cancel) -> Result<Made> {
     if !unchanged {
         let in_order: Vec<&Path> = all.iter().map(|piece| piece.piece.file.as_path()).collect();
         let fps = material.picture.fps_value();
-        let frames = total_frames(&frame_spans(material.clip, material.picture))
-            + plan::recipe_frames(material.clip, fps).card;
+        let frames = video_frames(material.clip, material.picture);
         join(&in_order, &sound.file, frames as f64 / fps, &out)?;
         paths::write_atomic(
             &record,
@@ -658,23 +672,21 @@ fn sound_for(
             Ok::<_, anyhow::Error>(json!([music, file_stamp(&file), clip.end_card_seconds()]))
         })
         .transpose()?;
-    let key = format!(
-        "{:016x}",
-        fnv1a(
-            json!({
-                "v": VERSION,
-                "voice_only": voice_only,
-                "kept": moved.kept,
-                "sounds": sounds_fingerprint(&library, clip)?,
-                "effects": clip.effect_cues(),
-                "covered": censor.fingerprint(clip),
-                "music": music,
-                "audio": file_stamp(audio),
-            })
-            .to_string()
-            .as_bytes()
-        )
-    );
+    let mut made_from = json!({
+        "v": VERSION,
+        "voice_only": voice_only,
+        "kept": moved.kept,
+        "sounds": sounds_fingerprint(&library, clip)?,
+        "effects": clip.effect_cues(),
+        "covered": censor.fingerprint(clip),
+        "music": music,
+        "audio": file_stamp(audio),
+    });
+    // The lead is in the sound's name only when it plays, so that the sound of every other clip keeps the name it had.
+    if let Some(lead) = moved.lead() {
+        made_from["lead"] = json!([lead.start, lead.end]);
+    }
+    let key = format!("{:016x}", fnv1a(made_from.to_string().as_bytes()));
     let file = work.join(format!("{key}.m4a"));
     if file.is_file() {
         return Ok(Sound {

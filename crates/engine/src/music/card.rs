@@ -69,13 +69,16 @@ pub fn for_clip(home: &Path, clip: &ClipFile) -> Option<Card> {
         .mood
         .or_else(|| song.track.moods.first().copied())
         .unwrap_or(Mood::Inspiring);
-    let (peak_seconds, seconds) = (peak_of(clip) * clip.seconds(), clip.seconds());
+    // The video starts with the lead when the clip opens with its best moment, so the song starts that much earlier than the clip's first moment and the
+    // strongest line is that much later in the video (it is the line in the clip, not the copy of it in the lead).
+    let lead = clip.lead_seconds();
+    let (peak_seconds, seconds) = (peak_of(clip) * clip.seconds() + lead, clip.seconds());
     let drop = analysis(home, &song.path).ok().and_then(|found| found.drop);
-    let song_pick = pick(song, music.offset);
+    let song_pick = pick(song, (music.offset - lead).max(0.0));
     let backup = super::select::backup_for(&library, song, mood, &clip.id).map(|other| {
         let found = analysis(home, &other.path).ok();
         let start = found.map_or(0.0, |found| super::select::offset_for(&found, seconds, peak_of(clip)));
-        pick(other, start)
+        pick(other, (start - lead).max(0.0))
     });
     let peak = clock(peak_seconds);
     let volume = volume_percent(music.level);
@@ -211,6 +214,30 @@ mod tests {
         assert!(alone.text.starts_with("Song: Slow One\n"));
         // Nothing else is chill, so the backup comes from the nearest moods, and then any song.
         assert!(["First Song", "Second Song", "Third Song"].contains(&alone.backup.as_ref().unwrap().title.as_str()));
+    }
+
+    #[test]
+    fn a_clip_that_opens_with_its_best_moment_starts_its_song_that_much_earlier_and_has_its_strongest_line_that_much_later() {
+        let home = scratch("card-lead-home");
+        own_songs(&home, "card-lead", &[("one", "First Song", Some("Ann"), "hype"), ("two", "Second Song", Some("Bo"), "hype")]);
+        let mut clip = clip_with("one", 0.5, -7.0, 12.0);
+        clip.kept = vec![crate::clips::Span { start: 10.0, end: 30.0 }];
+        clip.cuts.clear();
+        clip.parts[0].start = 10.0;
+        let plain = for_clip(&home, &clip).unwrap();
+        assert_eq!((plain.song.start.as_str(), plain.peak.as_str()), ("0:12", "0:10"));
+        clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap());
+        clip.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 22.5, by: crate::clips::MomentBy::Manual });
+        let leading = for_clip(&home, &clip).unwrap();
+        // The video starts 2.5 s before the clip: the song starts at 9.5 s (shown as 0:10, the clock rounds) and the strongest line (10 s into the clip) is at 12.5 s of the video.
+        assert_eq!((leading.song.start.as_str(), leading.song.start_seconds, leading.peak.as_str()), ("0:10", 9.5, "0:13"));
+        // A song that is to start less than the lead into the song starts at its beginning.
+        clip.music.as_mut().unwrap().offset = 1.0;
+        assert_eq!(for_clip(&home, &clip).unwrap().song.start_seconds, 0.0);
+        // Without the switch the card is what it was.
+        clip.recipe.as_mut().unwrap().best_first = false;
+        clip.music.as_mut().unwrap().offset = 12.0;
+        assert_eq!(for_clip(&home, &clip).unwrap(), plain);
     }
 
     #[test]

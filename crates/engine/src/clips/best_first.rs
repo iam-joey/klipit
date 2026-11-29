@@ -90,6 +90,9 @@ impl ClipFile {
 
     /// [`ClipFile::lead`], or why there is none.
     pub fn lead_or_why(&self) -> Result<Span, NoLead> {
+        if let Some(framed) = self.lead_framed {
+            return Ok(framed);
+        }
         let numbers = super::settings::best_first();
         if !self.recipe.as_ref().is_some_and(|recipe| recipe.best_first) {
             return Err(NoLead::Off);
