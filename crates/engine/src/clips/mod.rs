@@ -367,6 +367,10 @@ pub struct Scorecard {
     /// Where the clip's liveliest stretch falls, from 0 (its start) to 1 (its end), when it has one: where the music's drop should land.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peak_at: Option<f32>,
+    /// The second of the source video at which the most striking thing of a gaming clip is on the screen or heard (a crash, an explosion, a shout), when the model that looked
+    /// at its frames named one: the clip opens with it (best moment first) in place of its payoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub striking_at: Option<f64>,
     /// What moved the total for what the study of hit reels leans on (the points and a plain reason each), when the picks say.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adjustments: Vec<crate::picks::Adjustment>,
@@ -653,6 +657,7 @@ pub fn from_pick(
             share_reason: Some(pick.share_reason.clone()).filter(|reason| !reason.is_empty()),
             mood: pick.mood,
             peak_at: pick.peak_at,
+            striking_at: pick.striking_at.filter(|at| *at > pick.start && *at < pick.end),
             adjustments: pick.adjustments.clone(),
             length_note: (seconds < rules.settings.shortest_clip).then(|| {
                 format!(
@@ -927,6 +932,7 @@ pub(crate) mod tests {
             nudge: 0.0,
             early_energy: None,
             peak_at: Some(0.4),
+            striking_at: None,
             adjustments: Vec::new(),
         }
     }

@@ -9,7 +9,9 @@
 //! carries (the two together stay under the hundred pictures a request may hold). `most_clips` is the most clips one find gives, however
 //! long the stream: every clip is looked at by the model with its pictures and cut again to stand alone, so the number bounds the
 //! requests and the downloads of a find (at 18: about 9 requests to look at the frames, 27 to 44 for the stand-alone pass, and the 720p
-//! picture of some 36 stretches of two minutes, about a gigabyte and a half).
+//! picture of some 36 stretches of two minutes, about a gigabyte and a half). A find that was not told how many clips are wanted wants one for every
+//! `seconds_per_clip` of the stream (a 26-minute stream: 14), the picker is asked for `asked_per_wanted` times that, and the clips that are not good
+//! are dropped (a total under `weakest_kept`, a reaction the picker rates under `reaction_laugh`) rather than the count being kept low to leave them out.
 
 use std::sync::OnceLock;
 
@@ -30,6 +32,10 @@ pub struct Limits {
     pub pictures_per_clip: usize,
     pub clips_per_request: usize,
     pub most_clips: usize,
+    pub seconds_per_clip: f64,
+    pub asked_per_wanted: f64,
+    pub weakest_kept: f32,
+    pub reaction_laugh: u8,
 }
 
 impl Limits {
@@ -48,6 +54,27 @@ pub fn shortest() -> f64 {
 /// The most clips one find of a gaming video gives.
 pub fn most_clips() -> usize {
     Limits::built_in().most_clips
+}
+
+/// How many seconds of a stream one clip is wanted for, when the person did not say how many clips: a stream gets a clip for each of these (up to
+/// [`most_clips`]), and each is kept only if it is a good one (see [`weakest_kept`]).
+pub fn seconds_per_clip() -> f64 {
+    Limits::built_in().seconds_per_clip
+}
+
+/// How many times the clips wanted the picker is asked for: moments bunch up, and the checks and the model's own look at the pictures cut the pool back.
+pub fn asked_per_wanted() -> f64 {
+    Limits::built_in().asked_per_wanted
+}
+
+/// The least total score a clip has to be kept (the model's own 5 is an ordinary stretch of a stream, and a clip that averages under this is filler).
+pub fn weakest_kept() -> f32 {
+    Limits::built_in().weakest_kept
+}
+
+/// How strongly the picker has to rate a reaction (a clip whose joke is the streamer's reaction to something that happens) for it to be kept.
+pub fn reaction_laugh() -> u8 {
+    Limits::built_in().reaction_laugh
 }
 
 /// The longest a clip mostly is: one that runs past it says what needs the time.

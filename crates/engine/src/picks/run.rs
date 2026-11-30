@@ -230,6 +230,13 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         } else {
             false
         };
+        // A clip with a weak total (filler) goes, whatever the count: the count says how many clips at most, and a stream with fewer good moments gives fewer.
+        // (The stand-alone pass below then takes the next in line into the places that are free, so no request is spent on filler.)
+        let weak = crate::gaming::shape::without_weak(&mut picks);
+        dropped.weak += weak;
+        if weak > 0 {
+            tracing::info!(weak, "gaming: picks with a total under the least a clip is kept at");
+        }
         // Each chosen clip is re-cut so that it stands alone: the model sees it and the stretch round it, and a blind viewer drops one with
         // no clear moment and rewrites a title the clip does not deliver (see `gaming::standalone`).
         if job.provider.sees_pictures() {
@@ -731,7 +738,7 @@ mod gaming_tests {
     use crate::gaming::vision::Seen;
 
     fn seen(keep: bool, screen_funny: u8, title: &str) -> Seen {
-        Seen { id: 1, on_screen: "An NPC flips a car.".into(), screen_funny, keep, dead_screen: false, unrelated_cut: false, title: title.into() }
+        Seen { id: 1, on_screen: "An NPC flips a car.".into(), screen_funny, keep, dead_screen: false, unrelated_cut: false, striking_at: 0.0, title: title.into() }
     }
 
     fn picks() -> Vec<super::super::Pick> {

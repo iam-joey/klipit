@@ -563,6 +563,15 @@ pub fn without_stubs(picks: &mut Vec<Pick>) -> usize {
     before - picks.len()
 }
 
+/// Drops the picks whose total score is under [`weakest_kept`](super::limits::weakest_kept): filler that a stream with many clips in it would otherwise
+/// keep only because a count was not yet reached. Returns how many.
+pub fn without_weak(picks: &mut Vec<Pick>) -> usize {
+    let before = picks.len();
+    let weakest = super::limits::weakest_kept();
+    picks.retain(|pick| pick.total >= weakest);
+    before - picks.len()
+}
+
 /// A dead screen (a pause, a menu, a map) that the clip ends on for this many seconds is cut off it.
 const DEAD_TAIL: usize = 2;
 
@@ -723,6 +732,7 @@ pub(crate) mod tests {
             adjustments: Vec::new(),
             early_energy: None,
             peak_at: None,
+            striking_at: None,
             punchlines: Vec::new(),
             best_moment: None,
             joke: None,
@@ -740,6 +750,14 @@ pub(crate) mod tests {
             out[*at] = *value;
         }
         out
+    }
+
+    #[test]
+    fn a_pick_with_a_total_under_the_least_is_filler_and_goes_whatever_the_count() {
+        let mut picks = vec![a_pick_scored(0.0, 40.0, 7.1), a_pick_scored(100.0, 140.0, 4.0), a_pick_scored(200.0, 240.0, 3.72), a_pick_scored(300.0, 340.0, 3.1)];
+        assert_eq!(without_weak(&mut picks), 2);
+        assert_eq!(picks.iter().map(|pick| pick.start).collect::<Vec<_>>(), [0.0, 100.0]);
+        assert_eq!(without_weak(&mut picks), 0);
     }
 
     #[test]

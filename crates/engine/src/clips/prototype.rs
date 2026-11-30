@@ -336,6 +336,7 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         share_reason: None,
         mood: None,
         peak_at: None,
+        striking_at: None,
         adjustments: Vec::new(),
         length_note: None,
     });

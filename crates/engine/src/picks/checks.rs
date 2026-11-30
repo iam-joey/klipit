@@ -38,6 +38,9 @@ pub struct Dropped {
     /// A model found that the thought is not finished where the clip ends, and no end that is allowed finishes it.
     #[serde(default)]
     pub unfinished_end: usize,
+    /// A gaming clip whose total score is under the least a clip is kept at (filler: see `gaming::limits::weakest_kept`).
+    #[serde(default)]
+    pub weak: usize,
 }
 
 impl Dropped {
@@ -52,6 +55,7 @@ impl Dropped {
             + self.no_joke
             + self.unfinished_short
             + self.unfinished_end
+            + self.weak
     }
 }
 
@@ -255,7 +259,7 @@ pub fn refine_with(
                 .unwrap_or_default();
             // A gaming clip is picked for being funny, so the model must name the joke: its line has to be said in the clip, and it has to
             // say why it is funny. A clip with none that it can name is dropped.
-            let joke = joke_in(clip.joke.as_ref(), said);
+            let joke = joke_in(clip.joke.as_ref(), said, if settled.content_type == "gaming" { crate::gaming::limits::reaction_laugh() } else { super::tags::REACTION_LAUGH });
             if settled.content_type == "gaming" && joke.is_none() {
                 dropped.no_joke += 1;
                 continue;
@@ -1244,6 +1248,7 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             adjustments: draft.adjustments,
             early_energy: draft.early_energy,
             peak_at: draft.peak_at,
+            striking_at: None,
             punchlines: draft.punchlines,
             best_moment: draft.best_moment,
             joke: draft.joke,
@@ -1544,6 +1549,20 @@ mod tests {
         assert_eq!(dropped.no_joke, 0);
     }
 
+    #[test]
+    fn a_gaming_reaction_rated_five_is_kept_and_a_podcast_is_held_to_the_number_it_had() {
+        let sentences = said(&["x."; 20]);
+        let reaction = |laugh: u8| Candidate { joke: Some(Joke { kind: crate::picks::JokeKind::Reaction, laugh, ..clip(2, 8).joke.unwrap() }), ..clip(2, 8) };
+        let mut dropped = Dropped::default();
+        assert_eq!(refine(&[reaction(5)], 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped).len(), 1);
+        assert!(refine(&[reaction(4)], 1..=20, &sentences, &[], &settled(10.0, 60.0), None, &mut dropped).is_empty());
+        assert_eq!(dropped.no_joke, 1);
+        // A podcast clip is not dropped for its joke at all, and the joke it keeps is the reaction rated 7 or more as before.
+        let podcast = Settled { content_type: "podcast".into(), ..settled(10.0, 60.0) };
+        let kept = refine(&[reaction(5)], 1..=20, &sentences, &[], &podcast, None, &mut dropped);
+        assert_eq!((kept.len(), kept[0].joke.is_none(), dropped.no_joke), (1, true, 1));
+    }
+
     fn clip(first: usize, last: usize) -> Candidate {
         Candidate {
             first,
@@ -1730,7 +1749,8 @@ mod tests {
                 ending: 0,
                 no_joke: 0,
                 unfinished_short: 0,
-                unfinished_end: 0
+                unfinished_end: 0,
+                weak: 0
             }
         );
     }

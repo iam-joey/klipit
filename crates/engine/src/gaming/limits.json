@@ -9,5 +9,9 @@
   "menu_ends": 20,
   "pictures_per_clip": 46,
   "clips_per_request": 2,
-  "most_clips": 18
+  "most_clips": 18,
+  "seconds_per_clip": 120.0,
+  "asked_per_wanted": 2.0,
+  "weakest_kept": 4.0,
+  "reaction_laugh": 5
 }

@@ -30,9 +30,11 @@ pub fn asked_for(
     window_seconds: f64,
     span: f64,
 ) -> Vec<(Option<LengthKind>, usize)> {
+    // A gaming video is asked for fewer extras: its count is bigger, and every clip asked for is looked at by the model with its pictures.
+    let extra = if settled.content_type == "gaming" { crate::gaming::limits::asked_per_wanted() } else { EXTRA };
     let of = |count: usize| {
         let share = count as f64 * window_seconds / span;
-        FEWEST_ASKED.max((EXTRA * share).ceil() as usize)
+        FEWEST_ASKED.max((extra * share).ceil() as usize)
     };
     if settled.lengths.is_empty() {
         return vec![(None, of(settled.count))];
@@ -546,9 +548,16 @@ mod tests {
 
     #[test]
     fn a_window_asks_for_its_share_of_the_clips_and_more_for_what_the_checks_drop() {
-        let settled = settled();
+        let gaming = settled();
+        let settled = Settled { content_type: "podcast".into(), ..gaming.clone() };
         // One window over the whole part: three times the count.
         assert_eq!(asked_for(&settled, 360.0, 360.0), [(None, 15)]);
+        // A gaming video is asked for twice the count (its count is bigger, and each clip asked for is looked at with its pictures): 14 clips wanted from a
+        // 26-minute stream in three windows are 28 asked, 10 from a window of a third of it.
+        let stream = Settled { count: 14, ..gaming.clone() };
+        assert_eq!(asked_for(&stream, 520.0, 1560.0), [(None, 10)]);
+        assert_eq!(asked_for(&stream, 1560.0, 1560.0), [(None, 28)]);
+        assert_eq!(asked_for(&gaming, 720.0, 7545.0), [(None, 3)]);
         // A twelve-minute window of a two-hour video needs few, but never fewer than three.
         assert_eq!(
             asked_for(

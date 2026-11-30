@@ -348,6 +348,10 @@ pub struct Pick {
     /// Where the liveliest second falls in the clip, from 0 (the start) to 1 (the end). `None` when no second stands out.
     #[serde(default)]
     pub peak_at: Option<f32>,
+    /// The second of the stream at which the one most striking thing of a gaming clip is on the screen or heard (what the model that looked at its frames named): the
+    /// clip opens with it when its style says so. `None` for a podcast clip, and when nothing on the screen is striking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub striking_at: Option<f64>,
     /// Where the laughs and payoffs land (up to three), each with its kind and time, for the sound effects.
     #[serde(default)]
     pub punchlines: Vec<Punchline>,
@@ -519,6 +523,8 @@ impl Options {
             count: match (self.all, self.count) {
                 (true, _) => FEWEST_CLIPS.max(((to - from) / SECONDS_PER_ALL).ceil() as usize),
                 (false, Some(count)) => count,
+                // A gaming stream has a clip for about every two minutes (the weak ones are dropped later); a podcast one for every five.
+                (false, None) if content_type == "gaming" => FEWEST_CLIPS.max(((to - from) / crate::gaming::limits::seconds_per_clip()).ceil() as usize),
                 (false, None) => FEWEST_CLIPS.max(((to - from) / SECONDS_PER_CLIP).ceil() as usize),
             }
             // Every clip of a gaming video is looked at by the model with its pictures and cut again: a find gives so many, however long the stream.
@@ -1381,6 +1387,13 @@ mod tests {
         assert_eq!(Options { all: true, ..Options::default() }.settle(21_600.0, "gaming").unwrap().count, 18);
         assert_eq!(Options { count: Some(5), ..Options::default() }.settle(21_600.0, "gaming").unwrap().count, 5);
         assert_eq!(Options::default().settle(7545.0, "podcast").unwrap().count, 26);
+        // A gaming stream is wanted a clip for every two minutes: the 26-minute Kai stream 14, a short stream the fewest, a long one the most; a podcast is still
+        // a clip for every five minutes.
+        let kai = |content: &str| Options::default().settle(1563.0, content).unwrap().count;
+        assert_eq!((kai("gaming"), kai("podcast")), (14, 6));
+        assert_eq!(Options::default().settle(600.0, "gaming").unwrap().count, 5);
+        assert_eq!(Options::default().settle(2160.0, "gaming").unwrap().count, 18);
+        assert_eq!(Options { count: Some(3), ..Options::default() }.settle(1563.0, "gaming").unwrap().count, 3);
         assert_eq!(settled.categories.len(), 6);
         assert_eq!(
             Options::default().settle(360.0, "podcast").unwrap().count,

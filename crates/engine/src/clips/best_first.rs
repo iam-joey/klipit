@@ -169,12 +169,20 @@ pub fn choose(clip: &ClipFile, named: Option<Span>, payoff: Option<Span>) -> Opt
         .map(|span| moment(span, MomentBy::Rules))
 }
 
-/// The second of the source video that a gaming clip's payoff is at (where the stand-alone pass that sees the pictures put it: `peak_at`, a share of the clip). `None`
-/// for any other clip, whose `peak_at` is only where the sound is liveliest, and for a gaming clip with none.
-fn payoff_second(clip: &ClipFile) -> Option<f64> {
+/// The second of the source video that a gaming clip's best moment is built round: the most striking second the model that looked at its frames named (a crash, an
+/// explosion, a shout), when it named one that lies in a kept part, else the clip's payoff (where the stand-alone pass that sees the pictures put it: `peak_at`, a share
+/// of the clip). A joke's own second is often a line said over a quiet picture, which is why the striking second comes first. For any other clip, whose `peak_at` is only
+/// where the sound is liveliest, there is none here (see [`payoff_second`]).
+fn moment_second(clip: &ClipFile) -> Option<f64> {
     let card = clip.scorecard.as_ref()?;
-    card.joke.as_ref()?;
-    card.peak_at.map(|share| Timeline::new(clip).source_time(f64::from(share).clamp(0.0, 1.0) * clip.seconds()))
+    let striking = card.striking_at.filter(|_| card.joke.is_some()).filter(|at| clip.kept.iter().any(|part| part.start - EDGE <= *at && *at <= part.end + EDGE));
+    striking.or_else(|| card.peak_at.map(|share| Timeline::new(clip).source_time(f64::from(share).clamp(0.0, 1.0) * clip.seconds())))
+}
+
+/// [`moment_second`] for a gaming clip (one whose scorecard has a joke); `None` for any other clip and for a gaming clip with none.
+fn payoff_second(clip: &ClipFile) -> Option<f64> {
+    clip.scorecard.as_ref()?.joke.as_ref()?;
+    moment_second(clip)
 }
 
 /// Whether `span` shows the payoff second `at` and what comes just after it: it starts a little before the second and ends after it, as far as the kept part goes.
@@ -203,7 +211,7 @@ fn by_rules(clip: &ClipFile, payoff: Option<Span>) -> Vec<Found> {
     let Some(card) = &clip.scorecard else {
         return payoff.into_iter().collect();
     };
-    let peak = card.peak_at.map(|share| Timeline::new(clip).source_time(f64::from(share).clamp(0.0, 1.0) * clip.seconds()));
+    let peak = moment_second(clip);
     let at_peak = peak.map(Found::Second);
     if let Some(joke) = &card.joke {
         // (A line that was not found in the words has no times.)
@@ -533,6 +541,38 @@ mod tests {
         // seconds, so it grows by time, to where "Shit." begins and back toward the line before it.
         clip.scorecard.as_mut().unwrap().peak_at = Some((26.52 / 29.45) as f32);
         close(choose(&clip, None, None), 548.9, 550.9);
+    }
+
+    #[test]
+    fn the_most_striking_second_the_model_saw_is_the_moment_before_the_joke_s_own_quiet_line_and_one_outside_the_clip_is_ignored() {
+        // A joke in the words ("Get out." at 549.1, said over a quiet picture; the payoff sentence is the same line) and the model that looked at the frames names the
+        // car going over, 548.0, as the most striking second: the clip opens with that, not with the line.
+        let mut clip = kai();
+        let card = clip.scorecard.as_mut().unwrap();
+        card.joke = Some(joke(JokeKind::Roast, 549.14, 550.82));
+        card.peak_at = Some((26.52 / 29.45) as f32);
+        let payoff = Some(Span { start: 549.14, end: 550.82 });
+        close(choose(&clip, None, payoff), 548.9, 550.9);
+        clip.scorecard.as_mut().unwrap().striking_at = Some(548.0);
+        let found = choose(&clip, None, payoff).unwrap();
+        assert!(found.start <= 548.0 + numbers().starts_by && found.end >= 548.0 + numbers().holds_after, "{found:?} does not hold 548.0");
+        assert_eq!(found.by, MomentBy::Rules);
+        // A seen joke too, and the striking second wins over where the pictures put the payoff.
+        clip.scorecard.as_mut().unwrap().joke = Some(joke(JokeKind::Fail, 549.14, 550.82));
+        clip.scorecard.as_mut().unwrap().peak_at = Some((18.42 / 29.45) as f32);
+        let found = choose(&clip, None, None).unwrap();
+        assert!(found.start <= 548.0 + numbers().starts_by && found.end >= 548.0 + numbers().holds_after, "{found:?}");
+        // A second that is not inside the clip (a cut took it out) is not used: the payoff is, as before.
+        clip.scorecard.as_mut().unwrap().striking_at = Some(100.0);
+        close(choose(&clip, None, Some(Span { start: 541.285, end: 542.485 })), 541.285 - 0.05, 543.285);
+        // A podcast clip (no joke on its card) is built as it was whatever the card says.
+        let mut talk = kai();
+        talk.scorecard.as_mut().unwrap().joke = None;
+        talk.scorecard.as_mut().unwrap().punchlines = Vec::new();
+        let before = choose(&talk, None, None);
+        talk.scorecard.as_mut().unwrap().striking_at = Some(548.0);
+        assert_eq!(payoff_second(&talk), None);
+        assert_eq!(choose(&talk, None, None), before);
     }
 
     #[test]
