@@ -667,7 +667,7 @@ export interface StyleChoice {
   opening: string;
   emph: string;
   cuts: string;
-  /** How the clip starts: `on` (its best two or three seconds first, then from its beginning) or `off` (from its beginning). */
+  /** How the clip starts: `on` (its best five to seven seconds first, then from its beginning) or `off` (from its beginning). */
   bestFirst: string;
   ending: string;
   /** How the card of the ending comes in, the person's mark on the picture (their logo or handle) and where that is. */

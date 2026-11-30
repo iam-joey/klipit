@@ -2795,13 +2795,13 @@ mod tests {
         assert!(!place_filter((0, 0, 1080, 1920), "lanczos", Size::default(), 1920, false).contains("unsharp"));
     }
 
-    /// A clip of 20 seconds (frames 25 to 525 of the picture) that opens with its best moment, 20.00 to 22.48 s: the lead is 62 frames, from frame 275.
+    /// A clip of 20 seconds (frames 25 to 525 of the picture) that opens with its best moment, 20.00 to 26.00 s: the lead is 150 frames, from frame 275.
     fn leading() -> ClipFile {
         let mut clip = planned();
         clip.kept = vec![Span { start: 10.0, end: 30.0 }];
         clip.cuts.clear();
         clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true})).unwrap());
-        clip.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 22.48, by: crate::clips::MomentBy::Manual });
+        clip.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 26.0, by: crate::clips::MomentBy::Manual });
         clip
     }
 
@@ -2820,16 +2820,16 @@ mod tests {
         let (clip, picture) = (leading(), picture());
         let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
-        // 62 frames of the lead, 500 of the clip.
-        assert_eq!(plan.frames, 62 + 500);
-        assert!(has(&plan, "-t", "22.480000"), "{:?}", plan.args);
+        // 150 frames of the lead, 500 of the clip.
+        assert_eq!(plan.frames, 150 + 500);
+        assert!(has(&plan, "-t", "26.000000"), "{:?}", plan.args);
         // The lead is the first branch of the join, read from an input of its own that is the last (after the sound), from just before frame 275.
-        assert!(graph.starts_with("[0:v]null[v1];[2:v]null[v0];[v0]trim=start=0.000000:end=2.480000,setpts=PTS-STARTPTS[t0];"), "{graph}");
+        assert!(graph.starts_with("[0:v]null[v1];[2:v]null[v0];[v0]trim=start=0.000000:end=6.000000,setpts=PTS-STARTPTS[t0];"), "{graph}");
         assert!(graph.contains("[v1]trim=start=0.000000:end=20.000000,setpts=PTS-STARTPTS[t1];"), "{graph}");
         assert!(graph.contains("[s0][s1]concat=n=2:v=1:a=0,fps=25/1"), "{graph}");
         let args = plan.args.join(" ");
         assert!(args.contains("-ss 0.980000 -t 20.080000 -protocol_whitelist file,crypto,data,pipe -i /v/section.mp4"), "{args}");
-        assert!(args.contains("-i /tmp/sound.wav -ss 10.980000 -t 2.560000 -protocol_whitelist file,crypto,data,pipe -i /v/section.mp4 -filter_complex"), "{args}");
+        assert!(args.contains("-i /tmp/sound.wav -ss 10.980000 -t 6.080000 -protocol_whitelist file,crypto,data,pipe -i /v/section.mp4 -filter_complex"), "{args}");
         assert_eq!(plan.args.iter().filter(|arg| *arg == "/v/section.mp4").count(), 2);
         // The sound is still the second input.
         assert!(has(&plan, "-map", "1:a"));
@@ -2858,11 +2858,11 @@ mod tests {
         // A window of the clip is what the same window of the clip is without a lead, moved by the lead's length: the same picture, the same job of everything
         // after it (this clip has no bar and no fade).
         for stage in [Stage::Base, Stage::Finish] {
-            let (with, plain) = (job(&clip, stage, Window { from: 62 + 25, to: 62 + 75 }), job(&off, stage, Window { from: 25, to: 75 }));
+            let (with, plain) = (job(&clip, stage, Window { from: 150 + 25, to: 150 + 75 }), job(&off, stage, Window { from: 25, to: 75 }));
             assert_eq!(with, plain, "{stage:?}");
         }
         // No window runs from the lead into the clip in a draft, but a job that does reads both, each from where it starts.
-        let across = job(&clip, Stage::Whole, Window { from: 50, to: 80 });
+        let across = job(&clip, Stage::Whole, Window { from: 135, to: 165 });
         assert_eq!(across.frames, 30);
         assert!(graph_of(&across).starts_with("[0:v]null[v1];[1:v]null[v0];"), "{}", graph_of(&across));
     }
@@ -2875,7 +2875,7 @@ mod tests {
         let mut off = leading();
         off.recipe.as_mut().unwrap().best_first = false;
         let mut early = leading();
-        early.best_moment = Some(crate::clips::BestMoment { start: 11.0, end: 13.5, by: crate::clips::MomentBy::Manual });
+        early.best_moment = Some(crate::clips::BestMoment { start: 11.0, end: 17.0, by: crate::clips::MomentBy::Manual });
         let mut short = leading();
         short.kept = vec![Span { start: 10.0, end: 20.0 }];
         let mut cut = leading();
@@ -2907,19 +2907,19 @@ mod tests {
             let plan = build(&job, &settings()).unwrap();
             graph_of(&plan).to_string()
         };
-        // The bar slides from the video's first frame to its last: 22.48 seconds, and the zoom is 5 s into the clip, so 7.48 s into the video.
+        // The bar slides from the video's first frame to its last: 26 seconds, and the zoom is 5 s into the clip, so 11 s into the video.
         let graph = bar_of(&clip, None);
-        assert!(graph.contains("overlay=x='-1080+1080*clip((t-0.00000)/22.48000,0,1)'"), "{graph}");
-        assert!(graph.contains("enable='between(t,7.4800,8.2800)'"), "{graph}");
+        assert!(graph.contains("overlay=x='-1080+1080*clip((t-0.00000)/26.00000,0,1)'"), "{graph}");
+        assert!(graph.contains("enable='between(t,11.0000,11.8000)'"), "{graph}");
         // Without the lead it is the clip's own.
         let graph = bar_of(&without_lead(clip.clone()), None);
         assert!(graph.contains("clip((t-0.00000)/20.00000,0,1)") && graph.contains("enable='between(t,5.0000,5.8000)'"), "{graph}");
         // A window of the lead has the bar part of the way and no zoom; a window of the clip has the zoom where it was in the clip, on its own clock.
-        let lead = bar_of(&clip, Some(Window { from: 0, to: 62 }));
-        assert!(lead.contains("clip((t-0.00000)/22.48000,0,1)") && !lead.contains("perspective"), "{lead}");
-        let later = bar_of(&clip, Some(Window { from: 62 + 100, to: 62 + 200 }));
-        // (The window starts 6.48 s into the video, which is 100 frames into the clip: the bar is 6.48 s of 22.48 s along when it starts.)
-        assert!(later.contains("clip((t--6.48000)/22.48000,0,1)"), "{later}");
+        let lead = bar_of(&clip, Some(Window { from: 0, to: 150 }));
+        assert!(lead.contains("clip((t-0.00000)/26.00000,0,1)") && !lead.contains("perspective"), "{lead}");
+        let later = bar_of(&clip, Some(Window { from: 150 + 100, to: 150 + 200 }));
+        // (The window starts 10 s into the video, which is 100 frames into the clip: the bar is 10 s of 26 s along when it starts.)
+        assert!(later.contains("clip((t--10.00000)/26.00000,0,1)"), "{later}");
         assert!(later.contains("enable='between(t,1.0000,1.8000)'"), "{later}");
     }
 
@@ -2927,20 +2927,20 @@ mod tests {
     fn the_cuts_of_the_clip_are_drawn_where_they_fall_in_the_video_and_the_join_is_a_plain_cut() {
         let picture = picture();
         let mut clip = leading();
-        // Two kept parts: 10 to 20 s and 22 to 32 s. The lead is in the second, 26.0 to 28.48 s.
+        // Two kept parts: 10 to 20 s and 22 to 32 s. The lead is in the second, 26.0 to 32.0 s.
         clip.kept = vec![Span { start: 10.0, end: 20.0 }, Span { start: 22.0, end: 32.0 }];
         clip.cuts = made().cuts.into_iter().take(1).collect();
-        clip.best_moment = Some(crate::clips::BestMoment { start: 26.0, end: 28.48, by: crate::clips::MomentBy::Manual });
+        clip.best_moment = Some(crate::clips::BestMoment { start: 26.0, end: 32.0, by: crate::clips::MomentBy::Manual });
         clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true, "cuts": "dissolve"})).unwrap());
         let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
         let graph = graph_of(&plan);
-        // The cut is 250 frames into the clip: 312 into the video; the join at frame 62 has no move.
-        assert!(graph.contains("overlay=enable='between(t,12.46000,12.54000)'"), "{graph}");
+        // The cut is 250 frames into the clip: 400 into the video; the join at frame 150 has no move.
+        assert!(graph.contains("overlay=enable='between(t,15.98000,16.06000)'"), "{graph}");
         assert_eq!(graph.matches("between(t,").count(), 1, "{graph}");
         assert!(graph.contains("tmix=frames=3"));
         // A job for the lead alone has no cut to draw.
         let mut job = wanted(&clip, &picture, Mode::Final);
-        job.window = Some(Window { from: 0, to: 62 });
+        job.window = Some(Window { from: 0, to: 150 });
         assert!(!graph_of(&build(&job, &settings()).unwrap()).contains("tmix"));
     }
 
@@ -2966,8 +2966,8 @@ mod tests {
         assert_eq!(recipe_frames(&clip, 25.0).opening, 0);
         // The fade up is on the lead's first frame, and not on a window of the clip.
         let fade = json!({"kind": "fade_up", "seconds": 0.8, "lead": 0.0});
-        assert!(opened(fade.clone(), Some(Window { from: 0, to: 62 })).contains("fade=t=in:st=0:d=0.8000"));
-        assert!(!opened(fade, Some(Window { from: 62, to: 162 })).contains("fade=t=in"));
+        assert!(opened(fade.clone(), Some(Window { from: 0, to: 150 })).contains("fade=t=in:st=0:d=0.8000"));
+        assert!(!opened(fade, Some(Window { from: 150, to: 250 })).contains("fade=t=in"));
     }
 
     #[test]
@@ -2980,27 +2980,27 @@ mod tests {
         job.matte = Some(standing);
         let plan = build(&job, &settings()).unwrap();
         let graph = graph_of(&plan);
-        // The lead is the clip's frames 250 to 312: its source starts a fifth of a second before the first of them (9.98 s), the clip's from the start.
+        // The lead is the clip's frames 250 to 400: its source starts a fifth of a second before the first of them (9.98 s), the clip's from the start.
         assert!(graph.contains("movie=filename=/v/mattes/a.mp4:seek_point=9.780,trim=end_frame=") && graph.contains("[mv0];movie=filename=/v/mattes/a.mp4:seek_point=0.000,trim=end_frame="), "{graph}");
-        assert!(graph.contains("[mv0]trim=start=9.980000:end=12.460000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
+        assert!(graph.contains("[mv0]trim=start=9.980000:end=15.980000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
         assert!(graph.contains("[mv1]trim=start=0.000000:end=19.980000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
         assert!(graph.contains("[ms0][ms1]concat=n=2:v=1:a=0"), "{graph}");
         // The matte's file is no input of the job, and the pictures' areas are on the video's clock: the lead's, then the clip's.
         assert!(!plan.args.join(" ").contains("-i /v/mattes/a.mp4"));
-        assert!(graph.contains("enable='between(t,0.0000,2.4599)'") && graph.contains("enable='between(t,2.4600,22.4599)'"), "{graph}");
+        assert!(graph.contains("enable='between(t,0.0000,5.9799)'") && graph.contains("enable='between(t,5.9800,25.9799)'"), "{graph}");
         // A window of the clip reads the matte where it did without a lead, and a window of the lead reads the moment's frames from the one source.
         let piece = |clip: &ClipFile, window: Window| {
             let mut job = wanted(clip, &picture, Mode::Draft);
             (job.matte, job.window, job.sound, job.stage, job.base) = (Some(standing), Some(window), None, Stage::Finish, Some(Path::new("/x/base.mp4")));
             graph_of(&build(&job, &settings()).unwrap()).to_string()
         };
-        assert_eq!(piece(&clip, Window { from: 62 + 25, to: 62 + 75 }), piece(&without_lead(clip.clone()), Window { from: 25, to: 75 }));
+        assert_eq!(piece(&clip, Window { from: 150 + 25, to: 150 + 75 }), piece(&without_lead(clip.clone()), Window { from: 25, to: 75 }));
         let in_lead = piece(&clip, Window { from: 10, to: 40 });
         assert!(in_lead.contains("movie=filename=/v/mattes/a.mp4:seek_point=10.180,trim=end_frame=") && in_lead.matches("movie=").count() == 1, "{in_lead}");
         assert!(in_lead.contains("[mv0]trim=start=10.380000:end=11.580000"), "{in_lead}");
-        // Where the matte is poor: the clip's 10 to 11 s is the lead's first second (the lead starts 10 s into the clip), and is 2.48 s later in the video
+        // Where the matte is poor: the clip's 10 to 11 s is the lead's first second (the lead starts 10 s into the clip), and is 6 s later in the video
         // too; the clip's 19 to 21 s is only there.
-        assert!(graph.contains("lutyuv=y=0:enable='between(t,0.000,0.980)+between(t,12.460,13.460)+between(t,21.460,23.460)'"), "{graph}");
+        assert!(graph.contains("lutyuv=y=0:enable='between(t,0.000,0.980)+between(t,15.980,16.980)+between(t,24.980,26.980)'"), "{graph}");
     }
 
     #[test]
@@ -3019,7 +3019,7 @@ mod tests {
         // The clip's matte is read from its first frame to its last (the one-frame stretch goes with the stretch after it), and the lead's is as it was:
         // the lead's last run takes no frame of the clip.
         assert!(graph.contains("[mv1]trim=start=0.000000:end=19.980000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
-        assert!(graph.contains("[mv0]trim=start=9.980000:end=12.460000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
+        assert!(graph.contains("[mv0]trim=start=9.980000:end=15.980000,setpts=PTS-STARTPTS,format=gray"), "{graph}");
         assert!(graph.contains("[ms0][ms1]concat=n=2:v=1:a=0"), "{graph}");
     }
 
@@ -3028,7 +3028,7 @@ mod tests {
         let picture = picture();
         let mut clip = leading();
         clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true, "captions": {"place": "behind"}, "ending": {"card": {"seconds": 1.0, "image": "/etc/hosts"}}})).unwrap());
-        let whole = |file: &str| vec![CaptionFrame { start: 0.0, end: 22.48, file: file.into() }];
+        let whole = |file: &str| vec![CaptionFrame { start: 0.0, end: 26.0, file: file.into() }];
         let list = CaptionList { frames: whole("blank.png"), behind: whole("b0000.png"), ..Default::default() };
         let mut job = wanted(&clip, &picture, Mode::Final);
         job.captions = Some((Path::new("/c"), &list));
@@ -3036,14 +3036,14 @@ mod tests {
         // The picture (0), the captions (1), the sound (2), the end card's still (3), the pictures behind the speaker (4), and then the lead's: 5.
         assert!(graph_of(&plan).starts_with("[0:v]null[v1];[5:v]null[v0];"), "{}", graph_of(&plan));
         let args = plan.args.join(" ");
-        assert!(args.contains("-i /tmp/list.txt.behind -ss 10.980000 -t 2.560000 -protocol_whitelist file,crypto,data,pipe -i /v/section.mp4 -filter_complex"), "{args}");
-        assert_eq!(plan.frames, 62 + 500 + 25);
+        assert!(args.contains("-i /tmp/list.txt.behind -ss 10.980000 -t 6.080000 -protocol_whitelist file,crypto,data,pipe -i /v/section.mp4 -filter_complex"), "{args}");
+        assert_eq!(plan.frames, 150 + 500 + 25);
     }
 
     #[test]
     fn the_poor_stretches_of_a_matte_are_told_on_the_video_s_clock_with_a_lead() {
         assert_eq!(poor_on_video(&[(1.0, 2.0)], 0.0, 0.0), [(1.0, 2.0)]);
-        // The lead starts 10 s into the clip and is 2.5 s long: the part of a poor stretch that is in it is there too, and every one is 2.5 s later.
-        assert_eq!(poor_on_video(&[(9.0, 11.0), (20.0, 21.0)], 10.0, 2.5), [(0.0, 1.0), (11.5, 13.5), (22.5, 23.5)]);
+        // The lead starts 10 s into the clip and is 6 s long: the part of a poor stretch that is in it is there too, and every one is 6 s later.
+        assert_eq!(poor_on_video(&[(9.0, 11.0), (20.0, 21.0)], 10.0, 6.0), [(0.0, 1.0), (15.0, 17.0), (26.0, 27.0)]);
     }
 }

@@ -6,19 +6,18 @@
     "gaming": { "longest_pause": null }
   },
   "best_first": {
-    "shortest": 2.0,
-    "longest": 3.0,
-    "skip_within": 5.0,
-    "shortest_clip": 12.0,
+    "shortest": 5.1,
+    "longest": 7.0,
+    "shortest_clip": 20.0,
     "lead_in": 0.05,
     "lead_out": 0.12,
-    "plays_from": 1.5,
-    "plays_to": 4.0,
-    "before_payoff": 0.8,
-    "after_payoff": 1.7,
+    "plays_from": 5.0,
+    "plays_to": 8.0,
+    "setup": 2.0,
+    "before_payoff": 1.2,
+    "after_payoff": 4.8,
     "starts_by": 0.1,
-    "holds_after": 1.1,
-    "pause": 0.2,
-    "silence": 0.6
+    "holds_after": 3.0,
+    "pause": 0.2
   }
 }

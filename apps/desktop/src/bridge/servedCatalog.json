@@ -1673,13 +1673,13 @@
         {
           "id": "bestFirst",
           "label": "Start",
-          "hint": "Shows the clip's best two or three seconds first, then starts from the beginning. Left out for a clip whose best moment is already at its start.",
+          "hint": "Shows the clip's best five to seven seconds first, then starts from the beginning. Left out for a clip under 20 seconds long, or whose best moment is already at its start.",
           "play": true,
           "options": [
             {
               "id": "on",
               "label": "Best moment first",
-              "tip": "The clip's best two or three seconds play first, then it starts from its beginning.",
+              "tip": "The clip's best five to seven seconds play first, then it starts from its beginning.",
               "status": "ready",
               "applies": [
                 "podcast",

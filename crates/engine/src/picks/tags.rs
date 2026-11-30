@@ -54,8 +54,8 @@ pub struct Punchline {
     pub end: f64,
 }
 
-/// The words the model named as a clip's best moment, found in the clip: the two to three seconds that are shown before the clip when its style opens
-/// with its best moment. Only the words and where they are said; [`crate::clips::best_first::choose`] fits them to two to three seconds.
+/// The words the model named as a clip's best moment, found in the clip: the words that the five to seven seconds shown before the clip (when its style opens
+/// with its best moment) are built round. Only the words and where they are said; [`crate::clips::best_first::choose`] fits them to five to seven seconds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BestWords {

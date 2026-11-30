@@ -464,13 +464,13 @@ mod tests {
         let Some((mut clip, video, sound, _)) = set_up(&folder) else {
             return;
         };
-        // 18 seconds of picture (9 to 27 s of the source) and the sound of the video: the lead and the clip, as loud as the sound mix makes every clip.
+        // 24 seconds of picture (9 to 33 s of the source) and the sound of the video: the lead and the clip, as loud as the sound mix makes every clip.
         let tone = |volume: f64| {
             ffmpeg(&[
                 "-f",
                 "lavfi",
                 "-i",
-                "sine=frequency=300:duration=16.7",
+                "sine=frequency=300:duration=26.2",
                 "-af",
                 &format!("volume={volume}dB,aformat=channel_layouts=stereo"),
                 "-ar",
@@ -478,7 +478,7 @@ mod tests {
                 sound.to_str().unwrap_or_default(),
             ])
         };
-        if !ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=18", "-c:v", "libx264", "-pix_fmt", "yuv420p", video.to_str().unwrap()]) || !tone(0.0) {
+        if !ffmpeg(&["-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=24", "-c:v", "libx264", "-pix_fmt", "yuv420p", video.to_str().unwrap()]) || !tone(0.0) {
             return;
         }
         let Ok((lufs, _)) = crate::sounds::loudness(&sound) else {
@@ -487,16 +487,16 @@ mod tests {
         if !tone(crate::sounds::TARGET_LUFS - lufs) {
             return;
         }
-        // The clip is 14.022 s (350.55 frames of 25 a second, so 351), its best moment 18.018 to 20.542 s of the source: 2.524 s, which is 63.1 frames, and is
-        // cut from frame 225 (225.45) to 289 (288.55): 64 frames. The two roundings together are 1.35 frames more than the seconds that were asked for.
-        clip.kept = vec![crate::clips::Span { start: 10.0, end: 24.022 }];
+        // The clip is 20.022 s (500.55 frames of 25 a second, so 501), its best moment 18.018 to 24.042 s of the source: 6.024 s, which is 150.6 frames, and is
+        // cut from frame 225 (225.45) to 376 (376.05): 151 frames. The two roundings together are 0.4 frames more than the seconds that were asked for.
+        clip.kept = vec![crate::clips::Span { start: 10.0, end: 30.022 }];
         clip.cuts.clear();
         clip.zooms.clear();
         clip.recipe = Some(serde_json::from_value(json!({"name": "x", "best_first": true})).unwrap());
-        clip.best_moment = Some(crate::clips::BestMoment { start: 18.018, end: 20.542, by: crate::clips::MomentBy::Manual });
+        clip.best_moment = Some(crate::clips::BestMoment { start: 18.018, end: 24.042, by: crate::clips::MomentBy::Manual });
         let picture = probe(&video, 9.0).unwrap();
         let moved = aligned(&clip, &picture);
-        assert!((moved.lead_seconds() - 64.0 / 25.0).abs() < 1e-6 && (moved.seconds() - 351.0 / 25.0).abs() < 1e-6, "{} {}", moved.lead_seconds(), moved.seconds());
+        assert!((moved.lead_seconds() - 151.0 / 25.0).abs() < 1e-6 && (moved.seconds() - 501.0 / 25.0).abs() < 1e-6, "{} {}", moved.lead_seconds(), moved.seconds());
         let out = folder.join("lead.mp4");
         let made = render(
             &folder.join("home"),
@@ -508,8 +508,8 @@ mod tests {
         let report = &made.report;
         assert!(report.passed(), "{:?}", report.problems);
         // The frames of the lead and the frames of the clip, and a sound as long as the picture.
-        assert_eq!(report.frames, 64 + 351);
-        assert!(report.has_audio && (report.seconds - 415.0 / 25.0).abs() < 0.05, "{}", report.seconds);
+        assert_eq!(report.frames, 151 + 501);
+        assert!(report.has_audio && (report.seconds - 652.0 / 25.0).abs() < 0.05, "{}", report.seconds);
     }
 
     #[test]

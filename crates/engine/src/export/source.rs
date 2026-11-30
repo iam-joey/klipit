@@ -288,13 +288,13 @@ mod tests {
         assert!((moved.seconds() - total as f64 / 25.0).abs() < 1e-9);
     }
 
-    /// A clip of 20 seconds, 10 to 30 s of the source, that opens with its best moment, 20.00 to 22.48 s.
+    /// A clip of 20 seconds, 10 to 30 s of the source, that opens with its best moment, 20.00 to 26.00 s.
     fn leading() -> ClipFile {
         let mut clip = made();
         clip.kept = vec![Span { start: 10.0, end: 30.0 }];
         clip.cuts.clear();
         clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap());
-        clip.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 22.48, by: crate::clips::MomentBy::Manual });
+        clip.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 26.0, by: crate::clips::MomentBy::Manual });
         clip
     }
 
@@ -302,15 +302,15 @@ mod tests {
     fn the_lead_is_the_frames_of_the_best_moment_and_the_frame_of_the_clip_that_shows_the_same_picture() {
         let picture = picture((25, 1), 9.0);
         let lead = lead_span(&leading(), &picture).unwrap();
-        // 20.00 s is the picture's frame 275, 22.48 s its frame 337; the clip's own frame 0 is the picture's frame 25.
-        assert_eq!((lead.span.first, lead.span.count, lead.at), (275, 62, 250));
+        // 20.00 s is the picture's frame 275, 26.00 s its frame 425; the clip's own frame 0 is the picture's frame 25.
+        assert_eq!((lead.span.first, lead.span.count, lead.at), (275, 150, 250));
         assert_eq!(lead.span.from, 20.0);
         // In the second of two kept parts, the clip's frames before it are counted.
         let mut clip = leading();
         clip.kept = vec![Span { start: 10.0, end: 20.0 }, Span { start: 22.0, end: 32.0 }];
-        clip.best_moment = Some(crate::clips::BestMoment { start: 26.0, end: 28.48, by: crate::clips::MomentBy::Manual });
+        clip.best_moment = Some(crate::clips::BestMoment { start: 26.0, end: 32.0, by: crate::clips::MomentBy::Manual });
         let lead = lead_span(&clip, &picture).unwrap();
-        assert_eq!((lead.span.first, lead.span.count, lead.at), (425, 62, 250 + 100));
+        assert_eq!((lead.span.first, lead.span.count, lead.at), (425, 150, 250 + 100));
         // A clip that does not play its moment has no lead.
         clip.recipe.as_mut().unwrap().best_first = false;
         assert_eq!(lead_span(&clip, &picture), None);
@@ -328,12 +328,12 @@ mod tests {
         assert_eq!(moved.lead_seconds(), lead.seconds());
         // The clip's own parts are on their frames as they always were.
         assert_eq!(moved.kept, aligned(&{ let mut plain = clip.clone(); plain.best_moment = None; plain }, &picture).kept);
-        // A moment 4.99 s into the clip is too early for the lead, and the aligned clip does not play it either, whatever the move of the parts does to it.
+        // A moment of 6 s that is 5.99 s into the clip is too early for the lead, and the aligned clip does not play it either, whatever the move of the parts does to it.
         let mut early = leading();
-        early.best_moment = Some(crate::clips::BestMoment { start: 14.99, end: 17.49, by: crate::clips::MomentBy::Manual });
+        early.best_moment = Some(crate::clips::BestMoment { start: 15.99, end: 21.99, by: crate::clips::MomentBy::Manual });
         assert!(early.lead().is_none() && aligned(&early, &picture).lead().is_none());
-        // One on the edge the other way: at 5.00 s it plays, and so it does in the aligned clip, which has been moved by up to a frame.
-        early.best_moment = Some(crate::clips::BestMoment { start: 15.0, end: 17.5, by: crate::clips::MomentBy::Manual });
+        // One on the edge the other way: at 6.00 s it plays, and so it does in the aligned clip, which has been moved by up to a frame.
+        early.best_moment = Some(crate::clips::BestMoment { start: 16.0, end: 22.0, by: crate::clips::MomentBy::Manual });
         assert!(early.lead().is_some() && aligned(&early, &picture).lead().is_some());
     }
 
