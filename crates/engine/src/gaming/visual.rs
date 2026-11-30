@@ -16,7 +16,7 @@ use crate::problem::{Code, Problem};
 use crate::process::stream_chunks;
 
 /// The looks a second, and the size of the grey copy of each.
-const FPS: usize = 4;
+pub const FPS: usize = 4;
 pub const WIDTH: usize = 320;
 pub const HEIGHT: usize = 180;
 /// The black bars of a cinematic are this share of the picture's height at the top and at the bottom.
@@ -178,18 +178,8 @@ impl Track {
     }
 }
 
-/// The numbers of `length` seconds of `file`, from `file_from` on, written into `track` from second `source_from`.
-///
-/// `camera` is where the streamer's camera is (shares of the picture), or `None` when it is not known: then the camera's movement is 0 (there is
-/// nothing to measure it in) and the whole picture is the game's. The game picture is everything outside the camera.
-pub fn measure(
-    file: &Path,
-    file_from: f64,
-    length: f64,
-    source_from: f64,
-    camera: Option<Camera>,
-    track: &mut Track,
-) -> Result<()> {
+/// The picture of `length` seconds of `file`, from `file_from` on, as grey frames of [`WIDTH`] x [`HEIGHT`], [`FPS`] a second, one after the other.
+pub fn grey_frames(file: &Path, file_from: f64, length: f64) -> Result<Vec<u8>> {
     let mut command = std::process::Command::new(media::tool("ffmpeg")?);
     command
         .args(media::OPEN_ONLY)
@@ -232,6 +222,22 @@ pub fn measure(
         .detail(out.last_error_line())
         .into());
     }
+    Ok(frames)
+}
+
+/// The numbers of `length` seconds of `file`, from `file_from` on, written into `track` from second `source_from`.
+///
+/// `camera` is where the streamer's camera is (shares of the picture), or `None` when it is not known: then the camera's movement is 0 (there is
+/// nothing to measure it in) and the whole picture is the game's. The game picture is everything outside the camera.
+pub fn measure(
+    file: &Path,
+    file_from: f64,
+    length: f64,
+    source_from: f64,
+    camera: Option<Camera>,
+    track: &mut Track,
+) -> Result<()> {
+    let frames = grey_frames(file, file_from, length)?;
     let seconds = read(&frames, camera);
     let first = source_from.max(0.0).round() as usize;
     for (at, found) in seconds.into_iter().enumerate() {
@@ -249,6 +255,15 @@ pub fn measure(
     Ok(())
 }
 
+/// The camera's box as pixels of the grey frame: left, top, right and bottom (the right and bottom edges are not inside it).
+pub fn camera_box(camera: Option<Camera>) -> Option<(usize, usize, usize, usize)> {
+    camera.map(|c| {
+        let (x0, y0) = ((c.x * WIDTH as f64) as usize, (c.y * HEIGHT as f64) as usize);
+        let (x1, y1) = (((c.x + c.width) * WIDTH as f64).ceil() as usize, ((c.y + c.height) * HEIGHT as f64).ceil() as usize);
+        (x0.min(WIDTH - 1), y0.min(HEIGHT - 1), x1.clamp(x0 + 1, WIDTH), y1.clamp(y0 + 1, HEIGHT))
+    })
+}
+
 /// For each second of `frames` (grey pictures of [`WIDTH`] x [`HEIGHT`], [`FPS`] a second): the camera's movement (0 to 1, against the
 /// usual movement over all of the frames), the hard cuts of the game, and whether the game has cinematic bars.
 pub fn read(frames: &[u8], camera: Option<Camera>) -> Vec<Second> {
@@ -257,22 +272,7 @@ pub fn read(frames: &[u8], camera: Option<Camera>) -> Vec<Second> {
     if count < 2 {
         return Vec::new();
     }
-    let cam = camera.map(|c| {
-        let (x0, y0) = (
-            (c.x * WIDTH as f64) as usize,
-            (c.y * HEIGHT as f64) as usize,
-        );
-        let (x1, y1) = (
-            ((c.x + c.width) * WIDTH as f64).ceil() as usize,
-            ((c.y + c.height) * HEIGHT as f64).ceil() as usize,
-        );
-        (
-            x0.min(WIDTH - 1),
-            y0.min(HEIGHT - 1),
-            x1.clamp(x0 + 1, WIDTH),
-            y1.clamp(y0 + 1, HEIGHT),
-        )
-    });
+    let cam = camera_box(camera);
     let in_cam = |x: usize, y: usize| {
         cam.is_some_and(|(x0, y0, x1, y1)| x >= x0 && x < x1 && y >= y0 && y < y1)
     };

@@ -263,6 +263,11 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         if cut + gone > 0 {
             tracing::info!(cut, dropped = gone, "gaming: clips cut back to their stretch of play after the stand-alone pass");
         }
+        // The cuts are final now: a clip that opens or ends on a black or loading screen, or soon after a hard cut into another scene, is mended.
+        let final_count = job.settled.count.min(picks.len());
+        if let Some(report) = blank_screens(job, &mut picks[..final_count], signals)? {
+            tracing::info!(moved = report.moved.len(), left = report.left, unread = report.unread, "gaming: clips mended at a black or loading screen");
+        }
         chosen = job.settled.count.min(picks.len());
         // Each chosen clip's title is checked against what is said and shown in the clip itself. What was looked at has a title that was
         // checked against its pictures already: of those, only a title that is longer than a title may be is asked for again, once.
@@ -294,6 +299,19 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         chosen: Some(chosen),
         made_from: basis,
     })
+}
+
+/// Mends the chosen picks that open or end on a black or loading screen (see `gaming::blank`). Fail-soft: a picture that cannot be read leaves the clips as they
+/// are; only a stop of the job is an error.
+fn blank_screens(job: &Job, picks: &mut [super::Pick], signals: &crate::gaming::Signals) -> Result<Option<crate::gaming::blank::Report>> {
+    match crate::gaming::blank::apply(job.folder, picks, job.transcript, signals, job.info.duration, job.cancel.flag()) {
+        Ok(report) => Ok(Some(report)),
+        Err(error) if Problem::is_cancelled(&error) => Err(error),
+        Err(error) => {
+            tracing::warn!("the ends of the clips were not checked for black screens: {error:#}");
+            Ok(None)
+        }
+    }
 }
 
 /// Shows the model the frames of the first `count` picks (one every two seconds, with each clip's lines and signals) and applies what it

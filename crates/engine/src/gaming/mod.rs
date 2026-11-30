@@ -9,6 +9,7 @@
 //! * [`chat`]: how fast the chat comes and how much of it laughs, cheers or groans.
 //! * [`visual`]: the camera moving hard, the game cutting, cinematic bars; [`camera`] finds where the camera is and moves its box onto
 //!   the picture; [`face`] reads the streamer's face on it (who, and what it shows).
+//! * [`blank`]: a clip that opens or ends on a black screen, or soon after a hard cut into another scene, is mended at that end.
 //! * [`gate`]: is a candidate the streamer playing, with a real picture of the game (not a pause screen, a menu, a mosaic, a friend)?
 //! * [`lag`]: how late the chat answers this stream, and how far each sign of the sound is trusted.
 //! * [`windows`]: the signals joined, and the best windows from them.
@@ -20,6 +21,7 @@
 //! * [`standalone`]: the picked clips re-cut so that each makes sense on its own, by a model that sees the clip and the stretch round it.
 
 pub mod audio;
+pub mod blank;
 pub mod blind;
 pub mod camera;
 pub mod checks;
