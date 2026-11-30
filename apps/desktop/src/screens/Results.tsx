@@ -313,7 +313,7 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
             ) : null}
           </div>
           {shown.length === 0 ? <p className="muted">No clips match these filters.</p> : null}
-          {!active ? <RestyleBar key={cards.map((c) => `${c.layout}${c.style}${c.sounds_on}${c.music_on}${c.hook_on}`).join()} cards={cards} choices={choices} gaming={results?.video.content_type === "gaming"} hasMusicFolder={hasMusicFolder} onChooseMusicFolder={chooseMusicFolder} onApply={(changes: RestyleOptions) => key && void start(() => bridge.restyle(key, changes))} /> : null}
+          {!active ? <RestyleBar key={cards.map((c) => `${c.layout}${c.style}${c.sounds_on}${c.music_on}${c.hook_on}${c.blur_mature}`).join()} cards={cards} choices={choices} gaming={results?.video.content_type === "gaming"} hasMusicFolder={hasMusicFolder} onChooseMusicFolder={chooseMusicFolder} onApply={(changes: RestyleOptions) => key && void start(() => bridge.restyle(key, changes))} /> : null}
           <div className="export-bar">
             <span>
               <strong>{chosen.length}</strong> of {plural(shown.length, "clip")} ticked

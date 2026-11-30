@@ -37,6 +37,53 @@ fn seconds_into(kept: &[Span], at: f64) -> Option<f64> {
 /// start), else the middle of the lead. With none: the striking second inside the clip, after the lead (the clip begins `lead` seconds into the reel; 0 with no
 /// lead), else the clip's payoff when the pick knew where it was, else a third of the way in.
 pub fn cover_second(clip: &ClipFile) -> f64 {
+    outside_mature(clip, striking_second(clip))
+}
+
+/// The source second that the second `reel` of the reel shows: the lead's seconds first (the lead plays the source from its start), then the clip's kept parts.
+/// `None` past the end of the clip (its end card).
+fn source_second(clip: &ClipFile, reel: f64) -> Option<f64> {
+    let lead = clip.lead();
+    let lead_seconds = lead.map_or(0.0, |lead| lead.seconds());
+    match lead {
+        Some(lead) if reel < lead_seconds => Some(lead.start + reel),
+        _ => {
+            let mut left = reel - lead_seconds;
+            for part in &clip.kept {
+                if left <= part.seconds() {
+                    return Some(part.start + left);
+                }
+                left -= part.seconds();
+            }
+            None
+        }
+    }
+}
+
+/// How far the cover is looked for outside the 18+ parts, and the steps it is looked in.
+const AVOID_STEP: f64 = 0.5;
+
+/// `at` (a second of the reel) moved to the nearest second that shows no 18+ part the clip blurs, when `at` shows one: the cover must not be a frame of what the
+/// blur hides (the poster is the cover's frame too). A reel that is 18+ throughout keeps `at`, which the blur has hidden.
+fn outside_mature(clip: &ClipFile, at: f64) -> f64 {
+    let shows_mature = |second: f64| source_second(clip, second).is_some_and(|source| clip.is_blurred_at(source));
+    if !clip.blurs_mature() || !shows_mature(at) {
+        return at;
+    }
+    let last = (clip.video_seconds() - EDGE).max(EDGE);
+    let mut step = 1.0;
+    while at - step * AVOID_STEP >= EDGE || at + step * AVOID_STEP <= last {
+        for candidate in [at + step * AVOID_STEP, at - step * AVOID_STEP] {
+            if (EDGE..=last).contains(&candidate) && !shows_mature(candidate) {
+                return candidate;
+            }
+        }
+        step += 1.0;
+    }
+    at
+}
+
+fn striking_second(clip: &ClipFile) -> f64 {
     let card = clip.scorecard.as_ref();
     let striking = card.and_then(|card| card.striking_at);
     if let Some(lead) = clip.lead() {
@@ -123,6 +170,35 @@ pub(crate) mod tests {
         let mut cut = clip(false, Some(210.0), None);
         cut.kept = vec![Span { start: 100.0, end: 110.0 }, Span { start: 200.0, end: 220.0 }];
         assert_eq!(cover_second(&cut), 20.0);
+    }
+
+    #[test]
+    fn the_cover_is_never_a_frame_of_an_18_plus_part_that_is_blurred_and_is_where_it_was_when_the_blur_is_off() {
+        let mut with = clip(true, Some(114.0), Some(0.9));
+        // The crash (114 s of the stream, 2.0 s into the reel) is in an 18+ part, 113 to 115 s: the nearest second outside it is 115.5 s, 3.5 s into the reel.
+        with.mature = vec![crate::clips::Mature { start: 113.0, end: 115.0, kind: "nudity".into(), reason: "bare".into() }];
+        assert!((cover_second(&with) - 3.5).abs() < 1e-9, "{}", cover_second(&with));
+        let moved = source_second(&with, cover_second(&with)).unwrap();
+        assert!(!with.is_blurred_at(moved));
+        // Blur off, or a cover that is outside the part already: unchanged.
+        let mut off = with.clone();
+        off.blur_mature = Some(false);
+        assert!((cover_second(&off) - 2.0).abs() < 1e-9);
+        with.mature[0] = crate::clips::Mature { start: 120.0, end: 122.0, kind: "nudity".into(), reason: String::new() };
+        assert!((cover_second(&with) - 2.0).abs() < 1e-9);
+        // A clip with no lead whose striking second (120 s: 20 s into the clip) is in the part takes the nearest second outside it, in the clip's own seconds.
+        let mut plain = clip(false, Some(120.0), None);
+        plain.mature = vec![crate::clips::Mature { start: 119.0, end: 121.0, kind: "sexual".into(), reason: "x".into() }];
+        assert!((cover_second(&plain) - 21.5).abs() < 1e-9 || (cover_second(&plain) - 18.5).abs() < 1e-9, "{}", cover_second(&plain));
+        assert!(!plain.is_blurred_at(source_second(&plain, cover_second(&plain)).unwrap()));
+        // A reel that is 18+ throughout has nothing outside: the cover stays where it was (the blur has hidden it).
+        plain.mature = vec![crate::clips::Mature { start: 100.0, end: 130.0, kind: "sexual".into(), reason: "x".into() }];
+        assert!((cover_second(&plain) - 20.0).abs() < 1e-9);
+        // Seconds of the reel are told back to the source: the lead first, then the clip.
+        let hooked = clip(true, None, None);
+        assert_eq!(source_second(&hooked, 1.0), Some(113.0));
+        assert_eq!(source_second(&hooked, 6.5 + 2.0), Some(102.0));
+        assert_eq!(source_second(&hooked, 6.5 + 31.0), None);
     }
 
     #[test]

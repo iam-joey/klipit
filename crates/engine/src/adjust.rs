@@ -138,6 +138,9 @@ pub struct Restyle {
     /// Whether the clips open with their best moment (the hook, for gaming videos): `true` puts it on every clip, `false` takes it off every clip. A
     /// clip with no room for a lead plays from its beginning either way. Refused together with `studio`, which says how the clips start itself.
     pub hook: Option<bool>,
+    /// Whether the 18+ parts of the clips (nudity or sexual content the model found in the frames of a gaming clip) are blurred: `true` blurs them on every clip that
+    /// has some, `false` shows them. A clip with none is not touched. A look from Style Studio does not say, so it can be given with one.
+    pub blur_mature: Option<bool>,
     /// Only this clip, by its id, instead of every clip of the video.
     pub clip: Option<String>,
 }
@@ -237,6 +240,9 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Resu
         }
         if let Some(on) = change.hook {
             clip.set_hook(on)?;
+        }
+        if let Some(on) = change.blur_mature {
+            clip.set_blur_mature(on)?;
         }
         if clip != before {
             clips::save(&file, &clip)?;
@@ -1004,6 +1010,46 @@ mod tests {
         let problem = Problem::of(&restyle(&folder, &home, &both, "gaming").unwrap_err());
         assert_eq!(problem.message, "A look from Style Studio already says how the clips start.");
         assert_eq!(std::fs::read_to_string(&files[1]).unwrap(), before);
+    }
+
+    #[test]
+    fn the_blur_switch_turns_the_blur_of_the_18_plus_parts_off_and_on_for_every_clip_that_has_some_and_touches_no_other() {
+        let (folder, files) = folder_with_two_clips("adjust-blur");
+        let home = scratch("adjust-blur-home");
+        // Only the first clip has 18+ parts.
+        let mut first = clips::load(&files[0]).unwrap();
+        first.mature = vec![clips::Mature { start: 10.0, end: 11.0, kind: "nudity".into(), reason: "bare".into() }];
+        clips::save(&files[0], &first).unwrap();
+        let blurs = || files.clone().map(|file| clips::load(&file).unwrap().blurs_mature());
+        let written = |file: &PathBuf| std::fs::read_to_string(file).unwrap();
+        assert_eq!(blurs(), [true, false]);
+        let other = written(&files[1]);
+        let switch = |on: bool| Restyle { blur_mature: Some(on), ..Default::default() };
+        restyle(&folder, &home, &switch(false), "gaming").unwrap();
+        assert_eq!(blurs(), [false, false]);
+        assert_eq!(clips::load(&files[0]).unwrap().blur_mature, Some(false));
+        // The clip with none is not written at all; the same again changes nothing.
+        assert_eq!(written(&files[1]), other);
+        let off = written(&files[0]);
+        restyle(&folder, &home, &switch(false), "gaming").unwrap();
+        assert_eq!(written(&files[0]), off);
+        restyle(&folder, &home, &switch(true), "gaming").unwrap();
+        assert_eq!(blurs(), [true, false]);
+        assert_eq!(written(&files[1]), other);
+        // Off is one step, and undo takes it back.
+        restyle(&folder, &home, &switch(false), "gaming").unwrap();
+        let mut undone = clips::load(&files[0]).unwrap();
+        assert!(undone.undo().unwrap().is_some());
+        assert!(undone.blurs_mature());
+        // A look from Style Studio does not say whether the 18+ parts are blurred, so both can be given together and the look leaves the blur as it is.
+        let both = Restyle { studio: Some(StyleChoice::defaults("gaming")), blur_mature: Some(true), ..Default::default() };
+        restyle(&folder, &home, &both, "gaming").unwrap();
+        assert!(clips::load(&files[0]).unwrap().blurs_mature());
+        let studio_only = Restyle { studio: Some(StyleChoice::defaults("gaming")), ..Default::default() };
+        restyle(&folder, &home, &switch(false), "gaming").unwrap();
+        restyle(&folder, &home, &studio_only, "gaming").unwrap();
+        assert_eq!(clips::load(&files[0]).unwrap().blur_mature, Some(false));
+        assert!(!clips::load(&files[0]).unwrap().mature.is_empty());
     }
 
     #[test]

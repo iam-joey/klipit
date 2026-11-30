@@ -33,6 +33,9 @@ pub struct Piece {
     pub ring: u32,
     /// The piece is enlarged a lot (a person cut out of a wide shot): it is sharpened lightly after it is scaled.
     pub sharpen: bool,
+    /// The label of the picture the piece is cut from, when it is not the stretch's own (the gameplay of a clip with 18+ parts that are blurred: the camera is
+    /// cut from the picture as it is). The blurred background is made from it too.
+    pub from: Option<String>,
 }
 
 /// A piece shown at more than this many times its size in the source is sharpened lightly: only the cut-outs of people in a wide shot go that far.
@@ -160,10 +163,19 @@ pub fn compose(n: usize, input: &str, output: &str, pieces: &[Piece], behind: &B
     let copies = pieces.len() + usize::from(blurs);
     let mut graph = Vec::new();
     let labels: Vec<String> = (0..copies).map(|k| format!("i{n}_{k}")).collect();
-    graph.push(format!(
-        "[{input}]split={copies}{}",
-        labels.iter().map(|label| format!("[{label}]")).collect::<String>()
-    ));
+    // A picture is split once for the pieces that are cut from it: the stretch's own for most, another for the pieces that say so (the background is made from
+    // that one when there is one: it is the picture with the 18+ parts blurred).
+    let background_from = pieces.iter().find_map(|piece| piece.from.as_deref()).unwrap_or(input);
+    let sources: Vec<&str> = pieces.iter().map(|piece| piece.from.as_deref().unwrap_or(input)).chain(blurs.then_some(background_from)).collect();
+    let mut seen: Vec<&str> = Vec::new();
+    for source in &sources {
+        if seen.contains(source) {
+            continue;
+        }
+        seen.push(source);
+        let mine: Vec<&String> = sources.iter().zip(&labels).filter(|(from, _)| *from == source).map(|(_, label)| label).collect();
+        graph.push(format!("[{source}]split={}{}", mine.len(), mine.iter().map(|label| format!("[{label}]")).collect::<String>()));
+    }
     let canvas = format!("bg{n}");
     graph.extend(background(&canvas, behind, blur, blurs.then(|| labels[pieces.len()].as_str()), frame));
     let mut under = canvas;
@@ -232,7 +244,7 @@ mod tests {
 
     #[test]
     fn a_square_piece_goes_on_a_colour_and_a_rounded_one_is_cut_by_a_mask_worked_out_once() {
-        let piece = |radius| Piece { crop: "crop=100:50:0:0".into(), at: (54, 200, 972, 546), radius, ring: 0, sharpen: false };
+        let piece = |radius| Piece { crop: "crop=100:50:0:0".into(), at: (54, 200, 972, 546), radius, ring: 0, sharpen: false, from: None };
         let square = compose(0, "t0", "s0", &[piece(0)], &Background::Colour { colour: "#1f3a5f".into() }, &BLUR, &frame()).join(";");
         assert!(square.contains("color=c=0x1f3a5f:s=1080x1350:r=25") && square.contains("overlay=54:200") && !square.contains("geq"), "{square}");
         let round = compose(0, "t0", "s0", &[piece(48)], &Background::Black, &BLUR, &frame()).join(";");
@@ -242,7 +254,7 @@ mod tests {
 
     #[test]
     fn a_window_has_a_ring_under_it_and_a_blurred_background_is_made_from_a_copy_of_the_picture() {
-        let window = Piece { crop: "crop=300:300:0:0".into(), at: (680, 1000, 340, 340), radius: 170, ring: 8, sharpen: false };
+        let window = Piece { crop: "crop=300:300:0:0".into(), at: (680, 1000, 340, 340), radius: 170, ring: 8, sharpen: false, from: None };
         let graph = compose(1, "t1", "s1", &[window], &Background::Blur, &BLUR, &frame()).join(";");
         assert!(graph.contains("split=2") && graph.contains("boxblur=3:1") && graph.contains("overlay=672:992"), "{graph}");
         assert!(graph.contains("color=c=white:s=356x356"), "{graph}");
@@ -250,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_blurred_background_is_made_the_way_it_always_was() {
-        let piece = Piece { crop: "crop=1:1:0:0".into(), at: (0, 0, 10, 10), radius: 0, ring: 0, sharpen: false };
+        let piece = Piece { crop: "crop=1:1:0:0".into(), at: (0, 0, 10, 10), radius: 0, ring: 0, sharpen: false, from: None };
         let graph = compose(0, "t0", "s0", &[piece], &Background::Blur, &BLUR, &frame());
         assert_eq!(
             graph[1],
@@ -260,7 +272,7 @@ mod tests {
 
     #[test]
     fn a_gradient_and_a_picture_of_the_persons_own_are_backgrounds_too() {
-        let piece = Piece { crop: "crop=1:1:0:0".into(), at: (0, 0, 10, 10), radius: 0, ring: 0, sharpen: false };
+        let piece = Piece { crop: "crop=1:1:0:0".into(), at: (0, 0, 10, 10), radius: 0, ring: 0, sharpen: false, from: None };
         let gradient = compose(0, "t0", "s0", &[piece.clone()], &Background::Gradient { from: "#2b1055".into(), to: "#7597de".into() }, &BLUR, &frame()).join(";");
         assert!(gradient.contains("geq=r='43+(117-43)*(X*1080+Y*1350)/(1080*1080+1350*1350)'"), "{gradient}");
         let image = compose(0, "t0", "s0", &[piece], &Background::Image { file: "/my pics/a.jpg".into() }, &BLUR, &frame()).join(";");

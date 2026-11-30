@@ -18,6 +18,7 @@ pub mod cleanup;
 mod edit;
 mod effects;
 mod extend;
+mod mature;
 mod music;
 pub mod prototype;
 mod recipe;
@@ -44,6 +45,7 @@ pub use check::{check, is_plain_name, POST_MOST};
 pub use edit::{Change, Session, Step, STUDIO_CHOICE};
 pub use extend::{around, around_sentences, Around, Extended, Near, LONGEST as EXTEND_LONGEST, MOST_PER_EDGE as EXTEND_MOST};
 pub use effects::{is_colour, Effect, EffectKind, EffectSource, LOOKS};
+pub use mature::{ranges as mature_ranges, Mature};
 pub use music::{Music, Rise, LEVELS, RISE_LENGTHS, RISE_PEAKS};
 pub(crate) use recipe::is_zero;
 pub use recipe::{is_picture_path, Background, CaptionAnim, CardLook, CaptionMode, CaptionPlace, CaptionPlan, Cutout, Cuts, Ease, Emph, EndCard, Ending, FollowBadge, Framing, Group, Opening, OpeningKind, Pad, Position, Recipe, Several, Shape, Side, Template, Title, TitlePlace, TitleLook, MarkPlace, Watermark, one_line_within, ANSWER_LONGEST, COMMENT_LONGEST, HANDLE_LONGEST, NAME_LONGEST, QUESTION_LONGEST, SUB_LINE_LONGEST};
@@ -467,6 +469,14 @@ pub struct ClipFile {
     /// The Instagram post caption (see [`crate::post`]): none until the model has written one or a person has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post: Option<String>,
+    /// The 18+ parts of a gaming clip (nudity or sexual content in the frames, as the model that looked at them said), as stretches of the source video. None for a
+    /// clip made before they were recorded, and for a clip with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mature: Vec<Mature>,
+    /// Whether the 18+ parts are blurred in the render: `None` is the default, on (for a clip that has any). Kept on the clip, not in its recipe, so that a look from
+    /// Style Studio does not change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blur_mature: Option<bool>,
     /// Every change made since the clip was made, oldest first.
     pub steps: Vec<Step>,
 }
@@ -669,6 +679,8 @@ pub fn from_pick(
         best_moment: None,
         lead_framed: None,
         post: None,
+        mature: pick.mature.clone(),
+        blur_mature: None,
         steps: Vec::new(),
     };
     // The best moment is chosen for every clip, whether or not its style shows it first. A podcast pick may carry the words the model named for it (a stretch
@@ -933,6 +945,7 @@ pub(crate) mod tests {
             early_energy: None,
             peak_at: Some(0.4),
             striking_at: None,
+            mature: Vec::new(),
             adjustments: Vec::new(),
         }
     }
@@ -951,6 +964,40 @@ pub(crate) mod tests {
         from_pick(3, &pick(), &info(), &transcript(), &rules(), "podcast")
             .unwrap()
             .clip
+    }
+
+    #[test]
+    fn the_18_plus_parts_of_a_pick_go_to_its_clip_which_blurs_them_until_the_blur_is_turned_off_in_an_edit_that_undo_takes_back() {
+        let mut pick = pick();
+        let range = Mature { start: 11.0, end: 12.0, kind: "nudity".into(), reason: "bare".into() };
+        pick.mature = vec![range.clone()];
+        let mut clip = from_pick(3, &pick, &info(), &transcript(), &rules(), "gaming").unwrap().clip;
+        assert_eq!(clip.mature, vec![range]);
+        // The blur is on by default for a clip that has parts, and the file does not say so.
+        assert!(clip.blurs_mature() && clip.blur_mature.is_none());
+        assert_eq!(clip.blurred_spans(), vec![Span { start: 11.0, end: 12.0 }]);
+        assert!(clip.is_blurred_at(11.5) && !clip.is_blurred_at(12.5));
+        assert!(!serde_json::to_string(&clip).unwrap().contains("blur_mature"));
+        // Off and on are edits, the same again changes nothing, and undo gives the old state back.
+        assert!(clip.set_blur_mature(false).unwrap());
+        assert!(!clip.blurs_mature() && clip.blurred_spans().is_empty() && !clip.is_blurred_at(11.5));
+        assert!(!clip.set_blur_mature(false).unwrap());
+        assert!(clip.set_blur_mature(true).unwrap());
+        assert_eq!((clip.blurs_mature(), clip.steps.len()), (true, 2));
+        clip.undo().unwrap();
+        assert!(!clip.blurs_mature());
+        // A clip file that has the parts reads back as it was written, and a clip made before they were recorded has none and is not touched by the switch.
+        let back: ClipFile = serde_json::from_str(&serde_json::to_string(&clip).unwrap()).unwrap();
+        assert_eq!(back, clip);
+        let mut plain = made();
+        assert!(plain.mature.is_empty() && !plain.blurs_mature());
+        assert!(!plain.set_blur_mature(true).unwrap() && !plain.set_blur_mature(false).unwrap() && plain.steps.is_empty());
+        // A range outside the video or with no length breaks the clip.
+        let mut broken = clip.clone();
+        broken.mature[0].end = broken.mature[0].start;
+        assert!(check(&broken).is_err());
+        broken.mature[0] = Mature { start: 5.0, end: broken.video.duration + 1.0, kind: "nudity".into(), reason: String::new() };
+        assert!(check(&broken).is_err());
     }
 
     #[test]

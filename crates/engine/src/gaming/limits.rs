@@ -36,8 +36,8 @@ pub struct Limits {
     pub asked_per_wanted: f64,
     pub weakest_kept: f32,
     pub reaction_laugh: u8,
-    /// What the model's look at the frames can find that drops a clip (`nudity`, `sexual`, `gore`): Instagram takes such a reel down. What is not listed (gore
-    /// by default) is kept, and marked in the clip's notes.
+    /// What the model's look at the frames can find that drops a clip (`nudity`, `sexual`, `gore`): Instagram takes such a reel down. Empty by default: a clip
+    /// that shows nudity or sexual content is kept with its 18+ parts recorded, and blurred; gore is kept and marked in the clip's notes. List a kind to drop it.
     pub unsafe_drops: Vec<String>,
 }
 
@@ -80,9 +80,9 @@ pub fn reaction_laugh() -> u8 {
     Limits::built_in().reaction_laugh
 }
 
-/// Whether a clip whose frames show `kind` (`nudity`, `sexual`, `gore`) is dropped.
-pub fn drops_unsafe(kind: &str) -> bool {
-    Limits::built_in().unsafe_drops.iter().any(|dropped| dropped == kind)
+/// The kinds a clip is dropped for showing (`nudity`, `sexual`, `gore`): none by default, so that such clips are kept and their 18+ parts blurred.
+pub fn unsafe_drops() -> Vec<String> {
+    Limits::built_in().unsafe_drops.clone()
 }
 
 /// The longest a clip mostly is: one that runs past it says what needs the time.
@@ -117,8 +117,8 @@ mod tests {
         // The founder's lengths: quick moments and ones of up to a minute, never longer, and enough of the stream round a pick to reach its setup.
         assert_eq!((limits.shortest, limits.normal_longest, limits.longest, limits.shortest_kept), (20.0, 45.0, 60.0, 15.0));
         assert!(limits.context >= 45.0);
-        // Nudity and sexual content are dropped, gore is kept and marked, whatever the file says of other words.
-        assert!(drops_unsafe("nudity") && drops_unsafe("sexual") && !drops_unsafe("gore") && !drops_unsafe("none"));
+        // Nothing is dropped for what the frames show: nudity and sexual content are kept and blurred, gore is kept and marked (the setting stays, to drop again).
+        assert!(unsafe_drops().is_empty());
         // A request holds a hundred pictures at most.
         assert!(limits.pictures_per_clip * limits.clips_per_request <= 100);
         // The range the picker is asked for (a const, because the picker's own range is) is the data file's.

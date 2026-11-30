@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Card } from "../bridge/types";
 import { jobView, steps } from "../test-jobs";
-import { categoriesOf, formatClock, isWaiting, parseClock, relativeDate, restyleChanges, sizeNote, stepName, visibleCards, waitingText } from "./results";
+import { categoriesOf, formatClock, hasMature, isWaiting, parseClock, relativeDate, restyleChanges, sizeNote, stepName, visibleCards, waitingText } from "./results";
 
 const card = (id: string, total: number, category: string): Card => ({
   id, title: id, total, shown: total, label: "", category, category_label: category, reason: "", scores: null, seconds: 30, risky: false, doubtful_words: 0, length_note: null,
-  preview: null, preview_version: 0, poster: null, layout: "auto", style: "bold", sounds_on: false, music_on: false, hook_on: false, swears: "show", ticked: total >= 7, exported: [],
+  preview: null, preview_version: 0, poster: null, layout: "auto", style: "bold", sounds_on: false, music_on: false, hook_on: false, mature: [], blur_mature: false, swears: "show", ticked: total >= 7, exported: [],
 });
 
 describe("results helpers", () => {
@@ -38,24 +38,45 @@ describe("results helpers", () => {
   });
 
   it("sends only what changed in a restyle", () => {
-    const was = { soundsOn: false, volume: 1, musicOn: true, hookOn: true, swears: "show" as const };
-    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, musicOn: true, hookOn: true, swears: "show" }, was)).toEqual({});
-    expect(restyleChanges({ layout: "auto", style: "glow", soundsOn: true, volume: 1, musicOn: true, hookOn: true, swears: "show" }, was)).toEqual({ layout: "auto", style: "glow", sounds_on: true });
-    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, musicOn: true, hookOn: true, swears: "star_bleep" }, was)).toEqual({ swears: "star_bleep" });
+    const was = { soundsOn: false, volume: 1, musicOn: true, hookOn: true, blurOn: true, swears: "show" as const };
+    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, musicOn: true, hookOn: true, blurOn: true, swears: "show" }, was)).toEqual({});
+    expect(restyleChanges({ layout: "auto", style: "glow", soundsOn: true, volume: 1, musicOn: true, hookOn: true, blurOn: true, swears: "show" }, was)).toEqual({ layout: "auto", style: "glow", sounds_on: true });
+    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, musicOn: true, hookOn: true, blurOn: true, swears: "star_bleep" }, was)).toEqual({ swears: "star_bleep" });
     // The music is sent only when the switch is not where it started: off for clips with songs, on for clips with none.
-    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, musicOn: false, hookOn: true, swears: "show" }, was)).toEqual({ music: false });
-    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, musicOn: true, hookOn: true, swears: "show" }, { ...was, musicOn: false })).toEqual({ music: true });
-    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, musicOn: false, hookOn: true, swears: "show" }, { ...was, musicOn: false })).toEqual({});
+    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, musicOn: false, hookOn: true, blurOn: true, swears: "show" }, was)).toEqual({ music: false });
+    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, musicOn: true, hookOn: true, blurOn: true, swears: "show" }, { ...was, musicOn: false })).toEqual({ music: true });
+    expect(restyleChanges({ layout: "", style: "", soundsOn: false, volume: 1, musicOn: false, hookOn: true, blurOn: true, swears: "show" }, { ...was, musicOn: false })).toEqual({});
   });
 
   it("sends the hook only when its switch is not where it started, on its own or with the rest", () => {
-    const was = { soundsOn: false, volume: 1, musicOn: true, hookOn: true, swears: "show" as const };
-    const now = { layout: "", style: "", soundsOn: false, volume: 1, musicOn: true, swears: "show" as const };
+    const was = { soundsOn: false, volume: 1, musicOn: true, hookOn: true, blurOn: true, swears: "show" as const };
+    const now = { layout: "", style: "", soundsOn: false, volume: 1, musicOn: true, blurOn: true, swears: "show" as const };
     expect(restyleChanges({ ...now, hookOn: true }, was)).toEqual({});
     expect(restyleChanges({ ...now, hookOn: false }, was)).toEqual({ hook: false });
     expect(restyleChanges({ ...now, hookOn: true }, { ...was, hookOn: false })).toEqual({ hook: true });
     expect(restyleChanges({ ...now, hookOn: false }, { ...was, hookOn: false })).toEqual({});
     expect(restyleChanges({ ...now, style: "glow", musicOn: false, hookOn: false }, was)).toEqual({ style: "glow", music: false, hook: false });
+  });
+});
+
+describe("the 18+ blur in a restyle", () => {
+  it("knows a clip has 18+ parts only when it lists some, and a clip made before they were recorded has none", () => {
+    const range = { start: 10, end: 12, kind: "nudity", reason: "bare" };
+    expect(hasMature({ ...card("a", 8, "funny"), mature: [range], blur_mature: true })).toBe(true);
+    expect(hasMature({ ...card("a", 8, "funny"), mature: [] })).toBe(false);
+    const before = card("a", 8, "funny");
+    delete before.mature;
+    expect(hasMature(before)).toBe(false);
+  });
+
+  it("sends the blur only when its switch is not where it started, on its own or with the rest", () => {
+    const was = { soundsOn: false, volume: 1, musicOn: true, hookOn: true, blurOn: true, swears: "show" as const };
+    const now = { layout: "", style: "", soundsOn: false, volume: 1, musicOn: true, hookOn: true, swears: "show" as const };
+    expect(restyleChanges({ ...now, blurOn: true }, was)).toEqual({});
+    expect(restyleChanges({ ...now, blurOn: false }, was)).toEqual({ blur_mature: false });
+    expect(restyleChanges({ ...now, blurOn: true }, { ...was, blurOn: false })).toEqual({ blur_mature: true });
+    expect(restyleChanges({ ...now, blurOn: false }, { ...was, blurOn: false })).toEqual({});
+    expect(restyleChanges({ ...now, style: "glow", hookOn: false, blurOn: false }, was)).toEqual({ style: "glow", hook: false, blur_mature: false });
   });
 });
 

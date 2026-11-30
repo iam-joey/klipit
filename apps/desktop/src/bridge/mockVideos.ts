@@ -4,6 +4,7 @@
 
 import { FAILURES } from "./mockProblems";
 import { toProblem } from "../lib/problem";
+import { hasMature } from "../lib/results";
 import type { AiCost, Bridge, Card, Choices, ContentType, EngineEvent, FacecamAsk, FindOptions, JobKind, JobView, Problem, Rect, Results, SizeOption, SongCard, StepId, StepView, SwearMode, VideoSummary } from "./types";
 
 type Methods = Pick<
@@ -159,6 +160,8 @@ function cardsFor(content: ContentType): Card[] {
     sounds_on: false,
     music_on: index < 4,
     hook_on: content === "gaming",
+    mature: content === "gaming" && index === 2 ? [{ start: 1302, end: 1306, kind: "nudity", reason: "A character is shown unclothed in a cutscene." }] : [],
+    blur_mature: content === "gaming" && index === 2,
     swears: "show",
     ticked: total >= 7,
     exported: [],
@@ -315,7 +318,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     run.job = { ...run.job, state: "done", finished_at: NOW, results_ready: true };
     if (video) {
       const key = video.summary.key;
-      const options = run.options as { layout?: string; style?: string; sounds_on?: boolean; music?: boolean; hook?: boolean; swears?: SwearMode; box?: Rect | null };
+      const options = run.options as { layout?: string; style?: string; sounds_on?: boolean; music?: boolean; hook?: boolean; blur_mature?: boolean; swears?: SwearMode; box?: Rect | null };
       switch (run.job.kind) {
         case "find":
           video.summary = { ...video.summary, took_secs: 754 };
@@ -335,6 +338,8 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
           if (options.music) video.cards = video.cards.map((c, n) => (c.music_on ? c : { ...c, music_on: true, song: SONG_CARDS[n % SONG_CARDS.length] }));
           // The hook on or off for every clip.
           if (options.hook !== undefined) video.cards = video.cards.map((c) => ({ ...c, hook_on: options.hook! }));
+          // The 18+ blur on or off, on the clips that have 18+ parts.
+          if (options.blur_mature !== undefined) video.cards = video.cards.map((c) => (hasMature(c) ? { ...c, blur_mature: options.blur_mature! } : c));
           break;
         case "export": {
           const label = (SIZES[String(video.summary.height)] ?? SIZES["1080"]).find((s) => s.id === run.size)?.label ?? "1080p";

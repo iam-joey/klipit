@@ -1256,6 +1256,7 @@ pub fn rank(drafts: Vec<Draft>, sentences: &[Sentence], weights: &Weights) -> Ve
             early_energy: draft.early_energy,
             peak_at: draft.peak_at,
             striking_at: None,
+            mature: Vec::new(),
             punchlines: draft.punchlines,
             best_moment: draft.best_moment,
             joke: draft.joke,

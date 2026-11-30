@@ -223,6 +223,9 @@ fn extras_fault(clip: &ClipFile) -> Option<String> {
     {
         return Some("a zoom is not a positive amount, or is outside the video".into());
     }
+    if clip.mature.iter().any(|range| !(range.start.is_finite() && range.end.is_finite() && range.start < range.end && inside(range.start) && inside(range.end))) {
+        return Some("an 18+ stretch is empty, or is outside the video".into());
+    }
     if let Some(reason) = clip
         .effects
         .iter()

@@ -14,5 +14,5 @@
   "asked_per_wanted": 2.0,
   "weakest_kept": 4.0,
   "reaction_laugh": 5,
-  "unsafe_drops": ["nudity", "sexual"]
+  "unsafe_drops": []
 }

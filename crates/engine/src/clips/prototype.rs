@@ -404,6 +404,8 @@ fn convert(zero: Value) -> Result<(Value, Vec<String>)> {
         best_moment: None,
         lead_framed: None,
         post: None,
+        mature: Vec::new(),
+        blur_mature: None,
         steps: Vec::new(),
         kept,
     };

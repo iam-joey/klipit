@@ -83,6 +83,10 @@ pub struct Card {
     pub music_on: bool,
     /// Whether the clip opens with its best moment (the hook): its style says so. Whether it really has a lead is up to its length and where the moment is.
     pub hook_on: bool,
+    /// The 18+ parts of the clip (nudity or sexual content in the frames, as the model said): empty for a clip with none, and for one made before they were recorded.
+    pub mature: Vec<crate::clips::Mature>,
+    /// Whether those parts are blurred in the clip's reel (the clip has some and its blur is not turned off).
+    pub blur_mature: bool,
     /// What the clip does about swear words: "show", "star", "star_mute" or "star_bleep".
     pub swears: SwearMode,
     pub ticked: bool,
@@ -395,6 +399,8 @@ fn card(clip: &ClipFile, row: &ClipRow, folder: &Path) -> Card {
         sounds_on: clip.sounds.on,
         music_on: clip.music.is_some(),
         hook_on: clip.recipe.as_ref().is_some_and(|recipe| recipe.best_first),
+        mature: clip.mature.clone(),
+        blur_mature: clip.blurs_mature(),
         swears: clip.captions.swears,
         ticked: row.ticked,
         exported: row
@@ -686,6 +692,15 @@ mod tests {
         let mut hooked = clip.clone();
         hooked.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap());
         assert!(super::card(&hooked, &row, Path::new("/nowhere")).hook_on);
+        // A clip with no 18+ part has none and no blur; one with parts says them and whether they are blurred.
+        assert!(card.mature.is_empty() && !card.blur_mature);
+        let mut adult = clip.clone();
+        adult.mature = vec![crate::clips::Mature { start: 10.0, end: 11.0, kind: "nudity".into(), reason: "bare".into() }];
+        let shown = super::card(&adult, &row, Path::new("/nowhere"));
+        assert!(shown.mature.len() == 1 && shown.blur_mature);
+        adult.blur_mature = Some(false);
+        let shown = super::card(&adult, &row, Path::new("/nowhere"));
+        assert!(shown.mature.len() == 1 && !shown.blur_mature);
         with_home("results-card-song", || {
             crate::music::testing::own_songs(&paths::home(), "results-card-songs", &[("one", "Love Me Not", Some("Ann"), "hype")]);
             clip.music = Some(crate::clips::Music::new("one"));

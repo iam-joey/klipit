@@ -15,6 +15,7 @@ use anyhow::Result;
 use super::bound::{self, looped_still};
 use super::cuts;
 use super::effects;
+use super::mature;
 use super::reveal;
 use super::settings::Settings;
 use super::size::{draws_own_captions, Size};
@@ -413,7 +414,7 @@ const SMOOTH_FROM: u32 = 30_000;
 /// The filters that patch over the show's own logos and pop-ups on the source picture of one stretch, from `[u{n}]` to `[t{n}]`: `delogo`
 /// fills a box from the pixels round it, and a pop-up is patched only for the seconds it is on. None when the stretch has nothing to
 /// patch over. The patches are in pixels of the video; the layouts then crop this picture, so the dark copy behind a band is clean too.
-fn patches(n: usize, stretch: &Stretch, wanted: &Wanted) -> Vec<String> {
+fn patches(n: usize, stretch: &Stretch, wanted: &Wanted, last: &str) -> Vec<String> {
     let (clip, picture) = (wanted.clip, wanted.picture);
     let fps = picture.fps_value();
     let start = picture.source_start + picture.first_frame_at + stretch.first as f64 / fps;
@@ -447,7 +448,7 @@ fn patches(n: usize, stretch: &Stretch, wanted: &Wanted) -> Vec<String> {
     for (k, (x, y, w, h, enable)) in boxes.iter().enumerate() {
         let timed = !enable.is_empty();
         let input = if k == 0 { format!("u{n}") } else { format!("c{n}_{}", k - 1) };
-        let output = if k + 1 == boxes.len() { format!("t{n}") } else { format!("c{n}_{k}") };
+        let output = if k + 1 == boxes.len() { format!("{last}{n}") } else { format!("c{n}_{k}") };
         let blur = (w.min(h) / 4).saturating_sub(1).min(24);
         graph.push(if timed && w * h >= SMOOTH_FROM && blur >= 1 {
             format!(
@@ -460,8 +461,25 @@ fn patches(n: usize, stretch: &Stretch, wanted: &Wanted) -> Vec<String> {
     graph
 }
 
-/// The filters that draw one stretch, from the label `[t{n}]` to `[s{n}]`.
-fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Result<Vec<String>> {
+/// The filters that blur the gameplay of one stretch for the seconds of it that are an 18+ part of the clip (`ClipFile::mature`, unless the clip's blur is off),
+/// from `[w{n}]` (the stretch's picture, after the logos are patched when they are: see `patches`) to `[t{n}]` and, for a layout with a camera of its own,
+/// `[tg{n}]` (see `mature::Blurred`). None for a stretch with no such seconds, and for every clip with no 18+ part. This is the one place the blur is made: the
+/// preview's pieces, the export and the lead (a stretch of its own, drawn from other source seconds) all come here, and `draw` and `draw_staged` cut the gameplay
+/// from the blurred picture.
+fn mature_blur(n: usize, stretch: &Stretch, wanted: &Wanted) -> Option<mature::Blurred> {
+    let (clip, picture) = (wanted.clip, wanted.picture);
+    if !clip.blurs_mature() {
+        return None;
+    }
+    let fps = picture.fps_value();
+    let start = picture.source_start + picture.first_frame_at + stretch.first as f64 / fps;
+    let scale = (f64::from(picture.width) / f64::from(clip.video.width), f64::from(picture.height) / f64::from(clip.video.height));
+    mature::filters(clip, n, stretch, (start, stretch.frames as f64 / fps), (0, 0, picture.width, picture.height), |rect| pixels(rect, scale, picture))
+}
+
+/// The filters that draw one stretch, from the label `[t{n}]` to `[s{n}]`. `blurred_apart` says the gameplay is to be cut from `[tg{n}]`, the picture with the 18+
+/// parts blurred, and the camera from `[t{n}]` (see `mature::Blurred::split`).
+fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings, blurred_apart: bool) -> Result<Vec<String>> {
     let (clip, picture) = (wanted.clip, wanted.picture);
     let part = &clip.parts[stretch.part];
     let resize = settings.resize(wanted.mode);
@@ -473,7 +491,7 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
     let size = wanted.size;
     let frame_height = size.frame_height(clip.shape());
     if staged(clip, layout) {
-        return draw_staged(n, stretch, wanted, settings);
+        return draw_staged(n, stretch, wanted, settings, blurred_apart);
     }
     let mut graph = Vec::new();
     match layout {
@@ -509,16 +527,22 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
                 placement(clip, layout, "face", size)?,
                 placement(clip, layout, "game", size)?,
             );
-            graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
+            // The camera is cut from the picture as it is, and the gameplay from the picture with the 18+ parts blurred, when there are two.
+            let (a, b) = if blurred_apart {
+                (format!("t{n}"), format!("tg{n}"))
+            } else {
+                graph.push(format!("[t{n}]split=2[a{n}][b{n}]"));
+                (format!("a{n}"), format!("b{n}"))
+            };
             if layout == GAME_WITH_INSET {
                 // The game is placed on the canvas and the camera's small window goes over it.
                 graph.push(format!(
-                    "[b{n}]{},{}[g{n}]",
+                    "[{b}]{},{}[g{n}]",
                     crop_filter(pixels(game, scale, picture)),
                     place_filter(game_at, resize, size, frame_height, false)
                 ));
                 graph.push(format!(
-                    "[a{n}]{},scale={}:{}:flags={resize}[f{n}]",
+                    "[{a}]{},scale={}:{}:flags={resize}[f{n}]",
                     crop_filter(pixels(face, scale, picture)),
                     face_at.2,
                     face_at.3
@@ -529,12 +553,12 @@ fn draw(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Re
                 ));
             } else {
                 graph.push(format!(
-                    "[a{n}]{},{}[f{n}]",
+                    "[{a}]{},{}[f{n}]",
                     crop_filter(pixels(face, scale, picture)),
                     place_filter(face_at, resize, size, frame_height, false)
                 ));
                 graph.push(format!(
-                    "[b{n}]{},scale={}:{}:flags={resize}[g{n}]",
+                    "[{b}]{},scale={}:{}:flags={resize}[g{n}]",
                     crop_filter(pixels(game, scale, picture)),
                     game_at.2,
                     game_at.3
@@ -658,7 +682,7 @@ fn pixels_of(clip: &ClipFile, layout: &str, key: &str, piece: &str, size: Size) 
 }
 
 /// The filters that draw one stretch of a layout that is staged: each piece cropped, scaled, rounded and put on the background.
-fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings) -> Result<Vec<String>> {
+fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings, blurred_apart: bool) -> Result<Vec<String>> {
     let (clip, picture) = (wanted.clip, wanted.picture);
     let part = &clip.parts[stretch.part];
     let (layout, size) = (part.layout.as_str(), wanted.size);
@@ -674,6 +698,8 @@ fn draw_staged(n: usize, stretch: &Stretch, wanted: &Wanted, settings: &Settings
             at,
             radius: pixels_of(clip, layout, "corners", name, size),
             ring: pixels_of(clip, layout, "rings", name, size),
+            // The gameplay is cut from the picture with the 18+ parts blurred, when there are two pictures (see `mature::Blurred::split`).
+            from: (blurred_apart && mature::is_gameplay(name)).then(|| format!("tg{n}")),
         })
         .collect();
     let lowest = pieces.iter().map(|piece| piece.at.1 + piece.at.3).max().unwrap_or(0);
@@ -1093,13 +1119,19 @@ pub fn build(wanted: &Wanted, settings: &Settings) -> Result<Plan> {
                 "PTS-STARTPTS",
             )
         };
-        let covered = patches(n, stretch, wanted);
-        graph.push(format!(
-            "[v{n}]trim=start={from:.6}:end={to:.6},setpts={set}[{}{n}]",
-            if covered.is_empty() { 't' } else { 'u' }
-        ));
+        // The source picture of the stretch: the show's own logos patched over (`u`), then the 18+ parts blurred (`w`), whichever the stretch has.
+        let blurred = mature_blur(n, stretch, wanted);
+        let covered = patches(n, stretch, wanted, if blurred.is_some() { "w" } else { "t" });
+        let first = match (covered.is_empty(), blurred.is_some()) {
+            (false, _) => 'u',
+            (true, true) => 'w',
+            (true, false) => 't',
+        };
+        graph.push(format!("[v{n}]trim=start={from:.6}:end={to:.6},setpts={set}[{first}{n}]"));
         graph.extend(covered);
-        graph.extend(draw(n, stretch, wanted, settings)?);
+        let split = blurred.as_ref().is_some_and(|blurred| blurred.split);
+        graph.extend(blurred.into_iter().flat_map(|blurred| blurred.graph));
+        graph.extend(draw(n, stretch, wanted, settings, split)?);
         before += stretch.frames;
     }
     // A stand-in is half a frame after its frame, a quarter of a frame from any frame that stays.
@@ -3045,5 +3077,189 @@ mod tests {
         assert_eq!(poor_on_video(&[(1.0, 2.0)], 0.0, 0.0), [(1.0, 2.0)]);
         // The lead starts 10 s into the clip and is 6 s long: the part of a poor stretch that is in it is there too, and every one is 6 s later.
         assert_eq!(poor_on_video(&[(9.0, 11.0), (20.0, 21.0)], 10.0, 6.0), [(0.0, 1.0), (15.0, 17.0), (26.0, 27.0)]);
+    }
+
+    /// `leading()` with two 18+ parts: 21.0 to 23.0 s of the stream (inside the lead, which plays 20 to 26) and 12.0 to 13.0 s (in the clip, which plays 10 to 30).
+    fn mature_clip() -> ClipFile {
+        let mut clip = leading();
+        let part = |start: f64, end: f64| crate::clips::Mature { start, end, kind: "nudity".into(), reason: "bare".into() };
+        clip.mature = vec![part(21.0, 23.0), part(12.0, 13.0)];
+        clip
+    }
+
+    #[test]
+    fn the_gameplay_is_blurred_only_for_the_seconds_of_an_18_plus_part_in_the_lead_and_in_the_clip_and_in_no_other_job() {
+        let picture = picture();
+        let clip = mature_clip();
+        let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&plan);
+        // The lead (stretch 0, from 20 s of the stream) is blurred from its 1st to its 3rd second; the clip (stretch 1, from 10 s) from its 2nd to its 3rd and, where the
+        // lead's own part is, from its 11th to its 13th (the same source seconds are in both); the picture the layout crops is the blurred one, so the preview, the
+        // final and the lead all get it from this one place.
+        assert!(graph.contains("[v0]trim=start=0.000000:end=6.000000,setpts=PTS-STARTPTS[w0];"), "{graph}");
+        assert!(graph.contains("[v1]trim=start=0.000000:end=20.000000,setpts=PTS-STARTPTS[w1];"), "{graph}");
+        assert!(graph.contains("[w0]split=2[mk0][mb0];[mb0]crop=606:1080:838:0,scale=36:66:flags=area,boxblur=3:2,scale=606:1080:flags=bilinear[mz0];[mk0][mz0]overlay=838:0:enable='between(t,1.000,3.000)'[t0];"), "{graph}");
+        assert!(graph.contains("overlay=838:0:enable='between(t,2.000,3.000)+between(t,11.000,13.000)'[t1];"), "{graph}");
+        // The layout then crops and places the blurred picture as it always did.
+        assert!(graph.contains("[t0]crop=606:1080:838:0,scale=1080:1920"), "{graph}");
+        // A clip with no 18+ part, with the blur turned off, or with the parts and a stretch that meets none: no blur filter, and the job is the one it was.
+        let plain = build(&wanted(&leading(), &picture, Mode::Final), &settings()).unwrap();
+        assert!(!graph_of(&plain).contains("boxblur"));
+        let mut off = mature_clip();
+        off.blur_mature = Some(false);
+        assert_eq!(build(&wanted(&off, &picture, Mode::Final), &settings()).unwrap(), plain);
+        assert_eq!(plain, build(&wanted(&leading(), &picture, Mode::Final), &settings()).unwrap());
+        let job = |clip: &ClipFile, window: Window| {
+            let mut job = wanted(clip, &picture, Mode::Draft);
+            job.stage = Stage::Base;
+            job.window = Some(window);
+            job.sound = None;
+            build(&job, &settings()).unwrap()
+        };
+        // The clip's frames 200 to 225 of the video (source 12 to 13 s) have it; 8 to 10 s of the clip (frames 350 to 400 of the video) do not.
+        assert!(graph_of(&job(&clip, Window { from: 150 + 50, to: 150 + 75 })).contains("boxblur"));
+        let outside = Window { from: 150 + 200, to: 150 + 250 };
+        assert_eq!(job(&clip, outside), job(&leading(), outside));
+        // A piece in the lead that has the blur says so on its own clock, from the piece's first frame.
+        let piece = job(&clip, Window { from: 10, to: 100 });
+        assert!(graph_of(&piece).contains("enable='between(t,0.600,2.600)'"), "{}", graph_of(&piece));
+    }
+
+    /// A gaming clip of one second (10 to 11 s of the stream) in `layout`, with 18+ parts at 10.2 to 10.6 s, with the crops and placements of the layout's tests.
+    fn gaming_with_mature(layout: &str) -> ClipFile {
+        let mut clip = planned();
+        clip.kept = vec![Span { start: 10.0, end: 11.0 }];
+        clip.cuts.clear();
+        clip.mature = vec![crate::clips::Mature { start: 10.2, end: 10.6, kind: "nudity".into(), reason: "bare".into() }];
+        clip.parts[0].layout = layout.into();
+        clip.parts[0].crop.clear();
+        let (crops, placement): (Vec<(&str, Rect)>, serde_json::Value) = match layout {
+            FACECAM_ABOVE_GAMEPLAY => (vec![("face", rect(0, 470, 390, 220)), ("game", rect(390, 0, 1216, 1080))], json!({"face": {"x": 0, "y": 290, "width": 1080, "height": 608}, "game": {"x": 0, "y": 898, "width": 1080, "height": 959}})),
+            GAME_WITH_WINDOW => (vec![("window", rect(100, 480, 270, 270)), ("game", rect(480, 0, 845, 1080))], json!({"window": {"x": 24, "y": 1346, "width": 340, "height": 340}, "game": {"x": 0, "y": 330, "width": 1080, "height": 1380}})),
+            GAME_BOX_WITH_CAMERA => (vec![("inset", rect(0, 460, 480, 270)), ("game", rect(552, 0, 1296, 1080))], json!({"inset": {"x": 0, "y": 1280, "width": 700, "height": 394}, "game": {"x": 0, "y": 510, "width": 1080, "height": 900}})),
+            GAME_ONLY => (vec![("picture", rect(390, 0, 1216, 1080))], json!({"picture": {"x": 0, "y": 330, "width": 1080, "height": 960}})),
+            _ => (vec![("picture", rect(0, 0, 606, 400))], json!({"picture": {"x": 0, "y": 400, "width": 1080, "height": 713}})),
+        };
+        for (name, crop) in crops {
+            clip.parts[0].crop.insert(name.into(), crop);
+        }
+        clip.layout_settings.entry(layout.into()).or_default().insert("placement".into(), placement);
+        clip
+    }
+
+    #[test]
+    fn a_layout_with_a_camera_of_its_own_cuts_the_camera_from_the_sharp_picture_and_the_gameplay_from_the_blurred_one_whether_it_is_staged_or_not() {
+        let picture = picture();
+        // Plain: the camera and the gameplay are the two pictures, with no split of one.
+        let clip = gaming_with_mature(FACECAM_ABOVE_GAMEPLAY);
+        let plan = build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap();
+        let graph = graph_of(&plan);
+        assert!(graph.contains("[w0]split=3[t0][mk0][mb0];[mb0]crop=1216:1080:390:0,scale=76:66:flags=area,boxblur=3:2,scale=1216:1080:flags=bilinear[mz0];[mk0][mz0]overlay=390:0:enable='between(t,0.200,0.600)'[tg0];"), "{graph}");
+        assert!(graph.contains("[t0]crop=390:220:0:470,") && graph.contains("[tg0]crop=1216:1080:390:0,"), "{graph}");
+        assert!(!graph.contains("[a0]") && !graph.contains("[b0]"), "{graph}");
+        // Staged (a game box with a camera, a window, or any frame given a background): the same two pictures, each split for the pieces cut from it.
+        for layout in [GAME_BOX_WITH_CAMERA, GAME_WITH_WINDOW] {
+            let clip = gaming_with_mature(layout);
+            let graph = graph_of(&build(&wanted(&clip, &picture, Mode::Final), &settings()).unwrap()).to_string();
+            assert!(graph.contains("[w0]split=3[t0][mk0][mb0];") && graph.contains("overlay="), "{layout}: {graph}");
+            assert!(graph.contains("[tg0]split=1[i0_0];") || graph.contains("[tg0]split=1[i0_0]"), "{layout}: {graph}");
+            assert!(graph.contains("[t0]split=1[i0_1]"), "{layout}: {graph}");
+            // The game (the first piece) is read from the blurred picture and the camera from the sharp one.
+            assert!(graph.contains("[i0_0]crop=") && graph.contains("[i0_1]crop="), "{layout}: {graph}");
+        }
+        let staged = {
+            let mut clip = gaming_with_mature(FACECAM_ABOVE_GAMEPLAY);
+            clip.recipe = Some(serde_json::from_value(json!({"name": "x", "bg": {"kind": "blur"}})).unwrap());
+            clip
+        };
+        let graph = graph_of(&build(&wanted(&staged, &picture, Mode::Final), &settings()).unwrap()).to_string();
+        // With a blurred background there is a copy of the picture for it too: from the blurred picture, so that the background shows nothing either.
+        assert!(graph.contains("[t0]split=1[i0_0]") && graph.contains("[tg0]split=2[i0_1][i0_2]"), "{graph}");
+        // A layout that is only the gameplay has one picture, blurred; the camera band has no gameplay and nothing is blurred.
+        let graph = graph_of(&build(&wanted(&gaming_with_mature(GAME_ONLY), &picture, Mode::Final), &settings()).unwrap()).to_string();
+        assert!(graph.contains("[w0]split=2[mk0][mb0];") && graph.contains("[mk0][mz0]overlay=390:0:enable='between(t,0.200,0.600)'[t0];") && !graph.contains("[tg0]"), "{graph}");
+        let band = graph_of(&build(&wanted(&gaming_with_mature(CAMERA_BAND), &picture, Mode::Final), &settings()).unwrap()).to_string();
+        assert!(!band.contains("boxblur"), "{band}");
+        // With no `game` and no `picture` crop the whole picture is the region.
+        let mut bare = gaming_with_mature(GAME_ONLY);
+        bare.parts[0].crop.clear();
+        assert_eq!(mature::region(&bare.parts[0], (0, 0, 1920, 1080), |_| (0, 0, 0, 0)), (0, 0, 1920, 1080));
+        // A clip with no 18+ part is the graph it was in every one of these layouts.
+        for layout in [FACECAM_ABOVE_GAMEPLAY, GAME_BOX_WITH_CAMERA, GAME_WITH_WINDOW, GAME_ONLY] {
+            let mut plain = gaming_with_mature(layout);
+            plain.mature.clear();
+            let graph = graph_of(&build(&wanted(&plain, &picture, Mode::Final), &settings()).unwrap()).to_string();
+            assert!(!graph.contains("[w0]") && !graph.contains("[tg0]") && !graph.contains("boxblur"), "{layout}: {graph}");
+        }
+    }
+
+    /// The gray pixels of the crop `w`:`h`:`x`:`y` of the frame at `at` seconds of `video`.
+    fn gray(video: &Path, at: f64, (w, h, x, y): (u32, u32, u32, u32)) -> Vec<u8> {
+        let out = std::process::Command::new(crate::intake::media::tool("ffmpeg").unwrap())
+            .args(["-v", "error", "-ss", &format!("{at}"), "-i"])
+            .arg(video)
+            .args(["-frames:v", "1", "-vf", &format!("crop={w}:{h}:{x}:{y},format=gray"), "-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stdout.len() == (w * h) as usize, "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    }
+
+    /// How far apart two pictures are, as the mean difference of their pixels.
+    fn apart(a: &[u8], b: &[u8]) -> f64 {
+        a.iter().zip(b).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / a.len() as f64
+    }
+
+    #[test]
+    fn ffmpeg_runs_the_blur_of_every_layout_and_only_the_gameplay_is_blurred_only_in_the_range_while_the_camera_stays_as_it_was() {
+        let Ok(ffmpeg) = crate::intake::media::tool("ffmpeg") else { return };
+        let Ok(encoders) = super::super::encode::encoders() else { return };
+        if !encoders.x264 {
+            return;
+        }
+        let folder = std::env::temp_dir().join(format!("clipkit-blur-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = folder.join("section.mp4");
+        // Four seconds of busy picture, from 9 s of the stream.
+        let made = std::process::Command::new(ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=4", "-pix_fmt", "yuv420p", "-g", "5"])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mut picture = picture();
+        picture.file = source;
+        // Each layout, once with the blur and once without: the gameplay's pixels differ at 0.4 s (in the range, 0.2 to 0.6 s of the clip) and not at 0.9 s; where the
+        // camera is (the staged layouts put it at other places) it does not differ at all.
+        let layouts = [
+            (FACECAM_ABOVE_GAMEPLAY, (1000, 400, 40, 1000), (1000, 400, 40, 320)),
+            (GAME_BOX_WITH_CAMERA, (1000, 400, 40, 700), (600, 300, 40, 1300)),
+            (GAME_WITH_WINDOW, (1000, 400, 40, 700), (200, 200, 100, 1400)),
+            (GAME_ONLY, (1000, 400, 40, 700), (0, 0, 0, 0)),
+        ];
+        for (layout, game, camera) in layouts {
+            let clip = gaming_with_mature(layout);
+            let mut off = clip.clone();
+            off.blur_mature = Some(false);
+            let render = |clip: &ClipFile, name: &str| {
+                let out = folder.join(format!("{layout}-{name}.mp4"));
+                let mut job = wanted(clip, &picture, Mode::Final);
+                job.sound = None;
+                job.out = &out;
+                let plan = build(&job, &settings()).unwrap();
+                super::super::encode::run_plan(&plan, &super::super::Cancel::default(), &mut |_| {}).unwrap_or_else(|error| panic!("{layout}: {error:#}\n{}", plan.args.join(" ")));
+                out
+            };
+            let (blurred, sharp) = (render(&clip, "on"), render(&off, "off"));
+            let moved = apart(&gray(&blurred, 0.4, game), &gray(&sharp, 0.4, game));
+            let still = apart(&gray(&blurred, 0.9, game), &gray(&sharp, 0.9, game));
+            assert!(moved > 8.0, "{layout}: the gameplay is blurred in the range ({moved})");
+            assert!(still < 3.0, "{layout}: and as it was outside it ({still})");
+            if camera.0 > 0 {
+                let kept = apart(&gray(&blurred, 0.4, camera), &gray(&sharp, 0.4, camera));
+                assert!(kept < 3.0, "{layout}: the camera is not blurred ({kept})");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

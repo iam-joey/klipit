@@ -360,6 +360,41 @@ describe("Results with clips", () => {
     expect(restyle).toHaveBeenLastCalledWith("youtube-speed", { hook: true });
   });
 
+  it("has a Blur 18+ parts switch on a video with an 18+ clip, on as the clips have it, and an 18+ badge on that clip only, and sends the switch alone", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards", { key: "youtube-speed", jobId: null }, false);
+    const restyle = vi.spyOn(bridge, "restyle");
+    await screen.findAllByRole("article");
+    const blur = () => screen.getByRole("switch", { name: "Blur 18+ parts" });
+    expect(blur().getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/Blurs the game picture where it shows nudity or sexual content/)).toBeTruthy();
+    const badged = screen.getAllByRole("article").filter((card) => within(card).queryByText("18+"));
+    expect(badged.map((card) => card.getAttribute("aria-label"))).toEqual(["First time seeing the secret door"]);
+    const apply = screen.getByRole("button", { name: "Apply to all clips" });
+    // Off and on again is where it started: nothing to apply.
+    await user.click(blur());
+    await user.click(blur());
+    expect(apply.hasAttribute("disabled")).toBe(true);
+    await user.click(blur());
+    await user.click(apply);
+    expect(restyle).toHaveBeenCalledWith("youtube-speed", { blur_mature: false });
+    // Once the clips are drawn again the clip says its blur is off, and the switch reads back off.
+    await screen.findByText("Changing the look of your clips");
+    await waitFor(() => expect(blur().getAttribute("aria-checked")).toBe("false"), { timeout: 4000 });
+    expect(within(badged[0]).getByText("18+").getAttribute("title")).toContain("the blur is off");
+    await user.click(blur());
+    await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
+    expect(restyle).toHaveBeenLastCalledWith("youtube-speed", { blur_mature: true });
+  });
+
+  it("has no Blur 18+ parts switch and no 18+ badge on a video none of whose clips has an 18+ part", async () => {
+    await open("cards");
+    await screen.findAllByRole("article");
+    expect(screen.getByRole("switch", { name: "Music for all clips" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Blur 18+ parts" })).toBeNull();
+    expect(screen.queryByText("18+")).toBeNull();
+  });
+
   it("has no Hook switch on a podcast video", async () => {
     await open("cards");
     await screen.findAllByRole("article");

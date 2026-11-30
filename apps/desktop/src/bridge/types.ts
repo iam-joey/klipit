@@ -549,6 +549,10 @@ export interface Card {
   music_on: boolean;
   /** Whether the clip opens with its best moment (the hook): its style says so. A clip with no room for a lead plays from its beginning all the same. */
   hook_on: boolean;
+  /** The 18+ parts of the clip (nudity or sexual content in the frames, as the model that looked at them said), as stretches of the source video. Empty for a clip with none and for one made before they were recorded. */
+  mature?: MatureRange[];
+  /** Whether those parts are blurred in the clip's reel: it has some and the blur is not turned off. */
+  blur_mature?: boolean;
   swears: SwearMode;
   ticked: boolean;
   exported: ExportedFile[];
@@ -619,6 +623,16 @@ export interface Results {
   picture_cleared: boolean;
 }
 
+/** One 18+ stretch of a gaming clip, in seconds of the source video. */
+export interface MatureRange {
+  start: number;
+  end: number;
+  /** "nudity" or "sexual". */
+  kind: string;
+  /** One line: what is shown. */
+  reason: string;
+}
+
 /** Changes to every clip of a video, re-rendered without asking the model again. Leave a field out to leave it as it is. */
 export interface RestyleOptions {
   /** A layout id, or "auto" to let the engine choose for each clip. */
@@ -632,6 +646,8 @@ export interface RestyleOptions {
   music?: boolean;
   /** true puts the best moment first on every clip (the hook, for gaming videos); false takes it off every clip. */
   hook?: boolean;
+  /** true blurs the 18+ parts of every clip that has some; false shows them. A clip with none is not touched. Can go with a Style Studio look. */
+  blur_mature?: boolean;
   /** A look from Style Studio (see `applyStyle`). Not together with `layout`, `style`, `music` or `hook`. */
   studio?: StyleChoice;
   /** Only this clip, by its id; every clip of the video when left out. */

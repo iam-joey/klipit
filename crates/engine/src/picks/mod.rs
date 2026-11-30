@@ -352,6 +352,10 @@ pub struct Pick {
     /// clip opens with it when its style says so. `None` for a podcast clip, and when nothing on the screen is striking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub striking_at: Option<f64>,
+    /// The stretches of a gaming clip (seconds of the stream) where the frames show nudity or sexual content, as the model that looked at them said: the
+    /// clip keeps them and its render blurs the gameplay there. Empty for a podcast clip and for a clip with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mature: Vec<crate::clips::Mature>,
     /// Where the laughs and payoffs land (up to three), each with its kind and time, for the sound effects.
     #[serde(default)]
     pub punchlines: Vec<Punchline>,

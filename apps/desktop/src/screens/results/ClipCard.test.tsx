@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createMockBridge } from "../../bridge/mock";
 import type { Card, QuickLook } from "../../bridge/types";
@@ -45,6 +45,28 @@ describe("a clip card says how the clip was picked", () => {
   it("has no badge for a clip made before the length was recorded", () => {
     show({});
     expect(screen.queryByText(/^(Short|Long)/)).toBeNull();
+  });
+});
+
+describe("a clip card with 18+ parts", () => {
+  const range = { start: 21340.5, end: 21345, kind: "nudity", reason: "A character is shown unclothed in a cutscene." };
+
+  it("has an 18+ badge that names what is shown and says the parts are blurred", () => {
+    show({}, { ...card, mature: [range], blur_mature: true });
+    const badge = screen.getByText("18+");
+    expect(badge.getAttribute("title")).toContain("A character is shown unclothed in a cutscene.");
+    expect(badge.getAttribute("title")).toContain("Blurred in the reel.");
+  });
+
+  it("says when the blur is off, and has no badge for a clip with no 18+ part or one made before they were recorded", () => {
+    show({}, { ...card, mature: [range], blur_mature: false });
+    expect(screen.getByText("18+").getAttribute("title")).toContain("the blur is off");
+    cleanup();
+    show({}, { ...card, mature: [], blur_mature: false });
+    expect(screen.queryByText("18+")).toBeNull();
+    cleanup();
+    show({});
+    expect(screen.queryByText("18+")).toBeNull();
   });
 });
 

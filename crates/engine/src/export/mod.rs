@@ -20,6 +20,7 @@ pub mod check;
 pub(crate) mod cuts;
 mod effects;
 pub(crate) mod encode;
+mod mature;
 pub(crate) mod plan;
 mod reveal;
 pub(crate) mod settings;

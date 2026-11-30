@@ -1,5 +1,6 @@
 //! Replays only the model's look at the frames of a gaming video's saved picks (the "Watching the picked moments" step), on the pictures already on disk,
-//! and prints what it answers for each clip: the screen line, the kind of content Instagram objects to and why, whether the clip is kept.
+//! and prints what it answers for each clip: the screen line, the kind of content Instagram objects to and why, the pictures that show it and the 18+ stretches (seconds
+//! of the stream) the clip would get from them, whether the clip is kept.
 //!
 //!     CLIPKIT_HOME=<home> cargo run --release --example frames_replay -- <video folder> [--picks 3,7] [--out answers.json]
 //!
@@ -38,6 +39,7 @@ fn main() -> anyhow::Result<()> {
         let mut images = Vec::new();
         let mut subjects = Vec::new();
         let mut numbered = Vec::new();
+        let mut shown_at: Vec<Vec<f64>> = Vec::new();
         for &number in batch {
             let pick = &picks[number - 1];
             let found = vision::frames(&folder, &manifest, pick.start, pick.end, &frames_dir, &format!("r{batch_number}-{number}"))?;
@@ -51,6 +53,7 @@ fn main() -> anyhow::Result<()> {
                 joke: pick.joke.as_ref().map(|joke| (joke.line.as_str(), joke.why.as_str())),
                 frames: found.iter().map(|(at, _)| *at).collect(),
             });
+            shown_at.push(found.iter().map(|(at, _)| *at).collect());
             images.extend(found.into_iter().map(|(_, file)| file));
             numbered.push(number);
         }
@@ -62,12 +65,20 @@ fn main() -> anyhow::Result<()> {
         };
         let reply = model::ask_json(&*provider, &prompt, &vision::schema(), &options)?;
         let answers: Vec<vision::Seen> = serde_json::from_value(reply["clips"].clone())?;
-        for answer in answers {
+        for mut answer in answers {
             let number = numbered[answer.id - 1];
+            answer.shown_at.clone_from(&shown_at[answer.id - 1]);
+            let pick = &picks[number - 1];
+            let mature = if answer.unsafe_for_instagram.is_mature() {
+                clipkit_engine::clips::mature_ranges(answer.unsafe_for_instagram.word(), &answer.unsafe_reason, &answer.unsafe_pictures, &answer.shown_at, pick.start, pick.end)
+            } else {
+                Vec::new()
+            };
             let dropped = vision::unsafe_drop(&answer);
             println!("pick {number:>2}  unsafe_for_instagram: {:<6} keep: {:<5}  {}  | {}", answer.unsafe_for_instagram.word(), answer.keep, if dropped.is_some() { "DROPPED" } else { "kept   " }, answer.unsafe_reason);
+            println!("          pictures at {:?} s; flagged pictures {:?}; 18+ stretches {:?}", answer.shown_at.iter().map(|at| (at * 10.0).round() / 10.0).collect::<Vec<_>>(), answer.unsafe_pictures, mature.iter().map(|range| (range.start, range.end)).collect::<Vec<_>>());
             println!("          on screen: {}", answer.on_screen);
-            all.push(serde_json::json!({"pick": number, "title": picks[number - 1].title, "unsafe_for_instagram": answer.unsafe_for_instagram.word(), "unsafe_reason": answer.unsafe_reason, "keep": answer.keep, "dead_screen": answer.dead_screen, "on_screen": answer.on_screen}));
+            all.push(serde_json::json!({"pick": number, "title": picks[number - 1].title, "unsafe_for_instagram": answer.unsafe_for_instagram.word(), "unsafe_reason": answer.unsafe_reason, "unsafe_pictures": answer.unsafe_pictures, "pictures_at": answer.shown_at, "mature": mature, "keep": answer.keep, "dead_screen": answer.dead_screen, "on_screen": answer.on_screen}));
         }
     }
     let _ = std::fs::remove_dir_all(&frames_dir);

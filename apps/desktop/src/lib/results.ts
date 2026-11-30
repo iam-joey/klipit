@@ -111,8 +111,13 @@ export function sizeNote(size: SizeOption): string {
   return SIZE_NOTES[size.id];
 }
 
+/** Whether a clip has 18+ parts (nudity or sexual content in its frames, as the model said). A clip made before they were recorded has none. */
+export function hasMature(card: Card): boolean {
+  return (card.mature?.length ?? 0) > 0;
+}
+
 /** The changes in a restyle bar, without what is as it was. Empty when nothing changed. */
-export function restyleChanges(now: { layout: string; style: string; soundsOn: boolean; volume: number; musicOn: boolean; hookOn: boolean; swears: SwearMode }, was: { soundsOn: boolean; volume: number; musicOn: boolean; hookOn: boolean; swears: SwearMode }): RestyleOptions {
+export function restyleChanges(now: { layout: string; style: string; soundsOn: boolean; volume: number; musicOn: boolean; hookOn: boolean; blurOn: boolean; swears: SwearMode }, was: { soundsOn: boolean; volume: number; musicOn: boolean; hookOn: boolean; blurOn: boolean; swears: SwearMode }): RestyleOptions {
   const changes: RestyleOptions = {};
   if (now.layout) changes.layout = now.layout;
   if (now.style) changes.style = now.style;
@@ -120,6 +125,7 @@ export function restyleChanges(now: { layout: string; style: string; soundsOn: b
   if (now.volume !== was.volume) changes.sounds_volume = now.volume;
   if (now.musicOn !== was.musicOn) changes.music = now.musicOn;
   if (now.hookOn !== was.hookOn) changes.hook = now.hookOn;
+  if (now.blurOn !== was.blurOn) changes.blur_mature = now.blurOn;
   if (now.swears !== was.swears) changes.swears = now.swears;
   return changes;
 }

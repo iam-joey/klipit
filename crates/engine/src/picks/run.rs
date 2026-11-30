@@ -336,6 +336,7 @@ fn look_at_picks(job: &Job, picks: &mut Vec<super::Pick>, count: usize, signals:
         let mut images: Vec<std::path::PathBuf> = Vec::new();
         let mut subjects: Vec<vision::Subject> = Vec::new();
         let mut numbered: Vec<usize> = Vec::new();
+        let mut shown_at: Vec<Vec<f64>> = Vec::new();
         for &index in batch {
             let pick = &picks[index];
             let tag = format!("p{batch_number}-{index}");
@@ -354,6 +355,7 @@ fn look_at_picks(job: &Job, picks: &mut Vec<super::Pick>, count: usize, signals:
                 joke: pick.joke.as_ref().map(|joke| (joke.line.as_str(), joke.why.as_str())),
                 frames: found.iter().map(|(at, _)| *at).collect(),
             });
+            shown_at.push(found.iter().map(|(at, _)| *at).collect());
             images.extend(found.into_iter().map(|(_, file)| file));
             numbered.push(index);
         }
@@ -375,26 +377,29 @@ fn look_at_picks(job: &Job, picks: &mut Vec<super::Pick>, count: usize, signals:
             }
         };
         let answers: Vec<vision::Seen> = reply_clips(job.provider, &reply)?;
-        for answer in answers {
-            if let Some(index) = answer.id.checked_sub(1).and_then(|at| numbered.get(at)) {
-                verdicts.push((*index, answer));
+        for mut answer in answers {
+            if let Some(place) = answer.id.checked_sub(1).filter(|at| *at < numbered.len()) {
+                // The pictures the answer names are told apart from the seconds they were taken at.
+                answer.shown_at.clone_from(&shown_at[place]);
+                verdicts.push((numbered[place], answer));
             }
         }
     }
     if verdicts.is_empty() {
         return Ok(false);
     }
-    let gone = apply_looks(picks, count, &verdicts, name.as_deref(), dropped);
+    let gone = apply_looks(picks, count, &verdicts, name.as_deref(), &crate::gaming::limits::unsafe_drops(), dropped);
     tracing::info!(looked = verdicts.len(), dropped = gone, "gaming: the model looked at the frames of the picked clips");
     Ok(true)
 }
 
 /// Applies what the model saw (`verdicts`: the place of a pick among the first `count`, and what was said of it) to the picks: the title
 /// and the screen line of each, a drop for one with nothing funny or striking in it, and the first `count` that stay in order of their
-/// new totals. A pick is judged once: of two answers for the same pick (a reply can repeat an id) the first counts. A pick whose frames show nudity
-/// or sexual content (as far as `limits.json` says) is dropped whatever else is said of it, with the reason in `unsafe_dropped` and the log; one that shows
-/// extreme gore stays, marked in its notes. Returns how many were dropped.
-fn apply_looks(picks: &mut Vec<super::Pick>, count: usize, verdicts: &[(usize, crate::gaming::vision::Seen)], name: Option<&str>, unsafe_dropped: &mut Dropped) -> usize {
+/// new totals. A pick is judged once: of two answers for the same pick (a reply can repeat an id) the first counts. A pick whose frames show a kind of content
+/// that `drops` lists (`limits.json`: none by default) is dropped whatever else is said of it, with the reason in `unsafe_dropped` and the log. Nudity and sexual
+/// content that is not dropped stays with the stretches that show it (`Pick::mature`: the reel blurs them), and extreme gore stays marked in its notes. Returns how
+/// many were dropped.
+fn apply_looks(picks: &mut Vec<super::Pick>, count: usize, verdicts: &[(usize, crate::gaming::vision::Seen)], name: Option<&str>, drops: &[String], unsafe_dropped: &mut Dropped) -> usize {
     use crate::gaming::vision;
     let mut judged = std::collections::BTreeSet::new();
     let mut dropped: Vec<usize> = Vec::new();
@@ -402,7 +407,7 @@ fn apply_looks(picks: &mut Vec<super::Pick>, count: usize, verdicts: &[(usize, c
         if *index >= picks.len() || !judged.insert(*index) {
             continue;
         }
-        if let Some(reason) = vision::unsafe_drop(seen) {
+        if let Some(reason) = vision::unsafe_drop_of(seen, drops) {
             tracing::info!(title = picks[*index].title.as_str(), reason = reason.as_str(), "gaming: a clip dropped for what its frames show");
             unsafe_dropped.unsafe_content += 1;
             unsafe_dropped.unsafe_reasons.push(format!("{} ({:.0} s): {reason}", picks[*index].title, picks[*index].start));
@@ -775,7 +780,7 @@ mod gaming_tests {
     use crate::gaming::vision::{Safety, Seen};
 
     fn seen(keep: bool, screen_funny: u8, title: &str) -> Seen {
-        Seen { id: 1, on_screen: "An NPC flips a car.".into(), screen_funny, keep, dead_screen: false, unrelated_cut: false, striking_at: 0.0, unsafe_for_instagram: Safety::None, unsafe_reason: String::new(), title: title.into() }
+        Seen { id: 1, on_screen: "An NPC flips a car.".into(), screen_funny, keep, dead_screen: false, unrelated_cut: false, striking_at: 0.0, unsafe_for_instagram: Safety::None, unsafe_reason: String::new(), unsafe_pictures: Vec::new(), shown_at: Vec::new(), title: title.into() }
     }
 
     fn picks() -> Vec<super::super::Pick> {
@@ -793,7 +798,7 @@ mod gaming_tests {
         let mut picks = picks();
         // Of the first four: the second has nothing in it, the third is the funniest on the screen, the first is dull on it.
         let verdicts = vec![(0, seen(true, 0, "Speed stands still 😂")), (1, seen(false, 0, "x")), (2, seen(true, 10, "Speed flips a car 😂")), (3, seen(true, 5, "Speed waves 😂"))];
-        assert_eq!(apply_looks(&mut picks, 4, &verdicts, Some("Speed"), &mut Dropped::default()), 1);
+        assert_eq!(apply_looks(&mut picks, 4, &verdicts, Some("Speed"), &[], &mut Dropped::default()), 1);
         let starts: Vec<f64> = picks.iter().map(|pick| pick.start).collect();
         // 8.0 - 0.6, 6.0 + 0.6 and 5.0 are the looked ones, best first; the one that was not looked at stays last.
         assert_eq!(starts, [0.0, 200.0, 300.0, 400.0]);
@@ -801,36 +806,57 @@ mod gaming_tests {
         assert_eq!(picks[3].title, "Speed does the long thing number 4 😂");
         // A dull screen can put a pick behind the next one.
         let mut picks = self::picks();
-        apply_looks(&mut picks, 2, &[(0, seen(true, 0, "Speed stands still 😂")), (1, seen(true, 10, "Speed flips a car 😂"))], Some("Speed"), &mut Dropped::default());
+        apply_looks(&mut picks, 2, &[(0, seen(true, 0, "Speed stands still 😂")), (1, seen(true, 10, "Speed flips a car 😂"))], Some("Speed"), &[], &mut Dropped::default());
         assert_eq!(picks.iter().map(|pick| pick.start).collect::<Vec<_>>(), [100.0, 0.0, 200.0, 300.0, 400.0]);
     }
 
     #[test]
-    fn a_clip_whose_frames_show_nudity_or_sexual_content_is_dropped_with_its_reason_gore_is_kept_and_marked_and_game_violence_is_nothing() {
-        let with = |kind: Safety, reason: &str| Seen { unsafe_for_instagram: kind, unsafe_reason: reason.into(), ..seen(true, 9, "Speed does a thing 😂") };
+    fn a_clip_whose_frames_show_nudity_or_sexual_content_is_kept_with_the_stretches_that_show_it_gore_is_kept_and_marked_and_game_violence_is_nothing() {
+        // Pictures every 3 s of a 40 s clip, as numbered for the model.
+        let shown: Vec<f64> = (0..14).map(|i| f64::from(i) * 3.0).collect();
+        let with = |kind: Safety, reason: &str, pictures: &[u32]| Seen { unsafe_for_instagram: kind, unsafe_reason: reason.into(), unsafe_pictures: pictures.to_vec(), shown_at: shown.clone(), ..seen(true, 9, "Speed does a thing 😂") };
         let mut picks = picks();
         let mut dropped = Dropped::default();
         let verdicts = vec![
-            (0, with(Safety::Nudity, "the character drops her towel in picture 6")),
-            (1, with(Safety::Sexual, "")),
-            (2, with(Safety::Gore, "a body torn open in picture 3")),
-            (3, with(Safety::None, "")),
+            (0, with(Safety::Nudity, "the character drops her towel in picture 6", &[6, 7])),
+            (1, with(Safety::Sexual, "", &[])),
+            (2, with(Safety::Gore, "a body torn open in picture 3", &[3])),
+            (3, with(Safety::None, "", &[])),
         ];
-        assert_eq!(apply_looks(&mut picks, 4, &verdicts, Some("Speed"), &mut dropped), 2);
-        // The nudity and the sexual clips go (the second says nothing of why: the line says so); gore and none stay.
-        assert_eq!(picks.iter().map(|pick| pick.start).collect::<Vec<_>>().len(), 3);
+        // By default nothing is dropped for what the frames show: all four stay.
+        assert_eq!(apply_looks(&mut picks, 4, &verdicts, Some("Speed"), &[], &mut dropped), 0);
+        assert_eq!((picks.len(), dropped.unsafe_content, dropped.total()), (5, 0, 0));
+        let starts = |picks: &[super::super::Pick]| picks.iter().map(|pick| pick.start).collect::<Vec<_>>();
+        assert!(starts(&picks).contains(&0.0) && starts(&picks).contains(&100.0));
+        // Nudity: the pictures 6 and 7 (15 s and 18 s) with the neighbours' halves and the padding, merged into one stretch of the stream.
+        let nude = picks.iter().find(|pick| pick.start == 0.0).unwrap();
+        assert_eq!(nude.mature.len(), 1);
+        assert_eq!((nude.mature[0].start, nude.mature[0].end, nude.mature[0].kind.as_str()), (13.0, 20.0, "nudity"));
+        assert!(nude.mature[0].reason.contains("towel") && nude.adjustments.iter().any(|a| a.reason.contains("kept, blurred")));
+        // Sexual with no picture named: the whole clip is blurred, and the reason says so.
+        let sexual = picks.iter().find(|pick| pick.start == 100.0).unwrap();
+        assert_eq!((sexual.mature.len(), sexual.mature[0].start, sexual.mature[0].end), (1, sexual.start, sexual.end));
+        assert_eq!(sexual.mature[0].reason, "no reason given");
+        // Gore and none have no 18+ stretch; gore is marked.
+        let gory = picks.iter().find(|pick| pick.start == 200.0).unwrap();
+        assert!(gory.mature.is_empty() && gory.adjustments.iter().any(|a| a.reason.starts_with("unsafe for Instagram: gore") && a.reason.contains("torn open")));
+        let plain = picks.iter().find(|pick| pick.start == 300.0).unwrap();
+        assert!(plain.mature.is_empty() && !plain.adjustments.iter().any(|a| a.reason.starts_with("unsafe for Instagram")));
+        // Listed in `unsafe_drops` (the setting stays, to drop again), they are dropped with the reason, whatever else is said of them.
+        let mut picks = self::picks();
+        let mut dropped = Dropped::default();
+        let drops = vec!["nudity".to_string(), "sexual".to_string()];
+        assert_eq!(apply_looks(&mut picks, 4, &verdicts, Some("Speed"), &drops, &mut dropped), 2);
+        assert_eq!(picks.len(), 3);
         assert!(picks.iter().all(|pick| pick.start != 0.0 && pick.start != 100.0));
         assert_eq!((dropped.unsafe_content, dropped.total()), (2, 2));
         assert!(dropped.unsafe_reasons[0].contains("nudity: the character drops her towel in picture 6") && dropped.unsafe_reasons[0].contains("number 0"), "{:?}", dropped.unsafe_reasons);
         assert!(dropped.unsafe_reasons[1].contains("sexual: no reason given"), "{:?}", dropped.unsafe_reasons);
-        let gory = picks.iter().find(|pick| pick.start == 200.0).unwrap();
-        assert!(gory.adjustments.iter().any(|a| a.reason.starts_with("unsafe for Instagram: gore") && a.reason.contains("torn open")));
-        let plain = picks.iter().find(|pick| pick.start == 300.0).unwrap();
-        assert!(!plain.adjustments.iter().any(|a| a.reason.starts_with("unsafe for Instagram")));
-        // What the model says is read as the schema says, an answer from before the question was asked is "none", and any other word is "none" too.
+        // What the model says is read as the schema says, an answer from before the question was asked is "none" with no pictures, and any other word is "none" too.
         let reply = |extra: &str| serde_json::from_str::<Seen>(&format!(r#"{{"id":1,"on_screen":"x","screen_funny":5,"keep":true,"title":"t"{extra}}}"#)).unwrap();
         assert_eq!(reply("").unsafe_for_instagram, Safety::None);
-        assert_eq!(reply(r#","unsafe_for_instagram":"nudity","unsafe_reason":"bare""#).unsafe_for_instagram, Safety::Nudity);
+        assert!(reply("").unsafe_pictures.is_empty());
+        assert_eq!(reply(r#","unsafe_for_instagram":"nudity","unsafe_reason":"bare","unsafe_pictures":[2,3]"#).unsafe_pictures, [2, 3]);
         assert_eq!(reply(r#","unsafe_for_instagram":"violence""#).unsafe_for_instagram, Safety::None);
     }
 
@@ -839,17 +865,17 @@ mod gaming_tests {
         // The last of the looked picks is rejected twice: only it goes (a second removal took the next pick, or ran off the end).
         let mut picks = picks();
         let twice = vec![(4, seen(false, 0, "x")), (4, seen(false, 0, "x"))];
-        assert_eq!(apply_looks(&mut picks, 5, &twice, Some("Speed"), &mut Dropped::default()), 1);
+        assert_eq!(apply_looks(&mut picks, 5, &twice, Some("Speed"), &[], &mut Dropped::default()), 1);
         assert_eq!(picks.iter().map(|pick| pick.start).collect::<Vec<_>>(), [0.0, 100.0, 200.0, 300.0]);
         let mut picks = self::picks();
-        assert_eq!(apply_looks(&mut picks, 3, &[(1, seen(false, 0, "x")), (1, seen(false, 0, "x"))], None, &mut Dropped::default()), 1);
+        assert_eq!(apply_looks(&mut picks, 3, &[(1, seen(false, 0, "x")), (1, seen(false, 0, "x"))], None, &[], &mut Dropped::default()), 1);
         assert_eq!(picks.iter().map(|pick| pick.start).collect::<Vec<_>>(), [0.0, 200.0, 300.0, 400.0]);
         // Kept twice: the screen's points are added once, and the first answer's title is the one taken.
         let mut picks = self::picks();
-        apply_looks(&mut picks, 3, &[(0, seen(true, 10, "Speed flips a car 😂")), (0, seen(true, 10, "Speed waves 😂"))], Some("Speed"), &mut Dropped::default());
+        apply_looks(&mut picks, 3, &[(0, seen(true, 10, "Speed flips a car 😂")), (0, seen(true, 10, "Speed waves 😂"))], Some("Speed"), &[], &mut Dropped::default());
         assert!((picks[0].total - 8.6).abs() < 1e-4 && picks[0].title == "Speed flips a car 😂", "{} {}", picks[0].total, picks[0].title);
         // An answer for a clip that is not there is no answer.
-        assert_eq!(apply_looks(&mut picks, 3, &[(9, seen(false, 0, "x"))], None, &mut Dropped::default()), 0);
+        assert_eq!(apply_looks(&mut picks, 3, &[(9, seen(false, 0, "x"))], None, &[], &mut Dropped::default()), 0);
     }
 }
 

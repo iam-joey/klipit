@@ -549,6 +549,10 @@ fn fingerprint(
     if let Some(lead) = clip.lead() {
         whole["lead"] = json!([lead.start, lead.end]);
     }
+    // Only a clip whose 18+ parts are blurred says so (and where), so that no other clip is made again.
+    if clip.blurs_mature() {
+        whole["mature"] = json!(clip.mature);
+    }
     // Only a clip that has effects says so, so that the clips exported before there were any are not made again.
     if !clip.effects.is_empty() {
         whole["effects"] = json!(clip.effects);
@@ -1695,6 +1699,14 @@ mod tests {
         clip.best_moment = Some(clips::BestMoment { start: 21.0, end: 27.0, by: clips::MomentBy::Manual });
         assert_ne!(print(&clip), leading);
         clip.recipe.as_mut().unwrap().best_first = false;
+        assert_eq!(print(&clip), plain);
+        // A clip with 18+ parts that are blurred is another export; with the blur off, or none of them, it is the export it was.
+        clip.mature = vec![clips::Mature { start: 12.0, end: 13.0, kind: "nudity".into(), reason: "bare".into() }];
+        let blurred = print(&clip);
+        assert_ne!(blurred, plain);
+        clip.mature[0].start = 12.5;
+        assert_ne!(print(&clip), blurred);
+        clip.blur_mature = Some(false);
         assert_eq!(print(&clip), plain);
     }
 }

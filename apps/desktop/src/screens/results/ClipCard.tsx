@@ -3,7 +3,7 @@ import type { Card, QuickLook, SongCard } from "../../bridge/types";
 import { lookSource } from "../../lib/look";
 import { toProblem } from "../../lib/problem";
 import { useBridge } from "../../context";
-import { formatClock, plural, recipeLabel } from "../../lib/results";
+import { formatClock, hasMature, plural, recipeLabel } from "../../lib/results";
 import { Badge, Button } from "../../ui";
 import { ScoreDetails } from "./ScoreDetails";
 
@@ -161,6 +161,7 @@ export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chat
             )
           ) : null}
           {card.risky ? <Badge tone="warn" title="Something here a platform could take down">Check before posting</Badge> : null}
+          {hasMature(card) ? <Badge tone="warn" title={`${card.mature!.map((range) => `${formatClock(range.start)} ${range.reason}`).join("; ")}. ${card.blur_mature ? "Blurred in the reel." : "Not blurred: the blur is off."}`}>18+</Badge> : null}
           {edited ? <Badge tone="good" title={look ? "You changed this clip in the chat. This is a quick, smaller look at it as it is now; an export is at full quality and uses your changes." : "You changed this clip in the chat. The preview here is from before; the chat shows the new one, and an export uses your changes."}>Edited in chat</Badge> : null}
           {card.exported.map((file) => (
             <Badge key={file.size} tone="good" title={file.path}>

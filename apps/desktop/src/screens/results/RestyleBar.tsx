@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Card, Choices, RestyleOptions, SwearMode } from "../../bridge/types";
-import { restyleChanges } from "../../lib/results";
+import { hasMature, restyleChanges } from "../../lib/results";
 import { SwearSelect } from "../../lib/swears";
 import { Button, Card as Panel, Switch } from "../../ui";
 
@@ -10,19 +10,24 @@ import { Button, Card as Panel, Switch } from "../../ui";
  * The hook (a gaming video's clips opening with their best 5 seconds) has a switch for gaming videos only (`gaming`). It is on when any clip has it, so that off takes
  * it off them all.
  *
+ * The 18+ blur has a switch only when some clip of the video has 18+ parts (nudity or sexual content the model found in the frames). It is on when any clip that has some
+ * blurs them, so that off shows them on every clip.
+ *
  * Songs come only from the person's music folder, so with none set (`hasMusicFolder`) the music cannot be turned on, only off.
  */
 export function RestyleBar({ cards, choices, gaming, hasMusicFolder, onChooseMusicFolder, onApply }: { cards: Card[]; gaming: boolean; choices: Choices | null; hasMusicFolder: boolean; onChooseMusicFolder: () => void; onApply: (changes: RestyleOptions) => void }) {
   // The clips of a video all do the same about swear words, so the first says. The music is on when any clip has a song, so that off takes them all off.
-  const was = { soundsOn: cards.length > 0 && cards.every((card) => card.sounds_on), volume: 1, musicOn: cards.some((card) => card.music_on), hookOn: cards.some((card) => card.hook_on), swears: cards[0]?.swears ?? "show" };
+  const was = { soundsOn: cards.length > 0 && cards.every((card) => card.sounds_on), volume: 1, musicOn: cards.some((card) => card.music_on), hookOn: cards.some((card) => card.hook_on), blurOn: cards.some((card) => card.blur_mature === true), swears: cards[0]?.swears ?? "show" };
   const [layout, setLayout] = useState("");
   const [style, setStyle] = useState("");
   const [soundsOn, setSoundsOn] = useState(was.soundsOn);
   const [volume, setVolume] = useState(was.volume);
   const [musicOn, setMusicOn] = useState(was.musicOn);
   const [hookOn, setHookOn] = useState(was.hookOn);
+  const [blurOn, setBlurOn] = useState(was.blurOn);
+  const anyMature = cards.some(hasMature);
   const [swears, setSwears] = useState<SwearMode>(was.swears);
-  const changes = restyleChanges({ layout, style, soundsOn, volume, musicOn, hookOn, swears }, was);
+  const changes = restyleChanges({ layout, style, soundsOn, volume, musicOn, hookOn, blurOn, swears }, was);
   const changed = Object.keys(changes).length > 0;
 
   return (
@@ -76,6 +81,15 @@ export function RestyleBar({ cards, choices, gaming, hasMusicFolder, onChooseMus
                 <Switch checked={hookOn} onChange={setHookOn} label="Hook at the start" />
               </div>
               <p className="muted small">Shows the clip's best 5 seconds first, then plays it from the start.</p>
+            </div>
+          ) : null}
+          {anyMature ? (
+            <div className="labelled">
+              <span>18+</span>
+              <div className="row">
+                <Switch checked={blurOn} onChange={setBlurOn} label="Blur 18+ parts" />
+              </div>
+              <p className="muted small">Blurs the game picture where it shows nudity or sexual content. The camera and the title stay sharp.</p>
             </div>
           ) : null}
           <Button variant="primary" disabled={!changed} onClick={() => onApply(changes)} style={{ alignSelf: "flex-end" }}>
