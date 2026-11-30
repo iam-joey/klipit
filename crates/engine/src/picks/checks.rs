@@ -41,6 +41,12 @@ pub struct Dropped {
     /// A gaming clip whose total score is under the least a clip is kept at (filler: see `gaming::limits::weakest_kept`).
     #[serde(default)]
     pub weak: usize,
+    /// A gaming clip whose frames the model found to show nudity or sexual content (Instagram takes such a reel down), and why, one line each:
+    /// the clip's title, the kind and what was seen.
+    #[serde(default)]
+    pub unsafe_content: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsafe_reasons: Vec<String>,
 }
 
 impl Dropped {
@@ -56,6 +62,7 @@ impl Dropped {
             + self.unfinished_short
             + self.unfinished_end
             + self.weak
+            + self.unsafe_content
     }
 }
 
@@ -1750,7 +1757,9 @@ mod tests {
                 no_joke: 0,
                 unfinished_short: 0,
                 unfinished_end: 0,
-                weak: 0
+                weak: 0,
+                unsafe_content: 0,
+                unsafe_reasons: Vec::new()
             }
         );
     }

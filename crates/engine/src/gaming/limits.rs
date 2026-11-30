@@ -36,6 +36,9 @@ pub struct Limits {
     pub asked_per_wanted: f64,
     pub weakest_kept: f32,
     pub reaction_laugh: u8,
+    /// What the model's look at the frames can find that drops a clip (`nudity`, `sexual`, `gore`): Instagram takes such a reel down. What is not listed (gore
+    /// by default) is kept, and marked in the clip's notes.
+    pub unsafe_drops: Vec<String>,
 }
 
 impl Limits {
@@ -77,6 +80,11 @@ pub fn reaction_laugh() -> u8 {
     Limits::built_in().reaction_laugh
 }
 
+/// Whether a clip whose frames show `kind` (`nudity`, `sexual`, `gore`) is dropped.
+pub fn drops_unsafe(kind: &str) -> bool {
+    Limits::built_in().unsafe_drops.iter().any(|dropped| dropped == kind)
+}
+
 /// The longest a clip mostly is: one that runs past it says what needs the time.
 pub fn normal_longest() -> f64 {
     Limits::built_in().normal_longest
@@ -109,6 +117,8 @@ mod tests {
         // The founder's lengths: quick moments and ones of up to a minute, never longer, and enough of the stream round a pick to reach its setup.
         assert_eq!((limits.shortest, limits.normal_longest, limits.longest, limits.shortest_kept), (20.0, 45.0, 60.0, 15.0));
         assert!(limits.context >= 45.0);
+        // Nudity and sexual content are dropped, gore is kept and marked, whatever the file says of other words.
+        assert!(drops_unsafe("nudity") && drops_unsafe("sexual") && !drops_unsafe("gore") && !drops_unsafe("none"));
         // A request holds a hundred pictures at most.
         assert!(limits.pictures_per_clip * limits.clips_per_request <= 100);
         // The range the picker is asked for (a const, because the picker's own range is) is the data file's.
