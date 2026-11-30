@@ -9,6 +9,5 @@
   "opening": null,
   "ending": { "card": { "seconds": 1.85, "fade_in": 0.333 } },
   "effects": [],
-  "music": { "family": "slowed-phonk", "level": -9 },
-  "best_first": true
+  "music": { "family": "slowed-phonk", "level": -9 }
 }

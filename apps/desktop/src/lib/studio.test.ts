@@ -187,13 +187,14 @@ describe("cards and stickers", () => {
 
 describe("how a clip starts", () => {
   it("is written into the recipe when the choice is the best moment first, and read back from a clip that has it", () => {
-    const opened = previewClip(look, catalog, choiceWith({ bestFirst: "on" }), openings).clip;
+    const gaming = { ...catalog, kind: "gaming" as const };
+    const opened = previewClip(look, gaming, choiceWith({ bestFirst: "on" }), openings).clip;
     expect(opened.recipe?.best_first).toBe(true);
     // From the beginning leaves the line out, as the engine does (a clip file without it is one that plays from its beginning).
-    const plain = previewClip(look, catalog, choiceWith({ bestFirst: "off" }), openings).clip;
+    const plain = previewClip(look, gaming, choiceWith({ bestFirst: "off" }), openings).clip;
     expect(plain.recipe).not.toHaveProperty("best_first");
-    expect(choiceOfClip(catalog, opened, openings).bestFirst).toBe("on");
-    expect(choiceOfClip(catalog, plain, openings).bestFirst).toBe("off");
+    expect(choiceOfClip(gaming, opened, openings).bestFirst).toBe("on");
+    expect(choiceOfClip(gaming, plain, openings).bestFirst).toBe("off");
     // The moment is the clip's own, chosen by the engine; it plays only when the style says so.
     expect(opened.best_moment).toEqual({ start: 20, end: 26, by: "rules" });
     expect(leadOfClip(opened)).toEqual({ start: 20, end: 26 });
@@ -201,12 +202,19 @@ describe("how a clip starts", () => {
     // A clip with no moment of its own is shown with the one the engine says the rules would choose; one with none to choose has none.
     const { best_moment: _own, ...unmarked } = look.clip as Record<string, unknown>;
     const old = { ...look, clip: unmarked as typeof look.clip };
-    expect(previewClip(old, catalog, choiceWith({ bestFirst: "on" }), openings).clip.best_moment).toEqual({ start: 20, end: 26, by: "rules" });
-    expect(previewClip(old, catalog, choiceWith({ bestFirst: "off" }), openings).clip).not.toHaveProperty("best_moment");
-    expect(previewClip({ ...old, lead: null }, catalog, choiceWith({ bestFirst: "on" }), openings).clip).not.toHaveProperty("best_moment");
-    // A new video has it on, and the plain ready-made style has it off.
-    expect(defaultChoice(catalog).bestFirst).toBe("on");
+    expect(previewClip(old, gaming, choiceWith({ bestFirst: "on" }), openings).clip.best_moment).toEqual({ start: 20, end: 26, by: "rules" });
+    expect(previewClip(old, gaming, choiceWith({ bestFirst: "off" }), openings).clip).not.toHaveProperty("best_moment");
+    expect(previewClip({ ...old, lead: null }, gaming, choiceWith({ bestFirst: "on" }), openings).clip).not.toHaveProperty("best_moment");
+    // A new gaming video has it on, a new podcast video has it off, and the plain ready-made style has it off.
+    expect(defaultChoice(gaming).bestFirst).toBe("on");
+    expect(defaultChoice(catalog).bestFirst).toBe("off");
     expect(catalog.styles.find((style) => style.id === "raw")!.set.bestFirst).toBe("off");
+  });
+
+  it("is never the best moment first on a podcast video, whatever the choice says", () => {
+    const opened = previewClip(look, catalog, choiceWith({ bestFirst: "on" }), openings).clip;
+    expect(opened.recipe).not.toHaveProperty("best_first");
+    expect(leadOfClip(opened)).toBeNull();
   });
 });
 
@@ -622,11 +630,12 @@ describe("what the screen does not offer", () => {
   });
 
   it("plays a real clip's best moment first when the style says so, and keeps the clip's own opening in its recipe (the player alone leaves the vertical open out)", () => {
-    const opened = previewClip(realLook, catalog, { ...choiceOfClip(catalog, real, openings), bestFirst: "on" }, openings).clip;
+    const gaming = { ...catalog, kind: "gaming" as const };
+    const opened = previewClip(realLook, gaming, { ...choiceOfClip(catalog, real, openings), bestFirst: "on" }, openings).clip;
     expect(leadOfClip(opened)).toEqual({ start: 712, end: 718 });
     expect(videoSeconds(opened)).toBeCloseTo(23.29 + 6);
     expect(opened.recipe?.opening?.kind).toBe("vertical_open");
-    expect(leadOfClip(previewClip(realLook, catalog, { ...choiceOfClip(catalog, real, openings), bestFirst: "off" }, openings).clip)).toBeNull();
+    expect(leadOfClip(previewClip(realLook, gaming, { ...choiceOfClip(catalog, real, openings), bestFirst: "off" }, openings).clip)).toBeNull();
   });
 
   it("keeps a move the clip has that no option of the list is, instead of reading it as none and taking it away", () => {

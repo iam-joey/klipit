@@ -40,7 +40,7 @@
       "watermark": "none"
     },
     "podcast": {
-      "bestFirst": "on",
+      "bestFirst": "off",
       "bg": "black",
       "capAnim": "twoatatime",
       "capLook": "bold",

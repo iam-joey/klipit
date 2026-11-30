@@ -590,7 +590,7 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
                       </div>
                     ) : null}
                     {section.groups
-                      .filter((group) => groupIsFor(look, group.id) && groupMatters(group, picks))
+                      .filter((group) => groupIsFor(look, group.id) && groupMatters(group, picks) && (group.id !== "bestFirst" || kind === "gaming"))
                       .map((group) => (
                         <OptionGroup key={group.id} group={group} kind={kind} choice={groupPicks!} blocked={allBlocked} said={notes.get(group.id)} moment={look ? groupMoment(look, group.id) : undefined} onPick={pick} extra={extras.get(group.id)} stills={stillsFrom} />
                       ))}

@@ -135,6 +135,9 @@ pub struct Restyle {
     /// folder, chosen as for a new video (see [`songs_for`]). A clip that is so already is not touched. Refused together with `studio`, which says
     /// what the music is itself.
     pub music: Option<bool>,
+    /// Whether the clips open with their best moment (the hook, for gaming videos): `true` puts it on every clip, `false` takes it off every clip. A
+    /// clip with no room for a lead plays from its beginning either way. Refused together with `studio`, which says how the clips start itself.
+    pub hook: Option<bool>,
     /// Only this clip, by its id, instead of every clip of the video.
     pub clip: Option<String>,
 }
@@ -173,6 +176,12 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Resu
         return Err(bad(
             "A look from Style Studio already says whether the clips have music.",
             "Change the music in Style Studio, or leave it out.",
+        ));
+    }
+    if built.is_some() && change.hook.is_some() {
+        return Err(bad(
+            "A look from Style Studio already says how the clips start.",
+            "Change the start in Style Studio, or leave it out.",
         ));
     }
     let mut styler = built
@@ -225,6 +234,9 @@ pub fn restyle(folder: &Path, home: &Path, change: &Restyle, kind: &str) -> Resu
         }
         if let Some(song) = songs.remove(&file) {
             clip.set_music(song)?;
+        }
+        if let Some(on) = change.hook {
+            clip.set_hook(on)?;
         }
         if clip != before {
             clips::save(&file, &clip)?;
@@ -933,6 +945,65 @@ mod tests {
             assert_eq!(problem.message, "A look from Style Studio already says whether the clips have music.");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
         });
+    }
+
+    /// The change the Hook switch asks for.
+    fn hook_switch(on: bool) -> Restyle {
+        Restyle {
+            hook: Some(on),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_hook_switch_puts_best_moment_first_on_every_clip_or_takes_it_off_every_clip_and_undo_takes_it_back() {
+        let (folder, files) = folder_with_two_clips("adjust-hook");
+        let home = scratch("adjust-hook-home");
+        let hooks = || files.clone().map(|file| clips::load(&file).unwrap().recipe.is_some_and(|recipe| recipe.best_first));
+        assert_eq!(hooks(), [false, false]);
+        // On for every clip, without asking the model: the moment each clip has stays, and a clip with none gets the one the rules choose.
+        let mut first = clips::load(&files[0]).unwrap();
+        let moment = first.best_moment;
+        first.best_moment = None;
+        clips::save(&files[0], &first).unwrap();
+        restyle(&folder, &home, &hook_switch(true), "gaming").unwrap();
+        assert_eq!(hooks(), [true, true]);
+        let (one, two) = (clips::load(&files[0]).unwrap(), clips::load(&files[1]).unwrap());
+        assert_eq!(one.best_moment.map(|moment| moment.by), Some(clips::MomentBy::Rules));
+        assert_eq!(two.best_moment, moment);
+        // The same again changes nothing: no new step.
+        let steps = || files.clone().map(|file| clips::load(&file).unwrap().steps.len());
+        let after_on = steps();
+        restyle(&folder, &home, &hook_switch(true), "gaming").unwrap();
+        assert_eq!(steps(), after_on);
+        // Off for every clip, with the moments kept so that on again is the same.
+        restyle(&folder, &home, &hook_switch(false), "gaming").unwrap();
+        assert_eq!(hooks(), [false, false]);
+        assert_eq!(clips::load(&files[1]).unwrap().best_moment, moment);
+        assert!(clips::load(&files[1]).unwrap().lead().is_none());
+        let after_off = steps();
+        restyle(&folder, &home, &hook_switch(false), "gaming").unwrap();
+        assert_eq!(steps(), after_off);
+        // Undo takes the last change back.
+        let mut undone = clips::load(&files[1]).unwrap();
+        assert!(undone.undo().unwrap().is_some());
+        assert!(undone.recipe.is_some_and(|recipe| recipe.best_first));
+        // Only the clip asked for, when one is.
+        let one_clip = Restyle {
+            clip: files[0].file_stem().map(|stem| stem.to_string_lossy().into_owned()),
+            ..hook_switch(true)
+        };
+        restyle(&folder, &home, &one_clip, "gaming").unwrap();
+        assert_eq!(hooks(), [true, false]);
+        // A look from Style Studio already says how the clips start, so both together are refused and nothing is written.
+        let before = std::fs::read_to_string(&files[1]).unwrap();
+        let both = Restyle {
+            studio: Some(StyleChoice::defaults("gaming")),
+            ..hook_switch(false)
+        };
+        let problem = Problem::of(&restyle(&folder, &home, &both, "gaming").unwrap_err());
+        assert_eq!(problem.message, "A look from Style Studio already says how the clips start.");
+        assert_eq!(std::fs::read_to_string(&files[1]).unwrap(), before);
     }
 
     #[test]

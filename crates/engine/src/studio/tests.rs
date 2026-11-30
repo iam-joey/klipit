@@ -1402,8 +1402,8 @@ fn the_choice_is_recorded_on_the_clip_in_the_same_edit_and_goes_with_it_and_not_
 #[test]
 fn best_moment_first_is_put_on_an_old_clip_with_its_moment_in_one_edit_and_undo_takes_both_back() {
     let home = Path::new("/no/such/home");
-    let styled = |choice: &StyleChoice, clip: &mut ClipFile| Styler::new(home, choice.build("podcast").unwrap(), choice).unwrap().put_on(clip).unwrap();
-    let mut on = StyleChoice::default();
+    let styled = |choice: &StyleChoice, clip: &mut ClipFile| Styler::new(home, choice.build("gaming").unwrap(), choice).unwrap().put_on(clip).unwrap();
+    let mut on = StyleChoice::defaults("gaming");
     on.set("music", "none");
     assert_eq!(on.best_first, "on");
     // A clip made before the moment was chosen has none; the style that shows it first chooses it by the rules, in the same edit and with no model request.
@@ -1433,11 +1433,11 @@ fn best_moment_first_is_put_on_an_old_clip_with_its_moment_in_one_edit_and_undo_
 
 #[test]
 fn how_a_clip_starts_is_the_default_for_a_style_saved_before_and_what_the_clip_has_for_a_clip() {
-    // A choice saved before the group existed has no line for it: it reads as the default, on, which is right for a person's own style.
+    // A choice saved before the group existed has no line for it: it reads as the default of a podcast, from the beginning (the hook is for gaming videos).
     let mut saved = serde_json::to_value(StyleChoice::default()).unwrap();
     saved.as_object_mut().unwrap().remove("bestFirst");
     let read: StyleChoice = serde_json::from_value(saved).unwrap();
-    assert_eq!(read.best_first, "on");
+    assert_eq!(read.best_first, "off");
     // The choice recorded on a clip that plays from its beginning says what the clip has, not the default.
     let mut clip = made();
     assert_eq!(read.clone().as_on(&clip).best_first, "off");
@@ -1446,6 +1446,29 @@ fn how_a_clip_starts_is_the_default_for_a_style_saved_before_and_what_the_clip_h
     // The plain ready-made style has it off, and the others the kind's default.
     assert_eq!(StyleChoice::of_style("raw").unwrap().best_first, "off");
     assert_eq!(StyleChoice::defaults("gaming").best_first, "on");
+}
+
+#[test]
+fn the_hook_is_on_by_default_for_gaming_only_and_no_other_kind_or_ready_made_style_builds_with_it() {
+    for kind in ["podcast", "gaming"] {
+        let expected = if kind == "gaming" { "on" } else { "off" };
+        assert_eq!(StyleChoice::defaults(kind).best_first, expected, "{kind} default");
+        assert_eq!(catalog().defaults[kind]["bestFirst"], expected);
+        assert_eq!(StyleChoice::defaults(kind).build(kind).unwrap().preset.best_first, kind == "gaming", "{kind} built");
+    }
+    // The podcast default made into a clip's recipe opens with nothing, and so does every podcast ready-made style that does not say so.
+    assert!(!StyleChoice::default().build("podcast").unwrap().preset.best_first);
+    for style in catalog().styles.iter().filter(|style| style.kind == "podcast") {
+        assert_eq!(StyleChoice::of_style(&style.id).unwrap().best_first, "off", "{} opens with the best moment", style.id);
+    }
+    // A choice that says "on" for a podcast (saved before the hook was taken off podcasts, or recorded on an old clip) still builds without it.
+    let mut stale = StyleChoice::default();
+    stale.set("bestFirst", "on");
+    assert!(!stale.build("podcast").unwrap().preset.best_first);
+    // The ready-made podcast presets of the recipes do not turn it on either.
+    for name in ["podcast_punch", "title_bar_podcast", "dark_one_word"] {
+        assert!(!recipes::preset(Path::new("/no/such/home"), name).unwrap().best_first, "{name}");
+    }
 }
 
 /// The list as the engine serves it to the window (`style_catalog`): the file the mock engine in the window reads, so that the mock has no copy of what the

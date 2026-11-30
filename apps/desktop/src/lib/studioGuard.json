@@ -4,7 +4,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -49,7 +49,6 @@
       "fills_frame": false,
       "name": "the usual choice",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -81,7 +80,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -126,7 +125,6 @@
       "fills_frame": false,
       "name": "a logo on the card the picture fades to, a plain title over the middle",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -169,7 +167,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -214,7 +212,6 @@
       "fills_frame": false,
       "name": "the handle as a watermark at the bottom left, the title box over the lower part",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -253,7 +250,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -298,7 +295,6 @@
       "fills_frame": false,
       "name": "the logo at the bottom in the middle, a title with a second line over the middle",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -338,7 +334,7 @@
       "blur_fills": true,
       "captions_style": "speaker_colour",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -383,7 +379,6 @@
       "fills_frame": true,
       "name": "two serif lines moved to the top",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "off": true,
@@ -418,7 +413,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -463,7 +458,6 @@
       "fills_frame": true,
       "name": "the title box at the top of a full-screen picture",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -496,7 +490,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -541,7 +535,6 @@
       "fills_frame": false,
       "name": "two people stacked, the captions below",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -573,7 +566,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -618,7 +611,6 @@
       "fills_frame": true,
       "name": "full screen with the captions below, two people side by side, three stacked, four in a grid",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -650,7 +642,7 @@
       "blur_fills": true,
       "captions_style": "speaker_colour",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -695,7 +687,6 @@
       "fills_frame": true,
       "name": "full screen following the speaker, picture in picture for two, no captions",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "off": true,
@@ -728,7 +719,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "blur",
         "bgColour": null,
         "bgFrom": null,
@@ -773,7 +764,6 @@
       "fills_frame": false,
       "name": "a square window on a blurred background",
       "recipe": {
-        "best_first": true,
         "bg": {
           "kind": "blur"
         },
@@ -808,7 +798,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -853,7 +843,6 @@
       "fills_frame": false,
       "name": "a post card",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -891,7 +880,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -936,7 +925,6 @@
       "fills_frame": false,
       "name": "the news card",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -971,7 +959,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -1016,7 +1004,6 @@
       "fills_frame": true,
       "name": "a poll with its own words",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -1054,7 +1041,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -1099,7 +1086,6 @@
       "fills_frame": true,
       "name": "a comment, the captions over the picture",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "over"
@@ -1135,7 +1121,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -1180,7 +1166,6 @@
       "fills_frame": true,
       "name": "a hook box sticker",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -1215,7 +1200,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -1260,7 +1245,6 @@
       "fills_frame": true,
       "name": "the solo frame with the captions in the middle",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "middle"
@@ -1292,7 +1276,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -1352,7 +1336,6 @@
       "fills_frame": false,
       "name": "a handle end card with the zoom punch",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -1392,7 +1375,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -1437,7 +1420,6 @@
       "fills_frame": false,
       "name": "a second line and the follow badge",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -1473,7 +1455,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -1518,7 +1500,6 @@
       "fills_frame": false,
       "name": "the logo watermark",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -1555,7 +1536,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "gradient",
         "bgColour": null,
         "bgFrom": "#2b1055",
@@ -1608,7 +1589,6 @@
       "fills_frame": false,
       "name": "a gradient background, square, padded",
       "recipe": {
-        "best_first": true,
         "bg": {
           "from": "#2b1055",
           "kind": "gradient",
@@ -1641,7 +1621,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "color",
         "bgColour": "#1f3a5f",
         "bgFrom": null,
@@ -1686,7 +1666,6 @@
       "fills_frame": false,
       "name": "a colour background, 4:5, rounded",
       "recipe": {
-        "best_first": true,
         "bg": {
           "colour": "#1f3a5f",
           "kind": "colour"
@@ -1724,7 +1703,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "image",
         "bgColour": null,
         "bgFrom": null,
@@ -1769,7 +1748,6 @@
       "fills_frame": true,
       "name": "a picture of their own behind the clip",
       "recipe": {
-        "best_first": true,
         "bg": {
           "file": "/logos/logo.png",
           "kind": "image"
@@ -1805,7 +1783,7 @@
       "blur_fills": true,
       "captions_style": "box",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "blur",
         "bgColour": null,
         "bgFrom": null,
@@ -1861,7 +1839,6 @@
       "fills_frame": false,
       "name": "a blurred background, a dark look, box captions, no headline",
       "recipe": {
-        "best_first": true,
         "bg": {
           "kind": "blur"
         },
@@ -1896,7 +1873,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -1966,7 +1943,6 @@
       "fills_frame": false,
       "name": "music that rises, warm look, shake",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -2003,7 +1979,7 @@
       "blur_fills": true,
       "captions_style": "neon_word",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2048,7 +2024,6 @@
       "fills_frame": true,
       "name": "a glowing spoken word over the picture",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "highlight",
           "place": "over"
@@ -2080,7 +2055,7 @@
       "blur_fills": true,
       "captions_style": "story",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2125,7 +2100,6 @@
       "fills_frame": true,
       "name": "story lines near the top of the picture",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "fullline",
           "place": "top"
@@ -2157,7 +2131,7 @@
       "blur_fills": true,
       "captions_style": "glow_phrase",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2213,7 +2187,6 @@
       "fills_frame": true,
       "name": "a glowing phrase, film look",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "popline",
           "place": "middle"
@@ -2245,7 +2218,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2308,7 +2281,6 @@
       "fills_frame": false,
       "name": "a slow push-in, a light leak and the film look",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -2336,7 +2308,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2381,7 +2353,6 @@
       "fills_frame": false,
       "name": "a quick dissolve at the cuts and the glow card",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -2424,7 +2395,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2469,7 +2440,6 @@
       "fills_frame": false,
       "name": "a quick slide at the cuts and the fade to the card",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -2512,7 +2482,7 @@
       "blur_fills": true,
       "captions_style": "bold",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2557,7 +2527,6 @@
       "fills_frame": false,
       "name": "a dip to black at the cuts",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "place": "below"
@@ -2590,7 +2559,7 @@
       "blur_fills": true,
       "captions_style": "soft_yellow",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2635,7 +2604,6 @@
       "fills_frame": true,
       "name": "a tall window with rounded corners, a small yellow word at its bottom, a plain headline with an emoji",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "onebyone",
           "place": "low"
@@ -2670,7 +2638,7 @@
       "blur_fills": true,
       "captions_style": "glow_slant",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2715,7 +2683,6 @@
       "fills_frame": true,
       "name": "a square window, slanted glowing captions, small capitals above it",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "buildup",
           "place": "over"
@@ -2749,7 +2716,7 @@
       "blur_fills": true,
       "captions_style": "serif_glow",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2794,7 +2761,6 @@
       "fills_frame": true,
       "name": "a serif glow line under the face of a full frame",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "fullline",
           "place": "chest"
@@ -2826,7 +2792,7 @@
       "blur_fills": true,
       "captions_style": "stack_glow",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -2919,7 +2885,6 @@
       "fills_frame": true,
       "name": "a glowing stack in the free space by the faces, the big moments as glowing lines and a skull",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "lightup",
           "place": "beside"
@@ -2946,7 +2911,7 @@
       "blur_fills": true,
       "captions_style": "big_word",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -3018,7 +2983,6 @@
       "fills_frame": true,
       "name": "a big light word that fades in, an emoji at the big moments",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "softin",
           "place": "middle"
@@ -3051,7 +3015,7 @@
       "blur_fills": true,
       "captions_style": "speaker_colour",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -3096,7 +3060,6 @@
       "fills_frame": true,
       "name": "a two-line serif title and no captions",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "off": true,
@@ -3124,7 +3087,7 @@
       "blur_fills": true,
       "captions_style": "giant_caps",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -3169,7 +3132,6 @@
       "fills_frame": true,
       "name": "giant words behind the speaker",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "onebyone",
           "place": "behind"
@@ -3195,7 +3157,7 @@
       "blur_fills": true,
       "captions_style": "cream_side",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -3240,7 +3202,6 @@
       "fills_frame": true,
       "name": "a line round the speaker with a darker room, cream capitals beside them",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "fullline",
           "place": "beside"
@@ -3276,7 +3237,7 @@
       "blur_fills": true,
       "captions_style": "speaker_colour",
       "choice": {
-        "bestFirst": "on",
+        "bestFirst": "off",
         "bg": "black",
         "bgColour": null,
         "bgFrom": null,
@@ -3321,7 +3282,6 @@
       "fills_frame": true,
       "name": "behind the speaker with the captions off",
       "recipe": {
-        "best_first": true,
         "captions": {
           "anim": "twoatatime",
           "off": true,

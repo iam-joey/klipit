@@ -7,7 +7,8 @@ import { StudioPreview, type PreviewHandle } from "./Preview";
 import { createRef } from "react";
 
 // What the player does with the video it plays, with the video element faked: it is told where it is and what it is asked to go to, and nothing is drawn.
-const catalog = studioCatalog();
+// The hook is for gaming videos, so the lead is tried on a gaming list.
+const catalog = { ...studioCatalog(), kind: "gaming" as const };
 const look = { ...mockStudioLook("clip-1", "Why tiny changes transform how you speak"), picture: { file: "/v.mp4", source_start: 0, playable: true } };
 const choice = defaultChoice(catalog);
 

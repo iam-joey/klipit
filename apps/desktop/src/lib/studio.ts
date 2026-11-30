@@ -642,7 +642,8 @@ export function previewClip(look: StudioLook, catalog: StyleCatalog, choice: Sty
   const template = mappings.find((mapping) => mapping.template)?.template;
   const emph = mappings.find((mapping) => mapping.emph)?.emph;
   const cuts = mappings.find((mapping) => mapping.cuts)?.cuts;
-  const bestFirst = mappings.some((mapping) => mapping.best_first);
+  // The hook is for gaming videos only (as the engine builds it): a podcast choice that says "on" still plays from the beginning.
+  const bestFirst = kindOf(catalog) === "gaming" && mappings.some((mapping) => mapping.best_first);
   const cutout = mappings.find((mapping) => mapping.cutout)?.cutout;
   const follow = mappings.find((mapping) => mapping.follow)?.follow;
   const logoFile = choice.logo?.trim();

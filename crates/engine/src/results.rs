@@ -81,6 +81,8 @@ pub struct Card {
     pub sounds_on: bool,
     /// Whether the clip has a song under it.
     pub music_on: bool,
+    /// Whether the clip opens with its best moment (the hook): its style says so. Whether it really has a lead is up to its length and where the moment is.
+    pub hook_on: bool,
     /// What the clip does about swear words: "show", "star", "star_mute" or "star_bleep".
     pub swears: SwearMode,
     pub ticked: bool,
@@ -355,6 +357,7 @@ fn card(clip: &ClipFile, row: &ClipRow, folder: &Path) -> Card {
         style: clip.captions.style.clone(),
         sounds_on: clip.sounds.on,
         music_on: clip.music.is_some(),
+        hook_on: clip.recipe.as_ref().is_some_and(|recipe| recipe.best_first),
         swears: clip.captions.swears,
         ticked: row.ticked,
         exported: row
@@ -610,6 +613,11 @@ mod tests {
         assert!(card.ticked && card.preview.is_none());
         // A clip with no music has no song to add; one with a song of the music folder has its card.
         assert!(card.song.is_none() && !card.music_on);
+        // The hook is on for a clip whose style opens with its best moment, and off for one that plays from its beginning.
+        assert!(!card.hook_on);
+        let mut hooked = clip.clone();
+        hooked.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap());
+        assert!(super::card(&hooked, &row, Path::new("/nowhere")).hook_on);
         with_home("results-card-song", || {
             crate::music::testing::own_songs(&paths::home(), "results-card-songs", &[("one", "Love Me Not", Some("Ann"), "hype")]);
             clip.music = Some(crate::clips::Music::new("one"));

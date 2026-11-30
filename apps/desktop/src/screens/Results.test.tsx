@@ -336,6 +336,38 @@ describe("Results with clips", () => {
     expect(restyle).toHaveBeenCalledWith("youtube-startup", { music: false });
   });
 
+  it("has a Hook switch on a gaming video, on as the clips have it, with its short line, and sends it alone when it is turned off and on again", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards", { key: "youtube-speed", jobId: null }, false);
+    const restyle = vi.spyOn(bridge, "restyle");
+    await screen.findAllByRole("article");
+    const hook = () => screen.getByRole("switch", { name: "Hook at the start" });
+    expect(hook().getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Shows the clip's best 5 seconds first, then plays it from the start.")).toBeTruthy();
+    const apply = screen.getByRole("button", { name: "Apply to all clips" });
+    // Off and on again is where it started: nothing to apply.
+    await user.click(hook());
+    await user.click(hook());
+    expect(apply.hasAttribute("disabled")).toBe(true);
+    await user.click(hook());
+    await user.click(apply);
+    expect(restyle).toHaveBeenCalledWith("youtube-speed", { hook: false });
+    // Once the clips are drawn again, every clip says so and the switch reads back off; turning it on sends that alone.
+    await screen.findByText("Changing the look of your clips");
+    await waitFor(() => expect(hook().getAttribute("aria-checked")).toBe("false"), { timeout: 4000 });
+    await user.click(hook());
+    await user.click(screen.getByRole("button", { name: "Apply to all clips" }));
+    expect(restyle).toHaveBeenLastCalledWith("youtube-speed", { hook: true });
+  });
+
+  it("has no Hook switch on a podcast video", async () => {
+    await open("cards");
+    await screen.findAllByRole("article");
+    expect(screen.getByRole("switch", { name: "Music for all clips" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Hook at the start" })).toBeNull();
+    expect(screen.queryByText(/best 5 seconds first/)).toBeNull();
+  });
+
   it("shows the Music switch off once the songs are taken off, and with no music folder it cannot be turned on until one is chosen", async () => {
     const user = userEvent.setup();
     const { bridge } = await open("cards", undefined, false);

@@ -31,8 +31,7 @@ fn bad(message: impl Into<String>, fix: impl Into<String>) -> anyhow::Error {
 /// `frame` is how a shot with one person is shown; `frame2`, `frame3` and `frame4` how the shots with two, three and four people are. A choice saved before
 /// those existed has one frame for everything: it is read as the choices that look the same (see `StyleChoice::from_before_groups`).
 ///
-/// `bestFirst` is how the clip starts: with its best moment, or from its beginning. A choice saved before it existed reads as the default, on, which is right
-/// for a person's own style; the choice recorded on a clip says what the clip itself has (see `StyleChoice::as_on`).
+/// `bestFirst` is how the clip starts: with its best moment, or from its beginning. A choice saved before it existed reads as the kind's default (off for a podcast, on for gaming); the choice recorded on a clip says what the clip itself has (see `StyleChoice::as_on`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct StyleChoice {
@@ -357,7 +356,7 @@ impl StyleChoice {
     }
 
     /// The choice as it is on `clip`, which was styled with it: how the clip starts is read from the clip's own recipe, not from the record. A record made
-    /// before that could be chosen does not say, and would read as the default (the best moment first) for a clip that plays from its beginning.
+    /// before that could be chosen does not say, and could read as the default for a clip that plays the other way.
     pub fn as_on(mut self, clip: &crate::clips::ClipFile) -> Self {
         let on = clip.recipe.as_ref().is_some_and(|recipe| recipe.best_first);
         self.best_first = if on { BEST_FIRST } else { FROM_START }.into();
@@ -931,7 +930,8 @@ impl StyleChoice {
             cuts: mappings.iter().find_map(|mapping| mapping.cuts),
             quiet: kind == GAMING,
             cutout: mappings.iter().find_map(|mapping| mapping.cutout.clone()),
-            best_first: mappings.iter().find_map(|mapping| mapping.best_first).unwrap_or(false),
+            // The hook is for gaming videos only: a choice saved for a podcast with it on (before it was taken off) builds without it.
+            best_first: kind == GAMING && mappings.iter().find_map(|mapping| mapping.best_first).unwrap_or(false),
         };
         Ok(Built {
             layout,

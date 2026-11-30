@@ -8,6 +8,7 @@
 //!
 //! (A show's own cold open is "the teaser" in `picks/cold_open.rs`; this is another thing.)
 
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use super::{ClipFile, ClipWord, Span, Timeline};
@@ -143,6 +144,29 @@ impl ClipFile {
     /// How long the finished video is, without a card after it: the lead, then the clip.
     pub fn video_seconds(&self) -> f64 {
         self.lead_seconds() + self.seconds()
+    }
+
+    /// Switches "best moment first" on or off for the clip (the Results screen's "Hook at the start"), as one edit that can be undone. Turned on, a clip that
+    /// has no best moment gets the one the rules choose in the same edit; a clip with no room for a lead simply plays without one ([`ClipFile::lead`]).
+    /// Says whether anything changed.
+    pub fn set_hook(&mut self, on: bool) -> Result<bool> {
+        if self.recipe.as_ref().is_some_and(|recipe| recipe.best_first) == on {
+            return Ok(false);
+        }
+        let mut recipe = match &self.recipe {
+            Some(recipe) => recipe.clone(),
+            None if on => serde_json::from_value(serde_json::json!({"name": "studio"})).expect("a bare recipe reads"),
+            None => return Ok(false),
+        };
+        recipe.best_first = on;
+        let mut places = vec![("/recipe".to_string(), Some(serde_json::to_value(&recipe)?))];
+        if on && self.best_moment.is_none() {
+            if let Some(moment) = choose(self, None, None) {
+                places.push(("/best_moment".into(), Some(serde_json::to_value(moment)?)));
+            }
+        }
+        self.edit(places)?;
+        Ok(true)
     }
 }
 
@@ -828,6 +852,26 @@ mod tests {
         let card = clip.scorecard.as_mut().unwrap();
         (card.punchlines, card.peak_at) = (Vec::new(), Some(0.503_906_25));
         close(choose(&clip, None, None), 113.95, 119.95);
+    }
+
+    #[test]
+    fn the_hook_is_switched_on_and_off_in_one_undoable_edit_and_a_clip_with_no_room_for_a_lead_plays_without_one() {
+        let mut clip = clip_of(&[(100.0, 130.0)]);
+        clip.best_moment = Some(BestMoment { start: 118.0, end: 124.0, by: MomentBy::Rules });
+        assert_eq!((clip.set_hook(false).unwrap(), clip.steps.len()), (false, 0));
+        assert!(clip.set_hook(true).unwrap());
+        assert_eq!((clip.lead(), clip.steps.len()), (Some(Span { start: 118.0, end: 124.0 }), 1));
+        assert!(!clip.set_hook(true).unwrap());
+        assert!(clip.set_hook(false).unwrap());
+        assert_eq!((clip.lead(), clip.steps.len()), (None, 2));
+        assert!(clip.undo().unwrap().is_some());
+        assert!(clip.lead().is_some());
+        // A clip under 20 seconds is switched on all the same and plays from its beginning.
+        let mut short = clip_of(&[(100.0, 112.0)]);
+        short.best_moment = Some(BestMoment { start: 106.0, end: 111.0, by: MomentBy::Rules });
+        assert!(short.set_hook(true).unwrap());
+        assert!(short.recipe.as_ref().unwrap().best_first);
+        assert_eq!(short.lead(), None);
     }
 
     #[test]

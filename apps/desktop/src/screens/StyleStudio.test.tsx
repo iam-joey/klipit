@@ -16,17 +16,17 @@ beforeEach(() => {
 });
 
 /** Opens the studio on the second clip. It opens on the templates; `mode` "manual" (the usual here) then shows the steps. */
-async function openStudio(prepare: (bridge: ReturnType<typeof createMockBridge>) => void = () => {}, waitForScreen = true, mode: "manual" | "templates" = "manual") {
+async function openStudio(prepare: (bridge: ReturnType<typeof createMockBridge>) => void = () => {}, waitForScreen = true, mode: "manual" | "templates" = "manual", video: { key: string; button: number } = { key: "youtube-startup", button: 1 }) {
   const bridge = createMockBridge("cards", { fast: true, freeze: true });
   prepare(bridge);
   const user = userEvent.setup();
   render(
     <BridgeProvider bridge={bridge}>
-      <Results target={{ key: "youtube-startup", jobId: null }} onBack={() => {}} onRestart={() => {}} />
+      <Results target={{ key: video.key, jobId: null }} onBack={() => {}} onRestart={() => {}} />
     </BridgeProvider>,
   );
   const buttons = await screen.findAllByRole("button", { name: /^Change the style of/ });
-  await user.click(buttons[1]!);
+  await user.click(buttons[video.button]!);
   await screen.findByRole("heading", { name: "Style Studio" });
   if (waitForScreen) {
     await screen.findByRole("group", { name: "Templates" });
@@ -380,12 +380,20 @@ describe("Style Studio", () => {
     expect(apply.mock.calls[0]![2]).toMatchObject({ ending: "logocard", cardIn: "fade", watermark: "handle", markPos: "bc", logo: "/Users/me/logo.png", handle: "@me" });
   });
 
+  it("does not ask how a podcast clip starts: the hook is for gaming videos", async () => {
+    await openStudio();
+    toStep("Start, ending and logo");
+    const groups = screen.getAllByRole("group").map((entry) => entry.getAttribute("aria-label"));
+    expect(groups).toContain("Ending");
+    expect(groups).not.toContain("Start");
+  });
+
   it("asks how the clip starts first in the last step, and says in plain words when this clip has no best moment that can play", async () => {
     const why = "This clip's best moment is already at its start, so it plays from the beginning.";
     const { user } = await openStudio((bridge) => {
       const real = bridge.studioLook.bind(bridge);
       vi.spyOn(bridge, "studioLook").mockImplementation(async (key, clip, keys) => ({ ...(await real(key, clip, keys)), lead: null, no_lead: why }));
-    });
+    }, true, "manual", { key: "youtube-speed", button: 0 });
     toStep("Start, ending and logo");
     const groups = screen.getAllByRole("group").map((entry) => entry.getAttribute("aria-label"));
     expect(groups.indexOf("Start")).toBeGreaterThanOrEqual(0);

@@ -158,6 +158,7 @@ function cardsFor(content: ContentType): Card[] {
     style: content === "gaming" ? "bold" : "speaker_colour",
     sounds_on: false,
     music_on: index < 4,
+    hook_on: content === "gaming",
     swears: "show",
     ticked: total >= 7,
     exported: [],
@@ -314,7 +315,7 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
     run.job = { ...run.job, state: "done", finished_at: NOW, results_ready: true };
     if (video) {
       const key = video.summary.key;
-      const options = run.options as { layout?: string; style?: string; sounds_on?: boolean; music?: boolean; swears?: SwearMode; box?: Rect | null };
+      const options = run.options as { layout?: string; style?: string; sounds_on?: boolean; music?: boolean; hook?: boolean; swears?: SwearMode; box?: Rect | null };
       switch (run.job.kind) {
         case "find":
           video.summary = { ...video.summary, took_secs: 754 };
@@ -332,6 +333,8 @@ export function createVideoMock({ scenario, freeze, say }: { scenario: string; f
           // Music off takes the song off every clip; music on gives each clip that has none a song.
           if (options.music === false) video.cards = video.cards.map((c) => ({ ...c, music_on: false, song: null }));
           if (options.music) video.cards = video.cards.map((c, n) => (c.music_on ? c : { ...c, music_on: true, song: SONG_CARDS[n % SONG_CARDS.length] }));
+          // The hook on or off for every clip.
+          if (options.hook !== undefined) video.cards = video.cards.map((c) => ({ ...c, hook_on: options.hook! }));
           break;
         case "export": {
           const label = (SIZES[String(video.summary.height)] ?? SIZES["1080"]).find((s) => s.id === run.size)?.label ?? "1080p";

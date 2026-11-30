@@ -547,6 +547,8 @@ export interface Card {
   sounds_on: boolean;
   /** Whether the clip has a song under it. */
   music_on: boolean;
+  /** Whether the clip opens with its best moment (the hook): its style says so. A clip with no room for a lead plays from its beginning all the same. */
+  hook_on: boolean;
   swears: SwearMode;
   ticked: boolean;
   exported: ExportedFile[];
@@ -628,7 +630,9 @@ export interface RestyleOptions {
   swears?: SwearMode;
   /** false takes the song off every clip; true gives each clip that has none a song from the music folder (refused when there is no song to choose from). */
   music?: boolean;
-  /** A look from Style Studio (see `applyStyle`). Not together with `layout`, `style` or `music`. */
+  /** true puts the best moment first on every clip (the hook, for gaming videos); false takes it off every clip. */
+  hook?: boolean;
+  /** A look from Style Studio (see `applyStyle`). Not together with `layout`, `style`, `music` or `hook`. */
   studio?: StyleChoice;
   /** Only this clip, by its id; every clip of the video when left out. */
   clip?: string;

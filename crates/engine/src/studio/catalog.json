@@ -38,7 +38,7 @@
       "watermark": "none",
       "markPos": "tr",
       "cutout": "none",
-      "bestFirst": "on"
+      "bestFirst": "off"
     },
     "gaming": {
       "frame": "split",
