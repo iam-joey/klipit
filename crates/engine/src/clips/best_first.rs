@@ -1,4 +1,4 @@
-//! Best moment first: a clip that opens with two or three seconds of its best moment, cuts, and then plays from its own beginning, whole.
+//! Best moment first: a clip that opens with five to seven seconds of its best moment, cuts, and then plays from its own beginning, whole.
 //!
 //! The clip file names the moment (`best_moment`, a stretch of the source video inside the clip) and its style carries the switch
 //! (`recipe.best_first`). The kept parts are not touched: everything that edits, plans or scores a clip works on the clip's own clock and never
@@ -20,32 +20,35 @@ const EDGE: f64 = 0.05;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Numbers {
-    /// What a moment is fitted to: at least this long and at most this long, before the little room left at each end.
+    /// What a moment is fitted to: at least this long and at most this long, before the little room left at each end. The shortest is a tenth of a second over the floor
+    /// (`plays_from`), so that on whole frames, where each end moves by up to half a frame, a lead is never under five seconds.
     pub shortest: f64,
     pub longest: f64,
-    /// A moment that begins this soon after the clip's start is not shown first: the viewer is about to see it anyway.
-    pub skip_within: f64,
     /// A clip shorter than this is not opened with its best moment: the moment would be too much of it.
     pub shortest_clip: f64,
     /// The most room left before the first word of the moment and after its last, so that no word is clipped (never more than half the silence there).
     pub lead_in: f64,
     pub lead_out: f64,
-    /// A moment shorter or longer than these is not shown first (one a person set by hand, or one a later cut ran into).
+    /// A moment shorter or longer than these is not shown first (one a person set by hand, or one a later cut ran into). `plays_from` is the floor, the same as `shortest`.
     pub plays_from: f64,
     pub plays_to: f64,
+    /// A line that is too short grows back to the start of its clause when that is no further back than this many seconds, and forwards (into what follows it: the laugh, the
+    /// reaction) for the rest.
+    pub setup: f64,
     /// A moment with no words is cut round its payoff second: this long before it and this long after.
     pub before_payoff: f64,
     pub after_payoff: f64,
     /// A gaming moment holds its payoff second: it starts no later than this long after the second (the second is where the pictures put the payoff, to a tenth)
-    /// and ends at least `holds_after` after it (the whole second and a tenth more), so that the crash, the fall or the shout is shown and not only the words
+    /// and ends at least `holds_after` after it (the crash and the reaction to it), so that the crash, the fall or the shout is shown and not only the words
     /// before it.
     pub starts_by: f64,
     pub holds_after: f64,
     /// A word after a gap this long starts a new clause, as one after a comma or a full stop does.
     pub pause: f64,
-    /// A gap this long between two words is silence: a moment that is too short does not take in the word across it, and is made longer by time instead.
-    pub silence: f64,
 }
+
+/// The floor of a lead is compared with this much leeway: a moment made `shortest` long by adding seconds is, to the last bit, a hair under it.
+const FLOOR: f64 = 1e-6;
 
 /// Who chose a clip's best moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,7 +62,7 @@ pub enum MomentBy {
     Manual,
 }
 
-/// The two to three seconds of a clip that are shown before it when its style says so. Seconds of the source video.
+/// The five to seven seconds of a clip that are shown before it when its style says so. Seconds of the source video.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BestMoment {
@@ -80,9 +83,11 @@ pub enum NoLead {
     ShortClip,
     /// The moment is no longer inside one kept part: a cut ran through it, or took it out.
     Cut,
+    /// The kept part the moment is in is shorter than the shortest lead (five seconds), so a lead cannot be cut inside it.
+    NoRoom,
     /// The moment is too short or too long to be shown first.
     Length,
-    /// The moment begins in the clip's first seconds.
+    /// The moment begins in the clip's first seconds: less far in than the lead is long.
     AtStart,
 }
 
@@ -112,11 +117,15 @@ impl ClipFile {
         let mut before = 0.0;
         for part in &self.kept {
             if part.start - EDGE <= moment.start && moment.end <= part.end + EDGE {
+                if part.seconds() < numbers.plays_from - FLOOR {
+                    return Err(NoLead::NoRoom);
+                }
                 let span = Span { start: moment.start.max(part.start), end: moment.end.min(part.end) };
-                if span.seconds() < numbers.plays_from || span.seconds() > numbers.plays_to {
+                if span.seconds() < numbers.plays_from - FLOOR || span.seconds() > numbers.plays_to {
                     return Err(NoLead::Length);
                 }
-                if before + span.start - part.start < numbers.skip_within {
+                // The viewer is about to see it anyway unless it begins at least as far in as the lead is long.
+                if before + span.start - part.start < span.seconds() {
                     return Err(NoLead::AtStart);
                 }
                 return Ok(span);
@@ -137,7 +146,8 @@ impl ClipFile {
     }
 }
 
-/// The best moment of `clip`, fitted to two to three seconds on word edges inside one kept part; `None` for a clip with nothing to tell it by.
+/// The best moment of `clip`, fitted to five to seven seconds on word edges inside one kept part; `None` for a clip with nothing to tell it by. When the kept part the moment is
+/// in is under five seconds the moment is what fits (shorter than five), and [`ClipFile::lead_or_why`] says there is no room for it.
 ///
 /// `named` is the model's own choice (the words it named for this, as a stretch of the source video), when picking asked for one. Without it, or when it
 /// was cut out of the clip, the rules choose from what picking said: for a gaming clip the sentence its payoff lands in (`payoff`, from the picker's
@@ -148,11 +158,12 @@ impl ClipFile {
 pub fn choose(clip: &ClipFile, named: Option<Span>, payoff: Option<Span>) -> Option<BestMoment> {
     let numbers = super::settings::best_first();
     let moment = |span: Span, by| BestMoment { start: span.start, end: span.end, by };
-    if let Some(span) = named.and_then(|named| fit_said(clip, named, numbers)).filter(|span| span.seconds() >= numbers.plays_from) {
+    let long_enough = |span: &Span| span.seconds() >= numbers.plays_from - FLOOR;
+    if let Some(span) = named.and_then(|named| fit_said(clip, named, numbers)).filter(long_enough) {
         return Some(moment(span, MomentBy::Model));
     }
     // A gaming moment is a payoff that is often a picture and not a sentence (a crash, a fall): whatever the rules find, it has to hold the payoff second itself and
-    // a little after it, and when no sentence does, the seconds round the payoff are the moment.
+    // the reaction after it, and when no sentence does, the seconds round the payoff are the moment.
     let held = payoff_second(clip);
     by_rules(clip, payoff)
         .into_iter()
@@ -164,8 +175,8 @@ pub fn choose(clip: &ClipFile, named: Option<Span>, payoff: Option<Span>) -> Opt
             span.filter(|span| held.is_none_or(|at| holds_payoff(clip, *span, at, numbers)))
         })
         .or_else(|| held.and_then(|at| fit_second(clip, at, numbers, false)))
-        // A moment too short to be shown first (a kept part that is only a second long, words close on both sides) is no moment at all.
-        .filter(|span| span.seconds() >= numbers.plays_from)
+        // (A kept part under five seconds gives a moment under five: it is kept, so that the clip can say there is no room for a lead, but one with nothing in it is no moment.)
+        .filter(|span| span.seconds() > 0.0)
         .map(|span| moment(span, MomentBy::Rules))
 }
 
@@ -268,45 +279,55 @@ fn fit_said(clip: &ClipFile, said: Span, numbers: &Numbers) -> Option<Span> {
     }
 }
 
-/// The words `first` to `last` of `words` (those of the kept part `part`) as a best moment of two to three seconds:
+/// The words `first` to `last` of `words` (those of the kept part `part`) as a best moment of five to seven seconds:
 ///
 /// * already that long, they are taken as they are;
-/// * longer, their end is kept (where the line lands) and they start at the first word that begins in the last three seconds: one that begins a
-///   clause, when that leaves two seconds;
-/// * shorter, they grow back to the start of their clause, then forwards word by word, then backwards, until they are two seconds: never across a
-///   silence, where they grow by time instead (what follows a line in a game is the game).
+/// * longer, their end is kept (where the line lands) and they start at the first word that begins in the last seven seconds: one that begins a
+///   clause, when that leaves five seconds;
+/// * shorter, they grow back to the start of their clause (when that is no further than `setup` seconds back) and then forwards by time, into what follows
+///   the line (the laugh, the reaction), up to the end of the kept part, and then backwards for what is still missing; an edge that would cut a word is
+///   moved to the word's edge.
+///
+/// A kept part under five seconds gives what it holds.
 fn fit_words(words: &[&ClipWord], first: usize, last: usize, part: &Span, numbers: &Numbers) -> Span {
-    let (mut first, mut last) = (first, last);
+    let (mut first, last) = (first, last);
     let seconds = |first: usize, last: usize| words[last].end - words[first].start;
-    let near = |a: usize, b: usize| words[b].start - words[a].end < numbers.silence;
     if seconds(first, last) > numbers.longest {
         let fits: Vec<usize> = (first..=last).filter(|&from| seconds(from, last) <= numbers.longest).collect();
         let clause = fits.iter().copied().find(|&from| seconds(from, last) >= numbers.shortest && starts_clause(words, from, numbers));
         first = clause.or(fits.first().copied()).unwrap_or(last);
     }
-    if seconds(first, last) < numbers.shortest {
-        while first > 0 && !starts_clause(words, first, numbers) && seconds(first - 1, last) <= numbers.longest {
-            first -= 1;
-        }
-        while seconds(first, last) < numbers.shortest && last + 1 < words.len() && near(last, last + 1) && seconds(first, last + 1) <= numbers.longest {
-            last += 1;
-        }
-        while seconds(first, last) < numbers.shortest && first > 0 && near(first - 1, first) && seconds(first - 1, last) <= numbers.longest {
-            first -= 1;
-        }
-    }
     let (mut start, mut end) = (words[first].start.max(part.start), words[last].end.min(part.end));
-    if end - start < numbers.shortest {
-        // By time, into the silence after the last word and then before the first, as far as the next word on each side.
-        let until = words.get(last + 1).map_or(part.end, |next| next.start.min(part.end)).max(end);
-        end = (start + numbers.shortest).min(until);
-        let since = first.checked_sub(1).map_or(part.start, |before| words[before].end.max(part.start)).min(start);
-        start = (end - numbers.shortest).max(since);
+    if end - start < numbers.shortest - FLOOR {
+        while first > 0 && !starts_clause(words, first, numbers) && start - words[first - 1].start <= numbers.setup && end - words[first - 1].start <= numbers.longest {
+            first -= 1;
+        }
+        start = words[first].start.max(part.start);
+        end = whole_words(words, end.max(start + numbers.shortest).min(part.end), start, true, part, numbers);
+        if end - start < numbers.shortest - FLOOR {
+            start = whole_words(words, (end - numbers.shortest).max(part.start), end, false, part, numbers);
+        }
     }
     with_room(Span { start, end }, words, part, numbers)
 }
 
-/// The moment round the second `at` of the source video, for a payoff that is seen and not said: a little before it to a little after, inside
+/// The time `at`, as the end of a moment that starts at `other` (or as the start of one that ends at `other`, when `end` is false): moved off a word it would cut, to the
+/// word's far edge when that keeps the moment within its limits, else to its near edge, else left where it is.
+fn whole_words(words: &[&ClipWord], at: f64, other: f64, end: bool, part: &Span, numbers: &Numbers) -> f64 {
+    let Some(word) = words.iter().find(|word| word.start < at && at < word.end) else {
+        return at;
+    };
+    let candidates = if end { [word.end.min(part.end), word.start] } else { [word.start.max(part.start), word.end] };
+    candidates
+        .into_iter()
+        .find(|&time| {
+            let seconds = if end { time - other } else { other - time };
+            seconds >= numbers.shortest - FLOOR && seconds <= numbers.longest
+        })
+        .unwrap_or(at)
+}
+
+/// The moment round the second `at` of the source video, for a payoff that is seen and not said: a little before it to the reaction after it, inside
 /// the kept part that holds it. The words said wholly inside those seconds are fitted as words are (`by_words`); with none, or when the seconds
 /// themselves are what is wanted, they are the moment, moved off any word they would cut.
 fn fit_second(clip: &ClipFile, at: f64, numbers: &Numbers, by_words: bool) -> Option<Span> {
@@ -323,7 +344,7 @@ fn fit_second(clip: &ClipFile, at: f64, numbers: &Numbers, by_words: bool) -> Op
     let cut_start = words.iter().find(|word| word.start < start && start < word.end);
     // A word the end would cut is left out, and one the start would cut too...
     let (left_start, left_end) = (cut_start.map_or(start, |word| word.end), cut_end.map_or(end, |word| word.start));
-    if left_end - left_start >= numbers.shortest {
+    if left_end - left_start >= numbers.shortest - FLOOR {
         return Some(Span { start: left_start, end: left_end });
     }
     // ...unless too little is left of the moment: then the word is taken in whole (a shout over the payoff is not cut in two), so long as the moment is no
@@ -331,9 +352,10 @@ fn fit_second(clip: &ClipFile, at: f64, numbers: &Numbers, by_words: bool) -> Op
     let (took_start, took_end) = (cut_start.map_or(start, |word| word.start).max(part.start), cut_end.map_or(end, |word| word.end).min(part.end));
     [(left_start, took_end), (took_start, left_end), (took_start, took_end)]
         .into_iter()
-        .find(|(from, to)| to - from >= numbers.shortest && to - from <= numbers.longest)
+        .find(|(from, to)| to - from >= numbers.shortest - FLOOR && to - from <= numbers.longest)
         .map(|(start, end)| Span { start, end })
-        .or_else(|| (left_end > left_start).then_some(Span { start: left_start, end: left_end }))
+        // ...and when that is no use either, the seconds as they are (a word cut at the edge is better than a lead under five seconds; in a kept part under five seconds it is all there is).
+        .or_else(|| (end > start).then_some(Span { start, end }))
 }
 
 #[cfg(test)]
@@ -399,16 +421,16 @@ mod tests {
 
     #[test]
     fn a_clip_opens_with_its_best_moment_when_its_style_says_so_and_the_moment_is_past_its_first_seconds() {
-        let clip = with_moment(120.0, 122.5);
-        assert_eq!(clip.lead(), Some(Span { start: 120.0, end: 122.5 }));
-        assert_eq!((clip.lead_seconds(), clip.seconds(), clip.video_seconds()), (2.5, 30.0, 32.5));
+        let clip = with_moment(118.0, 124.0);
+        assert_eq!(clip.lead(), Some(Span { start: 118.0, end: 124.0 }));
+        assert_eq!((clip.lead_seconds(), clip.seconds(), clip.video_seconds()), (6.0, 30.0, 36.0));
         // A podcast's best moment may be its last line.
-        assert_eq!(with_moment(127.5, 130.0).lead(), Some(Span { start: 127.5, end: 130.0 }));
+        assert_eq!(with_moment(124.0, 130.0).lead(), Some(Span { start: 124.0, end: 130.0 }));
     }
 
     #[test]
     fn a_clip_whose_style_does_not_say_so_plays_from_its_beginning() {
-        let mut off = with_moment(120.0, 122.5);
+        let mut off = with_moment(118.0, 124.0);
         off.recipe = Some(recipe(false));
         assert_eq!(off.lead_or_why(), Err(NoLead::Off));
         off.recipe = None;
@@ -418,49 +440,85 @@ mod tests {
 
     #[test]
     fn a_clip_with_no_best_moment_plays_from_its_beginning() {
-        let mut clip = with_moment(120.0, 122.5);
+        let mut clip = with_moment(118.0, 124.0);
         clip.best_moment = None;
         assert_eq!(clip.lead_or_why(), Err(NoLead::NoMoment));
     }
 
     #[test]
-    fn a_clip_under_twelve_seconds_plays_from_its_beginning() {
-        let mut clip = with_moment(107.0, 109.5);
-        clip.kept = spans(&[(100.0, 111.9)]);
+    fn a_clip_under_twenty_seconds_plays_from_its_beginning() {
+        let mut clip = with_moment(110.0, 116.0);
+        clip.kept = spans(&[(100.0, 119.9)]);
         assert_eq!(clip.lead_or_why(), Err(NoLead::ShortClip));
-        clip.kept = spans(&[(100.0, 112.0)]);
-        assert_eq!(clip.lead(), Some(Span { start: 107.0, end: 109.5 }));
+        clip.kept = spans(&[(100.0, 120.0)]);
+        assert_eq!(clip.lead(), Some(Span { start: 110.0, end: 116.0 }));
     }
 
     #[test]
     fn a_moment_that_a_later_cut_ran_through_or_took_out_is_not_shown_first_and_the_file_is_not_broken() {
-        let mut clip = with_moment(120.0, 122.5);
+        let mut clip = with_moment(118.0, 124.0);
         (clip.kept, clip.cuts) = { let cut = clip_of(&[(100.0, 121.0), (122.0, 135.0)]); (cut.kept, cut.cuts) };
         assert_eq!(clip.lead_or_why(), Err(NoLead::Cut));
-        (clip.kept, clip.cuts) = { let cut = clip_of(&[(100.0, 119.0), (123.0, 140.0)]); (cut.kept, cut.cuts) };
+        (clip.kept, clip.cuts) = { let cut = clip_of(&[(100.0, 117.0), (125.0, 140.0)]); (cut.kept, cut.cuts) };
         assert_eq!(clip.lead_or_why(), Err(NoLead::Cut));
         assert_eq!(super::super::check::broken(&clip), None);
         // A hair outside the kept part still counts, and is played up to the part's edge.
-        (clip.kept, clip.cuts) = { let cut = clip_of(&[(100.0, 110.0), (120.04, 140.0)]); (cut.kept, cut.cuts) };
-        assert_eq!(clip.lead(), Some(Span { start: 120.04, end: 122.5 }));
+        (clip.kept, clip.cuts) = { let cut = clip_of(&[(100.0, 110.0), (118.04, 140.0)]); (cut.kept, cut.cuts) };
+        assert_eq!(clip.lead(), Some(Span { start: 118.04, end: 124.0 }));
     }
 
     #[test]
-    fn a_moment_that_is_too_short_or_too_long_is_not_shown_first() {
-        assert_eq!(with_moment(120.0, 121.25).lead_or_why(), Err(NoLead::Length));
-        assert_eq!(with_moment(120.0, 124.5).lead_or_why(), Err(NoLead::Length));
-        assert!(with_moment(120.0, 121.5).lead().is_some() && with_moment(120.0, 124.0).lead().is_some());
+    fn a_moment_that_is_too_short_or_too_long_is_not_shown_first_and_the_lead_is_five_seconds_at_least() {
+        assert_eq!(with_moment(118.0, 122.9).lead_or_why(), Err(NoLead::Length));
+        assert_eq!(with_moment(118.0, 126.5).lead_or_why(), Err(NoLead::Length));
+        // Five seconds is the floor and eight the most; a moment of two and a half seconds, as it was, does not play.
+        assert_eq!(with_moment(118.0, 123.0).lead(), Some(Span { start: 118.0, end: 123.0 }));
+        assert!(with_moment(118.0, 126.0).lead().is_some());
+        assert_eq!(with_moment(118.0, 120.5).lead_or_why(), Err(NoLead::Length));
+        // A moment made five seconds long by arithmetic is a bit under it, and still plays.
+        assert!(with_moment(118.7, 118.7 + 5.0).lead().is_some());
+        // A hair outside the kept part counts as inside, but the edge cuts the moment to under the floor: it does not play.
+        let mut clip = with_moment(117.52, 122.54);
+        (clip.kept, clip.cuts) = { let cut = clip_of(&[(100.0, 122.5), (130.0, 140.0)]); (cut.kept, cut.cuts) };
+        assert_eq!(clip.lead_or_why(), Err(NoLead::Length));
     }
 
     #[test]
-    fn a_moment_that_begins_in_the_first_five_seconds_of_the_clip_is_not_shown_first() {
-        assert_eq!(with_moment(104.75, 107.0).lead_or_why(), Err(NoLead::AtStart));
-        assert!(with_moment(105.0, 107.5).lead().is_some());
+    fn a_kept_part_under_five_seconds_has_no_room_for_a_lead_and_the_clip_says_why() {
+        // The moment is the whole of a part of 4.9 seconds: it is not too short as a moment, the part is too short for any lead.
+        let mut clip = with_moment(121.0, 125.9);
+        (clip.kept, clip.cuts) = { let cut = clip_of(&[(100.0, 120.0), (121.0, 125.9), (127.0, 140.0)]); (cut.kept, cut.cuts) };
+        assert_eq!(clip.lead_or_why(), Err(NoLead::NoRoom));
+        assert_eq!((clip.lead(), clip.lead_seconds(), clip.video_seconds()), (None, 0.0, clip.seconds()));
+        clip.best_moment = Some(BestMoment { start: 121.0, end: 126.0, by: MomentBy::Rules });
+        clip.kept[1].end = 126.0;
+        assert_eq!(clip.lead(), Some(Span { start: 121.0, end: 126.0 }));
+        // The rules choose what the part holds, and the clip then says there is no room: a moment is not made of the parts round it.
+        let mut short = clip_of(&[(100.0, 112.0), (112.06, 115.86), (115.9, 130.0)]);
+        let card = short.scorecard.as_mut().unwrap();
+        card.joke = Some(joke(JokeKind::Fail, 0.0, 0.0));
+        card.peak_at = Some((13.0 / 25.0) as f32);
+        short.recipe = Some(recipe(true));
+        short.best_moment = choose(&short, None, None);
+        let moment = short.best_moment.expect("the part's seconds are the moment");
+        assert!(moment.start >= 112.06 && moment.end <= 115.86 && moment.end - moment.start < 5.0, "{moment:?}");
+        assert_eq!(short.lead_or_why(), Err(NoLead::NoRoom));
+    }
+
+    #[test]
+    fn a_moment_that_begins_less_far_into_the_clip_than_the_lead_is_long_is_not_shown_first() {
+        assert_eq!(with_moment(104.75, 110.75).lead_or_why(), Err(NoLead::AtStart));
+        assert_eq!(with_moment(100.0, 106.0).lead_or_why(), Err(NoLead::AtStart));
+        assert!(with_moment(106.0, 112.0).lead().is_some());
+        // The distance is the lead's own length: a lead of five seconds may begin five seconds in, one of six not before six.
+        assert_eq!(with_moment(104.9, 109.9).lead_or_why(), Err(NoLead::AtStart));
+        assert!(with_moment(105.0, 110.0).lead().is_some());
+        assert_eq!(with_moment(105.5, 111.5).lead_or_why(), Err(NoLead::AtStart));
         // The seconds are the clip's own: what was cut before the moment does not count.
-        let mut clip = with_moment(111.5, 114.0);
+        let mut clip = with_moment(112.5, 118.5);
         (clip.kept, clip.cuts) = { let cut = clip_of(&[(100.0, 103.0), (110.0, 140.0)]); (cut.kept, cut.cuts) };
         assert_eq!(clip.lead_or_why(), Err(NoLead::AtStart));
-        clip.best_moment = Some(BestMoment { start: 112.5, end: 115.0, by: MomentBy::Manual });
+        clip.best_moment = Some(BestMoment { start: 113.0, end: 119.0, by: MomentBy::Manual });
         assert!(clip.lead().is_some());
     }
 
@@ -468,10 +526,10 @@ mod tests {
     fn the_rule_gives_what_the_shared_cases_say_and_the_numbers_are_the_ones_the_caption_drawing_has() {
         let file: Value = serde_json::from_str(CASES).unwrap();
         let ours = numbers();
-        assert_eq!(file["numbers"], json!({"skip_within": ours.skip_within, "shortest_clip": ours.shortest_clip, "plays_from": ours.plays_from, "plays_to": ours.plays_to, "edge": EDGE}));
+        assert_eq!(file["numbers"], json!({"shortest_clip": ours.shortest_clip, "plays_from": ours.plays_from, "plays_to": ours.plays_to, "edge": EDGE}));
         let cases = file["cases"].as_array().unwrap();
         // Every reason is among them.
-        for why in ["off", "no_moment", "short_clip", "cut", "length", "at_start"] {
+        for why in ["off", "no_moment", "short_clip", "cut", "no_room", "length", "at_start"] {
             assert!(cases.iter().any(|case| case["why"] == why), "no case for {why}");
         }
         for case in cases {
@@ -505,17 +563,17 @@ mod tests {
     }
 
     #[test]
-    fn a_six_second_line_with_a_hole_in_it_is_cut_to_where_it_lands_and_grows_by_time_into_the_silence_round_it() {
+    fn a_six_second_line_with_a_hole_in_it_is_taken_whole_with_a_little_room_after_it() {
         let mut clip = kai();
         clip.scorecard.as_mut().unwrap().joke = Some(joke(JokeKind::Joke, 542.485, 548.485));
-        // "car's over myself." is under a second: the word before it is across the hole and the word after it across a silence, so the moment is
-        // made two seconds by time: up to where "Get" begins, and back into the hole.
+        // The line is six seconds (the first word of it was heard 4.6 seconds before the rest): inside five to seven, so it is taken as it is, with the room after "myself."
+        // that the silence before "Get" allows.
         let found = choose(&clip, None, None);
-        close(found, 547.14, 549.14);
+        close(found, 542.485, 548.485 + 0.12);
         assert_eq!(found.unwrap().by, MomentBy::Rules);
         // The same line named by the model is fitted the same way, and says who chose it.
         let named = choose(&clip, Some(Span { start: 542.485, end: 548.485 }), None);
-        close(named, 547.14, 549.14);
+        close(named, 542.485, 548.485 + 0.12);
         assert_eq!(named.unwrap().by, MomentBy::Model);
     }
 
@@ -526,33 +584,33 @@ mod tests {
         card.joke = Some(joke(JokeKind::Fail, 542.485, 548.485));
         // 548.0 of the video.
         card.peak_at = Some((24.92 / 29.45) as f32);
-        // The seconds round the peak hold the end of the line whole and cut into "Get": the line is the moment, as above.
-        close(choose(&clip, None, None), 547.14, 549.14);
+        // The seconds round the peak are 1.2 s before it to 4.8 s after, but the clip ends 4.53 s after it: they are moved back, to the last five seconds.
+        close(choose(&clip, None, None), 547.43, 552.53);
         // A joke in the words: the sentence the payoff lands in is taken before the joke line.
         let card = clip.scorecard.as_mut().unwrap();
         card.joke = Some(joke(JokeKind::Roast, 549.14, 550.82));
         // (The pictures put the payoff at "Oh, shit.", 541.5 of the video.)
         card.peak_at = Some((18.42 / 29.45) as f32);
         let payoff = Some(Span { start: 541.285, end: 542.485 });
-        // "Oh, shit." is 1.2 s and begins a clause; "The" follows at once and is taken in, the rest of that line is across the hole, so the two seconds
-        // are filled by time. A little room before "Oh,", which a silence comes before.
-        close(choose(&clip, None, payoff), 541.285 - 0.05, 543.285);
-        // Without the story it is the joke line, "Get out.", when that is where the pictures put the payoff (549.6): with "Shit." it would be over three
-        // seconds, so it grows by time, to where "Shit." begins and back toward the line before it.
+        // "Oh, shit." is 1.2 s and begins a clause; it grows forwards into what follows it (the rest of the five seconds) and not back before it, with a little room
+        // before "Oh,", which a silence comes before.
+        close(choose(&clip, None, payoff), 541.285 - 0.05, 546.385);
+        // Without the story it is the joke line, "Get out.", when that is where the pictures put the payoff (549.6): with the clip ending 2.9 s after it, it
+        // grows back, to the last five seconds.
         clip.scorecard.as_mut().unwrap().peak_at = Some((26.52 / 29.45) as f32);
-        close(choose(&clip, None, None), 548.9, 550.9);
+        close(choose(&clip, None, None), 547.43, 552.53);
     }
 
     #[test]
     fn the_most_striking_second_the_model_saw_is_the_moment_before_the_joke_s_own_quiet_line_and_one_outside_the_clip_is_ignored() {
         // A joke in the words ("Get out." at 549.1, said over a quiet picture; the payoff sentence is the same line) and the model that looked at the frames names the
-        // car going over, 548.0, as the most striking second: the clip opens with that, not with the line.
+        // car going over, 548.0, as the most striking second: the clip opens with a moment that holds it and the reaction after it.
         let mut clip = kai();
         let card = clip.scorecard.as_mut().unwrap();
         card.joke = Some(joke(JokeKind::Roast, 549.14, 550.82));
         card.peak_at = Some((26.52 / 29.45) as f32);
         let payoff = Some(Span { start: 549.14, end: 550.82 });
-        close(choose(&clip, None, payoff), 548.9, 550.9);
+        close(choose(&clip, None, payoff), 547.43, 552.53);
         clip.scorecard.as_mut().unwrap().striking_at = Some(548.0);
         let found = choose(&clip, None, payoff).unwrap();
         assert!(found.start <= 548.0 + numbers().starts_by && found.end >= 548.0 + numbers().holds_after, "{found:?} does not hold 548.0");
@@ -562,9 +620,10 @@ mod tests {
         clip.scorecard.as_mut().unwrap().peak_at = Some((18.42 / 29.45) as f32);
         let found = choose(&clip, None, None).unwrap();
         assert!(found.start <= 548.0 + numbers().starts_by && found.end >= 548.0 + numbers().holds_after, "{found:?}");
-        // A second that is not inside the clip (a cut took it out) is not used: the payoff is, as before.
+        // A second that is not inside the clip (a cut took it out) is not used: the payoff is, as before ("Come on. Come on. Oh, shit." and what follows it).
         clip.scorecard.as_mut().unwrap().striking_at = Some(100.0);
-        close(choose(&clip, None, Some(Span { start: 541.285, end: 542.485 })), 541.285 - 0.05, 543.285);
+        let found = choose(&clip, None, Some(Span { start: 541.285, end: 542.485 })).unwrap();
+        assert!(found.start <= 541.5 + numbers().starts_by && found.end >= 541.5 + numbers().holds_after, "{found:?}");
         // A podcast clip (no joke on its card) is built as it was whatever the card says.
         let mut talk = kai();
         talk.scorecard.as_mut().unwrap().joke = None;
@@ -576,43 +635,47 @@ mod tests {
     }
 
     #[test]
-    fn a_gaming_moment_holds_the_payoff_second_and_a_little_after_it_not_only_the_words_said_before() {
-        // The pictures put the payoff at the car (548.0 of the video); the words said before it ("Oh, shit.", the joke line) are not the moment.
+    fn a_gaming_moment_holds_the_payoff_second_and_the_reaction_after_it_not_only_the_words_said_before() {
+        // The pictures put the payoff at the car (548.0 of the video); the words said before it ("Oh, shit.", the joke line) are not the moment: five seconds from
+        // there on do not reach the reaction after the car.
         let mut clip = kai();
         let card = clip.scorecard.as_mut().unwrap();
         card.joke = Some(joke(JokeKind::Roast, 541.285, 542.485));
         card.peak_at = Some((24.92 / 29.45) as f32);
         let found = choose(&clip, None, Some(Span { start: 541.285, end: 542.485 })).unwrap();
         assert!(found.start <= 548.0 + numbers().starts_by && found.end >= 548.0 + numbers().holds_after, "{found:?} does not hold 548.0");
-        close(Some(found), 547.14, 549.14);
-        // With the picture's payoff in the words said (the same joke line, no later payoff), it is the line, as before.
+        close(Some(found), 547.43, 552.53);
+        // With the picture's payoff in the words said (the same joke line, no later payoff), it is the line, as before, and what follows it.
         clip.scorecard.as_mut().unwrap().peak_at = Some((18.4 / 29.45) as f32);
-        close(choose(&clip, None, Some(Span { start: 541.285, end: 542.485 })), 541.285 - 0.05, 543.285);
+        close(choose(&clip, None, Some(Span { start: 541.285, end: 542.485 })), 541.285 - 0.05, 546.385);
     }
 
     #[test]
-    fn a_moment_inside_a_kept_part_too_short_to_show_first_is_no_moment() {
-        // The payoff is in a kept part of 0.8 s (a gaming clip cut into pieces by its short pauses): nothing of 1.5 s or more can be taken from it.
+    fn a_moment_inside_a_kept_part_under_five_seconds_is_what_the_part_holds_and_has_no_room_for_a_lead() {
+        // The payoff is in a kept part of 0.8 s (a gaming clip cut into pieces by its short pauses): nothing of 5 s can be taken from it, and the clip says so.
         let mut clip = clip_of(&[(100.0, 112.0), (112.06, 112.86), (112.9, 130.0)]);
         let card = clip.scorecard.as_mut().unwrap();
         card.joke = Some(joke(JokeKind::Fail, 0.0, 0.0));
         card.peak_at = Some((12.4 / 29.9) as f32);
-        assert_eq!(choose(&clip, None, None), None);
+        clip.recipe = Some(recipe(true));
+        clip.best_moment = choose(&clip, None, None);
+        close(clip.best_moment, 112.06, 112.86);
+        assert_eq!(clip.lead_or_why(), Err(NoLead::NoRoom));
     }
 
     #[test]
-    fn a_payoff_between_two_words_takes_a_word_in_whole_rather_than_leave_a_moment_too_short_to_show() {
-        // The payoff is at 550.0, between "Get" (ends 549.86) and "out." and the long shout "Shit." (550.9 to 552.18): leaving out the words the seconds round the
-        // payoff cut would leave a second, which is too short to open on, so the shout is taken in whole (and "Get" left out, which would make it over three seconds).
+    fn a_payoff_near_the_end_of_the_clip_has_its_moment_grown_back_and_not_past_the_part_s_edge() {
+        // The payoff is at 550.0, between "Get" and "out." and the long shout "Shit." (550.9 to 552.18); the clip ends at 552.53. Five seconds round it do not fit
+        // after it, so they begin at 547.43 (5.1 s before the clip's end), a little before "car's" (547.6).
         let mut clip = kai();
         let card = clip.scorecard.as_mut().unwrap();
         card.joke = Some(joke(JokeKind::Fail, 0.0, 0.0));
         card.peak_at = Some((26.92 / 29.45) as f32);
         let found = choose(&clip, None, None);
-        close(found, 549.86, 552.18);
+        close(found, 547.43, 552.53);
         clip.recipe = Some(recipe(true));
         clip.best_moment = found;
-        assert!(clip.lead().is_some(), "the moment is long enough to be shown first");
+        assert_eq!(clip.lead(), Some(Span { start: 547.43, end: 552.53 }));
     }
 
     #[test]
@@ -620,18 +683,30 @@ mod tests {
         let mut clip = clip_of(&[(100.0, 130.0)]);
         let card = clip.scorecard.as_mut().unwrap();
         card.joke = Some(joke(JokeKind::Fail, 0.0, 0.0));
-        // A crash 15 s in: a little before it to well after it, 0.8 s before and 1.7 s after.
+        // A crash 15 s in: a little before it to well after it, 1.2 s before and 4.8 s after: the crash and what the players do about it.
         card.peak_at = Some(0.5);
-        close(choose(&clip, None, None), 114.2, 116.7);
-        // One in the last second of the clip: the moment ends where the clip does, and still holds it.
+        let found = choose(&clip, None, None);
+        close(found, 113.8, 119.8);
+        // It plays, from 13.8 s into the clip.
+        clip.recipe = Some(recipe(true));
+        clip.best_moment = found;
+        assert_eq!(clip.lead().map(|lead| lead.seconds()), Some(6.0));
+        // One in the last second of the clip: the moment ends where the clip does, begins six seconds before, and still holds it.
         clip.scorecard.as_mut().unwrap().peak_at = Some((29.5 / 30.0) as f32);
         let found = choose(&clip, None, None).unwrap();
-        close(Some(found), 127.5, 130.0);
+        close(Some(found), 124.0, 130.0);
         assert!(found.end >= 129.5 + 0.5);
         // The same peak on a podcast clip (no joke) is only where the sound is lively: it stays what it was.
         let mut talk = clip_of(&[(100.0, 130.0)]);
         talk.scorecard.as_mut().unwrap().peak_at = Some(0.5);
-        close(choose(&talk, None, None), 114.2, 116.7);
+        close(choose(&talk, None, None), 113.8, 119.8);
+        // One in the first seconds of the clip: the moment begins with the clip and is grown to the other side, and then is not shown first (the viewer sees it anyway).
+        clip.scorecard.as_mut().unwrap().peak_at = Some(0.05);
+        clip.best_moment = choose(&clip, None, None);
+        // (A little before the peak, 1.2 s, and six seconds long: 1.5 s into the clip.)
+        let found = clip.best_moment.unwrap();
+        assert!((found.start - 100.3).abs() < 1e-3 && (found.end - found.start - 6.0).abs() < 1e-6, "{found:?}");
+        assert_eq!(clip.lead_or_why(), Err(NoLead::AtStart));
     }
 
     /// A talk of plain words, each 0.3 s with a tenth between them, from second 100: "w0 w1 w2, w3 ..." (a comma after every third).
@@ -640,19 +715,56 @@ mod tests {
     }
 
     #[test]
-    fn a_three_word_tag_grows_back_to_the_start_of_its_clause_and_then_forwards_until_it_is_two_seconds() {
+    fn a_three_word_tag_grows_back_to_the_start_of_its_clause_and_then_forwards_until_it_is_five_seconds() {
         let mut clip = clip_of(&[(99.0, 131.0)]);
         clip.words = talk(75);
         // Words 31 to 33 (112.4 to 113.5): "w31 w32, w33".
         clip.scorecard.as_mut().unwrap().punchlines = vec![tag(112.4, 113.5)];
-        // Back to "w30", which begins the clause (112.0), then forwards to "w34" (113.9), then "w35," (114.3): 2.3 s, with half the gap as room at each end.
-        close(choose(&clip, None, None), 112.0 - 0.05, 114.3 + 0.05);
-        // A line that is two to three seconds is taken as it is.
+        // Back to "w30", which begins the clause (112.0), then forwards five seconds, to the end of the word that is cut there, "w42" (117.1): 5.1 s, with half the
+        // gap as room at each end.
+        close(choose(&clip, None, None), 112.0 - 0.05, 117.1 + 0.05);
+        // A line that is five to seven seconds is taken as it is.
+        clip.scorecard.as_mut().unwrap().punchlines = vec![tag(112.0, 117.1)];
+        close(choose(&clip, None, None), 112.0 - 0.05, 117.1 + 0.05);
+        // One of 2.7 s is not: it is as long as the one above.
         clip.scorecard.as_mut().unwrap().punchlines = vec![tag(112.0, 114.7)];
-        close(choose(&clip, None, None), 112.0 - 0.05, 114.7 + 0.05);
-        // A long one keeps its end, and starts at a word that begins a clause in its last three seconds: "w27" (110.8) for one that ends with "w33" (113.5).
+        close(choose(&clip, None, None), 112.0 - 0.05, 117.1 + 0.05);
+        // A long one keeps its end, and starts at a word that begins a clause in its last seven seconds: "w18" (107.2) for one that ends with "w33" (113.5).
         clip.scorecard.as_mut().unwrap().punchlines = vec![tag(104.0, 113.5)];
-        close(choose(&clip, None, None), 110.8 - 0.05, 113.5 + 0.05);
+        close(choose(&clip, None, None), 107.2 - 0.05, 113.5 + 0.05);
+    }
+
+    #[test]
+    fn a_chosen_moment_is_fitted_a_tenth_over_the_floor_so_that_on_whole_frames_no_lead_is_under_five_seconds() {
+        assert!((numbers().plays_from - 5.0).abs() < 1e-9 && (numbers().shortest - 5.1).abs() < 1e-9);
+        // At 29.97 frames a second each end of the moment moves by up to half a frame: the frames of any chosen moment are never fewer than five seconds' worth.
+        let frames = |moment: BestMoment| ((moment.end * 29.97).round() - (moment.start * 29.97).round()) / 29.97;
+        let mut clip = kai();
+        clip.scorecard.as_mut().unwrap().joke = Some(joke(JokeKind::Fail, 0.0, 0.0));
+        for share in [0.2, 0.35, 0.5, 0.65, 0.8, 0.95] {
+            clip.scorecard.as_mut().unwrap().peak_at = Some(share);
+            let moment = choose(&clip, None, None).unwrap();
+            assert!(moment.end - moment.start >= numbers().shortest - 1e-6 && frames(moment) >= 5.0, "{moment:?}");
+        }
+        let mut talk_clip = clip_of(&[(99.0, 131.0)]);
+        talk_clip.words = talk(75);
+        for (start, end) in [(104.0, 106.3), (112.0, 114.3), (124.0, 126.3), (129.0, 130.0)] {
+            talk_clip.scorecard.as_mut().unwrap().punchlines = vec![tag(start, end)];
+            let moment = choose(&talk_clip, None, None).unwrap();
+            assert!(moment.end - moment.start >= numbers().shortest - 1e-6 && frames(moment) >= 5.0, "{moment:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_with_no_room_after_it_is_grown_back_before_it() {
+        let mut clip = clip_of(&[(99.0, 131.0)]);
+        clip.words = talk(75);
+        // The last words of the clip, "w72, w73 w74" are 128.8 to 129.9: the clip ends at 131, so the moment ends there and begins five seconds before it.
+        clip.scorecard.as_mut().unwrap().punchlines = vec![tag(128.8, 129.9)];
+        let found = choose(&clip, None, None).unwrap();
+        assert!(found.end >= 129.9 && found.end <= 131.0 && found.end - found.start >= 5.0 - 1e-6 && found.end - found.start <= 7.0, "{found:?}");
+        // It begins on a word, not across one.
+        assert!(clip.words.iter().all(|word| !(word.start < found.start && found.start < word.end)), "{found:?} cuts a word");
     }
 
     #[test]
@@ -660,10 +772,11 @@ mod tests {
         let mut clip = clip_of(&[(99.0, 110.0), (114.0, 131.0)]);
         // The talk goes on after the pause that was cut: the words from 114.4 on are those of the second kept part.
         clip.words = talk(27).into_iter().chain(talk(40).into_iter().map(|mut word| { (word.start, word.end) = (word.start + 14.4, word.end + 14.4); word })).collect();
-        // A line from 108.0 (before the pause) to 115.5 (after it): what is after the pause is "w0 w1 w2," (114.4 to 115.5), which grows forwards to two seconds.
+        // A line from 108.0 (before the pause) to 115.5 (after it): what is after the pause is "w0 w1 w2," (114.4 to 115.5), which grows forwards to five seconds,
+        // to the end of the word that is cut there (119.5).
         clip.scorecard.as_mut().unwrap().punchlines = vec![tag(108.0, 115.5)];
         let found = choose(&clip, None, None).unwrap();
-        close(Some(found), 114.4 - 0.05, 116.7 + 0.05);
+        close(Some(found), 114.4 - 0.05, 119.5 + 0.05);
         // It lies inside one kept part, so it can be shown first.
         clip.recipe = Some(recipe(true));
         clip.best_moment = Some(found);
@@ -675,19 +788,25 @@ mod tests {
     }
 
     #[test]
-    fn a_moment_with_no_words_is_cut_by_time_round_the_payoff_second_and_moved_off_a_word_it_would_cut() {
+    fn a_moment_with_few_words_is_cut_round_the_payoff_second_and_not_across_a_word() {
         let mut clip = clip_of(&[(100.0, 130.0)]);
         clip.scorecard.as_mut().unwrap().joke = Some(joke(JokeKind::Fail, 0.0, 0.0));
         clip.scorecard.as_mut().unwrap().peak_at = Some(0.5);
-        // The payoff is at 115: 0.8 s before it to 1.7 s after.
-        close(choose(&clip, None, None), 114.2, 116.7);
-        // A word that the end would cut is left out, and one that the start would cut too.
+        // The payoff is at 115: 1.2 s before it to 4.8 s after.
+        close(choose(&clip, None, None), 113.8, 119.8);
+        // Words in those seconds are taken whole: "No" and "way" are the moment's words, grown forwards to five seconds, with room before "No".
         clip.words = vec![word("No", 113.9, 114.5), word("way", 116.5, 117.0)];
-        close(choose(&clip, None, None), 114.5, 116.5);
+        let found = choose(&clip, None, None).unwrap();
+        close(Some(found), 113.9 - 0.05, 119.0);
+        // A word the end of the seconds would cut is not cut: "way" across 119.8 is taken in whole when it is the last word.
+        clip.words = vec![word("way", 119.2, 120.4)];
+        let found = choose(&clip, None, None).unwrap();
+        assert!(found.start <= 115.0 + numbers().starts_by && found.end >= 115.0 + numbers().holds_after && found.end - found.start >= 5.0 - 1e-6, "{found:?}");
+        assert!(clip.words.iter().all(|word| !(word.start < found.end && found.end < word.end)), "{found:?} cuts a word");
         // At the very end of the clip the seconds are moved back inside it.
         clip.words = Vec::new();
         clip.scorecard.as_mut().unwrap().peak_at = Some(1.0);
-        close(choose(&clip, None, None), 127.5, 130.0);
+        close(choose(&clip, None, None), 124.0, 130.0);
         // A clip with nothing to tell the moment by has none.
         clip.scorecard.as_mut().unwrap().peak_at = None;
         assert_eq!(choose(&clip, None, None), None);
@@ -699,16 +818,16 @@ mod tests {
         clip.words = talk(75);
         let card = clip.scorecard.as_mut().unwrap();
         card.punchlines = vec![tag(104.0, 106.3), tag(112.0, 114.3), tag(124.0, 126.3)];
-        // The peak is at 99 + 0.5 * 32 = 115: the middle one is nearest.
+        // The peak is at 99 + 0.5 * 32 = 115: the middle one is nearest; it grows forwards to five seconds ("w42" ends at 117.1).
         card.peak_at = Some(0.5);
-        close(choose(&clip, None, None), 111.95, 114.35);
-        // With no peak, the last.
+        close(choose(&clip, None, None), 111.95, 117.15);
+        // With no peak, the last ("w72" ends at 129.1).
         clip.scorecard.as_mut().unwrap().peak_at = None;
-        close(choose(&clip, None, None), 123.95, 126.35);
-        // With no punchline, the words said wholly within the seconds round the peak (115.125: 114.325 to 116.825): "w36 ... w41," (114.4 to 116.7).
+        close(choose(&clip, None, None), 123.95, 129.15);
+        // With no punchline, the words said wholly within the seconds round the peak (115.125: 113.925 to 119.925): "w35 ... w49" (114.0 to 119.9).
         let card = clip.scorecard.as_mut().unwrap();
         (card.punchlines, card.peak_at) = (Vec::new(), Some(0.503_906_25));
-        close(choose(&clip, None, None), 114.35, 116.75);
+        close(choose(&clip, None, None), 113.95, 119.95);
     }
 
     #[test]
@@ -740,10 +859,10 @@ mod tests {
         assert_eq!((clip.best_moment, clip.lead()), (None, None));
         assert_eq!(serde_json::to_value(&clip).unwrap(), before);
         // With them set they are in the file, and read back.
-        let mut new = with_moment(120.0, 122.5);
+        let mut new = with_moment(118.0, 124.0);
         new.best_moment.as_mut().unwrap().by = MomentBy::Model;
         let value = serde_json::to_value(&new).unwrap();
-        assert_eq!(value["best_moment"], json!({"start": 120.0, "end": 122.5, "by": "model"}));
+        assert_eq!(value["best_moment"], json!({"start": 118.0, "end": 124.0, "by": "model"}));
         assert_eq!(value["recipe"]["best_first"], json!(true));
         assert_eq!(serde_json::from_value::<ClipFile>(value).unwrap(), new);
     }

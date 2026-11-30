@@ -50,13 +50,13 @@ function open(best_first: boolean) {
 describe("the preview's player", () => {
   it("plays the best moment first from the video, and then the clip from its own first frame", () => {
     open(true);
-    // The moment is seconds 20 to 22.5 of the video; the clip begins at 10.
+    // The moment is seconds 20 to 26 of the video; the clip begins at 10.
     expect(seen).toBe(20);
     seen = 21;
     frame();
     expect(seen).toBe(21);
     // The moment's end is the join: a plain cut to the clip's beginning.
-    seen = 22.51;
+    seen = 26.01;
     frame();
     expect(seen).toBe(10);
     // From there the clip plays as it always did.
@@ -69,7 +69,7 @@ describe("the preview's player", () => {
     const { handle } = open(true);
     act(() => handle.current!.playFrom(1));
     expect(seen).toBe(21);
-    act(() => handle.current!.playFrom(2.5 + 3));
+    act(() => handle.current!.playFrom(6 + 3));
     expect(seen).toBe(13);
     // Back to the start is the best moment again.
     act(() => handle.current!.playFrom(0));

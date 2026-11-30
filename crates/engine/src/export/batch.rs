@@ -1681,18 +1681,18 @@ mod tests {
         clip.recipe = Some(serde_json::from_value(json!({"name": "x"})).unwrap());
         let plain = print(&clip);
         // A moment the style does not play, and a style that plays nothing for lack of a moment, make the export it was.
-        clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 22.5, by: clips::MomentBy::Manual });
+        clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 26.0, by: clips::MomentBy::Manual });
         assert_eq!(print(&clip), plain);
         clip.best_moment = None;
         clip.recipe.as_mut().unwrap().best_first = true;
         assert!(clip.lead().is_none());
         assert_eq!(print(&clip), plain);
         // Playing, it is another export; a moved moment is another again; and the switch off again gives the first.
-        clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 22.5, by: clips::MomentBy::Manual });
+        clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 26.0, by: clips::MomentBy::Manual });
         assert!(clip.lead().is_some());
         let leading = print(&clip);
         assert_ne!(leading, plain);
-        clip.best_moment = Some(clips::BestMoment { start: 21.0, end: 23.5, by: clips::MomentBy::Manual });
+        clip.best_moment = Some(clips::BestMoment { start: 21.0, end: 27.0, by: clips::MomentBy::Manual });
         assert_ne!(print(&clip), leading);
         clip.recipe.as_mut().unwrap().best_first = false;
         assert_eq!(print(&clip), plain);

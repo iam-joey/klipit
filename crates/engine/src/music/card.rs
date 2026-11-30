@@ -227,10 +227,10 @@ mod tests {
         let plain = for_clip(&home, &clip).unwrap();
         assert_eq!((plain.song.start.as_str(), plain.peak.as_str()), ("0:12", "0:10"));
         clip.recipe = Some(serde_json::from_value(serde_json::json!({"name": "x", "best_first": true})).unwrap());
-        clip.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 22.5, by: crate::clips::MomentBy::Manual });
+        clip.best_moment = Some(crate::clips::BestMoment { start: 20.0, end: 26.0, by: crate::clips::MomentBy::Manual });
         let leading = for_clip(&home, &clip).unwrap();
-        // The video starts 2.5 s before the clip: the song starts at 9.5 s (shown as 0:10, the clock rounds) and the strongest line (10 s into the clip) is at 12.5 s of the video.
-        assert_eq!((leading.song.start.as_str(), leading.song.start_seconds, leading.peak.as_str()), ("0:10", 9.5, "0:13"));
+        // The video starts 6 s before the clip: the song starts at 6 s and the strongest line (10 s into the clip) is at 16 s of the video.
+        assert_eq!((leading.song.start.as_str(), leading.song.start_seconds, leading.peak.as_str()), ("0:06", 6.0, "0:16"));
         // A song that is to start less than the lead into the song starts at its beginning.
         clip.music.as_mut().unwrap().offset = 1.0;
         assert_eq!(for_clip(&home, &clip).unwrap().song.start_seconds, 0.0);

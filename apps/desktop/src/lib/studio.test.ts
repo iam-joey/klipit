@@ -195,13 +195,13 @@ describe("how a clip starts", () => {
     expect(choiceOfClip(catalog, opened, openings).bestFirst).toBe("on");
     expect(choiceOfClip(catalog, plain, openings).bestFirst).toBe("off");
     // The moment is the clip's own, chosen by the engine; it plays only when the style says so.
-    expect(opened.best_moment).toEqual({ start: 20, end: 22.5, by: "rules" });
-    expect(leadOfClip(opened)).toEqual({ start: 20, end: 22.5 });
+    expect(opened.best_moment).toEqual({ start: 20, end: 26, by: "rules" });
+    expect(leadOfClip(opened)).toEqual({ start: 20, end: 26 });
     expect(leadOfClip(plain)).toBeNull();
     // A clip with no moment of its own is shown with the one the engine says the rules would choose; one with none to choose has none.
     const { best_moment: _own, ...unmarked } = look.clip as Record<string, unknown>;
     const old = { ...look, clip: unmarked as typeof look.clip };
-    expect(previewClip(old, catalog, choiceWith({ bestFirst: "on" }), openings).clip.best_moment).toEqual({ start: 20, end: 22.5, by: "rules" });
+    expect(previewClip(old, catalog, choiceWith({ bestFirst: "on" }), openings).clip.best_moment).toEqual({ start: 20, end: 26, by: "rules" });
     expect(previewClip(old, catalog, choiceWith({ bestFirst: "off" }), openings).clip).not.toHaveProperty("best_moment");
     expect(previewClip({ ...old, lead: null }, catalog, choiceWith({ bestFirst: "on" }), openings).clip).not.toHaveProperty("best_moment");
     // A new video has it on, and the plain ready-made style has it off.
@@ -211,34 +211,46 @@ describe("how a clip starts", () => {
 });
 
 describe("the video as the player plays it", () => {
-  const kept = [{ start: 10, end: 14 }, { start: 20, end: 30 }];
-  const clip = { kept, recipe: { name: "studio", best_first: true }, best_moment: { start: 25, end: 27.5 } };
+  const kept = [{ start: 10, end: 14 }, { start: 20, end: 36 }];
+  const clip = { kept, recipe: { name: "studio", best_first: true }, best_moment: { start: 25, end: 31 } };
 
   it("is the lead and then the clip, and the lead is a moment of the clip's own", () => {
     const lead = leadOfClip(clip);
-    expect(lead).toEqual({ start: 25, end: 27.5 });
-    expect(videoSeconds(clip)).toBe(14 + 2.5);
-    expect(leadSeconds(lead)).toBe(2.5);
+    expect(lead).toEqual({ start: 25, end: 31 });
+    expect(videoSeconds(clip)).toBe(20 + 6);
+    expect(leadSeconds(lead)).toBe(6);
     // A time under the lead's length is a moment of the best moment; after it, the clip's own time counted from the lead's end.
     expect(toVideoSource(kept, lead, 0)).toBe(25);
     expect(toVideoSource(kept, lead, 1.5)).toBe(26.5);
-    expect(toVideoSource(kept, lead, 2.5)).toBe(10);
-    expect(toVideoSource(kept, lead, 2.5 + 3)).toBe(13);
-    expect(toVideoSource(kept, lead, 2.5 + 5)).toBe(21);
+    expect(toVideoSource(kept, lead, 6)).toBe(10);
+    expect(toVideoSource(kept, lead, 6 + 3)).toBe(13);
+    expect(toVideoSource(kept, lead, 6 + 5)).toBe(21);
     // With no lead the video is the clip, as it always was.
     expect(toVideoSource(kept, null, 5)).toBe(21);
-    expect(videoSeconds({ ...clip, recipe: { name: "studio" } })).toBe(14);
+    expect(videoSeconds({ ...clip, recipe: { name: "studio" } })).toBe(20);
   });
 
   it("leaves a moment that begins in the clip's first seconds, or is too short, where it is: the clip plays from its beginning", () => {
-    expect(leadOfClip({ ...clip, best_moment: { start: 11, end: 13.5 } })).toBeNull();
+    expect(leadOfClip({ ...clip, best_moment: { start: 11, end: 17 } })).toBeNull();
     expect(leadOfClip({ ...clip, best_moment: { start: 25, end: 26 } })).toBeNull();
     expect(leadOfClip({ ...clip, best_moment: { start: 13, end: 21 } })).toBeNull();
-    expect(leadOfClip({ ...clip, kept: [{ start: 10, end: 20 }], best_moment: { start: 16, end: 18.5 } })).toBeNull();
+    expect(leadOfClip({ ...clip, kept: [{ start: 10, end: 20 }], best_moment: { start: 16, end: 22 } })).toBeNull();
+  });
+
+  it("plays a lead of five seconds at least, and one that begins at least as far into the clip as it is long", () => {
+    // Under five seconds: no lead. Five: a lead.
+    expect(leadOfClip({ ...clip, best_moment: { start: 25, end: 29.9 } })).toBeNull();
+    expect(leadOfClip({ ...clip, best_moment: { start: 25, end: 30 } })).toEqual({ start: 25, end: 30 });
+    // The second part begins 4 s into the clip: a moment of 6 s must begin 6 s in, so at 22 s of the source at the soonest.
+    expect(leadOfClip({ ...clip, best_moment: { start: 21.9, end: 27.9 } })).toBeNull();
+    expect(leadOfClip({ ...clip, best_moment: { start: 22, end: 28 } })).toEqual({ start: 22, end: 28 });
+    // A kept part under five seconds has no room for one; a clip under twenty seconds has none.
+    expect(leadOfClip({ ...clip, kept: [{ start: 10, end: 14 }, { start: 20, end: 36 }, { start: 40, end: 44 }], best_moment: { start: 40, end: 44 } })).toBeNull();
+    expect(leadOfClip({ ...clip, kept: [{ start: 10, end: 14 }, { start: 20, end: 35.9 }] })).toBeNull();
   });
 
   it("starts an ending's move from the end of the video, the lead counted", () => {
-    expect(endingStart(clip)).toBe(16.5 - 1.5);
+    expect(endingStart(clip)).toBe(26 - 1.5);
   });
 
   it("says why the best moment is not first only when the choice is the best moment first", () => {
@@ -611,8 +623,8 @@ describe("what the screen does not offer", () => {
 
   it("plays a real clip's best moment first when the style says so, and keeps the clip's own opening in its recipe (the player alone leaves the vertical open out)", () => {
     const opened = previewClip(realLook, catalog, { ...choiceOfClip(catalog, real, openings), bestFirst: "on" }, openings).clip;
-    expect(leadOfClip(opened)).toEqual({ start: 712, end: 714.5 });
-    expect(videoSeconds(opened)).toBeCloseTo(23.29 + 2.5);
+    expect(leadOfClip(opened)).toEqual({ start: 712, end: 718 });
+    expect(videoSeconds(opened)).toBeCloseTo(23.29 + 6);
     expect(opened.recipe?.opening?.kind).toBe("vertical_open");
     expect(leadOfClip(previewClip(realLook, catalog, { ...choiceOfClip(catalog, real, openings), bestFirst: "off" }, openings).clip)).toBeNull();
   });

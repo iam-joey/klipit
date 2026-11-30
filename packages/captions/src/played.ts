@@ -10,16 +10,17 @@ import { timeline } from './timeline.ts';
 
 /** The numbers of the rule: the same as the engine's `settings.json` (`best_first`), which the shared cases check. All are seconds. */
 export const LEAD_NUMBERS = {
-  /** A moment that begins this soon after the clip's start is not shown first. */
-  skip_within: 5,
   /** A clip shorter than this is not opened with its best moment. */
-  shortest_clip: 12,
-  /** A moment shorter or longer than these is not shown first. */
-  plays_from: 1.5,
-  plays_to: 4,
+  shortest_clip: 20,
+  /** A moment shorter or longer than these is not shown first: the lead is five seconds at least. A moment that begins less far into the clip than it is long is not shown first either. */
+  plays_from: 5,
+  plays_to: 8,
   /** How far a moment may reach outside the kept part it is in and still count as inside it. */
   edge: 0.05,
 } as const;
+
+/** The floor is compared with this much leeway: a moment made five seconds long by adding seconds is, to the last bit, a hair under it. */
+const FLOOR = 1e-6;
 
 /** Where the copy of the best moment is put in the made-up seconds of `played`: this long before the clip's first moment. */
 const GAP = 10;
@@ -36,16 +37,19 @@ export interface Lead {
 export function leadOf(clip: ClipFile): Lead | null {
   const moment = clip.best_moment;
   if (!clip.recipe?.best_first || !moment) return null;
-  const { skip_within, shortest_clip, plays_from, plays_to, edge } = LEAD_NUMBERS;
+  const { shortest_clip, plays_from, plays_to, edge } = LEAD_NUMBERS;
   if (clip.kept.reduce((seconds, part) => seconds + (part.end - part.start), 0) < shortest_clip) return null;
   // Seconds of the clip before the kept part looked at.
   let before = 0;
   for (const part of clip.kept) {
     if (part.start - edge <= moment.start && moment.end <= part.end + edge) {
+      // A kept part under the floor has no room for a lead.
+      if (part.end - part.start < plays_from - FLOOR) return null;
       const lead = { start: Math.max(moment.start, part.start), end: Math.min(moment.end, part.end) };
       const seconds = lead.end - lead.start;
-      if (seconds < plays_from || seconds > plays_to) return null;
-      return before + lead.start - part.start < skip_within ? null : lead;
+      if (seconds < plays_from - FLOOR || seconds > plays_to) return null;
+      // It must begin at least as far into the clip as it is long: else the viewer is about to see it anyway.
+      return before + lead.start - part.start < seconds ? null : lead;
     }
     before += part.end - part.start;
   }

@@ -831,7 +831,7 @@ pub(crate) mod tests {
         clip.kept = vec![clips::Span { start: 9.0, end: 40.0 }];
         clip.cuts.clear();
         clip.parts[0].start = 9.0;
-        clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 22.5, by: clips::MomentBy::Manual });
+        clip.best_moment = Some(clips::BestMoment { start: 20.0, end: 26.0, by: clips::MomentBy::Manual });
         let styled = |best_first: bool| Some(serde_json::from_value::<clips::Recipe>(serde_json::json!({"name": "studio", "best_first": best_first})).unwrap());
         // The same clip with no moment: the pictures a clip had before there was one.
         let mut none = clip.clone();
@@ -847,10 +847,10 @@ pub(crate) mod tests {
         assert!(clip.lead().is_some());
         let opened = drawn_from(&clip, None, Some(25), &USUAL);
         assert_ne!(opened, drawn_from(&{ let mut off = clip.clone(); off.recipe = styled(false); off }, None, Some(25), &USUAL));
-        clip.best_moment = Some(clips::BestMoment { start: 21.0, end: 23.5, by: clips::MomentBy::Manual });
+        clip.best_moment = Some(clips::BestMoment { start: 21.0, end: 27.0, by: clips::MomentBy::Manual });
         assert_ne!(drawn_from(&clip, None, Some(25), &USUAL), opened);
         // A switch that cannot show (a moment in the clip's first seconds) is drawn as a clip with no moment is.
-        clip.best_moment = Some(clips::BestMoment { start: 10.0, end: 12.5, by: clips::MomentBy::Manual });
+        clip.best_moment = Some(clips::BestMoment { start: 10.0, end: 16.0, by: clips::MomentBy::Manual });
         assert_eq!(clip.lead(), None);
         let mut plain = none.clone();
         plain.recipe = styled(true);

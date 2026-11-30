@@ -455,7 +455,7 @@ pub struct ClipFile {
     pub music: Option<Music>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scorecard: Option<Scorecard>,
-    /// The two to three seconds of the clip that are shown before it when its style says so (`recipe.best_first`): none for a clip made before this was
+    /// The five to seven seconds of the clip that are shown before it when its style says so (`recipe.best_first`): none for a clip made before this was
     /// chosen, or one with no moment that stands out. In no place that says how the clip looks: choosing the moment is not a restyle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub best_moment: Option<BestMoment>,
@@ -1131,18 +1131,27 @@ pub(crate) mod tests {
 
     #[test]
     fn the_words_the_model_named_as_the_best_moment_are_the_clip_s_and_a_pick_without_them_or_with_words_not_in_the_clip_has_the_rules_choose() {
-        let said = |start: f64, end: f64| Some(crate::picks::BestWords { words: "that was fucking wild".into(), start, end });
-        // The model's words, as picking found them in the clip: fitted to two seconds on word edges, and it says who chose.
-        let named = from_pick(1, &Pick { best_moment: said(11.0, 12.5), ..pick() }, &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        // A talk of 24 seconds in one kept part (the made clip's parts are all under five seconds, too short for a lead): "w0 w1 ..." from second 10, each 0.3 s.
+        let words: Vec<Word> = (0..60).map(|index| Word { text: format!("w{index}"), start: 10.0 + 0.4 * f64::from(index), end: 10.3 + 0.4 * f64::from(index), confidence: 0.9 }).collect();
+        let sentences = vec![Sentence { text: "w0 w1 w2".into(), start: 10.0, end: 33.9, first_word: 0, word_count: 60 }];
+        let talk = Transcript { language: "en".into(), model: "test".into(), words, sentences };
+        let long = Pick { first: 1, last: 1, start: 10.0, end: 33.9, punchlines: Vec::new(), keywords: Vec::new(), ..pick() };
+        let said = |start: f64, end: f64| Some(crate::picks::BestWords { words: "w20 w21 w22 w23".into(), start, end });
+        // The model's words, as picking found them in the clip: fitted to five seconds or more on word edges, and it says who chose.
+        let named = from_pick(1, &Pick { best_moment: said(18.0, 19.5), ..long.clone() }, &info(), &talk, &rules(), "podcast").unwrap().clip;
         let moment = named.best_moment.unwrap();
         assert_eq!(moment.by, MomentBy::Model);
-        assert!(moment.start <= 11.0 && moment.end >= 12.5 && moment.end - moment.start <= 3.0, "{moment:?}");
-        // Words that are not inside the clip (a later cut took them out) are no moment of it: the rules go on from what picking said (its punchline).
-        let lost = from_pick(1, &Pick { best_moment: said(40.0, 41.5), ..pick() }, &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        assert!(moment.start <= 18.0 && moment.end >= 19.5 && moment.end - moment.start >= 5.0 - 1e-6 && moment.end - moment.start <= 7.0, "{moment:?}");
+        // Words that are not inside the clip (a later cut took them out) are no moment of it: the rules go on from what picking said (where it peaks).
+        let lost = from_pick(1, &Pick { best_moment: said(60.0, 61.5), ..long.clone() }, &info(), &talk, &rules(), "podcast").unwrap().clip;
         assert_eq!(lost.best_moment.map(|found| found.by), Some(MomentBy::Rules));
         // An older pick has none, and gets the rules' as before.
-        let older = from_pick(1, &pick(), &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        let older = from_pick(1, &long, &info(), &talk, &rules(), "podcast").unwrap().clip;
         assert_eq!(older.best_moment.map(|found| found.by), Some(MomentBy::Rules));
+        // On a clip whose kept parts are all under five seconds the model's words give a moment shorter than a lead may be: the rules' goes on in its place, and the
+        // clip says there is no room.
+        let short = from_pick(1, &Pick { best_moment: Some(crate::picks::BestWords { words: "that was fucking wild".into(), start: 11.0, end: 12.5 }), ..pick() }, &info(), &transcript(), &rules(), "podcast").unwrap().clip;
+        assert_eq!(short.best_moment.map(|found| found.by), Some(MomentBy::Rules));
         // The clip file reads back as it was written, whoever chose the moment.
         assert_eq!(serde_json::from_value::<ClipFile>(serde_json::to_value(&named).unwrap()).unwrap(), named);
     }

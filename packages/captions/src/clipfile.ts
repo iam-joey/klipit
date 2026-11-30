@@ -135,7 +135,7 @@ export interface Recipe {
   best_first?: boolean;
 }
 
-/** The two to three seconds of the clip that are shown before it when its style says so (seconds of the source video, inside the clip). */
+/** The five to seven seconds of the clip that are shown before it when its style says so (seconds of the source video, inside the clip). */
 export interface BestMoment {
   start: number;
   end: number;

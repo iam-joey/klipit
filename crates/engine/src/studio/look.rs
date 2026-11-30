@@ -281,6 +281,7 @@ fn no_lead_in_words(why: NoLead) -> &'static str {
         NoLead::NoMoment => "This clip has no best moment that can be shown first, so it plays from the beginning.",
         NoLead::ShortClip => "This clip is too short to open with its best moment, so it plays from the beginning.",
         NoLead::Cut => "A cut runs through this clip's best moment, so it plays from the beginning.",
+        NoLead::NoRoom => "The part of this clip that holds its best moment is under 5 seconds long, so there is no room to open on it and it plays from the beginning.",
         NoLead::Length => "This clip's best moment is too short or too long to open on, so it plays from the beginning.",
         NoLead::AtStart => "This clip's best moment is already at its start, so it plays from the beginning.",
     }
@@ -535,16 +536,16 @@ mod tests {
         let start = clip.kept[0].start;
         clip.kept = vec![Span { start, end: start + 30.0 }];
         clip.cuts.clear();
-        clip.best_moment = Some(clips::BestMoment { start: start + 12.0, end: start + 14.5, by: clips::MomentBy::Model });
+        clip.best_moment = Some(clips::BestMoment { start: start + 12.0, end: start + 18.0, by: clips::MomentBy::Model });
         let (lead, why) = preview_lead(&clip);
-        assert_eq!((lead, why), (Some(Span { start: start + 12.0, end: start + 14.5 }), None));
+        assert_eq!((lead, why), (Some(Span { start: start + 12.0, end: start + 18.0 }), None));
         assert!(clip.recipe.is_none() && clip.best_moment.is_some());
         // One that begins at the clip's start, one that is too short, one that is cut away and a clip with none to choose, each in its own words.
-        clip.best_moment = Some(clips::BestMoment { start: start + 1.0, end: start + 3.5, by: clips::MomentBy::Model });
+        clip.best_moment = Some(clips::BestMoment { start: start + 3.0, end: start + 9.0, by: clips::MomentBy::Model });
         assert_eq!(preview_lead(&clip).1.as_deref(), Some("This clip's best moment is already at its start, so it plays from the beginning."));
-        clip.best_moment = Some(clips::BestMoment { start: start + 12.0, end: start + 12.5, by: clips::MomentBy::Model });
+        clip.best_moment = Some(clips::BestMoment { start: start + 12.0, end: start + 14.5, by: clips::MomentBy::Model });
         assert!(preview_lead(&clip).1.unwrap().contains("too short or too long"));
-        clip.best_moment = Some(clips::BestMoment { start: start + 40.0, end: start + 42.5, by: clips::MomentBy::Model });
+        clip.best_moment = Some(clips::BestMoment { start: start + 40.0, end: start + 46.0, by: clips::MomentBy::Model });
         assert!(preview_lead(&clip).1.unwrap().starts_with("A cut runs through"));
         clip.best_moment = None;
         clip.words.clear();
@@ -553,8 +554,8 @@ mod tests {
         }
         assert!(preview_lead(&clip).1.unwrap().contains("no best moment"));
         // A short clip with a moment of its own is too short for it.
-        clip.best_moment = Some(clips::BestMoment { start: start + 5.5, end: start + 8.0, by: clips::MomentBy::Model });
-        clip.kept = vec![Span { start, end: start + 9.0 }];
+        clip.best_moment = Some(clips::BestMoment { start: start + 7.0, end: start + 13.0, by: clips::MomentBy::Model });
+        clip.kept = vec![Span { start, end: start + 19.0 }];
         assert!(preview_lead(&clip).1.unwrap().contains("too short to open"));
     }
 
