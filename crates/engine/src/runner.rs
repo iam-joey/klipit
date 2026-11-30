@@ -1958,7 +1958,8 @@ impl Tracker {
                                 .folder
                                 .clone()
                                 .unwrap_or_else(|| results::folder_of(&key));
-                            let poster = results::make_poster(&folder, &done.id, &done.file).ok();
+                            let clip = crate::clips::load(&folder.join(crate::clips::CLIPS_FOLDER).join(format!("{}.json", done.id))).ok();
+                            let poster = results::make_poster(&folder, &done.id, &done.file, clip.as_ref()).ok();
                             let _ =
                                 library.set_preview(&key, &done.id, &done.file, poster.as_deref());
                         }

@@ -231,11 +231,24 @@ fn poster_path(folder: &Path, id: &str) -> PathBuf {
     folder.join(POSTERS_FOLDER).join(format!("{id}.jpg"))
 }
 
-/// Takes a picture from a finished preview, for the card to show before it is played. Returns where it is.
-pub fn make_poster(folder: &Path, id: &str, preview: &Path) -> Result<PathBuf> {
+/// Takes a picture from a finished preview, for the card to show before it is played (small: 640 high). Returns where it is.
+///
+/// For a gaming clip (`clip`) the picture is the frame of the reel at its striking second, and the clip's full-size cover (1080 x 1920, the same frame) is made
+/// from the preview too, where the cover is kept ([`cover`]); a cover that cannot be made is not an error of the poster.
+pub fn make_poster(folder: &Path, id: &str, preview: &Path, clip: Option<&ClipFile>) -> Result<PathBuf> {
     let poster = poster_path(folder, id);
     if let Some(parent) = poster.parent() {
         std::fs::create_dir_all(parent)?;
+    }
+    if let Some(clip) = clip.filter(|clip| crate::gaming::is_gaming_clip(clip)) {
+        let made = crate::gaming::cover::poster_from_reel(preview, clip, &poster);
+        if made.is_ok() {
+            if let Err(error) = make_reel_cover(folder, clip, preview) {
+                tracing::warn!("the cover of a gaming clip could not be made from its preview: {error:#}");
+            }
+            return Ok(poster);
+        }
+        // (A reel the frame cannot be taken from at that second: the plain poster below.)
     }
     let mut command = Command::new(media::tool("ffmpeg")?);
     command
@@ -255,6 +268,17 @@ pub fn make_poster(folder: &Path, id: &str, preview: &Path) -> Result<PathBuf> {
     Ok(poster)
 }
 
+/// Writes the full-size cover of the gaming clip `clip` from a frame of its finished reel `reel` (see [`crate::gaming::cover`]), and notes what it was made from.
+fn make_reel_cover(folder: &Path, clip: &ClipFile, reel: &Path) -> Result<PathBuf> {
+    let file = cover::path(folder, &clip.id);
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    crate::gaming::cover::from_reel(reel, clip, &file)?;
+    cover::remember(folder, clip)?;
+    Ok(file)
+}
+
 /// The clip `id` of the video `key`, from its clip file.
 fn clip_of(key: &str, id: &str) -> Result<ClipFile> {
     if !crate::clips::is_plain_name(id) {
@@ -264,9 +288,22 @@ fn clip_of(key: &str, id: &str) -> Result<ClipFile> {
 }
 
 /// Makes the Instagram cover of a clip when it is not made yet or the clip changed since (see [`cover`]). Returns where it is.
+///
+/// A gaming clip's cover is a 1080 x 1920 frame of its reel at the striking second (the camera, the game and the title as they are), made from the preview;
+/// the source picture with the hook over a face is for the other clips, and for a gaming clip that has no preview yet.
 pub fn make_cover(key: &str, id: &str) -> Result<PathBuf> {
     let folder = folder_of(key);
-    cover::ensure(&paths::home(), &folder, &intake::open(&folder)?, &clip_of(key, id)?)
+    let clip = clip_of(key, id)?;
+    if crate::gaming::is_gaming_clip(&clip) {
+        if let Some(file) = cover::current(&folder, &clip) {
+            return Ok(file);
+        }
+        let preview = Library::open().ok().and_then(|library| library.clip(key, id).ok().flatten()).and_then(|row| row.preview).filter(|file| file.is_file());
+        if let Some(preview) = preview {
+            return make_reel_cover(&folder, &clip, &preview);
+        }
+    }
+    cover::ensure(&paths::home(), &folder, &intake::open(&folder)?, &clip)
 }
 
 /// Copies the cover of a clip to `dest`, which a person chose in a save dialog. Only a picture file is written.
@@ -560,6 +597,37 @@ mod tests {
     use crate::process::{scratch, with_home};
 
     #[test]
+    fn a_gaming_clips_poster_is_small_and_its_cover_is_full_size_both_of_the_striking_second_and_other_clips_keep_the_plain_poster() {
+        let Ok(ffmpeg) = media::tool("ffmpeg") else { return };
+        let folder = scratch("results-cover");
+        // A 12 second reel of 1080 x 1920, as the preview of a clip is.
+        let reel = folder.join("reel.mp4");
+        let made_reel = Command::new(ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=1080x1920:rate=5:duration=12", "-pix_fmt", "yuv420p"])
+            .arg(&reel)
+            .status()
+            .unwrap();
+        assert!(made_reel.success());
+        let mut gaming = crate::gaming::cover::tests::clip(true, Some(114.0), None);
+        gaming.id = "1-gaming".into();
+        let poster = make_poster(&folder, &gaming.id, &reel, Some(&gaming)).unwrap();
+        assert_eq!(crate::gaming::cover::image_size(&poster), (360, 640));
+        let cover_file = cover::path(&folder, &gaming.id);
+        assert_eq!(crate::gaming::cover::image_size(&cover_file), (1080, 1920));
+        // The cover is current for the clip it was made from, and not for one whose title changed.
+        assert_eq!(cover::current(&folder, &gaming), Some(cover_file.clone()));
+        let mut retitled = gaming.clone();
+        retitled.hook.lines = vec!["A new title".into()];
+        assert_eq!(cover::current(&folder, &retitled), None);
+        // A clip that is not a gaming clip has the plain small poster and no cover made from its preview.
+        let mut talk = made();
+        talk.id = "2-talk".into();
+        let poster = make_poster(&folder, &talk.id, &reel, Some(&talk)).unwrap();
+        assert_eq!(crate::gaming::cover::image_size(&poster), (360, 640));
+        assert!(!cover::path(&folder, &talk.id).exists());
+    }
+
+    #[test]
     fn a_key_from_the_window_cannot_point_out_of_the_videos_folder() {
         with_home("results-key", || {
             for bad in ["..", "../..", "../../../etc", "/etc", "a/../..", "", "a\0b"] {
@@ -720,7 +788,7 @@ mod tests {
         }
         let (listener, playlist) = media::hostile_playlist("results-playlist");
         let folder = playlist.parent().unwrap().to_path_buf();
-        assert!(make_poster(&folder, "evil", &playlist).is_err());
+        assert!(make_poster(&folder, "evil", &playlist, None).is_err());
         assert!(
             listener.accept().is_err(),
             "ffmpeg followed the playlist to the network"

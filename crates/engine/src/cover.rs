@@ -75,8 +75,17 @@ fn accent(clip: &ClipFile) -> Option<String> {
 
 /// What a clip's cover is made from: when this is as it was, the cover is too.
 fn fingerprint(clip: &ClipFile) -> String {
-    let whole = json!({"version": VERSION, "hook": clip.hook, "kept": clip.kept, "shape": clip.shape()});
+    let mut whole = json!({"version": VERSION, "hook": clip.hook, "kept": clip.kept, "shape": clip.shape()});
+    // A reel that opens with its best moment has its cover from that moment (see `gaming::cover`).
+    if let Some(lead) = clip.lead() {
+        whole["lead"] = json!(lead);
+    }
     format!("{:016x}", fnv1a(whole.to_string().as_bytes()))
+}
+
+/// Notes that the cover of `clip` at [`path`] was made from the clip as it is now (the cover of a gaming clip is made from its preview, not by [`ensure`]).
+pub fn remember(folder: &Path, clip: &ClipFile) -> Result<()> {
+    paths::write_atomic(&path(folder, &clip.id).with_extension("print"), &fingerprint(clip))
 }
 
 /// Where the cover of `clip` is when it is made and was made from the clip as it is now (the hook title and the stretch it keeps).
