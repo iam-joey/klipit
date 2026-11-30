@@ -29,7 +29,14 @@ fn main() -> anyhow::Result<()> {
 
     let options: FindOptions = serde_json::from_value(serde_json::json!({"input": input, "content_type": kind, "count": count}))?;
     let runner = Runner::start(|_| {})?;
-    let job = runner.submit(Request::Find(options))?;
+    // A find that was stopped by killing this program is picked up again by the runner when it starts: carry on with that job.
+    let job = match runner.line().into_iter().next() {
+        Some(job) => {
+            println!("carrying on the job {} from the last run", job.id);
+            job
+        }
+        None => runner.submit(Request::Find(options))?,
+    };
     let began = Instant::now();
     let (mut said, mut stopped) = (String::new(), None);
     let end = loop {

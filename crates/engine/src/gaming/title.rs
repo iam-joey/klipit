@@ -15,7 +15,7 @@ pub const MOST_WORDS: usize = 8;
 pub const MOST_CHARACTERS: usize = 48;
 
 /// What every request that writes a title is told about its length and shape, in the same words.
-pub const RULE: &str = "ONE event in 5 to 8 words, never more than 8, and at most 48 characters including the emoji: it has to fit on two short lines. No second clause and no second event: no \"then\", \"after which\", \"while\" or \"and\" joining a second thing that happens; leave the rest out. It starts with the streamer's name (the name people call them, not the channel's handle) or with the thing itself, in plain mixed case";
+pub const RULE: &str = "ONE event in 5 to 8 words, never more than 8, and at most 48 characters including the emoji: it has to fit on two short lines. No second clause and no second event: no \"then\", \"after which\", \"while\" or \"and\" joining a second thing that happens; leave the rest out. It starts with the streamer's name (the name people call them, not the channel's handle) or with the thing itself, in plain mixed case. It is written in English even when the streamer speaks another language (a Czech stream gets an English title); only a Hindi or Hinglish stream may have a title in Roman Hinglish";
 
 /// The emoji a title may end with, as every request lists them.
 pub const EMOJI: &str = "💀 😭 😂 🤯 😱 🔥 👀 💯 ❗";
@@ -385,5 +385,13 @@ mod tests {
         assert!(text.contains(RULE) && text.contains(EMOJI) && text.contains("Never Devanagari") && text.contains("stays English"));
         assert!(RULE.contains("5 to 8 words") && RULE.contains("48 characters") && RULE.contains("\"then\""));
         assert!(text.contains("not wrong for leaving out a detail"));
+    }
+
+    #[test]
+    fn titles_are_asked_for_in_english_even_when_the_stream_is_not_in_english() {
+        assert!(RULE.contains("written in English even when the streamer speaks another language"));
+        assert!(include_str!("../picks/prompts/gaming.md").contains("The title is in English even when the stream is spoken in another language"));
+        // A Czech title in Latin letters is not "another script", so only the request keeps it in English.
+        assert!(!has_other_script("Fatty ztratil řidičák 😂"));
     }
 }

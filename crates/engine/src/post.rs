@@ -97,7 +97,7 @@ fn gaming_prompt(info: &VideoInfo, clips: &[&ClipFile]) -> String {
     let language = if hinglish {
         "These clips are spoken in Hindi or Hinglish: write every caption in Roman Hinglish (Hindi in English letters, the way it is typed in comments), keeping the English words the streamer used. Never Devanagari. Hashtags in English letters.\n\n"
     } else {
-        ""
+        "Write every caption in English, even when the clips are spoken in another language (a Czech stream gets English captions): the words the streamer said can be quoted as they were said, in Latin letters. Hashtags in English letters.\n\n"
     };
     let streamer = streamer_tag(info).map_or(String::new(), |tag| format!(" The streamer's own tag is #{tag}."));
     let mut text = format!(
@@ -450,6 +450,19 @@ mod tests {
         assert!(!text.contains("Roman Hinglish"));
         // The podcast prompt is the same as before for the same clip.
         assert!(prompt(&stream_info(), &[&clip], false).contains("#podcastclips") && prompt(&stream_info(), &[&clip], false).contains("Not medical advice"));
+    }
+
+    #[test]
+    fn a_gaming_caption_is_asked_for_in_english_whatever_language_the_stream_is_spoken_in() {
+        let mut clip = made();
+        for language in ["cs", "en"] {
+            clip.video.language = language.into();
+            let text = prompt(&stream_info(), &[&clip], true);
+            assert!(text.contains("Write every caption in English, even when the clips are spoken in another language"), "{language}: {text}");
+            assert!(!text.contains("Roman Hinglish"));
+        }
+        clip.video.language = "hi".into();
+        assert!(!prompt(&stream_info(), &[&clip], true).contains("Write every caption in English"));
     }
 
     #[test]
