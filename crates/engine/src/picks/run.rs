@@ -184,6 +184,11 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         // The picks are ordered by how funny they are: the model's score for the joke, the chat's laughs at the stream's delay, the streamer's laugh.
         crate::gaming::funny::apply(&mut picks, signals);
         crate::gaming::shape::apply(&mut picks, job.transcript, signals, job.info.duration);
+        // A clip never crosses a break or a change of chapter: it is cut back to the stretch of play its moment is in, or goes.
+        let (cut, gone) = crate::gaming::segments::enforce(&mut picks, job.transcript, &signals.segments);
+        if cut + gone > 0 {
+            tracing::info!(cut, dropped = gone, "gaming: clips cut back to their stretch of play");
+        }
         // A clip that is not the streamer playing (a friend on the camera, a blurred pause screen, a menu) is dropped or marked down.
         // The ones that were not looked at (a stretch outside the windows whose picture was read) are looked at first.
         on_progress(Progress::Step("Looking at the picture of the moments that were picked"));
@@ -253,6 +258,11 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
             tracing::info!(moved, dropped, "gaming: the cuts checked in code");
         }
         job.cancel.check()?;
+        // (The stand-alone pass can have grown a clip across the edge of a stretch of play: cut back again.)
+        let (cut, gone) = crate::gaming::segments::enforce(&mut picks, job.transcript, &signals.segments);
+        if cut + gone > 0 {
+            tracing::info!(cut, dropped = gone, "gaming: clips cut back to their stretch of play after the stand-alone pass");
+        }
         chosen = job.settled.count.min(picks.len());
         // Each chosen clip's title is checked against what is said and shown in the clip itself. What was looked at has a title that was
         // checked against its pictures already: of those, only a title that is longer than a title may be is asked for again, once.
@@ -270,6 +280,8 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         if refused > 0 {
             tracing::info!(refused, "gaming: titles that stayed too long");
         }
+        // What the chat did at each chosen clip, against the stream's usual, is written in the clip's adjustments (with no points).
+        crate::gaming::chat::note_picks(job.folder, signals, &mut picks[..chosen]);
         // The picture fetched to find and look at the moments is given back, but for that of the clips chosen.
         let kept: Vec<(f64, f64)> = picks[..chosen].iter().map(|pick| (pick.start, pick.end)).collect();
         let freed = crate::gaming::tidy(job.folder, &kept);

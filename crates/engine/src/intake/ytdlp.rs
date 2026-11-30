@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::{
     age_restricted, blocked, download_failed, geo_blocked, gone, link_key, media, no_internet,
-    not_a_video, private, rate_limited, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo, Want,
+    kick, not_a_video, private, rate_limited, subscribers_only, twitch, Chapter, Downloader, Kind, Progress, Step, VideoInfo, Want,
 };
 use crate::problem::{Code, Problem};
 use crate::process::{is_stall, run, run_cancellable, run_watched, stall, Output};
@@ -55,6 +55,8 @@ static NEVER: AtomicBool = AtomicBool::new(false);
 
 impl Downloader for YtDlp {
     fn info(&self, url: &str) -> Result<VideoInfo> {
+        // A Kick link with an earlier kind of id is the same stream under a current one: that is the link everything after this uses.
+        let url = &current_link(url);
         parse_info(&details(url)?, url)
     }
 
@@ -75,6 +77,10 @@ impl Downloader for YtDlp {
                 &format!("after_move:{FILE_MARK}%(filepath)s"),
             ]);
             command.arg("-o").arg(folder.join("audio.%(ext)s"));
+            // Kick hands a recording out slowly, one piece at a time: several at once make a stream's sound come in minutes and not an hour.
+            if site_tag_of(url) == "kick" {
+                command.args(["--concurrent-fragments", "6"]);
+            }
         })?;
         out.stdout
             .lines()
@@ -256,7 +262,7 @@ fn retrying_stalls<T>(tries: usize, url: &str, mut once: impl FnMut() -> Result<
 }
 
 /// yt-dlp's name for the site a link is on ("youtube", "twitch", "kick"), or nothing when it is not one that is known.
-fn site_tag_of(url: &str) -> &str {
+pub(crate) fn site_tag_of(url: &str) -> &str {
     let host = url
         .split("//")
         .nth(1)
@@ -301,7 +307,7 @@ pub fn details(url: &str) -> Result<Value> {
         return Err(blocked.into());
     }
     ensure_link(url)?;
-    if let Some(refused) = twitch::refuse(url) {
+    if let Some(refused) = twitch::refuse(url).or_else(|| kick::refuse(url)) {
         return Err(refused.into());
     }
     // Asked a moment ago (the Home screen's guess, or an earlier run): not asked again.
@@ -318,7 +324,7 @@ pub fn details(url: &str) -> Result<Value> {
         return Err(classify(&out.stderr).into());
     }
     let json = out.stdout.trim();
-    let value: Value =
+    let mut value: Value =
         serde_json::from_str(json).context("yt-dlp printed details that are not JSON")?;
     if value["is_live"].as_bool() == Some(true) {
         return Err(twitch::live_stream(
@@ -326,9 +332,39 @@ pub fn details(url: &str) -> Result<Value> {
         )
         .into());
     }
+    add_site_facts(&mut value)?;
     // Kept so the downloads that follow do not ask the site for them again.
-    let _ = paths::write_atomic(&details_file(url), json);
+    let _ = paths::write_atomic(&details_file(url), &value.to_string());
     Ok(value)
+}
+
+/// What Twitch and Kick say about a past stream that yt-dlp does not: whether it is still being recorded (the stream is on, which is refused like a
+/// live stream) and the language the streamer set (yt-dlp gives none for either, and the speech model needs one). The answer from the site is
+/// asked for once and kept with the details; a site that cannot be asked leaves the details as they were.
+fn add_site_facts(value: &mut Value) -> Result<()> {
+    let id = value["id"].as_str().unwrap_or_default().to_string();
+    let facts = match value["extractor_key"].as_str() {
+        Some("TwitchVod") => twitch::facts(id.strip_prefix('v').unwrap_or(&id)),
+        Some("KickVOD") => value["channel_id"].as_str().and_then(|channel| kick::facts(channel, &id)),
+        _ => None,
+    };
+    let Some((still_on, language)) = facts else {
+        return Ok(());
+    };
+    if still_on {
+        return Err(twitch::live_stream("This stream is still on, and live streams aren't supported yet.").into());
+    }
+    if value["language"].is_null() {
+        if let Some(language) = language {
+            value["language"] = Value::String(language);
+        }
+    }
+    Ok(())
+}
+
+/// The link as the downloader can open it: a Kick link with an earlier kind of id is looked up under its current one (see [`kick::current_link`]).
+fn current_link(url: &str) -> String {
+    kick::current_link(url).unwrap_or_else(|| url.to_string())
 }
 
 /// The longest the chat replay of a stream is waited for: a long stream's comes in many small requests, one after another.
@@ -341,8 +377,21 @@ const CHAT_FAILED: &str = "live_chat.failed";
 const CHAT_RETRY_AFTER: Duration = Duration::from_secs(24 * 3600);
 
 /// Whether fetching the chat replay of the video in `folder` failed in the last day.
-fn chat_failed_lately(folder: &Path) -> bool {
+pub(crate) fn chat_failed_lately(folder: &Path) -> bool {
     age(&folder.join(CHAT_FAILED)).is_some_and(|age| age < CHAT_RETRY_AFTER)
+}
+
+/// Whether the video in `folder` is known to have no chat replay.
+pub(crate) fn no_chat_marked(folder: &Path) -> bool {
+    folder.join(NO_CHAT).is_file()
+}
+
+pub(crate) fn mark_chat_failed(folder: &Path) {
+    let _ = std::fs::write(folder.join(CHAT_FAILED), "");
+}
+
+pub(crate) fn mark_no_chat(folder: &Path) {
+    let _ = std::fs::write(folder.join(NO_CHAT), "");
 }
 
 /// The chat replay of a YouTube live that has ended, saved as `live_chat.json` in `folder` (one JSON object a line, each with the
@@ -354,7 +403,7 @@ pub fn live_chat(url: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option
     if kept.is_file() {
         return Ok(Some(kept));
     }
-    if folder.join(NO_CHAT).is_file() || chat_failed_lately(folder) {
+    if no_chat_marked(folder) || chat_failed_lately(folder) {
         return Ok(None);
     }
     let mut command = base_command()?;
@@ -363,9 +412,7 @@ pub fn live_chat(url: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option
         .arg(folder.join("chat"))
         .args(["--"])
         .arg(url);
-    let failed = || {
-        let _ = std::fs::write(folder.join(CHAT_FAILED), "");
-    };
+    let failed = || mark_chat_failed(folder);
     let out = run_cancellable(&mut command, CHAT_TIMEOUT, cancel, |_| {}).inspect_err(|error| {
         // A stop is not a failure of the fetch.
         if !Problem::is_cancelled(error) {
@@ -379,7 +426,7 @@ pub fn live_chat(url: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option
             failed();
             return Err(classify(&out.stderr).into());
         }
-        let _ = std::fs::write(folder.join(NO_CHAT), "");
+        mark_no_chat(folder);
         return Ok(None);
     }
     std::fs::rename(&got, &kept)?;
@@ -734,6 +781,7 @@ pub fn parse_info(value: &Value, url: &str) -> Result<VideoInfo> {
     Ok(VideoInfo {
         key: match extractor.as_deref() {
             Some(name) if name.starts_with("Twitch") => twitch::key(name, &id),
+            Some(name) if name.starts_with("Kick") => super::kick::key(name, &id),
             other => link_key(other.unwrap_or("video"), &id),
         },
         kind: Kind::Link,

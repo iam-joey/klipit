@@ -680,7 +680,7 @@ pub(crate) mod tests {
     }
 
     /// A word a second from 0 to `seconds`, and a sentence of eight words each.
-    fn talk(seconds: usize) -> Transcript {
+    pub(crate) fn talk(seconds: usize) -> Transcript {
         let words: Vec<Word> = (0..seconds)
             .map(|i| word("w", i as f64, i as f64 + 0.8))
             .collect();
@@ -1066,7 +1066,7 @@ pub(crate) mod tests {
             chat: None,
             visual: None,
             lag: None,
-            looked: None,
+            looked: None, ..Default::default()
         };
         // The pick stops on the payoff: it is given its aftermath, and keeps its start.
         let mut picks = vec![a_pick(8.0, 40.5, 2, 6)];

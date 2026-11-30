@@ -82,6 +82,12 @@ impl Track {
 
 /// Reads the mono 16 kHz sound at `speech`, `duration` seconds long. `cancel` stops it between pieces.
 pub fn measure(speech: &Path, duration: f64, cancel: &AtomicBool) -> Result<Track> {
+    Ok(calibrate(measure_raw(speech, duration, cancel)?, None))
+}
+
+/// The same, before the signs are made rare ([`calibrate`]): the level and the raw signs for every second. What a stream is made of (its breaks)
+/// is read from the level, and the scale is then taken over the stretches of real play only.
+pub fn measure_raw(speech: &Path, duration: f64, cancel: &AtomicBool) -> Result<Track> {
     let mut meter = Meter::new();
     let mut start = 0.0;
     while start < duration {
@@ -96,7 +102,7 @@ pub fn measure(speech: &Path, duration: f64, cancel: &AtomicBool) -> Result<Trac
         meter.push(&samples);
         start += length;
     }
-    Ok(calibrate(read(&meter.finish())))
+    Ok(read(&meter.finish()))
 }
 
 /// The value at the share `p` (0 to 1) of the way up the sorted values.
@@ -113,10 +119,17 @@ fn percentile(values: &[f32], p: f64) -> f32 {
 /// and a streamer who laughs all the time has a lot of seconds that look like a shout or a laugh in numbers; what makes a moment is
 /// being much more than the rest of this stream. Each sign is scaled so that the top 3% of the seconds start to count (3 to 5% of
 /// a stream is as many reactions as a stream has) and the top 0.3% count fully.
-pub fn calibrate(mut track: Track) -> Track {
+///
+/// With `play` (a second each: whether it is real play, see [`super::segments`]) the scale is taken over those seconds only, so that a break's
+/// silence or music does not make the rest of the stream look louder or quieter than it is.
+pub fn calibrate(mut track: Track, play: Option<&[bool]>) -> Track {
     let rare = |values: &[f32], least: f32| -> Vec<f32> {
-        let low = percentile(values, 0.97).max(least);
-        let high = percentile(values, 0.997).max(low + least);
+        let counted: Vec<f32> = match play {
+            Some(play) if play.iter().any(|p| *p) => values.iter().zip(play).filter(|(_, p)| **p).map(|(value, _)| *value).collect(),
+            _ => values.to_vec(),
+        };
+        let low = percentile(&counted, 0.97).max(least);
+        let high = percentile(&counted, 0.997).max(low + least);
         values
             .iter()
             .map(|value| ((value - low) / (high - low)).clamp(0.0, 1.0))

@@ -61,7 +61,7 @@ describe("Home", () => {
     const { bridge, onOpen } = home();
     const find = vi.spyOn(bridge, "findClips");
     const field = screen.getByLabelText("Video link");
-    expect(field.getAttribute("placeholder")).toBe("Paste a YouTube or Twitch link");
+    expect(field.getAttribute("placeholder")).toBe("Paste a YouTube, Twitch or Kick link");
     await user.type(field, "https://www.twitch.tv/videos/2927770277");
     await user.click(screen.getByRole("button", { name: "Find clips" }));
     await waitFor(() => expect(onOpen).toHaveBeenCalledOnce());

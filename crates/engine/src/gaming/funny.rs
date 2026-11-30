@@ -149,7 +149,7 @@ mod tests {
             chat: None,
             visual: None,
             lag: None,
-            looked: None,
+            looked: None, ..Default::default()
         }
     }
 

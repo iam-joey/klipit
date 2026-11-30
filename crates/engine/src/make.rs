@@ -286,9 +286,11 @@ fn saved_missing(what: &str) -> anyhow::Error {
 }
 
 /// Whether a transcript of a stream's regions alone is thrown away before the transcript step: when the video is made as a kind that is not
-/// gaming (or as none given, which cannot be taken to be gaming), and the person gave no subtitles of their own.
-fn forgets_regions(content_type: Option<&str>, own_subtitles: bool) -> bool {
-    content_type != Some("gaming") && !own_subtitles
+/// gaming (or as none given, which cannot be taken to be gaming), and the person gave no subtitles of their own. The make line is given no kind,
+/// for it picks nothing: a video whose saved picks are a gaming stream's (`saved_kind`) keeps the regions' transcript that those picks were
+/// made from, and not a whole one (an 11-hour stream written down whole would make the picks stale and cost hours of speech service).
+fn forgets_regions(content_type: Option<&str>, saved_kind: Option<&str>, own_subtitles: bool) -> bool {
+    content_type.or(saved_kind) != Some("gaming") && !own_subtitles
 }
 
 fn run_phases(
@@ -377,7 +379,7 @@ fn run_phases(
         // 2. transcript
         on_event(Event::Starting { number: 2 });
         // A transcript of a stream's windows alone is not the words of the whole video: a video made as another kind now, or as none given, is listened to whole.
-        if forgets_regions(options.content_type, options.subtitles.is_some()) && gaming::regions::partial(&folder) {
+        if forgets_regions(options.content_type, picks::saved_kind(&folder).as_deref(), options.subtitles.is_some()) && gaming::regions::partial(&folder) {
             gaming::regions::forget(&folder);
         }
         // The person's own subtitles, when given, are the words of the video: nothing is listened to, and nothing saved before stands in their way. Without
@@ -997,8 +999,11 @@ mod tests {
 
     #[test]
     fn a_transcript_of_a_streams_regions_is_forgotten_unless_the_video_is_made_as_gaming_or_has_subtitles_of_its_own() {
-        assert!(forgets_regions(Some("podcast"), false) && forgets_regions(None, false));
-        assert!(!forgets_regions(Some("gaming"), false) && !forgets_regions(Some("podcast"), true) && !forgets_regions(None, true));
+        assert!(forgets_regions(Some("podcast"), None, false) && forgets_regions(None, None, false));
+        assert!(!forgets_regions(Some("gaming"), None, false) && !forgets_regions(Some("podcast"), None, true) && !forgets_regions(None, None, true));
+        // The make line is given no kind: the saved picks' kind stands for it (a gaming stream's regions are kept), and a kind that is given wins.
+        assert!(!forgets_regions(None, Some("gaming"), false) && forgets_regions(None, Some("podcast"), false));
+        assert!(forgets_regions(Some("podcast"), Some("gaming"), false));
     }
 
     #[test]

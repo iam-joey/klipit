@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{audio, chat, gate, lag, visual};
+use super::{audio, chat, gate, lag, segments, visual};
 
 /// A window's peak is this far from the start of the window it gets: setup first, payoff about this many seconds in.
 pub const SETUP: f64 = 14.0;
@@ -29,6 +29,13 @@ pub struct Signals {
     /// does not change it, so that picking a video does not make its own picks stale. `None` until the picture was looked at.
     #[serde(default)]
     pub looked: Option<u64>,
+    /// What the stream is made of: stretches of play, breaks and chapters that are not the game (see [`segments`]). Empty for signals made before
+    /// they were found (they are found when the signals are next read in).
+    #[serde(default)]
+    pub segments: Vec<segments::Segment>,
+    /// For each second, whether it is real play: built from `segments`, not saved. Empty when the stretches are not known (all of it is play).
+    #[serde(skip)]
+    pub(crate) play: Vec<bool>,
 }
 
 /// Why a window is a candidate: the signals that fired and how strongly (0 to 1).
@@ -50,6 +57,7 @@ impl Signals {
     /// What the chat says about the sound: measured when the chat is there and it was not yet.
     pub fn measured(mut self) -> Self {
         let seconds = self.seconds;
+        self.play = if self.segments.is_empty() { Vec::new() } else { segments::play_mask(&self.segments, seconds) };
         if let Some(visual) = self.visual.as_mut() {
             visual.fit(seconds);
         }
@@ -70,9 +78,14 @@ impl Signals {
         self.lag.unwrap_or_default()
     }
 
+    /// Whether `second` is real play: not a break, and not a chapter that is not the game (see [`segments`]).
+    pub fn is_play(&self, second: usize) -> bool {
+        self.play.get(second).copied().unwrap_or(true)
+    }
+
     /// The strength of everything that was measured for `second`, from 0 to 1.
     pub fn strength(&self, second: usize) -> f32 {
-        if second >= self.seconds {
+        if second >= self.seconds || !self.is_play(second) {
             return 0.0;
         }
         let trust = self.trust();
@@ -101,6 +114,9 @@ impl Signals {
         let trust = self.trust();
         (0..self.seconds)
             .map(|second| {
+                if !self.is_play(second) {
+                    return 0.0;
+                }
                 let sound = (self.audio.strength_weighted(second, &trust.signs) * trust.trust).min(1.0);
                 let face = self.visual.as_ref().map_or(0.0, |visual| visual.face(second));
                 sound.max(0.8 * face)
@@ -380,6 +396,7 @@ mod tests {
             visual: None,
             lag: None,
             looked: None,
+            ..Default::default()
         }
     }
 

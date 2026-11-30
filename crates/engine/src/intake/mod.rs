@@ -5,6 +5,8 @@
 //! became clips. A local file is read where it is.
 
 pub mod chapters;
+pub mod chatlog;
+pub mod kick;
 pub mod media;
 mod pool;
 pub mod twitch;

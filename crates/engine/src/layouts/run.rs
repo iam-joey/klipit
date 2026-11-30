@@ -515,16 +515,18 @@ fn looks_for_camera(options: &Options) -> bool {
 /// The camera of a clip that is known without looking at its picture again: the one a person confirmed, else the one found for the whole stream (a
 /// stream with no camera has none). `None` when neither is there.
 fn known_camera(folder: &Path, clip: &ClipFile, scan: &scan::Scan) -> Option<Option<CameraBox>> {
+    // The camera found for the stretch of the stream the clip is from (a stream whose camera moves between chapters has one for each).
+    let at = clip.kept.first().map_or(0.0, |span| (span.start + span.end) / 2.0);
     if let Some(confirmed) = confirmed_camera(clip) {
         return Some(Some(CameraBox {
             rect: confirmed,
             confirmed: true,
-            cutout: crate::gaming::camera::saved(folder).is_some_and(|stream| stream.cutout),
+            cutout: crate::gaming::camera::saved_at(folder, at).is_some_and(|stream| stream.cutout),
         }));
     }
     // A stream's camera stays where it is: when the whole stream was looked at, its answer is the clip's (a stream with no camera
     // has none), and the clip's own look is not asked.
-    let stream = crate::gaming::camera::saved(folder)?;
+    let stream = crate::gaming::camera::saved_at(folder, at)?;
     let (width, height) = (f64::from(clip.video.width), f64::from(clip.video.height));
     // A streamer who is cut out and laid over the game has the game's own lines of text (subtitles) behind them: the crop is moved and
     // made tighter, for this clip, so that they are out of it where that can be helped.

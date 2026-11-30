@@ -22,6 +22,8 @@ use crate::layouts::settings::Settings;
 use crate::paths;
 
 pub const FILE: &str = "gaming-camera.json";
+/// The cameras of the stretches of a stream that have one of their own (the streamer moves the camera, or hides it, between chapters).
+pub const SEGMENTS_FILE: &str = "gaming-camera-segments.json";
 /// The probes' pictures are read at this height at most.
 const PROBE_HEIGHT: u32 = 720;
 /// Two answers are the same camera when this much of the smaller lies in the other.
@@ -52,6 +54,27 @@ pub struct StreamCamera {
 /// camera.
 pub fn saved(folder: &Path) -> Option<StreamCamera> {
     paths::read_json(&folder.join(FILE))
+}
+
+/// The camera of a stretch of the stream, found on its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SegmentCamera {
+    pub start: f64,
+    pub end: f64,
+    pub camera: StreamCamera,
+}
+
+pub fn segment_cameras(folder: &Path) -> Vec<SegmentCamera> {
+    paths::read_json(&folder.join(SEGMENTS_FILE)).unwrap_or_default()
+}
+
+/// The camera that holds at `second` of the stream: the one found for the stretch it is in when that stretch has its own, else the stream's.
+pub fn saved_at(folder: &Path, second: f64) -> Option<StreamCamera> {
+    segment_cameras(folder)
+        .into_iter()
+        .find(|part| part.start <= second && second < part.end)
+        .map(|part| part.camera)
+        .or_else(|| saved(folder))
 }
 
 pub fn save(folder: &Path, camera: &StreamCamera) -> Result<()> {
@@ -552,6 +575,18 @@ pub fn find(
     settings: &Settings,
     cancel: &AtomicBool,
 ) -> Result<StreamCamera> {
+    find_in(folder, manifest, windows, settings, cancel, true)
+}
+
+/// The same; with `keep` false the answer is given back and not saved as the stream's (it is for one stretch of it).
+pub fn find_in(
+    folder: &Path,
+    manifest: &Manifest,
+    windows: &[(f64, f64)],
+    settings: &Settings,
+    cancel: &AtomicBool,
+    keep: bool,
+) -> Result<StreamCamera> {
     let mut faces = Faces::new(settings.scan.face_finder);
     let mut answers = Vec::new();
     let mut seen: Vec<Vec<FaceShare>> = Vec::new();
@@ -641,7 +676,9 @@ pub fn find(
         }
     }
     super::check(cancel)?;
-    save(folder, &found)?;
+    if keep {
+        save(folder, &found)?;
+    }
     Ok(found)
 }
 
@@ -918,5 +955,20 @@ mod tests {
             overlap(&cam(0.0, 0.0, 0.2, 0.2), &cam(0.5, 0.5, 0.2, 0.2)),
             0.0
         );
+    }
+
+    #[test]
+    fn a_clip_gets_the_camera_of_the_stretch_it_is_from_and_the_streams_where_no_stretch_has_its_own() {
+        let folder = crate::process::scratch("camera-at");
+        let camera = |x: f64, none: bool| StreamCamera { camera: cam(x, 0.5, 0.2, 0.3), votes: 3, probes: 4, none, cutout: false, face: None, round: false };
+        save(&folder, &camera(0.0, false)).unwrap();
+        assert_eq!(saved_at(&folder, 500.0).unwrap().camera.x, 0.0, "no stretch has its own");
+        let own = vec![SegmentCamera { start: 1000.0, end: 2000.0, camera: camera(0.7, false) }, SegmentCamera { start: 3000.0, end: 4000.0, camera: camera(0.0, true) }];
+        paths::write_atomic(&folder.join(SEGMENTS_FILE), &serde_json::to_string(&own).unwrap()).unwrap();
+        assert_eq!(saved_at(&folder, 1500.0).unwrap().camera.x, 0.7);
+        assert_eq!(saved_at(&folder, 500.0).unwrap().camera.x, 0.0);
+        // A stretch where the camera is hidden says so: its clips have none.
+        assert!(saved_at(&folder, 3500.0).unwrap().none);
+        assert_eq!(saved_at(&folder, 2000.0).unwrap().camera.x, 0.0, "the end of a stretch is not in it");
     }
 }

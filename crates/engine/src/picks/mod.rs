@@ -1090,7 +1090,7 @@ mod tests {
             laugh: vec![0.0; seconds],
             burst: vec![0.0; seconds],
         };
-        crate::gaming::save(&folder, &crate::gaming::Signals { version: 1, seconds, audio: quiet, chat: None, visual: None, lag: None, looked: None }).unwrap();
+        crate::gaming::save(&folder, &crate::gaming::Signals { version: 1, seconds, audio: quiet, chat: None, visual: None, lag: None, looked: None, ..Default::default() }).unwrap();
         /// The fake model, which answers only what it knows (the reading and the ranking): the check of the titles is refused.
         struct Reader(Fake);
         impl ModelProvider for Reader {
@@ -1162,7 +1162,7 @@ mod tests {
         // No picks, no gaming clip: a podcast, also when the video was once measured as a stream (a wrong guess that was run and put right).
         let seconds = 360;
         let quiet = crate::gaming::audio::Track { level: vec![-30.0; seconds], jump: vec![0.0; seconds], loud: vec![0.0; seconds], scream: vec![0.0; seconds], laugh: vec![0.0; seconds], burst: vec![0.0; seconds] };
-        let signals = crate::gaming::Signals { version: 1, seconds, audio: quiet, chat: None, visual: None, lag: None, looked: None };
+        let signals = crate::gaming::Signals { version: 1, seconds, audio: quiet, chat: None, visual: None, lag: None, looked: None, ..Default::default() };
         crate::gaming::save(&folder, &signals).unwrap();
         assert_eq!(saved_kind(&folder), None);
         assert!(!crate::post::for_gaming(&folder, &no_clips));

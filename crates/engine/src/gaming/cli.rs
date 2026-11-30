@@ -27,7 +27,7 @@ pub fn signals(input: &str, chat: Option<PathBuf>, count: usize) -> Result<()> {
         None => None,
     };
     let started = std::time::Instant::now();
-    let signals = analyse(&folder, manifest.info.duration, chat.as_deref(), &AtomicBool::new(false))?;
+    let signals = analyse(&folder, manifest.info.duration, &manifest.info.chapters, chat.as_deref(), &AtomicBool::new(false))?;
     eprintln!(
         "{} s of stream measured in {:.0} s; chat: {}",
         signals.seconds,

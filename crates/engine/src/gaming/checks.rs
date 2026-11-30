@@ -222,7 +222,7 @@ mod tests {
 
     fn quiet(seconds: usize) -> Signals {
         let audio = audio::Track { level: vec![-30.0; seconds], jump: vec![0.0; seconds], loud: vec![0.0; seconds], scream: vec![0.0; seconds], laugh: vec![0.0; seconds], burst: vec![0.0; seconds] };
-        Signals { version: 1, seconds, audio, chat: None, visual: None, lag: None, looked: None }
+        Signals { version: 1, seconds, audio, chat: None, visual: None, lag: None, looked: None, ..Default::default() }
     }
 
     const LIVE: &dyn Fn(f64) -> bool = &|_| false;

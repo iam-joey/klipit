@@ -33,6 +33,7 @@ pub mod lag;
 pub mod limits;
 pub mod prompt;
 pub mod regions;
+pub mod segments;
 pub mod shape;
 pub mod standalone;
 pub mod style;
@@ -70,7 +71,7 @@ pub const HEARD_HOURS: f64 = 2.5;
 /// A video whose windows come to this much of it is written down whole: there is nothing worth leaving out.
 const WHOLE_SHARE: f64 = 0.8;
 /// The chat replay as it is fetched: big, and not kept once it is measured.
-pub const CHAT_FILE: &str = "live_chat.json";
+pub const CHAT_FILE: &str = intake::chatlog::FILE;
 /// The folder of the pictures cut for the model to look at, in the video's folder: not kept once the clips are picked.
 pub const FRAMES_FOLDER: &str = "vision";
 
@@ -146,27 +147,46 @@ fn keep_saved(done: &Signals, chat_there: bool, duration: f64, speech_seconds: O
 
 /// Measures the sound of the video in `folder` and reads its chat replay (`chat`, or the one saved with the video), and saves what
 /// they say. A saved result is kept while it is good (see [`keep_saved`]). `cancel` stops it between the pieces of sound and of chat.
-pub fn analyse(folder: &Path, duration: f64, chat_file: Option<&Path>, cancel: &AtomicBool) -> Result<Signals> {
+pub fn analyse(folder: &Path, duration: f64, chapters: &[intake::Chapter], chat_file: Option<&Path>, cancel: &AtomicBool) -> Result<Signals> {
     let chat_file = chat_file
         .map(Path::to_path_buf)
         .or_else(|| Some(folder.join(CHAT_FILE)).filter(|file| file.is_file()));
     let speech = intake::speech_file(folder);
-    if let Some(done) = saved(folder) {
+    if let Some(mut done) = saved(folder) {
         let speech_seconds = speech.as_ref().ok().and_then(|file| media::probe(file).ok()).map(|info| info.duration);
         if keep_saved(&done, chat_file.is_some(), duration, speech_seconds) {
+            // Signals made before the stretches of a stream were found get them from the sound they have (the chat's burst is kept as it was).
+            if done.segments.is_empty() {
+                done.segments = segments::find(duration, chapters, &done.audio.level);
+                done = done.measured();
+                save(folder, &done)?;
+            }
             return Ok(done);
         }
     }
     let speech = speech?;
     let seconds = media::probe(&speech)?.duration;
     tracing::info!(seconds = seconds.round(), "gaming: measuring the sound");
-    let audio = audio::measure(&speech, seconds, cancel)?;
+    let raw = audio::measure_raw(&speech, seconds, cancel)?;
+    // What the stream is made of is known before the signs are made rare, so that breaks do not set the scale.
+    let stretches = segments::find(duration.max(raw.seconds() as f64), chapters, &raw.level);
+    let play = segments::play_mask(&stretches, raw.seconds());
+    for stretch in stretches.iter().filter(|stretch| stretch.kind != segments::Kind::Play) {
+        tracing::info!(from = stretch.start.round(), to = stretch.end.round(), "gaming: not play: {}", segments::describe(stretch));
+    }
+    let audio = audio::calibrate(raw, Some(&play));
     let length = audio.seconds();
     // A chat that cannot be read is no chat: what the sound says is still worth having.
     let chat = match chat_file.as_deref().map(|file| chat::read(file, cancel)) {
         Some(Ok(messages)) => {
             tracing::info!(messages = messages.len(), "gaming: the chat replay is read");
-            Some(chat::track(&messages, length))
+            let track = chat::track_in(&messages, length, Some(&play));
+            // The biggest bursts and what the crowd wrote in them are kept (the replay itself is given back).
+            let spikes = chat::spikes(&messages, &track, 120);
+            if let Ok(text) = serde_json::to_string(&spikes) {
+                let _ = paths::write_atomic(&folder.join(chat::SPIKES_FILE), &text);
+            }
+            Some(track)
         }
         Some(Err(error)) if Problem::is_cancelled(&error) => return Err(error),
         Some(Err(error)) => {
@@ -183,6 +203,8 @@ pub fn analyse(folder: &Path, duration: f64, chat_file: Option<&Path>, cancel: &
         visual: None,
         lag: None,
         looked: None,
+        segments: stretches,
+        ..Signals::default()
     }
     .measured();
     save(folder, &signals)?;
@@ -214,19 +236,63 @@ pub fn look(
     check(cancel)?;
     on_step(Looking::Camera);
     let probes = camera_probes(windows, duration);
-    let mut stream_camera = camera::find(folder, &manifest, &probes, settings, cancel)?;
-    // A bordered camera is moved onto its picture: the finder's rectangle can hold a strip of the overlay (see `camera::refine`).
-    if !stream_camera.none && !stream_camera.cutout {
+    let stream_camera = camera_of(folder, &manifest, &probes, settings, true, cancel)?;
+    tracing::info!(
+        votes = stream_camera.votes,
+        probes = stream_camera.probes,
+        none = stream_camera.none,
+        "gaming: the camera"
+    );
+    // A stream with several stretches of play (a chat chapter or a break between them) is looked at for a camera in each: the streamer moves or hides
+    // the camera between chapters, and a clip is laid out with the camera of the stretch it is in.
+    let stretches: Vec<(f64, f64)> = segments::plays(&signals.segments).into_iter().filter(|(from, to)| to - from >= SEGMENT_CAMERA_LEAST).collect();
+    let mut own = Vec::new();
+    if stretches.len() >= 2 {
+        for (from, to) in stretches {
+            let inside: Vec<Window> = windows.iter().filter(|window| window.peak >= from && window.peak < to).cloned().collect();
+            let probes: Vec<(f64, f64)> = camera_probes(&inside, duration).into_iter().filter(|(a, b)| *a >= from && *b <= to).collect();
+            if probes.len() < 2 {
+                continue;
+            }
+            check(cancel)?;
+            match camera_of(folder, &manifest, &probes, settings, false, cancel) {
+                Ok(found) => {
+                    tracing::info!(from = from.round(), to = to.round(), none = found.none, votes = found.votes, probes = found.probes, "gaming: the camera of a stretch of play");
+                    own.push(camera::SegmentCamera { start: from, end: to, camera: found });
+                }
+                Err(error) if Problem::is_cancelled(&error) => return Err(error),
+                Err(error) => tracing::warn!("the camera of {from:.0} to {to:.0} s was not looked for: {error:#}"),
+            }
+        }
+    }
+    paths::write_atomic(&folder.join(camera::SEGMENTS_FILE), &serde_json::to_string(&own)?)?;
+    let camera = (!stream_camera.none).then_some(stream_camera.camera);
+    read_windows(folder, &manifest, signals, windows, camera, settings, cancel, on_step)?;
+    // The picture as the picking will find it: the picks are made from this, whatever is read of the picture later (see `Signals::looked`).
+    signals.looked = signals.picture_stamp();
+    save(folder, signals)
+}
+
+/// A stretch of play shorter than this has no camera of its own: the stream's is used.
+const SEGMENT_CAMERA_LEAST: f64 = 20.0 * 60.0;
+
+/// The camera found in `probes`, with a bordered one moved onto its picture: the finder's rectangle can hold a strip of the overlay (see
+/// [`camera::refine`]). With `keep` it is saved as the stream's.
+fn camera_of(folder: &Path, manifest: &intake::Manifest, probes: &[(f64, f64)], settings: &Settings, keep: bool, cancel: &AtomicBool) -> Result<camera::StreamCamera> {
+    let mut found = camera::find_in(folder, manifest, probes, settings, cancel, keep)?;
+    if !found.none && !found.cutout {
         let parts: Vec<(PathBuf, f64)> = probes
             .iter()
-            .filter_map(|(from, to)| part_for(folder, &manifest, *from, *to, LOOK_WIDTH).ok())
+            .filter_map(|(from, to)| part_for(folder, manifest, *from, *to, LOOK_WIDTH).ok())
             .map(|part| (part.file, part.file_from + 4.0))
             .take(3)
             .collect();
-        match camera::refine(&parts, stream_camera.camera, cancel) {
+        match camera::refine(&parts, found.camera, cancel) {
             Ok(refined) => {
-                stream_camera.camera = refined;
-                camera::save(folder, &stream_camera)?;
+                found.camera = refined;
+                if keep {
+                    camera::save(folder, &found)?;
+                }
             }
             Err(error) => {
                 // A stop is not a camera that could not be refined.
@@ -235,17 +301,7 @@ pub fn look(
             }
         }
     }
-    tracing::info!(
-        votes = stream_camera.votes,
-        probes = stream_camera.probes,
-        none = stream_camera.none,
-        "gaming: the camera"
-    );
-    let camera = (!stream_camera.none).then_some(stream_camera.camera);
-    read_windows(folder, &manifest, signals, windows, camera, settings, cancel, on_step)?;
-    // The picture as the picking will find it: the picks are made from this, whatever is read of the picture later (see `Signals::looked`).
-    signals.looked = signals.picture_stamp();
-    save(folder, signals)
+    Ok(found)
 }
 
 /// The parts of the stream the camera is looked for in: four, spread over the stream by the time of the windows' peaks, each from 20 s before a peak to 8 s
@@ -445,9 +501,10 @@ pub fn describe(window: &Window) -> String {
     )
 }
 
-/// Where the chat replay of a link is kept, fetched when it is not there; `None` when the video has none. `cancel` stops the wait.
+/// Where the chat replay of a link is kept, fetched when it is not there; `None` when the video has none. `cancel` stops the wait. A YouTube
+/// replay is yt-dlp's file; Twitch's and Kick's are asked of the sites and saved as messages with their second (see `intake::chatlog`).
 pub fn chat_for(origin: &str, folder: &Path, cancel: &AtomicBool) -> Result<Option<PathBuf>> {
-    intake::ytdlp::live_chat(origin, folder, cancel)
+    intake::chatlog::fetch(origin, folder, cancel)
 }
 
 /// Whether the picture of the stream was looked at: its camera is known (or known not to be there) and the windows' picture is in the signals.
@@ -473,13 +530,18 @@ pub fn measure(home: &Path, folder: &Path, info: &intake::VideoInfo, cancel: &At
     if info.kind == intake::Kind::Link && !has_chat {
         tell("Fetching the chat of the stream, to see where it went wild".into());
         match chat_for(&info.origin, folder, cancel) {
-            Ok(file) => chat = file,
-            Err(error) => stopped(error, "the chat replay was not fetched")?,
+            Ok(Some(file)) => chat = Some(file),
+            Ok(None) => tell("This stream has no chat replay: going on without the chat".into()),
+            Err(error) => {
+                // A failed chat is never the find's failure: it goes on with the sound and the picture, and says so.
+                stopped(error, "the chat replay was not fetched")?;
+                tell("The chat of the stream could not be fetched: going on without it".into());
+            }
         }
     }
     check(cancel)?;
     tell("Listening for the shouts, laughs and chat bursts of the stream".into());
-    let mut signals = match analyse(folder, info.duration, chat.as_deref(), cancel) {
+    let mut signals = match analyse(folder, info.duration, &info.chapters, chat.as_deref(), cancel) {
         Ok(signals) => signals,
         Err(error) => {
             stopped(error, "the stream's sound and chat could not be measured")?;

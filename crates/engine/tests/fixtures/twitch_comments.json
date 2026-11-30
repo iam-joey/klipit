@@ -1,0 +1,268 @@
+[
+ {
+  "data": {
+   "video": {
+    "id": "2944332558",
+    "creator": {
+     "id": "44424631",
+     "channel": {
+      "id": "44424631",
+      "__typename": "Channel"
+     },
+     "__typename": "User"
+    },
+    "comments": {
+     "edges": [
+      {
+       "cursor": "eyJpZCI6ImY1MzFmMDhkLTRkZWItNDBiOC1iNzY4LWZjOTRmNTQzM2E0ZCIsImhrIjoiYnJvYWRjYXN0OjMyMTQyODA3MDIzNiIsInNrIjoiQUFBRGxHY2REQUFZN0k0aWxvOXZBQSJ9",
+       "node": {
+        "id": "cdbe82e2-55cd-4f87-b4d6-77a808322586",
+        "commenter": {
+         "id": "62866708",
+         "login": "msklg93",
+         "displayName": "MsKLG93",
+         "__typename": "User"
+        },
+        "contentOffsetSeconds": 3547,
+        "createdAt": "2026-11-29T15:30:42.562Z",
+        "message": {
+         "fragments": [
+          {
+           "emote": null,
+           "text": "Good morning ",
+           "__typename": "VideoCommentMessageFragment"
+          },
+          {
+           "emote": {
+            "id": "emotesv2_da006caa16b345e2b85b0e6e7a7ab4c6;13;20",
+            "emoteID": "emotesv2_da006caa16b345e2b85b0e6e7a7ab4c6",
+            "from": 13,
+            "__typename": "EmbeddedEmote"
+           },
+           "text": "ehWaving",
+           "__typename": "VideoCommentMessageFragment"
+          },
+          {
+           "emote": null,
+           "text": " ",
+           "__typename": "VideoCommentMessageFragment"
+          },
+          {
+           "emote": {
+            "id": "emotesv2_2c23f735ef7841f69080c78b8799a9ce;22;30",
+            "emoteID": "emotesv2_2c23f735ef7841f69080c78b8799a9ce",
+            "from": 22,
+            "__typename": "EmbeddedEmote"
+           },
+           "text": "ehPopcorn",
+           "__typename": "VideoCommentMessageFragment"
+          }
+         ],
+         "userBadges": [
+          {
+           "id": "Ozs=",
+           "setID": "",
+           "version": "",
+           "__typename": "Badge"
+          },
+          {
+           "id": "bWlhbWktY2hhaW47MTs=",
+           "setID": "miami-chain",
+           "version": "1",
+           "__typename": "Badge"
+          }
+         ],
+         "userColor": "#FF7F50",
+         "__typename": "VideoCommentMessage"
+        },
+        "__typename": "VideoComment"
+       },
+       "__typename": "VideoCommentEdge"
+      },
+      {
+       "cursor": "eyJpZCI6ImY1MzFmMDhkLTRkZWItNDBiOC1iNzY4LWZjOTRmNTQzM2E0ZCIsImhrIjoiYnJvYWRjYXN0OjMyMTQyODA3MDIzNiIsInNrIjoiQUFBRGxHY2REQUFZN0k0aWxvOXZBQSJ9",
+       "node": {
+        "id": "d8b1009e-a70d-42af-b897-105b7074c576",
+        "commenter": {
+         "id": "153957535",
+         "login": "aliqht1",
+         "displayName": "Aliqht1",
+         "__typename": "User"
+        },
+        "contentOffsetSeconds": 3619,
+        "createdAt": "2026-11-29T15:31:54.335Z",
+        "message": {
+         "fragments": [
+          {
+           "emote": {
+            "id": "64138;0;8",
+            "emoteID": "64138",
+            "from": 0,
+            "__typename": "EmbeddedEmote"
+           },
+           "text": "SeemsGood",
+           "__typename": "VideoCommentMessageFragment"
+          }
+         ],
+         "userBadges": [
+          {
+           "id": "c3Vic2NyaWJlcjswOw==",
+           "setID": "subscriber",
+           "version": "0",
+           "__typename": "Badge"
+          },
+          {
+           "id": "cHJlbWl1bTsxOw==",
+           "setID": "premium",
+           "version": "1",
+           "__typename": "Badge"
+          }
+         ],
+         "userColor": "#8A2BE2",
+         "__typename": "VideoCommentMessage"
+        },
+        "__typename": "VideoComment"
+       },
+       "__typename": "VideoCommentEdge"
+      },
+      {
+       "cursor": "eyJpZCI6ImY1MzFmMDhkLTRkZWItNDBiOC1iNzY4LWZjOTRmNTQzM2E0ZCIsImhrIjoiYnJvYWRjYXN0OjMyMTQyODA3MDIzNiIsInNrIjoiQUFBRGxHY2REQUFZN0k0aWxvOXZBQSJ9",
+       "node": {
+        "id": "0d4b9917-e0ed-4ece-ac37-72a4f1684fb1",
+        "commenter": {
+         "id": "1605149099",
+         "login": "itzconductor",
+         "displayName": "itzconductor",
+         "__typename": "User"
+        },
+        "contentOffsetSeconds": 3333,
+        "createdAt": "2026-11-29T15:27:08.682Z",
+        "message": {
+         "fragments": [
+          {
+           "emote": null,
+           "text": "Hit it against a pole",
+           "__typename": "VideoCommentMessageFragment"
+          }
+         ],
+         "userBadges": [
+          {
+           "id": "c3Vic2NyaWJlcjswOw==",
+           "setID": "subscriber",
+           "version": "0",
+           "__typename": "Badge"
+          }
+         ],
+         "userColor": null,
+         "__typename": "VideoCommentMessage"
+        },
+        "__typename": "VideoComment"
+       },
+       "__typename": "VideoCommentEdge"
+      },
+      {
+       "cursor": "eyJpZCI6ImY1MzFmMDhkLTRkZWItNDBiOC1iNzY4LWZjOTRmNTQzM2E0ZCIsImhrIjoiYnJvYWRjYXN0OjMyMTQyODA3MDIzNiIsInNrIjoiQUFBRGxHY2REQUFZN0k0aWxvOXZBQSJ9",
+       "node": {
+        "id": "3e37c9b1-698c-4c93-8b6d-1dd317686c7f",
+        "commenter": {
+         "id": "1117520360",
+         "login": "mrstitch45",
+         "displayName": "mrstitch45",
+         "__typename": "User"
+        },
+        "contentOffsetSeconds": 3346,
+        "createdAt": "2026-11-29T15:27:20.851Z",
+        "message": {
+         "fragments": [
+          {
+           "emote": null,
+           "text": "Wait until noon for maximum people",
+           "__typename": "VideoCommentMessageFragment"
+          }
+         ],
+         "userBadges": [
+          {
+           "id": "c3Vic2NyaWJlcjswOw==",
+           "setID": "subscriber",
+           "version": "0",
+           "__typename": "Badge"
+          },
+          {
+           "id": "cHJlbWl1bTsxOw==",
+           "setID": "premium",
+           "version": "1",
+           "__typename": "Badge"
+          }
+         ],
+         "userColor": "#8A2BE2",
+         "__typename": "VideoCommentMessage"
+        },
+        "__typename": "VideoComment"
+       },
+       "__typename": "VideoCommentEdge"
+      }
+     ],
+     "pageInfo": {
+      "hasNextPage": true,
+      "hasPreviousPage": true,
+      "__typename": "PageInfo"
+     },
+     "__typename": "VideoCommentConnection"
+    },
+    "__typename": "Video"
+   }
+  },
+  "extensions": {
+   "valueCompletion": [
+    {
+     "message": "Cannot return null for non-nullable field User.login.",
+     "path": [
+      "video",
+      "comments",
+      "edges",
+      2,
+      "node",
+      "commenter",
+      "login"
+     ],
+     "extensions": {
+      "code": "INVALID_GRAPHQL"
+     }
+    },
+    {
+     "message": "Cannot return null for non-nullable field User.login.",
+     "path": [
+      "video",
+      "comments",
+      "edges",
+      10,
+      "node",
+      "commenter",
+      "login"
+     ],
+     "extensions": {
+      "code": "INVALID_GRAPHQL"
+     }
+    },
+    {
+     "message": "Cannot return null for non-nullable field User.login.",
+     "path": [
+      "video",
+      "comments",
+      "edges",
+      56,
+      "node",
+      "commenter",
+      "login"
+     ],
+     "extensions": {
+      "code": "INVALID_GRAPHQL"
+     }
+    }
+   ],
+   "durationMilliseconds": 88,
+   "requestID": "01M8NTC8VECTA4XYV6WWXSA4J5",
+   "operationName": "VideoCommentsByOffsetOrCursor"
+  }
+ }
+]
