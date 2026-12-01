@@ -85,7 +85,9 @@ impl Instagram {
     /// The practice mode: a stand-in for Meta, kept in memory, its own accounts file. Nothing is posted and nothing reaches the Keychain.
     pub fn practice(base: &str, secrets: Arc<dyn SecretStore>) -> Self {
         let mut settings = GraphSettings::at(GRAPH_VERSION, base);
-        settings.poll_every = Duration::from_millis(400);
+        // Slow enough that the progress bar can be watched: the upload takes a few seconds and Instagram "processes" for a few more.
+        settings.poll_every = Duration::from_secs(1);
+        settings.upload_takes = Some(Duration::from_secs(4));
         let instagram = Self::with(Client::new(settings), secrets, paths::home().join("instagram-practice.json"), true);
         // Accounts connected in an earlier practice run are kept in the file, but the tokens were only in memory: the stand-in takes any token.
         for account in instagram.accounts() {

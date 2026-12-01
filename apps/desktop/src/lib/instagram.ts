@@ -1,6 +1,7 @@
 // What the screens say about posting to Instagram: the words for each step, the time a post waits for, which posts of a clip to show.
 
 import type { InstagramPost, InstagramState } from "../bridge/types";
+import { formatBytes } from "./format";
 
 /** Instagram takes a caption of at most this many characters. */
 export const CAPTION_LIMIT = 2200;
@@ -63,4 +64,56 @@ export function latestPerAccount(posts: InstagramPost[], clip: string): Instagra
 /** A post list with one post changed or added (what an `instagram` event says). */
 export function withPost(posts: InstagramPost[], post: InstagramPost): InstagramPost[] {
   return posts.some((have) => have.id === post.id) ? posts.map((have) => (have.id === post.id ? post : have)) : [...posts, post];
+}
+
+/** The four steps a post goes through, with what each is called on the bar and how much of the whole bar it takes (they add up to 100). */
+export const POST_STEPS: { state: InstagramState; label: string; weight: number }[] = [
+  { state: "exporting", label: "Exporting", weight: 35 },
+  { state: "uploading", label: "Uploading", weight: 35 },
+  { state: "processing", label: "Instagram processing", weight: 25 },
+  { state: "publishing", label: "Publishing", weight: 5 },
+];
+
+/** Where a post is on the four steps: 0 to 3 for a step it is at (or failed at), 4 once posted, null when it has not begun or the step is unknown. */
+export function stepOf(post: InstagramPost): number | null {
+  if (post.state === "posted") return POST_STEPS.length;
+  const state = post.state === "failed" ? post.failed_step : post.state;
+  const at = POST_STEPS.findIndex((step) => step.state === state);
+  return at < 0 ? null : at;
+}
+
+/** How much of the whole bar is full, from 0 to 100: the steps before this one, and the part of this one that is known (none of Instagram's processing is). */
+export function overallPercent(post: InstagramPost): number {
+  const at = stepOf(post);
+  if (at === null) return 0;
+  if (at === POST_STEPS.length) return 100;
+  const before = POST_STEPS.slice(0, at).reduce((sum, step) => sum + step.weight, 0);
+  const fraction = Math.max(0, Math.min(1, post.progress.fraction ?? 0));
+  return Math.round(before + POST_STEPS[at].weight * fraction);
+}
+
+/** Whether the step a post is at has no percentage: Instagram's processing and the publishing. The bar moves by itself there. */
+export const isIndeterminate = (post: InstagramPost) => post.state === "processing" || post.state === "publishing";
+
+/** "0:42" for 42 seconds, "12:05" for a longer wait. */
+export function clockText(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** The short line under the bar for the step a post is at: "Exporting 42%", "Uploading 12 MB of 48 MB", "0:42 · usually about a minute". */
+export function progressText(post: InstagramPost, now = Date.now() / 1000): string {
+  const { fraction, bytes_sent, bytes_total, since } = post.progress;
+  switch (post.state) {
+    case "exporting":
+      return fraction === null ? "Making the clip at full quality…" : `Making the clip at full quality · ${Math.round(fraction * 100)}%`;
+    case "uploading":
+      return bytes_total > 0 ? `Sending the video · ${formatBytes(bytes_sent)} of ${formatBytes(bytes_total)}` : "Sending the video to Instagram…";
+    case "processing":
+      return `${clockText(since > 0 ? now - since : 0)} · usually about a minute`;
+    case "publishing":
+      return "Publishing…";
+    default:
+      return "";
+  }
 }

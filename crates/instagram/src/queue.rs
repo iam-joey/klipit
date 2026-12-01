@@ -18,7 +18,7 @@ use clipkit_engine::paths;
 use clipkit_engine::problem::{Code, Problem};
 use serde::{Deserialize, Serialize};
 
-use crate::graph::{check_caption, Cover, Failure, Reel, Stage};
+use crate::graph::{check_caption, Cover, Failure, Moved, Reel, Stage};
 use crate::service::{Account, Instagram};
 
 /// A post whose time is passed by more than this is "late": it was waiting for the app.
@@ -52,6 +52,25 @@ impl State {
     }
 }
 
+/// How far the step a post is at has got. Only for the progress bar: it is not what a restart relies on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Progress {
+    /// When the step began, in seconds since 1970 (the time "Instagram is processing it" has taken is counted from here).
+    pub since: i64,
+    /// From 0 to 1 within the step, when it can be told: the export and the upload. None while Instagram processes and publishes.
+    pub fraction: Option<f64>,
+    /// While the video goes up: the bytes handed over, and the size of the file.
+    pub bytes_sent: u64,
+    pub bytes_total: u64,
+}
+
+impl Progress {
+    fn began(now: i64, fraction: Option<f64>) -> Self {
+        Self { since: now, fraction, ..Self::default() }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Post {
     pub id: String,
@@ -68,6 +87,12 @@ pub struct Post {
     /// When to post, in seconds since 1970; none is "now".
     pub post_at: Option<i64>,
     pub state: State,
+    /// How far the step it is at has got.
+    #[serde(default)]
+    pub progress: Progress,
+    /// The step it was at when it failed, for the progress bar.
+    #[serde(default)]
+    pub failed_step: Option<State>,
     /// In plain words: what is happening, or why it failed.
     pub detail: Option<String>,
     /// How the cover went, when it did not go as planned (the picture could not be sent, so a frame of the video is the cover).
@@ -128,8 +153,8 @@ pub enum ExportIssue {
 
 /// Makes a clip ready to post. The app's one exports it through the engine's runner; the tests' one makes a file.
 pub trait Exporter: Send + Sync {
-    /// Exports the clip at full quality with its current settings.
-    fn export(&self, video_key: &str, clip_id: &str) -> Result<Exported, ExportIssue>;
+    /// Exports the clip at full quality with its current settings. `progress` is told how far it is, from 0 to 1, as it goes.
+    fn export(&self, video_key: &str, clip_id: &str, progress: &dyn Fn(f64)) -> Result<Exported, ExportIssue>;
 }
 
 /// How long a post waits when its video is busy before it asks again.
@@ -215,6 +240,21 @@ impl Queue {
         Some(post)
     }
 
+    /// Changes how far a post is and tells the window, without saving: the progress is not worth a write to the disk every moment.
+    fn change_live(&self, id: &str, edit: impl FnOnce(&mut Progress)) {
+        let post = {
+            let mut posts = self.lock();
+            let Some(post) = posts.iter_mut().find(|post| post.id == id && post.state.is_running()) else { return };
+            let before = post.progress.clone();
+            edit(&mut post.progress);
+            if post.progress == before {
+                return;
+            }
+            post.clone()
+        };
+        self.told(&post);
+    }
+
     /// Adds a post for each account asked for. Refused, in plain words, when it cannot go out as asked.
     pub fn add(&self, new: NewPost, accounts: &[Account], practice: bool) -> Result<Vec<Post>> {
         let now = self.now();
@@ -254,6 +294,8 @@ impl Queue {
                 share_to_feed: new.share_to_feed,
                 post_at: new.post_at.filter(|at| *at > now),
                 state: State::Queued,
+                progress: Progress::default(),
+                failed_step: None,
                 detail: None,
                 cover_note: None,
                 late_secs: None,
@@ -297,6 +339,8 @@ impl Queue {
                 post.attempts = 0;
                 post.unsure = false;
                 post.late_secs = None;
+                post.progress = Progress::default();
+                post.failed_step = None;
             })
             .expect("the post is there"))
     }
@@ -372,6 +416,7 @@ impl Worker {
                 State::Exporting | State::Uploading | State::Processing => {
                     self.queue.change(&post.id, |post| {
                         post.state = State::Queued;
+                        post.progress = Progress::default();
                         post.detail = Some("Clipkit was closed while this was being sent; it starts again.".into());
                     });
                 }
@@ -390,7 +435,9 @@ impl Worker {
             .is_some_and(|status| status == "PUBLISHED");
         let now = self.queue.now();
         self.queue.change(&post.id, |post| {
+            post.failed_step = Some(State::Publishing);
             if published {
+                post.failed_step = None;
                 post.state = State::Posted;
                 post.posted_at = Some(now);
                 post.detail = Some("Posted. Clipkit was closed before it could read the link: open your Instagram to see it.".into());
@@ -416,6 +463,8 @@ impl Worker {
         let closed = late.is_some() && post.post_at.is_some_and(|at| at < self.queue.started_at);
         self.queue.change(&id, |post| {
             post.state = State::Exporting;
+            post.progress = Progress::began(now, Some(0.0));
+            post.failed_step = None;
             post.detail = Some("Making the clip at full quality…".into());
             post.late_secs = late;
             post.late_closed = closed;
@@ -428,21 +477,25 @@ impl Worker {
             self.instagram.set_needs_reconnect(&account.ig_user_id, true);
             return self.give_up(&id, &format!("The login of @{} is missing. Press Reconnect in Settings → Instagram.", account.username));
         };
-        let exported = match self.exporter.export(&post.video_key, &post.clip_id) {
+        let exporting = |fraction: f64| self.queue.change_live(&id, |progress| progress.fraction = Some(fraction.clamp(0.0, 1.0)));
+        let exported = match self.exporter.export(&post.video_key, &post.clip_id, &exporting) {
             Ok(exported) => exported,
             Err(ExportIssue::Failed(message)) => return self.give_up(&id, &message),
             Err(ExportIssue::Busy(message)) => {
                 let retry_at = self.queue.now() + BUSY_WAIT;
                 self.queue.change(&id, |post| {
                     post.state = State::Queued;
+                    post.progress = Progress::default();
                     post.retry_at = Some(retry_at);
                     post.detail = Some(message.clone());
                 });
                 return;
             }
         };
+        let uploading = self.queue.now();
         self.queue.change(&id, |post| {
             post.state = State::Uploading;
+            post.progress = Progress::began(uploading, Some(0.0));
             post.detail = Some("Sending the video to Instagram…".into());
         });
         let client = &self.instagram.client;
@@ -511,6 +564,7 @@ impl Worker {
                         self.queue.change(&id, |post| {
                             post.attempts += 1;
                             post.state = State::Queued;
+                            post.progress = Progress::default();
                             post.retry_at = Some(retry_at);
                             post.detail = Some(format!("{} Clipkit tries again by itself.", failure.message()));
                             if matches!(failure, Failure::ContainerGone(_)) {
@@ -529,6 +583,7 @@ impl Worker {
     fn send(&self, account: &Account, token: &str, exported: &Exported, post: &Post, cover: Cover) -> Result<crate::graph::Published, Failure> {
         let id = post.id.clone();
         let progress = |stage: Stage, container: Option<&str>| {
+            let now = self.queue.now();
             self.queue.change(&id, |post| match stage {
                 Stage::Container => {
                     post.container = container.map(str::to_string);
@@ -540,18 +595,28 @@ impl Worker {
                     post.container = container.map(str::to_string).or(post.container.take());
                     post.uploaded = true;
                     post.state = State::Processing;
+                    post.progress = Progress::began(now, None);
                     post.detail = Some("Instagram is processing the video…".into());
                 }
                 Stage::Publish => {
                     post.state = State::Publishing;
+                    post.progress = Progress::began(now, None);
                     post.detail = Some("Publishing…".into());
                 }
             });
         };
+        let moved = |moved: Moved| match moved {
+            Moved::Uploaded { sent, total } => self.queue.change_live(&id, |progress| {
+                progress.bytes_sent = sent;
+                progress.bytes_total = total;
+                progress.fraction = Some(sent as f64 / total.max(1) as f64);
+            }),
+            Moved::Waiting { checks, waited } => tracing::debug!(checks, waited = waited.as_secs(), "instagram: still processing"),
+        };
         self.instagram.client.post_reel(
             &account.ig_user_id,
             token,
-            &Reel { file: &exported.file, caption: &post.caption, share_to_feed: post.share_to_feed, cover, container: post.container.clone(), uploaded: post.uploaded, progress: &progress },
+            &Reel { file: &exported.file, caption: &post.caption, share_to_feed: post.share_to_feed, cover, container: post.container.clone(), uploaded: post.uploaded, progress: &progress, moved: &moved },
         )
     }
 
@@ -564,6 +629,7 @@ impl Worker {
 
     fn give_up(&self, id: &str, message: &str) {
         self.queue.change(id, |post| {
+            post.failed_step = Some(post.state).filter(|state| state.is_running());
             post.state = State::Failed;
             post.detail = Some(message.to_string());
         });
@@ -576,6 +642,7 @@ impl Worker {
             self.instagram.set_needs_reconnect(account, true);
         }
         self.queue.change(id, |post| {
+            post.failed_step = Some(post.state).filter(|state| state.is_running());
             post.state = State::Failed;
             post.unsure = matches!(failure, Failure::Unsure(_));
             post.retry_at = None;

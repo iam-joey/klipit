@@ -31,6 +31,8 @@ pub struct GraphSettings {
     /// How often a container is asked whether Instagram has finished with the video, and for how long.
     pub poll_every: Duration,
     pub poll_for: Duration,
+    /// When set, the video's upload is slowed to take about this long, so that its progress can be watched (the practice mode).
+    pub upload_takes: Option<Duration>,
 }
 
 impl GraphSettings {
@@ -42,6 +44,7 @@ impl GraphSettings {
             version: version.to_string(),
             poll_every: Duration::from_secs(10),
             poll_for: Duration::from_secs(6 * 60),
+            upload_takes: None,
         }
     }
 
@@ -142,6 +145,15 @@ pub enum Stage {
     Publish,
 }
 
+/// Something that moved while a Reel was going up, between the steps of [`Stage`]: for the progress bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moved {
+    /// This many of the video's bytes (of this many) have been handed over to Instagram.
+    Uploaded { sent: u64, total: u64 },
+    /// Instagram was asked how far it is with the video (the `checks`-th time, `waited` after it began) and had not finished: it gives no percentage.
+    Waiting { checks: u32, waited: Duration },
+}
+
 /// What the cover of the Reel is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cover {
@@ -165,6 +177,8 @@ pub struct Reel<'a> {
     pub uploaded: bool,
     /// Told when the post gets further. Must be written down before the call goes on.
     pub progress: &'a dyn Fn(Stage, Option<&str>),
+    /// Told how far the upload is and how long Instagram has been processing. Only for showing: nothing depends on it.
+    pub moved: &'a dyn Fn(Moved),
 }
 
 /// What a successful post gives back.
@@ -405,10 +419,13 @@ impl Client {
 
     // ---- posting the Reel
 
-    fn upload(&self, container: &str, file: &Path, token: &str) -> Result<(), Failure> {
+    fn upload(&self, container: &str, file: &Path, token: &str, moved: &dyn Fn(Moved)) -> Result<(), Failure> {
         let size = std::fs::metadata(file).map_err(|_| Failure::Permanent("The video file is gone from this Mac.".into()))?.len();
-        let body = std::fs::File::open(file).map_err(|_| Failure::Permanent("The video file cannot be read.".into()))?;
+        let file = std::fs::File::open(file).map_err(|_| Failure::Permanent("The video file cannot be read.".into()))?;
         let address = format!("{}/ig-api-upload/{}/{container}", self.settings.upload_base.trim_end_matches('/'), self.settings.version);
+        // Meta documents one request for the whole file (`offset` "generally 0", `file_size`); sending it in pieces at other offsets is not
+        // documented. So the file goes in one request, streamed, and the bytes handed over are counted for the progress bar.
+        let body = Counting::new(file, size, self.settings.upload_takes, moved);
         let sent = self
             .agent
             .post(&address)
@@ -425,6 +442,7 @@ impl Client {
                 if said["success"].as_bool() == Some(false) {
                     return Err(temporary("Instagram did not accept the upload."));
                 }
+                moved(Moved::Uploaded { sent: size, total: size });
                 Ok(())
             }
             Err(error) => Err(from_ureq(error)),
@@ -438,8 +456,9 @@ impl Client {
     }
 
     /// Waits until Instagram has processed the video.
-    fn wait_until_ready(&self, container: &str, token: &str) -> Result<(), Failure> {
+    fn wait_until_ready(&self, container: &str, token: &str, moved: &dyn Fn(Moved)) -> Result<(), Failure> {
         let began = Instant::now();
+        let mut checks = 0;
         loop {
             let said = self.get(container, &[("fields", "status_code,status")], Some(token))?;
             match said["status_code"].as_str().unwrap_or("") {
@@ -456,6 +475,8 @@ impl Client {
                 // PUBLISHED here means an earlier try got all the way: the caller finds that out first (see `post_reel`).
                 _ => {}
             }
+            checks += 1;
+            moved(Moved::Waiting { checks, waited: began.elapsed() });
             if began.elapsed() >= self.settings.poll_for {
                 return Err(temporary("Instagram is taking long to process the video."));
             }
@@ -487,7 +508,7 @@ impl Client {
         let container = match container {
             Some(container) => {
                 if !reel.uploaded {
-                    self.upload(&container, reel.file, token)?;
+                    self.upload(&container, reel.file, token, reel.moved)?;
                 }
                 container
             }
@@ -505,12 +526,12 @@ impl Client {
                 let made = self.post(&format!("{ig_user_id}/media"), &form, token)?;
                 let id = made["id"].as_str().ok_or_else(|| temporary("Instagram did not start the upload."))?.to_string();
                 (reel.progress)(Stage::Container, Some(&id));
-                self.upload(&id, reel.file, token)?;
+                self.upload(&id, reel.file, token, reel.moved)?;
                 id
             }
         };
         (reel.progress)(Stage::Processing, Some(&container));
-        self.wait_until_ready(&container, token)?;
+        self.wait_until_ready(&container, token, reel.moved)?;
         // From here on "publish" may have gone out whatever happens next.
         (reel.progress)(Stage::Publish, None);
         let published = match self.post(&format!("{ig_user_id}/media_publish"), &[("creation_id", &container)], token) {
@@ -525,6 +546,43 @@ impl Client {
         let media = published["id"].as_str().ok_or_else(|| Failure::Unsure("Instagram's answer to \"publish\" had no post number.".into()))?.to_string();
         let permalink = self.permalink(&media, token);
         Ok(Published { media_id: media, permalink })
+    }
+}
+
+/// A reader that counts what is read from it and tells how far it is, at most once per whole percent. With `takes` set it also sleeps so
+/// that the whole file takes about that long (the practice mode).
+struct Counting<'a, R> {
+    inner: R,
+    sent: u64,
+    total: u64,
+    percent: u64,
+    takes: Option<Duration>,
+    moved: &'a dyn Fn(Moved),
+}
+
+impl<'a, R> Counting<'a, R> {
+    fn new(inner: R, total: u64, takes: Option<Duration>, moved: &'a dyn Fn(Moved)) -> Self {
+        Self { inner, sent: 0, total, percent: 0, takes, moved }
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for Counting<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let end = buf.len().min(64 * 1024);
+        let read = self.inner.read(&mut buf[..end])?;
+        if read > 0 {
+            self.sent += read as u64;
+            if let Some(takes) = self.takes {
+                std::thread::sleep(takes.mul_f64(read as f64 / self.total.max(1) as f64));
+            }
+            let percent = self.sent * 100 / self.total.max(1);
+            // The last byte is reported by the caller once Instagram has answered: until then it is not known to have arrived.
+            if percent > self.percent && self.sent < self.total {
+                self.percent = percent;
+                (self.moved)(Moved::Uploaded { sent: self.sent, total: self.total });
+            }
+        }
+        Ok(read)
     }
 }
 

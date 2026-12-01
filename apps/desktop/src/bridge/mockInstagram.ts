@@ -22,7 +22,7 @@ const STEPS: [InstagramState, string][] = [
 
 export type InstagramScenario = "empty" | "keys" | "connected" | "reconnect";
 
-export function createInstagramMock({ scenario, say, freeze, fast }: { scenario: InstagramScenario; say: (event: EngineEvent) => void; freeze: boolean; fast: boolean }): Pick<Bridge, "instagramStatus" | "instagramSaveApp" | "instagramConnect" | "instagramCancelConnect" | "instagramRemoveAccount" | "instagramCheckAccounts" | "instagramPosts" | "instagramPost" | "instagramRetry" | "instagramRemovePost"> {
+export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { scenario: InstagramScenario; say: (event: EngineEvent) => void; freeze: boolean; fast: boolean; stopAt?: InstagramState }): Pick<Bridge, "instagramStatus" | "instagramSaveApp" | "instagramConnect" | "instagramCancelConnect" | "instagramRemoveAccount" | "instagramCheckAccounts" | "instagramPosts" | "instagramPost" | "instagramRetry" | "instagramRemovePost"> {
   let appId: string | null = scenario === "empty" ? null : "1234567890123456";
   let secret = scenario !== "empty";
   let accounts: InstagramAccount[] = scenario === "connected" ? ACCOUNTS.slice(0, 2).map((a) => ({ ...a })) : scenario === "reconnect" ? ACCOUNTS.slice(0, 2).map((a, index) => ({ ...a, needs_reconnect: index === 1 })) : [];
@@ -39,20 +39,36 @@ export function createInstagramMock({ scenario, say, freeze, fast }: { scenario:
     say({ type: "instagram", post });
   };
 
-  /** Takes a post through its steps. A post for later waits; with `freeze` it stays where it is. A caption with "[fail]" in it fails, to see what the screen says. */
+  /** Takes a post through its steps, the export and the upload with a percentage, Instagram's processing and the publishing without. A post for later
+   * waits; with `freeze` it stays where it is. A caption with "[fail]" in it fails while uploading, to see what the screen says. */
   async function run(id: string) {
+    const clock = () => Math.floor(Date.now() / 1000);
+    const size = 48_000_000;
     for (const [state, detail] of STEPS) {
       await delay(1100);
       if (freeze) return;
-      change(id, { state, detail });
-      if (state === "uploading" && posts.find((p) => p.id === id)?.caption.includes("[fail]")) {
-        await delay(900);
-        return change(id, { state: "failed", detail: "Instagram does not accept this video's format." });
+      const counted = state === "exporting" || state === "uploading";
+      change(id, { state, detail, progress: { since: clock(), fraction: counted ? 0 : null, bytes_sent: 0, bytes_total: state === "uploading" ? size : 0 }, failed_step: null });
+      // For pictures of the screen: stop at a step, with a progress that shows well ("failed" stops there for good, at the upload).
+      if (stopAt === state || (stopAt === "failed" && state === "uploading")) {
+        const fraction = state === "exporting" ? 0.42 : state === "uploading" ? (stopAt === "failed" ? 0.4 : 0.6) : null;
+        const progress = { since: clock() - 42, fraction, bytes_sent: state === "uploading" ? Math.round(size * (fraction ?? 0)) : 0, bytes_total: state === "uploading" ? size : 0 };
+        return stopAt === "failed" ? change(id, { state: "failed", failed_step: "uploading", progress, detail: "Instagram does not accept this video's format." }) : change(id, { progress });
+      }
+      const parts = counted ? 5 : state === "processing" ? 3 : 0;
+      for (let part = 1; part <= parts; part++) {
+        await delay(counted ? 260 : 1000);
+        if (freeze) return;
+        if (state === "uploading" && part === 3 && posts.find((p) => p.id === id)?.caption.includes("[fail]")) {
+          await delay(900);
+          return change(id, { state: "failed", failed_step: "uploading", detail: "Instagram does not accept this video's format." });
+        }
+        if (counted) change(id, { progress: { since: clock(), fraction: part / parts, bytes_sent: state === "uploading" ? Math.round((size * part) / parts) : 0, bytes_total: state === "uploading" ? size : 0 } });
       }
     }
     await delay(1100);
     if (freeze) return;
-    change(id, { state: "posted", detail: null, permalink: `https://www.instagram.com/reel/PRACTICE${id}/`, posted_at: Math.floor(Date.now() / 1000) });
+    change(id, { state: "posted", detail: null, permalink: `https://www.instagram.com/reel/PRACTICE${id}/`, posted_at: clock() });
   }
 
   return {
@@ -109,6 +125,8 @@ export function createInstagramMock({ scenario, say, freeze, fast }: { scenario:
           share_to_feed: request.share_to_feed,
           post_at: request.post_at && request.post_at > now ? request.post_at : null,
           state: "queued",
+          progress: { since: 0, fraction: null, bytes_sent: 0, bytes_total: 0 },
+          failed_step: null,
           detail: null,
           cover_note: null,
           late_secs: null,
@@ -132,7 +150,7 @@ export function createInstagramMock({ scenario, say, freeze, fast }: { scenario:
       return added;
     },
     async instagramRetry(id) {
-      change(id, { state: "queued", detail: null, unsure: false });
+      change(id, { state: "queued", detail: null, unsure: false, failed_step: null, progress: { since: 0, fraction: null, bytes_sent: 0, bytes_total: 0 } });
       void run(id);
       return posts.find((p) => p.id === id)!;
     },
