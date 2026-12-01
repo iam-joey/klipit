@@ -86,7 +86,12 @@ impl Instagram {
     pub fn practice(base: &str, secrets: Arc<dyn SecretStore>) -> Self {
         let mut settings = GraphSettings::at(GRAPH_VERSION, base);
         settings.poll_every = Duration::from_millis(400);
-        Self::with(Client::new(settings), secrets, paths::home().join("instagram-practice.json"), true)
+        let instagram = Self::with(Client::new(settings), secrets, paths::home().join("instagram-practice.json"), true);
+        // Accounts connected in an earlier practice run are kept in the file, but the tokens were only in memory: the stand-in takes any token.
+        for account in instagram.accounts() {
+            let _ = instagram.secrets.set(&page_token_account(&account.ig_user_id), &crate::fake::page_token(1));
+        }
+        instagram
     }
 
     /// With the accounts kept in `file`.

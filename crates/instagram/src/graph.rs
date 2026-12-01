@@ -174,6 +174,18 @@ pub struct Published {
     pub permalink: Option<String>,
 }
 
+/// Instagram takes a Reel of at most this many bytes.
+pub const REEL_BYTES_LIMIT: u64 = 300 * 1024 * 1024;
+
+/// The video file must be there and small enough, before anything is sent.
+pub fn check_file(file: &Path) -> Result<(), Failure> {
+    let size = std::fs::metadata(file).map_err(|_| Failure::Permanent("The video file is gone from this Mac.".into()))?.len();
+    if size > REEL_BYTES_LIMIT {
+        return Err(Failure::Permanent(format!("The video is {} MB; Instagram takes Reels of at most 300 MB.", size / (1024 * 1024))));
+    }
+    Ok(())
+}
+
 pub fn check_caption(caption: &str) -> Result<(), Failure> {
     let count = caption.chars().count();
     if count > CAPTION_LIMIT {
@@ -411,6 +423,7 @@ impl Client {
     /// Posts a Reel to the Instagram account `ig_user_id` with that account's Page token: make a container, upload the file, wait, publish.
     pub fn post_reel(&self, ig_user_id: &str, token: &str, reel: &Reel) -> Result<Published, Failure> {
         check_caption(reel.caption)?;
+        check_file(reel.file)?;
         // A container from an earlier try is carried on with, after asking where it stands: it may even be published already.
         let mut container = reel.container.clone();
         if let Some(existing) = &container {

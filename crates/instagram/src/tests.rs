@@ -297,6 +297,17 @@ mod graph {
     }
 
     #[test]
+    fn a_video_over_instagrams_limit_is_refused_before_anything_is_sent() {
+        let fake = FakeMeta::start();
+        let file = scratch("big").join("big.mp4");
+        std::fs::File::create(&file).unwrap().set_len(301 * 1024 * 1024).unwrap();
+        let (result, _) = post(&client(&fake), &file, Cover::Instagram, None, false);
+        let Err(Failure::Permanent(said)) = result else { panic!("too big") };
+        assert!(said.contains("301 MB") && said.contains("300 MB"), "{said}");
+        assert!(fake.calls().is_empty());
+    }
+
+    #[test]
     fn what_instagram_says_is_sorted_into_what_to_do() {
         let say = |status: u16, code: i64, sub: i64| crate::graph::explain(status, &json!({"error": {"message": "m", "code": code, "error_subcode": sub}}));
         assert!(matches!(say(400, 190, 460), Failure::Login(_)));
