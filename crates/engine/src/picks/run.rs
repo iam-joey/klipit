@@ -780,7 +780,7 @@ mod gaming_tests {
     use crate::gaming::vision::{Safety, Seen};
 
     fn seen(keep: bool, screen_funny: u8, title: &str) -> Seen {
-        Seen { id: 1, on_screen: "An NPC flips a car.".into(), screen_funny, keep, dead_screen: false, unrelated_cut: false, striking_at: 0.0, unsafe_for_instagram: Safety::None, unsafe_reason: String::new(), unsafe_pictures: Vec::new(), shown_at: Vec::new(), title: title.into() }
+        Seen { id: 1, on_screen: "An NPC flips a car.".into(), screen_funny, keep, dead_screen: false, unrelated_cut: false, striking_at: 0.0, unsafe_for_instagram: Safety::None, unsafe_reason: String::new(), unsafe_pictures: Vec::new(), alert_pictures: Vec::new(), shown_at: Vec::new(), title: title.into() }
     }
 
     fn picks() -> Vec<super::super::Pick> {
