@@ -17,6 +17,8 @@ export const LEAD_NUMBERS = {
   plays_to: 8,
   /** How far a moment may reach outside the kept part it is in and still count as inside it. */
   edge: 0.05,
+  /** The most the video runs with its lead in front of the clip (the lead counts in the length): a clip longer than this with it plays without it. */
+  longest_total: 60,
 } as const;
 
 /** The floor is compared with this much leeway: a moment made five seconds long by adding seconds is, to the last bit, a hair under it. */
@@ -37,8 +39,9 @@ export interface Lead {
 export function leadOf(clip: ClipFile): Lead | null {
   const moment = clip.best_moment;
   if (!clip.recipe?.best_first || !moment) return null;
-  const { shortest_clip, plays_from, plays_to, edge } = LEAD_NUMBERS;
-  if (clip.kept.reduce((seconds, part) => seconds + (part.end - part.start), 0) < shortest_clip) return null;
+  const { shortest_clip, plays_from, plays_to, edge, longest_total } = LEAD_NUMBERS;
+  const total = clip.kept.reduce((seconds, part) => seconds + (part.end - part.start), 0);
+  if (total < shortest_clip) return null;
   // Seconds of the clip before the kept part looked at.
   let before = 0;
   for (const part of clip.kept) {
@@ -49,7 +52,9 @@ export function leadOf(clip: ClipFile): Lead | null {
       const seconds = lead.end - lead.start;
       if (seconds < plays_from - FLOOR || seconds > plays_to) return null;
       // It must begin at least as far into the clip as it is long: else the viewer is about to see it anyway.
-      return before + lead.start - part.start < seconds ? null : lead;
+      if (before + lead.start - part.start < seconds) return null;
+      // The hook counts in the video's length.
+      return total + seconds > longest_total + FLOOR ? null : lead;
     }
     before += part.end - part.start;
   }

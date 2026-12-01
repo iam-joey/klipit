@@ -453,6 +453,12 @@ impl ClipFile {
     /// kept parts: the words, the parts, the zooms, the sounds and these effects keep their places in the source
     /// video, so everything after the cut stays in step with the picture and the sound. `reason` says who cut it.
     pub fn cut_range(&mut self, start: f64, end: f64, reason: CutReason) -> Result<()> {
+        let places = self.cut_places(start, end, reason)?;
+        self.edit(places)
+    }
+
+    /// The places [`ClipFile::cut_range`] changes (the kept parts and the cuts between them), for an edit that makes more changes in the same step.
+    pub(crate) fn cut_places(&self, start: f64, end: f64, reason: CutReason) -> Result<Vec<(String, Option<Value>)>> {
         if !(start.is_finite() && end.is_finite()) || end <= start {
             return Err(bad("A cut must end after it starts."));
         }
@@ -499,7 +505,7 @@ impl ClipFile {
         if kept.is_empty() {
             return Err(bad("That would cut the whole clip."));
         }
-        self.edit(vec![
+        Ok(vec![
             ("/kept".into(), Some(serde_json::to_value(&kept)?)),
             ("/cuts".into(), Some(serde_json::to_value(&cuts)?)),
         ])

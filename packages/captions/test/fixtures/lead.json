@@ -1,7 +1,10 @@
 {
   "comment": "Whether a clip opens with its best moment, case by case: the one rule that the engine (ClipFile::lead, crates/engine/src/clips/best_first.rs) and the caption drawing (leadOf, packages/captions/src/played.ts) each have a copy of. Both run every case, so that the words and the picture can never disagree about it. `lead` is the stretch of the source video that plays first, or null with `why`. `numbers` are the ones both use (crates/engine/src/clips/settings.json, under best_first). The lead is five seconds at least: a moment must begin at least as far into the clip as it is long, and a kept part under five seconds has no room for one..",
-  "numbers": {"shortest_clip": 20.0, "plays_from": 5.0, "plays_to": 8.0, "edge": 0.05},
+  "numbers": {"shortest_clip": 20.0, "plays_from": 5.0, "plays_to": 8.0, "edge": 0.05, "longest_total": 60.0},
   "cases": [
+    {"name": "a clip and its lead of exactly a minute", "clip": {"kept": [[100, 154]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 130, "end": 136, "by": "rules"}}, "lead": [130, 136], "why": null},
+    {"name": "a clip and its lead a little over a minute", "clip": {"kept": [[100, 154.1]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 130, "end": 136, "by": "rules"}}, "lead": null, "why": "too_long"},
+    {"name": "a clip of a minute with a lead of five seconds", "clip": {"kept": [[100, 160]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 130, "end": 135, "by": "rules"}}, "lead": null, "why": "too_long"},
     {"name": "a moment in the middle of a clip of one kept part", "clip": {"kept": [[100, 130]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 118, "end": 124, "by": "rules"}}, "lead": [118, 124], "why": null},
     {"name": "a moment that is the clip's last line", "clip": {"kept": [[100, 130]], "recipe": {"name": "studio", "best_first": true}, "best_moment": {"start": 124, "end": 130, "by": "rules"}}, "lead": [124, 130], "why": null},
     {"name": "a style that does not say so", "clip": {"kept": [[100, 130]], "recipe": {"name": "studio"}, "best_moment": {"start": 118, "end": 124, "by": "rules"}}, "lead": null, "why": "off"},

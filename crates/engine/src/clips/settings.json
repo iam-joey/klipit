@@ -18,6 +18,8 @@
     "after_payoff": 4.8,
     "starts_by": 0.1,
     "holds_after": 3.0,
-    "pause": 0.2
+    "pause": 0.2,
+    "longest_total": 60.0,
+    "least_body": 15.0
   }
 }
