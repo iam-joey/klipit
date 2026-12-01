@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::results;
-use clipkit_engine::runner::{Request, Runner};
+use clipkit_engine::runner::{JobView, Request, Runner, StepId, StepState};
 use clipkit_engine::library::JobState;
 use clipkit_instagram::fake::{FakeMeta, Trouble};
 use clipkit_instagram::queue::{ExportIssue, Exported, Exporter, NewPost, Post, Queue, Worker};
@@ -45,7 +45,7 @@ fn problem(error: anyhow::Error) -> Problem {
 struct RunnerExporter(Runner);
 
 impl Exporter for RunnerExporter {
-    fn export(&self, video_key: &str, clip_id: &str) -> Result<Exported, ExportIssue> {
+    fn export(&self, video_key: &str, clip_id: &str, progress: &dyn Fn(f64)) -> Result<Exported, ExportIssue> {
         let failed = |problem: &Problem| ExportIssue::Failed(match &problem.fix {
             Some(fix) => format!("{} {fix}", problem.message),
             None => problem.message.clone(),
@@ -64,7 +64,11 @@ impl Exporter for RunnerExporter {
         };
         loop {
             std::thread::sleep(Duration::from_millis(500));
-            match self.0.job(job.id) {
+            let view = self.0.job(job.id);
+            if let Some(fraction) = view.as_ref().and_then(export_fraction) {
+                progress(fraction);
+            }
+            match view {
                 Some(view) if view.state == JobState::Done => break,
                 Some(view) if view.state == JobState::Failed => {
                     return Err(view.problem.as_ref().map_or_else(|| ExportIssue::Failed("The clip could not be exported.".into()), failed));
@@ -79,12 +83,25 @@ impl Exporter for RunnerExporter {
     }
 }
 
+/// How far an export job is, from 0 to 1: the bar of its rendering step, which is the one the Export button shows. None before it has begun.
+fn export_fraction(view: &JobView) -> Option<f64> {
+    let step = view.steps.iter().find(|step| step.id == StepId::Rendering)?;
+    match step.state {
+        StepState::Done => Some(1.0),
+        StepState::Running => step.fraction,
+        StepState::Waiting => None,
+    }
+}
+
 /// Starts the posting worker. Called once, when the app opens: what a closed app left half done is sorted out first.
 pub fn start(app: &AppHandle, runner: Runner) -> Posting {
     let practice = std::env::var("CLIPKIT_IG_PRACTICE").ok().filter(|word| !word.trim().is_empty());
     let (instagram, fake): (Instagram, Option<FakeMeta>) = match &practice {
         Some(word) => {
             let fake = FakeMeta::start_with(Trouble::from_word(word.trim()));
+            // Slow enough that the progress bar can be watched: Instagram "processes" for a few polls and "publish" takes a moment.
+            fake.slow_processing(5);
+            fake.slow_publish(Duration::from_millis(1500));
             let secrets: Arc<dyn SecretStore> = Arc::new(Memory::default());
             tracing::warn!("instagram: PRACTICE MODE, nothing is posted");
             (Instagram::practice(&fake.base, secrets), Some(fake))
@@ -220,4 +237,43 @@ pub fn instagram_retry(posting: State<Posting>, id: String) -> Reply<Post> {
 #[tauri::command]
 pub fn instagram_remove_post(posting: State<Posting>, id: String) -> Reply<bool> {
     posting.queue.remove(&id).map_err(problem)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clipkit_engine::runner::{JobKind, StepView};
+
+    fn view(rendering: StepState, fraction: Option<f64>) -> JobView {
+        let step = |id, label, state, fraction| StepView { id, label, state, fraction, minutes_left: None, note: None };
+        JobView {
+            id: 1,
+            kind: JobKind::Export,
+            video_key: Some("yt-abc".into()),
+            title: None,
+            state: JobState::Running,
+            steps: vec![
+                step(StepId::Download, "Download", StepState::Done, None),
+                step(StepId::Transcript, "Transcript", StepState::Done, None),
+                step(StepId::Picking, "Picking clips", StepState::Done, None),
+                step(StepId::Rendering, "Rendering", rendering, fraction),
+            ],
+            note: None,
+            problem: None,
+            clips_done: 0,
+            clips_total: Some(1),
+            results_ready: true,
+            started_at: 0,
+            finished_at: None,
+            waiting: None,
+        }
+    }
+
+    #[test]
+    fn the_exports_progress_is_the_bar_of_its_rendering_step() {
+        assert_eq!(export_fraction(&view(StepState::Waiting, None)), None, "not begun");
+        assert_eq!(export_fraction(&view(StepState::Running, None)), None, "begun, no bar yet");
+        assert_eq!(export_fraction(&view(StepState::Running, Some(0.42))), Some(0.42));
+        assert_eq!(export_fraction(&view(StepState::Done, Some(0.97))), Some(1.0));
+    }
 }

@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -52,6 +53,12 @@ struct State {
     /// Which answers "how far is the container" gives, one per poll, the last repeating. Empty: two "IN_PROGRESS" then "FINISHED".
     statuses: VecDeque<String>,
     polls: HashMap<String, usize>,
+    /// How many polls of a container answer "IN_PROGRESS" before "FINISHED" (when `statuses` is empty).
+    in_progress_polls: usize,
+    /// How long "publish" takes to answer.
+    publish_takes: Duration,
+    /// The bytes of each container's video received so far, and the size it was announced as.
+    uploads: HashMap<String, (u64, u64)>,
     containers: usize,
     published: usize,
     photos: usize,
@@ -89,6 +96,9 @@ impl FakeMeta {
             failures: VecDeque::new(),
             statuses: VecDeque::new(),
             polls: HashMap::new(),
+            in_progress_polls: 2,
+            publish_takes: Duration::ZERO,
+            uploads: HashMap::new(),
             containers: 0,
             published: 0,
             photos: 0,
@@ -111,7 +121,12 @@ impl FakeMeta {
                     headers,
                     body_len: body.len(),
                 };
+                let publishing = call.path.ends_with("/media_publish");
                 let reply = Self::route(&shared, call, &body);
+                if publishing {
+                    let takes = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).publish_takes;
+                    std::thread::sleep(takes);
+                }
                 let response = match reply {
                     Reply::Json(status, json) => tiny_http::Response::from_string(json.to_string()).with_status_code(status).with_header(header("Content-Type", "application/json")).boxed(),
                     Reply::Redirect(to) => tiny_http::Response::from_string("").with_status_code(302).with_header(header("Location", &to)).boxed(),
@@ -132,8 +147,21 @@ impl FakeMeta {
         }
         let ok = |json: Value| Reply::Json(200, json);
         let path = call.path.as_str();
-        if path.starts_with("/ig-api-upload/") {
-            return ok(json!({"success": true, "message": "Upload successful."}));
+        if let Some(rest) = path.strip_prefix("/ig-api-upload/") {
+            // The video comes in one request or in chunks: `offset` is where this one starts and `file_size` the whole file's size.
+            let container = rest.rsplit('/').next().unwrap_or("").to_string();
+            let number = |name: &str| call.headers.get(name).and_then(|value| value.trim().parse::<u64>().ok());
+            let (Some(offset), Some(size)) = (number("offset"), number("file_size")) else {
+                return Reply::Json(400, json!({"error": {"message": "offset and file_size are needed", "code": 100}}));
+            };
+            // Starting at 0 again starts the video over.
+            let (received, announced) = state.uploads.get(&container).copied().filter(|_| offset > 0).unwrap_or((0, size));
+            if offset != received || size != announced || offset + body.len() as u64 > size {
+                return Reply::Json(400, json!({"error": {"message": format!("The chunk starts at {offset} but {received} bytes are there"), "code": 100}}));
+            }
+            let received = received + body.len() as u64;
+            state.uploads.insert(container, (received, size));
+            return ok(json!({"success": true, "message": if received == size { "Upload successful." } else { "Chunk received." }}));
         }
         if path == "/fake-cover.jpg" {
             return Reply::Bytes(vec![0xFF, 0xD8, 0xFF, 0xD9]);
@@ -206,7 +234,7 @@ impl FakeMeta {
                     state.statuses.pop_front().expect("two there")
                 } else if let Some(last) = state.statuses.front() {
                     last.clone()
-                } else if polls > 2 {
+                } else if polls > state.in_progress_polls {
                     "FINISHED".to_string()
                 } else {
                     "IN_PROGRESS".to_string()
@@ -240,6 +268,21 @@ impl FakeMeta {
     /// The answers to "how far is the container", one per poll, the last one repeating.
     pub fn statuses(&self, statuses: &[&str]) {
         self.lock().statuses = statuses.iter().map(|status| status.to_string()).collect();
+    }
+
+    /// How many polls of a container say "IN_PROGRESS" before it is "FINISHED" (two by default).
+    pub fn slow_processing(&self, polls: usize) {
+        self.lock().in_progress_polls = polls;
+    }
+
+    /// How long "publish" takes to answer.
+    pub fn slow_publish(&self, takes: Duration) {
+        self.lock().publish_takes = takes;
+    }
+
+    /// How many bytes of a container's video the fake has received, and whether all of them came.
+    pub fn uploaded(&self, container: &str) -> (u64, bool) {
+        self.lock().uploads.get(container).map_or((0, false), |(received, size)| (*received, received == size))
     }
 
     pub fn set_trouble(&self, trouble: Trouble) {

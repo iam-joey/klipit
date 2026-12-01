@@ -165,7 +165,7 @@ impl Publisher for Graph {
             Stage::Processing => {}
         };
         // A container from an earlier try already has its video.
-        let reel = Reel { file: job.file, caption: job.caption, share_to_feed: true, cover: Cover::Instagram, container: job.container.clone(), uploaded: true, progress: &progress };
+        let reel = Reel { file: job.file, caption: job.caption, share_to_feed: true, cover: Cover::Instagram, container: job.container.clone(), uploaded: true, progress: &progress, moved: &|_| {} };
         let published = self.client.post_reel(ig, &token, &reel)?;
         Ok(Published { media_id: published.media_id, permalink: published.permalink, pretend: false })
     }

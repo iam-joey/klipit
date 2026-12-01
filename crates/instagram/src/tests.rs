@@ -10,7 +10,7 @@ use clipkit_engine::export::Cancel;
 use serde_json::json;
 
 use crate::fake::{page_token, FakeMeta, Trouble, LONG_TOKEN, SHORT_TOKEN};
-use crate::graph::{Client, Cover, Failure, GraphSettings, Reel, Stage};
+use crate::graph::{Client, Cover, Failure, GraphSettings, Moved, Reel, Stage};
 use crate::queue::{ExportIssue, Exported, Exporter, NewPost, Queue, State, Worker};
 use crate::secrets::{Memory, APP_ID, APP_SECRET};
 use crate::service::Instagram;
@@ -205,7 +205,7 @@ mod graph {
     fn post(client: &Client, file: &Path, cover: Cover, container: Option<&str>, uploaded: bool) -> (Result<crate::graph::Published, Failure>, Vec<(Stage, Option<String>)>) {
         let seen = Mutex::new(Vec::new());
         let progress = |stage: Stage, container: Option<&str>| seen.lock().unwrap().push((stage, container.map(str::to_string)));
-        let result = client.post_reel("17841400000001", &page_token(1), &Reel { file, caption: "A caption #tag", share_to_feed: true, cover, container: container.map(str::to_string), uploaded, progress: &progress });
+        let result = client.post_reel("17841400000001", &page_token(1), &Reel { file, caption: "A caption #tag", share_to_feed: true, cover, container: container.map(str::to_string), uploaded, progress: &progress, moved: &|_| {} });
         (result, seen.into_inner().unwrap())
     }
 
@@ -235,13 +235,89 @@ mod graph {
         }
     }
 
+
+    #[test]
+    fn the_upload_is_counted_in_bytes_and_the_wait_for_instagram_is_counted_in_checks() {
+        let fake = FakeMeta::start();
+        let dir = scratch("moved");
+        let file = dir.join("big.mp4");
+        std::fs::write(&file, vec![7u8; 600_000]).unwrap();
+        let heard = Mutex::new(Vec::new());
+        let moved = |moved: Moved| heard.lock().unwrap().push(moved);
+        let result = client(&fake).post_reel("17841400000001", &page_token(1), &Reel { file: &file, caption: "x", share_to_feed: true, cover: Cover::Instagram, container: None, uploaded: false, progress: &|_, _| {}, moved: &moved });
+        result.unwrap();
+        let heard = heard.into_inner().unwrap();
+        let sent: Vec<u64> = heard.iter().filter_map(|moved| if let Moved::Uploaded { sent, total } = moved { assert_eq!(*total, 600_000); Some(*sent) } else { None }).collect();
+        assert!(sent.len() > 10, "it is told along the way, not only at the end: {sent:?}");
+        assert!(sent.windows(2).all(|pair| pair[0] < pair[1]), "bytes only go up: {sent:?}");
+        assert_eq!(sent.last(), Some(&600_000), "the last report is the whole file");
+        assert_eq!(sent.iter().filter(|bytes| **bytes == 600_000).count(), 1, "the whole file is told once, when Instagram has answered");
+        // The fake got every byte, in the one request Meta documents.
+        assert_eq!(fake.uploaded("CONTAINER1"), (600_000, true));
+        assert_eq!(fake.calls_to("POST", "/ig-api-upload/v23.0/CONTAINER1").len(), 1);
+        // Two polls said "in progress" before "finished": two reports, counted from 1, with time going on.
+        let waits: Vec<(u32, Duration)> = heard.iter().filter_map(|moved| if let Moved::Waiting { checks, waited } = moved { Some((*checks, *waited)) } else { None }).collect();
+        assert_eq!(waits.iter().map(|(checks, _)| *checks).collect::<Vec<_>>(), [1, 2]);
+        assert!(waits[0].1 <= waits[1].1);
+        // Nothing is reported after the upload before the wait begins, and the uploads come first.
+        let first_wait = heard.iter().position(|moved| matches!(moved, Moved::Waiting { .. })).unwrap();
+        assert!(heard[..first_wait].iter().all(|moved| matches!(moved, Moved::Uploaded { .. })));
+    }
+
+    #[test]
+    fn the_practice_mode_is_slowed_enough_to_watch_the_upload_the_processing_and_the_publishing() {
+        let fake = FakeMeta::start();
+        fake.slow_processing(4);
+        fake.slow_publish(Duration::from_millis(300));
+        let dir = scratch("practice-pace");
+        let file = dir.join("big.mp4");
+        std::fs::write(&file, vec![7u8; 400_000]).unwrap();
+        let mut settings = settings(&fake);
+        settings.upload_takes = Some(Duration::from_millis(500));
+        let heard = Mutex::new(Vec::new());
+        let began = std::time::Instant::now();
+        let moved = |moved: Moved| heard.lock().unwrap().push((moved, began.elapsed()));
+        Client::new(settings).post_reel("17841400000001", &page_token(1), &Reel { file: &file, caption: "x", share_to_feed: true, cover: Cover::Instagram, container: None, uploaded: false, progress: &|_, _| {}, moved: &moved }).unwrap();
+        let heard = heard.into_inner().unwrap();
+        let uploads: Vec<Duration> = heard.iter().filter(|(moved, _)| matches!(moved, Moved::Uploaded { .. })).map(|(_, at)| *at).collect();
+        // The upload's reports are spread over its half second, not all at the end.
+        assert!(uploads.last().unwrap().saturating_sub(uploads[0]) >= Duration::from_millis(250), "{uploads:?}");
+        // Four polls said "in progress" before the fifth said "finished".
+        assert_eq!(heard.iter().filter(|(moved, _)| matches!(moved, Moved::Waiting { .. })).count(), 4);
+        assert!(began.elapsed() >= Duration::from_millis(500 + 300));
+    }
+
+    #[test]
+    fn the_fake_takes_a_video_in_chunks_at_their_offsets_and_refuses_a_chunk_in_the_wrong_place() {
+        let fake = FakeMeta::start();
+        let send = |offset: u64, bytes: usize| {
+            ureq::post(&format!("{}/ig-api-upload/v23.0/CONTAINERC", fake.base))
+                .set("Authorization", "OAuth x")
+                .set("offset", &offset.to_string())
+                .set("file_size", "3000")
+                .send_bytes(&vec![1u8; bytes])
+        };
+        let first: serde_json::Value = send(0, 1000).unwrap().into_json().unwrap();
+        assert_eq!(first["message"], "Chunk received.");
+        assert_eq!(fake.uploaded("CONTAINERC"), (1000, false));
+        // A chunk that does not start where the last one ended is refused, and nothing is counted for it.
+        assert!(matches!(send(500, 1000), Err(ureq::Error::Status(400, _))));
+        assert_eq!(fake.uploaded("CONTAINERC"), (1000, false));
+        send(1000, 1000).unwrap();
+        let last: serde_json::Value = send(2000, 1000).unwrap().into_json().unwrap();
+        assert_eq!(last["message"], "Upload successful.");
+        assert_eq!(fake.uploaded("CONTAINERC"), (3000, true));
+        // More than the announced size is refused.
+        assert!(matches!(send(3000, 1), Err(ureq::Error::Status(400, _))));
+    }
+
     #[test]
     fn a_frame_of_the_video_is_asked_for_by_its_second_and_share_to_feed_can_be_off() {
         let fake = FakeMeta::start();
         let dir = scratch("frame");
         let seen = Mutex::new(Vec::new());
         let progress = |stage: Stage, _: Option<&str>| seen.lock().unwrap().push(stage);
-        let reel = Reel { file: &video(&dir), caption: "x", share_to_feed: false, cover: Cover::Frame(4200), container: None, uploaded: false, progress: &progress };
+        let reel = Reel { file: &video(&dir), caption: "x", share_to_feed: false, cover: Cover::Frame(4200), container: None, uploaded: false, progress: &progress, moved: &|_| {} };
         client(&fake).post_reel("17841400000001", &page_token(1), &reel).unwrap();
         let make = &fake.calls_to("POST", "/17841400000001/media")[0];
         assert_eq!(make.form["thumb_offset"], "4200");
@@ -337,8 +413,10 @@ impl FakeExporter {
 }
 
 impl Exporter for FakeExporter {
-    fn export(&self, video_key: &str, clip_id: &str) -> Result<Exported, ExportIssue> {
+    fn export(&self, video_key: &str, clip_id: &str, progress: &dyn Fn(f64)) -> Result<Exported, ExportIssue> {
         self.calls.lock().unwrap().push((video_key.into(), clip_id.into()));
+        progress(0.25);
+        progress(0.75);
         if let Some(issue) = self.fail.lock().unwrap().clone() {
             return Err(issue);
         }
@@ -437,6 +515,79 @@ mod queue {
         let after_media = rig.fake.calls().iter().position(|call| call.path.ends_with("/media")).unwrap();
         let before = rig.fake.calls().iter().position(|call| call.path.ends_with("/PAGE1/photos")).unwrap();
         assert!(before < after_media);
+    }
+
+
+    #[test]
+    fn the_window_hears_how_far_each_step_is_and_each_step_starts_its_own_count() {
+        let rig = Rig::new("progress");
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let sink = heard.clone();
+        rig.worker.queue.on_change(move |post| sink.lock().unwrap().push((post.state, post.progress.clone())));
+        rig.ask(&[PODCAST], None).unwrap();
+        rig.worker.tick();
+        let heard = heard.lock().unwrap().clone();
+        let of = |state: State| -> Vec<crate::queue::Progress> { heard.iter().filter(|(have, _)| *have == state).map(|(_, progress)| progress.clone()).collect() };
+        // The export said 25% and 75% (the test's exporter), starting from 0.
+        let exporting: Vec<Option<f64>> = of(State::Exporting).iter().map(|progress| progress.fraction).collect();
+        assert_eq!(exporting, [Some(0.0), Some(0.25), Some(0.75)]);
+        // The upload started at 0 and ended with every byte of the 5000.
+        let uploading = of(State::Uploading);
+        assert_eq!(uploading.first().and_then(|progress| progress.fraction), Some(0.0));
+        let last = uploading.last().unwrap();
+        assert_eq!((last.fraction, last.bytes_sent, last.bytes_total), (Some(1.0), 5000, 5000));
+        // Instagram's processing has no percentage, and counts its time from when it began.
+        let processing = of(State::Processing);
+        assert!(!processing.is_empty() && processing.iter().all(|progress| progress.fraction.is_none() && progress.since == 1_700_000_000), "{processing:?}");
+        assert!(of(State::Publishing).iter().all(|progress| progress.fraction.is_none()));
+        let post = rig.only();
+        assert_eq!((post.state, post.failed_step), (State::Posted, None));
+    }
+
+    #[test]
+    fn a_post_that_fails_remembers_the_step_it_failed_at_and_retry_forgets_it() {
+        // While Instagram processes the video.
+        let rig = Rig::new("failstep");
+        rig.fake.statuses(&["ERROR"]);
+        rig.ask(&[PODCAST], None).unwrap();
+        rig.worker.tick();
+        let post = rig.only();
+        assert_eq!((post.state, post.failed_step), (State::Failed, Some(State::Processing)));
+        rig.fake.statuses(&["FINISHED"]);
+        let retried = rig.worker.queue.retry(&post.id).unwrap();
+        assert_eq!((retried.failed_step, retried.progress.fraction), (None, None));
+        // While the clip is made.
+        let rig = Rig::new("failstep-export");
+        *rig.exporter.fail.lock().unwrap() = Some(ExportIssue::Failed("There is not enough room on this Mac.".into()));
+        rig.ask(&[PODCAST], None).unwrap();
+        rig.worker.tick();
+        assert_eq!(rig.only().failed_step, Some(State::Exporting));
+        // While the video goes up (the container is refused).
+        let rig = Rig::over(FakeMeta::start_with(Trouble::Post), "failstep-upload");
+        rig.ask(&[PODCAST], None).unwrap();
+        rig.worker.tick();
+        assert_eq!(rig.only().failed_step, Some(State::Uploading));
+        // While publishing, when the answer is lost.
+        let rig = Rig::new("failstep-publish");
+        rig.fake.fail_next("/media_publish", 500, json!({}));
+        rig.ask(&[PODCAST], None).unwrap();
+        rig.worker.tick();
+        let post = rig.only();
+        assert_eq!((post.state, post.failed_step, post.unsure), (State::Failed, Some(State::Publishing), true));
+    }
+
+    #[test]
+    fn a_post_saved_before_the_progress_bar_existed_is_still_read() {
+        let rig = Rig::new("oldposts");
+        rig.ask(&[PODCAST], None).unwrap();
+        let mut saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&rig.posts_file).unwrap()).unwrap();
+        for post in saved.as_array_mut().unwrap() {
+            post.as_object_mut().unwrap().remove("progress");
+            post.as_object_mut().unwrap().remove("failed_step");
+        }
+        std::fs::write(&rig.posts_file, saved.to_string()).unwrap();
+        let reopened = rig.reopened(0);
+        assert_eq!(reopened.queue.list(None).len(), 1);
     }
 
     #[test]
