@@ -56,10 +56,9 @@ pub struct Numbers {
 /// The room under the longest a video may be that a trimmed clip is aimed at, in seconds.
 const ROOM: f64 = 0.2;
 
-/// The start of the clause at or after `target` (seconds of the source video) that begins within a few seconds of it: after a stop or a pause, a breath ahead of the first word,
+/// The start of the clause at or after `target` (seconds of the source video) that begins within `look` seconds of it: after a stop or a pause, a breath ahead of the first word,
 /// else the first word at or after it.
-fn clause_start(words: &[super::ClipWord], target: f64) -> f64 {
-    const LOOK: f64 = 6.0;
+fn clause_start(words: &[super::ClipWord], target: f64, look: f64) -> f64 {
     const BREATH: f64 = 0.12;
     const PAUSE: f64 = 0.5;
     let mut chosen: Option<usize> = None;
@@ -67,7 +66,7 @@ fn clause_start(words: &[super::ClipWord], target: f64) -> f64 {
         if word.start < target - 1e-6 {
             continue;
         }
-        if word.start > target + LOOK {
+        if chosen.is_some() && word.start > target + look {
             break;
         }
         chosen.get_or_insert(index);
@@ -85,6 +84,9 @@ fn clause_start(words: &[super::ClipWord], target: f64) -> f64 {
     let gap = if index == 0 { BREATH + 0.03 } else { words[index].start - words[index - 1].end };
     (words[index].start - BREATH.min((gap - 0.03).max(0.0))).max(target)
 }
+
+/// How far past the cut a clause start is looked for: the nearest first (a clause start right after the excess), the plain next word when no clause starts that near.
+const LOOK: [f64; 3] = [6.0, 2.5, 0.0];
 
 /// The floor of a lead is compared with this much leeway: a moment made `shortest` long by adding seconds is, to the last bit, a hair under it.
 const FLOOR: f64 = 1e-6;
@@ -202,34 +204,38 @@ impl ClipFile {
             return Vec::new();
         };
         // A little under the limit: the picture's frames move each end by up to half a frame.
-        let mut excess = self.seconds() + lead.seconds() - (numbers.longest_total - ROOM);
+        let excess = self.seconds() + lead.seconds() - (numbers.longest_total - ROOM);
         if excess <= 0.0 {
             return Vec::new();
         }
         let first = with.kept[0].start;
-        // Each try cuts a little more, until the next clause start is far enough in (the words after the first one are never before it).
-        for _ in 0..4 {
-            let target = Timeline::new(&with).source_time(excess);
-            let new_start = clause_start(&with.words, target);
-            let Ok(places) = with.cut_places(first, new_start, super::CutReason::Hand) else {
-                return Vec::new();
-            };
-            let Some(kept) = places.first().and_then(|place| place.1.clone()).and_then(|value| serde_json::from_value::<Vec<Span>>(value).ok()) else {
-                return Vec::new();
-            };
-            let mut trimmed = with.clone();
-            trimmed.kept = kept;
-            let Ok(span) = trimmed.lead_span() else {
-                return Vec::new();
-            };
-            let total = trimmed.seconds() + span.seconds();
-            if trimmed.seconds() < numbers.least_body {
-                return Vec::new();
+        // The start is the next clause start within a few seconds of the cut, and a nearer one (down to the next word) when that would leave the moment too near the start
+        // for a lead; each try cuts a little more, until the clip and its lead fit.
+        for look in LOOK {
+            let mut excess = excess;
+            for _ in 0..4 {
+                let target = Timeline::new(&with).source_time(excess);
+                let new_start = clause_start(&with.words, target, look);
+                let Ok(places) = with.cut_places(first, new_start, super::CutReason::Hand) else {
+                    break;
+                };
+                let Some(kept) = places.first().and_then(|place| place.1.clone()).and_then(|value| serde_json::from_value::<Vec<Span>>(value).ok()) else {
+                    break;
+                };
+                let mut trimmed = with.clone();
+                trimmed.kept = kept;
+                let Ok(span) = trimmed.lead_span() else {
+                    break;
+                };
+                let total = trimmed.seconds() + span.seconds();
+                if trimmed.seconds() < numbers.least_body {
+                    return Vec::new();
+                }
+                if total <= numbers.longest_total - ROOM / 2.0 {
+                    return places;
+                }
+                excess += total - (numbers.longest_total - ROOM) + 0.1;
             }
-            if total <= numbers.longest_total - ROOM / 2.0 {
-                return places;
-            }
-            excess += total - (numbers.longest_total - ROOM) + 0.1;
         }
         Vec::new()
     }
@@ -600,6 +606,31 @@ mod tests {
         let mut fits = talking_clip((100.0, 150.0), (140.0, 146.0));
         assert!(fits.set_hook(true).unwrap());
         assert_eq!((fits.kept[0].start, fits.video_seconds()), (100.0, 56.0));
+    }
+
+    #[test]
+    fn the_start_is_the_next_clause_when_the_moment_has_room_for_it_and_the_next_word_when_it_has_not() {
+        // 58.5 s, a lead of 6 s: 4.7 s must go. A stop falls at 109.4 s; the moment starts at 111 s (6.2 s in after a plain cut at 104.8 s, 1.6 s in after the stop).
+        let mut clip = talking_clip((100.0, 158.5), (111.0, 117.0));
+        for word in clip.words.iter_mut() {
+            word.text = word.text.trim_end_matches('.').to_string();
+        }
+        let stop = clip.words.iter().position(|word| word.start > 109.0).unwrap();
+        clip.words[stop - 1].text.push('.');
+        assert!(clip.set_hook(true).unwrap());
+        assert!(clip.lead().is_some(), "{:?}", clip.lead_or_why());
+        assert!(clip.kept[0].start > 104.7 && clip.kept[0].start < 105.5, "{:?}", clip.kept);
+        assert!(clip.video_seconds() <= 60.0);
+        // With the moment further in, the stop is taken.
+        let mut later = talking_clip((100.0, 158.5), (118.0, 124.0));
+        for word in later.words.iter_mut() {
+            word.text = word.text.trim_end_matches('.').to_string();
+        }
+        let stop = later.words.iter().position(|word| word.start > 109.0).unwrap();
+        later.words[stop - 1].text.push('.');
+        assert!(later.set_hook(true).unwrap());
+        assert!(later.kept[0].start > 108.8 && later.kept[0].start < 109.1, "{:?}", later.kept);
+        assert!(later.video_seconds() <= 60.0);
     }
 
     #[test]
