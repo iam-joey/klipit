@@ -85,7 +85,11 @@ fn temporary(message: &str) -> Failure {
 /// What a failed call to Instagram means: its own answer, or no usable answer at all.
 fn from_ureq(error: ureq::Error) -> Failure {
     match error {
-        ureq::Error::Status(status, response) => explain(status, &response.into_json::<Value>().unwrap_or(Value::Null)),
+        ureq::Error::Status(status, response) => {
+            let text = response.into_string().unwrap_or_default();
+            let body = serde_json::from_str::<Value>(&text).unwrap_or_else(|_| if text.trim().is_empty() { Value::Null } else { serde_json::json!({ "debug_info": { "message": text.trim().chars().take(300).collect::<String>() } }) });
+            explain(status, &body)
+        }
         ureq::Error::Transport(error) => temporary(&format!("Could not reach Instagram ({}).", clean(error.kind()))),
     }
 }
@@ -95,8 +99,19 @@ pub fn explain(status: u16, body: &Value) -> Failure {
     let error = &body["error"];
     let code = error["code"].as_i64().unwrap_or(0);
     let sub = error["error_subcode"].as_i64().unwrap_or(0);
-    let said = error["error_user_msg"].as_str().or(error["message"].as_str()).unwrap_or("no reason given");
-    let said = redact(said);
+    // The upload host (rupload) answers in its own shape: `{"debug_info": {"type": ..., "message": ...}}`.
+    let debug = &body["debug_info"];
+    let fallback = match (debug["type"].as_str(), debug["message"].as_str()) {
+        (Some(kind), Some(message)) => format!("{kind}: {message}"),
+        (None, Some(message)) => message.to_string(),
+        (Some(kind), None) => kind.to_string(),
+        (None, None) => {
+            let raw = body.to_string();
+            if body.is_null() || raw == "{}" { format!("HTTP {status}, no reason given") } else { format!("HTTP {status}: {}", raw.chars().take(300).collect::<String>()) }
+        }
+    };
+    let said = error["error_user_msg"].as_str().or(error["message"].as_str()).map(str::to_string).unwrap_or(fallback);
+    let said = redact(&said);
     match (code, sub) {
         (190, _) => Failure::Login("Instagram says this page's login is no longer valid.".into()),
         (_, 2207042) => Failure::Temporary { message: "Instagram's limit of posts for one day is reached for this page.".into(), retry_after: Some(3 * 3600) },
