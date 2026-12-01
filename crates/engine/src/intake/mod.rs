@@ -1040,6 +1040,39 @@ pub fn forget_sections(folder: &Path) -> Result<()> {
     save(folder, &manifest)
 }
 
+/// Removes the downloaded parts that another part of a taller picture holds whole: the parts fetched to look at a stretch (at 720p) once the clip made from it
+/// has its 1080p part. The video's record no longer lists them. Returns how many bytes were given back. A local file's picture is left alone.
+pub fn drop_superseded(folder: &Path) -> Result<u64> {
+    let Some(mut manifest) = load(folder) else {
+        return Ok(0);
+    };
+    if manifest.info.kind == Kind::File {
+        return Ok(0);
+    }
+    let all = manifest.sections.clone();
+    let (mut freed, before) = (0, all.len());
+    manifest.sections.retain(|section| {
+        let held_taller = all.iter().any(|other| {
+            other.file != section.file
+                && other.max_height > section.max_height
+                && other.start <= section.start + 0.001
+                && other.end >= section.end - 0.001
+                && folder.join(&other.file).is_file()
+        });
+        if !held_taller {
+            return true;
+        }
+        let file = folder.join(&section.file);
+        freed += std::fs::metadata(&file).map_or(0, |meta| meta.len());
+        let _ = std::fs::remove_file(&file);
+        false
+    });
+    if manifest.sections.len() != before {
+        save(folder, &manifest)?;
+    }
+    Ok(freed)
+}
+
 /// Gives back the downloaded parts of a link's picture that hold nothing of `keep` (stretches of the source, in seconds): their files are
 /// removed and the video's record no longer lists them, so that a job that needs one fetches it again. A local file's picture is the
 /// person's own file and is left alone. Returns how many bytes were given back.
@@ -1536,6 +1569,22 @@ mod tests {
         assert!(folder.join("sections/a.mp4").is_file() && !folder.join("sections/b.mp4").exists());
         assert_eq!(load(&folder), Some(manifest.clone()));
         assert_eq!(keep_sections_of(&folder, &[(20.0, 50.0)]).unwrap(), 0, "nothing more to give back");
+        // A part fetched at 720p to look at a stretch is given back once a 1080p part holds the whole of it; a part nothing taller holds stays.
+        let mut tall = manifest.clone();
+        tall.sections = vec![
+            Section { max_height: 720, file: "sections/small.mp4".into(), ..manifest.sections[0].clone() },
+            Section { max_height: 1080, start: -5.0, end: 35.0, file: "sections/big.mp4".into(), ..manifest.sections[0].clone() },
+            Section { max_height: 720, start: 200.0, end: 230.0, file: "sections/alone.mp4".into(), ..manifest.sections[0].clone() },
+        ];
+        for (name, size) in [("small", 100), ("big", 400), ("alone", 50)] {
+            std::fs::write(folder.join(format!("sections/{name}.mp4")), vec![0u8; size]).unwrap();
+        }
+        save(&folder, &tall).unwrap();
+        assert_eq!(drop_superseded(&folder).unwrap(), 100);
+        assert!(!folder.join("sections/small.mp4").exists() && folder.join("sections/big.mp4").is_file() && folder.join("sections/alone.mp4").is_file());
+        assert_eq!(load(&folder).unwrap().sections.len(), 2);
+        assert_eq!(drop_superseded(&folder).unwrap(), 0);
+        save(&folder, &manifest).unwrap();
         std::fs::remove_file(folder.join("sections/a.mp4")).unwrap();
         // The sound files are not there, so the folder does not count as fetched.
         assert_eq!(load_complete(&folder), None);

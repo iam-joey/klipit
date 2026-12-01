@@ -32,16 +32,16 @@ test('the rule gives what every shared case says, the same as the engine does', 
     else assert.ok(found && Math.abs(found.start - one.lead[0]) < 1e-9 && Math.abs(found.end - one.lead[1]) < 1e-9, `${one.name}: ${JSON.stringify(found)}`);
   }
   // Every reason for no lead is among the cases, and so is a lead.
-  for (const why of ['off', 'no_moment', 'short_clip', 'cut', 'no_room', 'length', 'at_start']) assert.ok(shared.cases.some((one) => one.why === why), why);
+  for (const why of ['off', 'no_moment', 'short_clip', 'cut', 'no_room', 'length', 'at_start', 'too_long']) assert.ok(shared.cases.some((one) => one.why === why), why);
   assert.ok(shared.cases.some((one) => one.lead !== null));
 });
 
 test('the numbers of the rule are the ones the shared cases (and so the engine) have', () => {
-  assert.deepEqual(shared.numbers, { shortest_clip: LEAD_NUMBERS.shortest_clip, plays_from: LEAD_NUMBERS.plays_from, plays_to: LEAD_NUMBERS.plays_to, edge: LEAD_NUMBERS.edge });
+  assert.deepEqual(shared.numbers, { shortest_clip: LEAD_NUMBERS.shortest_clip, plays_from: LEAD_NUMBERS.plays_from, plays_to: LEAD_NUMBERS.plays_to, edge: LEAD_NUMBERS.edge, longest_total: LEAD_NUMBERS.longest_total });
 });
 
-/** The podcast clip (121.13 to 175.78) opened with a best moment of 6 seconds at 151.2: from where "for" begins, past where "myself" ends. */
-const LEAD = { start: 151.2, end: 157.2 };
+/** The podcast clip (121.13 to 175.78) opened with a best moment of 5 seconds at 151.2 (a lead of 6 would take the clip past a minute with it): from where "for" begins, past where "myself" ends. */
+const LEAD = { start: 151.2, end: 156.2 };
 const opened = (edit: (copy: ClipFile) => void = () => {}): ClipFile =>
   changed(fixture('podcast'), (copy) => {
     copy.recipe = { name: 'studio', best_first: true };

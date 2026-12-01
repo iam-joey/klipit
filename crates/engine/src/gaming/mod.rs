@@ -61,8 +61,11 @@ const VERSION: u32 = 1;
 /// The picture of a window is read from this far before its peak, and after it, so that the setup and the reaction are in it.
 pub const LOOK_BEFORE: f64 = 30.0;
 pub const LOOK_AFTER: f64 = 12.0;
-/// The picture is downloaded at this width (720p).
-pub const LOOK_WIDTH: u32 = 1280;
+/// The picture the stream is looked at in (the windows, the camera, the model's frames, the stand-alone pass, the black-screen check) is downloaded at 720p: the work wants
+/// no more pixels (the frames are read at 320 x 180 and shown to the model at a fraction of the picture), and the parts of a long stream that are only checked for clips
+/// come to about half the disk of the 1080p60 ones. The clips are made from a 1080p picture of their own stretches only, which the make step fetches (a part on
+/// disk that is shorter than the size asked for is not taken for it: see [`intake::Section::meets`]). The number is the height the download is capped at.
+pub const LOOK_WIDTH: u32 = 720;
 /// How many of a stream's best windows have their picture read before the clips are picked.
 pub const LOOK_WINDOWS: usize = 80;
 /// How many windows the stream's best moments come to: about one in every three minutes would be too many to read; the model is shown
@@ -373,7 +376,8 @@ pub fn see(home: &Path, folder: &Path, spans: &[(f64, f64)], cancel: &AtomicBool
     };
     let seen = |track: &visual::Track, from: f64, to: f64| {
         let (a, b) = (from as usize, (to as usize).min(track.covered.len()));
-        b > a && track.covered[a..b].iter().filter(|c| **c).count() * 2 >= b - a
+        // (A span read before brightness was measured is read again for it.)
+        b > a && track.covered[a..b].iter().filter(|c| **c).count() * 2 >= b - a && track.bright[a..b.min(track.bright.len())].iter().filter(|v| **v >= 0.0).count() * 2 >= b - a
     };
     let missing: Vec<&(f64, f64)> = spans
         .iter()

@@ -284,6 +284,7 @@ fn no_lead_in_words(why: NoLead) -> &'static str {
         NoLead::NoRoom => "The part of this clip that holds its best moment is under 5 seconds long, so there is no room to open on it and it plays from the beginning.",
         NoLead::Length => "This clip's best moment is too short or too long to open on, so it plays from the beginning.",
         NoLead::AtStart => "This clip's best moment is already at its start, so it plays from the beginning.",
+        NoLead::TooLong => "This clip is too long to open with its best moment as well (a video is a minute at most), so it plays from the beginning.",
     }
 }
 

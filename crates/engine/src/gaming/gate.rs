@@ -115,6 +115,8 @@ pub fn factors(track: &Track, before: usize, after: usize) -> Vec<f32> {
 pub struct Passed {
     pub dropped: usize,
     pub weakened: usize,
+    /// Picks marked down for dark footage.
+    pub darkened: usize,
 }
 
 /// Puts every pick through the gate for the stretch it was shaped to: a failing pick is dropped, a weak one loses [`Gate::penalty`] points
@@ -147,8 +149,59 @@ pub fn apply(picks: &mut Vec<crate::picks::Pick>, signals: &super::windows::Sign
             }
         }
     });
+    // A clip that is hard to see for being dark (a night drive, a tunnel) is marked down a little: a brighter moment of the same quality comes first.
+    passed.darkened = darken(picks, signals);
     picks.sort_by(|a, b| b.total.total_cmp(&a.total));
     passed
+}
+
+/// What the note of a clip marked down for dark footage starts with.
+pub const DARK_MARK: &str = "dark footage:";
+
+/// Marks the `picks` whose game picture was read and is dim down by [`dark_penalty`] (never below the least a clip is kept at), once each (a pick that has the note already is not marked again), and says how many were
+/// marked. The order of the picks is not changed: the caller puts them in order of their totals when it wants to.
+pub fn darken(picks: &mut [crate::picks::Pick], signals: &super::windows::Signals) -> usize {
+    let Some(track) = signals.visual.as_ref() else {
+        return 0;
+    };
+    let mut marked = 0;
+    for pick in picks.iter_mut().filter(|pick| !pick.adjustments.iter().any(|a| a.reason.starts_with(DARK_MARK))) {
+        let Some((mean, penalty)) = dark_penalty(track, pick.start.floor() as usize, pick.end.ceil() as usize).filter(|found| found.1 > 0.0) else {
+            continue;
+        };
+        // A penalty and never a drop: a clip that was good enough to keep is not marked down below the least a clip is kept at (it only falls behind the lit ones).
+        let loss = penalty.min((pick.total - super::limits::weakest_kept()).max(0.0));
+        if loss <= 0.0 {
+            continue;
+        }
+        pick.total -= loss;
+        pick.adjustments.push(crate::picks::Adjustment { points: -loss, reason: format!("{DARK_MARK} the game picture is dim (mean {mean:.0} of 255), hard to see on a phone") });
+        marked += 1;
+    }
+    marked
+}
+
+/// A clip whose game picture is dimmer than [`DARK_FROM`] on average (mean grey of 255) is marked down, by up to [`DARK_MOST`] points at [`DARK_FULL`] or darker: a mild
+/// penalty, never a drop, so that a brighter moment of about the same quality wins and a great dark one still makes it (the totals are out of 10, and the clips
+/// of a find are a few tenths of a point apart).
+pub const DARK_FROM: f32 = 45.0;
+pub const DARK_FULL: f32 = 12.0;
+pub const DARK_MOST: f32 = 0.6;
+
+/// How bright the game picture is in the seconds `from` to `to` (the mean over the seconds that were read for it), and the points a clip that dim loses (0 for a lit
+/// one). `None` when under half of the seconds have a reading (a track made before brightness was measured says nothing).
+pub fn dark_penalty(track: &Track, from: usize, to: usize) -> Option<(f32, f32)> {
+    let to = to.min(track.bright.len());
+    if from >= to {
+        return None;
+    }
+    let seen: Vec<f32> = track.bright[from..to].iter().copied().filter(|b| *b >= 0.0).collect();
+    if seen.len() * 2 < to - from {
+        return None;
+    }
+    let mean = seen.iter().sum::<f32>() / seen.len() as f32;
+    let share = ((DARK_FROM - mean) / (DARK_FROM - DARK_FULL)).clamp(0.0, 1.0);
+    Some((mean, DARK_MOST * share))
 }
 
 /// What a second counts for where its stretch is weak.
@@ -679,13 +732,46 @@ mod tests {
         // Good, friend on the camera, weak (6 dead seconds of 15), good but better scored than the weak one after its penalty.
         let mut picks = vec![pick(40.0, 8.0), pick(105.0, 9.5), pick(300.0, 9.0), pick(400.0, 8.0)];
         let passed = apply(&mut picks, &signals);
-        assert_eq!(passed, Passed { dropped: 1, weakened: 1 });
+        assert_eq!(passed, Passed { dropped: 1, weakened: 1, ..Passed::default() });
         assert_eq!(picks.len(), 3);
         assert!(picks.iter().all(|p| p.start != 105.0));
         let weak = picks.iter().find(|p| p.start == 300.0).unwrap();
         assert!((weak.total - 7.5).abs() < 1e-4 && weak.adjustments.last().unwrap().points < 0.0);
         // Best first again: 8, 8, 7.5.
         assert!(picks.windows(2).all(|w| w[0].total >= w[1].total));
+    }
+
+    #[test]
+    fn dark_footage_is_marked_down_a_little_by_how_dark_it_is_and_never_dropped_and_an_unmeasured_track_says_nothing() {
+        use crate::gaming::windows::Signals;
+        let mut track = stream(600, 0..0);
+        // Lit from 0 to 99 s (mean grey 90), a dim night from 100 to 199 s (25), a very dark tunnel from 200 to 299 s (6), the rest not measured (-1).
+        for s in 0..300 {
+            track.bright[s] = if s < 100 { 90.0 } else if s < 200 { 25.0 } else { 6.0 };
+        }
+        finish(&mut track);
+        let (mean, none) = dark_penalty(&track, 10, 40).map(|(m, p)| (m, p)).unwrap();
+        assert!((mean - 90.0).abs() < 1e-3 && none == 0.0);
+        let (_, dim) = dark_penalty(&track, 110, 140).unwrap();
+        let (_, black) = dark_penalty(&track, 210, 240).unwrap();
+        assert!(dim > 0.2 && dim < DARK_MOST && (black - DARK_MOST).abs() < 1e-6, "{dim} {black}");
+        // Not measured (or measured for under half of the seconds): nothing.
+        assert!(dark_penalty(&track, 400, 430).is_none() && dark_penalty(&track, 280, 400).is_none());
+        // At the gate the dark ones lose only that, are never dropped, and a lit pick of a little less quality comes before a dark one of a little more.
+        let signals = Signals { visual: Some(track), seconds: 600, ..Signals::default() };
+        let pick = |start: f64, total: f32| crate::gaming::shape::tests::a_pick_scored(start, start + 15.0, total);
+        let mut picks = vec![pick(110.0, 8.0), pick(10.0, 7.8), pick(210.0, 9.0)];
+        let passed = apply(&mut picks, &signals);
+        assert_eq!((passed.dropped, passed.darkened), (0, 2));
+        assert_eq!(picks.iter().map(|p| p.start as i64).collect::<Vec<_>>(), vec![210, 10, 110]);
+        // A dim pick just over the least a clip is kept at loses only what keeps it there: marked down behind the lit ones, never dropped for it.
+        let mut near = vec![pick(110.0, super::super::limits::weakest_kept() + 0.1)];
+        assert_eq!(darken(&mut near, &signals), 1);
+        assert!((near[0].total - super::super::limits::weakest_kept()).abs() < 1e-5, "{}", near[0].total);
+        let mut under = vec![pick(110.0, super::super::limits::weakest_kept())];
+        assert_eq!(darken(&mut under, &signals), 0);
+        // (the 9 of the tunnel loses 0.6 and stays first: a great dark moment can still make it; the 8 of the night loses 0.4 and falls behind the lit 7.8)
+        assert!(picks[0].adjustments.last().unwrap().reason.starts_with(DARK_MARK) && picks[0].adjustments.last().unwrap().points < 0.0);
     }
 
     #[test]
@@ -754,12 +840,12 @@ mod tests {
         let signals = Signals { visual: Some(track), seconds: 600, ..Signals::default() };
         let mut every = vec![pick(105.0, 9.0), pick(305.0, 8.0)];
         let passed = apply(&mut every, &signals);
-        assert_eq!(passed, Passed { dropped: 0, weakened: 2 });
+        assert_eq!(passed, Passed { dropped: 0, weakened: 2, ..Passed::default() });
         assert_eq!(every.len(), 2);
         assert!((every[0].total - 5.0).abs() < 1e-4 && (every[1].total - 4.0).abs() < 1e-4, "{:?}", every.iter().map(|p| p.total).collect::<Vec<_>>());
         // One pick that does not fail is a reason to drop the ones that do, as before.
         let mut some = vec![pick(105.0, 9.0), pick(400.0, 8.0)];
-        assert_eq!(apply(&mut some, &signals), Passed { dropped: 1, weakened: 0 });
+        assert_eq!(apply(&mut some, &signals), Passed { dropped: 1, weakened: 0, ..Passed::default() });
         assert_eq!(some.len(), 1);
     }
 

@@ -77,8 +77,9 @@ fn main() -> anyhow::Result<()> {
             let dropped = vision::unsafe_drop(&answer);
             println!("pick {number:>2}  unsafe_for_instagram: {:<6} keep: {:<5}  {}  | {}", answer.unsafe_for_instagram.word(), answer.keep, if dropped.is_some() { "DROPPED" } else { "kept   " }, answer.unsafe_reason);
             println!("          pictures at {:?} s; flagged pictures {:?}; 18+ stretches {:?}", answer.shown_at.iter().map(|at| (at * 10.0).round() / 10.0).collect::<Vec<_>>(), answer.unsafe_pictures, mature.iter().map(|range| (range.start, range.end)).collect::<Vec<_>>());
+            println!("          stream alert over the game in pictures {:?} (of {})", answer.alert_pictures, answer.shown_at.len());
             println!("          on screen: {}", answer.on_screen);
-            all.push(serde_json::json!({"pick": number, "title": picks[number - 1].title, "unsafe_for_instagram": answer.unsafe_for_instagram.word(), "unsafe_reason": answer.unsafe_reason, "unsafe_pictures": answer.unsafe_pictures, "pictures_at": answer.shown_at, "mature": mature, "keep": answer.keep, "dead_screen": answer.dead_screen, "on_screen": answer.on_screen}));
+            all.push(serde_json::json!({"pick": number, "title": picks[number - 1].title, "unsafe_for_instagram": answer.unsafe_for_instagram.word(), "unsafe_reason": answer.unsafe_reason, "unsafe_pictures": answer.unsafe_pictures, "pictures_at": answer.shown_at, "mature": mature, "keep": answer.keep, "dead_screen": answer.dead_screen, "alert_pictures": answer.alert_pictures, "on_screen": answer.on_screen}));
         }
     }
     let _ = std::fs::remove_dir_all(&frames_dir);

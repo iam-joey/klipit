@@ -46,7 +46,51 @@ pub struct Numbers {
     pub holds_after: f64,
     /// A word after a gap this long starts a new clause, as one after a comma or a full stop does.
     pub pause: f64,
+    /// The most the finished video runs with its lead in front of the clip: the lead and the clip together (the gaming limit of a minute counts the hook). A clip that is
+    /// longer with its lead has its beginning trimmed to fit (see [`ClipFile::hook_room_places`]), and one that cannot be made to fit plays without the lead.
+    pub longest_total: f64,
+    /// The least a clip is trimmed down to for the lead's sake.
+    pub least_body: f64,
 }
+
+/// The room under the longest a video may be that a trimmed clip is aimed at, in seconds.
+const ROOM: f64 = 0.2;
+
+/// The start of the clause at or after `target` (seconds of the source video) that begins within `look` seconds of it: after a stop or a pause, a breath ahead of the first word,
+/// else the first word at or after it (`look` of 0: `target` itself when it falls in a silence).
+fn clause_start(words: &[super::ClipWord], target: f64, look: f64) -> f64 {
+    const BREATH: f64 = 0.12;
+    const PAUSE: f64 = 0.5;
+    // The last try cuts exactly where it is asked to when nobody is speaking there (a long silence has no start of a clause to find, and the next word can be too far in).
+    if look <= 0.0 && !words.iter().any(|word| word.start < target && word.end > target) {
+        return target;
+    }
+    let mut chosen: Option<usize> = None;
+    for (index, word) in words.iter().enumerate() {
+        if word.start < target - 1e-6 {
+            continue;
+        }
+        if chosen.is_some() && word.start > target + look {
+            break;
+        }
+        chosen.get_or_insert(index);
+        let opens = index == 0
+            || words[index - 1].text.trim_end().ends_with(['.', '?', '!', '…'])
+            || word.start - words[index - 1].end >= PAUSE;
+        if opens {
+            chosen = Some(index);
+            break;
+        }
+    }
+    let Some(index) = chosen else {
+        return target;
+    };
+    let gap = if index == 0 { BREATH + 0.03 } else { words[index].start - words[index - 1].end };
+    (words[index].start - BREATH.min((gap - 0.03).max(0.0))).max(target)
+}
+
+/// How far past the cut a clause start is looked for: the nearest first (a clause start right after the excess), the plain next word when no clause starts that near.
+const LOOK: [f64; 3] = [6.0, 2.5, 0.0];
 
 /// The floor of a lead is compared with this much leeway: a moment made `shortest` long by adding seconds is, to the last bit, a hair under it.
 const FLOOR: f64 = 1e-6;
@@ -90,6 +134,8 @@ pub enum NoLead {
     Length,
     /// The moment begins in the clip's first seconds: less far in than the lead is long.
     AtStart,
+    /// The clip and its lead together run past the longest a video may (`longest_total`), and trimming the clip's beginning cannot make room.
+    TooLong,
 }
 
 impl ClipFile {
@@ -104,10 +150,21 @@ impl ClipFile {
         if let Some(framed) = self.lead_framed {
             return Ok(framed);
         }
-        let numbers = super::settings::best_first();
         if !self.recipe.as_ref().is_some_and(|recipe| recipe.best_first) {
             return Err(NoLead::Off);
         }
+        let numbers = super::settings::best_first();
+        let span = self.lead_span()?;
+        // The hook counts in the video's length: a clip that runs past the longest with it plays without it (the places that turn the hook on trim the clip first).
+        if self.seconds() + span.seconds() > numbers.longest_total + FLOOR {
+            return Err(NoLead::TooLong);
+        }
+        Ok(span)
+    }
+
+    /// The stretch the lead would be if the clip's style asked for it, whatever the style says and however long the clip then runs.
+    fn lead_span(&self) -> Result<Span, NoLead> {
+        let numbers = super::settings::best_first();
         let Some(moment) = &self.best_moment else {
             return Err(NoLead::NoMoment);
         };
@@ -136,6 +193,72 @@ impl ClipFile {
         Err(NoLead::Cut)
     }
 
+    /// The edit that makes room for the lead when the clip and its lead together would run past [`Numbers::longest_total`]: the clip's beginning is cut off (the setup
+    /// goes first, so that the ending stays whole), up to the start of a clause, by as much as the excess and no more. The lead is the one the clip would play with `moment`
+    /// (the clip's own best moment when none is given). Nothing (an empty list) when the clip fits already, has no lead to make room for, or cannot be trimmed to fit
+    /// without losing its lead, going under [`Numbers::least_body`] or cutting the moment: such a clip plays without the lead ([`NoLead::TooLong`]).
+    pub(crate) fn hook_room_places(&self, moment: Option<BestMoment>) -> Vec<(String, Option<serde_json::Value>)> {
+        let numbers = super::settings::best_first();
+        let mut with = self.clone();
+        with.lead_framed = None;
+        if let Some(moment) = moment {
+            with.best_moment = Some(moment);
+        }
+        let Ok(lead) = with.lead_span() else {
+            return Vec::new();
+        };
+        // A little under the limit: the picture's frames move each end by up to half a frame.
+        let excess = self.seconds() + lead.seconds() - (numbers.longest_total - ROOM);
+        if excess <= 0.0 {
+            return Vec::new();
+        }
+        let first = with.kept[0].start;
+        // The start is the next clause start within a few seconds of the cut, and a nearer one (down to the next word) when that would leave the moment too near the start
+        // for a lead; each try cuts a little more, until the clip and its lead fit.
+        for look in LOOK {
+            let mut excess = excess;
+            for _ in 0..4 {
+                let target = Timeline::new(&with).source_time(excess);
+                let new_start = clause_start(&with.words, target, look);
+                let Ok(places) = with.cut_places(first, new_start, super::CutReason::Hand) else {
+                    break;
+                };
+                let Some(kept) = places.first().and_then(|place| place.1.clone()).and_then(|value| serde_json::from_value::<Vec<Span>>(value).ok()) else {
+                    break;
+                };
+                let mut trimmed = with.clone();
+                trimmed.kept = kept;
+                let Ok(span) = trimmed.lead_span() else {
+                    break;
+                };
+                let total = trimmed.seconds() + span.seconds();
+                if trimmed.seconds() < numbers.least_body {
+                    return Vec::new();
+                }
+                if total <= numbers.longest_total - ROOM / 2.0 {
+                    return places;
+                }
+                excess += total - (numbers.longest_total - ROOM) + 0.1;
+            }
+        }
+        Vec::new()
+    }
+
+    /// Trims a new clip's beginning (not as an edit: the clip is just being made) so that it fits with its lead under the longest a video may be. The gaming clips are
+    /// made so, because their style opens with the best moment unless it is switched off.
+    pub(crate) fn make_room_for_hook(&mut self) {
+        for (path, value) in self.hook_room_places(None) {
+            match (path.as_str(), value) {
+                ("/kept", Some(value)) => self.kept = serde_json::from_value(value).unwrap_or_else(|_| self.kept.clone()),
+                ("/cuts", Some(value)) => self.cuts = serde_json::from_value(value).unwrap_or_else(|_| self.cuts.clone()),
+                _ => {}
+            }
+        }
+        if let (Some(first), Some(part)) = (self.kept.first(), self.parts.first_mut()) {
+            part.start = part.start.max(first.start);
+        }
+    }
+
     /// How long the lead is, in seconds: 0 for a clip that plays from its beginning.
     pub fn lead_seconds(&self) -> f64 {
         self.lead().map_or(0.0, |lead| lead.seconds())
@@ -160,10 +283,16 @@ impl ClipFile {
         };
         recipe.best_first = on;
         let mut places = vec![("/recipe".to_string(), Some(serde_json::to_value(&recipe)?))];
+        let mut moment = None;
         if on && self.best_moment.is_none() {
-            if let Some(moment) = choose(self, None, None) {
+            moment = choose(self, None, None);
+            if let Some(moment) = moment {
                 places.push(("/best_moment".into(), Some(serde_json::to_value(moment)?)));
             }
+        }
+        // Turned on, the hook must not push the video past the longest it may be: the clip's beginning gives way, in the same edit.
+        if on {
+            places.extend(self.hook_room_places(moment));
         }
         self.edit(places)?;
         Ok(true)
@@ -452,6 +581,94 @@ mod tests {
         assert_eq!(with_moment(124.0, 130.0).lead(), Some(Span { start: 124.0, end: 130.0 }));
     }
 
+    /// A clip of `kept`, with a word every half second (a stop after every fifth), as many as fill it, best moment `moment`.
+    fn talking_clip(kept: (f64, f64), moment: (f64, f64)) -> ClipFile {
+        let mut clip = clip_of(&[kept]);
+        let count = ((kept.1 - kept.0) * 2.0) as usize;
+        clip.words = (0..count).map(|n| word(&format!("w{n}{}", if n % 5 == 4 { "." } else { "" }), kept.0 + n as f64 * 0.5 + 0.05, kept.0 + n as f64 * 0.5 + 0.4)).collect();
+        clip.best_moment = Some(BestMoment { start: moment.0, end: moment.1, by: MomentBy::Rules });
+        clip
+    }
+
+    #[test]
+    fn the_hook_counts_in_the_videos_length_and_a_clip_too_long_with_it_has_its_beginning_trimmed_in_the_same_edit() {
+        // 58 s with a 6 s lead is 64 s: the setup gives way by at least 4 s, to the start of a clause, and the ending is untouched.
+        let mut clip = talking_clip((100.0, 158.0), (140.0, 146.0));
+        assert!(clip.set_hook(true).unwrap());
+        assert_eq!(clip.steps.len(), 1, "one edit");
+        assert!(clip.video_seconds() <= 60.0 && clip.video_seconds() > 59.0, "{}", clip.video_seconds());
+        assert!(clip.lead().is_some());
+        assert_eq!(clip.kept.len(), 1);
+        assert_eq!(clip.kept[0].end, 158.0);
+        assert!(clip.kept[0].start >= 104.0 && clip.kept[0].start < 108.0, "{:?}", clip.kept);
+        // The start is a breath before a word that begins a clause (after a stop).
+        assert!(clip.words.iter().any(|word| word.start > clip.kept[0].start && word.start - clip.kept[0].start < 0.2 && clip.words.iter().any(|before| before.text.ends_with('.') && before.end < clip.kept[0].start)), "{:?}", clip.kept);
+        // Undoing the edit gives back the whole clip, and the hook with it.
+        clip.undo().unwrap();
+        assert_eq!((clip.kept[0].start, clip.seconds(), clip.lead()), (100.0, 58.0, None));
+        // A clip that fits with its lead is not touched.
+        let mut fits = talking_clip((100.0, 150.0), (140.0, 146.0));
+        assert!(fits.set_hook(true).unwrap());
+        assert_eq!((fits.kept[0].start, fits.video_seconds()), (100.0, 56.0));
+    }
+
+    #[test]
+    fn the_start_is_the_next_clause_when_the_moment_has_room_for_it_and_the_next_word_when_it_has_not() {
+        // 58.5 s, a lead of 6 s: 4.7 s must go. A stop falls at 109.4 s; the moment starts at 111 s (6.2 s in after a plain cut at 104.8 s, 1.6 s in after the stop).
+        let mut clip = talking_clip((100.0, 158.5), (111.0, 117.0));
+        for word in clip.words.iter_mut() {
+            word.text = word.text.trim_end_matches('.').to_string();
+        }
+        let stop = clip.words.iter().position(|word| word.start > 109.0).unwrap();
+        clip.words[stop - 1].text.push('.');
+        assert!(clip.set_hook(true).unwrap());
+        assert!(clip.lead().is_some(), "{:?}", clip.lead_or_why());
+        assert!(clip.kept[0].start > 104.7 && clip.kept[0].start < 105.5, "{:?}", clip.kept);
+        assert!(clip.video_seconds() <= 60.0);
+        // With the moment further in, the stop is taken.
+        let mut later = talking_clip((100.0, 158.5), (118.0, 124.0));
+        for word in later.words.iter_mut() {
+            word.text = word.text.trim_end_matches('.').to_string();
+        }
+        let stop = later.words.iter().position(|word| word.start > 109.0).unwrap();
+        later.words[stop - 1].text.push('.');
+        assert!(later.set_hook(true).unwrap());
+        assert!(later.kept[0].start > 108.8 && later.kept[0].start < 109.1, "{:?}", later.kept);
+        assert!(later.video_seconds() <= 60.0);
+    }
+
+    #[test]
+    fn a_clip_with_a_long_silence_where_the_cut_falls_is_cut_in_the_silence_so_that_its_moment_keeps_room() {
+        // Words at the start, then nothing from 103 to 108.6 s; the moment is at 114 s (14 s in). The excess is 4.3 s: the next word is at 108.6, which would leave only 5.4 s
+        // before the moment, so the cut is made in the silence at the 4.3 s.
+        let mut clip = clip_of(&[(100.0, 158.3)]);
+        clip.words = vec![word("a", 100.0, 100.3), word("b", 101.0, 101.4), word("c", 102.5, 102.9), word("d", 108.6, 109.0), word("e", 109.5, 110.0), word("f", 114.0, 114.5)];
+        clip.best_moment = Some(BestMoment { start: 114.0, end: 120.0, by: MomentBy::Rules });
+        assert!(clip.set_hook(true).unwrap());
+        assert!(clip.lead().is_some(), "{:?}", clip.lead_or_why());
+        assert!(clip.kept[0].start > 104.0 && clip.kept[0].start < 105.0, "{:?}", clip.kept);
+        assert!(clip.video_seconds() <= 60.0);
+    }
+
+    #[test]
+    fn a_clip_that_cannot_make_room_plays_without_its_lead_and_never_runs_past_the_longest() {
+        // The moment sits near the start: trimming enough would cut it (the lead would be at the clip's start), so there is no room and no hook.
+        let mut early = talking_clip((100.0, 160.0), (106.0, 112.0));
+        assert!(early.set_hook(true).unwrap());
+        assert_eq!((early.kept[0].start, early.seconds(), early.lead_or_why()), (100.0, 60.0, Err(NoLead::TooLong)));
+        assert_eq!(early.lead_seconds(), 0.0);
+        // The guard holds for a clip the hook was put on some other way: 58 s and a 6 s lead is not played.
+        let mut by_hand = talking_clip((100.0, 158.0), (140.0, 146.0));
+        by_hand.recipe = Some(recipe(true));
+        assert_eq!(by_hand.lead_or_why(), Err(NoLead::TooLong));
+        assert!(by_hand.video_seconds() <= 60.0);
+        // A new gaming clip is made with room: the same clip, trimmed with no edit recorded.
+        by_hand.make_room_for_hook();
+        by_hand.steps.clear();
+        assert!(by_hand.lead().is_some() && by_hand.video_seconds() <= 60.0, "{}", by_hand.video_seconds());
+        assert!(by_hand.kept[0].start > 100.0 && by_hand.kept[0].end == 158.0);
+    }
+
     #[test]
     fn a_clip_whose_style_does_not_say_so_plays_from_its_beginning() {
         let mut off = with_moment(118.0, 124.0);
@@ -550,10 +767,10 @@ mod tests {
     fn the_rule_gives_what_the_shared_cases_say_and_the_numbers_are_the_ones_the_caption_drawing_has() {
         let file: Value = serde_json::from_str(CASES).unwrap();
         let ours = numbers();
-        assert_eq!(file["numbers"], json!({"shortest_clip": ours.shortest_clip, "plays_from": ours.plays_from, "plays_to": ours.plays_to, "edge": EDGE}));
+        assert_eq!(file["numbers"], json!({"shortest_clip": ours.shortest_clip, "plays_from": ours.plays_from, "plays_to": ours.plays_to, "edge": EDGE, "longest_total": ours.longest_total}));
         let cases = file["cases"].as_array().unwrap();
         // Every reason is among them.
-        for why in ["off", "no_moment", "short_clip", "cut", "no_room", "length", "at_start"] {
+        for why in ["off", "no_moment", "short_clip", "cut", "no_room", "length", "at_start", "too_long"] {
             assert!(cases.iter().any(|case| case["why"] == why), "no case for {why}");
         }
         for case in cases {

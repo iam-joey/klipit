@@ -689,6 +689,10 @@ pub fn from_pick(
     let named = pick.best_moment.as_ref().map(|found| Span { start: found.start, end: found.end });
     let payoff = pick.story.as_ref().filter(|story| story.payoff_to > story.payoff_from).map(|story| Span { start: story.payoff_from, end: story.payoff_to });
     clip.best_moment = best_first::choose(&clip, named, payoff);
+    // A gaming clip is shown with its best moment first, and the video is a minute at most with it: the clip's beginning gives way for the lead, so that the ending stays whole.
+    if content_type == "gaming" {
+        clip.make_room_for_hook();
+    }
     Ok(Drafted {
         clip,
         uncut_seconds: cleaned.before.seconds(),

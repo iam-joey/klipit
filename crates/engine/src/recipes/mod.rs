@@ -689,10 +689,16 @@ pub fn apply_recorded(clip: &mut ClipFile, preset: &Preset, recipe: Recipe, plan
     places.push(clip.effects_place(effects_with(clip, effects_of(clip, preset)?, kept))?);
     // A style that opens with the best moment needs one: a clip made before the moment was chosen gets it here by the rules, in the same edit, so that
     // undoing the style takes it back too. A moment the clip has is kept, whoever chose it.
-    if recipe.best_first && clip.best_moment.is_none() {
-        if let Some(moment) = clips::choose_best_moment(clip, None, None) {
-            places.push(("/best_moment".into(), Some(serde_json::to_value(moment)?)));
+    if recipe.best_first {
+        let mut moment = None;
+        if clip.best_moment.is_none() {
+            moment = clips::choose_best_moment(clip, None, None);
+            if let Some(moment) = moment {
+                places.push(("/best_moment".into(), Some(serde_json::to_value(moment)?)));
+            }
         }
+        // The hook counts in the video's length: a clip that would run past a minute with it has its beginning trimmed to make room, in the same edit.
+        places.extend(clip.hook_room_places(moment));
     }
     // The bed that goes with the style, unless the clip has music of its own.
     if let (Some(choice), None) = (&preset.music, &clip.music) {

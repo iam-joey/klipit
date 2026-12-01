@@ -713,6 +713,15 @@ pub fn pass(job: &Job, picks: &mut Vec<Pick>, count: usize, on_step: &mut dyn Fn
         _ => None,
     };
     let track: Option<&Track> = seen.as_ref().or(job.signals).and_then(|signals| signals.visual.as_ref());
+    // The candidates that may take the place of a pick that is dropped have had their picture read just now: a dim one is marked down like the picks before it (once), and the
+    // picks that will be cut and shown to the viewer, and the ones that stand in for them, are put in order again.
+    if let Some(signals) = seen.as_ref().or(job.signals) {
+        let darkened = gate::darken(&mut picks[..wide], signals);
+        if darkened > 0 {
+            picks[..wide].sort_by(|a, b| b.total.total_cmp(&a.total));
+            tracing::info!(darkened, "gaming: candidates marked down for dark footage before the stand-alone pass");
+        }
+    }
     let manifest = if job.frames.is_none() {
         let wanted: Vec<(f64, f64)> = picks[..wide].iter().map(|pick| (pick.start, pick.end)).collect();
         match blind::fetch(job.folder, &wanted, limits.context + 1.0, job.duration, cancel) {
