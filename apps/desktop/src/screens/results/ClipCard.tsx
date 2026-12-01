@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { Card, QuickLook, SongCard } from "../../bridge/types";
+import type { Card, InstagramPost, QuickLook, SongCard } from "../../bridge/types";
+import { latestPerAccount } from "../../lib/instagram";
 import { lookSource } from "../../lib/look";
 import { toProblem } from "../../lib/problem";
 import { useBridge } from "../../context";
 import { formatClock, hasMature, plural, recipeLabel } from "../../lib/results";
 import { Badge, Button } from "../../ui";
+import { PostLine } from "./InstagramStatus";
 import { ScoreDetails } from "./ScoreDetails";
 
 /** A name for a file from a title: no slashes or other characters a Mac file name cannot have. */
@@ -123,11 +125,12 @@ type Tab = "caption" | "cover" | "song";
 const TAB_LABELS: Record<Tab, string> = { caption: "Caption", cover: "Cover", song: "Song" };
 
 /** One clip: a preview to play, its hook title, the score and what it is, and one of its Instagram caption, cover and song at a time. */
-export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chatting, edited, look, current, onCurrent }: { card: Card; videoKey?: string; ticked: boolean; onTick: (on: boolean) => void; onChat?: () => void; onStyle?: () => void; chatting?: boolean; edited?: boolean; look?: QuickLook; /** The keyboard shortcuts act on this clip. */ current?: boolean; /** Played, clicked or focused: the keyboard goes to this clip. */ onCurrent?: () => void }) {
+export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chatting, edited, look, instagram, onPost, current, onCurrent }: { card: Card; videoKey?: string; ticked: boolean; onTick: (on: boolean) => void; onChat?: () => void; onStyle?: () => void; chatting?: boolean; edited?: boolean; look?: QuickLook; /** Where each post of this clip to Instagram stands (the card shows a line for each). */ instagram?: { posts: InstagramPost[]; onChanged: (post: InstagramPost) => void; onGone: (id: string) => void }; /** "Post to Instagram" was pressed. */ onPost?: () => void; /** The keyboard shortcuts act on this clip. */ current?: boolean; /** Played, clicked or focused: the keyboard goes to this clip. */ onCurrent?: () => void }) {
   const bridge = useBridge();
   const base = useId();
   const poster = card.poster ? bridge.assetUrl(card.poster) : undefined;
   const cover = useCover(videoKey, card);
+  const posts = instagram ? latestPerAccount(instagram.posts, card.id) : [];
   const tabs: Tab[] = [...(videoKey ? (["caption", "cover"] as const) : []), ...(card.song ? (["song"] as const) : [])];
   const [chosen, setChosen] = useState<Tab | null>(null);
   const tab = chosen && tabs.includes(chosen) ? chosen : (tabs[0] ?? null);
@@ -171,6 +174,13 @@ export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chat
         </div>
         <p className="muted small clip-reason" title={card.reason}>{card.reason}</p>
         {card.length_note ? <p className="small" style={{ color: "var(--warn)" }}>{card.length_note}</p> : null}
+        {posts.length > 0 && instagram ? (
+          <div className="ig-posts" aria-label={`Instagram posts of ${card.title}`}>
+            {posts.map((post) => (
+              <PostLine key={post.id} post={post} onChanged={instagram.onChanged} onGone={instagram.onGone} />
+            ))}
+          </div>
+        ) : null}
         {tab ? (
           <div className="clip-extra">
             <div className="tabs" role="tablist" aria-label={`More for ${card.title}`}>
@@ -203,6 +213,11 @@ export function ClipCard({ card, videoKey, ticked, onTick, onChat, onStyle, chat
         <div className="row spread clip-foot">
           <span className="muted small">{formatClock(card.seconds)}</span>
           <div className="row" style={{ gap: 4 }}>
+            {onPost ? (
+              <Button aria-label={`Post ${card.title} to Instagram`} onClick={onPost}>
+                Post to Instagram
+              </Button>
+            ) : null}
             {onStyle ? (
               <Button variant="plain" aria-label={`Change the style of ${card.title}`} onClick={onStyle}>
                 Style

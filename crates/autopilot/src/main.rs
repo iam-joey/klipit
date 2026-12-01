@@ -121,7 +121,7 @@ fn open_store(home: &std::path::Path) -> Result<Store> {
 }
 
 fn publisher(config: &Config, secrets: &Arc<Secrets>) -> ig::Router {
-    ig::Router { live: Box::new(ig::Graph::new(ig::GraphSettings::new(&config.graph_version), secrets.clone())), dry: Box::new(ig::DryRun) }
+    ig::Router { live: Box::new(ig::Graph::new(ig::settings(&config.graph_version), secrets.clone())), dry: Box::new(ig::DryRun) }
 }
 
 /// What the engine needs to know to make clips that are ready to post: the song in the video, and the music from the chosen folder.
@@ -213,7 +213,7 @@ fn run(cli: Cli) -> Result<()> {
                 }
                 AccountAction::Add => {
                     let mut config = Config::load(&home);
-                    let graph = ig::Graph::new(ig::GraphSettings::new(&config.graph_version), secrets.clone());
+                    let graph = ig::Graph::new(ig::settings(&config.graph_version), secrets.clone());
                     let mut prompt = accounts::Prompter { input: std::io::stdin().lock(), out: std::io::stdout(), hide_secrets: true };
                     accounts::add(&mut prompt, &store, &secrets, &mut config, &home, &graph)
                 }

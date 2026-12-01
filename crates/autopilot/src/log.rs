@@ -26,6 +26,8 @@ pub fn know_secret(secret: &str) {
     if secret.len() < 8 {
         return;
     }
+    // The Instagram client the autopilot shares with the Mac app redacts its own errors, so it has to know too.
+    clipkit_instagram::redact::know_secret(secret);
     let mut known = SECRETS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if !known.iter().any(|have| have == secret) {
         known.push(secret.to_string());

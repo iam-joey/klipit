@@ -1,0 +1,267 @@
+//! A stand-in for Meta, on a local port (real HTTP, like the real thing): the Facebook login dialog, the Graph API calls Clipkit makes and the
+//! video upload. The tests run against it, and so does the app's practice mode (`CLIPKIT_IG_PRACTICE`), so that the whole flow can be walked, and the
+//! window checked, with no Meta app and nothing posted anywhere.
+//!
+//! What it does is what Meta does in the documentation, in the order Clipkit asks it. It can also be told to fail in the ways that matter
+//! (see [`Trouble`]) and it writes down every call (see [`FakeMeta::calls`]).
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+
+use crate::graph::pairs;
+
+/// One call the fake got.
+#[derive(Debug, Clone, Default)]
+pub struct Call {
+    pub method: String,
+    pub path: String,
+    pub query: HashMap<String, String>,
+    pub form: HashMap<String, String>,
+    pub headers: HashMap<String, String>,
+    pub body_len: usize,
+}
+
+/// A way for the fake to go wrong, for the practice mode (`CLIPKIT_IG_PRACTICE=<name>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    /// Everything works.
+    None,
+    /// Putting the cover picture on the Page is refused (the permission is missing).
+    Cover,
+    /// Making the container is refused with a plain reason.
+    Post,
+}
+
+impl Trouble {
+    pub fn from_word(word: &str) -> Self {
+        match word {
+            "cover" | "cover-fails" => Trouble::Cover,
+            "post" | "post-fails" => Trouble::Post,
+            _ => Trouble::None,
+        }
+    }
+}
+
+struct State {
+    calls: Vec<Call>,
+    trouble: Trouble,
+    /// Answers waiting to be given instead of the usual ones: `(a word the path holds, status, body)`.
+    failures: VecDeque<(String, u16, Value)>,
+    /// Which answers "how far is the container" gives, one per poll, the last repeating. Empty: two "IN_PROGRESS" then "FINISHED".
+    statuses: VecDeque<String>,
+    polls: HashMap<String, usize>,
+    containers: usize,
+    published: usize,
+    photos: usize,
+    base: String,
+    /// The container ids of what was published.
+    live: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct FakeMeta {
+    pub base: String,
+    state: Arc<Mutex<State>>,
+}
+
+/// The value of the access token the fake gives for a login code.
+pub const SHORT_TOKEN: &str = "EAAFAKEshortlivedusertoken0000000000";
+pub const LONG_TOKEN: &str = "EAAFAKElonglivedusertoken00000000000";
+
+/// The Page token of the n-th fake Page.
+pub fn page_token(n: usize) -> String {
+    format!("EAAFAKEpagetoken{n}000000000000000")
+}
+
+impl FakeMeta {
+    pub fn start() -> Self {
+        Self::start_with(Trouble::None)
+    }
+
+    pub fn start_with(trouble: Trouble) -> Self {
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("a port");
+        let base = format!("http://127.0.0.1:{}", server.server_addr().to_ip().expect("ip").port());
+        let state = Arc::new(Mutex::new(State {
+            calls: Vec::new(),
+            trouble,
+            failures: VecDeque::new(),
+            statuses: VecDeque::new(),
+            polls: HashMap::new(),
+            containers: 0,
+            published: 0,
+            photos: 0,
+            base: base.clone(),
+            live: Vec::new(),
+        }));
+        let shared = state.clone();
+        std::thread::spawn(move || {
+            for mut request in server.incoming_requests() {
+                let mut body = Vec::new();
+                let _ = request.as_reader().read_to_end(&mut body);
+                let url = request.url().to_string();
+                let headers: HashMap<String, String> = request.headers().iter().map(|h| (h.field.as_str().as_str().to_lowercase(), h.value.to_string())).collect();
+                let is_form = headers.get("content-type").is_some_and(|kind| kind.contains("urlencoded"));
+                let call = Call {
+                    method: request.method().to_string(),
+                    path: url.split('?').next().unwrap_or("").to_string(),
+                    query: pairs(url.split_once('?').map_or("", |(_, query)| query)).into_iter().collect(),
+                    form: if is_form { pairs(&String::from_utf8_lossy(&body)).into_iter().collect() } else { HashMap::new() },
+                    headers,
+                    body_len: body.len(),
+                };
+                let reply = Self::route(&shared, call, &body);
+                let response = match reply {
+                    Reply::Json(status, json) => tiny_http::Response::from_string(json.to_string()).with_status_code(status).with_header(header("Content-Type", "application/json")).boxed(),
+                    Reply::Redirect(to) => tiny_http::Response::from_string("").with_status_code(302).with_header(header("Location", &to)).boxed(),
+                    Reply::Bytes(bytes) => tiny_http::Response::from_data(bytes).with_header(header("Content-Type", "image/jpeg")).boxed(),
+                };
+                let _ = request.respond(response);
+            }
+        });
+        Self { base, state }
+    }
+
+    fn route(state: &Arc<Mutex<State>>, call: Call, body: &[u8]) -> Reply {
+        let mut state = state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.calls.push(call.clone());
+        if let Some(at) = state.failures.iter().position(|(word, _, _)| call.path.contains(word.as_str())) {
+            let (_, status, json) = state.failures.remove(at).expect("it is there");
+            return Reply::Json(status, json);
+        }
+        let ok = |json: Value| Reply::Json(200, json);
+        let path = call.path.as_str();
+        if path.starts_with("/ig-api-upload/") {
+            return ok(json!({"success": true, "message": "Upload successful."}));
+        }
+        if path == "/fake-cover.jpg" {
+            return Reply::Bytes(vec![0xFF, 0xD8, 0xFF, 0xD9]);
+        }
+        let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        // The first part is the version of the API.
+        let tail = parts.get(1..).unwrap_or(&[]).join("/");
+        let method = call.method.as_str();
+        match (method, tail.as_str()) {
+            // The login dialog: Facebook sends the browser straight back with a code.
+            ("GET", "dialog/oauth") => {
+                let redirect = call.query.get("redirect_uri").cloned().unwrap_or_default();
+                let state_value = call.query.get("state").cloned().unwrap_or_default();
+                let sep = if redirect.contains('?') { '&' } else { '?' };
+                Reply::Redirect(format!("{redirect}{sep}code=FAKECODE&state={state_value}"))
+            }
+            ("GET", "oauth/access_token") => {
+                if call.query.contains_key("code") {
+                    if call.query.get("code").map(String::as_str) != Some("FAKECODE") {
+                        return Reply::Json(400, json!({"error": {"message": "This authorization code has been used.", "code": 100}}));
+                    }
+                    ok(json!({"access_token": SHORT_TOKEN, "token_type": "bearer", "expires_in": 3600}))
+                } else {
+                    ok(json!({"access_token": LONG_TOKEN, "expires_in": 5183944}))
+                }
+            }
+            ("GET", "me/accounts") => ok(json!({"data": [
+                {"id": "PAGE1", "name": "Podcast FB Page", "access_token": page_token(1), "instagram_business_account": {"id": "17841400000001", "username": "podcastpage", "profile_picture_url": format!("{}/fake-cover.jpg", state.base)}},
+                {"id": "PAGE2", "name": "Gaming FB Page", "access_token": page_token(2), "instagram_business_account": {"id": "17841400000002", "username": "gamingpage"}},
+                {"id": "PAGE3", "name": "No Instagram Page", "access_token": page_token(3)}
+            ]})),
+            ("GET", "debug_token") => ok(json!({"data": {"is_valid": true, "expires_at": 0}})),
+            ("POST", t) if t.ends_with("/photos") => {
+                if state.trouble == Trouble::Cover {
+                    return Reply::Json(403, json!({"error": {"message": "(#200) Requires pages_manage_posts permission to manage the object", "code": 200}}));
+                }
+                // The upload is multipart: the picture itself is in the body, and published=false is a part of it.
+                if !String::from_utf8_lossy(body).contains("name=\"published\"\r\n\r\nfalse") {
+                    return Reply::Json(400, json!({"error": {"message": "the photo would have been published", "code": 100}}));
+                }
+                state.photos += 1;
+                ok(json!({"id": format!("PHOTO{}", state.photos)}))
+            }
+            ("GET", t) if t.starts_with("PHOTO") => ok(json!({"id": t, "images": [{"source": format!("{}/fake-cover.jpg", state.base), "width": 1080, "height": 1920}]})),
+            ("DELETE", t) if t.starts_with("PHOTO") => ok(json!({"success": true})),
+            ("POST", t) if t.ends_with("/media") => {
+                if state.trouble == Trouble::Post {
+                    return Reply::Json(400, json!({"error": {"message": "Media upload has failed", "code": 100, "error_subcode": 2207026, "error_user_msg": "The video format is not supported."}}));
+                }
+                state.containers += 1;
+                ok(json!({"id": format!("CONTAINER{}", state.containers), "uri": format!("{}/ig-api-upload/{}/CONTAINER{}", state.base, parts[0], state.containers)}))
+            }
+            ("POST", t) if t.ends_with("/media_publish") => {
+                state.published += 1;
+                let container = call.form.get("creation_id").cloned().unwrap_or_default();
+                state.live.push(container);
+                ok(json!({"id": format!("MEDIA{}", state.published)}))
+            }
+            ("GET", t) if t.starts_with("CONTAINER") => {
+                let fields = call.query.get("fields").cloned().unwrap_or_default();
+                let polls = {
+                    let polls = state.polls.entry(t.to_string()).or_insert(0);
+                    *polls += 1;
+                    *polls
+                };
+                let published = state.live.iter().any(|live| live == t);
+                let status = if published {
+                    "PUBLISHED".to_string()
+                } else if state.statuses.len() > 1 {
+                    state.statuses.pop_front().expect("two there")
+                } else if let Some(last) = state.statuses.front() {
+                    last.clone()
+                } else if polls > 2 {
+                    "FINISHED".to_string()
+                } else {
+                    "IN_PROGRESS".to_string()
+                };
+                let _ = fields;
+                ok(json!({"status_code": status, "status": status, "id": t}))
+            }
+            ("GET", t) if t.starts_with("MEDIA") => ok(json!({"permalink": format!("https://www.instagram.com/reel/{t}/"), "id": t})),
+            ("GET", t) if t.starts_with("1784") => {
+                ok(json!({"username": if t.ends_with('1') { "podcastpage" } else { "gamingpage" }, "id": t, "profile_picture_url": format!("{}/fake-cover.jpg", state.base)}))
+            }
+            _ => Reply::Json(404, json!({"error": {"message": "Unsupported request", "code": 100}})),
+        }
+    }
+
+    /// Every call so far, oldest first.
+    pub fn calls(&self) -> Vec<Call> {
+        self.lock().calls.clone()
+    }
+
+    /// The calls whose path ends with `tail`, with the method.
+    pub fn calls_to(&self, method: &str, tail: &str) -> Vec<Call> {
+        self.calls().into_iter().filter(|call| call.method == method && call.path.ends_with(tail)).collect()
+    }
+
+    /// The next call whose path holds `word` is answered with this instead.
+    pub fn fail_next(&self, word: &str, status: u16, body: Value) {
+        self.lock().failures.push_back((word.to_string(), status, body));
+    }
+
+    /// The answers to "how far is the container", one per poll, the last one repeating.
+    pub fn statuses(&self, statuses: &[&str]) {
+        self.lock().statuses = statuses.iter().map(|status| status.to_string()).collect();
+    }
+
+    pub fn set_trouble(&self, trouble: Trouble) {
+        self.lock().trouble = trouble;
+    }
+
+    /// How many posts were published.
+    pub fn published(&self) -> usize {
+        self.lock().published
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+enum Reply {
+    Json(u16, Value),
+    Redirect(String),
+    Bytes(Vec<u8>),
+}
+
+fn header(name: &str, value: &str) -> tiny_http::Header {
+    tiny_http::Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("a header")
+}

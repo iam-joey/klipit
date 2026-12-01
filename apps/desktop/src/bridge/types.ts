@@ -249,7 +249,86 @@ export type EngineEvent =
   /** The facecam picture for a gaming video is ready, or its box changed (ask `openVideo`). */
   | { type: "camera"; video_key: string }
   /** The app's own update: looked for, downloading, or ready to install. */
-  | { type: "update"; status: UpdateStatus };
+  | { type: "update"; status: UpdateStatus }
+  /** A post to Instagram changed: a step further, posted, or failed. */
+  | { type: "instagram"; post: InstagramPost };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Posting to Instagram (apps/desktop/src-tauri/src/instagram.rs, crates/instagram).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** One connected Instagram account (a professional account linked to a Facebook Page). */
+export interface InstagramAccount {
+  ig_user_id: string;
+  username: string;
+  picture: string | null;
+  page_id: string;
+  page_name: string;
+  /** Its login stopped working: it has to be connected again. */
+  needs_reconnect: boolean;
+}
+
+/** What Settings → Instagram shows. The App Secret never comes to the window: only whether one is saved. */
+export interface InstagramStatus {
+  /** The address to paste into the Meta app as a valid OAuth redirect. */
+  redirect_url: string;
+  app_id: string | null;
+  has_secret: boolean;
+  accounts: InstagramAccount[];
+  /** The practice mode: a stand-in for Meta runs inside the app and nothing is really posted. */
+  practice: boolean;
+  /** The permissions the login asks for. */
+  scopes: string[];
+}
+
+export type InstagramState = "queued" | "exporting" | "uploading" | "processing" | "publishing" | "posted" | "failed";
+
+/** One clip going to one Instagram account. */
+export interface InstagramPost {
+  id: string;
+  video_key: string;
+  clip_id: string;
+  title: string;
+  account: string;
+  username: string;
+  caption: string;
+  cover: string | null;
+  share_to_feed: boolean;
+  /** When to post, in seconds since 1970; null is "now". */
+  post_at: number | null;
+  state: InstagramState;
+  /** In plain words: what is happening, or why it failed. */
+  detail: string | null;
+  /** How the cover went when it did not go as planned (a frame of the video stands in for the picture). */
+  cover_note: string | null;
+  late_secs: number | null;
+  late_closed: boolean;
+  media_id: string | null;
+  permalink: string | null;
+  attempts: number;
+  /** When the next automatic try is, after a passing trouble. */
+  retry_at: number | null;
+  /** Publishing was asked for and the answer was lost: whether it is on Instagram is not known. */
+  unsure: boolean;
+  created_at: number;
+  updated_at: number;
+  posted_at: number | null;
+  practice: boolean;
+}
+
+export interface InstagramPostRequest {
+  video_key: string;
+  clip_id: string;
+  title: string;
+  /** The Instagram account ids to post to. */
+  accounts: string[];
+  caption: string;
+  /** A picture the person chose for the cover; null is the clip's own cover. */
+  cover: string | null;
+  share_to_feed: boolean;
+  /** When to post, in seconds since 1970; null is now. */
+  post_at: number | null;
+}
 
 export type Screen = "setup" | "home" | "library" | "settings";
 
@@ -1143,6 +1222,23 @@ export interface Bridge {
   /** The music folder in use and how many songs it holds, in all and for each mood. */
   musicFolderStatus(): Promise<MusicFolderStatus>;
   onEvent(listener: (event: EngineEvent) => void): Promise<() => void>;
+  /** The Meta app's keys (the secret only as saved or not), the address to paste into it and the connected accounts. */
+  instagramStatus(): Promise<InstagramStatus>;
+  /** Keeps the App ID and App Secret in the Keychain. An empty secret keeps the one saved. */
+  instagramSaveApp(appId: string, appSecret: string): Promise<InstagramStatus>;
+  /** Opens the browser for the Facebook login and waits for it (up to five minutes, or until `instagramCancelConnect`). */
+  instagramConnect(): Promise<InstagramStatus>;
+  instagramCancelConnect(): Promise<boolean>;
+  instagramRemoveAccount(id: string): Promise<InstagramStatus>;
+  /** Asks Instagram about each account: one whose login stopped working is marked for reconnecting. */
+  instagramCheckAccounts(): Promise<InstagramAccount[]>;
+  /** The posts, of one video when a key is given. Changes come as `instagram` events. */
+  instagramPosts(videoKey?: string): Promise<InstagramPost[]>;
+  /** Queues a post for each chosen account; the clip is exported at full quality, then sent. */
+  instagramPost(request: InstagramPostRequest): Promise<InstagramPost[]>;
+  instagramRetry(id: string): Promise<InstagramPost>;
+  /** Cancels a post that waits for its time, or clears one that is over. */
+  instagramRemovePost(id: string): Promise<boolean>;
   about(): Promise<About>;
   /** What is inside the app and under which licence. */
   licences(): Promise<Licences>;

@@ -19,11 +19,13 @@ import { ClipCard } from "./results/ClipCard";
 import { ExportDialog } from "./results/ExportDialog";
 import { FacecamBlock } from "./results/FacecamBlock";
 import { JobPanel } from "./results/JobPanel";
+import { PostDialog } from "./results/PostDialog";
 import { RestyleBar } from "./results/RestyleBar";
 import { RunDetails } from "./results/RunDetails";
 import { StyleStudio } from "./StyleStudio";
 import { Transcript } from "./results/Transcript";
 import { cardOf, stepBy, toggleSound, togglePlay, videoOf } from "./results/playback";
+import { useInstagramPosts } from "./results/useInstagramPosts";
 import { useResults } from "./results/useResults";
 
 const MIN_SCORES = [0, 6, 7, 8, 9];
@@ -32,6 +34,7 @@ const MIN_SCORES = [0, 6, 7, 8, 9];
 export function Results({ target, onBack, onRestart }: { target: ResultsTarget; onBack: () => void; onRestart: (target: ResultsTarget) => void }) {
   const bridge = useBridge();
   const { results, job, transcript, problem, setProblem, follow, reload } = useResults(target);
+  const instagram = useInstagramPosts(results?.video.key ?? null);
   const [choices, setChoices] = useState<Choices | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [category, setCategory] = useState("all");
@@ -52,6 +55,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
   /** The clip the keyboard acts on: the one last played, clicked or moved to; the first until then. */
   const [current, setCurrent] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
+  /** The clip whose "Post to Instagram" window is open. */
+  const [postClip, setPostClip] = useState<string | null>(null);
   const seen = useRef(new Set<string>());
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -291,6 +296,8 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
                   chatting={card.id === chatClip}
                   edited={edited.has(card.id)}
                   look={looks[card.id]}
+                  instagram={{ posts: instagram.posts, onChanged: instagram.changed, onGone: instagram.forget }}
+                  onPost={() => setPostClip(card.id)}
                   current={current !== null && card.id === currentId}
                   onCurrent={() => setCurrent(card.id)}
                 />
@@ -341,6 +348,10 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
       ) : null}
 
       {help ? <ShortcutsDialog screen="clips" onClose={() => setHelp(false)} /> : null}
+
+      {postClip && key && cards.some((card) => card.id === postClip) ? (
+        <PostDialog videoKey={key} card={cards.find((card) => card.id === postClip)!} onQueued={(made) => made.forEach(instagram.changed)} onClose={() => setPostClip(null)} />
+      ) : null}
 
       {exporting && results && key ? (
         <ExportDialog

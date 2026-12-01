@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 clipkit-engine = { path = "../engine" }
+clipkit-instagram = { path = "../instagram" }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { Problem, Screen } from "./bridge/types";
-import { DownloadsProvider, OpenSetupProvider, useBridge, useNavigation } from "./context";
+import { DownloadsProvider, OpenSettingsProvider, OpenSetupProvider, useBridge, useNavigation } from "./context";
 import { needsSetup } from "./lib/needsSetup";
 import { toProblem } from "./lib/problem";
 import { APP_NAME } from "./lib/steps";
@@ -108,6 +108,7 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
 
   return (
     <OpenSetupProvider value={() => go("setup")}>
+      <OpenSettingsProvider value={() => go("settings")}>
       <DownloadsProvider>
         {screen === "setup" ? (
           <Setup intro={intro} onContinue={() => void finishSetup()} />
@@ -139,6 +140,7 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
           </div>
         )}
       </DownloadsProvider>
+      </OpenSettingsProvider>
     </OpenSetupProvider>
   );
 }

@@ -1,0 +1,350 @@
+//! The person's Meta app, the Facebook login and the connected Instagram accounts.
+//!
+//! The App ID and App Secret and each account's Page token live in the Keychain (see [`crate::secrets`]); what is not secret (the account's
+//! user name, picture, the Page it is linked to) is kept in `instagram.json` in Clipkit's home folder.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use clipkit_engine::export::Cancel;
+use clipkit_engine::paths;
+use clipkit_engine::problem::{Code, Problem};
+use serde::{Deserialize, Serialize};
+
+use crate::graph::{pairs, Client, Failure, GraphSettings, PageInfo, GRAPH_VERSION};
+use crate::secrets::{page_token_account, SecretStore, APP_ID, APP_SECRET};
+
+/// How long the app waits for the person to finish logging in in the browser.
+const LOGIN_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// One connected Instagram account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub ig_user_id: String,
+    pub username: String,
+    pub picture: Option<String>,
+    pub page_id: String,
+    pub page_name: String,
+    /// The account's login stopped working: it has to be connected again.
+    #[serde(default)]
+    pub needs_reconnect: bool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Saved {
+    accounts: Vec<Account>,
+}
+
+/// What the Settings screen shows.
+#[derive(Debug, Clone, Serialize)]
+pub struct Status {
+    /// What the person pastes into their Meta app.
+    pub redirect_url: String,
+    pub app_id: Option<String>,
+    /// Whether an App Secret is saved (it is never sent to the window).
+    pub has_secret: bool,
+    pub accounts: Vec<Account>,
+    /// The practice mode: a stand-in for Meta, nothing really posted.
+    pub practice: bool,
+    pub scopes: Vec<&'static str>,
+}
+
+pub struct Instagram {
+    pub client: Client,
+    pub secrets: Arc<dyn SecretStore>,
+    file: PathBuf,
+    accounts: Mutex<()>,
+    practice: bool,
+    /// The port the login listens on (tests use others, so that they can run side by side).
+    port: u16,
+}
+
+fn refused(message: impl Into<String>) -> Problem {
+    Problem::new(Code::BadInput, message)
+}
+
+/// What a failed call means to the person.
+pub fn problem_of(failure: &Failure) -> Problem {
+    let message = failure.message().to_string();
+    match failure {
+        Failure::Login(_) => Problem::new(Code::KeyRefused, message).fix("Connect the account again in Settings."),
+        Failure::Temporary { .. } => Problem::new(Code::ServiceDown, message).fix("Try again in a little while."),
+        Failure::Permanent(_) | Failure::ContainerGone(_) => Problem::new(Code::Refused, message),
+        Failure::Unsure(_) => Problem::new(Code::Unexpected, message),
+    }
+}
+
+impl Instagram {
+    /// The real thing: Meta's servers, the Mac's Keychain.
+    pub fn new(secrets: Arc<dyn SecretStore>) -> Self {
+        Self::with(Client::new(GraphSettings::new(GRAPH_VERSION)), secrets, paths::home().join("instagram.json"), false)
+    }
+
+    /// The practice mode: a stand-in for Meta, kept in memory, its own accounts file. Nothing is posted and nothing reaches the Keychain.
+    pub fn practice(base: &str, secrets: Arc<dyn SecretStore>) -> Self {
+        let mut settings = GraphSettings::at(GRAPH_VERSION, base);
+        settings.poll_every = Duration::from_millis(400);
+        let instagram = Self::with(Client::new(settings), secrets, paths::home().join("instagram-practice.json"), true);
+        // Accounts connected in an earlier practice run are kept in the file, but the tokens were only in memory: the stand-in takes any token.
+        for account in instagram.accounts() {
+            let _ = instagram.secrets.set(&page_token_account(&account.ig_user_id), &crate::fake::page_token(1));
+        }
+        instagram
+    }
+
+    /// With the accounts kept in `file`.
+    pub fn with(client: Client, secrets: Arc<dyn SecretStore>, file: PathBuf, practice: bool) -> Self {
+        Self { client, secrets, file, accounts: Mutex::new(()), practice, port: crate::REDIRECT_PORT }
+    }
+
+    pub fn on_port(mut self, port: u16) -> Self {
+        self.port = port;
+        self
+    }
+
+    /// The address the Facebook login sends the browser back to.
+    pub fn redirect_url(&self) -> String {
+        format!("http://localhost:{}{}", self.port, crate::REDIRECT_PATH)
+    }
+
+    pub fn is_practice(&self) -> bool {
+        self.practice
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.accounts.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn saved(&self) -> Saved {
+        paths::read_json(&self.file).unwrap_or_default()
+    }
+
+    fn write(&self, saved: &Saved) -> Result<()> {
+        paths::write_atomic(&self.file, &serde_json::to_string_pretty(saved)?)
+    }
+
+    pub fn accounts(&self) -> Vec<Account> {
+        let _turn = self.lock();
+        self.saved().accounts
+    }
+
+    pub fn status(&self) -> Status {
+        Status {
+            redirect_url: self.redirect_url(),
+            app_id: self.secrets.get(APP_ID),
+            has_secret: self.secrets.get(APP_SECRET).is_some(),
+            accounts: self.accounts(),
+            practice: self.practice,
+            scopes: crate::SCOPES.to_vec(),
+        }
+    }
+
+    /// Keeps the Meta app's keys in the Keychain. An empty secret keeps the one saved.
+    pub fn save_app(&self, app_id: &str, app_secret: &str) -> Result<()> {
+        let (app_id, app_secret) = (app_id.trim(), app_secret.trim());
+        if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
+            return Err(refused("That does not look like an App ID.").fix("It is a number of about 15 digits, at the top of your app's Settings → Basic page on Meta's website.").into());
+        }
+        if app_secret.is_empty() && self.secrets.get(APP_SECRET).is_none() {
+            return Err(refused("The App Secret is empty.").fix("Press Show next to App Secret on your app's Settings → Basic page, and copy it here.").into());
+        }
+        if !app_secret.is_empty() && (app_secret.len() < 16 || app_secret.chars().any(|c| !c.is_ascii_alphanumeric())) {
+            return Err(refused("That does not look like an App Secret.").fix("It is about 32 letters and digits, with no spaces. Copy it again from Settings → Basic.").into());
+        }
+        self.secrets.set(APP_ID, app_id)?;
+        if !app_secret.is_empty() {
+            self.secrets.set(APP_SECRET, app_secret)?;
+        }
+        tracing::info!("instagram: the Meta app's keys were saved");
+        Ok(())
+    }
+
+    fn app(&self) -> Result<(String, String)> {
+        match (self.secrets.get(APP_ID), self.secrets.get(APP_SECRET)) {
+            (Some(id), Some(secret)) => Ok((id, secret)),
+            _ => Err(refused("The App ID and App Secret are not saved yet.").fix("Paste both from your Meta app into the boxes above, then press Connect Instagram.").into()),
+        }
+    }
+
+    /// The Page token of an account.
+    pub fn token(&self, ig_user_id: &str) -> Option<String> {
+        self.secrets.get(&page_token_account(ig_user_id))
+    }
+
+    /// Logs in with Facebook: `open` sends the person's browser to the login dialog (the practice mode sends its own), the localhost address catches
+    /// the code, which is swapped for a long-lived login, with which every Facebook Page and the Instagram account linked to it are found and kept.
+    /// Returns the accounts, new and refreshed.
+    pub fn connect(&self, cancel: &Cancel, open: &dyn Fn(&str) -> Result<()>) -> Result<Vec<Account>> {
+        let (app_id, app_secret) = self.app()?;
+        let redirect = self.redirect_url();
+        let server = tiny_http::Server::http(("127.0.0.1", self.port)).map_err(|error| {
+            Problem::new(Code::BadInput, "Clipkit could not listen for Facebook's answer.")
+                .fix("Another program is using it, or a login is already waiting. Close that, then try again.")
+                .detail(error.to_string())
+        })?;
+        let state = random_hex();
+        let url = self.client.login_url(&app_id, &redirect, &state, &crate::SCOPES);
+        if self.practice {
+            practice_browser(&url);
+        } else {
+            open(&url)?;
+        }
+        let code = wait_for_code(&server, &state, cancel)?;
+        drop(server);
+        let short = self.client.user_token_for_code(&app_id, &app_secret, &redirect, &code).map_err(|failure| problem_of(&failure).fix("Check the App ID and App Secret, and that the redirect address above is in your Meta app."))?;
+        crate::redact::know_secret(&short);
+        let long = self.client.long_lived_user_token(&app_id, &app_secret, &short).map_err(|failure| problem_of(&failure))?;
+        crate::redact::know_secret(&long);
+        let pages = self.client.pages(&long).map_err(|failure| problem_of(&failure))?;
+        if pages.is_empty() {
+            return Err(Problem::new(Code::NotFound, "Clipkit could not find an Instagram account here.")
+                .fix("Is your Instagram a professional account (Creator or Business) linked to a Facebook Page? When Facebook asks which Pages to allow, tick every one.")
+                .into());
+        }
+        let mut kept = Vec::new();
+        for page in pages {
+            self.secrets.set(&page_token_account(&page.ig_user_id), &page.page_token)?;
+            kept.push(self.keep(&page)?);
+        }
+        tracing::info!(accounts = kept.len(), "instagram: connected");
+        Ok(kept)
+    }
+
+    fn keep(&self, page: &PageInfo) -> Result<Account> {
+        let _turn = self.lock();
+        let mut saved = self.saved();
+        let account = Account {
+            ig_user_id: page.ig_user_id.clone(),
+            username: page.ig_username.clone(),
+            picture: page.ig_picture.clone(),
+            page_id: page.page_id.clone(),
+            page_name: page.page_name.clone(),
+            needs_reconnect: false,
+        };
+        match saved.accounts.iter_mut().find(|have| have.ig_user_id == account.ig_user_id) {
+            Some(have) => *have = account.clone(),
+            None => saved.accounts.push(account.clone()),
+        }
+        self.write(&saved)?;
+        Ok(account)
+    }
+
+    /// Forgets an account and its token.
+    pub fn remove_account(&self, ig_user_id: &str) -> Result<bool> {
+        let _turn = self.lock();
+        let mut saved = self.saved();
+        let before = saved.accounts.len();
+        saved.accounts.retain(|account| account.ig_user_id != ig_user_id);
+        self.write(&saved)?;
+        let _ = self.secrets.remove(&page_token_account(ig_user_id));
+        Ok(saved.accounts.len() != before)
+    }
+
+    /// Says an account's login stopped working (or works again).
+    pub fn set_needs_reconnect(&self, ig_user_id: &str, needs: bool) {
+        let _turn = self.lock();
+        let mut saved = self.saved();
+        if let Some(account) = saved.accounts.iter_mut().find(|account| account.ig_user_id == ig_user_id) {
+            if account.needs_reconnect != needs {
+                account.needs_reconnect = needs;
+                let _ = self.write(&saved);
+            }
+        }
+    }
+
+    /// Asks Instagram about every connected account: a login that no longer works is marked, and the name and picture are refreshed. Being
+    /// offline changes nothing.
+    pub fn check_accounts(&self) -> Vec<Account> {
+        for account in self.accounts() {
+            let Some(token) = self.token(&account.ig_user_id) else {
+                self.set_needs_reconnect(&account.ig_user_id, true);
+                continue;
+            };
+            match self.client.account(&account.ig_user_id, &token) {
+                Ok((username, picture)) => {
+                    let _turn = self.lock();
+                    let mut saved = self.saved();
+                    if let Some(have) = saved.accounts.iter_mut().find(|have| have.ig_user_id == account.ig_user_id) {
+                        have.needs_reconnect = false;
+                        have.username = username;
+                        if picture.is_some() {
+                            have.picture = picture;
+                        }
+                        let _ = self.write(&saved);
+                    }
+                }
+                Err(Failure::Login(_)) => self.set_needs_reconnect(&account.ig_user_id, true),
+                Err(_) => {}
+            }
+        }
+        self.accounts()
+    }
+}
+
+/// Waits until the browser comes back to the localhost address with a code, the person stops it, or the time is up.
+fn wait_for_code(server: &tiny_http::Server, state: &str, cancel: &Cancel) -> Result<String> {
+    let began = Instant::now();
+    loop {
+        cancel.check()?;
+        if began.elapsed() >= LOGIN_WAIT {
+            return Err(Problem::new(Code::TookTooLong, "Facebook did not answer in five minutes.")
+                .fix("Press Connect Instagram and finish the login in the browser. If Facebook said \"Invalid Scopes\", add every permission listed in the steps to your Meta app first.")
+                .into());
+        }
+        let Some(request) = server.recv_timeout(Duration::from_millis(300))? else { continue };
+        let url = request.url().to_string();
+        let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+        if path != "/instagram/callback" {
+            let _ = request.respond(tiny_http::Response::from_string("Not here.").with_status_code(404));
+            continue;
+        }
+        let query: std::collections::HashMap<String, String> = pairs(query).into_iter().collect();
+        let page = |title: &str, text: &str| {
+            tiny_http::Response::from_string(format!("<!doctype html><meta charset=utf-8><title>Clipkit</title><body style=\"font:16px -apple-system,sans-serif;max-width:32em;margin:15vh auto;padding:0 1em\"><h2>{title}</h2><p>{text}</p>"))
+                .with_header(tiny_http::Header::from_bytes("Content-Type", "text/html; charset=utf-8").expect("a header"))
+        };
+        if let Some(error) = query.get("error") {
+            let said = query.get("error_description").map_or(error.as_str(), String::as_str);
+            let _ = request.respond(page("Instagram was not connected", "Go back to Clipkit and try again."));
+            return Err(Problem::new(Code::Refused, "Facebook did not let Clipkit in.")
+                .fix("Press Connect Instagram again, and tick every Page and permission it asks about.")
+                .detail(crate::redact::clean(said))
+                .into());
+        }
+        if query.get("state").map(String::as_str) != Some(state) {
+            let _ = request.respond(page("That did not belong to Clipkit", "Close this tab and press Connect Instagram in Clipkit."));
+            continue;
+        }
+        let Some(code) = query.get("code").filter(|code| !code.is_empty()) else {
+            let _ = request.respond(page("Nothing came back", "Close this tab and try again."));
+            continue;
+        };
+        let _ = request.respond(page("Instagram is connected", "You can close this tab and go back to Clipkit."));
+        crate::redact::know_secret(code);
+        return Ok(code.clone());
+    }
+}
+
+/// What the browser would do in the practice mode: open the dialog and follow Facebook's redirect to the localhost address.
+fn practice_browser(url: &str) {
+    let url = url.to_string();
+    std::thread::spawn(move || {
+        // The listener is up before this runs; a moment's wait is for the thread that called to reach its loop.
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = ureq::get(&url).call();
+    });
+}
+
+fn random_hex() -> String {
+    use std::io::Read;
+    let mut bytes = [0u8; 16];
+    let filled = std::fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut bytes)).is_ok();
+    if !filled {
+        let now = crate::now_nanos();
+        bytes[..8].copy_from_slice(&now.to_le_bytes());
+        bytes[8..].copy_from_slice(&(now.rotate_left(17) ^ 0x9E37_79B9_7F4A_7C15).to_le_bytes());
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}

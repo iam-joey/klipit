@@ -6,7 +6,7 @@ const CAN_FOCUS = 'button:not(:disabled), [href], input:not(:disabled), select:n
  * A box over the screen, for one small decision. Escape or a click outside closes it. The keyboard goes into it when it opens, Tab stays inside it, and
  * what had the keyboard before gets it back when it closes.
  */
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; /** For a dialog with a form in it: wider, and it scrolls when the window is short. */ wide?: boolean }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -37,7 +37,7 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   };
   return (
     <div className="overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={box} onKeyDown={onTab}>
+      <div className={wide ? "dialog wide" : "dialog"} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={box} onKeyDown={onTab}>
         <h2>{title}</h2>
         {children}
       </div>
