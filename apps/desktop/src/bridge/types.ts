@@ -283,6 +283,17 @@ export interface InstagramStatus {
 
 export type InstagramState = "queued" | "exporting" | "uploading" | "processing" | "publishing" | "posted" | "failed";
 
+/** How far the step a post is at has got (the progress bar). */
+export interface InstagramProgress {
+  /** When the step began, in seconds since 1970: the time "Instagram is processing it" has taken is counted from here. */
+  since: number;
+  /** 0 to 1 within the step, when it can be told (the export and the upload); null while Instagram processes and publishes. */
+  fraction: number | null;
+  /** While the video goes up: the bytes handed over, and the size of the file (0 before then). */
+  bytes_sent: number;
+  bytes_total: number;
+}
+
 /** One clip going to one Instagram account. */
 export interface InstagramPost {
   id: string;
@@ -297,6 +308,9 @@ export interface InstagramPost {
   /** When to post, in seconds since 1970; null is "now". */
   post_at: number | null;
   state: InstagramState;
+  progress: InstagramProgress;
+  /** The step it was at when it failed (never "queued", "posted" or "failed"); null when it did not fail or the step is not known. */
+  failed_step: InstagramState | null;
   /** In plain words: what is happening, or why it failed. */
   detail: string | null;
   /** How the cover went when it did not go as planned (a frame of the video stands in for the picture). */

@@ -2630,6 +2630,187 @@ kbd {
   font-weight: 600;
 }
 
+.ig-post-head {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ig-post-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.ig-percent {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.ig-post.failed .ig-percent {
+  color: var(--bad);
+}
+
+/* The four steps and the bar: nothing here changes size from one step to the next, only colours, words and the fill. */
+.ig-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 2px;
+}
+
+.ig-flow {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  row-gap: 2px;
+}
+
+.ig-flowstep {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.ig-flowstep.current {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ig-flowstep.done {
+  color: var(--text-2);
+}
+
+.ig-flowstep.failed {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.ig-flowstep-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--border-strong);
+  box-sizing: border-box;
+  color: transparent;
+}
+
+.ig-flowstep.done .ig-flowstep-icon {
+  background: var(--good);
+  border-color: var(--good);
+  color: #fff;
+}
+
+.ig-flowstep.current .ig-flowstep-icon {
+  border-color: var(--accent);
+}
+
+.ig-flowstep.failed .ig-flowstep-icon {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #fff;
+}
+
+.ig-flowstep-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: ig-pulse 1.2s ease-in-out infinite;
+}
+
+.ig-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.ig-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.ig-post.posted .ig-bar-fill {
+  background: var(--good);
+}
+
+.ig-post.failed .ig-bar {
+  background: color-mix(in srgb, var(--bad) 18%, transparent);
+}
+
+.ig-post.failed .ig-bar-fill {
+  background: var(--bad);
+}
+
+/* The part of the bar that belongs to a step with no percentage (Instagram processing, publishing): a soft light that keeps moving. */
+.ig-bar-sheen {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.ig-bar-sheen::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 60%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 55%, transparent), transparent);
+  animation: ig-sheen 1.4s ease-in-out infinite;
+}
+
+.ig-progress-detail {
+  min-height: 1.4em;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes ig-sheen {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(170%);
+  }
+}
+
+@keyframes ig-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ig-bar-sheen::before,
+  .ig-flowstep-dot {
+    animation: none;
+  }
+
+  .ig-bar-sheen::before {
+    width: 100%;
+    opacity: 0.35;
+  }
+}
+
 .ig-posts {
   display: flex;
   flex-direction: column;
