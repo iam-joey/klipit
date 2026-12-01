@@ -668,6 +668,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "clipkit-engine",
+ "clipkit-instagram",
  "regex",
  "rusqlite",
  "serde",
@@ -717,6 +718,20 @@ dependencies = [
  "tract-onnx",
  "ureq",
  "zip",
+]
+
+[[package]]
+name = "clipkit-instagram"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "clipkit-engine",
+ "regex",
+ "serde",
+ "serde_json",
+ "tiny_http",
+ "tracing",
+ "ureq",
 ]
 
 [[package]]

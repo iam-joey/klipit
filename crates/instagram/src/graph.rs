@@ -1,0 +1,516 @@
+//! Meta's Graph API, the part Clipkit uses to post a Reel (the "Instagram API with Facebook Login"): log in, list the Pages and their Instagram
+//! accounts, put a cover picture on a Page, make a container, upload the video from this Mac, wait until Instagram has processed it, publish it.
+//!
+//! The rules the callers rely on:
+//! * what was sent to Instagram is reported as it happens ([`Stage`]), so that a restart knows what is safe to do again;
+//! * "publish" is never asked for twice for one container, and when its outcome is not known (a timeout) the answer is [`Failure::Unsure`],
+//!   which stops and asks the person, rather than risking a double post;
+//! * a token goes in a header, never in an address, and nothing that is logged or shown has one in it (see [`crate::redact`]).
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::redact::{clean, redact};
+
+/// Instagram takes a caption of at most this many characters.
+pub const CAPTION_LIMIT: usize = 2200;
+
+/// The version of the Graph API used unless another is asked for.
+pub const GRAPH_VERSION: &str = "v23.0";
+
+/// Where the real client talks to, and how patiently. The defaults are Meta's.
+#[derive(Debug, Clone)]
+pub struct GraphSettings {
+    pub graph_base: String,
+    pub upload_base: String,
+    /// Where the Facebook login dialog is (the page the browser is sent to).
+    pub login_base: String,
+    pub version: String,
+    /// How often a container is asked whether Instagram has finished with the video, and for how long.
+    pub poll_every: Duration,
+    pub poll_for: Duration,
+}
+
+impl GraphSettings {
+    pub fn new(version: &str) -> Self {
+        Self {
+            graph_base: "https://graph.facebook.com".into(),
+            upload_base: "https://rupload.facebook.com".into(),
+            login_base: "https://www.facebook.com".into(),
+            version: version.to_string(),
+            poll_every: Duration::from_secs(10),
+            poll_for: Duration::from_secs(6 * 60),
+        }
+    }
+
+    /// The same, with every address set to one server (a fake one, for tests and the practice mode).
+    pub fn at(version: &str, base: &str) -> Self {
+        let base = base.trim_end_matches('/');
+        Self { graph_base: base.into(), upload_base: base.into(), login_base: base.into(), ..Self::new(version) }
+    }
+}
+
+/// Why a call did not work, and what to do about it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Failure {
+    /// Trouble that may pass: try again later (after `retry_after` seconds when Instagram says how long).
+    Temporary { message: String, retry_after: Option<u64> },
+    /// It will not work however often it is tried (the video, the caption, a restricted page): tell the person.
+    Permanent(String),
+    /// The page's login is no longer good: the person has to connect it again.
+    Login(String),
+    /// "Publish" was asked for and the answer was lost: it may or may not be on Instagram.
+    Unsure(String),
+    /// Instagram forgot the container (it expired): start again with a new one.
+    ContainerGone(String),
+}
+
+impl Failure {
+    pub fn message(&self) -> &str {
+        match self {
+            Failure::Temporary { message, .. } | Failure::Permanent(message) | Failure::Login(message) | Failure::Unsure(message) | Failure::ContainerGone(message) => message,
+        }
+    }
+}
+
+fn temporary(message: &str) -> Failure {
+    Failure::Temporary { message: message.to_string(), retry_after: None }
+}
+
+/// What a failed call to Instagram means: its own answer, or no usable answer at all.
+fn from_ureq(error: ureq::Error) -> Failure {
+    match error {
+        ureq::Error::Status(status, response) => explain(status, &response.into_json::<Value>().unwrap_or(Value::Null)),
+        ureq::Error::Transport(error) => temporary(&format!("Could not reach Instagram ({}).", clean(error.kind()))),
+    }
+}
+
+/// What Instagram said went wrong, in plain words, and what kind of trouble it is.
+pub fn explain(status: u16, body: &Value) -> Failure {
+    let error = &body["error"];
+    let code = error["code"].as_i64().unwrap_or(0);
+    let sub = error["error_subcode"].as_i64().unwrap_or(0);
+    let said = error["error_user_msg"].as_str().or(error["message"].as_str()).unwrap_or("no reason given");
+    let said = redact(said);
+    match (code, sub) {
+        (190, _) => Failure::Login("Instagram says this page's login is no longer valid.".into()),
+        (_, 2207042) => Failure::Temporary { message: "Instagram's limit of posts for one day is reached for this page.".into(), retry_after: Some(3 * 3600) },
+        (_, 2207050) | (_, 2207051) => Failure::Permanent("Instagram has restricted this page for now (it limits accounts that post a lot very fast). Wait a day, then try again.".into()),
+        (_, 2207026) | (352, _) => Failure::Permanent("Instagram does not accept this video's format.".into()),
+        (_, 2207020) | (_, 2207008) => Failure::ContainerGone("Instagram dropped the upload; starting it again.".into()),
+        (_, 2207040) => Failure::Permanent("The caption has too many hashtags or @mentions for Instagram.".into()),
+        (_, 2207057) => Failure::Permanent("Instagram did not accept the cover frame.".into()),
+        (9007, _) | (_, 2207027) => Failure::Temporary { message: "Instagram is still processing the video.".into(), retry_after: Some(30) },
+        (4, _) | (17, _) | (32, _) | (613, _) | (80002, _) => Failure::Temporary { message: "Instagram asks to slow down for a while.".into(), retry_after: Some(900) },
+        (1, _) | (2, _) | (_, 2207001) | (_, 2207003) | (_, 2207053) => temporary("Instagram had a problem on its side."),
+        (10, _) | (200..=299, _) => Failure::Permanent(format!("Meta says this app is not allowed to do that: add the permission to your Meta app, then connect again. ({said})")),
+        _ if status >= 500 => temporary("Instagram had a problem on its side."),
+        _ if status == 429 => Failure::Temporary { message: "Instagram asks to slow down for a while.".into(), retry_after: Some(900) },
+        _ => Failure::Permanent(format!("Instagram refused it: {said}")),
+    }
+}
+
+/// A Facebook Page and the Instagram account linked to it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageInfo {
+    pub page_id: String,
+    pub page_name: String,
+    pub page_token: String,
+    pub ig_user_id: String,
+    pub ig_username: String,
+    /// The account's profile picture, when Meta gives one.
+    pub ig_picture: Option<String>,
+}
+
+/// A picture put on a Page without publishing it: its number (to delete it again) and a public address Instagram can read it from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PagePhoto {
+    pub id: String,
+    pub url: String,
+}
+
+/// How far a post got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// A container was made (its id comes with this); the video is about to be uploaded.
+    Container,
+    /// The video is uploaded; Instagram is processing it.
+    Processing,
+    /// "Publish" is about to be asked for. From here on, whether it went out is not known unless Instagram says.
+    Publish,
+}
+
+/// What the cover of the Reel is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cover {
+    /// Instagram picks (the first frame).
+    Instagram,
+    /// A picture at a public address (`cover_url`).
+    Url(String),
+    /// A frame of the video, this many milliseconds in (`thumb_offset`).
+    Frame(u64),
+}
+
+/// One Reel to post.
+pub struct Reel<'a> {
+    pub file: &'a Path,
+    pub caption: &'a str,
+    pub share_to_feed: bool,
+    pub cover: Cover,
+    /// A container made by an earlier try, to carry on with.
+    pub container: Option<String>,
+    /// Whether the video was already sent to that container.
+    pub uploaded: bool,
+    /// Told when the post gets further. Must be written down before the call goes on.
+    pub progress: &'a dyn Fn(Stage, Option<&str>),
+}
+
+/// What a successful post gives back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Published {
+    pub media_id: String,
+    pub permalink: Option<String>,
+}
+
+pub fn check_caption(caption: &str) -> Result<(), Failure> {
+    let count = caption.chars().count();
+    if count > CAPTION_LIMIT {
+        return Err(Failure::Permanent(format!("The caption is {count} characters; Instagram takes at most {CAPTION_LIMIT}.")));
+    }
+    Ok(())
+}
+
+pub struct Client {
+    settings: GraphSettings,
+    agent: ureq::Agent,
+}
+
+impl Client {
+    pub fn new(settings: GraphSettings) -> Self {
+        Self { settings, agent: ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(20)).build() }
+    }
+
+    pub fn settings(&self) -> &GraphSettings {
+        &self.settings
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/{}/{}", self.settings.graph_base.trim_end_matches('/'), self.settings.version, path.trim_start_matches('/'))
+    }
+
+    /// One call; the answer's JSON, or why not. The token goes in a header, never in the address.
+    fn call(&self, request: ureq::Request, token: Option<&str>, body: Body) -> Result<Value, Failure> {
+        let mut request = request.timeout(Duration::from_secs(60));
+        if let Some(token) = token {
+            request = request.set("Authorization", &format!("Bearer {token}"));
+        }
+        let sent = match body {
+            Body::None => request.call(),
+            Body::Form(form) => request.send_form(form),
+            Body::Multipart { boundary, bytes } => request.set("Content-Type", &format!("multipart/form-data; boundary={boundary}")).send_bytes(&bytes),
+        };
+        match sent {
+            Ok(response) => response.into_json().map_err(|_| temporary("Instagram sent an answer that could not be read.")),
+            Err(error) => Err(from_ureq(error)),
+        }
+    }
+
+    fn get(&self, path: &str, query: &[(&str, &str)], token: Option<&str>) -> Result<Value, Failure> {
+        let mut request = self.agent.get(&self.url(path));
+        for (key, value) in query {
+            request = request.query(key, value);
+        }
+        self.call(request, token, Body::None)
+    }
+
+    fn post(&self, path: &str, form: &[(&str, &str)], token: &str) -> Result<Value, Failure> {
+        self.call(self.agent.post(&self.url(path)), Some(token), Body::Form(form))
+    }
+
+    // ---- logging in and finding the accounts
+
+    /// The address the browser is sent to for the Facebook login dialog.
+    pub fn login_url(&self, app_id: &str, redirect: &str, state: &str, scopes: &[&str]) -> String {
+        format!(
+            "{}/{}/dialog/oauth?client_id={}&redirect_uri={}&state={}&response_type=code&scope={}",
+            self.settings.login_base.trim_end_matches('/'),
+            self.settings.version,
+            encode(app_id),
+            encode(redirect),
+            encode(state),
+            encode(&scopes.join(",")),
+        )
+    }
+
+    /// A short-lived user token (an hour or two) for the code the login dialog sent back. Needs the Meta app's id and secret.
+    pub fn user_token_for_code(&self, app_id: &str, app_secret: &str, redirect: &str, code: &str) -> Result<String, Failure> {
+        let request = self
+            .agent
+            .get(&self.url("oauth/access_token"))
+            .query("client_id", app_id)
+            .query("client_secret", app_secret)
+            .query("redirect_uri", redirect)
+            .query("code", code);
+        let said = self.call(request, None, Body::None)?;
+        said["access_token"].as_str().map(str::to_string).ok_or_else(|| Failure::Permanent("Meta did not give a login.".into()))
+    }
+
+    /// A long-lived user token (about 60 days) for a short-lived one. Needs the Meta app's id and secret.
+    pub fn long_lived_user_token(&self, app_id: &str, app_secret: &str, short: &str) -> Result<String, Failure> {
+        let request = self
+            .agent
+            .get(&self.url("oauth/access_token"))
+            .query("grant_type", "fb_exchange_token")
+            .query("client_id", app_id)
+            .query("client_secret", app_secret)
+            .query("fb_exchange_token", short);
+        let said = self.call(request, Some(short), Body::None)?;
+        said["access_token"].as_str().map(str::to_string).ok_or_else(|| Failure::Permanent("Meta did not give a long-lived login.".into()))
+    }
+
+    /// The Facebook Pages a user manages, with each Page's own token (which does not expire) and the Instagram account linked to it.
+    /// A Page with no Instagram account is left out.
+    pub fn pages(&self, user_token: &str) -> Result<Vec<PageInfo>, Failure> {
+        let said = self.get(
+            "me/accounts",
+            &[("fields", "id,name,access_token,instagram_business_account{id,username,profile_picture_url}"), ("limit", "100")],
+            Some(user_token),
+        )?;
+        Ok(said["data"]
+            .as_array()
+            .map(|pages| {
+                pages
+                    .iter()
+                    .filter_map(|page| {
+                        let account = &page["instagram_business_account"];
+                        Some(PageInfo {
+                            page_id: page["id"].as_str()?.to_string(),
+                            page_name: page["name"].as_str().unwrap_or("").to_string(),
+                            page_token: page["access_token"].as_str()?.to_string(),
+                            ig_user_id: account["id"].as_str()?.to_string(),
+                            ig_username: account["username"].as_str().unwrap_or("").to_string(),
+                            ig_picture: account["profile_picture_url"].as_str().map(str::to_string),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// When a token stops working, in seconds since 1970: `None` for one that never expires. Needs the Meta app's id and secret.
+    pub fn token_expiry(&self, app_id: &str, app_secret: &str, token: &str) -> Result<Option<i64>, Failure> {
+        let app_token = format!("{app_id}|{app_secret}");
+        let request = self.agent.get(&self.url("debug_token")).query("input_token", token);
+        let said = self.call(request, Some(&app_token), Body::None)?;
+        let data = &said["data"];
+        if data["is_valid"].as_bool() == Some(false) {
+            return Err(Failure::Login("Meta says this login is no longer valid.".into()));
+        }
+        Ok(data["expires_at"].as_i64().filter(|at| *at > 0))
+    }
+
+    /// The account's user name and profile picture: also proves the page's login works.
+    pub fn account(&self, ig_user_id: &str, token: &str) -> Result<(String, Option<String>), Failure> {
+        let said = self.get(ig_user_id, &[("fields", "username,profile_picture_url")], Some(token))?;
+        Ok((said["username"].as_str().unwrap_or("(no user name)").to_string(), said["profile_picture_url"].as_str().map(str::to_string)))
+    }
+
+    // ---- a cover picture
+
+    /// Puts a picture on a Page as a photo that is not published (nobody sees it on the Page), and reads back the address Instagram can
+    /// fetch it from. Needs the Page's token and the `pages_manage_posts` permission.
+    pub fn page_photo(&self, page_id: &str, token: &str, file: &Path) -> Result<PagePhoto, Failure> {
+        let bytes = std::fs::read(file).map_err(|_| Failure::Permanent("The cover picture cannot be read.".into()))?;
+        let name = file.file_name().map_or_else(|| "cover.jpg".to_string(), |name| name.to_string_lossy().replace('"', ""));
+        let boundary = format!("clipkit{:016x}", crate::now_nanos());
+        let mut body = Vec::with_capacity(bytes.len() + 512);
+        for (key, value) in [("published", "false")] {
+            body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n").as_bytes());
+        }
+        body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"source\"; filename=\"{name}\"\r\nContent-Type: image/jpeg\r\n\r\n").as_bytes());
+        body.extend_from_slice(&bytes);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let made = self.call(self.agent.post(&self.url(&format!("{page_id}/photos"))), Some(token), Body::Multipart { boundary, bytes: body })?;
+        let id = made["id"].as_str().ok_or_else(|| temporary("Facebook did not say where the picture is."))?.to_string();
+        let said = self.get(&id, &[("fields", "images")], Some(token))?;
+        let url = said["images"][0]["source"].as_str().ok_or_else(|| temporary("Facebook did not give an address for the picture."))?.to_string();
+        Ok(PagePhoto { id, url })
+    }
+
+    /// Deletes something this app made (a Page photo). Whether it worked is of no importance to the caller.
+    pub fn delete(&self, id: &str, token: &str) -> Result<(), Failure> {
+        self.call(self.agent.delete(&self.url(id)), Some(token), Body::None).map(|_| ())
+    }
+
+    // ---- posting the Reel
+
+    fn upload(&self, container: &str, file: &Path, token: &str) -> Result<(), Failure> {
+        let size = std::fs::metadata(file).map_err(|_| Failure::Permanent("The video file is gone from this Mac.".into()))?.len();
+        let body = std::fs::File::open(file).map_err(|_| Failure::Permanent("The video file cannot be read.".into()))?;
+        let address = format!("{}/ig-api-upload/{}/{container}", self.settings.upload_base.trim_end_matches('/'), self.settings.version);
+        let sent = self
+            .agent
+            .post(&address)
+            .set("Authorization", &format!("OAuth {token}"))
+            .set("offset", "0")
+            .set("file_size", &size.to_string())
+            .set("Content-Type", "application/octet-stream")
+            .set("Content-Length", &size.to_string())
+            .timeout(Duration::from_secs(1800))
+            .send(body);
+        match sent {
+            Ok(response) => {
+                let said: Value = response.into_json().unwrap_or(Value::Null);
+                if said["success"].as_bool() == Some(false) {
+                    return Err(temporary("Instagram did not accept the upload."));
+                }
+                Ok(())
+            }
+            Err(error) => Err(from_ureq(error)),
+        }
+    }
+
+    /// How far a container is: `status_code` ("IN_PROGRESS", "FINISHED", "PUBLISHED", "ERROR", "EXPIRED").
+    pub fn container_status(&self, container: &str, token: &str) -> Result<String, Failure> {
+        let said = self.get(container, &[("fields", "status_code")], Some(token))?;
+        Ok(said["status_code"].as_str().unwrap_or("").to_string())
+    }
+
+    /// Waits until Instagram has processed the video.
+    fn wait_until_ready(&self, container: &str, token: &str) -> Result<(), Failure> {
+        let began = Instant::now();
+        loop {
+            let said = self.get(container, &[("fields", "status_code,status")], Some(token))?;
+            match said["status_code"].as_str().unwrap_or("") {
+                "FINISHED" => return Ok(()),
+                "ERROR" => {
+                    let detail = said["status"].as_str().unwrap_or("");
+                    return Err(if detail.contains("2207026") {
+                        Failure::Permanent("Instagram does not accept this video's format.".into())
+                    } else {
+                        Failure::Permanent(format!("Instagram could not process the video ({}).", redact(detail)))
+                    });
+                }
+                "EXPIRED" => return Err(Failure::ContainerGone("Instagram dropped the upload; starting it again.".into())),
+                // PUBLISHED here means an earlier try got all the way: the caller finds that out first (see `post_reel`).
+                _ => {}
+            }
+            if began.elapsed() >= self.settings.poll_for {
+                return Err(temporary("Instagram is taking long to process the video."));
+            }
+            std::thread::sleep(self.settings.poll_every);
+        }
+    }
+
+    pub fn permalink(&self, media: &str, token: &str) -> Option<String> {
+        self.get(media, &[("fields", "permalink")], Some(token)).ok().and_then(|said| said["permalink"].as_str().map(str::to_string))
+    }
+
+    /// Posts a Reel to the Instagram account `ig_user_id` with that account's Page token: make a container, upload the file, wait, publish.
+    pub fn post_reel(&self, ig_user_id: &str, token: &str, reel: &Reel) -> Result<Published, Failure> {
+        check_caption(reel.caption)?;
+        // A container from an earlier try is carried on with, after asking where it stands: it may even be published already.
+        let mut container = reel.container.clone();
+        if let Some(existing) = &container {
+            match self.container_status(existing, token) {
+                Ok(status) if status == "PUBLISHED" => {
+                    return Ok(Published { media_id: existing.clone(), permalink: None });
+                }
+                Ok(status) if matches!(status.as_str(), "EXPIRED" | "ERROR") => container = None,
+                Err(Failure::ContainerGone(_)) => container = None,
+                Err(other @ (Failure::Login(_) | Failure::Permanent(_))) => return Err(other),
+                _ => {}
+            }
+        }
+        let container = match container {
+            Some(container) => {
+                if !reel.uploaded {
+                    self.upload(&container, reel.file, token)?;
+                }
+                container
+            }
+            None => {
+                let mut form = vec![("media_type", "REELS"), ("upload_type", "resumable"), ("caption", reel.caption), ("share_to_feed", if reel.share_to_feed { "true" } else { "false" })];
+                let offset;
+                match &reel.cover {
+                    Cover::Instagram => {}
+                    Cover::Url(url) => form.push(("cover_url", url)),
+                    Cover::Frame(millis) => {
+                        offset = millis.to_string();
+                        form.push(("thumb_offset", &offset));
+                    }
+                }
+                let made = self.post(&format!("{ig_user_id}/media"), &form, token)?;
+                let id = made["id"].as_str().ok_or_else(|| temporary("Instagram did not start the upload."))?.to_string();
+                (reel.progress)(Stage::Container, Some(&id));
+                self.upload(&id, reel.file, token)?;
+                id
+            }
+        };
+        (reel.progress)(Stage::Processing, Some(&container));
+        self.wait_until_ready(&container, token)?;
+        // From here on "publish" may have gone out whatever happens next.
+        (reel.progress)(Stage::Publish, None);
+        let published = match self.post(&format!("{ig_user_id}/media_publish"), &[("creation_id", &container)], token) {
+            Ok(said) => said,
+            // An answer that says "slow down" or "no" for sure means it did not publish. Trouble without such an answer (no reply, an unreadable
+            // one, a 5xx) cannot be told from a post that went out: that is for the person to look at, never for a blind retry.
+            Err(Failure::Temporary { retry_after: None, .. }) => {
+                return Err(Failure::Unsure("The answer to \"publish\" was lost, so I cannot tell whether it went out.".into()))
+            }
+            Err(other) => return Err(other),
+        };
+        let media = published["id"].as_str().ok_or_else(|| Failure::Unsure("Instagram's answer to \"publish\" had no post number.".into()))?.to_string();
+        let permalink = self.permalink(&media, token);
+        Ok(Published { media_id: media, permalink })
+    }
+}
+
+enum Body<'a> {
+    None,
+    Form(&'a [(&'a str, &'a str)]),
+    Multipart { boundary: String, bytes: Vec<u8> },
+}
+
+/// Percent-encodes a value for an address.
+fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+/// Reads a form or query string (`a=1&b=two%20words`) into pairs.
+pub fn pairs(text: &str) -> Vec<(String, String)> {
+    text.split('&')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let (key, value) = part.split_once('=').unwrap_or((part, ""));
+            (decode(key), decode(value))
+        })
+        .collect()
+}
+
+fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'+' => out.push(b' '),
+            b'%' if bytes.get(at + 1..at + 3).is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)) => {
+                out.push(u8::from_str_radix(&text[at + 1..at + 3], 16).unwrap_or(b'?'));
+                at += 2;
+            }
+            other => out.push(other),
+        }
+        at += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
