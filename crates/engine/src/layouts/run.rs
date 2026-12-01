@@ -268,6 +268,12 @@ pub fn run_files(
         secs = crate::logging::secs(began.elapsed()),
         "layouts planned"
     );
+    // The parts fetched at 720p to look at the clips' stretches are not needed once the clips have their own 1080p parts.
+    match crate::intake::drop_superseded(folder) {
+        Ok(freed) if freed > 0 => tracing::info!(megabytes = freed / 1_000_000, "the smaller parts that a taller one holds were given back"),
+        Ok(_) => {}
+        Err(error) => tracing::warn!("the smaller parts of the picture were not given back: {error:#}"),
+    }
     Ok(done.into_iter().flatten().collect())
 }
 
