@@ -57,10 +57,14 @@ pub struct Numbers {
 const ROOM: f64 = 0.2;
 
 /// The start of the clause at or after `target` (seconds of the source video) that begins within `look` seconds of it: after a stop or a pause, a breath ahead of the first word,
-/// else the first word at or after it.
+/// else the first word at or after it (`look` of 0: `target` itself when it falls in a silence).
 fn clause_start(words: &[super::ClipWord], target: f64, look: f64) -> f64 {
     const BREATH: f64 = 0.12;
     const PAUSE: f64 = 0.5;
+    // The last try cuts exactly where it is asked to when nobody is speaking there (a long silence has no start of a clause to find, and the next word can be too far in).
+    if look <= 0.0 && !words.iter().any(|word| word.start < target && word.end > target) {
+        return target;
+    }
     let mut chosen: Option<usize> = None;
     for (index, word) in words.iter().enumerate() {
         if word.start < target - 1e-6 {
@@ -631,6 +635,19 @@ mod tests {
         assert!(later.set_hook(true).unwrap());
         assert!(later.kept[0].start > 108.8 && later.kept[0].start < 109.1, "{:?}", later.kept);
         assert!(later.video_seconds() <= 60.0);
+    }
+
+    #[test]
+    fn a_clip_with_a_long_silence_where_the_cut_falls_is_cut_in_the_silence_so_that_its_moment_keeps_room() {
+        // Words at the start, then nothing from 103 to 108.6 s; the moment is at 114 s (14 s in). The excess is 4.3 s: the next word is at 108.6, which would leave only 5.4 s
+        // before the moment, so the cut is made in the silence at the 4.3 s.
+        let mut clip = clip_of(&[(100.0, 158.3)]);
+        clip.words = vec![word("a", 100.0, 100.3), word("b", 101.0, 101.4), word("c", 102.5, 102.9), word("d", 108.6, 109.0), word("e", 109.5, 110.0), word("f", 114.0, 114.5)];
+        clip.best_moment = Some(BestMoment { start: 114.0, end: 120.0, by: MomentBy::Rules });
+        assert!(clip.set_hook(true).unwrap());
+        assert!(clip.lead().is_some(), "{:?}", clip.lead_or_why());
+        assert!(clip.kept[0].start > 104.0 && clip.kept[0].start < 105.0, "{:?}", clip.kept);
+        assert!(clip.video_seconds() <= 60.0);
     }
 
     #[test]
