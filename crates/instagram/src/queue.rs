@@ -575,13 +575,12 @@ impl Worker {
         if let (Failure::Login(_), Some(account)) = (failure, &account) {
             self.instagram.set_needs_reconnect(account, true);
         }
-        let reconnect = matches!(failure, Failure::Login(_));
         self.queue.change(id, |post| {
             post.state = State::Failed;
             post.unsure = matches!(failure, Failure::Unsure(_));
             post.retry_at = None;
             let hint = match failure {
-                Failure::Login(_) if reconnect => " Press Reconnect in Settings → Instagram, then Retry.",
+                Failure::Login(_) => " Press Reconnect in Settings → Instagram, then Retry.",
                 Failure::Unsure(_) => " Look at the account on Instagram first; if the Reel is not there, press Retry.",
                 _ => "",
             };
