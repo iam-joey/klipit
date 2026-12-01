@@ -8,7 +8,12 @@
 //! and measured where only the game is (everywhere but the streamer's camera): how bright it is and how much it varies from pixel to pixel
 //! (a black or near-black picture has neither), and whether it changes completely from one look to the next (a hard cut).
 //!
-//! * a clip whose last seconds hold a black stretch (two seconds or more, or any that runs to the end) ends where the black starts, keeping
+//! A picture is also "empty" when it is a dark or flat screen that hardly changes from one look to the next (a loading screen with a spinner or a tip on
+//! a dark background, a flat colour with a logo): the mean step of a pixel under [`STILL`] while the picture is dim ([`DIM_MEAN`]) and plain
+//! ([`DIM_SPREAD`]) or flat whatever its brightness ([`FLAT_SPREAD`]). Dark gameplay is not that: something always moves in it, the camera, a light, a character, and
+//! its steps are many times [`STILL`]; brightness alone never makes a picture empty.
+//!
+//! * a clip whose last seconds hold a black or empty stretch (two seconds or more, or any that runs to the end) ends where it starts, keeping
 //!   up to [`MOST_KEPT`] seconds of it when the streamer is still reacting (words or a laugh), and ending on a finished line, never through a word;
 //! * a clip never ends within [`AFTER_CUT`] seconds after a hard cut into another scene (the picture and the one before it have nothing in
 //!   common): it ends before the cut;
@@ -34,6 +39,13 @@ pub const MARK: &str = "blank screen:";
 /// Twitch stream: its black loading screen reads 3 or less (12 at the fade), its dark night scenes and its red "wasted" screen 17 and brighter.
 const BLACK_MEAN: f32 = 6.0;
 const BLACK_SPREAD: f32 = 25.0;
+/// A near-static screen: the game part changes from the look before by less than this on average per pixel (of 255). Calibrated on the Kick stream (clip 10's black
+/// loading screen reads 0.0 to 0.1 for six seconds; the darkest night driving, 0.3 and up at every look, usually 3 or more).
+const STILL: f32 = 0.25;
+/// With it, a picture is a dark loading screen when it is this dim (mean, of 255) and this plain (spread), or a flat one whatever its brightness when its spread is under [`FLAT_SPREAD`].
+const DIM_MEAN: f32 = 40.0;
+const DIM_SPREAD: f32 = 45.0;
+const FLAT_SPREAD: f32 = 10.0;
 /// A hard cut into another scene: the game part differs from the look before this much (the mean step of a pixel, of 255) and has almost
 /// nothing in common with it (the correlation of their 8 x 4 grids of brightness, 1 for the same picture), while the looks on both sides of it are calm (a
 /// step under [`CALM`]): a fast turn of the game's camera changes the picture as much, look after look, and is not a cut. And the clip's last look is
@@ -82,6 +94,23 @@ impl Look {
     pub fn is_black(&self) -> bool {
         self.mean < BLACK_MEAN && self.spread < BLACK_SPREAD
     }
+
+    /// A dark or flat picture that is not moving (see the module's words): a loading screen. (`change` is 0 for the first look of a read, so [`is_empty`] does not ask it of that one.)
+    fn is_static_dull(&self) -> bool {
+        self.change < STILL && self.is_dull_picture()
+    }
+
+    /// A dim, plain picture or a flat one, whether or not it moves.
+    fn is_dull_picture(&self) -> bool {
+        (self.mean < DIM_MEAN && self.spread < DIM_SPREAD) || self.spread < FLAT_SPREAD
+    }
+}
+
+/// Whether the look at `index` shows nothing: black, or a dark or flat screen that is still.
+fn is_empty(looks: &[Look], index: usize) -> bool {
+    // (The first look has nothing before it: whether it is still is what the second look says of it.)
+    let still = if index == 0 { looks[0].is_dull_picture() && looks.get(1).is_some_and(|next| next.change < STILL) } else { looks[index].is_static_dull() };
+    looks[index].is_black() || still
 }
 
 /// The looks of grey frames of [`WIDTH`] x [`HEIGHT`], measured outside the camera's box (the whole picture when there is no camera).
@@ -168,14 +197,14 @@ fn is_cut(looks: &[Look], index: usize) -> bool {
         && looks.get(index + 1).map_or(true, |after| after.change < CALM)
 }
 
-/// The runs of black looks: from the first look of each to one past the last.
+/// The runs of empty looks (black, or a dark or flat screen that is still): from the first look of each to one past the last.
 pub fn black_runs(looks: &[Look]) -> Vec<(usize, usize)> {
     let mut runs = Vec::new();
     let mut at = 0;
     while at < looks.len() {
-        if looks[at].is_black() {
+        if is_empty(looks, at) {
             let first = at;
-            while at < looks.len() && looks[at].is_black() {
+            while at < looks.len() && is_empty(looks, at) {
                 at += 1;
             }
             runs.push((first, at));
@@ -260,9 +289,15 @@ pub fn end_for(looks: &[Look], from: f64, start: f64, end: f64, keep: Keep, hear
     if let Some(run) = runs.iter().find(wanted) {
         let black = at(from, run.0).max(start);
         let kept = if reacting_in(heard, black, black + MOST_KEPT) { MOST_KEPT } else { 0.0 };
-        let plain = black + kept;
-        let limit = plain + if kept > 0.0 { SLACK } else { 0.0 };
-        let why = format!("the clip's last seconds were a black screen from {black:.1} s");
+        let mut plain = black + kept;
+        let mut limit = plain + if kept > 0.0 { SLACK } else { 0.0 };
+        // The moment's aftermath may run a little into the black (a "wasted" screen that fades to black): the clip then ends where the aftermath does, never after more than
+        // [`MOST_KEPT`] seconds of the black, so that the rule of the aftermath and the rule of the black do not shut each other out.
+        if plain < floor && floor - black <= MOST_KEPT {
+            plain = floor;
+            limit = floor + SLACK;
+        }
+        let why = format!("the clip's last seconds were a black or empty screen from {black:.1} s");
         return match settled(heard.transcript, limit.min(end), plain.min(end), floor) {
             Some(new) if new < end - 0.1 => Verdict::Moved(new, why),
             Some(_) => Verdict::Fine,
@@ -290,7 +325,7 @@ pub fn end_for(looks: &[Look], from: f64, start: f64, end: f64, keep: Keep, hear
 /// Where a clip that opens on a black picture starts instead: where the picture comes, at the start of the line said then (a breath ahead of it),
 /// when that is within three seconds of it.
 pub fn start_for(looks: &[Look], from: f64, start: f64, end: f64, keep: Keep, heard: &Heard) -> Verdict {
-    let black = looks.iter().take_while(|look| look.is_black()).count();
+    let black = (0..looks.len()).take_while(|index| is_empty(looks, *index)).count();
     if (black as f64) / (FPS as f64) < LEAST_AT_START {
         return Verdict::Fine;
     }
@@ -303,7 +338,7 @@ pub fn start_for(looks: &[Look], from: f64, start: f64, end: f64, keep: Keep, he
         None => picture,
     }
     .max(start);
-    let why = format!("the clip opened on a black screen until {picture:.1} s");
+    let why = format!("the clip opened on a black or empty screen until {picture:.1} s");
     if end - new < shortest_kept() || new > keep.moment_start - 1.0 {
         return Verdict::Left(format!("{why}, but starting after it would leave the clip under {:.0} s or cut its moment", shortest_kept()));
     }
@@ -478,6 +513,71 @@ mod tests {
     }
 
     #[test]
+    fn a_dark_or_flat_screen_that_hardly_changes_is_empty_and_dark_gameplay_that_moves_is_not() {
+        // A dark loading screen with a spinner: dim, plain, still.
+        assert!(look(22.0, 30.0, 0.05, 1.0).is_static_dull());
+        // A flat bright screen with a logo, still.
+        assert!(look(180.0, 6.0, 0.0, 1.0).is_static_dull());
+        // Dark gameplay: the steps are many times the still limit even in the darkest night driving (the Kick stream's read 0.3 or more, mostly over 3).
+        assert!(!look(15.0, 25.0, 1.5, 1.0).is_static_dull());
+        assert!(!look(15.0, 25.0, 0.4, 1.0).is_static_dull());
+        // A bright, detailed picture that holds still (a pause screen) is not a loading screen by this rule, and neither is a dim but detailed one.
+        assert!(!look(100.0, 45.0, 0.0, 1.0).is_static_dull());
+        assert!(!look(30.0, 60.0, 0.0, 1.0).is_static_dull());
+        // Brightness alone never counts: a dim, moving picture is play.
+        assert!(!look(8.0, 30.0, 6.0, 1.0).is_static_dull());
+        // Runs: the first look of a read is judged by the second, and a dull stretch is a run as a black one is.
+        let mut looks = many(FPS, || play(1.0));
+        looks.extend(many(3 * FPS, || look(22.0, 30.0, 0.05, 1.0)));
+        looks.extend(many(FPS, || play(1.0)));
+        assert_eq!(black_runs(&looks), vec![(FPS, 4 * FPS)]);
+        assert_eq!(black_runs(&[look(22.0, 30.0, 0.0, 1.0), look(22.0, 30.0, 0.0, 1.0), play(1.0)]), vec![(0, 2)]);
+    }
+
+    #[test]
+    fn a_clip_that_ends_on_a_dark_loading_screen_ends_where_it_starts_and_dark_play_is_left_alone() {
+        let transcript = transcript(&[("so that is it", 108.0, 111.8)]);
+        let heard = Heard { transcript: &transcript, reacting: &quiet };
+        let keep = Keep { moment_start: 90.0, moment_end: 92.0 };
+        // 12 s of play from 100 s, then 6 s of a dark loading screen with a tip (not black: it has a spinner and text), to the clip's end at 118 s.
+        let mut loading = many(12 * FPS, || play(1.0));
+        loading.extend(many(6 * FPS, || look(20.0, 32.0, 0.05, 2.0)));
+        match end_for(&loading, 100.0, 80.0, 118.0, keep, &heard) {
+            Verdict::Moved(end, why) => {
+                assert!(end > 111.7 && end <= 112.0, "{end}");
+                assert!(why.contains("black or empty screen from 112.0"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
+        // The same dark scene but moving (night driving) is play: the clip is as it is.
+        let mut night = many(12 * FPS, || play(1.0));
+        night.extend(many(6 * FPS, || look(20.0, 32.0, 2.5, 2.0)));
+        assert_eq!(end_for(&night, 100.0, 80.0, 118.0, keep, &heard), Verdict::Fine);
+        // A clip that opens on one starts where the picture comes.
+        let mut opening = many(3 * FPS, || look(20.0, 32.0, 0.05, 2.0));
+        opening.extend(many(5 * FPS, || play(1.0)));
+        assert!(matches!(start_for(&opening, 100.0, 100.0, 150.0, Keep { moment_start: 130.0, moment_end: 132.0 }, &Heard { transcript: &Transcript { words: vec![], sentences: vec![], ..transcript.clone() }, reacting: &quiet }), Verdict::Moved(start, _) if (start - 103.0).abs() < 0.01));
+    }
+
+    #[test]
+    fn a_wasted_screen_that_fades_to_black_inside_the_aftermath_ends_the_clip_at_the_end_of_the_aftermath() {
+        // The moment ends at 91 s; the picture is black from 91.75 s (to 98 s), the clip 70..110 ends in the next scene. The aftermath runs to 93 s, 1.25 s into the black.
+        let silent = Transcript { words: vec![], sentences: vec![], language: "en".into(), model: "test".into() };
+        let heard = Heard { transcript: &silent, reacting: &quiet };
+        let mut looks = many(7 * FPS + 3, || play(1.0));
+        looks.extend(many(7 * FPS, black));
+        looks.extend(many(6 * FPS, || play(3.0)));
+        let keep = Keep { moment_start: 89.0, moment_end: 91.0 };
+        match end_for(&looks, 84.0, 70.0, 104.5, keep, &heard) {
+            Verdict::Moved(end, _) => assert!((end - 93.0).abs() < 0.01, "{end}"),
+            other => panic!("{other:?}"),
+        }
+        // With the black starting more than 1.5 s before the aftermath ends, the clip is left (the moment would be cut).
+        let late = Keep { moment_start: 94.0, moment_end: 96.0 };
+        assert!(matches!(end_for(&looks, 84.0, 70.0, 104.5, late, &heard), Verdict::Left(_)));
+    }
+
+    #[test]
     fn a_clip_whose_last_seconds_go_black_before_a_new_scene_ends_where_the_black_starts() {
         // Looks from stream second 100: 9 s of play, 6 s of black, 4 s of a new scene; the clip is 70..119 and ends in the new scene.
         let mut looks = many(9 * FPS, || play(1.0));
@@ -490,7 +590,7 @@ mod tests {
         match end_for(&looks, 100.0, 70.0, 119.0, keep, &heard) {
             Verdict::Moved(end, why) => {
                 assert!(end > 108.4 && end < 109.2, "{end}");
-                assert!(why.contains("black screen from 109.0"), "{why}");
+                assert!(why.contains("black or empty screen from 109.0"), "{why}");
             }
             other => panic!("{other:?}"),
         }
@@ -535,8 +635,8 @@ mod tests {
         let keep = Keep { moment_start: 95.0, moment_end: 97.0 };
         assert!(matches!(end_for(&looks, 100.0, 90.0, 119.0, keep, &heard), Verdict::Moved(..)));
         assert!(matches!(end_for(&looks, 100.0, 100.0, 119.0, keep, &heard), Verdict::Left(note) if note.contains("under 15")));
-        // The moment's last second is 108 s: the clip needs 2 s of aftermath, so it cannot end at 109.
-        let late = Keep { moment_start: 106.0, moment_end: 108.0 };
+        // The moment's last second is 109.5 s: the clip needs 2 s of aftermath, which is 2.5 s into the black (more than the 1.5 s of it that is kept), so it cannot end at 109.
+        let late = Keep { moment_start: 106.0, moment_end: 109.5 };
         assert!(matches!(end_for(&looks, 100.0, 70.0, 119.0, late, &heard), Verdict::Left(note) if note.contains("moment")));
     }
 
@@ -589,7 +689,7 @@ mod tests {
         match start_for(&looks, 50.0, 50.0, 110.0, keep, &heard) {
             Verdict::Moved(start, why) => {
                 assert!(start >= 52.65 && start <= 52.9, "{start}");
-                assert!(why.contains("black screen until 53.0"), "{why}");
+                assert!(why.contains("black or empty screen until 53.0"), "{why}");
             }
             other => panic!("{other:?}"),
         }
