@@ -231,7 +231,7 @@ export function PostDialog({ videoKey, card, onQueued, onClose }: { videoKey: st
       <div className="dialog-actions">
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="primary" busy={busy} disabled={!ready || !status} onClick={() => void post()}>
-          {later ? "Schedule post" : chosen.length > 1 ? `Post to ${chosen.length} accounts` : "Post now"}
+          {later ? "Schedule post" : chosen.length > 1 ? `Post to ${chosen.length} accounts` : "Post"}
         </Button>
       </div>
     </Dialog>
