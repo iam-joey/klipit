@@ -31,7 +31,7 @@ pub fn redirect_url() -> String {
 
 /// What the app asks Facebook for: listing the Pages and their Instagram accounts, publishing Reels, and putting the cover picture on a Page
 /// as a photo that is not published.
-pub const SCOPES: [&str; 5] = ["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement", "pages_manage_posts"];
+pub const SCOPES: [&str; 6] = ["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"];
 
 pub(crate) fn now_nanos() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64)

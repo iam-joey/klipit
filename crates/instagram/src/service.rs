@@ -199,8 +199,10 @@ impl Instagram {
         crate::redact::know_secret(&long);
         let pages = self.client.pages(&long).map_err(|failure| problem_of(&failure))?;
         if pages.is_empty() {
+            let sees = self.client.what_login_sees(&long);
             return Err(Problem::new(Code::NotFound, "Clipkit could not find an Instagram account here.")
-                .fix("Is your Instagram a professional account (Creator or Business) linked to a Facebook Page? When Facebook asks which Pages to allow, tick every one.")
+                .fix("Is your Instagram a professional account (Creator or Business) linked to a Facebook Page? Press Connect again, and when Facebook asks which Pages and businesses to allow, tick every one.")
+                .detail(sees)
                 .into());
         }
         let mut kept = Vec::new();

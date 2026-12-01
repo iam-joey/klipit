@@ -283,32 +283,79 @@ impl Client {
     }
 
     /// The Facebook Pages a user manages, with each Page's own token (which does not expire) and the Instagram account linked to it.
-    /// A Page with no Instagram account is left out.
+    /// A Page with no Instagram account is left out. Pages that sit in a Meta business portfolio are not always in `me/accounts`, so the
+    /// portfolios' own and client Pages are read too (that needs `business_management`; if it is missing they are simply not found).
     pub fn pages(&self, user_token: &str) -> Result<Vec<PageInfo>, Failure> {
-        let said = self.get(
-            "me/accounts",
-            &[("fields", "id,name,access_token,instagram_business_account{id,username,profile_picture_url}"), ("limit", "100")],
-            Some(user_token),
-        )?;
-        Ok(said["data"]
-            .as_array()
-            .map(|pages| {
-                pages
+        const FIELDS: &str = "id,name,access_token,instagram_business_account{id,username,profile_picture_url}";
+        let mut raw: Vec<Value> = Vec::new();
+        let said = self.get("me/accounts", &[("fields", FIELDS), ("limit", "100")], Some(user_token))?;
+        raw.extend(said["data"].as_array().cloned().unwrap_or_default());
+        if let Ok(businesses) = self.get("me/businesses", &[("fields", "id"), ("limit", "100")], Some(user_token)) {
+            for business in businesses["data"].as_array().cloned().unwrap_or_default() {
+                let Some(id) = business["id"].as_str() else { continue };
+                for edge in ["owned_pages", "client_pages"] {
+                    if let Ok(said) = self.get(&format!("{id}/{edge}"), &[("fields", FIELDS), ("limit", "100")], Some(user_token)) {
+                        raw.extend(said["data"].as_array().cloned().unwrap_or_default());
+                    }
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut found = Vec::new();
+        for mut page in raw {
+            let Some(page_id) = page["id"].as_str().map(str::to_string) else { continue };
+            if !seen.insert(page_id.clone()) {
+                continue;
+            }
+            if page["access_token"].as_str().is_none() || page["instagram_business_account"]["id"].as_str().is_none() {
+                if let Ok(more) = self.get(&page_id, &[("fields", FIELDS)], Some(user_token)) {
+                    page = more;
+                }
+            }
+            let account = &page["instagram_business_account"];
+            let (Some(page_token), Some(ig_user_id)) = (page["access_token"].as_str(), account["id"].as_str()) else { continue };
+            found.push(PageInfo {
+                page_id,
+                page_name: page["name"].as_str().unwrap_or("").to_string(),
+                page_token: page_token.to_string(),
+                ig_user_id: ig_user_id.to_string(),
+                ig_username: account["username"].as_str().unwrap_or("").to_string(),
+                ig_picture: account["profile_picture_url"].as_str().map(str::to_string),
+            });
+        }
+        Ok(found)
+    }
+
+    /// What Facebook let this login see, in plain words, for when no account is found: the Pages it lists and the permissions granted.
+    pub fn what_login_sees(&self, user_token: &str) -> String {
+        let pages = self
+            .get("me/accounts", &[("fields", "name,instagram_business_account"), ("limit", "100")], Some(user_token))
+            .map(|said| {
+                let list = said["data"].as_array().cloned().unwrap_or_default();
+                let named: Vec<String> = list
                     .iter()
-                    .filter_map(|page| {
-                        let account = &page["instagram_business_account"];
-                        Some(PageInfo {
-                            page_id: page["id"].as_str()?.to_string(),
-                            page_name: page["name"].as_str().unwrap_or("").to_string(),
-                            page_token: page["access_token"].as_str()?.to_string(),
-                            ig_user_id: account["id"].as_str()?.to_string(),
-                            ig_username: account["username"].as_str().unwrap_or("").to_string(),
-                            ig_picture: account["profile_picture_url"].as_str().map(str::to_string),
-                        })
+                    .map(|page| {
+                        let name = page["name"].as_str().unwrap_or("(no name)");
+                        if page["instagram_business_account"]["id"].is_string() { format!("{name} (has Instagram)") } else { format!("{name} (no Instagram linked)") }
                     })
-                    .collect()
+                    .collect();
+                if named.is_empty() { "Pages Facebook gave: none".to_string() } else { format!("Pages Facebook gave: {}", named.join(", ")) }
             })
-            .unwrap_or_default())
+            .unwrap_or_else(|_| "Pages Facebook gave: could not ask".to_string());
+        let granted = self
+            .get("me/permissions", &[], Some(user_token))
+            .map(|said| {
+                let list = said["data"].as_array().cloned().unwrap_or_default();
+                let mut yes = Vec::new();
+                let mut no = Vec::new();
+                for item in list {
+                    let name = item["permission"].as_str().unwrap_or("").to_string();
+                    if item["status"].as_str() == Some("granted") { yes.push(name) } else { no.push(name) }
+                }
+                format!("Permissions granted: {}{}", if yes.is_empty() { "none".to_string() } else { yes.join(", ") }, if no.is_empty() { String::new() } else { format!(" · declined: {}", no.join(", ")) })
+            })
+            .unwrap_or_else(|_| "Permissions granted: could not ask".to_string());
+        format!("{pages}\n{granted}")
     }
 
     /// When a token stops working, in seconds since 1970: `None` for one that never expires. Needs the Meta app's id and secret.

@@ -5,7 +5,7 @@ import { toProblem } from "../lib/problem";
 import type { Bridge, EngineEvent, InstagramAccount, InstagramPost, InstagramState, InstagramStatus } from "./types";
 
 const REDIRECT = "http://localhost:47813/instagram/callback";
-const SCOPES = ["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement", "pages_manage_posts"];
+const SCOPES = ["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"];
 
 const ACCOUNTS: InstagramAccount[] = [
   { ig_user_id: "17841400000001", username: "podcastpage", picture: null, page_id: "PAGE1", page_name: "Podcast FB Page", needs_reconnect: false },
