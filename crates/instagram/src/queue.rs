@@ -117,11 +117,23 @@ pub struct Exported {
     pub cover_frame_ms: u64,
 }
 
+/// Why a clip could not be made ready, in plain words.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExportIssue {
+    /// Something else is being done to this video (the person is changing its look): try again in a little while.
+    Busy(String),
+    /// It cannot be made.
+    Failed(String),
+}
+
 /// Makes a clip ready to post. The app's one exports it through the engine's runner; the tests' one makes a file.
 pub trait Exporter: Send + Sync {
-    /// Exports the clip at full quality with its current settings. `Err` is in plain words.
-    fn export(&self, video_key: &str, clip_id: &str) -> Result<Exported, String>;
+    /// Exports the clip at full quality with its current settings.
+    fn export(&self, video_key: &str, clip_id: &str) -> Result<Exported, ExportIssue>;
 }
+
+/// How long a post waits when its video is busy before it asks again.
+const BUSY_WAIT: i64 = 20;
 
 type Notify = Box<dyn Fn(&Post) + Send + Sync>;
 type Now = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -418,7 +430,16 @@ impl Worker {
         };
         let exported = match self.exporter.export(&post.video_key, &post.clip_id) {
             Ok(exported) => exported,
-            Err(message) => return self.give_up(&id, &message),
+            Err(ExportIssue::Failed(message)) => return self.give_up(&id, &message),
+            Err(ExportIssue::Busy(message)) => {
+                let retry_at = self.queue.now() + BUSY_WAIT;
+                self.queue.change(&id, |post| {
+                    post.state = State::Queued;
+                    post.retry_at = Some(retry_at);
+                    post.detail = Some(message.clone());
+                });
+                return;
+            }
         };
         self.queue.change(&id, |post| {
             post.state = State::Uploading;

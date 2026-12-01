@@ -11,7 +11,7 @@ use serde_json::json;
 
 use crate::fake::{page_token, FakeMeta, Trouble, LONG_TOKEN, SHORT_TOKEN};
 use crate::graph::{Client, Cover, Failure, GraphSettings, Reel, Stage};
-use crate::queue::{Exported, Exporter, NewPost, Queue, State, Worker};
+use crate::queue::{ExportIssue, Exported, Exporter, NewPost, Queue, State, Worker};
 use crate::secrets::{Memory, APP_ID, APP_SECRET};
 use crate::service::Instagram;
 
@@ -315,7 +315,7 @@ mod graph {
 struct FakeExporter {
     dir: PathBuf,
     calls: Mutex<Vec<(String, String)>>,
-    fail: Mutex<Option<String>>,
+    fail: Mutex<Option<ExportIssue>>,
     cover: bool,
 }
 
@@ -326,10 +326,10 @@ impl FakeExporter {
 }
 
 impl Exporter for FakeExporter {
-    fn export(&self, video_key: &str, clip_id: &str) -> Result<Exported, String> {
+    fn export(&self, video_key: &str, clip_id: &str) -> Result<Exported, ExportIssue> {
         self.calls.lock().unwrap().push((video_key.into(), clip_id.into()));
-        if let Some(message) = self.fail.lock().unwrap().clone() {
-            return Err(message);
+        if let Some(issue) = self.fail.lock().unwrap().clone() {
+            return Err(issue);
         }
         let cover = self.dir.join("cover.jpg");
         std::fs::write(&cover, [0xFFu8, 0xD8, 0xFF, 0xD9]).unwrap();
@@ -647,7 +647,7 @@ mod queue {
     #[test]
     fn an_export_that_fails_fails_the_post_with_its_reason_and_a_post_can_be_taken_off_the_list() {
         let rig = Rig::new("export");
-        *rig.exporter.fail.lock().unwrap() = Some("There is not enough room on this Mac.".into());
+        *rig.exporter.fail.lock().unwrap() = Some(ExportIssue::Failed("There is not enough room on this Mac.".into()));
         let post = rig.ask(&[PODCAST], None).unwrap().remove(0);
         rig.worker.tick();
         let failed = rig.only();
@@ -659,6 +659,22 @@ mod queue {
         let later = rig.ask(&[PODCAST], Some(rig.now.load(Ordering::Relaxed) + 7200)).unwrap().remove(0);
         assert!(rig.worker.queue.remove(&later.id).unwrap());
         assert!(!rig.worker.tick());
+    }
+
+    #[test]
+    fn a_video_that_is_busy_makes_the_post_wait_and_ask_again_without_using_up_a_try() {
+        let rig = Rig::new("busyvideo");
+        *rig.exporter.fail.lock().unwrap() = Some(ExportIssue::Busy("This video is being changed; the post waits for it.".into()));
+        rig.ask(&[PODCAST], None).unwrap();
+        rig.worker.tick();
+        let post = rig.only();
+        assert_eq!((post.state, post.attempts), (State::Queued, 0));
+        assert!(post.detail.as_deref().unwrap().contains("being changed"));
+        assert!(!rig.worker.tick(), "it waits a little");
+        *rig.exporter.fail.lock().unwrap() = None;
+        rig.now.store(post.retry_at.unwrap() + 1, Ordering::Relaxed);
+        rig.worker.tick();
+        assert_eq!(rig.only().state, State::Posted);
     }
 
     #[test]

@@ -686,6 +686,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clipkit-engine",
+ "clipkit-instagram",
  "serde",
  "serde_json",
  "tauri",

@@ -6,6 +6,7 @@ import { toProblem } from "../lib/problem";
 import { SwearSelect } from "../lib/swears";
 import { Button, Card, ErrorNotice, PageHeader, Setting, Switch } from "../ui";
 import { AboutCard, Licences } from "./About";
+import { InstagramCard } from "./InstagramCard";
 import { StorageCard } from "./StorageCard";
 import { UsageCard } from "./Usage";
 
@@ -257,6 +258,8 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
       <Card>
         <AtOnceSetting value={settings.videos_at_once} mac={mac} onChange={(videos_at_once) => update({ videos_at_once })} />
       </Card>
+
+      <InstagramCard />
 
       <UsageCard />
 

@@ -41,7 +41,7 @@ fn download_job(id: &str) -> String {
 }
 
 /// Runs slow work off the window's thread.
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Reply<T> + Send + 'static) -> Reply<T> {
+pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Reply<T> + Send + 'static) -> Reply<T> {
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|error| {

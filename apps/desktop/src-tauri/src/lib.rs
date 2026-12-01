@@ -9,6 +9,7 @@ mod chat;
 mod commands;
 mod events;
 mod guard;
+mod instagram;
 mod jobs;
 mod logs;
 mod menu;
@@ -42,7 +43,7 @@ pub fn run() {
             let handle = app.handle().clone();
             let stats =
                 clipkit_engine::stats::Collector::new(&app.package_info().version.to_string());
-            app.manage(clipkit_engine::runner::Runner::start(move |event| {
+            let runner = clipkit_engine::runner::Runner::start(move |event| {
                 // First: a finished job's numbers (and the Run details of its video) are written before the window hears that it is
                 // done, so that the screen finds them. It is a few lines of text.
                 stats.observe(&event);
@@ -51,7 +52,10 @@ pub fn run() {
                     events::send(&handle, &event);
                     notify::ready(&handle, &event);
                 }
-            })?);
+            })?;
+            // Posts to Instagram wait in a saved list and are carried out one at a time; a post whose time came while the app was closed goes now.
+            app.manage(instagram::start(app.handle(), runner.clone()));
+            app.manage(runner);
             menu::install(app.handle())?;
             probe::start(app.handle());
             updates::start(app.handle());
@@ -115,6 +119,16 @@ pub fn run() {
             commands::restyle,
             commands::show_more,
             commands::set_camera,
+            instagram::instagram_status,
+            instagram::instagram_save_app,
+            instagram::instagram_connect,
+            instagram::instagram_cancel_connect,
+            instagram::instagram_remove_account,
+            instagram::instagram_check_accounts,
+            instagram::instagram_posts,
+            instagram::instagram_post,
+            instagram::instagram_retry,
+            instagram::instagram_remove_post,
             commands::export_clips,
             commands::export_place,
             commands::transcript_text,
@@ -146,6 +160,7 @@ pub fn run() {
                 tracing::info!("the app is closing");
                 // A chat's Claude Code program ends with the app.
                 app.state::<chat::Chats>().close_all();
+                app.state::<instagram::Posting>().stop();
                 clipkit_engine::logging::flush();
             }
         });

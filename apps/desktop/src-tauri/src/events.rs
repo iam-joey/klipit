@@ -23,6 +23,8 @@ pub enum Event {
     },
     /// The app's own update: looked for, downloading, ready to install.
     Update { status: Status },
+    /// A post to Instagram changed: a step further, done, or failed.
+    Instagram { post: clipkit_instagram::queue::Post },
 }
 
 pub fn send(app: &AppHandle, event: &impl Serialize) {

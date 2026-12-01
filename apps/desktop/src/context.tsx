@@ -42,6 +42,14 @@ export function useOpenSetup(): (() => void) | null {
   return useContext(OpenSetupContext);
 }
 
+const OpenSettingsContext = createContext<(() => void) | null>(null);
+export const OpenSettingsProvider = OpenSettingsContext.Provider;
+
+/** Goes to the Settings screen (to connect Instagram, say); null where there is no such screen (the tests'). */
+export function useOpenSettings(): (() => void) | null {
+  return useContext(OpenSettingsContext);
+}
+
 /** A menu item asked for a screen. */
 export function useNavigation(listener: (screen: Screen) => void) {
   useSubscription(useBridge().onNavigate, listener);

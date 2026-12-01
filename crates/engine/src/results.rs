@@ -560,6 +560,40 @@ pub fn open(key: &str, job: Option<JobView>) -> Result<Results> {
     })
 }
 
+/// The size a clip is exported at when it is going to Instagram (and when no other is chosen): 1080p, or the most the video offers when it cannot do
+/// that. Never 4K, which is wider than Instagram takes.
+pub fn post_size(key: &str) -> Result<String> {
+    let manifest = intake::open(&folder_of(key))?;
+    Ok(size::choose(&manifest.info, None)?.width().to_string())
+}
+
+/// What an export for posting made of a clip: the video, the cover next to it, and the second of the video the cover shows (used when the cover
+/// picture cannot be sent and a frame of the video stands in for it).
+#[derive(Debug, Clone)]
+pub struct PostFiles {
+    pub file: PathBuf,
+    pub cover: Option<PathBuf>,
+    pub cover_second: f64,
+}
+
+/// Where the last export of a clip (at the size and with the music choice of the settings, as `post_size` says) is, with its cover.
+/// Fails in plain words when the clip has not been exported.
+pub fn post_files(key: &str, id: &str) -> Result<PostFiles> {
+    let folder = folder_of(key);
+    let manifest = intake::open(&folder)?;
+    let size = size::choose(&manifest.info, None)?;
+    let songs = crate::settings::load().export_songs;
+    let file = batch::exported_file(&folder, id, (Mode::Final, songs), size).ok_or_else(|| {
+        Problem::new(Code::Unexpected, "The clip was exported, but its file cannot be found.").fix("Export the clip again.")
+    })?;
+    let clip = clip_of(key, id)?;
+    // A gaming reel's cover is a frame of the reel, at its striking second. The other covers are made from the source picture, so no second of
+    // the reel is the cover: the first second shows the speaker with the hook title over them.
+    let seconds = if crate::gaming::is_gaming_clip(&clip) { crate::gaming::cover::cover_second(&clip) } else { 1.0 };
+    let seconds = seconds.min((clip.kept.iter().map(|span| span.seconds()).sum::<f64>() / 2.0).max(0.0));
+    Ok(PostFiles { cover: Some(cover::file_path(&file)).filter(|cover| cover.is_file()), file, cover_second: seconds.max(0.0) })
+}
+
 /// Where an export of a video's clips would go now, for the export dialog to show before anything is made.
 #[derive(Debug, Clone, Serialize)]
 pub struct ExportPlace {
