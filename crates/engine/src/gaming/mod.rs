@@ -373,7 +373,8 @@ pub fn see(home: &Path, folder: &Path, spans: &[(f64, f64)], cancel: &AtomicBool
     };
     let seen = |track: &visual::Track, from: f64, to: f64| {
         let (a, b) = (from as usize, (to as usize).min(track.covered.len()));
-        b > a && track.covered[a..b].iter().filter(|c| **c).count() * 2 >= b - a
+        // (A span read before brightness was measured is read again for it.)
+        b > a && track.covered[a..b].iter().filter(|c| **c).count() * 2 >= b - a && track.bright[a..b.min(track.bright.len())].iter().filter(|v| **v >= 0.0).count() * 2 >= b - a
     };
     let missing: Vec<&(f64, f64)> = spans
         .iter()

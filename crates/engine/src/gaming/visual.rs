@@ -51,6 +51,10 @@ pub struct Track {
     /// evenly spaced columns. 0.26 to 0.6 for plain pictures, 0.83 for a pixelated one.
     #[serde(default)]
     pub blocky: Vec<f32>,
+    /// How bright the game picture is (its mean grey, 0 to 255, outside the camera), read with the rest of the picture; -1 where it was not read (a track made before
+    /// brightness was measured). A dark night scene is hard to see on a phone: the picking marks such clips down a little (see [`super::gate::dark_penalty`]).
+    #[serde(default)]
+    pub bright: Vec<f32>,
     /// Lines of text in the game picture (menus and maps are full of them), read about once a second.
     #[serde(default)]
     pub lines: Vec<f32>,
@@ -84,6 +88,7 @@ pub struct Second {
     pub detail: f32,
     pub still: f32,
     pub blocky: f32,
+    pub bright: f32,
 }
 
 impl Track {
@@ -96,6 +101,7 @@ impl Track {
             detail: vec![0.0; seconds],
             still: vec![0.0; seconds],
             blocky: vec![0.0; seconds],
+            bright: vec![-1.0; seconds],
             lines: vec![0.0; seconds],
             looks: vec![super::face::Looks::default(); seconds],
             expr: vec![0.0; seconds],
@@ -120,6 +126,7 @@ impl Track {
         self.detail.resize(seconds, 0.0);
         self.still.resize(seconds, 0.0);
         self.blocky.resize(seconds, 0.0);
+        self.bright.resize(seconds, -1.0);
         self.lines.resize(seconds, 0.0);
         self.looks.resize(seconds, super::face::Looks::default());
         self.expr.resize(seconds, 0.0);
@@ -250,6 +257,7 @@ pub fn measure(
             track.detail[second] = found.detail;
             track.still[second] = found.still;
             track.blocky[second] = found.blocky;
+            track.bright[second] = found.bright;
         }
     }
     Ok(())
@@ -289,6 +297,26 @@ pub fn read(frames: &[u8], camera: Option<Camera>) -> Vec<Second> {
                         let here = f[y * WIDTH + x];
                         sum += u64::from(here.abs_diff(f[y * WIDTH + x + 1]))
                             + u64::from(here.abs_diff(f[(y + 1) * WIDTH + x]));
+                        n += 1;
+                    }
+                }
+            }
+            if n > 0 {
+                sum as f32 / n as f32
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    // How bright each look's game picture is: its mean grey outside the camera.
+    let bright: Vec<f32> = (0..count)
+        .map(|look| {
+            let f = &frames[look * size..(look + 1) * size];
+            let (mut sum, mut n) = (0u64, 0u64);
+            for y in 0..HEIGHT {
+                for x in 0..WIDTH {
+                    if !in_cam(x, y) {
+                        sum += u64::from(f[y * WIDTH + x]);
                         n += 1;
                     }
                 }
@@ -394,6 +422,7 @@ pub fn read(frames: &[u8], camera: Option<Camera>) -> Vec<Second> {
                 detail: mean(&sharp),
                 still: mean(&game),
                 blocky: mean(&blocky),
+                bright: mean(&bright),
             }
         })
         .collect()

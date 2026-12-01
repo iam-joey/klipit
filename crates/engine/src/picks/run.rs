@@ -203,8 +203,8 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
         };
         let signals = seen.as_ref().unwrap_or(signals);
         let passed = crate::gaming::gate::apply(&mut picks, signals);
-        if passed.dropped + passed.weakened > 0 {
-            tracing::info!(dropped = passed.dropped, weakened = passed.weakened, "gaming: the picture gate");
+        if passed.dropped + passed.weakened + passed.darkened > 0 {
+            tracing::info!(dropped = passed.dropped, weakened = passed.weakened, darkened = passed.darkened, "gaming: the picture gate");
         }
         // A clip that ends on a pause screen, a menu or a map for its last seconds is cut off before it.
         if let Some(track) = signals.visual.as_ref() {
