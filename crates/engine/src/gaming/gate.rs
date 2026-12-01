@@ -150,20 +150,30 @@ pub fn apply(picks: &mut Vec<crate::picks::Pick>, signals: &super::windows::Sign
         }
     });
     // A clip that is hard to see for being dark (a night drive, a tunnel) is marked down a little: a brighter moment of the same quality comes first.
-    if let Some(track) = signals.visual.as_ref() {
-        for pick in picks.iter_mut() {
-            let Some((mean, penalty)) = dark_penalty(track, pick.start.floor() as usize, pick.end.ceil() as usize) else {
-                continue;
-            };
-            if penalty > 0.0 {
-                pick.total -= penalty;
-                pick.adjustments.push(crate::picks::Adjustment { points: -penalty, reason: format!("dark footage: the game picture is dim (mean {mean:.0} of 255), hard to see on a phone") });
-                passed.darkened += 1;
-            }
-        }
-    }
+    passed.darkened = darken(picks, signals);
     picks.sort_by(|a, b| b.total.total_cmp(&a.total));
     passed
+}
+
+/// What the note of a clip marked down for dark footage starts with.
+pub const DARK_MARK: &str = "dark footage:";
+
+/// Marks the `picks` whose game picture was read and is dim down by [`dark_penalty`], once each (a pick that has the note already is not marked again), and says how many were
+/// marked. The order of the picks is not changed: the caller puts them in order of their totals when it wants to.
+pub fn darken(picks: &mut [crate::picks::Pick], signals: &super::windows::Signals) -> usize {
+    let Some(track) = signals.visual.as_ref() else {
+        return 0;
+    };
+    let mut marked = 0;
+    for pick in picks.iter_mut().filter(|pick| !pick.adjustments.iter().any(|a| a.reason.starts_with(DARK_MARK))) {
+        let Some((mean, penalty)) = dark_penalty(track, pick.start.floor() as usize, pick.end.ceil() as usize).filter(|found| found.1 > 0.0) else {
+            continue;
+        };
+        pick.total -= penalty;
+        pick.adjustments.push(crate::picks::Adjustment { points: -penalty, reason: format!("{DARK_MARK} the game picture is dim (mean {mean:.0} of 255), hard to see on a phone") });
+        marked += 1;
+    }
+    marked
 }
 
 /// A clip whose game picture is dimmer than [`DARK_FROM`] on average (mean grey of 255) is marked down, by up to [`DARK_MOST`] points at [`DARK_FULL`] or darker: a mild
@@ -750,7 +760,7 @@ mod tests {
         assert_eq!((passed.dropped, passed.darkened), (0, 2));
         assert_eq!(picks.iter().map(|p| p.start as i64).collect::<Vec<_>>(), vec![210, 10, 110]);
         // (the 9 of the tunnel loses 0.6 and stays first: a great dark moment can still make it; the 8 of the night loses 0.4 and falls behind the lit 7.8)
-        assert!(picks[0].adjustments.last().unwrap().reason.starts_with("dark footage") && picks[0].adjustments.last().unwrap().points < 0.0);
+        assert!(picks[0].adjustments.last().unwrap().reason.starts_with(DARK_MARK) && picks[0].adjustments.last().unwrap().points < 0.0);
     }
 
     #[test]

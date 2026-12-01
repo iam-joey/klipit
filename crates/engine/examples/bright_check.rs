@@ -25,6 +25,10 @@ fn main() -> anyhow::Result<()> {
     let manifest = clipkit_engine::intake::open(&folder)?;
     let signals = gaming::saved(&folder).ok_or_else(|| anyhow::anyhow!("no gaming signals saved"))?;
     println!("clip  start      end      mean   dark share (<25)   penalty   title");
+    if let Some(v) = signals.visual.as_ref() {
+        let read = v.bright.iter().filter(|b| **b >= 0.0).count();
+        println!("(the saved signals hold a brightness for {read} of {} seconds)", v.bright.len());
+    }
     for (index, pick) in picks.iter().enumerate() {
         let part = clipkit_engine::layouts::scan::part_for(&folder, &manifest, pick.start, pick.end, gaming::LOOK_WIDTH)?;
         let camera = gaming::camera::saved_at(&folder, (pick.start + pick.end) / 2.0).filter(|found| !found.none).map(|found| found.camera);
