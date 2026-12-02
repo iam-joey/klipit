@@ -397,7 +397,8 @@ export type EditStyle = "punch" | "title_bar" | "dark_one_word";
 export interface FindOptions {
   /** A video link, or the full path of a video file. */
   input: string;
-  content_type: ContentType;
+  /** "auto": the app tells the kind from what the site says about the video (or the file's name) when the job is started. */
+  content_type: ContentType | "auto";
   count: ClipCount;
   /** The shortest and longest clip, in seconds. null: short and long clips by `lengths` (a podcast), else 20 to 60. */
   length: [number, number] | null;

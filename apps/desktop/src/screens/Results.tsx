@@ -8,7 +8,7 @@ import { toProblem } from "../lib/problem";
 import { tookText } from "../lib/format";
 import { categoriesOf, formatClock, isActive, isWaiting, neighbour, plural, visibleCards } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
-import { Button, Card, ErrorNotice } from "../ui";
+import { Button, Card, ErrorNotice, Switch } from "../ui";
 import { ShortcutsDialog, ShortcutsLink } from "../ui/Shortcuts";
 import { DeleteVideoDialog } from "./DeleteVideoDialog";
 import { ProblemPanel } from "./ProblemPanel";
@@ -274,6 +274,24 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
                 ))}
               </select>
             </label>
+            {/* Music on or off for every clip, right here: the same as the switch in "Change the look of all clips" at the bottom. With no music
+                folder there is no song to give, so turning it on asks for the folder first. */}
+            <Switch
+              checked={cards.some((card) => card.music_on)}
+              disabled={active}
+              label="Music"
+              onChange={(on) => {
+                if (on && !hasMusicFolder) chooseMusicFolder();
+                else if (key) void start(() => bridge.restyle(key, { music: on }));
+              }}
+            />
+            {/* The best few seconds first, then the clip from its start, on every clip (the engine picks the moment when a clip has none). */}
+            <Switch
+              checked={cards.some((card) => card.hook_on)}
+              disabled={active}
+              label="Hook at start"
+              onChange={(on) => key && void start(() => bridge.restyle(key, { hook: on }))}
+            />
             <span className="muted small grow">{plural(shown.length, "clip")} shown</span>
             {/* Not while clips are being made: the count was true when the screen was loaded, before this job started. */}
             {results && results.more_available > 0 && !active ? (

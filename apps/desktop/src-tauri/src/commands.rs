@@ -376,8 +376,17 @@ pub async fn guess_type(input: String) -> Reply<String> {
 
 /// "Find clips". Returns at once; the job reports with events.
 #[tauri::command]
-pub fn find_clips(runner: State<Runner>, options: FindOptions) -> Reply<JobView> {
-    runner.submit(Request::Find(options)).map_err(problem)
+pub async fn find_clips(runner: State<'_, Runner>, mut options: FindOptions) -> Reply<JobView> {
+    let runner = runner.inner().clone();
+    blocking(move || {
+        // "Auto": the kind is told from what the site says about the video (its title, channel, category and tags) or the file's name,
+        // the same guess the Home screen shows. Settled here, off the window's thread, so the job and its saved request have a real kind.
+        if options.content_type == "auto" {
+            options.content_type = guess::content_type(&options.input).to_string();
+        }
+        runner.submit(Request::Find(options)).map_err(problem)
+    })
+    .await
 }
 
 #[tauri::command]

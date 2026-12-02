@@ -6,7 +6,9 @@ import { parseClock } from "./results";
 
 export interface FindForm {
   input: string;
-  contentType: ContentType;
+  /** "auto" (the start): the app tells the kind; `guessed` is what its guess says so far, for the choices that depend on the kind. */
+  contentType: ContentType | "auto";
+  guessed: ContentType | null;
   count: ClipCount;
   lengths: ClipLength;
   /** null: not chosen (the "Mix" button). */
@@ -36,7 +38,7 @@ export const languageChoices: { id: SpokenLanguage | ""; label: string }[] = [
 ];
 
 export const emptyForm = (soundsOn = false, soundsVolume = 1): FindForm => ({
-  input: "", contentType: "podcast", count: "auto", lengths: "both", editStyle: null, minLength: "", maxLength: "", from: "", to: "", instruction: "", layout: "", style: "", cleanup: "auto", soundsOn, soundsVolume, swears: "show", language: "", subtitles: "",
+  input: "", contentType: "auto", guessed: null, count: "auto", lengths: "both", editStyle: null, minLength: "", maxLength: "", from: "", to: "", instruction: "", layout: "", style: "", cleanup: "auto", soundsOn, soundsVolume, swears: "show", language: "", subtitles: "",
 });
 
 const bad = (message: string, fix: string): Problem => ({ code: "bad_input", message, fix, subject: null, detail: null });
@@ -73,4 +75,9 @@ export const lastFind = (): FindOptions | null => last;
 export function findAgainWith(input: string): FindOptions {
   const built = buildOptions({ ...emptyForm(), input });
   return { ...("options" in built ? built.options : ({} as FindOptions)), ...(last ?? {}), input };
+}
+
+/** The kind the choices on Home are shown for: the one picked, or with Auto what the guess says (a podcast until it says). */
+export function kindOf(form: FindForm): ContentType {
+  return form.contentType === "auto" ? (form.guessed ?? "podcast") : form.contentType;
 }

@@ -1,5 +1,5 @@
 import type { Problem } from "../../bridge/types";
-import type { FindForm } from "../../lib/find";
+import { kindOf, type FindForm } from "../../lib/find";
 import { StopUsingIt, useMyStyle } from "../../lib/myStyle";
 
 /**
@@ -8,7 +8,7 @@ import { StopUsingIt, useMyStyle } from "../../lib/myStyle";
  */
 export function MyStyleLine({ form, onProblem }: { form: FindForm; onProblem: (problem: Problem) => void }) {
   const { mine, stop } = useMyStyle(onProblem);
-  if (!mine || form.contentType !== "podcast") return null;
+  if (!mine || kindOf(form) !== "podcast") return null;
   const overridden = form.editStyle !== null || form.layout !== "" || form.style !== "";
   return (
     <p className="small my-style-line">

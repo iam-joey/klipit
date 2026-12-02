@@ -30,7 +30,7 @@ describe("Home", () => {
     await user.click(screen.getByRole("button", { name: "10" }));
     await user.click(button);
     await waitFor(() => expect(onOpen).toHaveBeenCalledOnce());
-    expect(find).toHaveBeenCalledWith(expect.objectContaining({ input: "https://youtu.be/abc", content_type: "podcast", count: "10", length: null, layout: null, style: null, cleanup: "auto" }));
+    expect(find).toHaveBeenCalledWith(expect.objectContaining({ input: "https://youtu.be/abc", content_type: "auto", count: "10", length: null, layout: null, style: null, cleanup: "auto" }));
     expect(onOpen.mock.calls[0][0].jobId).toBeGreaterThan(0);
   });
 
@@ -68,16 +68,20 @@ describe("Home", () => {
     expect(find).toHaveBeenCalledWith(expect.objectContaining({ input: "https://www.twitch.tv/videos/2927770277" }));
   });
 
-  it("sets Podcast or Gaming from the app's guess until the person chooses", async () => {
+  it("starts on Auto, says what the guess is, and sends the kind the person picks instead when they pick one", async () => {
     const user = userEvent.setup();
-    home();
+    const { bridge } = home();
+    const find = vi.spyOn(bridge, "findClips");
+    const auto = () => within(screen.getByRole("group", { name: "Kind of video" })).getByRole("button", { name: "Auto" }).getAttribute("aria-pressed");
+    expect(auto()).toBe("true");
     await user.type(screen.getByLabelText("Video link"), "https://youtu.be/elden-ring-boss");
-    await waitFor(() => expect(pressed("Gaming")).toBe("true"));
+    expect(await screen.findByText("Looks like gaming")).toBeTruthy();
+    // The guess is only shown: Auto stays picked, and the job is sent as "auto" for the app to settle.
+    expect(auto()).toBe("true");
     await user.click(screen.getByRole("button", { name: "Podcast" }));
-    await user.clear(screen.getByLabelText("Video link"));
-    await user.type(screen.getByLabelText("Video link"), "https://youtu.be/minecraft-gameplay");
-    await new Promise((done) => setTimeout(done, 500));
-    expect(pressed("Podcast")).toBe("true");
+    expect(screen.queryByText("Looks like gaming")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Find clips" }));
+    await waitFor(() => expect(find).toHaveBeenCalledWith(expect.objectContaining({ content_type: "podcast" })));
   });
 
   it("sends the more options that were changed, and refuses times that are not times", async () => {

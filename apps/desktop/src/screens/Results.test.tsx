@@ -319,6 +319,28 @@ describe("Results with clips", () => {
     await screen.findByText("Changing the look of your clips");
   });
 
+  it("has Music and Hook at start switches at the top, beside the filters, that change every clip at once", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const restyle = vi.spyOn(bridge, "restyle");
+    await screen.findAllByRole("article");
+    const music = screen.getByRole("switch", { name: "Music" });
+    expect(music.getAttribute("aria-checked")).toBe("true");
+    await user.click(music);
+    expect(restyle).toHaveBeenLastCalledWith("youtube-startup", { music: false });
+  });
+
+  it("has a Hook at start switch at the top on a podcast video too", async () => {
+    const user = userEvent.setup();
+    const { bridge } = await open("cards");
+    const restyle = vi.spyOn(bridge, "restyle");
+    await screen.findAllByRole("article");
+    const hook = screen.getByRole("switch", { name: "Hook at start" });
+    const was = hook.getAttribute("aria-checked") === "true";
+    await user.click(hook);
+    expect(restyle).toHaveBeenLastCalledWith("youtube-startup", { hook: !was });
+  });
+
   it("has a Music switch for all clips that starts on when the clips have songs, and sends it alone when it is turned off", async () => {
     const user = userEvent.setup();
     const { bridge } = await open("cards");
@@ -556,7 +578,7 @@ describe("A blocked download", () => {
     expect(screen.getByText("Use the video file instead")).toBeTruthy();
     const again = vi.spyOn(bridge, "findClips");
     await user.click(screen.getByRole("button", { name: "Choose a file…" }));
-    await waitFor(() => expect(again).toHaveBeenCalledWith(expect.objectContaining({ input: "/Users/you/Movies/My video.mp4", content_type: "podcast" })));
+    await waitFor(() => expect(again).toHaveBeenCalledWith(expect.objectContaining({ input: "/Users/you/Movies/My video.mp4", content_type: "auto" })));
     await waitFor(() => expect(onRestart).toHaveBeenCalled());
   });
 });

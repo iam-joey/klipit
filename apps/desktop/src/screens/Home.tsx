@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Choices, ContentType, JobView, Problem, VideoSummary } from "../bridge/types";
 import { useBridge } from "../context";
-import { buildOptions, emptyForm, rememberFind, type FindForm } from "../lib/find";
+import { buildOptions, emptyForm, kindOf, rememberFind, type FindForm } from "../lib/find";
 import { toProblem } from "../lib/problem";
 import { APP_NAME } from "../lib/steps";
 import { Button, Card, PageHeader } from "../ui";
@@ -33,8 +33,6 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
   const [problem, setProblem] = useState<Problem | null>(null);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
-  // Once the person has chosen Podcast or Gaming themselves, the app's guess stops changing it.
-  const touchedType = useRef(false);
   const set = (patch: Partial<FindForm>) => setForm((now) => ({ ...now, ...patch }));
   const reloadVideos = useCallback(() => void bridge.listVideos().then(setVideos, () => {}), [bridge]);
   const jobs = useJobLine(setProblem, reloadVideos);
@@ -47,8 +45,8 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
   }, [bridge]);
 
   useEffect(() => {
-    if (touchedType.current || !looksLikeVideo(form.input)) return;
-    const wait = setTimeout(() => void bridge.guessType(form.input.trim()).then((guess) => !touchedType.current && set({ contentType: guess }), () => {}), 350);
+    if (!looksLikeVideo(form.input)) return set({ guessed: null });
+    const wait = setTimeout(() => void bridge.guessType(form.input.trim()).then((guess) => set({ guessed: guess }), () => {}), 350);
     return () => clearTimeout(wait);
   }, [bridge, form.input]);
 
@@ -68,10 +66,7 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
     }
   }
 
-  const chooseType = (contentType: ContentType) => {
-    touchedType.current = true;
-    set({ contentType });
-  };
+  const chooseType = (contentType: ContentType | "auto") => set({ contentType });
 
   return (
     <div className="page wide">
@@ -88,12 +83,13 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
             <div className="labelled">
               <span>What kind of video is it?</span>
               <div className="segmented" role="group" aria-label="Kind of video">
-                {(["podcast", "gaming"] as const).map((type) => (
+                {(["auto", "podcast", "gaming"] as const).map((type) => (
                   <button key={type} type="button" aria-pressed={form.contentType === type} onClick={() => chooseType(type)}>
-                    {type === "podcast" ? "Podcast" : "Gaming"}
+                    {type === "auto" ? "Auto" : type === "podcast" ? "Podcast" : "Gaming"}
                   </button>
                 ))}
               </div>
+              {form.contentType === "auto" && form.guessed ? <span className="muted small">Looks like {form.guessed === "gaming" ? "gaming" : "a podcast"}</span> : null}
             </div>
             <div className="labelled">
               <span>How many clips</span>
@@ -105,7 +101,7 @@ export function Home({ onOpen }: { onOpen: (target: ResultsTarget) => void }) {
                 ))}
               </div>
             </div>
-            {form.contentType === "podcast" ? (
+            {kindOf(form) === "podcast" ? (
               <>
                 <div className="labelled">
                   <span>Clip length</span>
