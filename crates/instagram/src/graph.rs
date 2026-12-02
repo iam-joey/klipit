@@ -33,6 +33,8 @@ pub struct GraphSettings {
     pub poll_for: Duration,
     /// When set, the video's upload is slowed to take about this long, so that its progress can be watched (the practice mode).
     pub upload_takes: Option<Duration>,
+    /// How long to wait before sending the video again when the upload server failed it (it sometimes fails a good file once).
+    pub upload_retry_wait: Duration,
 }
 
 impl GraphSettings {
@@ -45,6 +47,7 @@ impl GraphSettings {
             poll_every: Duration::from_secs(10),
             poll_for: Duration::from_secs(6 * 60),
             upload_takes: None,
+            upload_retry_wait: Duration::from_secs(5),
         }
     }
 
@@ -538,11 +541,22 @@ impl Client {
                         form.push(("thumb_offset", &offset));
                     }
                 }
-                let made = self.post(&format!("{ig_user_id}/media"), &form, token)?;
-                let id = made["id"].as_str().ok_or_else(|| temporary("Instagram did not start the upload."))?.to_string();
-                (reel.progress)(Stage::Container, Some(&id));
-                self.upload(&id, reel.file, token, reel.moved)?;
-                id
+                // The upload server sometimes fails a good file ("ProcessingFailedError") and takes it on the next try, so a failed upload
+                // is tried again, on a fresh container, before the person is asked to look. A login that ran out is not tried again.
+                let mut tries = 1;
+                loop {
+                    let made = self.post(&format!("{ig_user_id}/media"), &form, token)?;
+                    let id = made["id"].as_str().ok_or_else(|| temporary("Instagram did not start the upload."))?.to_string();
+                    (reel.progress)(Stage::Container, Some(&id));
+                    match self.upload(&id, reel.file, token, reel.moved) {
+                        Ok(()) => break id,
+                        Err(failure) if tries < UPLOAD_TRIES && !matches!(failure, Failure::Login(_)) => {
+                            tries += 1;
+                            std::thread::sleep(self.settings.upload_retry_wait);
+                        }
+                        Err(failure) => return Err(failure),
+                    }
+                }
             }
         };
         (reel.progress)(Stage::Processing, Some(&container));
@@ -563,6 +577,9 @@ impl Client {
         Ok(Published { media_id: media, permalink })
     }
 }
+
+/// How many times the video is sent before a failed upload is shown to the person.
+const UPLOAD_TRIES: u32 = 3;
 
 /// A reader that counts what is read from it and tells how far it is, at most once per whole percent. With `takes` set it also sleeps so
 /// that the whole file takes about that long (the practice mode).

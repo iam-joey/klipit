@@ -33,6 +33,7 @@ fn settings(fake: &FakeMeta) -> GraphSettings {
     let mut settings = GraphSettings::at("v23.0", &fake.base);
     settings.poll_every = Duration::from_millis(5);
     settings.poll_for = Duration::from_secs(3);
+    settings.upload_retry_wait = Duration::from_millis(10);
     settings
 }
 
@@ -233,6 +234,32 @@ mod graph {
         for call in fake.calls() {
             assert!(!call.path.contains("EAA") && !call.query.values().any(|value| value.contains("EAA")) && !call.form.values().any(|value| value.contains("EAA")), "a token is in a request body or address: {call:?}");
         }
+    }
+
+
+    #[test]
+    fn an_upload_the_upload_server_fails_is_sent_again_on_a_fresh_container() {
+        let fake = FakeMeta::start();
+        let dir = scratch("upload-again");
+        fake.fail_next("/ig-api-upload/", 500, json!({"debug_info": {"type": "ProcessingFailedError", "message": "Request processing failed"}}));
+        let (result, seen) = post(&client(&fake), &video(&dir), Cover::Instagram, None, false);
+        assert_eq!(result.unwrap().media_id, "MEDIA1");
+        assert_eq!(seen[..2], [(Stage::Container, Some("CONTAINER1".into())), (Stage::Container, Some("CONTAINER2".into()))]);
+        assert_eq!(fake.uploaded("CONTAINER2"), (5000, true));
+        assert_eq!(fake.calls_to("POST", "/17841400000001/media_publish")[0].form["creation_id"], "CONTAINER2");
+    }
+
+    #[test]
+    fn an_upload_that_fails_three_times_is_shown_with_what_the_server_said() {
+        let fake = FakeMeta::start();
+        let dir = scratch("upload-fails");
+        for _ in 0..3 {
+            fake.fail_next("/ig-api-upload/", 400, json!({"debug_info": {"type": "ProcessingFailedError", "message": "Request processing failed"}}));
+        }
+        let (result, _) = post(&client(&fake), &video(&dir), Cover::Instagram, None, false);
+        assert!(result.unwrap_err().message().contains("ProcessingFailedError"));
+        assert_eq!(fake.calls_to("POST", "/17841400000001/media").len(), 3);
+        assert!(fake.calls_to("POST", "/17841400000001/media_publish").is_empty());
     }
 
 
