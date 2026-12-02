@@ -238,6 +238,18 @@ mod graph {
 
 
     #[test]
+    fn a_retry_whose_old_container_no_longer_takes_the_video_makes_a_fresh_one() {
+        let fake = FakeMeta::start();
+        let dir = scratch("retry-fresh");
+        let client = client(&fake);
+        fake.fail_next("/ig-api-upload/", 400, json!({"debug_info": {"type": "ProcessingFailedError", "message": "{\"success\":false,\"error\":{\"message\":\"The ig container is not in the status to upload a video\"}}"}}));
+        let (result, seen) = post(&client, &video(&dir), Cover::Instagram, Some("CONTAINER9"), false);
+        assert_eq!(result.unwrap().media_id, "MEDIA1");
+        assert_eq!(seen[0], (Stage::Container, Some("CONTAINER1".into())));
+        assert_eq!(fake.calls_to("POST", "/17841400000001/media_publish")[0].form["creation_id"], "CONTAINER1");
+    }
+
+    #[test]
     fn an_upload_the_upload_server_fails_is_sent_again_on_a_fresh_container() {
         let fake = FakeMeta::start();
         let dir = scratch("upload-again");

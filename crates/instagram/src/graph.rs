@@ -506,6 +506,36 @@ impl Client {
         self.get(media, &[("fields", "permalink")], Some(token)).ok().and_then(|said| said["permalink"].as_str().map(str::to_string))
     }
 
+    /// Makes a container and sends the video into it. The upload server sometimes fails a good file ("ProcessingFailedError") and takes
+    /// it on the next try, so a failed upload is tried again, on a fresh container, before the person is asked to look. A login that ran
+    /// out is not tried again.
+    fn fresh_upload(&self, ig_user_id: &str, token: &str, reel: &Reel) -> Result<String, Failure> {
+        let mut form = vec![("media_type", "REELS"), ("upload_type", "resumable"), ("caption", reel.caption), ("share_to_feed", if reel.share_to_feed { "true" } else { "false" })];
+        let offset;
+        match &reel.cover {
+            Cover::Instagram => {}
+            Cover::Url(url) => form.push(("cover_url", url)),
+            Cover::Frame(millis) => {
+                offset = millis.to_string();
+                form.push(("thumb_offset", &offset));
+            }
+        }
+        let mut tries = 1;
+        loop {
+            let made = self.post(&format!("{ig_user_id}/media"), &form, token)?;
+            let id = made["id"].as_str().ok_or_else(|| temporary("Instagram did not start the upload."))?.to_string();
+            (reel.progress)(Stage::Container, Some(&id));
+            match self.upload(&id, reel.file, token, reel.moved) {
+                Ok(()) => return Ok(id),
+                Err(failure) if tries < UPLOAD_TRIES && !matches!(failure, Failure::Login(_)) => {
+                    tries += 1;
+                    std::thread::sleep(self.settings.upload_retry_wait);
+                }
+                Err(failure) => return Err(failure),
+            }
+        }
+    }
+
     /// Posts a Reel to the Instagram account `ig_user_id` with that account's Page token: make a container, upload the file, wait, publish.
     pub fn post_reel(&self, ig_user_id: &str, token: &str, reel: &Reel) -> Result<Published, Failure> {
         check_caption(reel.caption)?;
@@ -524,40 +554,15 @@ impl Client {
             }
         }
         let container = match container {
-            Some(container) => {
-                if !reel.uploaded {
-                    self.upload(&container, reel.file, token, reel.moved)?;
-                }
-                container
-            }
-            None => {
-                let mut form = vec![("media_type", "REELS"), ("upload_type", "resumable"), ("caption", reel.caption), ("share_to_feed", if reel.share_to_feed { "true" } else { "false" })];
-                let offset;
-                match &reel.cover {
-                    Cover::Instagram => {}
-                    Cover::Url(url) => form.push(("cover_url", url)),
-                    Cover::Frame(millis) => {
-                        offset = millis.to_string();
-                        form.push(("thumb_offset", &offset));
-                    }
-                }
-                // The upload server sometimes fails a good file ("ProcessingFailedError") and takes it on the next try, so a failed upload
-                // is tried again, on a fresh container, before the person is asked to look. A login that ran out is not tried again.
-                let mut tries = 1;
-                loop {
-                    let made = self.post(&format!("{ig_user_id}/media"), &form, token)?;
-                    let id = made["id"].as_str().ok_or_else(|| temporary("Instagram did not start the upload."))?.to_string();
-                    (reel.progress)(Stage::Container, Some(&id));
-                    match self.upload(&id, reel.file, token, reel.moved) {
-                        Ok(()) => break id,
-                        Err(failure) if tries < UPLOAD_TRIES && !matches!(failure, Failure::Login(_)) => {
-                            tries += 1;
-                            std::thread::sleep(self.settings.upload_retry_wait);
-                        }
-                        Err(failure) => return Err(failure),
-                    }
-                }
-            }
+            Some(container) if reel.uploaded => container,
+            // A container from a failed try may no longer take a video ("The ig container is not in the status to upload a video"),
+            // so when sending it there fails, a fresh container is made.
+            Some(container) => match self.upload(&container, reel.file, token, reel.moved) {
+                Ok(()) => container,
+                Err(failure @ Failure::Login(_)) => return Err(failure),
+                Err(_) => self.fresh_upload(ig_user_id, token, reel)?,
+            },
+            None => self.fresh_upload(ig_user_id, token, reel)?,
         };
         (reel.progress)(Stage::Processing, Some(&container));
         self.wait_until_ready(&container, token, reel.moved)?;
