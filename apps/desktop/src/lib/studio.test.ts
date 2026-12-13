@@ -5,7 +5,7 @@ import { createMockBridge } from "../bridge/mock";
 import { mockStudioLook } from "../bridge/mockStudioLook";
 import type { StyleCatalog, StyleChoice } from "../bridge/types";
 import * as studio from "./studio";
-import { ART, backgroundOf, bigMoments, cutoutNotes, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, labelOf, layoutOf, mappingOf, endingStart, leadNotes, leadOfClip, leadSeconds, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, toVideoSource, unavailableFor, videoSeconds, withStarts, type Mapping, type Opening } from "./studio";
+import { ART, backgroundOf, bigMoments, cutoutNotes, previewCutoutNote, choiceOfClip, choiceOfStyle, defaultChoice, frameHeightOf, frameNotes, groupIsFor, groupMoment, notPlanned, planFor, planKeyOf, plansNeeded, roundedPlan, withPlans, inputsFor, inputsOf, isPickable, labelOf, layoutOf, mappingOf, endingStart, leadNotes, leadOfClip, leadSeconds, numbersOf, optionsFor, pickedWith, previewClip, sectionsFor, styleOfChoice, stylesOfKind, summaryOf, toClip, toSource, toVideoSource, unavailableFor, videoSeconds, withStarts, type Mapping, type Opening } from "./studio";
 import realClip from "./realClip.fixture.json";
 
 const catalog: StyleCatalog = studioCatalog();
@@ -801,5 +801,12 @@ describe("the looks that cut the speaker out", () => {
     ]);
     // With the captions off there are no words to put behind anyone.
     expect(cutoutNotes(catalog, choiceWith({ capLook: "none", capPos: "behind" }), undefined)).toEqual([]);
+  });
+
+  it("tells under the moving preview that it cannot cut the speaker out, for a look that does, and says nothing for any other", () => {
+    expect(previewCutoutNote(catalog, choiceWith({}))).toBeNull();
+    expect(previewCutoutNote(catalog, choiceWith({ capLook: "none", capPos: "behind" }))).toBeNull();
+    expect(previewCutoutNote(catalog, choiceWith({ capLook: "giantcaps", capPos: "behind" }))).toContain("moving preview cannot");
+    expect(previewCutoutNote(catalog, choiceWith({ cutout: "outline" }))).toContain("cuts the speaker out");
   });
 });

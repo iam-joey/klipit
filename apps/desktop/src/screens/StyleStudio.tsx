@@ -5,7 +5,7 @@ import { useBridge } from "../context";
 import { StopUsingIt, useMyStyle } from "../lib/myStyle";
 import { describeError } from "../lib/log";
 import { toProblem } from "../lib/problem";
-import { ART, backgroundOf, carriedTo, cutoutNotes, choiceOfClip, choiceWith, choiceOfStyle, endingStart, frameNotes, groupIsFor, groupMatters, groupMoment, groupsOf, keepingMoves, leadNotes, notPlanned, ownOf, plansNeeded, stepMissing, withPlans, frameHeightOf, inputsFor, previewClip, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, unavailableFor, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
+import { ART, backgroundOf, carriedTo, cutoutNotes, choiceOfClip, choiceWith, choiceOfStyle, endingStart, frameNotes, groupIsFor, groupMatters, groupMoment, groupsOf, keepingMoves, leadNotes, notPlanned, ownOf, plansNeeded, stepMissing, withPlans, frameHeightOf, inputsFor, previewClip, previewCutoutNote, sectionsFor, stillMoment, stylesOfKind, styleOfChoice, summaryOf, unavailableFor, toSource, withStarts, type Behind, type Opening, type TypedInput } from "../lib/studio";
 import { neighbour } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, ErrorNotice, Spinner } from "../ui";
@@ -316,6 +316,7 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
   // What is not for this clip (a frame for two people when no shot has two) is switched off with the rest; and what the clip could not be cut for is said.
   // (And what this clip cannot have: a gaming frame with the face in it, when the clip has no camera.)
   const allBlocked = useMemo(() => [...blocked, ...(look?.blocked ?? []), ...(catalog && look ? unavailableFor(catalog, look) : [])], [blocked, look, catalog]);
+  const cutoutLine = useMemo(() => (catalog && seen ? previewCutoutNote(catalog, seen) : null), [catalog, seen]);
   const notes = useMemo(() => new Map([...frameNotes(made?.plan), ...(catalog && seen ? cutoutNotes(catalog, seen, look?.matte_poor) : []), ...(seen ? leadNotes(seen, look) : [])].map((entry) => [entry.group, entry.note])), [made, catalog, seen, look?.matte_poor, look?.no_lead]);
   const summary = useMemo(() => (catalog && picks ? summaryOf(catalog, picks, ["frame", "capLook", "headline", ...(picks.template === "none" ? [] : (["template"] as const)), "music"]) : ""), [catalog, picks]);
   // The stills of this clip: one frame of its picture, at a moment a caption is on screen, drawn again for each choice a tile shows. Made again for another
@@ -560,6 +561,7 @@ export function StyleStudio({ videoKey, kind = "podcast", cards, clipId, onClose
               {loading ? <p className="muted small" role="status">Loading the clip…</p> : null}
               <StudioPreview ref={preview} look={shownLook ?? look} clip={made.clip} videoUrl={videoUrl} preparing={copy === "making"} frameHeight={frameHeightOf(seen)} behind={behind} logoUrl={seen.logo ? shown[seen.logo] || null : null} />
               <p className="studio-summary muted small">{summary}</p>
+              {cutoutLine ? <p className="muted small" role="note">{cutoutLine}</p> : null}
               {unplanned ? <p className="small" style={{ color: "var(--warn)" }}>{unplanned}</p> : null}
             </aside>
             <div className="studio-controls">
