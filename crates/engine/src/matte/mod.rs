@@ -48,6 +48,9 @@ const NOBODY: f64 = 0.012;
 const UNSURE: f64 = 0.45;
 /// And so is one where this much of the whole picture is neither: people far from the camera that it half sees, however sure it is of someone near.
 const UNSURE_AREA: f64 = 0.08;
+/// And a frame where a person covers more than this much of the picture has no one to cut out of it: a matte that is solid (Vision filled it, or the
+/// picture is one face-sized block) hides the words behind it as a plain rectangle of the camera picture does, so it is no better than no matte.
+const FILLED: f64 = 0.97;
 /// How often the one who waits is told how far the matte has got, in frames.
 const TELL_EVERY: i64 = 12;
 
@@ -245,7 +248,7 @@ fn frames_filter(spans: &[FrameSpan], reading: &Reading, picture: &Picture, (wid
 /// (people far from the camera that it half sees).
 fn poor_frame(matte: &[u8]) -> bool {
     let (share, unsure, grey) = judge(matte);
-    share < NOBODY || unsure > UNSURE || grey > UNSURE_AREA
+    share < NOBODY || share > FILLED || unsure > UNSURE || grey > UNSURE_AREA
 }
 
 /// How much of a matte frame is a person, how much of what was found Vision is unsure of, and how much of the whole frame that is.
@@ -470,6 +473,8 @@ pub fn still(picture: &Path, shape: (u32, u32)) -> Result<Option<PathBuf>> {
             return Err(anyhow!("the still could not be read: {}", read.last_error_line()));
         }
         if poor_frame(&matte) {
+            let (share, unsure, grey) = judge(&matte);
+            tracing::info!(picture = %picture.display(), share, unsure, grey, "no matte for a still: nobody to cut out of it, or Vision is unsure of it");
             std::fs::write(&none, b"")?;
             return Ok(None);
         }

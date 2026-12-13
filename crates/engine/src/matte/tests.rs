@@ -44,6 +44,16 @@ fn a_frame_is_poor_with_nobody_in_it_or_when_much_of_it_is_neither_a_person_nor_
 }
 
 #[test]
+fn a_solid_matte_is_poor_as_it_would_cover_the_words_like_a_plain_rectangle() {
+    // Everything a person: nothing to cut out, and a rectangle over the words.
+    assert!(poor_frame(&vec![255u8; 1000]));
+    // A person that fills most of the picture is still good.
+    let mut close = vec![255u8; 1000];
+    close[..100].fill(0);
+    assert!(!poor_frame(&close));
+}
+
+#[test]
 fn the_small_grey_picture_of_a_frame_is_the_size_the_cut_finder_reads() {
     let mut thumbs = Vec::new();
     glance(&vec![40u8; 640 * 360 * 4], 640, 360, &mut thumbs);

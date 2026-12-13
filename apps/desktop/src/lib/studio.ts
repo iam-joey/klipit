@@ -516,6 +516,14 @@ export function cutoutNotes(catalog: StyleCatalog, choice: StyleChoice, poor: nu
   return notes;
 }
 
+/**
+ * The line under the moving preview when the chosen look is drawn with the matte: the preview never has one, so it shows the words clear of the speaker and
+ * no line, whatever tab the look was chosen in. Null for any other look.
+ */
+export function previewCutoutNote(catalog: StyleCatalog, choice: StyleChoice): string | null {
+  return cutoutNotes(catalog, choice, undefined).length ? "This look cuts the speaker out. The moving preview cannot, so it shows the words clear of the face; the small pictures and the finished clip have them behind the speaker." : null;
+}
+
 /** What the group "Start" says when the choice is the best moment first and this clip has none that can play: why it plays from its beginning, as the engine says it. */
 export function leadNotes(choice: StyleChoice, look: Pick<StudioLook, "no_lead"> | null | undefined): { group: StyleGroupId; note: string }[] {
   return choice.bestFirst === "on" && look?.no_lead ? [{ group: "bestFirst", note: look.no_lead }] : [];

@@ -518,7 +518,7 @@ pub fn frame_for_video(key: &str, clip: &str, at: f64) -> Result<Frame> {
     // The frame's matte goes with it (who is a person in it), for the stills of the looks that put words behind the speaker or a line round them. A frame
     // that has none (nobody in it, no Vision) is drawn without, and the stills say so by showing the look as it falls back.
     let matte = crate::matte::still(&frame, (clip.video.width, clip.video.height)).unwrap_or_else(|error| {
-        tracing::debug!(error = format!("{error:#}"), "no matte for a still");
+        tracing::warn!(error = format!("{error:#}"), "no matte for a still: the look is drawn as it falls back");
         None
     });
     Ok(Frame { file: frame, matte })
