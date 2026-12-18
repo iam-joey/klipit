@@ -8,6 +8,7 @@ import { UpdateBanner } from "./screens/About";
 import { Home, type ResultsTarget } from "./screens/Home";
 import { Results } from "./screens/Results";
 import { Library } from "./screens/Library";
+import { Posted } from "./screens/Posted";
 import { Settings } from "./screens/Settings";
 import { Setup, type Intro } from "./screens/Setup";
 import { Spinner } from "./ui";
@@ -20,6 +21,16 @@ const NAV: { screen: Exclude<Screen, "setup">; label: string; icon: ReactNode }[
     icon: (
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden>
         <path d="M2.5 7.2L8 2.5l5.5 4.7V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5z" />
+      </svg>
+    ),
+  },
+  {
+    screen: "posted",
+    label: "Posted",
+    icon: (
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M2.5 13.5v-4M6.5 13.5v-8M10.5 13.5v-5.5M14 13.5H2" />
+        <path d="M9 3.5l2 2 3-3" />
       </svg>
     ),
   },
@@ -134,6 +145,7 @@ export function App({ initial, video }: { initial?: Screen; video?: string }) {
               <UpdateBanner />
               {screen === "home" && !results ? <Home onOpen={setResults} /> : null}
               {screen === "home" && results ? <Results key={results.jobId ?? results.key ?? "new"} target={results} onBack={() => setResults(null)} onRestart={setResults} /> : null}
+              {screen === "posted" ? <Posted /> : null}
               {screen === "library" ? <Library onOpenSetup={() => go("setup")} /> : null}
               {screen === "settings" ? <Settings onOpenSetup={() => go("setup")} /> : null}
             </main>

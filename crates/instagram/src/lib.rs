@@ -9,6 +9,7 @@
 //! * [`graph`]: the Graph API calls, and what each failure means. Shared with the autopilot helper.
 //! * [`service`]: the person's Meta app, the login and the connected accounts.
 //! * [`queue`]: the posts, saved, and the worker.
+//! * [`stats`]: how each posted Reel is doing (views, likes, watch time), asked for again and again for a while and kept.
 //! * [`fake`]: a stand-in for Meta on a local port, for the tests and the practice mode.
 
 pub mod fake;
@@ -17,6 +18,7 @@ pub mod queue;
 pub mod redact;
 pub mod secrets;
 pub mod service;
+pub mod stats;
 
 pub use graph::{Failure, GraphSettings};
 
@@ -29,9 +31,10 @@ pub fn redirect_url() -> String {
     format!("http://localhost:{REDIRECT_PORT}{REDIRECT_PATH}")
 }
 
-/// What the app asks Facebook for: listing the Pages and their Instagram accounts, publishing Reels, and putting the cover picture on a Page
-/// as a photo that is not published.
-pub const SCOPES: [&str; 6] = ["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"];
+/// What the app asks Facebook for: listing the Pages and their Instagram accounts, publishing Reels, putting the cover picture on a Page
+/// as a photo that is not published, and reading how each Reel is doing (`instagram_manage_insights`).
+pub const SCOPES: [&str; 7] =
+    ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"];
 
 pub(crate) fn now_nanos() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64)

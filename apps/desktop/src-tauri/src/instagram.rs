@@ -19,6 +19,7 @@ use clipkit_instagram::fake::{FakeMeta, Trouble};
 use clipkit_instagram::queue::{ExportIssue, Exported, Exporter, NewPost, Post, Queue, Worker};
 use clipkit_instagram::secrets::{Keychain, Memory, SecretStore};
 use clipkit_instagram::service::{Account, Instagram, Status};
+use clipkit_instagram::stats::{PostStats, Round, Stats, StatsWorker};
 use tauri::{AppHandle, State};
 
 use crate::commands::{blocking, open_with_mac, Reply};
@@ -31,6 +32,9 @@ pub struct Posting {
     instagram: Arc<Instagram>,
     queue: Arc<Queue>,
     worker: Arc<Worker>,
+    /// How each posted Reel is doing, and the background asking that keeps it up to date.
+    stats: Arc<Stats>,
+    stats_worker: Arc<StatsWorker>,
     /// The practice mode's stand-in for Meta, kept alive for as long as the app runs.
     _fake: Option<FakeMeta>,
 }
@@ -115,12 +119,17 @@ pub fn start(app: &AppHandle, runner: Runner) -> Posting {
     let worker = Arc::new(Worker::new(queue.clone(), instagram.clone(), Arc::new(RunnerExporter(runner))));
     let running = worker.clone();
     std::thread::Builder::new().name("instagram-posts".into()).spawn(move || running.run()).expect("a thread");
-    Posting { instagram, queue, worker, _fake: fake }
+    let stats = Arc::new(Stats::open(practice.is_some()));
+    let stats_worker = Arc::new(StatsWorker::new(stats.clone(), queue.clone(), instagram.clone()));
+    let asking = stats_worker.clone();
+    std::thread::Builder::new().name("instagram-stats".into()).spawn(move || asking.run()).expect("a thread");
+    Posting { instagram, queue, worker, stats, stats_worker, _fake: fake }
 }
 
 impl Posting {
     pub fn stop(&self) {
         self.worker.stop();
+        self.stats_worker.stop();
     }
 }
 
@@ -192,6 +201,30 @@ pub async fn instagram_check_accounts(posting: State<'_, Posting>) -> Reply<Vec<
 #[tauri::command]
 pub fn instagram_posts(posting: State<Posting>, video_key: Option<String>) -> Vec<Post> {
     posting.queue.list(video_key.as_deref())
+}
+
+/// How each posted Reel is doing: the readings kept so far, one entry per post (the window matches them to the posts by id).
+#[tauri::command]
+pub fn instagram_stats(posting: State<Posting>) -> Vec<PostStats> {
+    posting.stats.list()
+}
+
+/// The Refresh button: asks Instagram about every posted Reel now (not one asked about a few minutes ago), then gives the readings and which
+/// accounts cannot read them until they are connected again.
+#[tauri::command]
+pub async fn instagram_refresh_stats(posting: State<'_, Posting>) -> Reply<RefreshedStats> {
+    let (stats, queue, instagram) = (posting.stats.clone(), posting.queue.clone(), posting.instagram.clone());
+    blocking(move || {
+        let round = stats.refresh(&queue, &instagram, true);
+        Ok(RefreshedStats { stats: stats.list(), round })
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+pub struct RefreshedStats {
+    pub stats: Vec<PostStats>,
+    pub round: Round,
 }
 
 /// What the window sends to post a clip.

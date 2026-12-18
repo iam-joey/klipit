@@ -204,6 +204,14 @@ export function InstagramCard() {
                     </Button>
                   </>
                 ) : null}
+                {account.needs_stats_reconnect && !account.needs_reconnect ? (
+                  <>
+                    <Badge tone="warn" title="Posting works, but this login cannot read how your reels are doing">Reconnect to see stats</Badge>
+                    <Button disabled={connecting} onClick={() => void connect()}>
+                      Reconnect
+                    </Button>
+                  </>
+                ) : null}
                 {removing === account.ig_user_id ? (
                   <>
                     <span className="small">Remove @{account.username}?</span>

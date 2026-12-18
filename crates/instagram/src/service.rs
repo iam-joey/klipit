@@ -30,6 +30,10 @@ pub struct Account {
     /// The account's login stopped working: it has to be connected again.
     #[serde(default)]
     pub needs_reconnect: bool,
+    /// The login works for posting but was made before Clipkit asked to read the numbers of a Reel (`instagram_manage_insights`): connecting
+    /// again gives that permission. Posting is not affected.
+    #[serde(default)]
+    pub needs_stats_reconnect: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -226,6 +230,7 @@ impl Instagram {
             page_id: page.page_id.clone(),
             page_name: page.page_name.clone(),
             needs_reconnect: false,
+            needs_stats_reconnect: false,
         };
         match saved.accounts.iter_mut().find(|have| have.ig_user_id == account.ig_user_id) {
             Some(have) => *have = account.clone(),
@@ -253,6 +258,18 @@ impl Instagram {
         if let Some(account) = saved.accounts.iter_mut().find(|account| account.ig_user_id == ig_user_id) {
             if account.needs_reconnect != needs {
                 account.needs_reconnect = needs;
+                let _ = self.write(&saved);
+            }
+        }
+    }
+
+    /// Says an account's login cannot read the stats of a Reel (or can, now).
+    pub fn set_needs_stats_reconnect(&self, ig_user_id: &str, needs: bool) {
+        let _turn = self.lock();
+        let mut saved = self.saved();
+        if let Some(account) = saved.accounts.iter_mut().find(|account| account.ig_user_id == ig_user_id) {
+            if account.needs_stats_reconnect != needs {
+                account.needs_stats_reconnect = needs;
                 let _ = self.write(&saved);
             }
         }

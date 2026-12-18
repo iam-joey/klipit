@@ -896,3 +896,272 @@ mod queue {
         assert!(!file.contains("EAA"), "no token in the saved queue");
     }
 }
+
+mod stats {
+    use super::*;
+    use crate::graph::{InsightsError, Numbers, INSIGHT_METRICS};
+    use crate::stats::{is_due, Stats, DAILY, GIVE_UP_AFTER, HOURLY, MANUAL_GAP, MOST_SNAPSHOTS};
+
+    /// A rig with the posts of both accounts published, and a stats file that follows the rig's clock.
+    fn posted(name: &str) -> (Rig, Stats) {
+        let rig = Rig::new(name);
+        rig.ask(&[PODCAST, GAMING], None).unwrap();
+        assert!(rig.worker.tick() && rig.worker.tick());
+        assert!(rig.worker.queue.list(None).iter().all(|post| post.state == State::Posted));
+        let reader = rig.now.clone();
+        let stats = Stats::open_at(&scratch(&format!("{name}-stats")).join("stats.json"), Arc::new(move || reader.load(Ordering::Relaxed)));
+        (rig, stats)
+    }
+
+    fn post_of(rig: &Rig, account: &str) -> crate::queue::Post {
+        rig.worker.queue.list(None).into_iter().find(|post| post.account == account).unwrap()
+    }
+
+    #[test]
+    fn the_reels_numbers_are_read_from_its_insights_with_the_current_metric_names() {
+        let fake = FakeMeta::start();
+        let found = client(&fake).media_stats("MEDIA2", &page_token(1)).unwrap();
+        let n = &found.numbers;
+        assert_eq!((n.views, n.reach, n.likes, n.comments, n.shares, n.saved), (Some(2000), Some(1400), Some(100), Some(10), Some(6), Some(14)));
+        assert_eq!((n.total_interactions, n.avg_watch_ms, n.total_watch_ms), (Some(130), Some(6500), Some(13_000_000)));
+        assert_eq!(found.thumbnail_url.as_deref(), Some(format!("{}/fake-cover.jpg", fake.base).as_str()));
+        let calls = fake.calls_to("GET", "/MEDIA2/insights");
+        assert_eq!(calls.len(), 1, "one call for all the metrics");
+        assert_eq!(calls[0].query["metric"], INSIGHT_METRICS.join(","));
+        for name in ["views", "reach", "likes", "comments", "shares", "saved", "total_interactions", "ig_reels_avg_watch_time", "ig_reels_video_view_total_time"] {
+            assert!(calls[0].query["metric"].split(',').any(|metric| metric == name), "{name}");
+        }
+        assert!(!calls[0].query["metric"].contains("plays") && !calls[0].query["metric"].contains("impressions"));
+        assert_eq!(calls[0].headers["authorization"], format!("Bearer {}", page_token(1)), "the token is in a header");
+        assert!(!calls[0].query.values().any(|value| value.contains("EAA")), "and never in the address");
+        assert!(calls[0].path.starts_with("/v23.0/"));
+    }
+
+    #[test]
+    fn insights_that_come_back_empty_are_no_numbers_not_zeros_and_the_counts_fill_in_likes_and_comments() {
+        let fake = FakeMeta::start();
+        for metric in INSIGHT_METRICS {
+            fake.leave_out_metric(metric);
+        }
+        let found = client(&fake).media_stats("MEDIA1", &page_token(1)).unwrap();
+        assert_eq!(found.numbers, Numbers { likes: Some(50), comments: Some(5), ..Numbers::default() }, "only the counts on the media itself");
+        assert_eq!(Numbers::from_insights(&json!({"data": []})), Numbers::default());
+        assert_eq!(Numbers::from_insights(&json!({"data": [{"name": "views", "total_value": {"value": 9.0}}, {"name": "nonsense", "values": [{"value": 1}]}, {"name": "reach", "values": [{"value": -1}]}]})).views, Some(9));
+    }
+
+    #[test]
+    fn one_metric_instagram_does_not_know_does_not_lose_the_rest_and_is_not_asked_for_again() {
+        let fake = FakeMeta::start();
+        fake.refuse_metric("ig_reels_video_view_total_time");
+        let client = client(&fake);
+        let found = client.media_stats("MEDIA1", &page_token(1)).unwrap();
+        assert_eq!((found.numbers.views, found.numbers.avg_watch_ms, found.numbers.saved), (Some(1000), Some(6500), Some(7)));
+        assert_eq!(found.numbers.total_watch_ms, None);
+        assert_eq!(fake.calls_to("GET", "/MEDIA1/insights").len(), 1 + INSIGHT_METRICS.len(), "the whole set, then one by one");
+        let again = client.media_stats("MEDIA1", &page_token(1)).unwrap();
+        assert_eq!(again.numbers, found.numbers);
+        let calls = fake.calls_to("GET", "/MEDIA1/insights");
+        assert_eq!(calls.len(), 2 + INSIGHT_METRICS.len(), "one more call, without the refused metric");
+        assert!(!calls.last().unwrap().query["metric"].contains("ig_reels_video_view_total_time"));
+    }
+
+    #[test]
+    fn when_every_metric_is_refused_the_counts_on_the_media_still_make_a_reading_and_with_nothing_at_all_it_is_a_failure() {
+        let fake = FakeMeta::start();
+        for metric in INSIGHT_METRICS {
+            fake.refuse_metric(metric);
+        }
+        let found = client(&fake).media_stats("MEDIA1", &page_token(1)).unwrap();
+        assert_eq!((found.numbers.likes, found.numbers.comments, found.numbers.views), (Some(50), Some(5), None));
+        // Nothing works: the whole request, each metric on its own, and the media's own fields (every call that names the media).
+        let fake = FakeMeta::start();
+        let client = client(&fake);
+        for _ in 0..INSIGHT_METRICS.len() + 2 {
+            fake.fail_next("MEDIA1", 400, json!({"error": {"message": "(#100) Unsupported get request", "code": 100}}));
+        }
+        assert!(matches!(client.media_stats("MEDIA1", &page_token(1)), Err(InsightsError::Failed(Failure::Permanent(_)))));
+        // And that did not make the client leave the metrics out for good: a Reel that works gets all of them.
+        assert_eq!(client.media_stats("MEDIA1", &page_token(1)).unwrap().numbers.views, Some(1000));
+    }
+
+    #[test]
+    fn a_missing_permission_is_told_apart_from_other_trouble() {
+        let fake = FakeMeta::start();
+        let client = client(&fake);
+        fake.fail_next("/MEDIA1/insights", 400, json!({"error": {"message": "(#10) Application does not have permission for this action", "type": "OAuthException", "code": 10}}));
+        assert!(matches!(client.media_stats("MEDIA1", &page_token(1)), Err(InsightsError::NeedsPermission(_))));
+        fake.fail_next("/MEDIA1/insights", 403, json!({"error": {"message": "(#200) Requires instagram_manage_insights permission to manage the object", "code": 200}}));
+        assert!(matches!(client.media_stats("MEDIA1", &page_token(1)), Err(InsightsError::NeedsPermission(_))));
+        fake.fail_next("/MEDIA1/insights", 400, json!({"error": {"message": "Error validating access token", "code": 190, "error_subcode": 460}}));
+        assert!(matches!(client.media_stats("MEDIA1", &page_token(1)), Err(InsightsError::Failed(Failure::Login(_)))));
+        fake.fail_next("/MEDIA1/insights", 400, json!({"error": {"message": "(#4) Application request limit reached", "code": 4}}));
+        assert!(matches!(client.media_stats("MEDIA1", &page_token(1)), Err(InsightsError::Failed(Failure::Temporary { .. }))));
+        // "Not enough viewers" is about the Reel, not about the login.
+        fake.fail_next("/MEDIA1/insights", 400, json!({"error": {"message": "(#10) Not enough viewers for the media to show insights", "code": 10}}));
+        assert!(!matches!(client.media_stats("MEDIA1", &page_token(1)), Err(InsightsError::NeedsPermission(_))));
+    }
+
+    #[test]
+    fn the_schedule_is_hourly_for_two_days_then_daily_then_it_stops_after_thirty_days() {
+        let hour = 3600;
+        assert!(is_due(0, None, false), "never asked: now");
+        assert!(!is_due(5 * hour, Some(HOURLY - 1), false));
+        assert!(is_due(5 * hour, Some(HOURLY), false));
+        assert!(!is_due(47 * hour, Some(30 * 60), false));
+        assert!(!is_due(49 * hour, Some(HOURLY * 2), false), "older than two days: once a day");
+        assert!(!is_due(49 * hour, Some(DAILY - 1), false));
+        assert!(is_due(49 * hour, Some(DAILY), false));
+        assert!(is_due(GIVE_UP_AFTER, Some(DAILY), false));
+        assert!(!is_due(GIVE_UP_AFTER + 1, Some(10 * DAILY), false), "stopped");
+        assert!(!is_due(GIVE_UP_AFTER + 1, None, false));
+        // The Refresh button ignores the schedule but not the gap, and still reaches old posts.
+        assert!(!is_due(hour, Some(MANUAL_GAP - 1), true));
+        assert!(is_due(hour, Some(MANUAL_GAP), true));
+        assert!(is_due(GIVE_UP_AFTER * 2, Some(DAILY), true));
+        assert!(is_due(GIVE_UP_AFTER * 2, None, true));
+    }
+
+    #[test]
+    fn rounds_ask_only_about_posts_that_are_due_and_keep_a_reading_each_time() {
+        let (rig, stats) = posted("rounds");
+        let round = stats.refresh(&rig.worker.queue, &rig.instagram, false);
+        assert_eq!((round.read, round.failed), (2, 0));
+        let calls = |rig: &Rig| rig.fake.calls_to("GET", "/insights").len();
+        assert_eq!(calls(&rig), 2);
+        // Half an hour on: nothing is due.
+        rig.now.fetch_add(1800, Ordering::Relaxed);
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, false).read, 0);
+        assert_eq!(calls(&rig), 2);
+        // An hour after the first: both again, and the history grows.
+        rig.now.fetch_add(1800, Ordering::Relaxed);
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, false).read, 2);
+        let podcast = stats.get(&post_of(&rig, PODCAST).id).unwrap();
+        assert_eq!(podcast.snapshots.len(), 2);
+        assert_eq!(podcast.snapshots[1].taken_at - podcast.snapshots[0].taken_at, 3600);
+        assert_eq!(podcast.snapshots[0].numbers.views, Some(1000 * podcast.media_id.trim_start_matches("MEDIA").parse::<i64>().unwrap() as u64));
+        assert!(podcast.thumbnail_url.is_some() && podcast.note.is_none());
+        // Past two days: a day apart.
+        rig.now.fetch_add(3 * 24 * 3600, Ordering::Relaxed);
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, false).read, 2);
+        rig.now.fetch_add(23 * 3600, Ordering::Relaxed);
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, false).read, 0);
+        rig.now.fetch_add(3600, Ordering::Relaxed);
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, false).read, 2);
+        // After thirty days: no more, however long it waits.
+        rig.now.fetch_add(31 * 24 * 3600, Ordering::Relaxed);
+        let before = calls(&rig);
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, false).read, 0);
+        assert_eq!(calls(&rig), before);
+        // But the Refresh button still asks.
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, true).read, 2);
+    }
+
+    #[test]
+    fn the_refresh_button_asks_at_once_but_not_twice_in_a_few_minutes() {
+        let (rig, stats) = posted("manual");
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, true).read, 2);
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, true).read, 0, "just asked");
+        rig.now.fetch_add(MANUAL_GAP, Ordering::Relaxed);
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, true).read, 2);
+    }
+
+    #[test]
+    fn readings_are_saved_next_to_the_posts_survive_a_restart_and_are_capped() {
+        let (rig, stats) = posted("kept");
+        let file = scratch("kept-stats").join("stats.json");
+        for _ in 0..MOST_SNAPSHOTS + 5 {
+            rig.now.fetch_add(MANUAL_GAP, Ordering::Relaxed);
+            stats.refresh(&rig.worker.queue, &rig.instagram, true);
+        }
+        let id = post_of(&rig, PODCAST).id;
+        let kept = stats.get(&id).unwrap();
+        assert_eq!(kept.snapshots.len(), MOST_SNAPSHOTS, "the oldest go first");
+        assert_eq!(kept.snapshots.last().unwrap().taken_at, rig.now.load(Ordering::Relaxed));
+        let reopened = Stats::open_at(&file, Arc::new(|| 0));
+        assert_eq!(reopened.get(&id), Some(kept));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("EAA"), "no token in the stats file");
+    }
+
+    #[test]
+    fn a_reel_whose_insights_are_not_there_yet_still_gives_a_reading_from_its_counts() {
+        let (rig, stats) = posted("early");
+        for metric in INSIGHT_METRICS {
+            rig.fake.leave_out_metric(metric);
+        }
+        let round = stats.refresh(&rig.worker.queue, &rig.instagram, false);
+        assert_eq!(round.read, 2);
+        let first = stats.get(&post_of(&rig, PODCAST).id).unwrap();
+        assert_eq!(first.snapshots.len(), 1);
+        assert_eq!(first.snapshots[0].numbers.views, None);
+        assert!(first.snapshots[0].numbers.likes.is_some());
+    }
+
+    #[test]
+    fn a_login_without_the_permission_is_marked_for_stats_only_and_posting_keeps_working() {
+        let (rig, stats) = posted("permission");
+        let body = json!({"error": {"message": "(#10) Application does not have permission for this action", "type": "OAuthException", "code": 10}});
+        let media = post_of(&rig, PODCAST).media_id.unwrap();
+        rig.fake.fail_next(&format!("/{media}/insights"), 400, body);
+        let round = stats.refresh(&rig.worker.queue, &rig.instagram, false);
+        assert_eq!((round.read, round.failed), (1, 1), "the other account was still read");
+        assert_eq!(round.needs_reconnect, [PODCAST.to_string()]);
+        let accounts = rig.instagram.accounts();
+        let podcast = accounts.iter().find(|account| account.ig_user_id == PODCAST).unwrap();
+        assert!(podcast.needs_stats_reconnect && !podcast.needs_reconnect, "posting is not affected");
+        assert!(!accounts.iter().find(|account| account.ig_user_id == GAMING).unwrap().needs_stats_reconnect);
+        assert_eq!(stats.get(&post_of(&rig, PODCAST).id).unwrap().note.as_deref(), Some("Reconnect Instagram to see stats."));
+        // A post to that account is still accepted.
+        let other = NewPost { video_key: "yt-abc".into(), clip_id: "clip-2".into(), title: "t".into(), accounts: vec![PODCAST.into()], caption: "c".into(), cover: None, share_to_feed: true, post_at: None };
+        assert!(rig.worker.queue.add(other, &rig.instagram.accounts(), false).is_ok());
+        // It is left alone in later rounds (no asking that cannot work), though the Refresh button tries.
+        rig.now.fetch_add(2 * 3600, Ordering::Relaxed);
+        let asked = rig.fake.calls_to("GET", "/insights").len();
+        stats.refresh(&rig.worker.queue, &rig.instagram, false);
+        assert_eq!(rig.fake.calls_to("GET", "/insights").len(), asked + 1, "only the other account");
+        // Once the permission is there the button reads it and the mark goes away.
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, true).read, 1);
+        assert!(!rig.instagram.accounts().iter().any(|account| account.needs_stats_reconnect));
+    }
+
+    #[test]
+    fn connecting_again_clears_the_stats_mark() {
+        let (rig, stats) = posted("reconnect");
+        rig.instagram.set_needs_stats_reconnect(PODCAST, true);
+        assert_eq!(stats.refresh(&rig.worker.queue, &rig.instagram, false).read, 1, "only the account that can read");
+        rig.instagram.connect(&Cancel::default(), &browser).unwrap();
+        assert!(rig.instagram.accounts().iter().all(|account| !account.needs_stats_reconnect));
+        assert!(crate::SCOPES.contains(&"instagram_manage_insights"));
+    }
+
+    #[test]
+    fn one_accounts_trouble_stops_that_account_for_the_round_and_not_the_other() {
+        let (rig, stats) = posted("isolated");
+        // A second post to the same account, so that there is something to skip.
+        rig.worker
+            .queue
+            .add(NewPost { video_key: "yt-abc".into(), clip_id: "clip-2".into(), title: "t".into(), accounts: vec![PODCAST.into()], caption: "c".into(), cover: None, share_to_feed: true, post_at: None }, &rig.instagram.accounts(), false)
+            .unwrap();
+        assert!(rig.worker.tick());
+        // "Slow down" for every post of the podcast account.
+        for post in rig.worker.queue.list(None).iter().filter(|post| post.account == PODCAST) {
+            rig.fake.fail_next(&format!("/{}/insights", post.media_id.clone().unwrap()), 400, json!({"error": {"message": "(#4) Application request limit reached", "code": 4}}));
+        }
+        let asked = rig.fake.calls_to("GET", "/insights").len();
+        let round = stats.refresh(&rig.worker.queue, &rig.instagram, false);
+        assert_eq!((round.read, round.failed), (1, 1), "the gaming account was read");
+        assert_eq!(rig.fake.calls_to("GET", "/insights").len(), asked + 2, "one call for the stopped account, one for the other");
+        assert!(rig.instagram.accounts().iter().all(|account| !account.needs_reconnect && !account.needs_stats_reconnect), "slowing down is not a reason to reconnect");
+        assert!(stats.get(&post_of(&rig, GAMING).id).unwrap().note.is_none());
+    }
+
+    #[test]
+    fn a_bad_login_marks_the_account_for_reconnecting_and_stops_asking() {
+        let (rig, stats) = posted("badlogin");
+        let media = post_of(&rig, GAMING).media_id.unwrap();
+        rig.fake.fail_next(&format!("/{media}/insights"), 400, json!({"error": {"message": "Error validating access token", "code": 190, "error_subcode": 460}}));
+        let round = stats.refresh(&rig.worker.queue, &rig.instagram, false);
+        assert_eq!((round.read, round.failed), (1, 1));
+        assert!(rig.instagram.accounts().iter().find(|account| account.ig_user_id == GAMING).unwrap().needs_reconnect);
+    }
+}

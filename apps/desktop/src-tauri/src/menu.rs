@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Runtime};
 const SETTINGS: &str = "open-settings";
 const LIBRARY: &str = "open-library";
 const HOME: &str = "open-home";
+const POSTED: &str = "open-posted";
 
 pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let name = brand::name();
@@ -24,6 +25,10 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .build(app)?;
     let library = MenuItemBuilder::with_id(LIBRARY, "Library")
         .accelerator("CmdOrCtrl+2")
+        .build(app)?;
+
+    let posted = MenuItemBuilder::with_id(POSTED, "Posted")
+        .accelerator("CmdOrCtrl+3")
         .build(app)?;
 
     let app_menu = SubmenuBuilder::new(app, name)
@@ -56,6 +61,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let view = SubmenuBuilder::new(app, "View")
         .item(&home)
         .item(&library)
+        .item(&posted)
         .separator()
         .fullscreen()
         .build()?;
@@ -76,6 +82,7 @@ pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         SETTINGS => "settings",
         LIBRARY => "library",
         HOME => "home",
+        POSTED => "posted",
         _ => return,
     };
     let _ = app.emit("navigate", screen);

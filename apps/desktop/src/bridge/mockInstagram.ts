@@ -2,15 +2,15 @@
 // engine's rules in the words it answers with, so that the screens can be built and tested without Meta.
 
 import { toProblem } from "../lib/problem";
-import type { Bridge, EngineEvent, InstagramAccount, InstagramPost, InstagramState, InstagramStatus } from "./types";
+import type { Bridge, EngineEvent, InstagramAccount, InstagramNumbers, InstagramPost, InstagramPostStats, InstagramState, InstagramStatus } from "./types";
 
 const REDIRECT = "http://localhost:47813/instagram/callback";
-const SCOPES = ["instagram_basic", "instagram_content_publish", "pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"];
+const SCOPES = ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"];
 
 const ACCOUNTS: InstagramAccount[] = [
-  { ig_user_id: "17841400000001", username: "podcastpage", picture: null, page_id: "PAGE1", page_name: "Podcast FB Page", needs_reconnect: false },
-  { ig_user_id: "17841400000002", username: "gamingpage", picture: null, page_id: "PAGE2", page_name: "Gaming FB Page", needs_reconnect: false },
-  { ig_user_id: "17841400000003", username: "clipsdaily", picture: null, page_id: "PAGE3", page_name: "Clips Daily", needs_reconnect: false },
+  { ig_user_id: "17841400000001", username: "podcastpage", picture: null, page_id: "PAGE1", page_name: "Podcast FB Page", needs_reconnect: false, needs_stats_reconnect: false },
+  { ig_user_id: "17841400000002", username: "gamingpage", picture: null, page_id: "PAGE2", page_name: "Gaming FB Page", needs_reconnect: false, needs_stats_reconnect: false },
+  { ig_user_id: "17841400000003", username: "clipsdaily", picture: null, page_id: "PAGE3", page_name: "Clips Daily", needs_reconnect: false, needs_stats_reconnect: false },
 ];
 
 const STEPS: [InstagramState, string][] = [
@@ -20,15 +20,102 @@ const STEPS: [InstagramState, string][] = [
   ["publishing", "Publishing…"],
 ];
 
-export type InstagramScenario = "empty" | "keys" | "connected" | "reconnect";
+/** "posted": two accounts with reels already posted and their numbers; "statsreconnect": the same, but the second account's login cannot read the numbers. */
+export type InstagramScenario = "empty" | "keys" | "connected" | "reconnect" | "posted" | "statsreconnect";
 
-export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { scenario: InstagramScenario; say: (event: EngineEvent) => void; freeze: boolean; fast: boolean; stopAt?: InstagramState }): Pick<Bridge, "instagramStatus" | "instagramSaveApp" | "instagramConnect" | "instagramCancelConnect" | "instagramRemoveAccount" | "instagramCheckAccounts" | "instagramPosts" | "instagramPost" | "instagramRetry" | "instagramRemovePost"> {
+const NOW = () => Math.floor(Date.now() / 1000);
+const HOUR = 3600;
+
+/** A reel that went out `agoSeconds` ago, for the screens that list what was posted. */
+function postedReel(n: number, account: InstagramAccount, title: string, caption: string, agoSeconds: number): InstagramPost {
+  const at = NOW() - agoSeconds;
+  return {
+    id: `post-${at}-${n}`,
+    video_key: `yt-sample${n}`,
+    clip_id: `clip-${n}`,
+    title,
+    account: account.ig_user_id,
+    username: account.username,
+    caption,
+    cover: null,
+    share_to_feed: true,
+    post_at: null,
+    state: "posted",
+    progress: { since: 0, fraction: null, bytes_sent: 0, bytes_total: 0 },
+    failed_step: null,
+    detail: null,
+    cover_note: null,
+    late_secs: null,
+    late_closed: false,
+    media_id: `1790000000000${n}`,
+    permalink: `https://www.instagram.com/reel/SAMPLE${n}/`,
+    attempts: 1,
+    retry_at: null,
+    unsure: false,
+    created_at: at - 300,
+    updated_at: at,
+    posted_at: at,
+    practice: false,
+  };
+}
+
+/** Made-up numbers for a reel that grow with its age, the same each time for the same post. */
+function numbersFor(post: InstagramPost, ageSeconds: number): InstagramNumbers {
+  const seed = (Number(post.media_id?.slice(-1)) || 1) + 1;
+  const grown = Math.min(1, ageSeconds / (48 * HOUR));
+  const views = Math.round(seed * 4200 * (0.2 + grown));
+  return {
+    views,
+    reach: Math.round(views * 0.72),
+    likes: Math.round(views * 0.06),
+    comments: Math.round(views * 0.004),
+    shares: Math.round(views * 0.011),
+    saved: Math.round(views * 0.013),
+    total_interactions: Math.round(views * 0.09),
+    avg_watch_ms: 6500 + seed * 2300,
+    total_watch_ms: views * (6500 + seed * 2300),
+  };
+}
+
+export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { scenario: InstagramScenario; say: (event: EngineEvent) => void; freeze: boolean; fast: boolean; stopAt?: InstagramState }): Pick<Bridge, "instagramStatus" | "instagramSaveApp" | "instagramConnect" | "instagramCancelConnect" | "instagramRemoveAccount" | "instagramCheckAccounts" | "instagramPosts" | "instagramStats" | "instagramRefreshStats" | "instagramPost" | "instagramRetry" | "instagramRemovePost"> {
   let appId: string | null = scenario === "empty" ? null : "1234567890123456";
   let secret = scenario !== "empty";
-  let accounts: InstagramAccount[] = scenario === "connected" ? ACCOUNTS.slice(0, 2).map((a) => ({ ...a })) : scenario === "reconnect" ? ACCOUNTS.slice(0, 2).map((a, index) => ({ ...a, needs_reconnect: index === 1 })) : [];
-  let posts: InstagramPost[] = [];
+  const connected = scenario === "connected" || scenario === "posted" || scenario === "statsreconnect";
+  let accounts: InstagramAccount[] = connected
+    ? ACCOUNTS.slice(0, 2).map((a, index) => ({ ...a, needs_stats_reconnect: scenario === "statsreconnect" && index === 1 }))
+    : scenario === "reconnect"
+      ? ACCOUNTS.slice(0, 2).map((a, index) => ({ ...a, needs_reconnect: index === 1 }))
+      : [];
+  let posts: InstagramPost[] =
+    scenario === "posted" || scenario === "statsreconnect"
+      ? [
+          postedReel(1, ACCOUNTS[0], "Kai waited", "Kai waited three years for this answer.\n#podcast #startup", 9 * 24 * HOUR),
+          postedReel(2, ACCOUNTS[1], "The last-second clutch", "You will not believe how this round ended, and the chat lost it completely after the second kill", 30 * HOUR),
+          postedReel(3, ACCOUNTS[0], "Why sleep beats coffee", "Why sleep beats coffee #health", 5 * HOUR),
+          postedReel(4, ACCOUNTS[1], "Brand new", "Posted a minute ago", 90),
+        ]
+      : [];
   let next = 1;
   let waiting: ((value: InstagramStatus | null) => void) | null = null;
+  /** When the Refresh button was last pressed: the numbers it gives are read at that time. */
+  let asked = 0;
+  /** The readings of each posted reel: one about every few hours from when it was posted, as if the hourly asking had been running; none for a reel that is minutes old. */
+  const stats = (): InstagramPostStats[] =>
+    posts
+      .filter((post) => post.state === "posted" && post.media_id && post.posted_at)
+      .map((post): InstagramPostStats => {
+        const age = NOW() - post.posted_at!;
+        const blocked = accounts.find((a) => a.ig_user_id === post.account)?.needs_stats_reconnect ?? false;
+        const times = age < 600 || blocked ? [] : [...new Set([Math.min(age, 3 * HOUR), Math.min(age, 26 * HOUR), age].filter((t) => t >= 600))].sort((a, b) => a - b);
+        return {
+          post_id: post.id,
+          media_id: post.media_id!,
+          last_try: asked || NOW() - 120,
+          thumbnail_url: null,
+          note: blocked ? "Reconnect Instagram to see stats." : null,
+          snapshots: times.map((t) => ({ taken_at: post.posted_at! + t, ...numbersFor(post, t) })),
+        };
+      });
   const status = (): InstagramStatus => ({ redirect_url: REDIRECT, app_id: appId, has_secret: secret, accounts: accounts.map((a) => ({ ...a })), practice: false, scopes: SCOPES });
   const delay = (ms: number) => (fast ? Promise.resolve() : new Promise((done) => setTimeout(done, ms)));
   const change = (id: string, patch: Partial<InstagramPost>) => {
@@ -68,7 +155,7 @@ export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { s
     }
     await delay(1100);
     if (freeze) return;
-    change(id, { state: "posted", detail: null, permalink: `https://www.instagram.com/reel/PRACTICE${id}/`, posted_at: clock() });
+    change(id, { state: "posted", detail: null, media_id: `1790000${Date.now()}`, permalink: `https://www.instagram.com/reel/PRACTICE${id}/`, posted_at: clock() });
   }
 
   return {
@@ -106,6 +193,13 @@ export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { s
       return status();
     },
     instagramCheckAccounts: async () => accounts.map((a) => ({ ...a })),
+    instagramStats: async () => stats(),
+    async instagramRefreshStats() {
+      await delay(600);
+      asked = NOW();
+      const blocked = accounts.filter((a) => a.needs_stats_reconnect).map((a) => a.ig_user_id);
+      return { stats: stats(), round: { read: posts.filter((p) => p.state === "posted").length - posts.filter((p) => blocked.includes(p.account)).length, failed: blocked.length ? 1 : 0, needs_reconnect: blocked } };
+    },
     instagramPosts: async (videoKey) => posts.filter((p) => !videoKey || p.video_key === videoKey),
     async instagramPost(request) {
       const now = Math.floor(Date.now() / 1000);

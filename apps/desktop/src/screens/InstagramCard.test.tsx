@@ -89,4 +89,12 @@ describe("Settings → Instagram", () => {
     await user.click(screen.getByRole("button", { name: "Stop" }));
     expect(await screen.findByText("Stopped. Nothing was connected.")).toBeTruthy();
   });
+
+  it("says which account needs connecting again for stats, and lists the stats permission among the ones to add", async () => {
+    open("statsreconnect");
+    expect(await screen.findByText("Reconnect to see stats")).toBeTruthy();
+    expect(screen.queryByText("Needs reconnecting")).toBeNull();
+    const steps = screen.getAllByRole("listitem").filter((item) => item.closest("ol"));
+    expect(steps[1].textContent).toContain("instagram_manage_insights");
+  });
 });
