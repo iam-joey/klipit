@@ -15,6 +15,7 @@ use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::results;
 use clipkit_engine::runner::{JobView, Request, Runner, StepId, StepState};
 use clipkit_engine::library::JobState;
+use clipkit_instagram::boost::Boosts;
 use clipkit_instagram::fake::{FakeMeta, Trouble};
 use clipkit_instagram::queue::{ExportIssue, Exported, Exporter, NewPost, Post, Queue, Worker};
 use clipkit_instagram::secrets::{Keychain, Memory, SecretStore};
@@ -35,13 +36,15 @@ pub struct Posting {
     /// How each posted Reel is doing, and the background asking that keeps it up to date.
     stats: Arc<Stats>,
     stats_worker: Arc<StatsWorker>,
+    /// Running posted reels as paid ads (see `boost.rs`), only after the person sets Boost up.
+    pub(crate) boosts: Arc<Boosts>,
     /// The practice mode's stand-in for Meta, kept alive for as long as the app runs.
     _fake: Option<FakeMeta>,
 }
 
-const CONNECT_JOB: &str = "instagram-connect";
+pub(crate) const CONNECT_JOB: &str = "instagram-connect";
 
-fn problem(error: anyhow::Error) -> Problem {
+pub(crate) fn problem(error: anyhow::Error) -> Problem {
     Problem::of(&error)
 }
 
@@ -106,6 +109,8 @@ pub fn start(app: &AppHandle, runner: Runner) -> Posting {
             // Slow enough that the progress bar can be watched: Instagram "processes" for a few polls and "publish" takes a moment.
             fake.slow_processing(5);
             fake.slow_publish(Duration::from_millis(1500));
+            // Meta's review of a boosted ad ends after a few looks, so that "in review" turns into "running".
+            fake.approve_ads_after(1);
             let secrets: Arc<dyn SecretStore> = Arc::new(Memory::default());
             tracing::warn!("instagram: PRACTICE MODE, nothing is posted");
             (Instagram::practice(&fake.base, secrets), Some(fake))
@@ -120,10 +125,13 @@ pub fn start(app: &AppHandle, runner: Runner) -> Posting {
     let running = worker.clone();
     std::thread::Builder::new().name("instagram-posts".into()).spawn(move || running.run()).expect("a thread");
     let stats = Arc::new(Stats::open(practice.is_some()));
-    let stats_worker = Arc::new(StatsWorker::new(stats.clone(), queue.clone(), instagram.clone()));
+    let boosts = Arc::new(Boosts::open(instagram.clone(), queue.clone(), practice.is_some()));
+    let recovering = boosts.clone();
+    std::thread::Builder::new().name("instagram-boost-recover".into()).spawn(move || recovering.recover()).expect("a thread");
+    let stats_worker = Arc::new(StatsWorker::new(stats.clone(), queue.clone(), instagram.clone()).with_boosts(boosts.clone()));
     let asking = stats_worker.clone();
     std::thread::Builder::new().name("instagram-stats".into()).spawn(move || asking.run()).expect("a thread");
-    Posting { instagram, queue, worker, stats, stats_worker, _fake: fake }
+    Posting { instagram, queue, worker, stats, stats_worker, boosts, _fake: fake }
 }
 
 impl Posting {

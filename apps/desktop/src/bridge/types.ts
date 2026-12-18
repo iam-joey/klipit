@@ -1,5 +1,7 @@
 // What the engine sends, as plain data. These mirror the engine's own types (crates/engine) field for field.
 
+import type { AdAccount, Boost, BoostRequest, BoostSetup, BoostStatus } from "./boost";
+
 /** The one shape of every error: crates/engine/src/problem.rs. */
 export interface Problem {
   code: string;
@@ -1285,6 +1287,24 @@ export interface Bridge {
   /** Opens the browser for the Facebook login and waits for it (up to five minutes, or until `instagramCancelConnect`). */
   instagramConnect(): Promise<InstagramStatus>;
   instagramCancelConnect(): Promise<boolean>;
+  /** Boost (running a posted reel as an ad): whether it is set up, and the most one boost may cost. */
+  instagramBoostStatus(): Promise<BoostStatus>;
+  /** "Set up Boost": the Facebook login again with the ads permissions (stopped with `instagramCancelConnect`), then the ad accounts to choose from. */
+  instagramBoostSetUp(): Promise<BoostSetup>;
+  instagramBoostAdAccounts(): Promise<AdAccount[]>;
+  instagramBoostChooseAccount(id: string): Promise<BoostStatus>;
+  /** The most one boost may cost, in whole units of the ad account's currency. */
+  instagramBoostSetCap(max: number): Promise<BoostStatus>;
+  /** Every boost. */
+  instagramBoosts(): Promise<Boost[]>;
+  /** The confirm button of the Boost dialog, and nothing else starts a boost. The engine checks everything again. */
+  instagramBoostStart(request: BoostRequest): Promise<Boost>;
+  /** Asks Meta about the boosts not asked about in the last half hour, then gives the list. */
+  instagramBoostRefresh(): Promise<Boost[]>;
+  instagramBoostPause(id: string): Promise<Boost>;
+  instagramBoostResume(id: string): Promise<Boost>;
+  /** For good. */
+  instagramBoostStop(id: string): Promise<Boost>;
   instagramRemoveAccount(id: string): Promise<InstagramStatus>;
   /** Asks Instagram about each account: one whose login stopped working is marked for reconnecting. */
   instagramCheckAccounts(): Promise<InstagramAccount[]>;

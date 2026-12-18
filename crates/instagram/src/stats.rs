@@ -17,6 +17,7 @@ use clipkit_engine::paths;
 use serde::{Deserialize, Serialize};
 
 pub use crate::graph::Numbers;
+use crate::boost::Boosts;
 use crate::graph::{Failure, InsightsError};
 use crate::queue::{Post, Queue, State};
 use crate::service::Instagram;
@@ -227,18 +228,29 @@ pub struct StatsWorker {
     pub stats: Arc<Stats>,
     pub queue: Arc<Queue>,
     pub instagram: Arc<Instagram>,
+    /// Boosts' results, asked for in the same rounds (each at most every 30 minutes, see [`crate::boost::REFRESH_GAP`]).
+    boosts: Option<Arc<Boosts>>,
     stop: AtomicBool,
 }
 
 impl StatsWorker {
     pub fn new(stats: Arc<Stats>, queue: Arc<Queue>, instagram: Arc<Instagram>) -> Self {
-        Self { stats, queue, instagram, stop: AtomicBool::new(false) }
+        Self { stats, queue, instagram, boosts: None, stop: AtomicBool::new(false) }
+    }
+
+    /// Also asks about the boosts' results in every round.
+    pub fn with_boosts(mut self, boosts: Arc<Boosts>) -> Self {
+        self.boosts = Some(boosts);
+        self
     }
 
     pub fn run(&self) {
         self.sleep(FIRST_LOOK);
         while !self.stop.load(Ordering::Relaxed) {
             self.stats.refresh(&self.queue, &self.instagram, false);
+            if let Some(boosts) = &self.boosts {
+                boosts.refresh();
+            }
             self.sleep(LOOK_EVERY);
         }
     }

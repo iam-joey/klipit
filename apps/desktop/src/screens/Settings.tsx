@@ -7,6 +7,7 @@ import { SwearSelect } from "../lib/swears";
 import { Button, Card, ErrorNotice, PageHeader, Setting, Switch } from "../ui";
 import { AboutCard, Licences } from "./About";
 import { InstagramCard } from "./InstagramCard";
+import { BoostLimitCard } from "./posted/BoostLimitCard";
 import { StorageCard } from "./StorageCard";
 import { UsageCard } from "./Usage";
 
@@ -260,6 +261,7 @@ export function Settings({ onOpenSetup }: { onOpenSetup: () => void }) {
       </Card>
 
       <InstagramCard />
+      <BoostLimitCard />
 
       <UsageCard />
 
