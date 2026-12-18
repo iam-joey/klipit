@@ -14,7 +14,7 @@ use clipkit_engine::problem::{Code, Problem};
 use serde::{Deserialize, Serialize};
 
 use crate::graph::{pairs, Client, Failure, GraphSettings, PageInfo, GRAPH_VERSION};
-use crate::secrets::{page_token_account, SecretStore, APP_ID, APP_SECRET};
+use crate::secrets::{page_token_account, SecretStore, ADS_TOKEN, APP_ID, APP_SECRET};
 
 /// How long the app waits for the person to finish logging in in the browser.
 const LOGIN_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -183,6 +183,27 @@ impl Instagram {
     /// the code, which is swapped for a long-lived login, with which every Facebook Page and the Instagram account linked to it are found and kept.
     /// Returns the accounts, new and refreshed.
     pub fn connect(&self, cancel: &Cancel, open: &dyn Fn(&str) -> Result<()>) -> Result<Vec<Account>> {
+        self.connect_with(cancel, open, &crate::SCOPES, false, false)
+    }
+
+    /// The same login with `ads_management` and `ads_read` added (asked again even if they were refused before), and the person's long-lived
+    /// login kept in the Keychain for the ads calls. This is what "Set up Boost" does; posting and stats keep using the Page tokens.
+    pub fn connect_for_ads(&self, cancel: &Cancel, open: &dyn Fn(&str) -> Result<()>) -> Result<Vec<Account>> {
+        let scopes: Vec<&str> = crate::SCOPES.iter().chain(crate::ads::ADS_SCOPES.iter()).copied().collect();
+        self.connect_with(cancel, open, &scopes, true, true)
+    }
+
+    /// The person's login for the ads calls (see [`Self::connect_for_ads`]).
+    pub fn ads_token(&self) -> Option<String> {
+        self.secrets.get(ADS_TOKEN)
+    }
+
+    /// Forgets the ads login (Boost has to be set up again).
+    pub fn forget_ads_token(&self) {
+        let _ = self.secrets.remove(ADS_TOKEN);
+    }
+
+    fn connect_with(&self, cancel: &Cancel, open: &dyn Fn(&str) -> Result<()>, scopes: &[&str], rerequest: bool, keep_user_login: bool) -> Result<Vec<Account>> {
         let (app_id, app_secret) = self.app()?;
         let redirect = self.redirect_url();
         let server = tiny_http::Server::http(("127.0.0.1", self.port)).map_err(|error| {
@@ -191,7 +212,7 @@ impl Instagram {
                 .detail(error.to_string())
         })?;
         let state = random_hex();
-        let url = self.client.login_url(&app_id, &redirect, &state, &crate::SCOPES);
+        let url = self.client.login_url_with(&app_id, &redirect, &state, scopes, rerequest);
         if self.practice {
             practice_browser(&url);
         } else {
@@ -216,7 +237,10 @@ impl Instagram {
             self.secrets.set(&page_token_account(&page.ig_user_id), &page.page_token)?;
             kept.push(self.keep(&page)?);
         }
-        tracing::info!(accounts = kept.len(), "instagram: connected");
+        if keep_user_login {
+            self.secrets.set(ADS_TOKEN, &long)?;
+        }
+        tracing::info!(accounts = kept.len(), ads = keep_user_login, "instagram: connected");
         Ok(kept)
     }
 
@@ -248,6 +272,10 @@ impl Instagram {
         saved.accounts.retain(|account| account.ig_user_id != ig_user_id);
         self.write(&saved)?;
         let _ = self.secrets.remove(&page_token_account(ig_user_id));
+        // The ads login belongs to the person's Facebook login, not to one account: with no account left, nothing keeps it.
+        if saved.accounts.is_empty() {
+            self.forget_ads_token();
+        }
         Ok(saved.accounts.len() != before)
     }
 

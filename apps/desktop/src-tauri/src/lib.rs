@@ -9,6 +9,7 @@ mod chat;
 mod commands;
 mod events;
 mod guard;
+mod boost;
 mod instagram;
 mod jobs;
 mod logs;
@@ -128,9 +129,21 @@ pub fn run() {
             instagram::instagram_posts,
             instagram::instagram_stats,
             instagram::instagram_refresh_stats,
+            instagram::instagram_lessons,
             instagram::instagram_post,
             instagram::instagram_retry,
             instagram::instagram_remove_post,
+            boost::instagram_boost_status,
+            boost::instagram_boost_set_up,
+            boost::instagram_boost_ad_accounts,
+            boost::instagram_boost_choose_account,
+            boost::instagram_boost_set_cap,
+            boost::instagram_boosts,
+            boost::instagram_boost_start,
+            boost::instagram_boost_refresh,
+            boost::instagram_boost_pause,
+            boost::instagram_boost_resume,
+            boost::instagram_boost_stop,
             commands::export_clips,
             commands::export_place,
             commands::transcript_text,

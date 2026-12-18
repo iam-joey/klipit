@@ -12,6 +12,7 @@ import { toProblem } from "../lib/problem";
 import { createAboutMock } from "./mockAbout";
 import { createChatMock } from "./mockChat";
 import { createHealthMock } from "./mockHealth";
+import { createBoostMock, type BoostScenario } from "./mockBoost";
 import { createInstagramMock, type InstagramScenario } from "./mockInstagram";
 import { FAILURES } from "./mockProblems";
 import { createStudioMock } from "./mockStudio";
@@ -115,7 +116,7 @@ function thinkingFor(scenario: Scenario, claudeOk: boolean): Thinking {
   return { options, using, fix };
 }
 
-export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false, chat = "ready", studioLook, instagram = "empty", instagramAt }: { freeze?: boolean; fast?: boolean; chat?: ChatAvailability["state"]; studioLook?: string; instagram?: InstagramScenario; instagramAt?: InstagramState } = {}): Bridge {
+export function createMockBridge(scenario: Scenario = "fresh", { freeze = false, fast = false, chat = "ready", studioLook, instagram = "empty", instagramAt, boost = "off" }: { freeze?: boolean; fast?: boolean; chat?: ChatAvailability["state"]; studioLook?: string; instagram?: InstagramScenario; instagramAt?: InstagramState; boost?: BoostScenario } = {}): Bridge {
   let settings: Settings = { setup_done: SET_UP.includes(scenario), speech_model: null, thinking_model: null, thinking_models: {}, export_folder: null, music_folder: scenario === "music_ok" ? "/Users/you/Music/Clips" : scenario === "music_missing" ? "/Volumes/Songs/Clips" : null, export_songs: "with", sounds_on: false, sounds_volume: 1, swears: "show", chat_model: null, videos_at_once: "auto" };
   let keySaved = scenario === "key_saved" || CHECKLIST.includes(scenario) || SET_UP.includes(scenario);
   let installed = false;
@@ -156,6 +157,7 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
   };
 
   const videos = createVideoMock({ scenario, freeze, say });
+  const instagramMock = createInstagramMock({ scenario: instagram, say, freeze, fast, stopAt: instagramAt });
 
   return {
     appInfo: async () => info,
@@ -235,7 +237,8 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     ...createHealthMock(scenario, delay),
     ...createAboutMock({ ready: scenario === "update_ready", say, delay }),
     ...createChatMock({ fast, availability: chat }),
-    ...createInstagramMock({ scenario: instagram, say, freeze, fast, stopAt: instagramAt }),
+    ...instagramMock,
+    ...createBoostMock({ scenario: boost, posts: () => instagramMock.instagramPosts(), fast, cancelConnect: instagramMock.instagramCancelConnect }),
     // Where the files go follows the export folder of the settings; a folder of the system is one that cannot be saved in.
     openVideo: async (key) => {
       const opened = await videos.openVideo(key);
@@ -264,7 +267,8 @@ export function mockFromLocation(search: string): Bridge {
   // ?chat=not_installed|not_signed_in|too_old shows the chat panel as it is when Claude Code cannot be used.
   const chat = (params.get("chat") as ChatAvailability["state"] | null) ?? "ready";
   // ?instagram=empty|keys|connected|reconnect shows Settings → Instagram and the Post dialog in that state.
+  // &boost=off|ready|boosts shows Boost on the Posted screen not set up, set up, or with boosts on the sample reels.
   // &igat=exporting|uploading|processing|publishing|failed holds each post at that step (with a progress that shows well), for pictures.
   const instagram = (params.get("instagram") as InstagramScenario | null) ?? "empty";
-  return createMockBridge((params.get("scenario") as Scenario) ?? "fresh", { freeze: params.has("freeze"), chat, studioLook: params.get("studiolook") ?? undefined, instagram, instagramAt: (params.get("igat") as InstagramState | null) ?? undefined });
+  return createMockBridge((params.get("scenario") as Scenario) ?? "fresh", { freeze: params.has("freeze"), chat, studioLook: params.get("studiolook") ?? undefined, instagram, instagramAt: (params.get("igat") as InstagramState | null) ?? undefined, boost: (params.get("boost") as BoostScenario | null) ?? "off" });
 }

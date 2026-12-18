@@ -443,11 +443,13 @@ struct FakeExporter {
     calls: Mutex<Vec<(String, String)>>,
     fail: Mutex<Option<ExportIssue>>,
     cover: bool,
+    /// What the clip is like, for the post to write down; none for a clip that cannot be read.
+    recipe: Mutex<Option<crate::queue::ClipFacts>>,
 }
 
 impl FakeExporter {
     fn new(name: &str) -> Arc<Self> {
-        Arc::new(Self { dir: scratch(name), calls: Mutex::new(Vec::new()), fail: Mutex::new(None), cover: true })
+        Arc::new(Self { dir: scratch(name), calls: Mutex::new(Vec::new()), fail: Mutex::new(None), cover: true, recipe: Mutex::new(None) })
     }
 }
 
@@ -462,6 +464,10 @@ impl Exporter for FakeExporter {
         let cover = self.dir.join("cover.jpg");
         std::fs::write(&cover, [0xFFu8, 0xD8, 0xFF, 0xD9]).unwrap();
         Ok(Exported { file: video(&self.dir), cover: self.cover.then_some(cover), cover_frame_ms: 2500 })
+    }
+
+    fn recipe(&self, _video_key: &str, _clip_id: &str) -> Option<crate::queue::ClipFacts> {
+        self.recipe.lock().unwrap().clone()
     }
 }
 
@@ -521,6 +527,32 @@ const GAMING: &str = "17841400000002";
 
 mod queue {
     use super::*;
+
+    #[test]
+    fn what_the_clip_was_like_is_written_down_with_the_post_and_an_older_post_can_be_filled_in_once() {
+        use crate::queue::ClipFacts;
+        let rig = Rig::new("recipe");
+        *rig.exporter.recipe.lock().unwrap() = Some(ClipFacts { title: "Kai waited".into(), seconds: 41.0, hook_on: true, music_on: false, kind: Some("podcast".into()), caption_look: "podcast_punch".into(), ..ClipFacts::default() });
+        rig.ask(&[PODCAST], None).unwrap();
+        assert!(rig.only().recipe.is_none(), "nothing is known before the clip is exported");
+        rig.worker.tick();
+        let post = rig.only();
+        assert_eq!(post.recipe.as_ref().map(|recipe| (recipe.seconds, recipe.hook_on)), Some((41.0, true)));
+        // It is in the saved file, so that it outlives the clip.
+        let reopened = Queue::open_at(&rig.posts_file, clock(0).1);
+        assert_eq!(reopened.list(None)[0].recipe, post.recipe);
+        // A post with none gets one from `keep_recipe`, once, and without a change of its time.
+        let rig = Rig::new("recipe-old");
+        rig.ask(&[PODCAST], None).unwrap();
+        rig.worker.tick();
+        let old = rig.only();
+        assert!(old.recipe.is_none(), "an exporter that cannot tell leaves it empty");
+        let facts = ClipFacts { seconds: 20.0, ..ClipFacts::default() };
+        assert!(rig.worker.queue.keep_recipe(&old.id, facts.clone()));
+        assert!(!rig.worker.queue.keep_recipe(&old.id, ClipFacts { seconds: 99.0, ..ClipFacts::default() }), "the first one is kept");
+        let kept = rig.only();
+        assert_eq!((kept.recipe, kept.updated_at), (Some(facts), old.updated_at));
+    }
 
     #[test]
     fn post_now_exports_sends_the_cover_uploads_publishes_and_tidies_up() {

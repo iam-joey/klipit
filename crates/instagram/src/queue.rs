@@ -16,6 +16,7 @@ use std::time::Duration;
 use anyhow::Result;
 use clipkit_engine::paths;
 use clipkit_engine::problem::{Code, Problem};
+pub use clipkit_engine::results::ClipFacts;
 use serde::{Deserialize, Serialize};
 
 use crate::graph::{check_caption, Cover, Failure, Moved, Reel, Stage};
@@ -116,6 +117,10 @@ pub struct Post {
     pub posted_at: Option<i64>,
     /// The practice mode: nothing was really posted.
     pub practice: bool,
+    /// What the clip was like when it went out (its length, music, hook, caption look...), written down at export so that it is still known once
+    /// the clip is deleted. None for a post made before this was kept, until [`Queue::keep_recipe`] fills it in from the clip, if that is still there.
+    #[serde(default)]
+    pub recipe: Option<ClipFacts>,
 }
 
 /// What the window asks for.
@@ -155,6 +160,11 @@ pub enum ExportIssue {
 pub trait Exporter: Send + Sync {
     /// Exports the clip at full quality with its current settings. `progress` is told how far it is, from 0 to 1, as it goes.
     fn export(&self, video_key: &str, clip_id: &str, progress: &dyn Fn(f64)) -> Result<Exported, ExportIssue>;
+
+    /// What the clip is like now, to be written down with the post. None when it cannot be told (the default).
+    fn recipe(&self, _video_key: &str, _clip_id: &str) -> Option<ClipFacts> {
+        None
+    }
 }
 
 /// How long a post waits when its video is busy before it asks again.
@@ -312,6 +322,7 @@ impl Queue {
                 updated_at: now,
                 posted_at: None,
                 practice,
+                recipe: None,
             };
             {
                 let mut posts = self.lock();
@@ -323,6 +334,16 @@ impl Queue {
         }
         tracing::info!(posts = added.len(), later = new.post_at.is_some(), "instagram: posts queued");
         Ok(added)
+    }
+
+    /// Writes down what a post's clip was like, for a post that has none (one made before recipes were kept). Touches nothing else: not the time of
+    /// the last change, and the window is not told. Returns whether it was kept.
+    pub fn keep_recipe(&self, id: &str, recipe: ClipFacts) -> bool {
+        let mut posts = self.lock();
+        let Some(post) = posts.iter_mut().find(|post| post.id == id && post.recipe.is_none()) else { return false };
+        post.recipe = Some(recipe);
+        self.save(&posts);
+        true
     }
 
     /// Takes a failed post up again, from where it stopped. The person has looked: a post whose outcome was not known is tried too.
@@ -493,7 +514,11 @@ impl Worker {
             }
         };
         let uploading = self.queue.now();
+        let recipe = self.exporter.recipe(&post.video_key, &post.clip_id);
         self.queue.change(&id, |post| {
+            if recipe.is_some() {
+                post.recipe = recipe.clone();
+            }
             post.state = State::Uploading;
             post.progress = Progress::began(uploading, Some(0.0));
             post.detail = Some("Sending the video to Instagram…".into());

@@ -1,5 +1,7 @@
 // What the engine sends, as plain data. These mirror the engine's own types (crates/engine) field for field.
 
+import type { AdAccount, Boost, BoostRequest, BoostSetup, BoostStatus } from "./boost";
+
 /** The one shape of every error: crates/engine/src/problem.rs. */
 export interface Problem {
   code: string;
@@ -330,6 +332,21 @@ export interface InstagramPost {
   updated_at: number;
   posted_at: number | null;
   practice: boolean;
+  /** What the clip was like when it went out; absent or null for a post made before this was kept. */
+  recipe?: InstagramRecipe | null;
+}
+
+/** What a clip was like when it was posted: the few facts that can explain how its reel did. */
+export interface InstagramRecipe {
+  title: string;
+  seconds: number;
+  music_on: boolean;
+  hook_on: boolean;
+  /** "podcast" or "gaming"; null when not known. */
+  kind: string | null;
+  caption_look: string;
+  template: string | null;
+  language: string | null;
 }
 
 export interface InstagramPostRequest {
@@ -383,6 +400,46 @@ export interface InstagramPostStats {
 export interface InstagramStatsRefresh {
   stats: InstagramPostStats[];
   round: { read: number; failed: number; needs_reconnect: string[] };
+}
+
+/** One thing learned from the posted reels: "Clips with a hook at the start got 2.3× more views (5 vs 4 posts)". */
+export interface InstagramLesson {
+  factor: "hook" | "music" | "kind" | "length" | "captions" | "hour" | "weekend" | "account";
+  /** What was compared: views, shares per view, or the average watch time. */
+  metric: "views" | "share_rate" | "watch_time";
+  text: string;
+  /** What else the same groups show ("They were shared more per view, too."). */
+  also: string[];
+  ratio: number;
+  better_posts: number;
+  other_posts: number;
+}
+
+/** The reel with the most views two days after posting. */
+export interface InstagramBestReel {
+  post_id: string;
+  title: string;
+  caption: string;
+  username: string;
+  permalink: string | null;
+  posted_at: number;
+  views: number;
+  /** What it was like, in a few words each: "Hook at the start", "No music", "Podcast", "38 s long". */
+  traits: string[];
+}
+
+/** What works: lessons from the reels' numbers, each reel compared at the same age (two days after posting). */
+export interface InstagramLessons {
+  /** "not_enough": too few reels have had their two days; "nothing_stands_out": enough, but no difference is big enough to call. */
+  status: "not_enough" | "nothing_stands_out" | "ready";
+  /** Reels that could be compared. */
+  counted: number;
+  /** Reels needed before lessons are looked for. */
+  needed: number;
+  /** Reels still waiting for their two days. */
+  waiting: number;
+  lessons: InstagramLesson[];
+  best: InstagramBestReel | null;
 }
 
 export type Screen = "setup" | "home" | "posted" | "library" | "settings";
@@ -1285,6 +1342,24 @@ export interface Bridge {
   /** Opens the browser for the Facebook login and waits for it (up to five minutes, or until `instagramCancelConnect`). */
   instagramConnect(): Promise<InstagramStatus>;
   instagramCancelConnect(): Promise<boolean>;
+  /** Boost (running a posted reel as an ad): whether it is set up, and the most one boost may cost. */
+  instagramBoostStatus(): Promise<BoostStatus>;
+  /** "Set up Boost": the Facebook login again with the ads permissions (stopped with `instagramCancelConnect`), then the ad accounts to choose from. */
+  instagramBoostSetUp(): Promise<BoostSetup>;
+  instagramBoostAdAccounts(): Promise<AdAccount[]>;
+  instagramBoostChooseAccount(id: string): Promise<BoostStatus>;
+  /** The most one boost may cost, in whole units of the ad account's currency. */
+  instagramBoostSetCap(max: number): Promise<BoostStatus>;
+  /** Every boost. */
+  instagramBoosts(): Promise<Boost[]>;
+  /** The confirm button of the Boost dialog, and nothing else starts a boost. The engine checks everything again. */
+  instagramBoostStart(request: BoostRequest): Promise<Boost>;
+  /** Asks Meta about the boosts not asked about in the last half hour, then gives the list. */
+  instagramBoostRefresh(): Promise<Boost[]>;
+  instagramBoostPause(id: string): Promise<Boost>;
+  instagramBoostResume(id: string): Promise<Boost>;
+  /** For good. */
+  instagramBoostStop(id: string): Promise<Boost>;
   instagramRemoveAccount(id: string): Promise<InstagramStatus>;
   /** Asks Instagram about each account: one whose login stopped working is marked for reconnecting. */
   instagramCheckAccounts(): Promise<InstagramAccount[]>;
@@ -1296,6 +1371,8 @@ export interface Bridge {
   instagramStats(): Promise<InstagramPostStats[]>;
   /** The Refresh button: asks Instagram about every posted reel now. */
   instagramRefreshStats(): Promise<InstagramStatsRefresh>;
+  /** What works: the lessons learned from the posted reels' numbers, and the best reel so far. */
+  instagramLessons(): Promise<InstagramLessons>;
   instagramRetry(id: string): Promise<InstagramPost>;
   /** Cancels a post that waits for its time, or clears one that is over. */
   instagramRemovePost(id: string): Promise<boolean>;

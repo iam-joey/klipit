@@ -12,6 +12,9 @@ use crate::redact::know_secret;
 pub const APP_ID: &str = "instagram-app-id";
 pub const APP_SECRET: &str = "instagram-app-secret";
 
+/// The Keychain account of the person's own login with the ads permissions (made by "Set up Boost"): the Page tokens cannot run ads.
+pub const ADS_TOKEN: &str = "instagram-ads-user-token";
+
 /// The Keychain account of one Instagram account's Page token.
 pub fn page_token_account(ig_user_id: &str) -> String {
     format!("instagram-page-{ig_user_id}")

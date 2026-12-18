@@ -15,8 +15,10 @@ use clipkit_engine::problem::{Code, Problem};
 use clipkit_engine::results;
 use clipkit_engine::runner::{JobView, Request, Runner, StepId, StepState};
 use clipkit_engine::library::JobState;
+use clipkit_instagram::boost::Boosts;
 use clipkit_instagram::fake::{FakeMeta, Trouble};
-use clipkit_instagram::queue::{ExportIssue, Exported, Exporter, NewPost, Post, Queue, Worker};
+use clipkit_instagram::lessons::{self, Input, Lessons};
+use clipkit_instagram::queue::{ClipFacts, ExportIssue, Exported, Exporter, NewPost, Post, Queue, State as PostState, Worker};
 use clipkit_instagram::secrets::{Keychain, Memory, SecretStore};
 use clipkit_instagram::service::{Account, Instagram, Status};
 use clipkit_instagram::stats::{PostStats, Round, Stats, StatsWorker};
@@ -35,13 +37,15 @@ pub struct Posting {
     /// How each posted Reel is doing, and the background asking that keeps it up to date.
     stats: Arc<Stats>,
     stats_worker: Arc<StatsWorker>,
+    /// Running posted reels as paid ads (see `boost.rs`), only after the person sets Boost up.
+    pub(crate) boosts: Arc<Boosts>,
     /// The practice mode's stand-in for Meta, kept alive for as long as the app runs.
     _fake: Option<FakeMeta>,
 }
 
-const CONNECT_JOB: &str = "instagram-connect";
+pub(crate) const CONNECT_JOB: &str = "instagram-connect";
 
-fn problem(error: anyhow::Error) -> Problem {
+pub(crate) fn problem(error: anyhow::Error) -> Problem {
     Problem::of(&error)
 }
 
@@ -85,6 +89,10 @@ impl Exporter for RunnerExporter {
         let files = results::post_files(video_key, clip_id).map_err(|error| failed(&problem(error)))?;
         Ok(Exported { file: files.file, cover: files.cover, cover_frame_ms: (files.cover_second * 1000.0).round() as u64 })
     }
+
+    fn recipe(&self, video_key: &str, clip_id: &str) -> Option<ClipFacts> {
+        results::clip_facts(video_key, clip_id).ok()
+    }
 }
 
 /// How far an export job is, from 0 to 1: the bar of its rendering step, which is the one the Export button shows. None before it has begun.
@@ -106,6 +114,8 @@ pub fn start(app: &AppHandle, runner: Runner) -> Posting {
             // Slow enough that the progress bar can be watched: Instagram "processes" for a few polls and "publish" takes a moment.
             fake.slow_processing(5);
             fake.slow_publish(Duration::from_millis(1500));
+            // Meta's review of a boosted ad ends after a few looks, so that "in review" turns into "running".
+            fake.approve_ads_after(1);
             let secrets: Arc<dyn SecretStore> = Arc::new(Memory::default());
             tracing::warn!("instagram: PRACTICE MODE, nothing is posted");
             (Instagram::practice(&fake.base, secrets), Some(fake))
@@ -120,10 +130,13 @@ pub fn start(app: &AppHandle, runner: Runner) -> Posting {
     let running = worker.clone();
     std::thread::Builder::new().name("instagram-posts".into()).spawn(move || running.run()).expect("a thread");
     let stats = Arc::new(Stats::open(practice.is_some()));
-    let stats_worker = Arc::new(StatsWorker::new(stats.clone(), queue.clone(), instagram.clone()));
+    let boosts = Arc::new(Boosts::open(instagram.clone(), queue.clone(), practice.is_some()));
+    let recovering = boosts.clone();
+    std::thread::Builder::new().name("instagram-boost-recover".into()).spawn(move || recovering.recover()).expect("a thread");
+    let stats_worker = Arc::new(StatsWorker::new(stats.clone(), queue.clone(), instagram.clone()).with_boosts(boosts.clone()));
     let asking = stats_worker.clone();
     std::thread::Builder::new().name("instagram-stats".into()).spawn(move || asking.run()).expect("a thread");
-    Posting { instagram, queue, worker, stats, stats_worker, _fake: fake }
+    Posting { instagram, queue, worker, stats, stats_worker, boosts, _fake: fake }
 }
 
 impl Posting {
@@ -217,6 +230,33 @@ pub async fn instagram_refresh_stats(posting: State<'_, Posting>) -> Reply<Refre
     blocking(move || {
         let round = stats.refresh(&queue, &instagram, true);
         Ok(RefreshedStats { stats: stats.list(), round })
+    })
+    .await
+}
+
+/// What works: which kinds of clips did best, learned from the posted Reels' numbers. A post made before the clip's facts were kept with it gets them
+/// from its clip, when that is still there (and keeps them from then on).
+#[tauri::command]
+pub async fn instagram_lessons(posting: State<'_, Posting>) -> Reply<Lessons> {
+    let (stats, queue) = (posting.stats.clone(), posting.queue.clone());
+    blocking(move || {
+        let posts = queue.list(None);
+        let readings = stats.list();
+        let inputs: Vec<Input> = posts
+            .iter()
+            .map(|post| {
+                let recipe = post.recipe.clone().or_else(|| {
+                    if post.state != PostState::Posted {
+                        return None;
+                    }
+                    let found = results::clip_facts(&post.video_key, &post.clip_id).ok()?;
+                    queue.keep_recipe(&post.id, found.clone());
+                    Some(found)
+                });
+                Input { post, stats: readings.iter().find(|item| item.post_id == post.id), recipe }
+            })
+            .collect();
+        Ok(lessons::lessons(&inputs, clipkit_engine::library::now(), &lessons::local_offset))
     })
     .await
 }

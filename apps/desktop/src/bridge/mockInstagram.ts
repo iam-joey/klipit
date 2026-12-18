@@ -2,7 +2,7 @@
 // engine's rules in the words it answers with, so that the screens can be built and tested without Meta.
 
 import { toProblem } from "../lib/problem";
-import type { Bridge, EngineEvent, InstagramAccount, InstagramNumbers, InstagramPost, InstagramPostStats, InstagramState, InstagramStatus } from "./types";
+import type { Bridge, EngineEvent, InstagramAccount, InstagramLessons, InstagramNumbers, InstagramPost, InstagramPostStats, InstagramState, InstagramStatus } from "./types";
 
 const REDIRECT = "http://localhost:47813/instagram/callback";
 const SCOPES = ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"];
@@ -20,8 +20,9 @@ const STEPS: [InstagramState, string][] = [
   ["publishing", "Publishing…"],
 ];
 
-/** "posted": two accounts with reels already posted and their numbers; "statsreconnect": the same, but the second account's login cannot read the numbers. */
-export type InstagramScenario = "empty" | "keys" | "connected" | "reconnect" | "posted" | "statsreconnect";
+/** "posted": two accounts with reels already posted and their numbers; "statsreconnect": the same, but the second account's login cannot read the numbers;
+ * "lessons": eight reels that have all had their two days, so that "What works" has lessons to show. */
+export type InstagramScenario = "empty" | "keys" | "connected" | "reconnect" | "posted" | "statsreconnect" | "lessons";
 
 const NOW = () => Math.floor(Date.now() / 1000);
 const HOUR = 3600;
@@ -77,17 +78,19 @@ function numbersFor(post: InstagramPost, ageSeconds: number): InstagramNumbers {
   };
 }
 
-export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { scenario: InstagramScenario; say: (event: EngineEvent) => void; freeze: boolean; fast: boolean; stopAt?: InstagramState }): Pick<Bridge, "instagramStatus" | "instagramSaveApp" | "instagramConnect" | "instagramCancelConnect" | "instagramRemoveAccount" | "instagramCheckAccounts" | "instagramPosts" | "instagramStats" | "instagramRefreshStats" | "instagramPost" | "instagramRetry" | "instagramRemovePost"> {
+export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { scenario: InstagramScenario; say: (event: EngineEvent) => void; freeze: boolean; fast: boolean; stopAt?: InstagramState }): Pick<Bridge, "instagramStatus" | "instagramSaveApp" | "instagramConnect" | "instagramCancelConnect" | "instagramRemoveAccount" | "instagramCheckAccounts" | "instagramPosts" | "instagramStats" | "instagramRefreshStats" | "instagramLessons" | "instagramPost" | "instagramRetry" | "instagramRemovePost"> {
   let appId: string | null = scenario === "empty" ? null : "1234567890123456";
   let secret = scenario !== "empty";
-  const connected = scenario === "connected" || scenario === "posted" || scenario === "statsreconnect";
+  const connected = scenario === "connected" || scenario === "posted" || scenario === "statsreconnect" || scenario === "lessons";
   let accounts: InstagramAccount[] = connected
     ? ACCOUNTS.slice(0, 2).map((a, index) => ({ ...a, needs_stats_reconnect: scenario === "statsreconnect" && index === 1 }))
     : scenario === "reconnect"
       ? ACCOUNTS.slice(0, 2).map((a, index) => ({ ...a, needs_reconnect: index === 1 }))
       : [];
   let posts: InstagramPost[] =
-    scenario === "posted" || scenario === "statsreconnect"
+    scenario === "lessons"
+      ? Array.from({ length: 8 }, (_, index) => postedReel(index + 1, ACCOUNTS[index % 2], `Reel ${index + 1}`, `Reel number ${index + 1} #podcast`, (3 + index * 2) * 24 * HOUR))
+      : scenario === "posted" || scenario === "statsreconnect"
       ? [
           postedReel(1, ACCOUNTS[0], "Kai waited", "Kai waited three years for this answer.\n#podcast #startup", 9 * 24 * HOUR),
           postedReel(2, ACCOUNTS[1], "The last-second clutch", "You will not believe how this round ended, and the chat lost it completely after the second kill", 30 * HOUR),
@@ -116,6 +119,28 @@ export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { s
           snapshots: times.map((t) => ({ taken_at: post.posted_at! + t, ...numbersFor(post, t) })),
         };
       });
+  /** What works: for "lessons" a made-up answer with lessons in it; otherwise the same counting as the engine does, which is "not enough yet" for these few reels. */
+  const lessons = (): InstagramLessons => {
+    const done = posts.filter((post) => post.state === "posted" && post.posted_at && NOW() - post.posted_at >= 48 * HOUR);
+    const waiting = posts.filter((post) => post.state === "posted" && post.posted_at && NOW() - post.posted_at < 48 * HOUR).length;
+    const top = [...done].sort((a, b) => (numbersFor(b, 48 * HOUR).views ?? 0) - (numbersFor(a, 48 * HOUR).views ?? 0))[0];
+    const best = top
+      ? { post_id: top.id, title: top.title, caption: top.caption, username: top.username, permalink: top.permalink, posted_at: top.posted_at!, views: numbersFor(top, 48 * HOUR).views ?? 0, traits: ["Hook at the start", "No music", "Podcast", "38 s long", "Podcast punch captions"] }
+      : null;
+    if (scenario !== "lessons") return { status: "not_enough", counted: done.length, needed: 6, waiting, lessons: [], best };
+    return {
+      status: "ready",
+      counted: done.length,
+      needed: 6,
+      waiting,
+      best,
+      lessons: [
+        { factor: "hook", metric: "views", text: "Clips with a hook at the start got 2.3\u00d7 more views (5 vs 4 posts)", also: ["They were shared more per view, too."], ratio: 2.3, better_posts: 5, other_posts: 4 },
+        { factor: "length", metric: "views", text: "Clips 30 to 45 s long got 1.7\u00d7 more views than clips under 30 s long (4 vs 3 posts)", also: [], ratio: 1.7, better_posts: 4, other_posts: 3 },
+        { factor: "hour", metric: "watch_time", text: "Reels posted in the evening kept people watching 1.4\u00d7 longer than reels posted in the morning (3 vs 3 posts)", also: [], ratio: 1.4, better_posts: 3, other_posts: 3 },
+      ],
+    };
+  };
   const status = (): InstagramStatus => ({ redirect_url: REDIRECT, app_id: appId, has_secret: secret, accounts: accounts.map((a) => ({ ...a })), practice: false, scopes: SCOPES });
   const delay = (ms: number) => (fast ? Promise.resolve() : new Promise((done) => setTimeout(done, ms)));
   const change = (id: string, patch: Partial<InstagramPost>) => {
@@ -194,6 +219,7 @@ export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { s
     },
     instagramCheckAccounts: async () => accounts.map((a) => ({ ...a })),
     instagramStats: async () => stats(),
+    instagramLessons: async () => lessons(),
     async instagramRefreshStats() {
       await delay(600);
       asked = NOW();
