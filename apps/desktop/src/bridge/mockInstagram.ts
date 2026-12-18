@@ -2,7 +2,8 @@
 // engine's rules in the words it answers with, so that the screens can be built and tested without Meta.
 
 import { toProblem } from "../lib/problem";
-import type { Bridge, EngineEvent, InstagramAccount, InstagramLessons, InstagramNumbers, InstagramPost, InstagramPostStats, InstagramState, InstagramStatus } from "./types";
+import type { Boost } from "./boost";
+import type { Bridge, BoostPick, EngineEvent, InstagramAccount, InstagramLessons, InstagramNumbers, InstagramPost, InstagramPostStats, InstagramState, InstagramStatus } from "./types";
 
 const REDIRECT = "http://localhost:47813/instagram/callback";
 const SCOPES = ["instagram_basic", "instagram_content_publish", "instagram_manage_insights", "pages_show_list", "pages_read_engagement", "pages_manage_posts", "business_management"];
@@ -78,7 +79,7 @@ function numbersFor(post: InstagramPost, ageSeconds: number): InstagramNumbers {
   };
 }
 
-export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { scenario: InstagramScenario; say: (event: EngineEvent) => void; freeze: boolean; fast: boolean; stopAt?: InstagramState }): Pick<Bridge, "instagramStatus" | "instagramSaveApp" | "instagramConnect" | "instagramCancelConnect" | "instagramRemoveAccount" | "instagramCheckAccounts" | "instagramPosts" | "instagramStats" | "instagramRefreshStats" | "instagramLessons" | "instagramPost" | "instagramRetry" | "instagramRemovePost"> {
+export function createInstagramMock({ scenario, say, freeze, fast, stopAt, boosts }: { scenario: InstagramScenario; say: (event: EngineEvent) => void; freeze: boolean; fast: boolean; stopAt?: InstagramState; /** The boosts made so far (Boost's own mock keeps them): a reel with one is "already boosted". */ boosts?: () => Promise<Boost[]> }): Pick<Bridge, "instagramStatus" | "instagramSaveApp" | "instagramConnect" | "instagramCancelConnect" | "instagramRemoveAccount" | "instagramCheckAccounts" | "instagramPosts" | "instagramStats" | "instagramRefreshStats" | "instagramLessons" | "instagramBoostPicks" | "instagramPost" | "instagramRetry" | "instagramRemovePost"> {
   let appId: string | null = scenario === "empty" ? null : "1234567890123456";
   let secret = scenario !== "empty";
   const connected = scenario === "connected" || scenario === "posted" || scenario === "statsreconnect" || scenario === "lessons";
@@ -125,14 +126,15 @@ export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { s
     const waiting = posts.filter((post) => post.state === "posted" && post.posted_at && NOW() - post.posted_at < 48 * HOUR).length;
     const top = [...done].sort((a, b) => (numbersFor(b, 48 * HOUR).views ?? 0) - (numbersFor(a, 48 * HOUR).views ?? 0))[0];
     const best = top
-      ? { post_id: top.id, title: top.title, caption: top.caption, username: top.username, permalink: top.permalink, posted_at: top.posted_at!, views: numbersFor(top, 48 * HOUR).views ?? 0, traits: ["Hook at the start", "No music", "Podcast", "38 s long", "Podcast punch captions"] }
+      ? { post_id: top.id, title: top.title, caption: top.caption, username: top.username, permalink: top.permalink, posted_at: top.posted_at!, views: numbersFor(top, 48 * HOUR).views ?? 0, from_first_reading: false, traits: ["Hook at the start", "No music", "Podcast", "38 s long", "Podcast punch captions"] }
       : null;
-    if (scenario !== "lessons") return { status: "not_enough", counted: done.length, needed: 6, waiting, lessons: [], best };
+    if (scenario !== "lessons") return { status: "not_enough", counted: done.length, needed: 6, waiting, from_first_reading: 0, lessons: [], best };
     return {
       status: "ready",
       counted: done.length,
       needed: 6,
       waiting,
+      from_first_reading: 0,
       best,
       lessons: [
         { factor: "hook", metric: "views", text: "Clips with a hook at the start got 2.3\u00d7 more views (5 vs 4 posts)", also: ["They were shared more per view, too."], ratio: 2.3, better_posts: 5, other_posts: 4 },
@@ -140,6 +142,27 @@ export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { s
         { factor: "hour", metric: "watch_time", text: "Reels posted in the evening kept people watching 1.4\u00d7 longer than reels posted in the morning (3 vs 3 posts)", also: [], ratio: 1.4, better_posts: 3, other_posts: 3 },
       ],
     };
+  };
+  /** Boost pick: a reel with a boost is "already boosted", under a day is too early, over three weeks too old; of the rest the first one (two for "lessons") is
+   * good to boost, the next few maybe, and the others not worth it. The real rules are in the engine (crates/instagram/src/boost_pick.rs). */
+  const picks = async () => {
+    const made = (await boosts?.()) ?? [];
+    const open = new Set(made.filter((boost) => boost.stage !== "failed" && boost.stage !== "rejected").map((boost) => boost.post_id));
+    const sorted = posts.filter((post) => post.state === "posted" && post.posted_at).sort((a, b) => b.posted_at! - a.posted_at! || (a.id < b.id ? 1 : -1));
+    let rank = 0;
+    const found: BoostPick[] = sorted.map((post) => {
+      const age = NOW() - post.posted_at!;
+      const pick = (verdict: BoostPick["verdict"], reason: string, score: number | null = null): BoostPick => ({ post_id: post.id, verdict, reason, score });
+      if (open.has(post.id)) return pick("already_boosted", "You already boosted this reel");
+      if (age > 21 * 24 * HOUR) return pick("too_old", "Posted over 3 weeks ago. Boosting an old reel rarely pays");
+      if (age < 24 * HOUR) return pick("too_early", "Posted less than a day ago. Give it time to show how it does");
+      const place = rank++;
+      if (place < (scenario === "lessons" ? 2 : 1)) return pick("good", place === 0 ? "People share it 3\u00d7 more than your other reels" : "People save it 2.1\u00d7 more than your other reels", 1.9 - place * 0.3);
+      if (place < 5) return pick("maybe", "About as well as your usual reel", 1);
+      return pick("dont", place % 2 ? "People leave early: average watch 4 s of 38 s" : "Fewer views and shares than your usual reel", 0.6);
+    });
+    const best = found.filter((pick) => pick.verdict === "good").map((pick) => pick.post_id);
+    return { picks: found, best };
   };
   const status = (): InstagramStatus => ({ redirect_url: REDIRECT, app_id: appId, has_secret: secret, accounts: accounts.map((a) => ({ ...a })), practice: false, scopes: SCOPES });
   const delay = (ms: number) => (fast ? Promise.resolve() : new Promise((done) => setTimeout(done, ms)));
@@ -220,6 +243,7 @@ export function createInstagramMock({ scenario, say, freeze, fast, stopAt }: { s
     instagramCheckAccounts: async () => accounts.map((a) => ({ ...a })),
     instagramStats: async () => stats(),
     instagramLessons: async () => lessons(),
+    instagramBoostPicks: picks,
     async instagramRefreshStats() {
       await delay(600);
       asked = NOW();

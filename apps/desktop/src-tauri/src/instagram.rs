@@ -16,6 +16,7 @@ use clipkit_engine::results;
 use clipkit_engine::runner::{JobView, Request, Runner, StepId, StepState};
 use clipkit_engine::library::JobState;
 use clipkit_instagram::boost::Boosts;
+use clipkit_instagram::boost_pick::{self, BoostPicks, Input as PickInput};
 use clipkit_instagram::fake::{FakeMeta, Trouble};
 use clipkit_instagram::lessons::{self, Input, Lessons};
 use clipkit_instagram::queue::{ClipFacts, ExportIssue, Exported, Exporter, NewPost, Post, Queue, State as PostState, Worker};
@@ -234,6 +235,18 @@ pub async fn instagram_refresh_stats(posting: State<'_, Posting>) -> Reply<Refre
     .await
 }
 
+/// A post's clip facts: written down at posting, or looked up in the clip for an older post (and kept from then on).
+fn recipe_of(queue: &Queue, post: &Post) -> Option<ClipFacts> {
+    post.recipe.clone().or_else(|| {
+        if post.state != PostState::Posted {
+            return None;
+        }
+        let found = results::clip_facts(&post.video_key, &post.clip_id).ok()?;
+        queue.keep_recipe(&post.id, found.clone());
+        Some(found)
+    })
+}
+
 /// What works: which kinds of clips did best, learned from the posted Reels' numbers. A post made before the clip's facts were kept with it gets them
 /// from its clip, when that is still there (and keeps them from then on).
 #[tauri::command]
@@ -242,21 +255,30 @@ pub async fn instagram_lessons(posting: State<'_, Posting>) -> Reply<Lessons> {
     blocking(move || {
         let posts = queue.list(None);
         let readings = stats.list();
-        let inputs: Vec<Input> = posts
+        let inputs: Vec<Input> = posts.iter().map(|post| Input { post, stats: readings.iter().find(|item| item.post_id == post.id), recipe: recipe_of(&queue, post) }).collect();
+        Ok(lessons::lessons(&inputs, clipkit_engine::library::now(), &lessons::local_offset))
+    })
+    .await
+}
+
+/// Boost pick: for each posted Reel, whether it is worth boosting (see `clipkit_instagram::boost_pick`).
+#[tauri::command]
+pub async fn instagram_boost_picks(posting: State<'_, Posting>) -> Reply<BoostPicks> {
+    let (stats, queue, boosts) = (posting.stats.clone(), posting.queue.clone(), posting.boosts.clone());
+    blocking(move || {
+        let posts = queue.list(None);
+        let readings = stats.list();
+        let made = boosts.list();
+        let inputs: Vec<PickInput> = posts
             .iter()
-            .map(|post| {
-                let recipe = post.recipe.clone().or_else(|| {
-                    if post.state != PostState::Posted {
-                        return None;
-                    }
-                    let found = results::clip_facts(&post.video_key, &post.clip_id).ok()?;
-                    queue.keep_recipe(&post.id, found.clone());
-                    Some(found)
-                });
-                Input { post, stats: readings.iter().find(|item| item.post_id == post.id), recipe }
+            .map(|post| PickInput {
+                post,
+                stats: readings.iter().find(|item| item.post_id == post.id),
+                seconds: recipe_of(&queue, post).map(|recipe| recipe.seconds).filter(|seconds| *seconds > 0.0),
+                boosts: made.iter().filter(|boost| boost.post_id == post.id).map(|boost| boost.stage).collect(),
             })
             .collect();
-        Ok(lessons::lessons(&inputs, clipkit_engine::library::now(), &lessons::local_offset))
+        Ok(boost_pick::pick(&inputs, clipkit_engine::library::now()))
     })
     .await
 }

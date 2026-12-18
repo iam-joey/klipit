@@ -134,6 +134,7 @@ export const tauriBridge: Bridge = {
   instagramStats: () => ask("instagram_stats"),
   instagramRefreshStats: () => ask("instagram_refresh_stats"),
   instagramLessons: () => ask("instagram_lessons"),
+  instagramBoostPicks: () => ask("instagram_boost_picks"),
   instagramPost: (request) => ask("instagram_post", { request }),
   instagramRetry: (id) => ask("instagram_retry", { id }),
   instagramRemovePost: (id) => ask("instagram_remove_post", { id }),
