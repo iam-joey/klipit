@@ -65,6 +65,12 @@ struct State {
     base: String,
     /// The container ids of what was published.
     live: Vec<String>,
+    /// Numbers to give for a post's insights instead of the usual ones: `(media id, metric, value)`.
+    numbers: Vec<(String, String, i64)>,
+    /// Metrics the fake does not know for Reels (asking for one fails the whole request, as Meta does).
+    unknown_metrics: Vec<String>,
+    /// Metrics for which the fake says "no data yet" (they are left out of the answer).
+    missing_metrics: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -104,6 +110,9 @@ impl FakeMeta {
             photos: 0,
             base: base.clone(),
             live: Vec::new(),
+            numbers: Vec::new(),
+            unknown_metrics: Vec::new(),
+            missing_metrics: Vec::new(),
         }));
         let shared = state.clone();
         std::thread::spawn(move || {
@@ -242,7 +251,39 @@ impl FakeMeta {
                 let _ = fields;
                 ok(json!({"status_code": status, "status": status, "id": t}))
             }
-            ("GET", t) if t.starts_with("MEDIA") => ok(json!({"permalink": format!("https://www.instagram.com/reel/{t}/"), "id": t})),
+            ("GET", t) if t.starts_with("MEDIA") && t.ends_with("/insights") => {
+                let media = t.trim_end_matches("/insights");
+                let asked: Vec<String> = call.query.get("metric").map(|metric| metric.split(',').map(str::to_string).collect()).unwrap_or_default();
+                if let Some(bad) = asked.iter().find(|metric| state.unknown_metrics.contains(metric)) {
+                    return Reply::Json(400, json!({"error": {"message": format!("(#100) The following metrics are not supported for this media: [{bad}]"), "type": "OAuthException", "code": 100}}));
+                }
+                let n: i64 = media.trim_start_matches("MEDIA").parse().unwrap_or(1);
+                let data: Vec<Value> = asked
+                    .iter()
+                    .filter(|metric| !state.missing_metrics.contains(metric))
+                    .map(|metric| {
+                        let usual = match metric.as_str() {
+                            "views" => 1000 * n,
+                            "reach" => 700 * n,
+                            "likes" => 50 * n,
+                            "comments" => 5 * n,
+                            "shares" => 3 * n,
+                            "saved" => 7 * n,
+                            "total_interactions" => 65 * n,
+                            "ig_reels_avg_watch_time" => 6500,
+                            "ig_reels_video_view_total_time" => 1000 * n * 6500,
+                            _ => 0,
+                        };
+                        let value = state.numbers.iter().rev().find(|(m, name, _)| m == media && name == metric).map_or(usual, |(_, _, value)| *value);
+                        json!({"name": metric, "period": "lifetime", "values": [{"value": value}], "title": metric, "id": format!("{media}/insights/{metric}/lifetime")})
+                    })
+                    .collect();
+                ok(json!({"data": data}))
+            }
+            ("GET", t) if t.starts_with("MEDIA") => {
+                let n: i64 = t.trim_start_matches("MEDIA").parse().unwrap_or(1);
+                ok(json!({"permalink": format!("https://www.instagram.com/reel/{t}/"), "id": t, "like_count": 50 * n, "comments_count": 5 * n, "thumbnail_url": format!("{}/fake-cover.jpg", state.base)}))
+            }
             ("GET", t) if t.starts_with("1784") => {
                 ok(json!({"username": if t.ends_with('1') { "podcastpage" } else { "gamingpage" }, "id": t, "profile_picture_url": format!("{}/fake-cover.jpg", state.base)}))
             }
@@ -283,6 +324,21 @@ impl FakeMeta {
     /// How many bytes of a container's video the fake has received, and whether all of them came.
     pub fn uploaded(&self, container: &str) -> (u64, bool) {
         self.lock().uploads.get(container).map_or((0, false), |(received, size)| (*received, received == size))
+    }
+
+    /// What the insights of a post say for one metric, instead of the usual number.
+    pub fn set_insight(&self, media: &str, metric: &str, value: i64) {
+        self.lock().numbers.push((media.to_string(), metric.to_string(), value));
+    }
+
+    /// Asking for this metric fails the whole insights request (Meta refuses a metric it does not know for the media type).
+    pub fn refuse_metric(&self, metric: &str) {
+        self.lock().unknown_metrics.push(metric.to_string());
+    }
+
+    /// This metric is left out of the answer, as when Instagram has no number for it yet.
+    pub fn leave_out_metric(&self, metric: &str) {
+        self.lock().missing_metrics.push(metric.to_string());
     }
 
     pub fn set_trouble(&self, trouble: Trouble) {

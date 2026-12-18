@@ -10,6 +10,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::redact::{clean, redact};
@@ -229,11 +230,13 @@ pub fn check_caption(caption: &str) -> Result<(), Failure> {
 pub struct Client {
     settings: GraphSettings,
     agent: ureq::Agent,
+    /// Insight metrics Instagram said it does not know for Reels: not asked for again (until the app is opened again).
+    rejected: std::sync::Mutex<Vec<String>>,
 }
 
 impl Client {
     pub fn new(settings: GraphSettings) -> Self {
-        Self { settings, agent: ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(20)).build() }
+        Self { settings, agent: ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(20)).build(), rejected: std::sync::Mutex::new(Vec::new()) }
     }
 
     pub fn settings(&self) -> &GraphSettings {
@@ -580,6 +583,168 @@ impl Client {
         let media = published["id"].as_str().ok_or_else(|| Failure::Unsure("Instagram's answer to \"publish\" had no post number.".into()))?.to_string();
         let permalink = self.permalink(&media, token);
         Ok(Published { media_id: media, permalink })
+    }
+}
+
+/// The numbers Instagram keeps for a Reel. Each is `None` when Instagram did not give it (too early, or the metric is not available).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Numbers {
+    pub views: Option<u64>,
+    pub reach: Option<u64>,
+    pub likes: Option<u64>,
+    pub comments: Option<u64>,
+    pub shares: Option<u64>,
+    pub saved: Option<u64>,
+    pub total_interactions: Option<u64>,
+    /// How long people watched on average, in milliseconds.
+    pub avg_watch_ms: Option<u64>,
+    /// All the time the Reel was watched, replays included, in milliseconds.
+    pub total_watch_ms: Option<u64>,
+}
+
+/// The metrics asked for, by Meta's names for Reels (see the Instagram Platform reference for IG Media Insights). `views` replaced `plays` in 2025.
+pub const INSIGHT_METRICS: [&str; 9] = ["views", "reach", "likes", "comments", "shares", "saved", "total_interactions", "ig_reels_avg_watch_time", "ig_reels_video_view_total_time"];
+
+impl Numbers {
+    pub fn is_empty(&self) -> bool {
+        *self == Numbers::default()
+    }
+
+    fn slot(&mut self, metric: &str) -> Option<&mut Option<u64>> {
+        Some(match metric {
+            "views" => &mut self.views,
+            "reach" => &mut self.reach,
+            "likes" => &mut self.likes,
+            "comments" => &mut self.comments,
+            "shares" => &mut self.shares,
+            "saved" => &mut self.saved,
+            "total_interactions" => &mut self.total_interactions,
+            "ig_reels_avg_watch_time" => &mut self.avg_watch_ms,
+            "ig_reels_video_view_total_time" => &mut self.total_watch_ms,
+            _ => return None,
+        })
+    }
+
+    /// Reads the answer of `GET /{media}/insights`: `data[].values[0].value` (or `total_value.value`) for each metric. An empty `data` is
+    /// "no numbers yet", not zero.
+    pub fn from_insights(said: &Value) -> Self {
+        let mut numbers = Numbers::default();
+        for item in said["data"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            let value = item["values"][0]["value"].as_f64().or_else(|| item["total_value"]["value"].as_f64());
+            if let (Some(name), Some(value)) = (item["name"].as_str(), value.filter(|value| value.is_finite() && *value >= 0.0)) {
+                if let Some(slot) = numbers.slot(name) {
+                    *slot = Some(value.round() as u64);
+                }
+            }
+        }
+        numbers
+    }
+
+    /// Takes what `other` has where this has nothing.
+    fn fill_from(&mut self, other: Numbers) {
+        self.views = self.views.or(other.views);
+        self.reach = self.reach.or(other.reach);
+        self.likes = self.likes.or(other.likes);
+        self.comments = self.comments.or(other.comments);
+        self.shares = self.shares.or(other.shares);
+        self.saved = self.saved.or(other.saved);
+        self.total_interactions = self.total_interactions.or(other.total_interactions);
+        self.avg_watch_ms = self.avg_watch_ms.or(other.avg_watch_ms);
+        self.total_watch_ms = self.total_watch_ms.or(other.total_watch_ms);
+    }
+}
+
+/// How a Reel is doing, as read just now.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MediaStats {
+    pub numbers: Numbers,
+    /// The Reel's cover picture at an address that works for a while.
+    pub thumbnail_url: Option<String>,
+}
+
+/// Why the numbers of a Reel could not be read.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InsightsError {
+    /// The login was made before Clipkit asked for `instagram_manage_insights` (or it was not given): connect the account again.
+    NeedsPermission(String),
+    Failed(Failure),
+}
+
+/// Whether Meta's answer says "this login may not read that" (the permission is missing), rather than something about the Reel itself.
+fn is_permission_error(body: &Value) -> bool {
+    let error = &body["error"];
+    let code = error["code"].as_i64().unwrap_or(0);
+    let message = error["message"].as_str().unwrap_or("").to_lowercase();
+    // Code 10 also says "not enough viewers" for Stories: that is about the media, not about the login.
+    if code == 10 && message.contains("viewers") {
+        return false;
+    }
+    matches!(code, 3 | 10) || (200..=299).contains(&code) || message.contains("permission")
+}
+
+impl Client {
+    fn insights(&self, media: &str, metrics: &[&str], token: &str) -> Result<Numbers, InsightsError> {
+        let joined = metrics.join(",");
+        let request = self.agent.get(&self.url(&format!("{media}/insights"))).query("metric", &joined).timeout(Duration::from_secs(60)).set("Authorization", &format!("Bearer {token}"));
+        match request.call() {
+            Ok(response) => response.into_json().map(|said| Numbers::from_insights(&said)).map_err(|_| InsightsError::Failed(temporary("Instagram sent an answer that could not be read."))),
+            Err(ureq::Error::Status(status, response)) => {
+                let text = response.into_string().unwrap_or_default();
+                let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+                if is_permission_error(&body) {
+                    let said = body["error"]["message"].as_str().unwrap_or("no reason given");
+                    Err(InsightsError::NeedsPermission(redact(said)))
+                } else {
+                    Err(InsightsError::Failed(explain(status, &body)))
+                }
+            }
+            Err(error) => Err(InsightsError::Failed(from_ureq(error))),
+        }
+    }
+
+    /// How a posted Reel is doing: its insights (views, reach, likes, comments, shares, saves, average and total watch time), the cover picture,
+    /// and the like and comment counts as a fallback for those two. One metric Instagram does not know does not lose the others: when the
+    /// whole request is refused as a bad request, the metrics are asked one by one and the refused ones are remembered and left out.
+    pub fn media_stats(&self, media: &str, token: &str) -> Result<MediaStats, InsightsError> {
+        let rejected = self.rejected.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let wanted: Vec<&str> = INSIGHT_METRICS.iter().copied().filter(|metric| !rejected.iter().any(|no| no == metric)).collect();
+        let mut numbers = Numbers::default();
+        let mut refused: Option<Failure> = None;
+        match self.insights(media, &wanted, token) {
+            Ok(found) => numbers = found,
+            Err(InsightsError::Failed(failure @ Failure::Permanent(_))) if wanted.len() > 1 => {
+                refused = Some(failure);
+                let mut worked = false;
+                let mut bad = Vec::new();
+                for metric in &wanted {
+                    match self.insights(media, &[metric], token) {
+                        Ok(found) => {
+                            worked = true;
+                            numbers.fill_from(found);
+                        }
+                        Err(InsightsError::Failed(Failure::Permanent(_))) => bad.push(metric.to_string()),
+                        Err(other) => return Err(other),
+                    }
+                }
+                // Only when some metric did work is the failure the metric's own: otherwise it is about this Reel (too old, not a Reel).
+                if worked {
+                    refused = None;
+                    self.rejected.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend(bad);
+                }
+            }
+            Err(other) => return Err(other),
+        }
+        let mut thumbnail_url = None;
+        if let Ok(said) = self.get(media, &[("fields", "like_count,comments_count,thumbnail_url")], Some(token)) {
+            let count = |name: &str| said[name].as_i64().filter(|count| *count >= 0).map(|count| count as u64);
+            numbers.fill_from(Numbers { likes: count("like_count"), comments: count("comments_count"), ..Numbers::default() });
+            thumbnail_url = said["thumbnail_url"].as_str().map(str::to_string);
+        }
+        match refused {
+            Some(failure) if numbers.is_empty() => Err(InsightsError::Failed(failure)),
+            _ => Ok(MediaStats { numbers, thumbnail_url }),
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 // What the screens say about posting to Instagram: the words for each step, the time a post waits for, which posts of a clip to show.
 
-import type { InstagramPost, InstagramState } from "../bridge/types";
+import type { InstagramPost, InstagramPostStats, InstagramSnapshot, InstagramState } from "../bridge/types";
 import { formatBytes } from "./format";
 
 /** Instagram takes a caption of at most this many characters. */
@@ -116,4 +116,73 @@ export function progressText(post: InstagramPost, now = Date.now() / 1000): stri
     default:
       return "";
   }
+}
+
+/** A count in few characters: "850", "12.4K", "1.2M". */
+export function compactCount(count: number): string {
+  const shorten = (value: number, unit: string) => `${(Math.round(value * 10) / 10).toString()}${unit}`;
+  if (count >= 999_950) return shorten(count / 1_000_000, "M");
+  if (count >= 10_000) return shorten(Math.round(count / 100) / 10, "K");
+  if (count >= 1_000) return shorten(count / 1_000, "K");
+  return String(count);
+}
+
+/** "12.4K views", "1 view": a count and its word. */
+export function countText(count: number, one: string, many = `${one}s`): string {
+  return `${compactCount(count)} ${count === 1 ? one : many}`;
+}
+
+/** A time of watching, in plain words: "6s", "1m 2s", "3h 12m". */
+export function watchText(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return seconds % 60 === 0 ? `${minutes}m` : `${minutes}m ${seconds % 60}s`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 === 0 ? `${hours}h` : `${hours}h ${minutes % 60}m`;
+}
+
+/** "just now", "12 min ago", "3 h ago", "2 days ago": how long ago a time in seconds since 1970 was. */
+export function agoText(seconds: number, now = Date.now() / 1000): string {
+  const gone = Math.max(0, now - seconds);
+  if (gone < 90) return "just now";
+  if (gone < 3600) return `${Math.round(gone / 60)} min ago`;
+  if (gone < 86_400) return `${Math.round(gone / 3600)} h ago`;
+  const days = Math.round(gone / 86_400);
+  return `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
+/** Posts that went out are the ones with numbers: newest first. */
+export function postedNewestFirst(posts: InstagramPost[]): InstagramPost[] {
+  return posts.filter((post) => post.state === "posted" && post.media_id !== null).sort((a, b) => (b.posted_at ?? b.updated_at) - (a.posted_at ?? a.updated_at) || (a.id < b.id ? 1 : -1));
+}
+
+/** The latest reading of a post, or null when there is none yet. */
+export function latestReading(stats: InstagramPostStats | undefined): InstagramSnapshot | null {
+  return stats?.snapshots.length ? stats.snapshots[stats.snapshots.length - 1] : null;
+}
+
+/** What the totals row adds up: each is null when no reel has that number yet. */
+export interface Totals {
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  saved: number | null;
+}
+
+export function totalsOf(readings: (InstagramSnapshot | null)[]): Totals {
+  const add = (pick: (reading: InstagramSnapshot) => number | null) => {
+    const found = readings.map((reading) => (reading ? pick(reading) : null)).filter((value): value is number => value !== null);
+    return found.length ? found.reduce((sum, value) => sum + value, 0) : null;
+  };
+  return { views: add((r) => r.views), likes: add((r) => r.likes), comments: add((r) => r.comments), shares: add((r) => r.shares), saved: add((r) => r.saved) };
+}
+
+/** The start of a caption, for a line in a list: its first line, cut at a word when it is long. */
+export function captionStart(caption: string, fallback: string, most = 90): string {
+  const first = caption.split("\n").map((line) => line.trim()).find(Boolean) ?? fallback;
+  if (first.length <= most) return first;
+  const cut = first.slice(0, most);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), most - 20))}…`;
 }

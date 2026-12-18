@@ -266,6 +266,8 @@ export interface InstagramAccount {
   page_name: string;
   /** Its login stopped working: it has to be connected again. */
   needs_reconnect: boolean;
+  /** Posting works, but the login cannot read how a reel is doing (it was made before Clipkit asked for that): connecting again fixes it. */
+  needs_stats_reconnect: boolean;
 }
 
 /** What Settings → Instagram shows. The App Secret never comes to the window: only whether one is saved. */
@@ -344,7 +346,46 @@ export interface InstagramPostRequest {
   post_at: number | null;
 }
 
-export type Screen = "setup" | "home" | "library" | "settings";
+/** The numbers Instagram keeps for a reel. Each is null when Instagram did not give it. Watch times are in milliseconds. */
+export interface InstagramNumbers {
+  views: number | null;
+  reach: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  saved: number | null;
+  total_interactions: number | null;
+  /** How long people watched on average. */
+  avg_watch_ms: number | null;
+  /** All the time the reel was watched, replays included. */
+  total_watch_ms: number | null;
+}
+
+/** One reading of a reel's numbers, with the time it was taken (seconds since 1970). */
+export interface InstagramSnapshot extends InstagramNumbers {
+  taken_at: number;
+}
+
+/** What is kept of how one posted reel is doing: its readings, oldest first, and when Instagram was last asked. */
+export interface InstagramPostStats {
+  post_id: string;
+  media_id: string;
+  /** When Instagram was last asked about it, in seconds since 1970. */
+  last_try: number;
+  /** The reel's cover at an address Instagram gave (it stops working after a while, and is renewed). */
+  thumbnail_url: string | null;
+  /** Why the last ask did not work, in plain words; null when it did. */
+  note: string | null;
+  snapshots: InstagramSnapshot[];
+}
+
+/** What the Refresh button gives back: every reel's readings, and which accounts cannot be read until they are connected again. */
+export interface InstagramStatsRefresh {
+  stats: InstagramPostStats[];
+  round: { read: number; failed: number; needs_reconnect: string[] };
+}
+
+export type Screen = "setup" | "home" | "posted" | "library" | "settings";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Phase 13: the installed app: version, licences, stats and updates (apps/desktop/src-tauri/src/{about,updates}.rs).
@@ -1251,6 +1292,10 @@ export interface Bridge {
   instagramPosts(videoKey?: string): Promise<InstagramPost[]>;
   /** Queues a post for each chosen account; the clip is exported at full quality, then sent. */
   instagramPost(request: InstagramPostRequest): Promise<InstagramPost[]>;
+  /** How each posted reel is doing: the readings kept so far, one entry per post that was asked about (matched to a post by `post_id`). */
+  instagramStats(): Promise<InstagramPostStats[]>;
+  /** The Refresh button: asks Instagram about every posted reel now. */
+  instagramRefreshStats(): Promise<InstagramStatsRefresh>;
   instagramRetry(id: string): Promise<InstagramPost>;
   /** Cancels a post that waits for its time, or clears one that is over. */
   instagramRemovePost(id: string): Promise<boolean>;
