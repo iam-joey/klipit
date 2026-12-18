@@ -205,6 +205,28 @@ describe("setting up Boost", () => {
     expect(within(again).getByRole("button", { name: "Set up Boost" })).toBeTruthy();
     expect(again.textContent).toContain("Boost needs your permission");
   });
+
+  it("asks for the agreement again after Boost had to be set up again", async () => {
+    open("ready", (b) => {
+      b.instagramBoostStart = async () => {
+        throw { code: "not_signed_in", message: "Boost needs your permission to run ads.", fix: "Press Set up Boost, and tick every permission Facebook asks about.", subject: BOOST_SETUP_SUBJECT, detail: null };
+      };
+    });
+    const { user, dialog } = await openDialog();
+    await user.click(within(dialog).getByRole("checkbox", { name: "I agree to spend that amount" }));
+    await user.click(within(dialog).getByRole("button", { name: "Boost for up to ₹200" }));
+    const again = await screen.findByRole("dialog", { name: "Set up Boost" });
+    await user.click(within(again).getByRole("button", { name: "Set up Boost" }));
+    const form = await screen.findByRole("dialog", { name: "Boost this reel" }).catch(() => null);
+    if (form) {
+      expect((within(form).getByRole("checkbox", { name: "I agree to spend that amount" }) as HTMLInputElement).checked).toBe(false);
+    } else {
+      // The ad account has to be chosen again first: the agreement is still to be given afterwards.
+      await user.click(await screen.findByRole("button", { name: "Use this ad account" }));
+      const next = await screen.findByRole("dialog", { name: "Boost this reel" });
+      expect((within(next).getByRole("checkbox", { name: "I agree to spend that amount" }) as HTMLInputElement).checked).toBe(false);
+    }
+  });
 });
 
 describe("the boosts under a reel", () => {

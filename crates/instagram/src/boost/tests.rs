@@ -113,6 +113,15 @@ impl Rig {
     }
 }
 
+/// A boost as a crash leaves it: written down as "creating", with nothing at Meta that it knows of.
+fn creating_boost() -> Boost {
+    Boost {
+        id: "boost-1".into(), key: "k".into(), post_id: "post-1".into(), media_id: "MEDIA1".into(), account: ACCOUNT.into(), username: "podcastpage".into(), ad_account: "act_1111".into(),
+        currency: "INR".into(), goal: Goal::ProfileVisits, daily: 100, days: 2, total: 200, countries: vec!["IN".into()], age_min: 18, age_max: 34, stage: Stage::Creating, reason: None,
+        campaign_id: None, adset_id: None, creative_id: None, ad_id: None, created_at: NOW, start_at: NOW, end_at: NOW + 1, numbers: None, last_checked: 0, final_read: false, leftovers: vec![],
+    }
+}
+
 fn problem(error: anyhow::Error) -> Problem {
     Problem::of(&error)
 }
@@ -165,6 +174,19 @@ mod setting_up {
     }
 
     #[test]
+    fn the_ads_login_is_forgotten_when_the_last_account_is_removed() {
+        let rig = Rig::ready("setup-forget");
+        assert!(rig.instagram.ads_token().is_some());
+        let accounts = rig.instagram.accounts();
+        assert!(accounts.len() > 1);
+        for (index, account) in accounts.iter().enumerate() {
+            assert!(rig.instagram.ads_token().is_some(), "still kept while an account is left (removed {index})");
+            rig.instagram.remove_account(&account.ig_user_id).unwrap();
+        }
+        assert!(rig.instagram.ads_token().is_none(), "no account left: the login that can run ads is not kept");
+    }
+
+    #[test]
     fn an_ad_account_that_cannot_run_ads_cannot_be_chosen_and_the_choice_is_saved() {
         let rig = Rig::new("setup-choose");
         rig.boosts.set_up(&Cancel::default(), &browser).unwrap();
@@ -196,8 +218,11 @@ mod setting_up {
         assert_eq!(rig.boosts.set_cap(300).unwrap().cap, Some(300));
         assert!(!rig.boosts.status().cap_is_default);
         assert!(rig.boosts.set_cap(0).is_err());
-        // The account turns out to be in dollars now: the 300 was set for rupees, so there is no limit until one is set for dollars.
+        // The account turns out to be in dollars now: the amounts shown were rupees, so the person must look again; and the 300 was set for rupees,
+        // so there is no limit until one is set for dollars.
         rig.fake.set_ad_account_currency("act_1111", "USD");
+        let error = problem(rig.boosts.start(rig.request("post-1")).unwrap_err());
+        assert!(error.message.contains("now in USD"), "{}", error.message);
         let error = problem(rig.boosts.start(rig.request("post-1")).unwrap_err());
         assert!(error.message.contains("Set the most you will ever spend"), "{}", error.message);
         assert_eq!(rig.made(), 0, "nothing was made");
@@ -435,6 +460,73 @@ mod going_wrong {
             again.key = "second try".into();
             assert_eq!(rig.boosts.start(again).unwrap().stage, Stage::InReview);
         }
+    }
+
+    #[test]
+    fn a_try_that_failed_is_not_reported_as_a_boost_that_started_when_its_key_comes_again() {
+        let rig = Rig::ready("wrong-samekey");
+        rig.fake.fail_next("$/ads", 400, json!({"error": {"message": "(#100) nope", "code": 100, "error_user_msg": "Meta says no to that."}}));
+        problem(rig.boosts.start(rig.request("post-1")).unwrap_err());
+        let error = problem(rig.boosts.start(rig.request("post-1")).unwrap_err());
+        assert!(error.message.contains("Meta says no"), "{}", error.message);
+        assert_eq!(rig.boosts.list().len(), 1, "the repeat made no second boost");
+        assert_eq!(rig.fake.ad_objects("campaign").len(), 1, "and nothing more at Meta");
+    }
+
+    #[test]
+    fn a_boost_that_cannot_be_written_down_is_not_made() {
+        let rig = Rig::ready("wrong-unsaved");
+        // The boosts file is a folder, so nothing can be saved to it.
+        let blocked = rig.dir.join("blocked.json");
+        std::fs::create_dir_all(&blocked).unwrap();
+        let queue = Arc::new(Queue::open_at(&rig.dir.join("posts.json"), rig.now.clone()));
+        let boosts = Boosts::open_at(&blocked, rig.instagram.clone(), queue, rig.now.clone());
+        boosts.choose_ad_account("act_1111").unwrap();
+        let error = problem(boosts.start(rig.request("post-1")).unwrap_err());
+        assert!(error.message.contains("could not save"), "{}", error.message);
+        assert_eq!(rig.made(), 0, "no crash could be recovered from, so nothing was made");
+        assert!(boosts.list().is_empty());
+    }
+
+    #[test]
+    fn an_ad_account_that_changed_currency_since_it_was_chosen_needs_the_amounts_confirmed_again() {
+        let rig = Rig::ready("wrong-currency");
+        rig.fake.set_ad_account_currency("act_1111", "USD");
+        let error = problem(rig.boosts.start(rig.request("post-1")).unwrap_err());
+        assert!(error.message.contains("now in USD"), "{}", error.message);
+        assert_eq!(rig.made(), 0);
+        // What was shown before is not what is paid: the saved account has the new currency, and the person looks again.
+        assert_eq!(rig.boosts.status().ad_account.unwrap().currency, "USD");
+    }
+
+    #[test]
+    fn recovering_waits_for_a_boost_that_is_being_made_right_now() {
+        let rig = Rig::ready("wrong-recover-wait");
+        let making = rig.boosts.making.lock().unwrap();
+        {
+            let mut data = rig.boosts.lock();
+            data.boosts.push(creating_boost());
+        }
+        let boosts = rig.boosts.clone();
+        let recovering = std::thread::spawn(move || boosts.recover());
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(rig.boosts.list()[0].stage, Stage::Creating, "left alone while it is being made");
+        drop(making);
+        recovering.join().unwrap();
+        assert_eq!(rig.boosts.list()[0].stage, Stage::Failed);
+    }
+
+    #[test]
+    fn an_account_in_a_whole_unit_currency_is_sent_the_amount_that_was_confirmed() {
+        let rig = Rig::ready("start-idr");
+        rig.fake.set_ad_account_currency("act_1111", "IDR");
+        rig.boosts.choose_ad_account("act_1111").unwrap();
+        rig.boosts.set_cap(1_000_000).unwrap();
+        let mut request = rig.request("post-1");
+        request.daily = 50_000;
+        request.confirmed_total = 100_000;
+        rig.boosts.start(request).unwrap();
+        assert_eq!(rig.fake.ad_objects("adset")[0].form["lifetime_budget"], "100000", "IDR 100000 is 100000, not 10000000");
     }
 
     #[test]
@@ -715,6 +807,11 @@ mod controls {
 fn budgets_go_to_meta_in_the_smallest_unit_of_the_currency() {
     use crate::ads::currency_offset;
     assert_eq!((currency_offset("INR"), currency_offset("USD"), currency_offset("JPY")), (100, 100, 1));
+    // Meta's offset-1 currencies (its currency table), all of them: a missing one would be sent 100 times too high.
+    for code in ["CLP", "COP", "CRC", "HUF", "ISK", "IDR", "JPY", "KRW", "PYG", "TWD", "VND"] {
+        assert_eq!(currency_offset(code), 1, "{code}");
+    }
+    assert_eq!((currency_offset("EUR"), currency_offset("UGX")), (100, 100));
     assert_eq!(total_of(100, 2), Some(200));
     assert_eq!(total_of(u32::MAX, 2), None);
 }

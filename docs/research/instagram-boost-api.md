@@ -49,7 +49,7 @@ Reason: Meta may spend up to about 25% more than a daily budget on a single day 
 A lifetime budget is a hard total for the ad set's whole run, so "You'll spend at most INR 200" is true. (Meta's docs: `lifetime_budget` requires `end_time`; a daily budget is only
 allowed for ad sets running longer than 24 hours.)
 
-* **Units**: budgets are in the **minor unit of the ad account's currency** (INR: paise, so INR 200 is `20000`; USD: cents). Zero-decimal currencies (JPY, KRW, VND, CLP, ISK, PYG, UGX) are sent as is. Clipkit only accepts whole major-unit amounts. The list of zero-decimal currencies is *unverified*; any currency not on it is treated as x100.
+* **Units**: budgets are in the **minor unit of the ad account's currency** (INR: paise, so INR 200 is `20000`; USD: cents). Offset-1 currencies (Meta's currency table: CLP, COP, CRC, HUF, ISK, IDR, JPY, KRW, PYG, TWD, VND) are sent as is. Clipkit only accepts whole major-unit amounts.
 * **Minimum**: Meta enforces a minimum budget per currency (`GET /act_<id>/minimum_budgets`, field `min_daily_budget` on the account). Clipkit does not pre-check it; Meta's refusal text is shown as is.
 * **Times**: `start_time` = now + 1 minute, `end_time` = start + days x 24 h, as UTC Unix timestamps.
 

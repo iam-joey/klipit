@@ -272,6 +272,10 @@ impl Instagram {
         saved.accounts.retain(|account| account.ig_user_id != ig_user_id);
         self.write(&saved)?;
         let _ = self.secrets.remove(&page_token_account(ig_user_id));
+        // The ads login belongs to the person's Facebook login, not to one account: with no account left, nothing keeps it.
+        if saved.accounts.is_empty() {
+            self.forget_ads_token();
+        }
         Ok(saved.accounts.len() != before)
     }
 

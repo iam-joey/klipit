@@ -37,6 +37,10 @@ export function BoostDialog({ post, onClose, onStarted }: { post: InstagramPost;
 
   const fail = (thrown: unknown) => setProblem(toProblem(thrown));
 
+  // What the person agreed to was an amount in one ad account's currency under one limit: another account, currency or limit is a new agreement.
+  const agreement = `${status?.ad_account?.id ?? ""}|${status?.ad_account?.currency ?? ""}|${status?.cap ?? ""}|${status?.ready ?? false}`;
+  useEffect(() => setAgreed(false), [agreement]);
+
   /** Either the ad accounts of a login that is already done, or (when that login does not work) back to the first step. */
   async function loadAccounts() {
     try {

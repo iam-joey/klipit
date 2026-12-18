@@ -94,9 +94,11 @@ impl AdAccount {
 }
 
 /// How many of the currency's smallest units make one whole unit (INR: 100 paise to the rupee). Budgets go to Meta in the smallest unit.
+/// The offset-1 list is Meta's own table (developers.facebook.com/docs/marketing-api/currencies): every other currency there has offset 100.
+/// A currency missing from this list is sent x100, which for a true offset-1 currency would be 100 times the amount shown: keep it complete.
 pub fn currency_offset(currency: &str) -> u64 {
     match currency {
-        "JPY" | "KRW" | "VND" | "CLP" | "ISK" | "PYG" | "UGX" => 1,
+        "CLP" | "COP" | "CRC" | "HUF" | "ISK" | "IDR" | "JPY" | "KRW" | "PYG" | "TWD" | "VND" => 1,
         _ => 100,
     }
 }

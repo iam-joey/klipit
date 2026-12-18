@@ -621,14 +621,15 @@ pub fn clip_facts(key: &str, id: &str) -> Result<ClipFacts> {
     } else {
         Library::open().ok().and_then(|library| library.video(key).ok().flatten()).and_then(|video| video.content_type)
     };
-    Ok(facts_of(&clip, kind))
+    Ok(facts_of(&clip, kind, crate::settings::load().export_songs))
 }
 
-fn facts_of(clip: &ClipFile, kind: Option<String>) -> ClipFacts {
+/// `songs` is the export setting: with "clean" the song is not in the exported file even when the clip has one chosen.
+fn facts_of(clip: &ClipFile, kind: Option<String>, songs: Songs) -> ClipFacts {
     ClipFacts {
         title: clip.hook.lines.join(" "),
         seconds: clip.seconds(),
-        music_on: clip.music.is_some(),
+        music_on: clip.music.is_some() && songs == Songs::With,
         hook_on: clip.recipe.as_ref().is_some_and(|recipe| recipe.best_first),
         kind,
         caption_look: clip.captions.style.clone(),
@@ -796,7 +797,7 @@ mod tests {
     #[test]
     fn the_facts_of_a_clip_are_what_explains_how_its_reel_did() {
         let clip = made();
-        let plain = super::facts_of(&clip, Some("podcast".into()));
+        let plain = super::facts_of(&clip, Some("podcast".into()), Songs::With);
         assert!(!plain.music_on && !plain.hook_on && plain.template.is_none());
         assert_eq!(plain.kind.as_deref(), Some("podcast"));
         assert_eq!(plain.caption_look, clip.captions.style);
@@ -804,8 +805,9 @@ mod tests {
         let mut hooked = clip.clone();
         hooked.recipe = Some(serde_json::from_value(serde_json::json!({"name": "podcast_punch", "best_first": true})).unwrap());
         hooked.music = Some(crate::clips::Music::new("one"));
-        let facts = super::facts_of(&hooked, None);
+        let facts = super::facts_of(&hooked, None, Songs::With);
         assert!(facts.hook_on && facts.music_on);
+        assert!(!super::facts_of(&hooked, None, Songs::Clean).music_on, "a clean export has no song, whatever the clip has chosen");
         assert_eq!(facts.template.as_deref(), Some("podcast_punch"));
     }
 

@@ -352,10 +352,14 @@ impl Boosts {
     }
 
     fn save(&self, data: &Data) {
-        let written = serde_json::to_string_pretty(data).map_err(anyhow::Error::from).and_then(|text| paths::write_atomic(&self.file, &text));
-        if let Err(error) = written {
+        if let Err(error) = self.try_save(data) {
             tracing::error!("instagram: the boosts could not be saved: {error}");
         }
+    }
+
+    fn try_save(&self, data: &Data) -> Result<()> {
+        let text = serde_json::to_string_pretty(data)?;
+        paths::write_atomic(&self.file, &text)
     }
 
     /// Changes one boost and saves it. Returns the boost as it is now.
@@ -482,8 +486,13 @@ impl Boosts {
     /// Makes a boost: checks, then campaign, ad set, creative and ad, all paused, then switches them on. When anything fails, what was made is removed.
     pub fn start(&self, request: BoostRequest) -> Result<Boost> {
         let _making = self.making.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        // The same key again is the same boost: whatever became of the first try is the answer.
+        // The same key again is the same boost: whatever became of the first try is the answer (a boost that could not be made is an answer of "no",
+        // not a boost that started).
         if let Some(have) = self.lock().boosts.iter().find(|boost| boost.key == request.key && !request.key.is_empty()) {
+            if have.stage == Stage::Failed {
+                let why = have.reason.clone().unwrap_or_else(|| "The boost could not be made.".into());
+                return Err(refused(why).fix("Nothing was spent. Press Boost again to make a new try.").into());
+            }
             return Ok(have.clone());
         }
         if request.key.trim().is_empty() {
@@ -511,6 +520,10 @@ impl Boosts {
             let mut data = self.lock();
             data.settings.ad_account = Some(current.clone());
             self.save(&data);
+        }
+        // The amounts the person confirmed were shown in the currency they chose the account with: money in another currency is not what they agreed to.
+        if current.currency != chosen.currency {
+            return Err(refused(format!("This ad account is now in {}, not {}: the amounts you saw were in {}.", current.currency, chosen.currency, chosen.currency)).fix("Close the window, open Boost again and check the amounts.").into());
         }
         let cap = cap_for(&self.lock().settings, &current.currency).0;
         let total = self.check_request(&request, cap, &current.currency).map_err(anyhow::Error::from)?;
@@ -548,11 +561,15 @@ impl Boosts {
             final_read: false,
             leftovers: Vec::new(),
         };
-        // Written down before anything is made at Meta: a crash from here on is found by `recover`.
+        // Written down before anything is made at Meta: a crash from here on is found by `recover`. When it cannot be written down, nothing is made.
         {
             let mut data = self.lock();
             data.boosts.push(boost.clone());
-            self.save(&data);
+            if let Err(error) = self.try_save(&data) {
+                data.boosts.pop();
+                tracing::error!("instagram: the boost could not be written down: {error}");
+                return Err(Problem::new(Code::Unexpected, "Clipkit could not save the boost, so it was not made. Nothing was spent.").fix("Check that the disk is not full, then try again.").into());
+            }
         }
         match self.make_and_switch_on(&boost, &token, &account.page_id, &account.username) {
             Ok(()) => {}
@@ -667,6 +684,8 @@ impl Boosts {
 
     /// A boost that was being made when the app closed: what it had made is removed (a half-made boost might be half switched on).
     pub fn recover(&self) {
+        // Not while a boost is being made right now: that one is not a leftover.
+        let _making = self.making.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let creating: Vec<Boost> = self.list().into_iter().filter(|boost| boost.stage == Stage::Creating).collect();
         for boost in creating {
             let leftovers = match self.instagram.ads_token() {
