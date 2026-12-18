@@ -10,10 +10,12 @@
 //! * [`service`]: the person's Meta app, the login and the connected accounts.
 //! * [`queue`]: the posts, saved, and the worker.
 //! * [`stats`]: how each posted Reel is doing (views, likes, watch time), asked for again and again for a while and kept.
+//! * [`lessons`]: what works: which kinds of clips do best, learned from the posted Reels' numbers.
 //! * [`fake`]: a stand-in for Meta on a local port, for the tests and the practice mode.
 
 pub mod fake;
 pub mod graph;
+pub mod lessons;
 pub mod queue;
 pub mod redact;
 pub mod secrets;

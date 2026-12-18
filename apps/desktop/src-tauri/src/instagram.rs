@@ -16,7 +16,8 @@ use clipkit_engine::results;
 use clipkit_engine::runner::{JobView, Request, Runner, StepId, StepState};
 use clipkit_engine::library::JobState;
 use clipkit_instagram::fake::{FakeMeta, Trouble};
-use clipkit_instagram::queue::{ExportIssue, Exported, Exporter, NewPost, Post, Queue, Worker};
+use clipkit_instagram::lessons::{self, Input, Lessons};
+use clipkit_instagram::queue::{ClipFacts, ExportIssue, Exported, Exporter, NewPost, Post, Queue, State as PostState, Worker};
 use clipkit_instagram::secrets::{Keychain, Memory, SecretStore};
 use clipkit_instagram::service::{Account, Instagram, Status};
 use clipkit_instagram::stats::{PostStats, Round, Stats, StatsWorker};
@@ -84,6 +85,10 @@ impl Exporter for RunnerExporter {
         }
         let files = results::post_files(video_key, clip_id).map_err(|error| failed(&problem(error)))?;
         Ok(Exported { file: files.file, cover: files.cover, cover_frame_ms: (files.cover_second * 1000.0).round() as u64 })
+    }
+
+    fn recipe(&self, video_key: &str, clip_id: &str) -> Option<ClipFacts> {
+        results::clip_facts(video_key, clip_id).ok()
     }
 }
 
@@ -217,6 +222,33 @@ pub async fn instagram_refresh_stats(posting: State<'_, Posting>) -> Reply<Refre
     blocking(move || {
         let round = stats.refresh(&queue, &instagram, true);
         Ok(RefreshedStats { stats: stats.list(), round })
+    })
+    .await
+}
+
+/// What works: which kinds of clips did best, learned from the posted Reels' numbers. A post made before the clip's facts were kept with it gets them
+/// from its clip, when that is still there (and keeps them from then on).
+#[tauri::command]
+pub async fn instagram_lessons(posting: State<'_, Posting>) -> Reply<Lessons> {
+    let (stats, queue) = (posting.stats.clone(), posting.queue.clone());
+    blocking(move || {
+        let posts = queue.list(None);
+        let readings = stats.list();
+        let inputs: Vec<Input> = posts
+            .iter()
+            .map(|post| {
+                let recipe = post.recipe.clone().or_else(|| {
+                    if post.state != PostState::Posted {
+                        return None;
+                    }
+                    let found = results::clip_facts(&post.video_key, &post.clip_id).ok()?;
+                    queue.keep_recipe(&post.id, found.clone());
+                    Some(found)
+                });
+                Input { post, stats: readings.iter().find(|item| item.post_id == post.id), recipe }
+            })
+            .collect();
+        Ok(lessons::lessons(&inputs, clipkit_engine::library::now(), &lessons::local_offset))
     })
     .await
 }

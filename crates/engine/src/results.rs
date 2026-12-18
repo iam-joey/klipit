@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::adjust::{self, capitalised, Choice};
 use crate::clips::{self, ClipFile, Rect, SwearMode};
@@ -594,6 +594,49 @@ pub fn post_files(key: &str, id: &str) -> Result<PostFiles> {
     Ok(PostFiles { cover: Some(cover::file_path(&file)).filter(|cover| cover.is_file()), file, cover_second: seconds.max(0.0) })
 }
 
+/// What a clip was like when it went out, in the few facts that can explain how a Reel did: kept with the post, so that it is still known once the clip
+/// is deleted (see `clipkit_instagram::lessons`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipFacts {
+    pub title: String,
+    pub seconds: f64,
+    pub music_on: bool,
+    /// The clip opens with its best moment (the hook).
+    pub hook_on: bool,
+    /// "podcast" or "gaming" (or what the library says the video is); none when that is not known.
+    pub kind: Option<String>,
+    /// The name of the caption look ("podcast_punch").
+    pub caption_look: String,
+    /// The style preset on the clip, when it has one.
+    pub template: Option<String>,
+    pub language: Option<String>,
+}
+
+/// The facts of the clip `id` of the video `key` as it is now. Fails when the clip or its file is gone.
+pub fn clip_facts(key: &str, id: &str) -> Result<ClipFacts> {
+    let clip = clip_of(key, id)?;
+    let kind = if crate::gaming::is_gaming_clip(&clip) {
+        Some("gaming".to_string())
+    } else {
+        Library::open().ok().and_then(|library| library.video(key).ok().flatten()).and_then(|video| video.content_type)
+    };
+    Ok(facts_of(&clip, kind))
+}
+
+fn facts_of(clip: &ClipFile, kind: Option<String>) -> ClipFacts {
+    ClipFacts {
+        title: clip.hook.lines.join(" "),
+        seconds: clip.seconds(),
+        music_on: clip.music.is_some(),
+        hook_on: clip.recipe.as_ref().is_some_and(|recipe| recipe.best_first),
+        kind,
+        caption_look: clip.captions.style.clone(),
+        template: clip.recipe.as_ref().map(|recipe| recipe.name.clone()),
+        language: Some(clip.video.language.clone()).filter(|language| !language.is_empty()),
+    }
+}
+
 /// Where an export of a video's clips would go now, for the export dialog to show before anything is made.
 #[derive(Debug, Clone, Serialize)]
 pub struct ExportPlace {
@@ -748,6 +791,22 @@ mod tests {
         );
         assert_eq!(card.layout, "auto");
         assert_eq!(capitalised("first reaction"), "First reaction");
+    }
+
+    #[test]
+    fn the_facts_of_a_clip_are_what_explains_how_its_reel_did() {
+        let clip = made();
+        let plain = super::facts_of(&clip, Some("podcast".into()));
+        assert!(!plain.music_on && !plain.hook_on && plain.template.is_none());
+        assert_eq!(plain.kind.as_deref(), Some("podcast"));
+        assert_eq!(plain.caption_look, clip.captions.style);
+        assert!((plain.seconds - clip.seconds()).abs() < 1e-9);
+        let mut hooked = clip.clone();
+        hooked.recipe = Some(serde_json::from_value(serde_json::json!({"name": "podcast_punch", "best_first": true})).unwrap());
+        hooked.music = Some(crate::clips::Music::new("one"));
+        let facts = super::facts_of(&hooked, None);
+        assert!(facts.hook_on && facts.music_on);
+        assert_eq!(facts.template.as_deref(), Some("podcast_punch"));
     }
 
     #[test]

@@ -128,6 +128,7 @@ pub fn run() {
             instagram::instagram_posts,
             instagram::instagram_stats,
             instagram::instagram_refresh_stats,
+            instagram::instagram_lessons,
             instagram::instagram_post,
             instagram::instagram_retry,
             instagram::instagram_remove_post,

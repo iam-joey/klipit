@@ -4,6 +4,7 @@ import { useBridge, useEngineEvents } from "../context";
 import { agoText, captionStart, compactCount, countText, latestReading, postedNewestFirst, totalsOf, watchText, whenText, withPost } from "../lib/instagram";
 import { toProblem } from "../lib/problem";
 import { Button, Card, ErrorNotice, PageHeader } from "../ui";
+import { WhatWorks } from "./posted/WhatWorks";
 
 /** Instagram can take up to two days to settle its numbers: a reel younger than this with none yet is simply early. */
 const EARLY = 48 * 3600;
@@ -128,6 +129,7 @@ export function Posted() {
         </div>
       ) : null}
       {problem ? <ErrorNotice problem={problem} /> : null}
+      <WhatWorks version={lastLook} />
 
       {posted.length === 0 ? (
         <Card>

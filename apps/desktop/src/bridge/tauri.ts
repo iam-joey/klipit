@@ -122,6 +122,7 @@ export const tauriBridge: Bridge = {
   instagramPosts: (videoKey) => ask("instagram_posts", { videoKey: videoKey ?? null }),
   instagramStats: () => ask("instagram_stats"),
   instagramRefreshStats: () => ask("instagram_refresh_stats"),
+  instagramLessons: () => ask("instagram_lessons"),
   instagramPost: (request) => ask("instagram_post", { request }),
   instagramRetry: (id) => ask("instagram_retry", { id }),
   instagramRemovePost: (id) => ask("instagram_remove_post", { id }),
