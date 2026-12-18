@@ -424,6 +424,8 @@ export interface InstagramBestReel {
   permalink: string | null;
   posted_at: number;
   views: number;
+  /** The views are from the first reading Clipkit took (the reel was posted before stats began), not from two days after posting. */
+  from_first_reading: boolean;
   /** What it was like, in a few words each: "Hook at the start", "No music", "Podcast", "38 s long". */
   traits: string[];
 }
@@ -438,8 +440,30 @@ export interface InstagramLessons {
   needed: number;
   /** Reels still waiting for their two days. */
   waiting: number;
+  /** Of the reels counted, how many are counted by the first numbers Clipkit saw, since they were posted before it began reading numbers. */
+  from_first_reading: number;
   lessons: InstagramLesson[];
   best: InstagramBestReel | null;
+}
+
+/** The verdict on boosting one reel. */
+export type BoostVerdict = "good" | "maybe" | "dont" | "too_early" | "already_boosted" | "too_old";
+
+export interface BoostPick {
+  post_id: string;
+  verdict: BoostVerdict;
+  /** One line in plain words: "People share it 3× more than your other reels". */
+  reason: string;
+  /** 1.0 is a usual reel of the account; null when the reel was not scored. */
+  score: number | null;
+}
+
+/** Which reels are worth boosting, worked out from each reel's numbers against the account's own usual. */
+export interface BoostPicks {
+  /** One for each posted reel. */
+  picks: BoostPick[];
+  /** The ids of the reels called "Good to boost", best first; at most two. */
+  best: string[];
 }
 
 export type Screen = "setup" | "home" | "posted" | "library" | "settings";
@@ -1373,6 +1397,8 @@ export interface Bridge {
   instagramRefreshStats(): Promise<InstagramStatsRefresh>;
   /** What works: the lessons learned from the posted reels' numbers, and the best reel so far. */
   instagramLessons(): Promise<InstagramLessons>;
+  /** Which posted reels are worth boosting, and which are not, with a line of why. */
+  instagramBoostPicks(): Promise<BoostPicks>;
   instagramRetry(id: string): Promise<InstagramPost>;
   /** Cancels a post that waits for its time, or clears one that is over. */
   instagramRemovePost(id: string): Promise<boolean>;

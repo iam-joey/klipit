@@ -1,7 +1,10 @@
 //! What works: learns from the posted Reels' numbers which kinds of clips do best.
 //!
 //! * Posts are compared at the same age: each one by its views at the reading nearest to 48 hours after it went out (a reading more than a day away
-//!   from that is no use, so the post is left out). A post younger than 48 hours is left out too, since it has not had its two days yet.
+//!   from that is no use). A post younger than 48 hours is left out, since it has not had its two days yet.
+//! * Exception, for a post that was only tracked after its first three days (Clipkit's stats started later than the post): its earliest reading is used,
+//!   because views mostly settle after two or three days. Such a post is marked ([`BestReel::from_first_reading`], [`Lessons::from_first_reading`]).
+//!   A post tracked from birth keeps the strict rule: a gap in its readings around 48 hours leaves it out.
 //! * A group of posts is summed up by its median, never its mean, so that one reel that went huge does not decide.
 //! * A lesson is shown only when each group compared has at least [`MIN_GROUP`] posts and the better one is at least [`MIN_RATIO`] times the other.
 //! * The factors: hook at the start, music, podcast or gaming, how long the clip is, the caption look, the time of day and the day of the week it was
@@ -45,6 +48,8 @@ struct Row<'a> {
     share_rate: Option<f64>,
     avg_watch_ms: Option<u64>,
     posted_at: i64,
+    /// Its numbers are the first reading Clipkit has, taken after the two-day window, not the reading at two days.
+    from_first_reading: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -73,6 +78,8 @@ pub struct BestReel {
     pub permalink: Option<String>,
     pub posted_at: i64,
     pub views: u64,
+    /// The views are from the first reading Clipkit took (after the first three days), not from two days after posting.
+    pub from_first_reading: bool,
     /// What it was like, in a few words each ("Hook at the start", "Podcast", "38 s").
     pub traits: Vec<String>,
 }
@@ -96,6 +103,8 @@ pub struct Lessons {
     pub needed: usize,
     /// Posted reels still younger than two days (or with no reading near that age yet): they count once they have.
     pub waiting: usize,
+    /// Of the posts counted, how many are counted by their first reading because none was taken around two days (they were posted before stats began).
+    pub from_first_reading: usize,
     pub lessons: Vec<Lesson>,
     pub best: Option<BestReel>,
 }
@@ -104,6 +113,16 @@ pub struct Lessons {
 pub fn fair_reading(posted_at: i64, snapshots: &[Snapshot]) -> Option<&Snapshot> {
     let target = posted_at + COMPARE_AT;
     snapshots.iter().filter(|snapshot| snapshot.numbers.views.is_some()).min_by_key(|snapshot| (snapshot.taken_at - target).abs()).filter(|snapshot| (snapshot.taken_at - target).abs() <= MOST_OFF)
+}
+
+/// The reading to compare a post by, and whether it is its first reading rather than one at two days: the one near 48 hours when there is one
+/// ([`fair_reading`]); otherwise, for a post whose readings all began after that window, its earliest reading with views.
+pub fn fair_or_first_reading(posted_at: i64, snapshots: &[Snapshot]) -> Option<(&Snapshot, bool)> {
+    if let Some(fair) = fair_reading(posted_at, snapshots) {
+        return Some((fair, false));
+    }
+    let first = snapshots.iter().filter(|snapshot| snapshot.numbers.views.is_some()).min_by_key(|snapshot| snapshot.taken_at)?;
+    (first.taken_at - (posted_at + COMPARE_AT) > MOST_OFF).then_some((first, true))
 }
 
 /// The middle value (the mean of the two middle ones for an even count).
@@ -165,7 +184,7 @@ fn rows<'a>(inputs: &'a [Input<'a>], now: i64) -> (Vec<Row<'a>>, usize) {
             waiting += 1;
             continue;
         }
-        let Some(reading) = input.stats.and_then(|stats| fair_reading(posted_at, &stats.snapshots)) else { continue };
+        let Some((reading, from_first_reading)) = input.stats.and_then(|stats| fair_or_first_reading(posted_at, &stats.snapshots)) else { continue };
         let views = reading.numbers.views.unwrap_or(0);
         rows.push(Row {
             post: input.post,
@@ -174,6 +193,7 @@ fn rows<'a>(inputs: &'a [Input<'a>], now: i64) -> (Vec<Row<'a>>, usize) {
             share_rate: reading.numbers.shares.filter(|_| views > 0).map(|shares| shares as f64 / views as f64),
             avg_watch_ms: reading.numbers.avg_watch_ms,
             posted_at,
+            from_first_reading,
         });
     }
     (rows, waiting)
@@ -378,9 +398,10 @@ pub fn lessons(inputs: &[Input], now: i64, utc_offset: &dyn Fn(i64) -> i64) -> L
         permalink: row.post.permalink.clone(),
         posted_at: row.posted_at,
         views: row.views,
+        from_first_reading: row.from_first_reading,
         traits: row.recipe.as_ref().map(traits).unwrap_or_default(),
     });
-    let mut done = Lessons { status: Status::NotEnough, counted: rows.len(), needed: MIN_POSTS, waiting, lessons: Vec::new(), best };
+    let mut done = Lessons { status: Status::NotEnough, counted: rows.len(), needed: MIN_POSTS, waiting, from_first_reading: rows.iter().filter(|row| row.from_first_reading).count(), lessons: Vec::new(), best };
     if rows.len() < MIN_POSTS {
         return done;
     }
@@ -812,5 +833,49 @@ mod tests {
         let done = set.run(LATER);
         assert_eq!((done.counted, done.waiting), (0, 0));
         assert!(done.best.is_none());
+    }
+
+    #[test]
+    fn a_post_tracked_only_after_its_first_three_days_counts_by_its_first_reading() {
+        let at = 1_000_000;
+        // Stats began 10 days after posting: the first reading is the one used, and it is marked.
+        let late = vec![reading(at + 10 * DAY, 5000, 0, 0), reading(at + 11 * DAY, 5400, 0, 0)];
+        let (used, first) = fair_or_first_reading(at, &late).unwrap();
+        assert_eq!((used.numbers.views, first), (Some(5000), true));
+        // Exactly at the edge of the window (72 h) the fair reading still wins, unmarked.
+        let edge = vec![reading(at + 72 * HOUR, 7, 0, 0), reading(at + 9 * DAY, 70, 0, 0)];
+        assert_eq!(fair_or_first_reading(at, &edge).map(|(snap, first)| (snap.numbers.views, first)), Some((Some(7), false)));
+        // A reel tracked from birth keeps the 48 h rule: a reading at 49 h beats a later one, unmarked.
+        let born = vec![reading(at + HOUR, 10, 0, 0), reading(at + 49 * HOUR, 90, 0, 0), reading(at + 9 * DAY, 400, 0, 0)];
+        assert_eq!(fair_or_first_reading(at, &born).map(|(snap, first)| (snap.numbers.views, first)), Some((Some(90), false)));
+        // Tracked from birth but with a gap around 48 h (readings at 1 h and 20 h, then only after day 4): the first reading is NOT after the window, so left out.
+        let gap = vec![reading(at + HOUR, 10, 0, 0), reading(at + 20 * HOUR, 50, 0, 0), reading(at + 4 * DAY, 300, 0, 0)];
+        assert!(fair_or_first_reading(at, &gap).is_none());
+        // A first reading with no views is not a reading.
+        let empty = vec![Snapshot { taken_at: at + 10 * DAY, numbers: Numbers::default() }];
+        assert!(fair_or_first_reading(at, &empty).is_none());
+    }
+
+    #[test]
+    fn old_reels_with_only_late_readings_still_give_lessons_and_are_marked() {
+        let mut set = Set::new();
+        for views in [2300, 2400, 2200] {
+            set.add(views, Some(facts(true, false, 40.0)));
+        }
+        for views in [1000, 1100, 900] {
+            set.add(views, Some(facts(false, false, 40.0)));
+        }
+        // Stats only began after day 6 for all of them: one reading each, 6 days after posting.
+        for (post, stat) in set.posts.iter().zip(set.stats.iter_mut()) {
+            stat.snapshots[0].taken_at = post.posted_at.unwrap() + 6 * DAY;
+        }
+        let done = set.run(LATER);
+        assert_eq!((done.counted, done.from_first_reading, done.status), (6, 6, Status::Ready));
+        assert!(done.lessons.iter().any(|lesson| lesson.factor == "hook"));
+        assert!(done.best.unwrap().from_first_reading);
+        // One tracked from birth next to them is counted at two days and not marked.
+        set.add(500, None);
+        let done = set.run(LATER);
+        assert_eq!((done.counted, done.from_first_reading), (7, 6));
     }
 }

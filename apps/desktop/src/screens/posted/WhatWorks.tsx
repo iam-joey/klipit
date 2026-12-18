@@ -7,7 +7,7 @@ import { Button, Card, ProgressBar } from "../../ui";
 
 /** The "What works" part of the Posted screen: what the numbers say about which kinds of clips do best, and the best reel so far. `version` changes when the
  * numbers were read again, so that this looks again. Says nothing until a reel has been posted, and nothing at all when it cannot be worked out. */
-export function WhatWorks({ version }: { version: number }) {
+export function WhatWorks({ version, readings = 0 }: { version: number; /** How many posted reels have numbers: when there are some and nothing could be worked out from them, the card still says what it is waiting for. */ readings?: number }) {
   const bridge = useBridge();
   const [found, setFound] = useState<InstagramLessons | null>(null);
 
@@ -22,7 +22,8 @@ export function WhatWorks({ version }: { version: number }) {
     };
   }, [bridge, version]);
 
-  if (!found || (found.counted + found.waiting === 0 && !found.best)) return null;
+  if (!found) return null;
+  if (found.counted + found.waiting === 0 && !found.best) return readings > 0 ? <Waiting /> : null;
   return (
     <Card>
       <div className="stack" style={{ gap: 4 }}>
@@ -43,11 +44,28 @@ export function WhatWorks({ version }: { version: number }) {
                 </li>
               ))}
             </ul>
-            <span className="muted small">Each reel is compared at two days after posting, so a new reel is not judged against an old one. Based on {found.counted} reels.</span>
+            <span className="muted small">Each reel is compared at two days after posting, so a new reel is not judged against an old one. Based on {found.counted} reels.{older(found)}</span>
           </>
         ) : null}
       </div>
       {found.best ? <BestReel best={found.best} /> : null}
+    </Card>
+  );
+}
+
+/** A reel posted before Clipkit began reading numbers has no reading at two days: it is counted by the first one Clipkit took, when its views had mostly settled. */
+function older(found: InstagramLessons): string {
+  const n = found.from_first_reading;
+  return n > 0 ? ` ${n === 1 ? "1 older reel is" : `${n} older reels are`} counted by the first numbers Clipkit saw for ${n === 1 ? "it" : "them"}, since ${n === 1 ? "it was" : "they were"} posted before stats began.` : "";
+}
+
+function Waiting() {
+  return (
+    <Card>
+      <div className="stack" style={{ gap: 4 }}>
+        <strong>What works</strong>
+        <p className="small">Clipkit has numbers for your reels but not their views yet. Press Refresh below, and what works will show once Instagram gives the views.</p>
+      </div>
     </Card>
   );
 }
@@ -75,7 +93,7 @@ function BestReel({ best }: { best: InstagramBestReel }) {
           <strong>Your best reel so far</strong>
           <span className="posted-caption">{captionStart(best.caption, best.title)}</span>
           <span className="muted small">
-            @{best.username} · posted {whenText(best.posted_at)} · {countText(best.views, "view")} in its first two days
+            @{best.username} · posted {whenText(best.posted_at)} · {best.from_first_reading ? `${countText(best.views, "view")} when Clipkit first checked` : `${countText(best.views, "view")} in its first two days`}
           </span>
         </div>
         {best.permalink ? (

@@ -157,7 +157,10 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
   };
 
   const videos = createVideoMock({ scenario, freeze, say });
-  const instagramMock = createInstagramMock({ scenario: instagram, say, freeze, fast, stopAt: instagramAt });
+  // The Boost mock keeps the boosts, and the Instagram mock asks it which reels have one (for Boost pick).
+  let boostMock: ReturnType<typeof createBoostMock> | null = null;
+  const instagramMock = createInstagramMock({ scenario: instagram, say, freeze, fast, stopAt: instagramAt, boosts: async () => (boostMock ? boostMock.instagramBoosts() : []) });
+  const boostApi = (boostMock = createBoostMock({ scenario: boost, posts: () => instagramMock.instagramPosts(), fast, cancelConnect: instagramMock.instagramCancelConnect }));
 
   return {
     appInfo: async () => info,
@@ -238,7 +241,7 @@ export function createMockBridge(scenario: Scenario = "fresh", { freeze = false,
     ...createAboutMock({ ready: scenario === "update_ready", say, delay }),
     ...createChatMock({ fast, availability: chat }),
     ...instagramMock,
-    ...createBoostMock({ scenario: boost, posts: () => instagramMock.instagramPosts(), fast, cancelConnect: instagramMock.instagramCancelConnect }),
+    ...boostApi,
     // Where the files go follows the export folder of the settings; a folder of the system is one that cannot be saved in.
     openVideo: async (key) => {
       const opened = await videos.openVideo(key);

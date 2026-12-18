@@ -79,3 +79,43 @@
 .boost-wrong {
   color: var(--danger, #c0392b);
 }
+
+/* Boost pick: the verdict chip, its line, and the "Best to boost now" list. */
+
+.pick-chip {
+  white-space: nowrap;
+}
+
+.pick-good {
+  background: var(--good-soft);
+  color: var(--good);
+}
+
+.pick-maybe,
+.pick-too_early,
+.pick-already_boosted,
+.pick-too_old {
+  background: var(--surface-sunken);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+}
+
+.pick-dont {
+  background: transparent;
+  color: var(--text-3);
+  border: 1px solid var(--border);
+}
+
+.pick-best-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pick-best-list li {
+  padding-left: 12px;
+  border-left: 3px solid var(--good);
+}

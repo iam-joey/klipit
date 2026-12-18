@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import type { InstagramAccount, InstagramPost, InstagramPostStats, InstagramSnapshot, Problem } from "../bridge/types";
+import type { BoostPick, BoostPicks, InstagramAccount, InstagramPost, InstagramPostStats, InstagramSnapshot, Problem } from "../bridge/types";
 import { useBridge, useEngineEvents } from "../context";
 import { agoText, captionStart, compactCount, countText, latestReading, postedNewestFirst, totalsOf, watchText, whenText, withPost } from "../lib/instagram";
+import { pickOf, sortedPosts, type PostedSort } from "../lib/boostPick";
 import { toProblem } from "../lib/problem";
 import { Button, Card, ErrorNotice, PageHeader } from "../ui";
+import { BestToBoost, PickLine, SortToggle } from "./posted/BoostPick";
 import { WhatWorks } from "./posted/WhatWorks";
 import { BoostSection } from "./posted/BoostSection";
 import { useBoosts, type BoostApi } from "./posted/useBoosts";
@@ -39,6 +41,8 @@ export function Posted() {
   const [connecting, setConnecting] = useState(false);
   const [now, setNow] = useState(() => Date.now() / 1000);
   const boost = useBoosts();
+  const [picks, setPicks] = useState<BoostPicks | null>(null);
+  const [sort, setSort] = useState<PostedSort>("newest");
 
   const fail = useCallback((thrown: unknown) => setProblem(toProblem(thrown)), []);
 
@@ -59,6 +63,21 @@ export function Posted() {
     const timer = setInterval(() => void look(), LOOK_AGAIN);
     return () => clearInterval(timer);
   }, [look]);
+
+  // Which reels are worth boosting: looked at again when the numbers were read again, a reel went out, or a boost changed.
+  const lastRead = Math.max(0, ...stats.map((item) => item.last_try));
+  const boostsSeen = boost.boosts.map((item) => `${item.id}:${item.stage}`).join(",");
+  const postsSeen = posts?.length ?? -1;
+  useEffect(() => {
+    let current = true;
+    bridge
+      .instagramBoostPicks()
+      .then((answer) => current && setPicks(answer))
+      .catch(() => current && setPicks(null));
+    return () => {
+      current = false;
+    };
+  }, [bridge, lastRead, boostsSeen, postsSeen]);
 
   // A reel that has just gone out appears at once.
   useEngineEvents((event) => {
@@ -111,7 +130,8 @@ export function Posted() {
   const totals = totalsOf(readings);
   const blocked = accounts.filter((account) => account.needs_stats_reconnect && !account.needs_reconnect);
   const blockedIds = new Set(blocked.map((account) => account.ig_user_id));
-  const lastLook = Math.max(0, ...stats.map((item) => item.last_try));
+  const lastLook = lastRead;
+  const shown = sortedPosts(posted, picks, sort);
 
   return (
     <div className="page">
@@ -133,7 +153,8 @@ export function Posted() {
         </div>
       ) : null}
       {problem ? <ErrorNotice problem={problem} /> : null}
-      <WhatWorks version={lastLook} />
+      <WhatWorks version={lastLook} readings={readings.filter((reading) => reading !== null).length} />
+      {posted.length > 0 && picks ? <BestToBoost picks={picks} posts={posted} onStarted={boost.put} /> : null}
 
       {posted.length === 0 ? (
         <Card>
@@ -170,9 +191,15 @@ export function Posted() {
             </dl>
           </Card>
 
+          {picks ? (
+            <div className="row spread" style={{ gap: 8 }}>
+              <span className="muted small">Sort the reels</span>
+              <SortToggle value={sort} onChange={setSort} />
+            </div>
+          ) : null}
           <ul className="posted-list" aria-label="Posted reels">
-            {posted.map((post, index) => (
-              <PostedRow key={post.id} post={post} item={statsOf.get(post.id)} reading={readings[index]} blocked={blockedIds.has(post.account)} now={now} connecting={connecting} onReconnect={() => void reconnect()} onProblem={fail} boost={boost} />
+            {shown.map((post) => (
+              <PostedRow key={post.id} post={post} item={statsOf.get(post.id)} reading={readings[posted.indexOf(post)]} pick={pickOf(picks, post)} blocked={blockedIds.has(post.account)} now={now} connecting={connecting} onReconnect={() => void reconnect()} onProblem={fail} boost={boost} />
             ))}
           </ul>
         </>
@@ -181,7 +208,7 @@ export function Posted() {
   );
 }
 
-function PostedRow({ post, item, reading, blocked, now, connecting, onReconnect, onProblem, boost }: { post: InstagramPost; item: InstagramPostStats | undefined; reading: InstagramSnapshot | null; blocked: boolean; now: number; connecting: boolean; onReconnect: () => void; onProblem: (thrown: unknown) => void; boost: BoostApi }) {
+function PostedRow({ post, item, reading, pick, blocked, now, connecting, onReconnect, onProblem, boost }: { post: InstagramPost; item: InstagramPostStats | undefined; reading: InstagramSnapshot | null; pick: BoostPick | undefined; blocked: boolean; now: number; connecting: boolean; onReconnect: () => void; onProblem: (thrown: unknown) => void; boost: BoostApi }) {
   const bridge = useBridge();
   const [broken, setBroken] = useState(false);
   const at = post.posted_at ?? post.updated_at;
@@ -226,6 +253,7 @@ function PostedRow({ post, item, reading, blocked, now, connecting, onReconnect,
         ) : (
           <span className="muted small">No numbers yet.</span>
         )}
+        {pick ? <PickLine pick={pick} /> : null}
         <BoostSection post={post} api={boost} now={now} />
       </div>
     </li>
