@@ -13,6 +13,9 @@ use serde_json::{json, Value};
 
 use crate::graph::pairs;
 
+mod ads;
+pub use ads::{AdObject, Review};
+
 /// One call the fake got.
 #[derive(Debug, Clone, Default)]
 pub struct Call {
@@ -33,6 +36,8 @@ pub enum Trouble {
     Cover,
     /// Making the container is refused with a plain reason.
     Post,
+    /// Profile-visit ads are refused (the ad account has no access to them): a boost to Instagram profile visits fails and is cleaned up.
+    Boost,
 }
 
 impl Trouble {
@@ -40,6 +45,7 @@ impl Trouble {
         match word {
             "cover" | "cover-fails" => Trouble::Cover,
             "post" | "post-fails" => Trouble::Post,
+            "boost" | "boost-fails" => Trouble::Boost,
             _ => Trouble::None,
         }
     }
@@ -71,6 +77,7 @@ struct State {
     unknown_metrics: Vec<String>,
     /// Metrics for which the fake says "no data yet" (they are left out of the answer).
     missing_metrics: Vec<String>,
+    ads: ads::AdsState,
 }
 
 #[derive(Clone)]
@@ -113,7 +120,11 @@ impl FakeMeta {
             numbers: Vec::new(),
             unknown_metrics: Vec::new(),
             missing_metrics: Vec::new(),
+            ads: ads::AdsState::default(),
         }));
+        if trouble == Trouble::Boost {
+            state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).ads.no_profile_visit = true;
+        }
         let shared = state.clone();
         std::thread::spawn(move || {
             for mut request in server.incoming_requests() {
@@ -150,7 +161,7 @@ impl FakeMeta {
     fn route(state: &Arc<Mutex<State>>, call: Call, body: &[u8]) -> Reply {
         let mut state = state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state.calls.push(call.clone());
-        if let Some(at) = state.failures.iter().position(|(word, _, _)| call.path.contains(word.as_str())) {
+        if let Some(at) = state.failures.iter().position(|(word, _, _)| word.strip_prefix('$').map_or_else(|| call.path.contains(word.as_str()), |end| call.path.ends_with(end))) {
             let (_, status, json) = state.failures.remove(at).expect("it is there");
             return Reply::Json(status, json);
         }
@@ -179,12 +190,19 @@ impl FakeMeta {
         // The first part is the version of the API.
         let tail = parts.get(1..).unwrap_or(&[]).join("/");
         let method = call.method.as_str();
+        if let Some(reply) = ads::route(&mut state, &call, &tail) {
+            return reply;
+        }
         match (method, tail.as_str()) {
             // The login dialog: Facebook sends the browser straight back with a code.
             ("GET", "dialog/oauth") => {
                 let redirect = call.query.get("redirect_uri").cloned().unwrap_or_default();
                 let state_value = call.query.get("state").cloned().unwrap_or_default();
                 let sep = if redirect.contains('?') { '&' } else { '?' };
+                // Asking for the ads permissions and getting them: what makes the ads calls work from here on.
+                if call.query.get("scope").is_some_and(|scope| scope.contains("ads_management")) {
+                    state.ads.granted = true;
+                }
                 Reply::Redirect(format!("{redirect}{sep}code=FAKECODE&state={state_value}"))
             }
             ("GET", "oauth/access_token") => {
@@ -301,7 +319,7 @@ impl FakeMeta {
         self.calls().into_iter().filter(|call| call.method == method && call.path.ends_with(tail)).collect()
     }
 
-    /// The next call whose path holds `word` is answered with this instead.
+    /// The next call whose path holds `word` (or ends with it, when it starts with `$`) is answered with this instead.
     pub fn fail_next(&self, word: &str, status: u16, body: Value) {
         self.lock().failures.push_back((word.to_string(), status, body));
     }

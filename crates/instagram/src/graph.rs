@@ -82,12 +82,12 @@ impl Failure {
     }
 }
 
-fn temporary(message: &str) -> Failure {
+pub(crate) fn temporary(message: &str) -> Failure {
     Failure::Temporary { message: message.to_string(), retry_after: None }
 }
 
 /// What a failed call to Instagram means: its own answer, or no usable answer at all.
-fn from_ureq(error: ureq::Error) -> Failure {
+pub(crate) fn from_ureq(error: ureq::Error) -> Failure {
     match error {
         ureq::Error::Status(status, response) => {
             let text = response.into_string().unwrap_or_default();
@@ -125,7 +125,7 @@ pub fn explain(status: u16, body: &Value) -> Failure {
         (_, 2207040) => Failure::Permanent("The caption has too many hashtags or @mentions for Instagram.".into()),
         (_, 2207057) => Failure::Permanent("Instagram did not accept the cover frame.".into()),
         (9007, _) | (_, 2207027) => Failure::Temporary { message: "Instagram is still processing the video.".into(), retry_after: Some(30) },
-        (4, _) | (17, _) | (32, _) | (613, _) | (80002, _) => Failure::Temporary { message: "Instagram asks to slow down for a while.".into(), retry_after: Some(900) },
+        (4, _) | (17, _) | (32, _) | (613, _) | (80000..=80014, _) => Failure::Temporary { message: "Instagram asks to slow down for a while.".into(), retry_after: Some(900) },
         (1, _) | (2, _) | (_, 2207001) | (_, 2207003) | (_, 2207053) => temporary("Instagram had a problem on its side."),
         (10, _) | (200..=299, _) => Failure::Permanent(format!("Meta says this app is not allowed to do that: add the permission to your Meta app, then connect again. ({said})")),
         _ if status >= 500 => temporary("Instagram had a problem on its side."),
@@ -229,7 +229,7 @@ pub fn check_caption(caption: &str) -> Result<(), Failure> {
 
 pub struct Client {
     settings: GraphSettings,
-    agent: ureq::Agent,
+    pub(crate) agent: ureq::Agent,
     /// Insight metrics Instagram said it does not know for Reels: not asked for again (until the app is opened again).
     rejected: std::sync::Mutex<Vec<String>>,
 }
@@ -243,7 +243,7 @@ impl Client {
         &self.settings
     }
 
-    fn url(&self, path: &str) -> String {
+    pub(crate) fn url(&self, path: &str) -> String {
         format!("{}/{}/{}", self.settings.graph_base.trim_end_matches('/'), self.settings.version, path.trim_start_matches('/'))
     }
 
@@ -264,7 +264,7 @@ impl Client {
         }
     }
 
-    fn get(&self, path: &str, query: &[(&str, &str)], token: Option<&str>) -> Result<Value, Failure> {
+    pub(crate) fn get(&self, path: &str, query: &[(&str, &str)], token: Option<&str>) -> Result<Value, Failure> {
         let mut request = self.agent.get(&self.url(path));
         for (key, value) in query {
             request = request.query(key, value);
@@ -272,7 +272,7 @@ impl Client {
         self.call(request, token, Body::None)
     }
 
-    fn post(&self, path: &str, form: &[(&str, &str)], token: &str) -> Result<Value, Failure> {
+    pub(crate) fn post(&self, path: &str, form: &[(&str, &str)], token: &str) -> Result<Value, Failure> {
         self.call(self.agent.post(&self.url(path)), Some(token), Body::Form(form))
     }
 
@@ -280,14 +280,20 @@ impl Client {
 
     /// The address the browser is sent to for the Facebook login dialog.
     pub fn login_url(&self, app_id: &str, redirect: &str, state: &str, scopes: &[&str]) -> String {
+        self.login_url_with(app_id, redirect, state, scopes, false)
+    }
+
+    /// The same; `rerequest` makes Facebook ask again about permissions the person said no to before (`auth_type=rerequest`).
+    pub fn login_url_with(&self, app_id: &str, redirect: &str, state: &str, scopes: &[&str], rerequest: bool) -> String {
         format!(
-            "{}/{}/dialog/oauth?client_id={}&redirect_uri={}&state={}&response_type=code&scope={}",
+            "{}/{}/dialog/oauth?client_id={}&redirect_uri={}&state={}&response_type=code&scope={}{}",
             self.settings.login_base.trim_end_matches('/'),
             self.settings.version,
             encode(app_id),
             encode(redirect),
             encode(state),
             encode(&scopes.join(",")),
+            if rerequest { "&auth_type=rerequest" } else { "" },
         )
     }
 
@@ -672,7 +678,7 @@ pub enum InsightsError {
 }
 
 /// Whether Meta's answer says "this login may not read that" (the permission is missing), rather than something about the Reel itself.
-fn is_permission_error(body: &Value) -> bool {
+pub(crate) fn is_permission_error(body: &Value) -> bool {
     let error = &body["error"];
     let code = error["code"].as_i64().unwrap_or(0);
     let message = error["message"].as_str().unwrap_or("").to_lowercase();

@@ -5,6 +5,8 @@ import { agoText, captionStart, compactCount, countText, latestReading, postedNe
 import { toProblem } from "../lib/problem";
 import { Button, Card, ErrorNotice, PageHeader } from "../ui";
 import { WhatWorks } from "./posted/WhatWorks";
+import { BoostSection } from "./posted/BoostSection";
+import { useBoosts, type BoostApi } from "./posted/useBoosts";
 
 /** Instagram can take up to two days to settle its numbers: a reel younger than this with none yet is simply early. */
 const EARLY = 48 * 3600;
@@ -36,6 +38,7 @@ export function Posted() {
   const [refreshing, setRefreshing] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [now, setNow] = useState(() => Date.now() / 1000);
+  const boost = useBoosts();
 
   const fail = useCallback((thrown: unknown) => setProblem(toProblem(thrown)), []);
 
@@ -68,6 +71,7 @@ export function Posted() {
     try {
       const answer = await bridge.instagramRefreshStats();
       setStats(answer.stats);
+      void boost.refresh();
       setAccounts((await bridge.instagramStatus()).accounts);
       setNow(Date.now() / 1000);
     } catch (thrown) {
@@ -168,7 +172,7 @@ export function Posted() {
 
           <ul className="posted-list" aria-label="Posted reels">
             {posted.map((post, index) => (
-              <PostedRow key={post.id} post={post} item={statsOf.get(post.id)} reading={readings[index]} blocked={blockedIds.has(post.account)} now={now} connecting={connecting} onReconnect={() => void reconnect()} onProblem={fail} />
+              <PostedRow key={post.id} post={post} item={statsOf.get(post.id)} reading={readings[index]} blocked={blockedIds.has(post.account)} now={now} connecting={connecting} onReconnect={() => void reconnect()} onProblem={fail} boost={boost} />
             ))}
           </ul>
         </>
@@ -177,7 +181,7 @@ export function Posted() {
   );
 }
 
-function PostedRow({ post, item, reading, blocked, now, connecting, onReconnect, onProblem }: { post: InstagramPost; item: InstagramPostStats | undefined; reading: InstagramSnapshot | null; blocked: boolean; now: number; connecting: boolean; onReconnect: () => void; onProblem: (thrown: unknown) => void }) {
+function PostedRow({ post, item, reading, blocked, now, connecting, onReconnect, onProblem, boost }: { post: InstagramPost; item: InstagramPostStats | undefined; reading: InstagramSnapshot | null; blocked: boolean; now: number; connecting: boolean; onReconnect: () => void; onProblem: (thrown: unknown) => void; boost: BoostApi }) {
   const bridge = useBridge();
   const [broken, setBroken] = useState(false);
   const at = post.posted_at ?? post.updated_at;
@@ -222,6 +226,7 @@ function PostedRow({ post, item, reading, blocked, now, connecting, onReconnect,
         ) : (
           <span className="muted small">No numbers yet.</span>
         )}
+        <BoostSection post={post} api={boost} now={now} />
       </div>
     </li>
   );
