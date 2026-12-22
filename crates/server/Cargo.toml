@@ -11,6 +11,10 @@ name = "clipkit_server"
 name = "clipkit-server"
 path = "src/main.rs"
 
+[features]
+# The founder's own build only: songs and music folders. Off in the public build.
+private-music = ["clipkit-engine/private-music"]
+
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
 clap = { version = "4", features = ["derive", "env"] }

@@ -61,10 +61,35 @@ function download(url: string, name: string) {
   link.remove();
 }
 
+/** Opens a link the server asked for in a new tab; when the browser blocks the pop-up, offers it as a link to click. */
+export function openOrOffer(url: string) {
+  if (window.open(url, "_blank", "noopener,noreferrer")) return;
+  document.getElementById("clipkit-open-link")?.remove();
+  const box = document.createElement("div");
+  box.id = "clipkit-open-link";
+  box.setAttribute("role", "alert");
+  box.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;background:#222;color:#fff;padding:12px 16px;border-radius:10px;display:flex;gap:12px;align-items:center";
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = "Open the Facebook login";
+  link.style.color = "#8ab4ff";
+  link.addEventListener("click", () => box.remove());
+  const text = document.createElement("span");
+  text.textContent = "Your browser blocked a new tab.";
+  box.append(text, link);
+  document.body.append(box);
+}
+
 /** The Bridge for the web app: the same commands as the desktop app over `POST /api/cmd/<name>`, events over one shared server-sent stream, files by `/api/file`. */
 export function createHttpBridge(options: HubOptions = {}): Bridge {
   const hub = createEventHub("/api/events", options);
   const subscribe = <T,>(name: string) => (listener: (message: T) => void) => Promise.resolve(hub.listen(name, listener));
+  // The server cannot open a browser, so it asks the page to (the Facebook login for Instagram and Boost).
+  hub.listen("web", (message: { type?: string; url?: string }) => {
+    if (message?.type === "open_url" && typeof message.url === "string" && /^https?:\/\//.test(message.url)) openOrOffer(message.url);
+  });
   return {
     ...commandMethods(ask),
     // A page in a browser opens a link in a new tab itself, and copies with the browser's clipboard.
