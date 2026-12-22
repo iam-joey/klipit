@@ -170,7 +170,7 @@ pub fn picks(job: &Job, basis: Basis, on_progress: &mut dyn FnMut(Progress)) -> 
     let drafts = finish_endings(job, &basis, &mut answers, &talkers, drafts, &mut dropped);
     let mut drafts = checks::merge_overlaps(drafts, sentences, &basis.weights, &mut dropped);
     // Scores from different windows cannot be compared, so one more request scores them together.
-    if plan.len() > 1 && !drafts.is_empty() {
+    if plan.len() > 1 && !drafts.is_empty() && !model::heuristic::is_offline(job.provider) {
         rank_together(job, &basis, &mut answers, &mut drafts)?;
     }
     checks::lean(&mut drafts, job.scores, sentences, &basis.lean);
@@ -607,6 +607,10 @@ fn ask_window(
     step: &str,
     wanted: &[(Option<LengthKind>, usize)],
 ) -> Result<Vec<Candidate>> {
+    // No model (a self-hosted install with no key): the clips are made from the moment map and the sentences.
+    if model::heuristic::is_offline(job.provider) {
+        return Ok(super::offline::clips(&job.transcript.sentences, job.moments, &job.settled, window, wanted));
+    }
     let prompt = prompts::window_prompt(
         job.info,
         job.transcript,
@@ -655,7 +659,7 @@ fn finish_endings(
     drafts: Vec<Draft>,
     dropped: &mut Dropped,
 ) -> Vec<Draft> {
-    let Some(rules) = basis.opening.as_ref().filter(|_| job.settled.content_type == "podcast") else {
+    let Some(rules) = basis.opening.as_ref().filter(|_| job.settled.content_type == "podcast" && !model::heuristic::is_offline(job.provider)) else {
         return drafts;
     };
     let check = Check {

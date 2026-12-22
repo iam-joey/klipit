@@ -339,6 +339,14 @@ pub struct ApiPreset {
 }
 
 pub const API_PRESETS: &[ApiPreset] = &[
+    // Anthropic's OpenAI-compatible endpoint: the way a Docker or web install (which has no Claude Code to sign in to) uses Claude.
+    ApiPreset {
+        id: "anthropic",
+        label: "Claude (Anthropic API)",
+        base_url: "https://api.anthropic.com/v1",
+        model: "claude-sonnet-5-5",
+        keys_at: "https://console.anthropic.com/settings/keys",
+    },
     ApiPreset {
         id: "openai",
         label: "OpenAI",

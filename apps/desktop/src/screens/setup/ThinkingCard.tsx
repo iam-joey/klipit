@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiPreset, Problem, Thinking, ThinkingOption } from "../../bridge/types";
 import { useBridge } from "../../context";
+import { isWeb } from "../../lib/platform";
 import { toProblem } from "../../lib/problem";
 import { CHOICE_TITLES, stepsFor, text, type Choice, type Step } from "../../lib/steps";
 import { Badge, Button, Card, DetailsToggle, ErrorNotice, Tick, type TickState } from "../../ui";
@@ -52,7 +53,7 @@ export function ThinkingCard({ onReady }: { onReady: (ready: boolean) => void })
       </div>
       <div className="card-body">
         {checking && !ready ? (
-          <p className="muted">Checking Claude Code and Codex…</p>
+          <p className="muted">{isWeb() ? "Checking for a thinking model…" : "Checking Claude Code and Codex…"}</p>
         ) : problem ? (
           <ProblemWithRetry problem={problem} onCheck={check} checking={checking} />
         ) : used && thinking ? (
@@ -60,11 +61,16 @@ export function ThinkingCard({ onReady }: { onReady: (ready: boolean) => void })
         ) : thinking && fixing ? (
           <Fix option={fixing} onCheck={check} checking={checking} />
         ) : thinking ? (
-          <ChoosePanel title={text.needModel} choices={["claude", "codex", "api"]} onCheck={check} checking={checking} />
+          <ChoosePanel title={text.needModel} choices={available(["claude", "codex", "api"])} onCheck={check} checking={checking} />
         ) : null}
       </div>
     </Card>
   );
+}
+
+/** A server has no Claude Code or Codex to sign in to (the sign-in opens a Terminal on the Mac): in the web app the thinking model is a key pasted here. */
+function available(choices: Choice[]): Choice[] {
+  return isWeb() ? choices.filter((choice) => choice === "api") : choices;
 }
 
 function Ready({ used, thinking }: { used: ThinkingOption; thinking: Thinking }) {
@@ -114,7 +120,7 @@ function Fix({ option, onCheck, checking }: { option: ThinkingOption; onCheck: (
 
   if (option.state === "at_limit") {
     const claude = option.id === "claude";
-    const others: Choice[] = (["claude", "codex", "api"] as Choice[]).filter((choice) => choice !== option.id);
+    const others: Choice[] = available(["claude", "codex", "api"]).filter((choice) => choice !== option.id);
     return (
       <ChoosePanel
         title={claude ? text.atLimit : `Your ${option.label} plan is at its limit.`}
@@ -169,6 +175,7 @@ function ChoosePanel({ title, intro, choices, onCheck, checking, problem }: { ti
         {intro ? <div>{intro}</div> : null}
         {problem ? <DetailsToggle problem={problem} /> : null}
       </div>
+      {choices.length > 1 ? (
       <div className="choices" role="group" aria-label="Pick a thinking model" style={{ gridTemplateColumns: `repeat(${choices.length}, 1fr)` }}>
         {choices.map((id) => (
           <button key={id} type="button" className="choice" aria-pressed={choice === id} onClick={() => setChoice(id)}>
@@ -177,6 +184,7 @@ function ChoosePanel({ title, intro, choices, onCheck, checking, problem }: { ti
           </button>
         ))}
       </div>
+      ) : null}
       <Steps choice={choice} onAdded={onCheck} />
       <div className="row">
         <Button variant="primary" onClick={onCheck} busy={checking}>

@@ -11,16 +11,20 @@ services:
     restart: unless-stopped
     ports:
       # Only this computer can reach it. Put a reverse proxy with a login in front before it is opened to a network: Clipkit is for one user.
-      - "127.0.0.1:47820:47820"
+      - "127.0.0.1:${CLIPKIT_PORT:-47820}:47820"
     volumes:
       - clipkit-data:/data
     environment:
       CLIPKIT_DATA_DIR: /data
+      # The password of the link (open http://localhost:47820/?token=...). Empty: a new one is made up and printed in the logs at each start.
+      CLIPKIT_TOKEN: ${CLIPKIT_TOKEN:-}
       # Locks the keys saved in the volume (the volume alone then reads nothing). Choose a long one.
       CLIPKIT_SECRETS_PASSPHRASE: ${CLIPKIT_SECRETS_PASSPHRASE:-}
       # The thinking model and the speech service, if they are given here and not in the app:
       CLIPKIT_ANTHROPIC_API_KEY: ${CLIPKIT_ANTHROPIC_API_KEY:-}
       CLIPKIT_DEEPGRAM_API_KEY: ${CLIPKIT_DEEPGRAM_API_KEY:-}
+      # 1: when no AI key is set, pick clips with the offline picker (no AI model: loud, lively stretches, whole sentences; rougher than a model's picks).
+      CLIPKIT_OFFLINE_PICKER: ${CLIPKIT_OFFLINE_PICKER:-}
       # onnx: the open face and person cut-out networks (fetched once into the volume). It is the only choice on Linux.
       CLIPKIT_VISION: onnx
 

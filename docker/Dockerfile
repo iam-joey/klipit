@@ -11,15 +11,6 @@
 # (CLIPKIT_ANTHROPIC_API_KEY, CLIPKIT_DEEPGRAM_API_KEY, CLIPKIT_SECRET_<ACCOUNT>, see docs/portability.md) or saved in the app, where they
 # are kept encrypted in /data/secrets.enc (set CLIPKIT_SECRETS_PASSPHRASE so that the volume alone is not enough to read them).
 
-# ---- the Rust program -------------------------------------------------------------------------------------------------------------
-FROM rust:1-bookworm AS server
-ARG PACKAGE=clipkit-server
-ARG BIN=clipkit-server
-WORKDIR /src
-COPY . .
-RUN cargo build --release --locked -p "$PACKAGE" --bin "$BIN" \
- && install -D "target/release/$BIN" /out/clipkit-server
-
 # ---- speech to text: whisper.cpp, built for the CPU (not for the build machine's own: the image runs on others; x86 needs AVX2, which every server since 2013 has) --------------------------------------------------------------------------------
 FROM debian:bookworm-slim AS whisper
 ARG WHISPER_VERSION=1.9.5
@@ -54,8 +45,22 @@ WORKDIR /pack/apps/desktop
 COPY apps/desktop/package.json apps/desktop/package-lock.json ./
 RUN npm ci
 COPY packages/captions/ /pack/packages/captions/
+# The screens read three of the engine's data files (the same ones the engine runs on) at build time.
+COPY app.json /pack/app.json
+COPY crates/engine/src/export/settings.json /pack/crates/engine/src/export/settings.json
+COPY crates/engine/src/recipes/openings.json /pack/crates/engine/src/recipes/openings.json
+COPY crates/engine/src/studio/catalog.json /pack/crates/engine/src/studio/catalog.json
 COPY apps/desktop/ ./
 RUN npm run build:web
+
+# ---- the Rust program -------------------------------------------------------------------------------------------------------------
+FROM rust:1-bookworm AS server
+ARG PACKAGE=clipkit-server
+ARG BIN=clipkit-server
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked -p "$PACKAGE" --bin "$BIN" \
+ && install -D "target/release/$BIN" /out/clipkit-server
 
 # ---- what runs ---------------------------------------------------------------------------------------------------------------------
 # Debian 13 (trixie), not 12: its ffmpeg is 7.1. The 5.1 of Debian 12 has not the audio filters the mix uses (15 of the engine's sound tests fail with it).

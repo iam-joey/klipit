@@ -457,8 +457,9 @@ impl Ran {
             |code| code.to_string(),
         );
         if status.success() {
-            // The Keychain is asked often and its answers are all alike; the rest is worth a line each.
-            if program == "security" {
+            // The Keychain is asked often and its answers are all alike, and the load sampler looks with `ps` every second and a half
+            // while a job runs (a line each filled the log of a long job with thousands of lines); the rest is worth a line each.
+            if program == "security" || program == "ps" {
                 tracing::debug!(program, code, secs, "program finished");
             } else {
                 tracing::info!(program, args, code, secs, "program finished");

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createMockBridge, type Scenario } from "../bridge/mock";
 import { BridgeProvider, DownloadsProvider } from "../context";
+import { setWeb } from "../lib/platform";
 import { Setup } from "./Setup";
 
 function setup(scenario: Scenario, onContinue = vi.fn()) {
@@ -101,6 +102,19 @@ describe("Setup", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: /Claude/ }));
     expect(screen.getByText("Install Claude Code.")).toBeTruthy();
+  });
+
+  it("in the web app offers only a pasted key (a server has no Claude Code to sign in to), with the key form showing at once", async () => {
+    setWeb(true);
+    try {
+      setup("none");
+      await screen.findByText("Clipkit needs a thinking model. Pick the one you already pay for.");
+      expect(screen.queryByRole("button", { name: /ChatGPT/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Install Claude Code/ })).toBeNull();
+      expect(await screen.findByLabelText("API key")).toBeTruthy();
+    } finally {
+      setWeb(false);
+    }
   });
 
   it("shows a download that stopped as Resume, with what is saved", async () => {

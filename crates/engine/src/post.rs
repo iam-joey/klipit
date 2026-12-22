@@ -355,7 +355,12 @@ pub fn fill(
 /// [`fill`] for the clips that have no caption, when a run makes clips: a caption is an extra, so when the model cannot be asked now the
 /// clips are made all the same (the next run, or `clipkit post`, writes them).
 pub fn fill_quietly(folder: &Path, info: &VideoInfo) {
-    let written = model::default_provider().and_then(|provider| fill(folder, info, provider.as_ref(), false, None));
+    let written = model::default_provider().and_then(|provider| {
+        if model::heuristic::is_offline(provider.as_ref()) {
+            return Ok(());
+        }
+        fill(folder, info, provider.as_ref(), false, None).map(|_| ())
+    });
     if let Err(error) = written {
         tracing::warn!("the post captions were not written: {error:#}");
     }

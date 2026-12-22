@@ -14,6 +14,7 @@ mod cold_open;
 mod curve;
 pub(crate) mod endings;
 mod finish;
+pub(crate) mod offline;
 mod prompts;
 mod replay;
 mod run;
@@ -777,6 +778,8 @@ fn pick_with(
     let home = paths::home();
     let content_type = match &options.content_type {
         Some(name) => settings::content_type(name)?,
+        // With no model nothing can be asked: it is a podcast (a talking video), which is what the offline picker picks for.
+        None if model::heuristic::is_offline(provider) => "podcast",
         None => kind_of_video(folder, info, transcript, provider, meter)?,
     };
     let settled = options.settle(info.duration, content_type)?;
@@ -1045,6 +1048,39 @@ mod tests {
         };
         let (_, picks) = make(&job, &mut |_| {})?;
         Ok((picks, meter.this_run().0))
+    }
+
+    #[test]
+    fn the_offline_picker_picks_a_long_video_from_its_moments_without_asking_a_model_anything() {
+        let (home, folder) = (scratch("picks-home-offline"), scratch("picks-folder-offline"));
+        let (info, transcript, meter) = (info(40), talk(40), usage::Meter::default());
+        let settled = Options::default().settle(info.duration, "podcast").unwrap();
+        let moments: Vec<Moment> = (1..24)
+            .map(|at| Moment { start: at as f64 * 100.0, end: at as f64 * 100.0 + 8.0, score: 1.0 + (at % 7) as f32, reasons: vec!["raised voice".into()] })
+            .collect();
+        let model = crate::model::heuristic::Offline;
+        let job = run::Job {
+            chapters: &Chapters::default(),
+            folder: &folder,
+            home: &home,
+            info: &info,
+            transcript: &transcript,
+            moments: &moments,
+            scores: &[],
+            settled,
+            provider: &model,
+            meter: &meter,
+            cancel: &Cancel::default(),
+            gaming: Default::default(),
+        };
+        let (_, picks) = make(&job, &mut |_| {}).unwrap();
+        assert_eq!(picks.windows, 4);
+        assert!(picks.picks.len() >= 5, "{}", picks.picks.len());
+        assert!(picks.picks.iter().all(|pick| (20.0..=60.0).contains(&pick.seconds())));
+        assert_eq!(meter.this_run().0, 0);
+        // Picked again, the saved answers are used as they are.
+        let (_, again) = make(&job, &mut |_| {}).unwrap();
+        assert_eq!(again.picks.len(), picks.picks.len());
     }
 
     #[test]

@@ -8,6 +8,7 @@
 pub mod api;
 pub mod claude;
 pub mod codex;
+pub mod heuristic;
 pub mod prices;
 pub mod schema;
 
@@ -260,6 +261,10 @@ pub fn providers() -> Vec<Box<dyn ModelProvider>> {
             .into_iter()
             .map(|provider| Box::new(provider) as Box<dyn ModelProvider>),
     );
+    // Last, so that any real model that is ready wins, and only when it was asked for (see `heuristic`).
+    if heuristic::enabled() {
+        list.push(Box::new(heuristic::Offline));
+    }
     list
 }
 
