@@ -48,6 +48,15 @@ RUN npx --yes esbuild@0.25 src/cli.ts --bundle --platform=node --format=esm --ta
  && mkdir -p /captions/node_modules/@napi-rs \
  && cp -r node_modules/@napi-rs/canvas* /captions/node_modules/@napi-rs/
 
+# ---- the web app's screens (apps/desktop built for the browser; they read the caption package's fonts, styles and stickers) -------------
+FROM node:22-bookworm-slim AS web
+WORKDIR /pack/apps/desktop
+COPY apps/desktop/package.json apps/desktop/package-lock.json ./
+RUN npm ci
+COPY packages/captions/ /pack/packages/captions/
+COPY apps/desktop/ ./
+RUN npm run build:web
+
 # ---- what runs ---------------------------------------------------------------------------------------------------------------------
 # Debian 13 (trixie), not 12: its ffmpeg is 7.1. The 5.1 of Debian 12 has not the audio filters the mix uses (15 of the engine's sound tests fail with it).
 FROM node:22-trixie-slim
@@ -72,6 +81,7 @@ RUN mkdir -p /opt/clipkit/tools \
 COPY --from=whisper /out/whisper-cli /opt/clipkit/tools/whisper-cli
 COPY --from=captions /captions /opt/clipkit/captions
 COPY --from=server /out/clipkit-server /usr/local/bin/clipkit-server
+COPY --from=web /pack/apps/desktop/dist-web /opt/clipkit/ui
 COPY docker/entrypoint.sh /usr/local/bin/clipkit-entrypoint
 
 RUN useradd --system --uid 10001 --create-home --home-dir /home/clipkit clipkit \
@@ -81,6 +91,7 @@ USER clipkit
 ENV CLIPKIT_DATA_DIR=/data \
     CLIPKIT_RESOURCES=/opt/clipkit \
     CLIPKIT_VISION=onnx \
+    CLIPKIT_UI=/opt/clipkit/ui \
     CLIPKIT_HOST=0.0.0.0 \
     CLIPKIT_PORT=47820
 VOLUME /data
