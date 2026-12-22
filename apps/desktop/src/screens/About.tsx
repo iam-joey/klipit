@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import type { About as AboutData, Licences as LicencesData, Problem, UpdateStatus } from "../bridge/types";
 import { useBridge, useEngineEvents } from "../context";
 import { percent } from "../lib/format";
+import { isWeb } from "../lib/platform";
 import { toProblem } from "../lib/problem";
 import { Button, Card, ErrorNotice, PageHeader, ProgressBar, Setting } from "../ui";
+import { Reveal } from "../ui/web";
 import { SendReport } from "./SendReport";
 
 /** Where the app's own update stands: asked once, then kept up to date by the engine's `update` events. */
@@ -25,7 +27,7 @@ export function UpdateBanner() {
   const status = useUpdate();
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
-  if (status.state !== "ready") return null;
+  if (status.state !== "ready" || isWeb()) return null;
   async function install() {
     setBusy(true);
     try {
@@ -95,16 +97,20 @@ export function AboutCard({ onOpenLicences }: { onOpenLicences: () => void }) {
     <Card>
       <h3 style={{ marginBottom: 10 }}>About</h3>
       {problem ? <ErrorNotice problem={problem} /> : null}
-      <Setting title={about ? `${about.name} ${about.version}` : "Version"} help={updateLine(status)}>
-        {status.state === "downloading" && status.total ? <ProgressBar value={percent(status.done, status.total)} label="Downloading the update" /> : null}
-        {status.state === "ready" ? (
-          <Button variant="primary" onClick={() => void bridge.installUpdate().catch(fail)}>
-            Restart to update
-          </Button>
-        ) : (
-          <Button busy={checking} onClick={() => void bridge.checkForUpdate().catch(fail)}>
-            Check for updates
-          </Button>
+      <Setting title={about ? `${about.name} ${about.version}` : "Version"} help={isWeb() ? "Update the server to update Clipkit." : updateLine(status)}>
+        {isWeb() ? null : (
+          <>
+            {status.state === "downloading" && status.total ? <ProgressBar value={percent(status.done, status.total)} label="Downloading the update" /> : null}
+            {status.state === "ready" ? (
+              <Button variant="primary" onClick={() => void bridge.installUpdate().catch(fail)}>
+                Restart to update
+              </Button>
+            ) : (
+              <Button busy={checking} onClick={() => void bridge.checkForUpdate().catch(fail)}>
+                Check for updates
+              </Button>
+            )}
+          </>
         )}
       </Setting>
       {status.state === "failed" ? <ErrorNotice problem={status.problem} /> : null}
@@ -117,9 +123,11 @@ export function AboutCard({ onOpenLicences }: { onOpenLicences: () => void }) {
       <Setting title="Send report" help="Something went wrong? This saves one file on your Desktop with the recent log, your settings and how your last videos went, to send to the Clipkit team. Keys, what is said in your videos and your name are left out.">
         <SendReport variant="secondary" label="Send report…" />
       </Setting>
-      <Setting title="Logs" help="A plain-text log of what the app did and what went wrong, kept for a week on this Mac. Open the folder to look at it.">
-        <Button onClick={() => void bridge.openLogsFolder().catch(fail)}>Open logs folder</Button>
-      </Setting>
+      {isWeb() ? null : (
+        <Setting title="Logs" help="A plain-text log of what the app did and what went wrong, kept for a week on this Mac. Open the folder to look at it.">
+          <Button onClick={() => void bridge.openLogsFolder().catch(fail)}>Open logs folder</Button>
+        </Setting>
+      )}
       <Setting title="Copy recent logs" help="The last 500 lines of the log, to paste in a message when something went wrong. Keys, tokens and the query part of links are taken out; never a video's words.">
         <Button onClick={() => void copy("logs", bridge.recentLogs)}>{copied === "logs" ? "Copied" : "Copy recent logs"}</Button>
       </Setting>
@@ -153,9 +161,9 @@ export function Licences({ onBack }: { onBack: () => void }) {
         <>
           <Card>
             <p className="muted">{licences.intro}</p>
-            {licences.texts_folder ? (
+            {licences.texts_folder && !isWeb() ? (
               <div style={{ marginTop: 10 }}>
-                <Button onClick={() => void bridge.showInFinder(licences.texts_folder!).catch((thrown) => setProblem(toProblem(thrown)))}>Show the licence texts in Finder</Button>
+                <Reveal path={licences.texts_folder} label="Show the licence texts in Finder" onProblem={setProblem} />
               </div>
             ) : null}
           </Card>
