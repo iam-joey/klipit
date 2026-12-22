@@ -31,11 +31,17 @@ pub use graph::{Failure, GraphSettings};
 
 /// The port the app listens on while the person logs in. It is fixed, because the address is typed into the person's Meta app.
 pub const REDIRECT_PORT: u16 = 47813;
-pub(crate) const REDIRECT_PATH: &str = "/instagram/callback";
+pub const REDIRECT_PATH: &str = "/instagram/callback";
 
 /// The address the Facebook login sends the browser back to, which the person pastes into their Meta app.
 pub fn redirect_url() -> String {
     format!("http://localhost:{REDIRECT_PORT}{REDIRECT_PATH}")
+}
+
+/// The redirect address when the app is reached at a public web address (`https://clipkit.example.com`, with or without a trailing slash):
+/// the server there answers `/instagram/callback`, which is the path the person pastes into their Meta app.
+pub fn redirect_url_at(public_url: &str) -> String {
+    format!("{}{REDIRECT_PATH}", public_url.trim_end_matches('/'))
 }
 
 /// What the app asks Facebook for: listing the Pages and their Instagram accounts, publishing Reels, putting the cover picture on a Page

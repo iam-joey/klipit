@@ -19,15 +19,12 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde::Serialize;
 
 use crate::library::{now, Library};
 use crate::logging::{self, tidy};
-use crate::process::run;
 use crate::{health, machine, music, paths, setup, settings, speech, stats};
 
 /// How many days of logs go in.
@@ -64,8 +61,9 @@ fn deliver(zip: &Path) -> Result<Sent> {
     let folder = if desktop.is_dir() { desktop } else { paths::user_home() };
     let to = free_name(&folder.join(zip.file_name().unwrap_or_default()));
     std::fs::copy(zip, &to).with_context(|| format!("could not save the report in {}", folder.display()))?;
-    // Shown, never opened: `open -R` only selects the file in Finder.
-    let _ = run(Command::new("/usr/bin/open").arg("-R").arg(&to), None, Duration::from_secs(10));
+    // Shown, never opened: `open -R` only selects the file in Finder (there is no Finder to show it in elsewhere).
+    #[cfg(target_os = "macos")]
+    let _ = crate::process::run(std::process::Command::new("/usr/bin/open").arg("-R").arg(&to), None, std::time::Duration::from_secs(10));
     tracing::info!("report saved on the Desktop");
     Ok(Sent { path: to, how: "saved" })
 }

@@ -868,12 +868,20 @@ fn a_style_is_looked_at_as_the_export_makes_it(opening: &serde_json::Value) {
     let plain = sound_for(home, &voice, &clip, &picture, &work).unwrap();
     assert!(!plain.kept);
     // A bed from the shipped library changes the sound, and which bed and how it sits is in its name.
-    clip.set_music(crate::clips::Music::new(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../sounds/music/funk-baile.m4a")
-            .to_string_lossy(),
-    ))
-    .unwrap();
+    let bed = folder.join("bed.wav");
+    assert!(ffmpeg_ok(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=110:duration=20",
+        "-af",
+        "volume=0.5",
+        "-ar",
+        "48000",
+        bed.to_str().unwrap()
+    ]));
+    clip.set_music(crate::clips::Music::new(bed.to_string_lossy()))
+        .unwrap();
     let with = sound_for(home, &voice, &clip, &picture, &work).unwrap();
     assert_ne!(with.key, plain.key);
     assert!(

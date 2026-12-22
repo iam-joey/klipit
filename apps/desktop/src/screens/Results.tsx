@@ -9,6 +9,8 @@ import { tookText } from "../lib/format";
 import { categoriesOf, formatClock, isActive, isWaiting, neighbour, plural, visibleCards } from "../lib/results";
 import { useShortcuts } from "../lib/shortcuts";
 import { Button, Card, ErrorNotice, Switch } from "../ui";
+import { Reveal } from "../ui/web";
+import { isWeb } from "../lib/platform";
 import { ShortcutsDialog, ShortcutsLink } from "../ui/Shortcuts";
 import { DeleteVideoDialog } from "./DeleteVideoDialog";
 import { ProblemPanel } from "./ProblemPanel";
@@ -27,6 +29,7 @@ import { Transcript } from "./results/Transcript";
 import { cardOf, stepBy, toggleSound, togglePlay, videoOf } from "./results/playback";
 import { useInstagramPosts } from "./results/useInstagramPosts";
 import { useResults } from "./results/useResults";
+import { musicEnabled } from "../lib/flags";
 
 const MIN_SCORES = [0, 6, 7, 8, 9];
 
@@ -248,8 +251,10 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
       {exportedNow && results ? (
         <div className="notice" style={{ background: "var(--good-soft)", borderColor: "var(--good)" }} role="status">
           <div className="notice-title">{plural(job.clips_done, "clip")} exported to {results.export_folder}</div>
-          <div>
-            <Button onClick={() => void bridge.showInFinder(results.export_folder).catch((thrown) => setProblem(toProblem(thrown)))}>Show in Finder</Button>
+          <div className="row wrap">
+            <Reveal path={results.export_folder} onProblem={setProblem} />
+            {/* On the web the files stay on the server: each one is offered as a download. */}
+            {isWeb() ? results.clips.flatMap((card) => card.exported.map((file) => <Reveal key={`${card.id}-${file.size}`} path={file.path} kind="file" label={`Download ${card.title} (${file.size})`} />)) : null}
           </div>
         </div>
       ) : null}
@@ -276,15 +281,17 @@ export function Results({ target, onBack, onRestart }: { target: ResultsTarget; 
             </label>
             {/* Music on or off for every clip, right here: the same as the switch in "Change the look of all clips" at the bottom. With no music
                 folder there is no song to give, so turning it on asks for the folder first. */}
-            <Switch
-              checked={cards.some((card) => card.music_on)}
-              disabled={active}
-              label="Music"
-              onChange={(on) => {
-                if (on && !hasMusicFolder) chooseMusicFolder();
-                else if (key) void start(() => bridge.restyle(key, { music: on }));
-              }}
-            />
+            {musicEnabled() ? (
+              <Switch
+                checked={cards.some((card) => card.music_on)}
+                disabled={active}
+                label="Music"
+                onChange={(on) => {
+                  if (on && !hasMusicFolder) chooseMusicFolder();
+                  else if (key) void start(() => bridge.restyle(key, { music: on }));
+                }}
+              />
+            ) : null}
             {/* The best few seconds first, then the clip from its start, on every clip (the engine picks the moment when a clip has none). */}
             <Switch
               checked={cards.some((card) => card.hook_on)}

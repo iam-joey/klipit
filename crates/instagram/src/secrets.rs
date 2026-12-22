@@ -1,5 +1,6 @@
-//! Where the Meta app's keys and each account's token are kept: the Mac's Keychain (under the engine's own service, `clipkit`), never a file; or,
-//! for tests and the practice mode, memory.
+//! Where the Meta app's keys and each account's token are kept: where the engine keeps its keys (the Mac's Keychain, or the encrypted file of the data
+//! folder elsewhere; under the engine's own service, `clipkit`; see `clipkit_engine::secrets`, which also reads them from the environment, e.g.
+//! `CLIPKIT_SECRET_INSTAGRAM_APP_SECRET`), never a plain file; or, for tests and the practice mode, memory.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -26,7 +27,7 @@ pub trait SecretStore: Send + Sync {
     fn remove(&self, account: &str) -> Result<bool>;
 }
 
-/// The Mac's Keychain, through the engine's keys (see `clipkit_engine::secrets`).
+/// The engine's keys (the Mac's Keychain, or the encrypted file elsewhere) (see `clipkit_engine::secrets`).
 pub struct Keychain;
 
 impl SecretStore for Keychain {

@@ -1,4 +1,4 @@
-//! What the window may ask the Mac to open, and where the window itself may go.
+//! What the window may ask the Mac to open, and where the window itself may go. (A web address is checked by `clipkit_app::guard`.)
 //!
 //! The window only ever shows the app's own pages, but everything it asks for (a link to open, a folder to show) is checked here
 //! as if a page of someone else's could ask: a link is a plain `https` address, a path is shown in Finder and never run, and the
@@ -9,26 +9,6 @@ use std::path::{Path, PathBuf};
 use clipkit_engine::problem::{Code, Problem};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Runtime, Url};
-
-/// A web address that may be opened in the browser: `https`, no spaces or control characters, no name and password in front of
-/// the host. (Not `file:`, `ssh:`, `smb:` or an app's own scheme, which `open` would hand to the app that owns it.)
-pub fn check_web_address(url: &str) -> Result<(), Problem> {
-    let plain = url.len() <= 2048 && !url.chars().any(|c| c.is_control() || c.is_whitespace());
-    let parsed = Url::parse(url).ok().filter(|parsed| {
-        parsed.scheme() == "https"
-            && parsed.host_str().is_some_and(|host| !host.is_empty())
-            && parsed.username().is_empty()
-            && parsed.password().is_none()
-    });
-    match (plain, parsed) {
-        (true, Some(_)) => Ok(()),
-        _ => Err(Problem::new(
-            Code::BadInput,
-            "Only secure web addresses (https) can be opened.",
-        )
-        .detail(url.chars().take(200).collect::<String>())),
-    }
-}
 
 /// How `/usr/bin/open` is asked to show `path`, and whether the folder may be made first.
 #[derive(Debug, PartialEq)]
@@ -95,34 +75,6 @@ pub fn keep_to_the_app<R: Runtime>() -> TauriPlugin<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_plain_https_address_is_opened() {
-        for good in [
-            "https://console.deepgram.com/signup",
-            "https://platform.openai.com/api-keys",
-            "https://openrouter.ai/keys",
-        ] {
-            assert!(check_web_address(good).is_ok(), "{good}");
-        }
-        for bad in [
-            "http://example.com",
-            "file:///Applications/Calculator.app",
-            "ssh://evil.example",
-            "smb://evil.example/share",
-            "x-apple.systempreferences:com.apple.preference.security",
-            "javascript:alert(1)",
-            "https://user:pass@example.com/",
-            "https://example.com/a b",
-            "https://example.com/\n--help",
-            "-a Calculator",
-            "--args",
-            "https://",
-            "",
-        ] {
-            assert!(check_web_address(bad).is_err(), "{bad:?}");
-        }
-    }
 
     #[test]
     fn finder_shows_files_and_never_runs_them() {

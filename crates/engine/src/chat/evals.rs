@@ -109,16 +109,19 @@ pub const CASES: &[Case] = &[
         "Add more hashtags to the post.",
         Expect::Tool(&["set_post"]),
     ),
+    #[cfg(feature = "private-music")]
     case(
         "music-sadder",
         "Make the music sadder.",
         Expect::Tool(&["set_music"]),
     ),
+    #[cfg(feature = "private-music")]
     case(
         "music-hype",
         "I want more hype music under it.",
         Expect::Tool(&["set_music"]),
     ),
+    #[cfg(feature = "private-music")]
     case(
         "music-change",
         "Change the song.",

@@ -1,10 +1,13 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { defaultBridge } from "./bridge";
+import { detectBridge } from "./bridge";
 import { BridgeProvider } from "./context";
 import { installWindowLogging } from "./lib/log";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
+import { PathDialog, TokenGate } from "./ui/web";
+import { isWeb } from "./lib/platform";
+import { setToken } from "./lib/token";
 import type { Screen } from "./bridge/types";
 import "./ui/styles.css";
 
@@ -14,16 +17,29 @@ const requested = params.get("screen") as Screen | null;
 // ?video=<key> opens a video's clips.
 const video = params.get("video");
 
-const bridge = defaultBridge();
-// Errors nobody caught go to the debug log, which is how they are found later.
-installWindowLogging(bridge);
+// A page opened as /?token=… gets its cookie from the server; the token is also kept for this tab's requests, and taken out of the address.
+const opened = params.get("token");
+if (opened) {
+  setToken(opened);
+  params.delete("token");
+  window.history.replaceState(null, "", `${window.location.pathname}${params.toString() ? `?${params}` : ""}${window.location.hash}`);
+}
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <BridgeProvider bridge={bridge}>
-      <ErrorBoundary>
-        <App initial={requested ?? (video ? "home" : undefined)} video={video ?? undefined} />
-      </ErrorBoundary>
-    </BridgeProvider>
-  </StrictMode>,
-);
+void (async () => {
+  const bridge = await detectBridge();
+  // Errors nobody caught go to the debug log, which is how they are found later.
+  installWindowLogging(bridge);
+
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <BridgeProvider bridge={bridge}>
+        <ErrorBoundary>
+          <TokenGate>
+            <App initial={requested ?? (video ? "home" : undefined)} video={video ?? undefined} />
+          </TokenGate>
+          {isWeb() ? <PathDialog /> : null}
+        </ErrorBoundary>
+      </BridgeProvider>
+    </StrictMode>,
+  );
+})();

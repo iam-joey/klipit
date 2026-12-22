@@ -1,0 +1,15 @@
+[package]
+name = "clipkit-app"
+version = "0.1.0"
+edition = "2021"
+description = "App core: everything the Clipkit screens ask for (jobs, library, settings, studio, Instagram, chat, logs), with no window in it. Used by the desktop shell and by the web server."
+
+[dependencies]
+anyhow = "1"
+clipkit-engine = { path = "../engine" }
+clipkit-instagram = { path = "../instagram" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["rt"] }
+tracing = "0.1.44"
+url = "2"

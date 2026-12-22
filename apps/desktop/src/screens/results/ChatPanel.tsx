@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import type { Card, ChatTurn, Problem } from "../../bridge/types";
 import { useBridge, useSubscription } from "../../context";
 import { apply, EMPTY, fromView, sending, systemLine, type ChatState } from "../../lib/chat";
+import { versioned } from "../../lib/platform";
 import { toProblem } from "../../lib/problem";
 import { Button, ErrorNotice, Spinner } from "../../ui";
 
@@ -134,7 +135,7 @@ export function ChatPanel({
   }
 
   const previewFile = state.preview?.file ?? null;
-  const previewSrc = previewFile ? `${bridge.assetUrl(previewFile)}?v=${state.preview?.rev}` : card.preview ? `${bridge.assetUrl(card.preview)}?v=${card.preview_version}` : null;
+  const previewSrc = previewFile ? versioned(bridge.assetUrl(previewFile), state.preview?.rev ?? 0) : card.preview ? versioned(bridge.assetUrl(card.preview), card.preview_version) : null;
   const makingPreview = state.live?.activity === "Making the preview";
 
   return (

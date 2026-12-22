@@ -11,9 +11,18 @@ name = "clipkit_engine"
 name = "clipkit"
 path = "src/main.rs"
 
+[features]
+default = []
+# The founder's own music features: songs from a music folder, mood music, the song card, the CLI `music` command and the chat editor's music
+# tools. Off in the public build: with it off no music is ever chosen, mixed, exported or offered. See docs/oss/audit.md.
+private-music = []
+
 [dependencies]
 anyhow = "1"
+chacha20poly1305 = "0.10"
 clap = { version = "4", features = ["derive"] }
+getrandom = "0.3"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

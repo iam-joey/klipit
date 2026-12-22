@@ -846,6 +846,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "private-music")]
     #[test]
     fn music_on_gives_each_clip_with_none_a_song_of_the_folder_and_music_off_takes_them_off_and_the_same_again_changes_nothing() {
         let (folder, files) = folder_with_two_clips("adjust-music");
@@ -917,6 +918,7 @@ mod tests {
         assert!(clips::load(&files[0]).unwrap().music.is_none());
     }
 
+    #[cfg(feature = "private-music")]
     #[test]
     fn a_song_given_back_is_as_the_clips_look_had_it_and_a_look_and_the_music_switch_together_are_refused() {
         // A look is put on with the songs of the home in use.

@@ -25,9 +25,21 @@ const RELEASES: &str = "https://github.com/yt-dlp/yt-dlp/releases";
 /// yt-dlp is a folder, `tools/yt-dlp`, holding the program (also called `yt-dlp`) and the libraries it loads. It is the "onedir"
 /// build: the one-file build unpacks itself into a temporary folder on every start, which took ten seconds each time.
 const PROGRAM: &str = "yt-dlp";
-/// The release's download of that build, and the name its program has inside.
-const ARCHIVE: &str = "yt-dlp_macos.zip";
-const ARCHIVE_PROGRAM: &str = "yt-dlp_macos";
+/// The release's download of that build for this system, and the name its program has inside it.
+#[cfg(target_os = "macos")]
+const RELEASE: (&str, &str) = ("yt-dlp_macos.zip", "yt-dlp_macos");
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const RELEASE: (&str, &str) = ("yt-dlp_linux_aarch64.zip", "yt-dlp_linux_aarch64");
+#[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
+const RELEASE: (&str, &str) = ("yt-dlp_linux.zip", "yt-dlp_linux");
+#[cfg(windows)]
+const RELEASE: (&str, &str) = ("yt-dlp_win.zip", "yt-dlp.exe");
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+const RELEASE: (&str, &str) = ("yt-dlp_linux.zip", "yt-dlp_linux");
+const ARCHIVE: &str = RELEASE.0;
+const ARCHIVE_PROGRAM: &str = RELEASE.1;
+/// The program's file name in its folder: `yt-dlp`, and on Windows `yt-dlp.exe` (a program there is a file with that ending).
+const PROGRAM_FILE: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
 const REFRESH_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// A site's media links stop working after a few hours, so saved details are
 /// only reused while they are fresh.
@@ -505,11 +517,15 @@ fn base_command() -> Result<Command> {
 /// instead when there is none, as in a development build) and is refreshed once a day, since sites change often
 /// and an old copy stops working. When the app itself is newer than the copy kept here, the app's wins.
 fn binary() -> Result<PathBuf> {
+    // A yt-dlp the person names (`CLIPKIT_YTDLP`: a container that has its own, a Linux install from a package) is used as it is, never refreshed.
+    if let Some(named) = std::env::var_os(tools::variable_for(PROGRAM)).map(PathBuf::from).filter(|named| named.is_file()) {
+        return Ok(named);
+    }
     // Parts are downloaded several at a time, and each starts here: only one at a time may set the copy up or refresh it.
     static SETTING_UP: Mutex<()> = Mutex::new(());
     let _only_one = SETTING_UP.lock().unwrap_or_else(PoisonError::into_inner);
     let folder = paths::tools_dir().join(PROGRAM);
-    let path = folder.join(PROGRAM);
+    let path = folder.join(PROGRAM_FILE);
     let stamp = paths::tools_dir().join("yt-dlp.checked");
     if !path.is_file() {
         // (A Clipkit before this kept yt-dlp as one file of the same name as this folder; it is replaced.)
@@ -610,13 +626,13 @@ fn install_release(version: &str, folder: &Path) -> Result<()> {
 fn unpack(archive: &Path, into: &Path, version: &str) -> Result<()> {
     // Paths are kept inside `into`, and links only point inside it.
     zip::ZipArchive::new(std::fs::File::open(archive)?)?.extract(into)?;
-    std::fs::rename(into.join(ARCHIVE_PROGRAM), into.join(PROGRAM))
+    std::fs::rename(into.join(ARCHIVE_PROGRAM), into.join(PROGRAM_FILE))
         .context("the archive holds no yt-dlp program")?;
     std::fs::write(
         into.join(format!("{PROGRAM}.version")),
         format!("{version}\n"),
     )?;
-    make_runnable(&into.join(PROGRAM))
+    make_runnable(&into.join(PROGRAM_FILE))
 }
 
 /// The version of a yt-dlp, such as "2026.10.26": what its `.version` file next to it says, else what it says itself.
@@ -670,7 +686,10 @@ fn copy_folder(from: &Path, to: &Path) -> Result<()> {
         let target = to.join(entry.file_name());
         let kind = entry.file_type()?;
         if kind.is_symlink() {
+            #[cfg(unix)]
             std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, target)?;
+            #[cfg(not(unix))]
+            std::fs::copy(entry.path(), target)?;
         } else if kind.is_dir() {
             copy_folder(&entry.path(), &target)?;
         } else {
@@ -682,7 +701,7 @@ fn copy_folder(from: &Path, to: &Path) -> Result<()> {
 
 /// Makes a whole yt-dlp the one at `dest`, which is not touched until then. What was there is thrown away.
 fn publish(fresh: &Path, dest: &Path) -> Result<()> {
-    make_runnable(&fresh.join(PROGRAM))?;
+    make_runnable(&fresh.join(PROGRAM_FILE))?;
     let old = dest.with_extension("old");
     remove_any(&old);
     if dest.symlink_metadata().is_ok() {
@@ -693,9 +712,16 @@ fn publish(fresh: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn make_runnable(program: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755))?;
+    Ok(())
+}
+
+/// A program on Windows is one by its name.
+#[cfg(not(unix))]
+fn make_runnable(_program: &Path) -> Result<()> {
     Ok(())
 }
 
@@ -942,7 +968,7 @@ mod tests {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(at).unwrap());
         let runnable = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
         let plain = zip::write::SimpleFileOptions::default().unix_permissions(0o644);
-        zip.start_file("yt-dlp_macos", runnable).unwrap();
+        zip.start_file(ARCHIVE_PROGRAM, runnable).unwrap();
         zip.write_all(b"#!/bin/sh\necho 2026.11.23\n").unwrap();
         zip.add_directory("_internal/", runnable).unwrap();
         zip.add_directory("_internal/sub/", runnable).unwrap();
@@ -954,13 +980,24 @@ mod tests {
     }
 
     #[test]
+    fn a_yt_dlp_named_in_the_environment_is_used_as_it_is() {
+        let dir = scratch("ytdlp-named");
+        let mine = dir.join("my-yt-dlp");
+        std::fs::write(&mine, "#!/bin/sh\n").unwrap();
+        std::env::set_var("CLIPKIT_YTDLP", &mine);
+        let found = binary();
+        std::env::remove_var("CLIPKIT_YTDLP");
+        assert_eq!(found.unwrap(), mine);
+    }
+
+    #[test]
     fn a_release_archive_becomes_a_runnable_folder_with_its_libraries_and_version() {
         let dir = scratch("ytdlp-unpack");
-        let (archive, into) = (dir.join("yt-dlp_macos.zip"), dir.join("fresh"));
+        let (archive, into) = (dir.join(ARCHIVE), dir.join("fresh"));
         release_zip(&archive);
         unpack(&archive, &into, "2026.11.23").unwrap();
-        let program = into.join("yt-dlp");
-        assert!(program.is_file() && !into.join("yt-dlp_macos").exists());
+        let program = into.join(PROGRAM_FILE);
+        assert!(program.is_file() && !into.join(ARCHIVE_PROGRAM).exists());
         assert_eq!(
             program.metadata().unwrap().permissions().mode() & 0o111,
             0o111

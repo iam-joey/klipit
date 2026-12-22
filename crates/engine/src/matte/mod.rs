@@ -2,14 +2,16 @@
 //! behind the speaker, a white outline round them).
 //!
 //! It is made once for a clip, from the frames the clip keeps, by the person segmentation that is part of macOS ([`vision`]): nothing ships for it and
-//! nothing is fetched. What is kept, in the `mattes` folder of the video's work folder beside the clip's other files, is a small grey video with one
+//! nothing is fetched. Where there is no Vision (Linux, Windows) or when `CLIPKIT_VISION=onnx` says so, a small open network does it instead ([`onnx`]; it
+//! is fetched the first time and kept in the data folder). Both are a [`Segment`], and what is kept does not depend on which made it. What is kept, in the `mattes` folder of the video's work folder beside the clip's other files, is a small grey video with one
 //! frame for each frame of the clip (white where a person is) and a file of facts about it. A clip whose style needs no matte never has one made, and
 //! a new style for a clip that has one draws from the file: the matte depends on the picture and on what is kept of it, not on the look.
 //!
-//! A matte is not always good: a stretch with nobody in it, or where Vision is unsure of most of what it found, is noted as `poor` in the facts, and the
-//! looks draw such a stretch the way they would with no matte at all (the words where the face rules put them, no outline). On another system than a Mac
-//! there is no matte, and every stretch is poor.
+//! A matte is not always good: a stretch with nobody in it, or where the cut-out is unsure of most of what it found, is noted as `poor` in the facts, and the
+//! looks draw such a stretch the way they would with no matte at all (the words where the face rules put them, no outline). A matte that cannot be made at
+//! all (the network cannot be fetched and is not there) is every stretch poor.
 
+pub mod onnx;
 #[cfg(target_os = "macos")]
 mod vision;
 
@@ -33,6 +35,27 @@ use crate::layouts::cuts;
 use crate::layouts::scan::part_for;
 use crate::paths;
 use crate::process::stream_chunks;
+use crate::vision::{self as backend, Backend};
+
+/// Cuts the people out of pictures of one size, one after the other.
+pub trait Segment {
+    /// How much of each pixel of `bgra` (blue, green, red and an unused byte for each pixel) is a person, 0 to 255, written into `out`, which is as big
+    /// as the picture.
+    fn matte(&self, bgra: &[u8], out: &mut [u8]) -> Result<()>;
+    /// How long the cut-out itself has taken so far, of all the time a matte takes (for the log).
+    fn asked(&self) -> Duration;
+}
+
+/// The person cut-out `which` for pictures of `width` x `height`.
+pub fn segmenter(which: Backend, width: usize, height: usize) -> Result<Box<dyn Segment>> {
+    match which {
+        #[cfg(target_os = "macos")]
+        Backend::Vision => Ok(Box::new(vision::Segmenter::new(width, height)?)),
+        #[cfg(not(target_os = "macos"))]
+        Backend::Vision => Err(anyhow!("Apple's Vision is only on a Mac")),
+        Backend::Onnx => Ok(Box::new(onnx::Segmenter::new(width, height)?)),
+    }
+}
 
 /// The folder of a video's work folder that holds the mattes of its clips.
 pub const FOLDER: &str = "mattes";
@@ -300,12 +323,16 @@ fn poor_stretches(poor: &[bool], starts: &[usize], fps: f64) -> Vec<(f64, f64)> 
     found
 }
 
-/// The encoder a matte is written with: x264 where this ffmpeg has it, the Mac's own otherwise. A matte is soft shapes in grey, a few hundred kilobits.
+/// The encoder a matte is written with: x264 where this ffmpeg has it, the Mac's own otherwise, and ffmpeg's built-in MPEG-4 where it has neither. A matte is
+/// soft shapes in grey, a few hundred kilobits.
 fn encoder_args() -> Result<Vec<&'static str>> {
-    Ok(if encode::encoders()?.x264 {
+    let found = encode::encoders()?;
+    Ok(if found.x264 {
         vec!["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-g", "25"]
-    } else {
+    } else if found.videotoolbox {
         vec!["-c:v", "h264_videotoolbox", "-b:v", "2500k", "-g", "25"]
+    } else {
+        vec!["-c:v", "mpeg4", "-q:v", "2", "-g", "25"]
     })
 }
 
@@ -316,13 +343,7 @@ fn part_name(file: &Path, extension: &str) -> PathBuf {
     file.with_extension(format!("{}-{}.part.{extension}", std::process::id(), CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
 }
 
-#[cfg(not(target_os = "macos"))]
-fn make(_folder: &Path, _manifest: &Manifest, _clip: &ClipFile, _watch: &mut Watch) -> Result<Facts> {
-    Err(anyhow!("people can be cut out of the picture on a Mac only"))
-}
-
-/// Makes the matte of `clip`: reads the frames it keeps, asks Vision about each, and writes the grey video and its facts.
-#[cfg(target_os = "macos")]
+/// Makes the matte of `clip`: reads the frames it keeps, asks the cut-out about each, and writes the grey video and its facts.
 fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) -> Result<Facts> {
     let began = Instant::now();
     let (from, to) = reach(clip, manifest.info.duration);
@@ -335,8 +356,8 @@ fn make(folder: &Path, manifest: &Manifest, clip: &ClipFile, watch: &mut Watch) 
     }
     let fps = picture.fps_value();
     let (width, height) = size_for(picture.width, picture.height);
-    // Vision first: when it cannot start, nothing has been started that would have to be stopped.
-    let segmenter = vision::Segmenter::new(width, height)?;
+    // The cut-out first: when it cannot start, nothing has been started that would have to be stopped.
+    let segmenter = segmenter(backend::backend(), width, height)?;
     let (first, last) = (spans[0].first, spans.iter().map(|span| span.first + span.count).max().unwrap_or(0));
     let reading = Reading::new(first, fps);
     let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-v", "error"].map(String::from).to_vec();
@@ -450,31 +471,11 @@ pub fn still(picture: &Path, shape: (u32, u32)) -> Result<Option<PathBuf>> {
     if none.is_file() {
         return Ok(None);
     }
-    #[cfg(not(target_os = "macos"))]
     {
-        let _ = shape;
-        Err(anyhow!("people can be cut out of the picture on a Mac only"))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let (width, height) = size_for(shape.0, shape.1);
-        let mut reader = Command::new(tool("ffmpeg")?);
-        reader.args(["-hide_banner", "-nostdin", "-v", "error", "-i"]).arg(picture).args(["-frames:v", "1", "-vf", &format!("scale={width}:{height}:flags=bicubic,format=bgra"), "-f", "rawvideo", "pipe:1"]);
-        let mut matte = vec![0u8; width * height];
-        let mut seen = false;
-        let read = stream_chunks(&mut reader, width * height * 4, Duration::from_secs(60), |frame| {
-            if !seen {
-                vision::Segmenter::new(width, height)?.matte(frame, &mut matte)?;
-                seen = true;
-            }
-            Ok(())
-        })?;
-        if !read.success || !seen {
-            return Err(anyhow!("the still could not be read: {}", read.last_error_line()));
-        }
+        let (width, height, matte) = cut_out_still(picture, shape, backend::backend())?;
         if poor_frame(&matte) {
             let (share, unsure, grey) = judge(&matte);
-            tracing::info!(picture = %picture.display(), share, unsure, grey, "no matte for a still: nobody to cut out of it, or Vision is unsure of it");
+            tracing::info!(picture = %picture.display(), share, unsure, grey, "no matte for a still: nobody to cut out of it, or the cut-out is unsure of it");
             std::fs::write(&none, b"")?;
             return Ok(None);
         }
@@ -501,6 +502,26 @@ pub fn still(picture: &Path, shape: (u32, u32)) -> Result<Option<PathBuf>> {
         }
         Ok(Some(out))
     }
+}
+
+/// The matte of one still picture, cut out by `which`: its width, its height and a byte for each pixel (how much of it is a person). `shape` is as for [`still`].
+pub fn cut_out_still(picture: &Path, shape: (u32, u32), which: Backend) -> Result<(usize, usize, Vec<u8>)> {
+    let (width, height) = size_for(shape.0, shape.1);
+    let mut reader = Command::new(tool("ffmpeg")?);
+    reader.args(["-hide_banner", "-nostdin", "-v", "error", "-i"]).arg(picture).args(["-frames:v", "1", "-vf", &format!("scale={width}:{height}:flags=bicubic,format=bgra"), "-f", "rawvideo", "pipe:1"]);
+    let mut matte = vec![0u8; width * height];
+    let mut seen = false;
+    let read = stream_chunks(&mut reader, width * height * 4, Duration::from_secs(60), |frame| {
+        if !seen {
+            segmenter(which, width, height)?.matte(frame, &mut matte)?;
+            seen = true;
+        }
+        Ok(())
+    })?;
+    if !read.success || !seen {
+        return Err(anyhow!("the still could not be read: {}", read.last_error_line()));
+    }
+    Ok((width, height, matte))
 }
 
 /// Where the matte of the still picture `frame` is kept (`frame-1200.jpg` has `frame-1200.matte.png`).
