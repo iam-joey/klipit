@@ -947,7 +947,6 @@ mod tests {
 
     const FINAL: (Mode, Songs, Size) = (Mode::Final, Songs::With, Size::P1080);
 
-    #[cfg(feature = "private-music")]
     #[test]
     fn finished_videos_go_where_each_system_keeps_a_users_videos() {
         use crate::paths::Os;
@@ -958,6 +957,7 @@ mod tests {
         assert_eq!(exports_in(Os::Other, home, Some(Path::new("/data")), "Clipkit"), Path::new("/data/exports"));
     }
 
+    #[cfg(feature = "private-music")]
     #[test]
     fn a_clean_export_has_no_music_any_other_keeps_it_and_the_card_goes_next_to_the_video() {
         let mut clip = crate::clips::tests::made();
