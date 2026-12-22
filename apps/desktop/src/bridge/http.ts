@@ -87,7 +87,7 @@ export function createHttpBridge(options: HubOptions = {}): Bridge {
   const hub = createEventHub("/api/events", options);
   const subscribe = <T,>(name: string) => (listener: (message: T) => void) => Promise.resolve(hub.listen(name, listener));
   // The server cannot open a browser, so it asks the page to (the Facebook login for Instagram and Boost).
-  hub.listen("web", (message: { type?: string; url?: string }) => {
+  if (options.create || typeof EventSource !== "undefined") hub.listen("web", (message: { type?: string; url?: string }) => {
     if (message?.type === "open_url" && typeof message.url === "string" && /^https?:\/\//.test(message.url)) openOrOffer(message.url);
   });
   return {
