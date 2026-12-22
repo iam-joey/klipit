@@ -47,5 +47,5 @@ export function stepsFor(choice: Choice): Step[] {
 export const CHOICE_TITLES: Record<Choice, { title: string; note: string }> = {
   claude: { title: "Claude", note: "Claude Code, with your Claude plan" },
   codex: { title: "ChatGPT", note: "Codex, with your ChatGPT plan" },
-  api: { title: "API key", note: "OpenAI, DeepSeek or OpenRouter" },
+  api: { title: "API key", note: "Anthropic, OpenAI, DeepSeek or OpenRouter" },
 };

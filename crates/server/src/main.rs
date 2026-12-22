@@ -61,7 +61,9 @@ fn random_token() -> String {
 
 #[tokio::main]
 async fn main() -> anyhow_free::Result {
-    let args = Args::parse();
+    let mut args = Args::parse();
+    // An empty CLIPKIT_TOKEN (compose passes one when none is set) is no token.
+    args.token = args.token.take().filter(|token| !token.trim().is_empty());
     clipkit_engine::logging::init("clipkit-server");
     let version = env!("CARGO_PKG_VERSION").to_string();
     clipkit_engine::logging::log_start(clipkit_engine::brand::name(), &version);

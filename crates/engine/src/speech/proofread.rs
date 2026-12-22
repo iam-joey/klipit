@@ -327,6 +327,8 @@ pub fn ensure(folder: &Path, transcript: &mut Transcript, info: Option<&VideoInf
         return Ok(());
     }
     ensure_with(folder, transcript, info, || match model::default_provider() {
+        // The offline picker answers nothing: the words stay as they are.
+        Ok(provider) if model::heuristic::is_offline(provider.as_ref()) => None,
         Ok(provider) => Some(provider),
         Err(error) => {
             tracing::warn!("no language model to proofread the speech: {error:#}");

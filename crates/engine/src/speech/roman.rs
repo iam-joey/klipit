@@ -417,6 +417,7 @@ pub fn romanise_with(folder: &Path, provider: Option<&dyn ModelProvider>, transc
 /// written by [`transliterate`], so that the captions are never in a script the fonts cannot draw.
 pub fn ensure(folder: &Path, transcript: &mut Transcript) -> Result<()> {
     ensure_with(folder, transcript, || match model::default_provider() {
+        Ok(provider) if model::heuristic::is_offline(provider.as_ref()) => None,
         Ok(provider) => Some(provider),
         Err(error) => {
             tracing::warn!("no language model to write the speech in Roman letters, so it is spelled plainly: {error:#}");

@@ -139,6 +139,14 @@ Run on this Mac (Colima, so an **aarch64** Linux; x86_64 was not built):
 - The Docker host needs the legacy builder to work too: no BuildKit-only syntax is used (no cache mounts), so it builds without `buildx`.
 - `docker compose` was not run (the same image).
 
+## Run end to end on Linux (web-linux branch)
+
+A whole video was made into clips through the web API in the Docker image (aarch64, Debian 13): upload, whisper.cpp speech-to-text, the offline picker, previews,
+captions drawn by Node + `@napi-rs/canvas`, export with a face-centred crop on a blurred background, and the MODNet person cut-out with an outline. Stills were
+checked by eye. `cargo test --workspace` (without the Tauri shell) passes in Docker (`docker/tests.Dockerfile`). Details, timings and limits: `docs/self-host.md`.
+Fixed on the way: the web stage of the image (it read `app.json` and three engine data files), the Linux test container (`--init`, the Tauri shell excluded),
+the load sampler's `ps` line in the log, an empty `CLIPKIT_TOKEN` read as a token.
+
 ## What has not been checked
 
 - **Windows**: nothing was compiled for it. The engine's `std::os::unix` uses in non-test code are gated or Mac-only, but several tests and some helpers
