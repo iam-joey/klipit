@@ -1,4 +1,4 @@
-//! The Mac the app runs on, and how many videos it makes at once ("Videos made at the same time" in Settings).
+//! The computer the app runs on (a Mac, or a Linux or Windows machine), and how many videos it makes at once ("Videos made at the same time" in Settings).
 //!
 //! Downloading, writing down what is said and picking clips wait on the network and on cloud services, so they overlap freely
 //! (see `runner`). Rendering is the heavy work, so how many videos are rendered together is a choice: 1, 2, or Auto, which is
@@ -7,11 +7,9 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::process;
 use crate::settings;
 
 /// The most videos that are ever rendered together.
@@ -83,7 +81,10 @@ impl Mac {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn sysctl(key: &str) -> Option<String> {
+    use std::time::Duration;
+    use crate::process;
     let mut command = std::process::Command::new("/usr/sbin/sysctl");
     command.args(["-n", key]);
     let out = process::run(&mut command, None, Duration::from_secs(5)).ok()?;
@@ -91,7 +92,10 @@ fn sysctl(key: &str) -> Option<String> {
 }
 
 /// The name of the model ("MacBook Air") as System Information gives it: the identifier alone does not say it for newer Macs.
+#[cfg(target_os = "macos")]
 fn model_name() -> Option<String> {
+    use std::time::Duration;
+    use crate::process;
     let mut command = std::process::Command::new("/usr/sbin/system_profiler");
     command.args(["SPHardwareDataType", "-json"]);
     let out = process::run(&mut command, None, Duration::from_secs(10)).ok()?;
@@ -101,6 +105,7 @@ fn model_name() -> Option<String> {
         .map(str::to_string)
 }
 
+#[cfg(target_os = "macos")]
 fn detect() -> Mac {
     let model = sysctl("hw.model").unwrap_or_default();
     let name = model_name().unwrap_or_else(|| {
@@ -122,7 +127,32 @@ fn detect() -> Mac {
     }
 }
 
-/// This Mac. Asked once.
+/// What a computer that is not a Mac tells about itself: its processor and memory (from `/proc` on Linux), and as many cores as the program may use.
+/// It is called "Linux computer" or "Windows computer" so that Auto can make use of a big one (it never counts one with no name as big).
+#[cfg(not(target_os = "macos"))]
+fn detect() -> Mac {
+    let proc = |file: &str| std::fs::read_to_string(file).unwrap_or_default();
+    let memory_kb = proc("/proc/meminfo")
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))
+        .and_then(|rest| rest.split_whitespace().next()?.parse::<u64>().ok())
+        .unwrap_or(0);
+    let chip = proc("/proc/cpuinfo")
+        .lines()
+        .find_map(|line| line.strip_prefix("model name").and_then(|rest| rest.split_once(':')).map(|(_, name)| name.trim().to_string()))
+        .unwrap_or_default();
+    Mac {
+        name: if cfg!(windows) { "Windows computer" } else { "Linux computer" }.into(),
+        model: std::env::consts::OS.into(),
+        chip,
+        memory_gb: (memory_kb * 1024).div_ceil(1 << 30),
+        cores: std::thread::available_parallelism().map_or(0, usize::from),
+        performance_cores: None,
+        os: std::env::consts::OS.into(),
+    }
+}
+
+/// This computer. Asked once.
 pub fn this() -> &'static Mac {
     static MAC: OnceLock<Mac> = OnceLock::new();
     MAC.get_or_init(detect)

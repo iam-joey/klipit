@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use crate::model::{self, AskOptions, ModelChoice, ModelProvider, ProviderStatus};
 use crate::problem::{Code, Problem};
-use crate::process::{find_binary, run};
+use crate::process::find_binary;
 use crate::speech::models::{self as speech_models, ModelSpec};
 use crate::speech::services;
 use crate::{brand, paths, secrets};
@@ -278,8 +278,17 @@ fn terminal_script(title: &str, command: &str) -> String {
     format!("#!/bin/bash\nclear\necho {}\necho\n{command}\necho\necho 'When that is done, go back to {} and press Check again. You can close this window.'\n", shell_quote(title), brand::name())
 }
 
+/// There is no Terminal to open on a server or a PC: the person is told the command to run in their own.
+#[cfg(not(target_os = "macos"))]
+pub fn open_in_terminal(_title: &str, command: &str) -> Result<()> {
+    Err(Problem::new(Code::Unexpected, "Clipkit cannot open a terminal window on this computer.")
+        .fix(format!("Run this in a terminal on the computer Clipkit runs on, then check again: {command}"))
+        .into())
+}
+
 /// Opens a Terminal window and runs `command` in it. Terminal opens a `.command` file and runs it, which unlike
 /// scripting Terminal needs no permission from the person.
+#[cfg(target_os = "macos")]
 pub fn open_in_terminal(title: &str, command: &str) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -300,7 +309,7 @@ pub fn open_in_terminal(title: &str, command: &str) -> Result<()> {
         .mode(0o700)
         .open(&file)?
         .write_all(terminal_script(title, command).as_bytes())?;
-    let opened = run(
+    let opened = crate::process::run(
         std::process::Command::new("/usr/bin/open")
             .args(["-a", "Terminal"])
             .arg(&file),

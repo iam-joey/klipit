@@ -1,0 +1,28 @@
+# docker compose -f docker/compose.yaml up --build
+# Then open http://localhost:47820
+#
+# Keys can be set here (or in a .env file next to this one) or typed into the app, which keeps them encrypted in the data volume.
+services:
+  clipkit:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: clipkit:local
+    restart: unless-stopped
+    ports:
+      # Only this computer can reach it. Put a reverse proxy with a login in front before it is opened to a network: Clipkit is for one user.
+      - "127.0.0.1:47820:47820"
+    volumes:
+      - clipkit-data:/data
+    environment:
+      CLIPKIT_DATA_DIR: /data
+      # Locks the keys saved in the volume (the volume alone then reads nothing). Choose a long one.
+      CLIPKIT_SECRETS_PASSPHRASE: ${CLIPKIT_SECRETS_PASSPHRASE:-}
+      # The thinking model and the speech service, if they are given here and not in the app:
+      CLIPKIT_ANTHROPIC_API_KEY: ${CLIPKIT_ANTHROPIC_API_KEY:-}
+      CLIPKIT_DEEPGRAM_API_KEY: ${CLIPKIT_DEEPGRAM_API_KEY:-}
+      # onnx: the open face and person cut-out networks (fetched once into the volume). It is the only choice on Linux.
+      CLIPKIT_VISION: onnx
+
+volumes:
+  clipkit-data:

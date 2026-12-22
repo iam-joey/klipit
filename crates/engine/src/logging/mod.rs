@@ -394,11 +394,14 @@ mod tests {
         if let Some(value) = before {
             std::env::set_var("CLIPKIT_HOME", value);
         }
+        #[cfg(target_os = "macos")]
         assert!(
             real.ends_with(format!("Library/Logs/{}", crate::brand::folder())),
             "{}",
             real.display()
         );
+        #[cfg(not(target_os = "macos"))]
+        assert!(real.ends_with("logs"), "{}", real.display());
     }
 
     #[test]

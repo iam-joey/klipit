@@ -48,16 +48,17 @@ pub fn search_dirs() -> Vec<PathBuf> {
     ] {
         dirs.push(home.join(sub));
     }
-    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
         dirs.push(PathBuf::from(dir));
     }
     dirs
 }
 
-/// The first executable file called `name` in `dirs`.
+/// The first executable file called `name` in `dirs` (on Windows, `name.exe` as well).
 pub fn find_binary_in(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let names: Vec<String> = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") { vec![format!("{name}.exe"), name.to_string()] } else { vec![name.to_string()] };
     dirs.iter()
-        .map(|dir| dir.join(name))
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|path| is_executable(path))
 }
 
@@ -65,11 +66,18 @@ pub fn find_binary(name: &str) -> Option<PathBuf> {
     find_binary_in(name, &search_dirs())
 }
 
-fn is_executable(path: &Path) -> bool {
+#[cfg(unix)]
+pub(crate) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata()
         .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
+}
+
+/// Windows has no executable bit: a file is a program by its name.
+#[cfg(not(unix))]
+pub(crate) fn is_executable(path: &Path) -> bool {
+    path.is_file()
 }
 
 /// Run a program to completion, feeding it `stdin` and stopping it after `timeout`.

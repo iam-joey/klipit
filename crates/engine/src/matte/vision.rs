@@ -45,14 +45,15 @@ impl Segmenter {
         Ok(Self { request, buffer: unsafe { CFRetained::from_raw(made) }, width, height, asked: Default::default() })
     }
 
+}
+
+impl super::Segment for Segmenter {
     /// How long Vision itself has taken for the pictures so far.
-    pub fn asked(&self) -> std::time::Duration {
+    fn asked(&self) -> std::time::Duration {
         self.asked.get()
     }
 
-    /// How much of each pixel of `bgra` (blue, green, red and an unused byte for each pixel) is a person, 0 to 255, written into `out`, which is as
-    /// big as the picture.
-    pub fn matte(&self, bgra: &[u8], out: &mut [u8]) -> Result<()> {
+    fn matte(&self, bgra: &[u8], out: &mut [u8]) -> Result<()> {
         assert_eq!(bgra.len(), self.width * self.height * 4);
         assert_eq!(out.len(), self.width * self.height);
         let flags = CVPixelBufferLockFlags::empty();

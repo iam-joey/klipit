@@ -64,7 +64,14 @@ pub fn thermal() -> Option<Thermal> {
     None
 }
 
+/// The system's memory pressure: 1 normal, 2 warning, 4 critical (0 when it cannot be told: only a Mac says it).
+#[cfg(not(target_os = "macos"))]
+fn pressure() -> u8 {
+    0
+}
+
 /// The system's memory pressure: 1 normal, 2 warning, 4 critical (0 when it cannot be told).
+#[cfg(target_os = "macos")]
 fn pressure() -> u8 {
     let mut command = std::process::Command::new("/usr/sbin/sysctl");
     command.args(["-n", "kern.memorystatus_vm_pressure_level"]);

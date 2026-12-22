@@ -786,6 +786,8 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
     let keyframes = (settings.finished.keyframe_seconds * fps).round().max(1.0).to_string();
     let mut args: Vec<String> = Vec::new();
     let mut add = |items: &[&str]| args.extend(items.iter().map(|item| item.to_string()));
+    // Whether the video is H.264 or H.265 for a player to be told so (`-tag:v`): not ffmpeg's own MPEG-4, which is the last resort.
+    let mut tagged = true;
     match wanted.mode {
         Mode::Final if four_k(wanted) => {
             if hevc {
@@ -827,6 +829,16 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
                 "-g",
                 &keyframes,
             ]);
+        }
+        // No hardware encoder (a Linux or Windows ffmpeg has no VideoToolbox) and a preview, or neither x264: x264 as fast as a draft piece is made, else
+        // ffmpeg's own MPEG-4 at a good constant quality, so that a plan is always one this ffmpeg can run.
+        _ if !wanted.encoders.videotoolbox => {
+            if wanted.encoders.x264 {
+                add(&["-c:v", &settings.draft.encoder, "-preset", &settings.draft.preset, "-crf", &settings.draft.crf.to_string(), "-profile:v", "high", "-g", &(fps * 4.0).round().to_string()]);
+            } else {
+                tagged = false;
+                add(&["-c:v", "mpeg4", "-q:v", "3", "-g", &(fps * 4.0).round().to_string()]);
+            }
         }
         mode => {
             // The bitrates are for 1080 x 1920; a size with more or fewer pixels gets more or less.
@@ -873,9 +885,10 @@ fn encoder_args(wanted: &Wanted, settings: &Settings) -> Vec<String> {
         &wanted.picture.fps_text(),
         "-fps_mode",
         "cfr",
-        "-tag:v",
-        if hevc { "hvc1" } else { "avc1" },
     ]);
+    if tagged {
+        add(&["-tag:v", if hevc { "hvc1" } else { "avc1" }]);
+    }
     if wanted.sound.is_some() {
         add(&[
             "-c:a",
@@ -2011,6 +2024,30 @@ mod tests {
                 && has("-r", "25/1")
         );
         assert!(has("-ss", "0.860000"), "{:?}", plan.args);
+    }
+
+    #[test]
+    fn without_the_macs_hardware_encoder_a_preview_is_made_with_x264_and_without_either_with_mpeg4() {
+        let (clip, picture) = (planned(), picture());
+        let arg = |plan: &Plan, name: &str| plan.args.iter().position(|item| item == name).map(|at| plan.args[at + 1].clone());
+        let mut elsewhere = wanted(&clip, &picture, Mode::Preview);
+        elsewhere.encoders = Encoders { x264: true, videotoolbox: false, hevc_videotoolbox: false };
+        let plan = build(&elsewhere, &settings()).unwrap();
+        assert_eq!(arg(&plan, "-c:v").as_deref(), Some("libx264"));
+        assert!(!plan.args.iter().any(|item| item.contains("videotoolbox") || item == "-allow_sw"), "{:?}", plan.args);
+        assert_eq!(arg(&plan, "-tag:v").as_deref(), Some("avc1"));
+        for mode in [Mode::Draft, Mode::Final] {
+            let mut other = wanted(&clip, &picture, mode);
+            other.encoders = elsewhere.encoders;
+            assert_eq!(arg(&build(&other, &settings()).unwrap(), "-c:v").as_deref(), Some("libx264"), "{mode:?}");
+        }
+        for mode in [Mode::Preview, Mode::Draft, Mode::Final] {
+            let mut bare = wanted(&clip, &picture, mode);
+            bare.encoders = Encoders { x264: false, videotoolbox: false, hevc_videotoolbox: false };
+            let plan = build(&bare, &settings()).unwrap();
+            assert_eq!(arg(&plan, "-c:v").as_deref(), Some("mpeg4"), "{mode:?}");
+            assert!(!plan.args.contains(&"-tag:v".to_string()) && !plan.args.contains(&"-profile:v".to_string()), "{:?}", plan.args);
+        }
     }
 
     #[test]

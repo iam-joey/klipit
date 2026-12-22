@@ -1,5 +1,6 @@
 //! The face finders. [`Faces`] asks Apple's Vision framework ([`super::vision`]), which does a picture in a few milliseconds
-//! on the Mac's own chips, and keeps [`Detector`] for what Vision misses and as the way out when Vision cannot be used.
+//! on the Mac's own chips, and keeps [`Detector`] for what Vision misses and as the way out when Vision cannot be used: on a system
+//! with no Vision, or when `CLIPKIT_VISION=onnx` says so ([`crate::vision`]), it is the only one asked, and it needs nothing fetched.
 //!
 //! [`Detector`] is the YuNet face model, run in Rust. The model ships inside the engine. It is read once and run with tract, a
 //! pure-Rust runtime, so there is no library to install or sign. It sees the picture scaled to fit a 640 x 640 square, and
@@ -140,7 +141,7 @@ pub struct Faces {
 impl Faces {
     pub fn new(finder: FaceFinder) -> Self {
         #[cfg(target_os = "macos")]
-        let vision = (finder == FaceFinder::Vision)
+        let vision = (finder == FaceFinder::Vision && crate::vision::backend() == crate::vision::Backend::Vision)
             .then(super::vision::Finder::new)
             .and_then(|started| {
                 started
@@ -193,6 +194,8 @@ impl Faces {
                 }
             }
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = look_harder;
         self.yunet()?
             .detect(picture, rules.face_score, rules.face_overlap)
     }
